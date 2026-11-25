@@ -391,6 +391,10 @@ actor DraftStore {
         let oldHeaderId: String
         let newHeaderId: String
         let newMessageId: String
+        /// The UIDVALIDITY the moved entry's new UID belongs to, or nil when it is
+        /// not proved (see the IMAP arm of `applyPushCompletion`). Always nil for a
+        /// provider with no epoch space.
+        let observedUidValidity: Int?
     }
 
     /// PORT — reduced v2final `PushCompletion.advanced` plus its independent
@@ -508,6 +512,7 @@ actor DraftStore {
 
         case .created(let address):
             let realMessageId: String?
+            var addressEpoch: Int?
             switch (runtimeKind, address) {
             case (.gmail, .gmail(let resourceId, let containedMessageId)):
                 draft.serverDraftId = resourceId
@@ -531,6 +536,20 @@ actor DraftStore {
                 draft.serverDraftUidValidity = uidValidity
                 draft.serverDraftFolderPath = folder
                 realMessageId = String(uid)
+                // The epoch the server assigned the new UID under, recorded on the
+                // moved entry only when the Drafts folder's stored epoch agrees, as
+                // a finished move records its destination
+                // (`MessageHeaderRekey.finishMove`). An epoch the folder has not
+                // reached yet is left unrecorded: an action on an entry whose epoch
+                // differs from the folder's is refused for good, while an
+                // unrecorded one waits for the next Drafts sync.
+                let draftsFolderId = MessageIdentity.folderId(
+                    accountId: context.accountId, folderPath: draftsFolderPath)
+                let folderEpoch = try Folder.fetchOne(db, key: draftsFolderId)?.lastKnownUidValidity
+                if let returned = SyncEngine.knownUidValidity(uidValidity),
+                   folderEpoch == returned {
+                    addressEpoch = returned
+                }
             case (.demo, .demo(let localId)):
                 draft.serverDraftId = localId
                 draft.serverDraftUidValidity = nil
@@ -573,7 +592,8 @@ actor DraftStore {
                 migration: HeaderMigration(
                     oldHeaderId: oldHeaderId,
                     newHeaderId: "\(context.accountId):\(draftsFolderPath):\(realMessageId)",
-                    newMessageId: realMessageId))
+                    newMessageId: realMessageId,
+                    observedUidValidity: addressEpoch))
         }
     }
 
@@ -670,6 +690,9 @@ actor DraftStore {
         migrated.id = migration.newHeaderId
         migrated.messageId = migration.newMessageId
         migrated.rfc822MessageId = freshRfc
+        // The new address's epoch replaces the old entry's: a placeholder has
+        // none, and a replaced server copy's belonged to its old UID.
+        migrated.observedUidValidity = migration.observedUidValidity
         // 🚨 R16-2 — SAME CENSUS, SAME CARRIER. This is a header PRIMARY-KEY change,
         // so it is a member of the class enumerated by *"every code path that changes
         // a header's primary key"*, and it had the same gap
