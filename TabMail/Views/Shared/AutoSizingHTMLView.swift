@@ -3466,29 +3466,45 @@ window.__tmConsumeUserDisclosure = function() {
 // content, every element is out of the body's flow: an email laid out
 // entirely in absolutely positioned blocks (a report generator's export,
 // ios#1680) puts them on the viewport, so body.scrollHeight never counts them
-// and the card stayed blank. Only in that case, `h` is the lowest bottom edge
-// of any rendered element below the body's top. Emails with in-flow content
-// keep the body measurement and pay nothing extra.
+// and the card stayed blank. Only in that case, `h` is the lowest painted
+// bottom edge of any rendered element, in document coordinates (the card
+// shows the document from its top, so a sender's body margin or border is
+// not subtracted). An element inside an ancestor that clips vertically
+// (`overflow-y` other than visible) counts only up to that ancestor's bottom.
+// The clip follows CSS containing blocks: an absolutely positioned element
+// escapes a clipping ancestor unless that ancestor, or an element between
+// them, is positioned or transformed (it holds the absolute element), and a
+// fixed one escapes all of them. Emails with in-flow content keep the body
+// measurement and pay nothing extra.
 internal let _measureBodyHeightJS = """
 window.__tmMeasureBodyHeight = function() {
     var body = document.body;
     var scroll = body.scrollHeight;
-    var box = body.getBoundingClientRect();
-    var rect = Math.ceil(box.height);
+    var rect = Math.ceil(body.getBoundingClientRect().height);
     var h = rect > 0 && rect < scroll ? rect : scroll;
     if (h <= 0) {
-        var all = body.getElementsByTagName('*');
+        var pageTop = window.scrollY || 0;
         var lowest = 0;
-        for (var i = 0; i < all.length; i++) {
-            var r = all[i].getBoundingClientRect();
-            if (r.width > 0 && r.height > 0 && r.bottom - box.top > lowest) lowest = r.bottom - box.top;
-        }
+        var walk = function(parent, flowClip, absClip) {
+            for (var el = parent.firstElementChild; el; el = el.nextElementSibling) {
+                var style = getComputedStyle(el);
+                var clip = style.position === 'fixed' ? Infinity : (style.position === 'absolute' ? absClip : flowClip);
+                var r = el.getBoundingClientRect();
+                var bottom = r.bottom + pageTop;
+                var shown = Math.min(bottom, clip);
+                if (r.width > 0 && r.height > 0 && shown > lowest) lowest = shown;
+                var inner = style.overflowY !== 'visible' ? Math.min(clip, bottom) : clip;
+                var holdsAbsolute = style.position !== 'static' || style.transform !== 'none';
+                walk(el, inner, holdsAbsolute ? inner : absClip);
+            }
+        };
+        walk(body, Infinity, Infinity);
         h = Math.ceil(lowest);
     }
     return { h: h, scroll: scroll, rect: rect };
 };
 """
-internal let _consumeUserDisclosureExpression ="(typeof window.__tmConsumeUserDisclosure === 'function' ? window.__tmConsumeUserDisclosure() : { userDisclosure: false })"
+internal let _consumeUserDisclosureExpression = "(typeof window.__tmConsumeUserDisclosure === 'function' ? window.__tmConsumeUserDisclosure() : { userDisclosure: false })"
 internal let _postDisclosureHeightJS = """
 var tmMeasured = window.__tmMeasureBodyHeight();
 var tmScroll = tmMeasured.scroll;
@@ -5177,35 +5193,36 @@ private let monitorHeightJS = """
             new MutationObserver(function() { setTimeout(report, 100); })
                 .observe(document.body, { childList: true, subtree: true, attributes: true });
         }
-        // Image-load listeners. ResizeObserver should fire when a loading
+        // Image-load wakeup. ResizeObserver should fire when a loading
         // image's natural size resolves and grows body, but in practice on
         // iOS WKWebView with `BodyAssetSchemeHandler`-served inline images
         // (and external CDN images with `width=N` attributes that resolve
         // late), RO fires once mid-load with a stale body.scrollHeight (e.g.
         // 4191) and never re-fires when body grows to its final size (4349)
-        // ~100ms later. Listening directly to img.load / img.error events
-        // gives us a deterministic re-fire trigger anchored to the actual
-        // event (image bytes ready) rather than to the layout system's
-        // best-effort observer. Each fire goes through report()'s lastH
-        // dedup, so no spam if body didn't actually grow.
-        function attachImageListeners() {
-            var imgs = document.getElementsByTagName('img');
-            for (var i = 0; i < imgs.length; i++) {
-                var img = imgs[i];
-                if (img.__tmListenersAttached) continue;
-                img.__tmListenersAttached = true;
-                if (img.complete) continue; // already loaded; nothing to wait for
-                img.addEventListener('load', function() { setTimeout(function(){ pinBodyScroll(); report(); }, 50); }, { once: true });
-                img.addEventListener('error', function() { setTimeout(function(){ pinBodyScroll(); report(); }, 50); }, { once: true });
-            }
+        // ~100ms later. Listening to img load / error events gives us a
+        // deterministic re-fire trigger anchored to the actual event (image
+        // bytes ready) rather than to the layout system's best-effort
+        // observer. One capture-phase listener on the document (load and
+        // error do not bubble, but they do capture) hears every image: those
+        // in flight now, the remote ones deferredImageLoadJS swaps in after
+        // first paint (src-less, so `complete`, at documentEnd), and any added
+        // later. It matters most when the body box is empty (an email made
+        // only of absolutely positioned blocks, ios#1680): there the body
+        // never resizes, RO stays silent, and this is the only wakeup when a
+        // late image grows a block. Each fire goes through report()'s lastH
+        // dedup, so no spam if the height didn't actually change.
+        function onImageSettled(event) {
+            var target = event.target;
+            if (!target || target.tagName !== 'IMG') return;
+            setTimeout(function(){ pinBodyScroll(); report(); }, 50);
         }
-        attachImageListeners();
+        document.addEventListener('load', onImageSettled, true);
+        document.addEventListener('error', onImageSettled, true);
         // window.load fires after ALL subresources (images, stylesheets,
         // scheme-handler-served assets) finish loading. By then body's
         // scrollHeight has converged to its final value. One last sanity
-        // re-fire belt-and-suspenders covers any image that escapes the
-        // per-img listener (e.g. background-image CSS, dynamically-added
-        // imgs by author scripts).
+        // re-fire belt-and-suspenders covers anything that escapes the
+        // image wakeup (e.g. background-image CSS, web fonts).
         if (document.readyState !== 'complete') {
             window.addEventListener('load', function() { setTimeout(report, 50); }, { once: true });
         }
@@ -5284,9 +5301,9 @@ function tmFixImgAspect(img, log) {
 /// Wires the shared `tmFixImgAspect` to every image's load event — covering
 /// BOTH inline `tabmail-asset://` images (loaded at first paint) AND remote
 /// images whose `src` is swapped in later by `deferredImageLoadJS` (those are
-/// `complete` with no src at documentEnd, so monitorHeightJS's image listeners
-/// skip them; this attaches its own non-`once` listeners + re-scans after the
-/// swap). Exposed for unit tests via `_fixImageAspectRatioJS`.
+/// `complete` with no src at documentEnd; this attaches its own non-`once`
+/// listeners + re-scans after the swap). Exposed for unit tests via
+/// `_fixImageAspectRatioJS`.
 internal var _fixImageAspectRatioJS: String { fixImageAspectRatioJS }
 private var fixImageAspectRatioJS: String {
     // Debug-gated log helper (same shape as fitViewportJS): a no-op function in
