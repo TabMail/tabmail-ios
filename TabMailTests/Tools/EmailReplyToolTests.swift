@@ -15,8 +15,8 @@ import GRDB
 /// `.shared` access from the test body. This eliminates the cross-suite
 /// contention that made these tests flaky when they ran in parallel with
 /// `EmailComposeToolOutcomeTests` and `AgentToolRouterTests` (all of which
-/// touched the singleton's `pendingCompose` / `composeQueue` /
-/// `recentlySentCompose`). With per-test routers the contention is
+/// touched the singleton's `pendingCompose` / `composeQueue`). With
+/// per-test routers the contention is
 /// structurally impossible, not just policy-protected.
 @Suite("EmailReplyTool blocking contract")
 @MainActor
@@ -194,92 +194,5 @@ struct EmailReplyToolTests {
         #expect(result.hasPrefix("Failed: "))
         #expect(result.contains("no longer exists"))
         #expect(router.composeQueueDepth == 0)
-    }
-
-    // MARK: - Retry dedup (Round 2 failure → fresh chat turn re-emits tool_call)
-
-    @Test(".sent marks the dedup cache keyed on accountId + stableId + .reply")
-    func sentMarksDedupCache() async throws {
-        let (ctx, db, translator, router) = try makeContext()
-        try TestDatabase.insertAccount(db)
-        try TestDatabase.insertFolder(db)
-        let header = try TestDatabase.insertMessageHeader(db, messageId: "msgR10", subject: "Hi", rfc822MessageId: "rfc-10")
-        await translator.seed(header.id, as: 10)
-
-        let tool = EmailReplyTool(context: ctx)
-        let task = Task { @MainActor () -> String in
-            try await tool.execute(arguments: ["unique_id": .int(10)])
-        }
-        guard let req = await waitForPendingCompose(on: router) else {
-            Issue.record("Helper did not populate pendingCompose")
-            task.cancel(); _ = try? await task.value; return
-        }
-        req.onOutcome(.sent)
-        _ = try await task.value
-
-        // Cache should now mark (acc1, header.stableId, .reply) as recent.
-        let key = RecentlyCompletedComposeCache.Key(
-            accountId: header.accountId, stableId: header.stableId, mode: .reply
-        )
-        #expect(router.recentlySentCompose.isRecentlySent(key) == true)
-    }
-
-    @Test("Retry after .sent short-circuits without opening compose")
-    func retryAfterSentShortCircuits() async throws {
-        let (ctx, db, translator, router) = try makeContext()
-        try TestDatabase.insertAccount(db)
-        try TestDatabase.insertFolder(db)
-        let header = try TestDatabase.insertMessageHeader(db, messageId: "msgR11", subject: "Hi", rfc822MessageId: "rfc-11")
-        await translator.seed(header.id, as: 11)
-
-        // First round: user sends.
-        let tool = EmailReplyTool(context: ctx)
-        let firstTask = Task { @MainActor () -> String in
-            try await tool.execute(arguments: ["unique_id": .int(11)])
-        }
-        guard let req = await waitForPendingCompose(on: router) else {
-            Issue.record("Helper did not populate pendingCompose")
-            firstTask.cancel(); _ = try? await firstTask.value; return
-        }
-        req.onOutcome(.sent)
-        _ = try await firstTask.value
-
-        // Clear pendingCompose as the view normally would on teardown.
-        router.pendingCompose = nil
-        router.resetComposeQueueForTesting()
-
-        // Round 2 HTTP fails → chat turn retries → tool fires again with the
-        // same unique_id. Cache should short-circuit.
-        let retryResult = try await tool.execute(arguments: ["unique_id": .int(11)])
-        #expect(retryResult.contains("already sent"))
-        #expect(router.composeQueueDepth == 0)
-        #expect(router.pendingCompose == nil)
-    }
-
-    @Test(".cancelled does NOT mark the dedup cache (user must be able to retry)")
-    func cancelledDoesNotMarkCache() async throws {
-        let (ctx, db, translator, router) = try makeContext()
-        try TestDatabase.insertAccount(db)
-        try TestDatabase.insertFolder(db)
-        let header = try TestDatabase.insertMessageHeader(db, messageId: "msgR12", subject: "Hi", rfc822MessageId: "rfc-12")
-        await translator.seed(header.id, as: 12)
-
-        let tool = EmailReplyTool(context: ctx)
-        let task = Task { @MainActor () -> String in
-            try await tool.execute(arguments: ["unique_id": .int(12)])
-        }
-        guard let req = await waitForPendingCompose(on: router) else {
-            Issue.record("Helper did not populate pendingCompose")
-            task.cancel(); _ = try? await task.value; return
-        }
-        req.onOutcome(.cancelled)
-        _ = try await task.value
-
-        // Cache must NOT contain the key — user dismissing the window is not
-        // "sent", and a retry should be allowed to re-open compose.
-        let key = RecentlyCompletedComposeCache.Key(
-            accountId: header.accountId, stableId: header.stableId, mode: .reply
-        )
-        #expect(router.recentlySentCompose.isRecentlySent(key) == false)
     }
 }

@@ -835,56 +835,6 @@ struct ComposeLifecycleTrackerTests {
     }
 }
 
-// MARK: - Recently-Completed Compose Cache Tests
-
-@Suite("RecentlyCompletedComposeCache")
-@MainActor
-struct RecentlyCompletedComposeCacheTests {
-
-    private func makeKey(_ stableId: String, _ mode: AgentToolRouter.ComposeRequest.Mode = .reply) -> RecentlyCompletedComposeCache.Key {
-        .init(accountId: "acc1", stableId: stableId, mode: mode)
-    }
-
-    @Test("Fresh cache reports nothing recently sent")
-    func freshCacheEmpty() {
-        let cache = RecentlyCompletedComposeCache()
-        #expect(cache.isRecentlySent(makeKey("msg1")) == false)
-        #expect(cache.countForTesting == 0)
-    }
-
-    @Test("markSent → isRecentlySent returns true for same key")
-    func markedKeyIsRecent() {
-        let cache = RecentlyCompletedComposeCache()
-        cache.markSent(makeKey("msg1"))
-        #expect(cache.isRecentlySent(makeKey("msg1")) == true)
-    }
-
-    @Test("Different stableId is not a hit")
-    func differentStableIdMisses() {
-        let cache = RecentlyCompletedComposeCache()
-        cache.markSent(makeKey("msg1"))
-        #expect(cache.isRecentlySent(makeKey("msg2")) == false)
-    }
-
-    @Test("Different mode is not a hit (reply vs forward)")
-    func differentModeMisses() {
-        let cache = RecentlyCompletedComposeCache()
-        cache.markSent(makeKey("msg1", .reply))
-        #expect(cache.isRecentlySent(makeKey("msg1", .forward)) == false)
-    }
-
-    @Test("TTL expiry: entry beyond TTL reports false and evicts")
-    func ttlExpirationEvictsEntry() async throws {
-        let cache = RecentlyCompletedComposeCache(ttlSeconds: 0.05)  // 50ms
-        cache.markSent(makeKey("msg1"))
-        #expect(cache.isRecentlySent(makeKey("msg1")) == true)
-        try await Task.sleep(nanoseconds: 100_000_000)  // 100ms
-        #expect(cache.isRecentlySent(makeKey("msg1")) == false)
-        // Eviction side-effect: key is gone from the internal map.
-        #expect(cache.countForTesting == 0)
-    }
-}
-
 // MARK: - ComposeOutcome Describe Tests
 
 @Suite("ComposeOutcome.describeForLLM")

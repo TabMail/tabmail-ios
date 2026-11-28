@@ -1699,3 +1699,10 @@ the held-draft view offers Close only, with its Outbox message. `ComposeLifecycl
 the lifecycle tracker reports a close until the next appear, and `ComposeParentKeyTests` that a reply's parent key is
 the email's account and stable identity. The hosted view's timing is not driven from a unit
 test.
+
+## The assistant's reply and forward tools run again on the same email
+
+`ComposeToolRerunTests.swift` (ios#1467): the real `EmailReplyTool` and `EmailForwardTool` run twice on the same email,
+and the user sends from each compose. The second run opens a compose of the same mode for the same email, as the
+first did; no tool answers that the email was already sent. A person may reply or forward twice, for example to add
+something they forgot.
