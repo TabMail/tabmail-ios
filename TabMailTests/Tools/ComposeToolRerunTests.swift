@@ -51,14 +51,23 @@ struct ComposeToolRerunTests {
         return condition()
     }
 
+    /// Marks the original as a sent reply or forward marks it.
+    private func markOriginal(_ headerId: String, column: String, in db: DatabaseQueue) throws {
+        try db.write { db in
+            try db.execute(sql: "UPDATE messageHeader SET \(column) = 1 WHERE id = ?", arguments: [headerId])
+        }
+    }
+
     /// Runs the tool, then plays the compose window's life as the app does: the
     /// hosting view takes the request (`InboxView` / `MessageDetailView` clear
-    /// `pendingCompose`), `ComposeView` appears, the user sends, and the window
-    /// closes. Returns the compose request it opened, or nil when it opened none.
-    private func runAndSend(
+    /// `pendingCompose`), `ComposeView` appears, the user sends (or closes it, as
+    /// `outcome` says), and the window closes. The tool must answer `outcome`.
+    /// Returns the compose request it opened, or nil when it opened none.
+    private func runAndClose(
         _ tool: any AgentTool,
         _ arguments: [String: JSONValue],
-        router: AgentToolRouter
+        router: AgentToolRouter,
+        outcome: ComposeOutcome = .sent
     ) async -> AgentToolRouter.ComposeRequest? {
         let answer = ToolAnswer()
         let task = Task { @MainActor in
@@ -76,7 +85,7 @@ struct ComposeToolRerunTests {
         }
         router.pendingCompose = nil
         router.composePresentationDidBegin()
-        request.onOutcome(.sent)
+        request.onOutcome(outcome)
         router.composePresentationDidEnd()
         guard await waitUntil({ answer.isDone }) else {
             task.cancel()
@@ -84,8 +93,8 @@ struct ComposeToolRerunTests {
             return request
         }
         let text = answer.text ?? ""
-        let sent = text.contains("sent successfully")
-        #expect(sent, "the tool answered: \(text)")
+        let expected = outcome.describeForLLM
+        #expect(text == expected, "the tool answered: \(text)")
         return request
     }
 
@@ -100,11 +109,13 @@ struct ComposeToolRerunTests {
 
         try await withNormalMode {
             for attempt in 1...2 {
-                let request = await runAndSend(tool, ["unique_id": .int(31)], router: router)
+                let request = await runAndClose(tool, ["unique_id": .int(31)], router: router)
                 let mode = request?.mode
                 let replyToId = request?.replyTo?.id
                 #expect(mode == .reply, "reply \(attempt) must open a reply compose")
                 #expect(replyToId == header.id, "reply \(attempt) must answer the same email")
+                // A sent reply marks the original replied (`markOriginalAtQueue`).
+                try markOriginal(header.id, column: "isReplied", in: db)
             }
         }
     }
@@ -126,12 +137,39 @@ struct ComposeToolRerunTests {
 
         try await withNormalMode {
             for attempt in 1...2 {
-                let request = await runAndSend(tool, arguments, router: router)
+                let request = await runAndClose(tool, arguments, router: router)
                 let mode = request?.mode
                 let replyToId = request?.replyTo?.id
                 #expect(mode == .forward, "forward \(attempt) must open a forward compose")
                 #expect(replyToId == header.id, "forward \(attempt) must forward the same email")
+                // A sent forward marks the original forwarded (`markOriginalAtQueue`).
+                try markOriginal(header.id, column: "isForwarded", in: db)
             }
+        }
+    }
+
+    @Test("A second agent forward of the same email, closed without sending, opens compose and reports it closed")
+    func secondForwardClosedReportsClosed() async throws {
+        let (ctx, db, translator, router) = try makeContext()
+        try TestDatabase.insertAccount(db)
+        try TestDatabase.insertFolder(db)
+        let header = try TestDatabase.insertMessageHeader(db, messageId: "msgRerun3", subject: "Hi", rfc822MessageId: "rfc-rerun-3")
+        await translator.seed(header.id, as: 33)
+        let tool = EmailForwardTool(context: ctx)
+        let arguments: [String: JSONValue] = [
+            "unique_id": .int(33),
+            "to": .array([.string("someone@example.com")]),
+            "body": .string("For you.")
+        ]
+
+        try await withNormalMode {
+            let first = await runAndClose(tool, arguments, router: router)
+            let firstOpened = first != nil
+            #expect(firstOpened, "the first forward must open compose")
+            try markOriginal(header.id, column: "isForwarded", in: db)
+            let second = await runAndClose(tool, arguments, router: router, outcome: .cancelled)
+            let mode = second?.mode
+            #expect(mode == .forward, "the second forward must open a forward compose")
         }
     }
 }

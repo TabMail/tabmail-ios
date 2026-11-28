@@ -1705,4 +1705,6 @@ test.
 `ComposeToolRerunTests.swift` (ios#1467): the real `EmailReplyTool` and `EmailForwardTool` run twice on the same email,
 and the user sends from each compose. The second run opens a compose of the same mode for the same email, as the
 first did; no tool answers that the email was already sent. A person may reply or forward twice, for example to add
-something they forgot.
+something they forgot. Between runs the original is marked replied or forwarded, as a sent reply marks it, so a refusal
+on that mark fails too. A second forward closed without sending opens its compose and the tool reports it closed. Each
+run replays the compose window's open and close calls, and every wait has a deadline.
