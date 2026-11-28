@@ -10,8 +10,9 @@ import Foundation
 /// or another). Apple asks an app to return to its signed-out state then.
 ///
 /// Invariants:
-/// - only Apple's `.revoked` state, for the Apple user id of the user who is still signed in when Apple answers,
-///   signs the person out; `.authorized`, `.notFound`, `.transferred` and an error do nothing. `.notFound` is also
+/// - only Apple's `.revoked` state signs the person out, and only while the session is still that user's Sign in
+///   with Apple session for the Apple user id Apple was asked about (the same TabMail user, and a token that still
+///   gives that Apple id: an email-code session of the same user, installed while Apple answered, is not signed out); `.authorized`, `.notFound`, `.transferred` and an error do nothing. `.notFound` is also
 ///   what a TabMail Apple account made with a different Apple Account than this device's gets, and that person
 ///   must stay signed in;
 /// - a session whose token gives no Apple user id (an email-code session, another provider) is never checked;
@@ -85,10 +86,12 @@ final class AppleCredentialRevokedCheck {
         }
         BackgroundSyncLogger.logDebug("[AppleRevokedCheck] Apple credential state: \(Self.name(of: state))")
         guard state == .revoked else { return }
-        // The one identity comparison, on the main actor, with no await between it and the sign-out: a session
-        // that moved to another user while Apple answered is not signed out.
-        guard readSession()?.userId == session.userId else {
-            BackgroundSyncLogger.logDebug("[AppleRevokedCheck] The session moved to another user while Apple answered; no sign-out")
+        // The one identity comparison, on the main actor, with no await between it and the sign-out: the session
+        // must still be the same user's Sign in with Apple session for this Apple id. One that moved to another
+        // user, or was replaced by an email-code session while Apple answered, is not signed out.
+        guard let current = readSession(), current.userId == session.userId,
+              AppleIDSignIn.appleUserID(accessToken: current.accessToken) == appleUserID else {
+            BackgroundSyncLogger.logDebug("[AppleRevokedCheck] The session changed while Apple answered; no sign-out")
             return
         }
         BackgroundSyncLogger.logDebug("[AppleRevokedCheck] Revoked: signing out")

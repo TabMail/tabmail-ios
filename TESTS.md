@@ -1613,11 +1613,13 @@ and lets OK work again when signing out fails on the device, never calling billi
 - **The check** (`AppleCredentialRevokedCheckTests`, stand-ins for Apple's provider, the session slot and the
   sign-out): `.revoked` asks Apple about the token's Apple id and signs out once; `.authorized`, `.notFound`,
   `.transferred` and an error do nothing; no session, an email-code session, another provider or a malformed token
-  never asks Apple; a session that moved to another user, or was signed out, while Apple answered is not signed out;
-  triggers while Apple answers and during the sign-out it causes are absorbed (one sign-out); a trigger after a
-  check ends runs a new one; `start()` returns before Apple answers.
+  never asks Apple; a session that moved to another user, was signed out, or was replaced by an email-code session of
+  the same user while Apple answered is not signed out, while a refreshed token of the same Apple session is;
+  triggers while Apple answers and during the sign-out it causes are absorbed (one sign-out), and once both end, a
+  new session's trigger runs a new check; `start()` returns before Apple answers. The suite is `.processGlobalState`.
 - **Logs** (`AppleCredentialRevokedCheckLogTests`, serialized, `.processGlobalState`): with debug logging on, the
-  state and the sign-out are logged and no line carries the Apple id or the token.
+  state, the sign-out and a changed session are logged and no line carries the Apple id or the token; with it off,
+  nothing is logged.
 - **Wiring** (`AppleCredentialRevokedCheckWiringTests`, source fence): the notice observer and the `.active` check
   with `initial: true` sit in the ready Group that mounts `RootView`, beside the unchanged notification-cleanup
   handler; the check is started in exactly those two places, never awaited, and not from `AppDelegate`; the

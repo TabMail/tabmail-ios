@@ -25,9 +25,12 @@ device or another), Apple reports the credential `.revoked` and asks the app to 
   foreground). `.revoked` persists, so a notice missed while the app was closed is read at the next open. The
   existing notification-cleanup handler is separate and unchanged.
 - **The check.** It reads the session's user id with the Apple id, asks
-  `ASAuthorizationAppleIDProvider().credentialState(forUserID:)`, and signs out only on `.revoked`, and only if the
-  session still belongs to the same TabMail user when Apple answers: one comparison on the main actor with no await
-  between it and `signOut()` (memory 124's subject rule). No session or no Apple id: Apple is not asked.
+  `ASAuthorizationAppleIDProvider().credentialState(forUserID:)`, and signs out only on `.revoked`, and only if,
+  when Apple answers, the session still belongs to the same TabMail user AND its current token still gives the same
+  Apple id: one comparison on the main actor with no await between it and `signOut()` (memory 124's subject rule).
+  The second half matters because an email-code sign-in of the same user, installed while Apple answered, keeps the
+  user id but its token gives no Apple id; that session is not signed out. A refreshed token of the same Apple
+  session still matches. No session or no Apple id: Apple is not asked.
 - **Single flight.** At most one check runs, until the `signOut()` it causes has returned; a trigger that arrives
   meanwhile is absorbed (safe because `.revoked` persists).
 - **The action.** The ordinary `TabMailAuthService.signOut()`: release the push registration, end the server
@@ -56,6 +59,10 @@ Apple Account deletion is covered here only if Apple then reports `.revoked`; ot
 - TabMail's own revoke during the failed age check's sign-out can post the notice while
   `RootView.signOutAfterFailedAgeCheck` is signing out, giving a second `signOut()` and the "Signed Out" alert that
   path otherwise hides. Rare and cosmetic; nothing is lost.
+- `TabMailAuthService.signOut()` calls are not serialized (ios#1682, P4, rare races). If the person taps Sign Out
+  while the check's sign-out is waiting on its push release, then completes a new sign-in within that window, the
+  check's sign-out deactivates the new session once. Signing in again ends it; nothing is lost. The fix belongs in
+  `signOut()` itself (one shared in-flight sign-out), not here.
 - A `credentialState` call that never returns holds the single flight until the next launch. A sign-out the notice
   started and the system suspended in the background completes or runs again at the next return.
 
@@ -64,10 +71,11 @@ Apple Account deletion is covered here only if Apple then reports `.revoked`; ot
 `AppleCredentialRevokedCheckTests.swift`: the claim reader (each Apple issuer with `oauth`; another issuer, `otp`
 only, no or malformed `amr`, no `user_metadata`, no or empty `sub`, malformed tokens); the check through stand-ins
 for Apple, the session slot and the sign-out (`.revoked` signs out once with the token's Apple id; other states
-and an error do nothing; no session or no Apple id never asks Apple; a change of user or a sign-out while Apple
-answers prevents the sign-out; triggers while Apple answers and during the sign-out are absorbed; a later trigger
-runs a new check; `start()` returns before Apple answers); a log check with debug logging on (no Apple id or token
-in any line); and a source fence over the two triggers (in the ready Group, `initial: true`, never awaited, not in
+and an error do nothing; no session or no Apple id never asks Apple; a change of user, an email-code session of the
+same user, or a sign-out while Apple answers prevents the sign-out, and a refreshed token of the same Apple session
+does not; triggers while Apple answers and during the sign-out are absorbed, and after both, a new session's check
+runs; `start()` returns before Apple answers); log checks (with debug logging on, no Apple id or token in any line,
+including the changed-session line; with it off, nothing is logged); and a source fence over the two triggers (in the ready Group, `initial: true`, never awaited, not in
 `AppDelegate`). `AppleSignInRevokeTests`' `isAppleAccount` cases pin the shared payload decode.
 
 Device checks before a release (log the state only, never the id): a fresh Apple sign-in reads `authorized`,

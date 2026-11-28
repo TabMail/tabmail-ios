@@ -161,13 +161,17 @@ private final class RevokedCheckHarness {
         )
     }
 
+    /// Opens the gate: the waiting answer goes on, and any later one does not wait.
     func releaseApple() {
+        holdApple = false
         let waiters = appleWaiters
         appleWaiters = []
         waiters.forEach { $0.resume() }
     }
 
+    /// Opens the gate: the waiting sign-out goes on, and any later one does not wait.
     func releaseSignOut() {
+        holdSignOut = false
         let waiters = signOutWaiters
         signOutWaiters = []
         waiters.forEach { $0.resume() }
@@ -182,7 +186,9 @@ private final class RevokedCheckHarness {
     }
 }
 
-@Suite("Sign in with Apple revoked: the check")
+/// `.processGlobalState`: these checks write `[AppleRevokedCheck]` lines through the process-wide log, so they never
+/// run while the log suite has debug logging on and reads that log.
+@Suite("Sign in with Apple revoked: the check", .processGlobalState)
 @MainActor
 struct AppleCredentialRevokedCheckTests {
     private static func appleSession(user: String = "user-1", sub: String = "apple-sub-1") throws
@@ -258,6 +264,29 @@ struct AppleCredentialRevokedCheckTests {
         #expect(harness.session?.userId == "user-2")
     }
 
+    @Test("The same user signed in again by email code while Apple answered: that session is not signed out")
+    func emailCodeSessionWhileAppleAnswered() async throws {
+        let harness = RevokedCheckHarness(session: try Self.appleSession(user: "user-1"))
+        let emailCode = try RevokedCheckTokens.token(
+            RevokedCheckTokens.claims(iss: "https://appleid.apple.com", sub: "apple-sub-1", amr: ["otp"]))
+        harness.whileAppleAnswers = { harness.session = (userId: "user-1", accessToken: emailCode) }
+        let task = try #require(harness.makeCheck().start())
+        await task.value
+        #expect(harness.asked == ["apple-sub-1"])
+        #expect(harness.signOuts == 0)
+        #expect(harness.session?.accessToken == emailCode)
+    }
+
+    @Test("A refreshed token of the same Apple session while Apple answered: still signed out")
+    func refreshedTokenWhileAppleAnswered() async throws {
+        let harness = RevokedCheckHarness(session: try Self.appleSession(user: "user-1", sub: "apple-sub-1"))
+        let refreshed = try RevokedCheckTokens.appleSession(sub: "apple-sub-1", iss: "https://account.apple.com")
+        harness.whileAppleAnswers = { harness.session = (userId: "user-1", accessToken: refreshed) }
+        let task = try #require(harness.makeCheck().start())
+        await task.value
+        #expect(harness.signOuts == 1)
+    }
+
     @Test("A sign-out elsewhere while Apple answered: no second sign-out")
     func signedOutWhileAppleAnswered() async throws {
         let harness = RevokedCheckHarness(session: try Self.appleSession())
@@ -276,15 +305,25 @@ struct AppleCredentialRevokedCheckTests {
         let task = try #require(check.start())
         await harness.settle { harness.appleIsWaiting }
         #expect(harness.appleIsWaiting)
-        #expect(check.start() == nil, "a trigger while Apple answers is absorbed")
+        let duringApple = check.start()
+        #expect(duringApple == nil, "a trigger while Apple answers is absorbed")
         harness.releaseApple()
         await harness.settle { harness.signOutIsWaiting }
         #expect(harness.signOutIsWaiting)
-        #expect(check.start() == nil, "a trigger during the sign-out handshake is absorbed")
+        let duringSignOut = check.start()
+        #expect(duringSignOut == nil, "a trigger during the sign-out handshake is absorbed")
         harness.releaseSignOut()
         await task.value
+        await duringApple?.value
+        await duringSignOut?.value
         #expect(harness.asked.count == 1)
         #expect(harness.signOuts == 1)
+        // Once the sign-out has returned, the next sign-in's trigger runs a new check.
+        harness.session = try Self.appleSession(user: "user-2", sub: "apple-sub-2")
+        let next = try #require(check.start(), "the flag cleared once the sign-out returned")
+        await next.value
+        #expect(harness.asked == ["apple-sub-1", "apple-sub-2"])
+        #expect(harness.signOuts == 2)
     }
 
     @Test("Once a check ends, the next trigger runs a new one")
@@ -339,11 +378,37 @@ struct AppleCredentialRevokedCheckLogTests {
             let task = try #require(harness.makeCheck().start())
             await task.value
         }
+        let replacement = "apple-sub-\(UUID().uuidString)"
+        let replacementToken = try RevokedCheckTokens.appleSession(sub: replacement)
+        let changed = RevokedCheckHarness(session: (userId: "user-1", accessToken: token))
+        changed.whileAppleAnswers = { changed.session = (userId: "user-2", accessToken: replacementToken) }
+        let changedTask = try #require(changed.makeCheck().start())
+        await changedTask.value
+        #expect(changed.signOuts == 0)
         let log = AppLogStore.read()
         #expect(log.contains("[AppleRevokedCheck] Apple credential state: authorized"), "debug logging was on")
         #expect(log.contains("[AppleRevokedCheck] Revoked: signing out"), "debug logging was on")
-        #expect(!log.contains(sub), "no log line carries the Apple user id")
-        #expect(!log.contains(token), "no log line carries the token")
+        #expect(log.contains("[AppleRevokedCheck] The session changed while Apple answered"), "debug logging was on")
+        for secret in [sub, token, replacement, replacementToken] {
+            #expect(!log.contains(secret), "no log line carries an Apple user id or a token")
+        }
+    }
+
+    @Test("With debug logging off, the check writes no line")
+    func nothingLoggedWhenOff() async throws {
+        let logURL = FileManager.default.temporaryDirectory.appendingPathComponent("applerevoked_off_\(UUID().uuidString).log")
+        AppLogStore.fileURLOverride.withLock { $0 = logURL }
+        DebugModeManager.loggingEnabledOverrideForTesting.withLock { $0 = false }
+        defer {
+            DebugModeManager.loggingEnabledOverrideForTesting.withLock { $0 = nil }
+            AppLogStore._resetForTesting()
+            try? FileManager.default.removeItem(at: logURL)
+        }
+        let harness = RevokedCheckHarness(session: (userId: "user-1", accessToken: try RevokedCheckTokens.appleSession(sub: "apple-sub-off")))
+        let task = try #require(harness.makeCheck().start())
+        await task.value
+        #expect(harness.signOuts == 1, "the check ran")
+        #expect(!AppLogStore.read().contains("[AppleRevokedCheck]"))
     }
 }
 
@@ -358,11 +423,11 @@ struct AppleCredentialRevokedCheckWiringTests {
         return raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// The modifiers of the ready Group: from `else if startup.isReady {` to the next `} else`.
+    /// The ready Group and its modifiers: from `else if startup.isReady {` to the outer `else if startup.isMigrating`.
     private static func readyGroup() throws -> String {
         let text = try source("TabMail/App/TabMailApp.swift")
         let start = try #require(text.range(of: "} else if startup.isReady { Group {"))
-        let end = try #require(text[start.upperBound...].range(of: "} else ")).lowerBound
+        let end = try #require(text[start.upperBound...].range(of: "} else if startup.isMigrating {")).lowerBound
         return String(text[start.upperBound..<end])
     }
 
