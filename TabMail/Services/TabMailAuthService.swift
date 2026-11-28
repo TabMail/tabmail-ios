@@ -158,7 +158,10 @@ final class TabMailAuthService {
     /// the dashboard shows its retry message and a second tap re-runs
     /// `completeSession`, with the handshake repeating idempotently.
     ///
-    /// Scope: this is the ordinary user-initiated path only. The
+    /// Scope: this is the ordinary sign-out, for a subject the server still
+    /// holds. Its callers are the dashboard's Sign Out button,
+    /// `RootView.signOutAfterFailedAgeCheck`, and `AppleCredentialRevokedCheck`
+    /// (Apple reported the Sign in with Apple credential revoked). The
     /// account-deletion flow and RootView's "account no longer available" path
     /// do NOT reach `signOut()` — they call `completeSession(mode: .deactivate)`
     /// directly and are deliberately outside this handshake, because they act on

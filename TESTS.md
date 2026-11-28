@@ -1603,6 +1603,28 @@ a code, ignores OK while one is under way, sends the decision for every account 
 through `RefusalExit.leave` with the account read first, signs out once and only after a sign-out decision,
 and lets OK work again when signing out fails on the device, never calling billing directly.
 
+## Sign in with Apple — a revoked credential signs the person out
+
+`AppleCredentialRevokedCheckTests.swift` (memory 166):
+- **The Apple user id in the access token** (`AppleUserIDClaimTests`): each Apple issuer with an `amr` method of
+  `oauth` gives `user_metadata.sub`, also beside other methods; another issuer (a look-alike host included), no
+  issuer, `otp` or `password` only, an empty or missing `amr`, `amr` as plain strings or without a `method` key,
+  no `user_metadata`, a missing, empty or non-text `sub`, and malformed tokens give nil.
+- **The check** (`AppleCredentialRevokedCheckTests`, stand-ins for Apple's provider, the session slot and the
+  sign-out): `.revoked` asks Apple about the token's Apple id and signs out once; `.authorized`, `.notFound`,
+  `.transferred` and an error do nothing; no session, an email-code session, another provider or a malformed token
+  never asks Apple; a session that moved to another user, or was signed out, while Apple answered is not signed out;
+  triggers while Apple answers and during the sign-out it causes are absorbed (one sign-out); a trigger after a
+  check ends runs a new one; `start()` returns before Apple answers.
+- **Logs** (`AppleCredentialRevokedCheckLogTests`, serialized, `.processGlobalState`): with debug logging on, the
+  state and the sign-out are logged and no line carries the Apple id or the token.
+- **Wiring** (`AppleCredentialRevokedCheckWiringTests`, source fence): the notice observer and the `.active` check
+  with `initial: true` sit in the ready Group that mounts `RootView`, beside the unchanged notification-cleanup
+  handler; the check is started in exactly those two places, never awaited, and not from `AppDelegate`; the
+  production check uses Apple's `credentialState(forUserID:)`, the Keychain session and `TabMailAuthService.signOut()`.
+- `AppleSignInRevokeTests`' `isAppleAccount` cases pin the payload decode the two readers share
+  (`AppleIDSignIn.claims(accessToken:)`).
+
 ## A failed SMTP STARTTLS upgrade keeps its cause
 
 `MailTransportEncryptionTests+STARTTLSFailures.swift` (part of `MailTransportEncryptionTests`, so serialized and
