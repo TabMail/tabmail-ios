@@ -2430,7 +2430,7 @@ struct EmailRenderPipelineTests {
         // sized + revealed as soon as the width is known. Once only.
         #expect(js.contains("requestFit: true"))
         #expect(js.contains("__tmFitRequested"))
-        #expect(js.contains("document.body.scrollHeight > 1"))
+        #expect(js.contains("window.__tmMeasureBodyHeight().h > 1"))
     }
 
     @Test("monitorHeightJS gates the first height post until fit() runs (no load flicker)")
@@ -3357,8 +3357,10 @@ struct EmailRenderPipelineTests {
         // inflated by a `min-height: 100vh` cascade that survives our
         // override. When rect < scroll, rect is what the user actually
         // sees on screen; we prefer it.
-        #expect(js.contains("document.body.scrollHeight"))
-        #expect(js.contains("document.body.getBoundingClientRect"))
+        // Both are read by the shared measure every height producer calls.
+        #expect(js.contains("window.__tmMeasureBodyHeight()"))
+        #expect(_measureBodyHeightJS.contains("body.scrollHeight"))
+        #expect(_measureBodyHeightJS.contains("body.getBoundingClientRect()"))
         // Payload has all four diagnostic fields.
         #expect(js.contains("h:"))
         #expect(js.contains("vp:"))

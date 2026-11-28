@@ -424,19 +424,6 @@ enum EmailHTMLWrapper {
                    can't re-promote overflow-y / recreate the inner-scroll
                    container that d242454 eliminated. */
                 display: flow-root;
-                /* Make <body> the containing block of every absolutely
-                   positioned element that has no positioned ancestor of its
-                   own, so that content counts in body.scrollHeight, the
-                   height the card is sized from. Without it such elements
-                   belong to the viewport, not the body: an email laid out
-                   entirely in absolutely positioned blocks (a report
-                   generator's export) measured scrollHeight=0 while its
-                   blocks reached 1070px, and opened to an empty card
-                   (ios#1680). The body starts at the viewport's top-left
-                   corner with the same width, so `top`/`left` offsets land
-                   where they did before; no z-index, so no new stacking
-                   context. */
-                position: relative;
                 -webkit-text-size-adjust: 100%;
                 color-scheme: light dark;
                 color: #15141a;

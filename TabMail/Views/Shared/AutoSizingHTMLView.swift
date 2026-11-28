@@ -614,7 +614,7 @@ private struct HTMLWebView: UIViewRepresentable {
         // never break every height producer. The optional per-WebView diagnostic
         // stamp runs in the same first script; the previous didFinish evaluation
         // raced Fireworks' t100 callback and produced [HeightDiag id=?].
-        let renderBootstrapJS = _userDisclosureOwnershipJS + (
+        let renderBootstrapJS = _userDisclosureOwnershipJS + _measureBodyHeightJS + (
             DebugModeManager.isLoggingEnabled()
                 ? "window.__tmDiagId='\(context.coordinator.webViewId)';"
                 : ""
@@ -3456,11 +3456,44 @@ window.__tmConsumeUserDisclosure = function() {
     return disclosure;
 };
 """
-internal let _consumeUserDisclosureExpression = "(typeof window.__tmConsumeUserDisclosure === 'function' ? window.__tmConsumeUserDisclosure() : { userDisclosure: false })"
+// The body's content height in CSS px, read by every height producer
+// (`monitorHeightJS`, `_postDisclosureHeightJS`, `fitViewportJS`'s widen
+// re-reads). Installed in the document-start bootstrap so they all share it.
+//
+// `h` is the body measurement (`monitorHeightJS`'s doc comment says why the
+// body and never `documentElement.scrollHeight`, which carries the viewport
+// floor). When the body box is empty (`h` is 0) and the email still has
+// content, every element is out of the body's flow: an email laid out
+// entirely in absolutely positioned blocks (a report generator's export,
+// ios#1680) puts them on the viewport, so body.scrollHeight never counts them
+// and the card stayed blank. Only in that case, `h` is the lowest bottom edge
+// of any rendered element below the body's top. Emails with in-flow content
+// keep the body measurement and pay nothing extra.
+internal let _measureBodyHeightJS = """
+window.__tmMeasureBodyHeight = function() {
+    var body = document.body;
+    var scroll = body.scrollHeight;
+    var box = body.getBoundingClientRect();
+    var rect = Math.ceil(box.height);
+    var h = rect > 0 && rect < scroll ? rect : scroll;
+    if (h <= 0) {
+        var all = body.getElementsByTagName('*');
+        var lowest = 0;
+        for (var i = 0; i < all.length; i++) {
+            var r = all[i].getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && r.bottom - box.top > lowest) lowest = r.bottom - box.top;
+        }
+        h = Math.ceil(lowest);
+    }
+    return { h: h, scroll: scroll, rect: rect };
+};
+"""
+internal let _consumeUserDisclosureExpression ="(typeof window.__tmConsumeUserDisclosure === 'function' ? window.__tmConsumeUserDisclosure() : { userDisclosure: false })"
 internal let _postDisclosureHeightJS = """
-var tmScroll = document.body.scrollHeight;
-var tmRect = Math.ceil(document.body.getBoundingClientRect().height);
-var tmHeight = tmRect > 0 && tmRect < tmScroll ? tmRect : tmScroll;
+var tmMeasured = window.__tmMeasureBodyHeight();
+var tmScroll = tmMeasured.scroll;
+var tmRect = tmMeasured.rect;
+var tmHeight = tmMeasured.h;
 var tmVp = window.__tmLayoutVp || window.__tmDeviceWidth || window.innerWidth;
 if (tmHeight > 0) {
     window.webkit.messageHandlers.heightChanged.postMessage({
@@ -5087,20 +5120,22 @@ private let monitorHeightJS = """
                 // frame is sized + revealed as soon as the width is known. fit()
                 // then re-posts the final height through this same function
                 // (with __tmFitDone set). Once only — guarded by __tmFitRequested.
-                if (document.body.scrollHeight > 1 && !window.__tmFitRequested) {
+                if (!window.__tmFitRequested && window.__tmMeasureBodyHeight().h > 1) {
                     window.__tmFitRequested = true;
                     try { window.webkit.messageHandlers.heightChanged.postMessage({ requestFit: true }); } catch(e) {}
                 }
                 return;
             }
-            var scroll = document.body.scrollHeight;
-            var rect = Math.ceil(document.body.getBoundingClientRect().height);
-            // Prefer bounding rect (actual rendered height) over scrollHeight
-            // (which includes any overflow-y scrollable area, e.g. from a
+            // window.__tmMeasureBodyHeight (_measureBodyHeightJS) prefers the
+            // bounding rect (actual rendered height) over scrollHeight (which
+            // includes any overflow-y scrollable area, e.g. from a
             // `min-height: 100vh` body cascade that survives our override).
             // They almost always agree; when they don't, rect is the visible
             // extent and what the user actually sees.
-            var h = rect > 0 && rect < scroll ? rect : scroll;
+            var measured = window.__tmMeasureBodyHeight();
+            var scroll = measured.scroll;
+            var rect = measured.rect;
+            var h = measured.h;
             // Prefer the widened layout viewport stored by fitViewportJS —
             // window.innerWidth is unreliable in iOS WebKit after a runtime
             // viewport-meta change (WebKit bug 170595). When not widened,
@@ -6656,9 +6691,10 @@ private let fitViewportJS: String = {
         // `if visualHeight != height` dedup, which is the right place.
         function postAfterWiden(stage) {
             try {
-                var scroll = document.body.scrollHeight;
-                var rect = Math.ceil(document.body.getBoundingClientRect().height);
-                var h = rect > 0 && rect < scroll ? rect : scroll;
+                var measured = window.__tmMeasureBodyHeight();
+                var scroll = measured.scroll;
+                var rect = measured.rect;
+                var h = measured.h;
                 var vp = window.__tmLayoutVp || window.innerWidth;
                 if (h > 0) {
                     log('postWiden(' + stage + ') firing: scroll=' + scroll + ' rect=' + rect + ' h=' + h + ' innerW=' + window.innerWidth);
