@@ -121,19 +121,45 @@ enum AppleIDSignIn {
     /// sheet. A missing or malformed token (not three non-empty segments), or one without the list, is not an
     /// Apple account.
     static func isAppleAccount(accessToken: String?) -> Bool {
-        guard let accessToken else { return false }
-        let parts = accessToken.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 3, !parts.contains(where: \.isEmpty) else { return false }
-        var base64 = String(parts[1])
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        while base64.count % 4 != 0 { base64.append("=") }
-        guard let payload = Data(base64Encoded: base64),
-              let claims = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+        guard let claims = claims(accessToken: accessToken),
               let appMetadata = claims["app_metadata"] as? [String: Any],
               let providers = appMetadata["providers"] as? [String] else {
             return false
         }
         return providers.contains("apple")
+    }
+
+    /// The issuers of Apple's identity tokens, as GoTrue's `IsAppleIssuer` lists them.
+    static let appleIssuers: Set<String> = ["https://appleid.apple.com", "https://account.apple.com"]
+
+    /// The Apple user id of a session that came from Sign in with Apple, read from the app's own access token
+    /// (decoded, not verified): `user_metadata.sub`, taken only when `user_metadata.iss` is an Apple issuer and
+    /// the token's `amr` holds an entry whose `method` is `oauth` (the session came from a provider sign-in).
+    /// An email-code session (`amr` `otp` only), another provider's metadata, or a missing or malformed token
+    /// gives nil. Nothing is stored.
+    static func appleUserID(accessToken: String?) -> String? {
+        guard let claims = claims(accessToken: accessToken),
+              let userMetadata = claims["user_metadata"] as? [String: Any],
+              let issuer = userMetadata["iss"] as? String, appleIssuers.contains(issuer),
+              let amr = claims["amr"] as? [[String: Any]],
+              amr.contains(where: { $0["method"] as? String == "oauth" }),
+              let sub = userMetadata["sub"] as? String, !sub.isEmpty else {
+            return nil
+        }
+        return sub
+    }
+
+    /// The payload of a JWT-shaped token as a JSON object, decoded and not verified. A missing token, one that
+    /// is not three non-empty segments, or a payload that is not base64url JSON of an object gives nil.
+    static func claims(accessToken: String?) -> [String: Any]? {
+        guard let accessToken else { return nil }
+        let parts = accessToken.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, !parts.contains(where: \.isEmpty) else { return nil }
+        var base64 = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while base64.count % 4 != 0 { base64.append("=") }
+        guard let payload = Data(base64Encoded: base64) else { return nil }
+        return try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
     }
 }
