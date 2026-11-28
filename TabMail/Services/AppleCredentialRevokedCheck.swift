@@ -14,7 +14,8 @@ import Foundation
 ///   with Apple session for the Apple user id Apple was asked about (the same TabMail user, and a token that still
 ///   gives that Apple id: an email-code session of the same user, installed while Apple answered, is not signed out); `.authorized`, `.notFound`, `.transferred` and an error do nothing. `.notFound` is also
 ///   what a TabMail Apple account made with a different Apple Account than this device's gets, and that person
-///   must stay signed in;
+///   must stay signed in. Apple sends `.notFound` with an error, so the async call throws and it takes the error
+///   branch;
 /// - a session whose token gives no Apple user id (an email-code session, another provider) is never checked;
 /// - nothing is stored, nothing is read from the database, and nothing is sent to TabMail's servers beyond the
 ///   ordinary sign-out (`TabMailAuthService.signOut()`); the only new call is Apple's own credential state;
