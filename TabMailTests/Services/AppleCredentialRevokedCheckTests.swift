@@ -118,6 +118,13 @@ struct AppleUserIDClaimTests {
 
 private struct AppleUnavailable: Error {}
 
+/// An error from Apple whose text carries an identifier, so a log line that interpolated the error would show it.
+private struct AppleErrorNamingTheAccount: LocalizedError, CustomStringConvertible {
+    let text: String
+    var description: String { text }
+    var errorDescription: String? { text }
+}
+
 /// A stand-in for Apple's provider, the session slot and the sign-out, recording what the check asked and did.
 /// `holdApple` and `holdSignOut` make the next answer or sign-out wait until the test releases it.
 @MainActor
@@ -277,6 +284,21 @@ struct AppleCredentialRevokedCheckTests {
         #expect(harness.session?.accessToken == emailCode)
     }
 
+    @Test("Each half of the identity check holds alone: another user with the same Apple id, or the same user with another Apple id, while Apple answered, is not signed out")
+    func eachIdentityHalfWhileAppleAnswered() async throws {
+        let sameAppleIDOtherUser = try Self.appleSession(user: "user-2", sub: "apple-sub-1")
+        let sameUserOtherAppleID = try Self.appleSession(user: "user-1", sub: "apple-sub-9")
+        for replacement in [sameAppleIDOtherUser, sameUserOtherAppleID] {
+            let harness = RevokedCheckHarness(session: try Self.appleSession(user: "user-1", sub: "apple-sub-1"))
+            harness.whileAppleAnswers = { harness.session = replacement }
+            let task = try #require(harness.makeCheck().start())
+            await task.value
+            #expect(harness.asked == ["apple-sub-1"], "\(replacement.userId)")
+            #expect(harness.signOuts == 0, "\(replacement.userId)")
+            #expect(harness.session?.accessToken == replacement.accessToken, "\(replacement.userId)")
+        }
+    }
+
     @Test("A refreshed token of the same Apple session while Apple answered: still signed out")
     func refreshedTokenWhileAppleAnswered() async throws {
         let harness = RevokedCheckHarness(session: try Self.appleSession(user: "user-1", sub: "apple-sub-1"))
@@ -369,8 +391,9 @@ struct AppleCredentialRevokedCheckLogTests {
             AppLogStore._resetForTesting()
             try? FileManager.default.removeItem(at: logURL)
         }
+        let errorText = "apple-error-\(UUID().uuidString)"
         let answers: [Result<AppleCredentialRevokedCheck.CredentialState, Error>] = [
-            .success(.authorized), .failure(AppleUnavailable()), .success(.revoked),
+            .success(.authorized), .failure(AppleErrorNamingTheAccount(text: errorText)), .success(.revoked),
         ]
         for answer in answers {
             let harness = RevokedCheckHarness(session: (userId: "user-1", accessToken: token))
@@ -385,11 +408,20 @@ struct AppleCredentialRevokedCheckLogTests {
         let changedTask = try #require(changed.makeCheck().start())
         await changedTask.value
         #expect(changed.signOuts == 0)
+        let emailCodeSub = "apple-sub-\(UUID().uuidString)"
+        let emailCodeToken = try RevokedCheckTokens.token(
+            RevokedCheckTokens.claims(iss: "https://appleid.apple.com", sub: emailCodeSub, amr: ["otp"]))
+        let emailCode = RevokedCheckHarness(session: (userId: "user-1", accessToken: emailCodeToken))
+        let emailCodeTask = try #require(emailCode.makeCheck().start())
+        await emailCodeTask.value
+        #expect(emailCode.asked.isEmpty)
         let log = AppLogStore.read()
         #expect(log.contains("[AppleRevokedCheck] Apple credential state: authorized"), "debug logging was on")
+        #expect(log.contains("[AppleRevokedCheck] Apple gave no credential state"), "the error branch ran")
         #expect(log.contains("[AppleRevokedCheck] Revoked: signing out"), "debug logging was on")
         #expect(log.contains("[AppleRevokedCheck] The session changed while Apple answered"), "debug logging was on")
-        for secret in [sub, token, replacement, replacementToken] {
+        #expect(log.contains("[AppleRevokedCheck] Skipped: the session did not come from Sign in with Apple"), "the skip branch ran")
+        for secret in [sub, token, replacement, replacementToken, errorText, emailCodeSub, emailCodeToken] {
             #expect(!log.contains(secret), "no log line carries an Apple user id or a token")
         }
     }
@@ -431,6 +463,16 @@ struct AppleCredentialRevokedCheckWiringTests {
         return String(text[start.upperBound..<end])
     }
 
+    /// The modifiers applied to the ready Group itself: everything after its conditional children close
+    /// (`#else RootView() #endif }`). A trigger inside a DEBUG-only scene would sit before that point.
+    private static func readyGroupModifiers() throws -> String {
+        let group = try readyGroup()
+        let childrenEnd = "#else RootView() #endif }"
+        #expect(count(childrenEnd, in: group) == 1, "the Group's children close once")
+        let end = try #require(group.range(of: childrenEnd)).upperBound
+        return String(group[end...])
+    }
+
     private static func count(_ needle: String, in text: String) -> Int {
         text.components(separatedBy: needle).count - 1
     }
@@ -455,6 +497,15 @@ struct AppleCredentialRevokedCheckWiringTests {
         #expect(Self.count(Self.observer, in: group) == 1)
         #expect(Self.count(Self.activeCheck, in: group) == 1)
         #expect(Self.count(Self.cleanup, in: group) == 1, "the existing cleanup handler is unchanged")
+    }
+
+    @Test("Both triggers are modifiers of the ready Group itself, so every build has them, not a DEBUG-only scene")
+    func triggersOnTheGroupItself() throws {
+        let modifiers = try Self.readyGroupModifiers()
+        let trimmed = modifiers.trimmingCharacters(in: .whitespaces)
+        #expect(trimmed.hasPrefix(".environment(navigationStore)"), "the slice starts at the Group's own modifiers")
+        #expect(Self.count(Self.observer, in: modifiers) == 1)
+        #expect(Self.count(Self.activeCheck, in: modifiers) == 1)
     }
 
     @Test("The check is started in exactly those two places, never awaited, and not from AppDelegate")

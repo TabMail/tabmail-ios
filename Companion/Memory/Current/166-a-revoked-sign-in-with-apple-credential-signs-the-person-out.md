@@ -72,10 +72,11 @@ Apple Account deletion is covered here only if Apple then reports `.revoked`; ot
 only, no or malformed `amr`, no `user_metadata`, no or empty `sub`, malformed tokens); the check through stand-ins
 for Apple, the session slot and the sign-out (`.revoked` signs out once with the token's Apple id; other states
 and an error do nothing; no session or no Apple id never asks Apple; a change of user, an email-code session of the
-same user, or a sign-out while Apple answers prevents the sign-out, and a refreshed token of the same Apple session
-does not; triggers while Apple answers and during the sign-out are absorbed, and after both, a new session's check
-runs; `start()` returns before Apple answers); log checks (with debug logging on, no Apple id or token in any line,
-including the changed-session line; with it off, nothing is logged); and a source fence over the two triggers (in the ready Group, `initial: true`, never awaited, not in
+same user, another user with the same Apple id, the same user with another Apple id, or a sign-out while Apple
+answers prevents the sign-out, and a refreshed token of the same Apple session does not; triggers while Apple answers and during the sign-out are absorbed, and after both, a new session's check
+runs; `start()` returns before Apple answers); log checks (with debug logging on, every branch runs, including Apple's error, the changed
+session and the email-code skip, and no line carries an Apple id, a token or the error's text; with it off, nothing
+is logged); and a source fence over the two triggers (modifiers of the ready Group itself, never a DEBUG-only scene, `initial: true`, never awaited, not in
 `AppDelegate`). `AppleSignInRevokeTests`' `isAppleAccount` cases pin the shared payload decode.
 
 Device checks before a release (log the state only, never the id): a fresh Apple sign-in reads `authorized`,

@@ -1614,15 +1614,17 @@ and lets OK work again when signing out fails on the device, never calling billi
   sign-out): `.revoked` asks Apple about the token's Apple id and signs out once; `.authorized`, `.notFound`,
   `.transferred` and an error do nothing; no session, an email-code session, another provider or a malformed token
   never asks Apple; a session that moved to another user, was signed out, or was replaced by an email-code session of
-  the same user while Apple answered is not signed out, while a refreshed token of the same Apple session is;
+  the same user while Apple answered is not signed out, nor is another user with the same Apple id or the same user
+  with another Apple id (each half of the identity check alone), while a refreshed token of the same Apple session is;
   triggers while Apple answers and during the sign-out it causes are absorbed (one sign-out), and once both end, a
   new session's trigger runs a new check; `start()` returns before Apple answers. The suite is `.processGlobalState`.
 - **Logs** (`AppleCredentialRevokedCheckLogTests`, serialized, `.processGlobalState`): with debug logging on, the
-  state, the sign-out and a changed session are logged and no line carries the Apple id or the token; with it off,
+  state, an error from Apple, the sign-out, a changed session and a skipped email-code session are logged (each
+  branch is checked to have run), and no line carries an Apple id, a token or the error's own text; with it off,
   nothing is logged.
 - **Wiring** (`AppleCredentialRevokedCheckWiringTests`, source fence): the notice observer and the `.active` check
   with `initial: true` sit in the ready Group that mounts `RootView`, beside the unchanged notification-cleanup
-  handler; the check is started in exactly those two places, never awaited, and not from `AppDelegate`; the
+  handler, as modifiers of the Group itself after its conditional children (never on a DEBUG-only scene); the check is started in exactly those two places, never awaited, and not from `AppDelegate`; the
   production check uses Apple's `credentialState(forUserID:)`, the Keychain session and `TabMailAuthService.signOut()`.
 - `AppleSignInRevokeTests`' `isAppleAccount` cases pin the payload decode the two readers share
   (`AppleIDSignIn.claims(accessToken:)`).
