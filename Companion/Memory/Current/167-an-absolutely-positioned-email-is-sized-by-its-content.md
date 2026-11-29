@@ -70,7 +70,8 @@ hidden 300px block reports its full rectangle, and its text its line box), so it
 section is closed and opening it changes nothing; there is no wakeup for `toggle`. The cost is
 blank space under a closed section, the same direction as clipped blocks. A `toggle` wakeup was
 built and then deleted when the probe showed the measure never changes on toggle. If a WebKit release stops laying out closed content, the measure case for it
-turns red before opened text could be cut off.
+turns red before opened text could be cut off. A sender rule that hides the closed content
+(`display: none`) removes its boxes, so opening it then grows the block with no wakeup: ios#1691 (P4).
 
 **The monitor keeps its same-height dedup.** `report()` still drops a measurement equal to the last
 height it posted (`h !== lastH`), as before this fix, so the everyday height path (every email with
@@ -98,6 +99,8 @@ rule it hides. The scan changes nothing for any email whose body has a height.
   one height changes the viewport that picks the other. Equal-height dropping cannot stop an
   alternation. This is not new: an in-flow email with such a query loops the same way through the
   body's size observer. It is traced from source, not seen in real mail: ios#1688 (P5).
+- Opening a sender `<details>` whose closed content the sender hides with `display: none`:
+  ios#1691 (P4).
 - A stale height after a width re-fit of fixed-size content, or after A -> B -> A: ios#1690 (P4;
   the monitor's dedup, kept on purpose, see above).
 - A height that arrives during a pinch-zoom is dropped by the native side and not replayed when the
@@ -119,9 +122,8 @@ rule it hides. The scan changes nothing for any email whose body has a height.
 - `lateImageResizesTheCard` (loaded, and failed with a `[src]` height so the growth is fixed): a
   src-less image inside a block gets its `src` after the card is sized, its `load`/`error` is
   witnessed, and the card follows while the body stays empty.
-- `imageBurstReadsOnce`: eight images settling together cost at most four height reads (one in
-  practice), a `load` event from a non-image reads nothing, and a later ninth settle gets its own
-  read and the card follows.
+- `imageBurstReadsOnce`: eight image `load` events in one turn cost exactly one height read, a
+  later one exactly one more, and a `load` event from a non-image none.
 - `quoteToggleResizesTheCard`: a real quote toggle inside an absolutely positioned block (body
   empty throughout); each click is one disclosure, and the card follows the block both ways.
 

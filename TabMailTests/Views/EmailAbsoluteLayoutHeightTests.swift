@@ -345,13 +345,14 @@ struct EmailAbsoluteLayoutHeightTests {
     }
 
     /// Every image the deferred loader swaps in settles at about the same time; the card must
-    /// follow them with one re-read, not one full walk per image. A load event from anything but
-    /// an image is not an image settling and reads nothing.
-    @Test("A burst of image settles re-reads the height once, and a non-image load reads nothing")
+    /// follow them with one re-read, not one full walk per image. The burst is dispatched in one
+    /// turn so the expected count is exact (the real load and error paths, and the card following
+    /// them, are `lateImageResizesTheCard`). A load event from anything but an image is not an
+    /// image settling and reads nothing.
+    @Test("A burst of image settles re-reads the height once, a later settle once more, and a non-image load not at all")
     func imageBurstReadsOnce() async throws {
         let count = 8
-        // One more image than the burst, for a later settle of its own.
-        let (hosted, before, _) = try await hostSizedBox(Self.lateImages(count + 1, alt: "", width: 50))
+        let (hosted, _, _) = try await hostSizedBox(Self.lateImages(count, alt: "", width: 50))
         defer { hosted.tearDown() }
         let webView = hosted.webView
         // Count the shared measure's calls from here on (every height producer calls it through
@@ -362,31 +363,29 @@ struct EmailAbsoluteLayoutHeightTests {
             window.__tmMeasureBodyHeight = function() { window.__tmTestMeasureCount++; return tmTestMeasure(); };
             'counting';
             """, in: RenderContentWorld.isolated)
+        func reads() async -> String {
+            await CanaryKit.eval(webView, "String(window.__tmTestMeasureCount)", in: RenderContentWorld.isolated)
+        }
 
         _ = await CanaryKit.eval(webView, "document.getElementById('box').dispatchEvent(new Event('load')); 'dispatched'")
         try await Task.sleep(for: .milliseconds(300))
-        #expect(await CanaryKit.eval(webView, "String(window.__tmTestMeasureCount)", in: RenderContentWorld.isolated) == "0",
-                "a load event from a block is not an image settling")
+        let afterBlock = await reads()
+        #expect(afterBlock == "0", "a load event from a block is not an image settling (\(afterBlock) reads)")
 
+        // Eight image settles in one turn share one pending re-read.
         _ = await CanaryKit.eval(webView, """
-            for (var i = 0; i < \(count); i++) document.getElementById('late' + i).setAttribute('src', '\(absoluteLayoutOnePixelPNG)');
-            'swapped';
+            for (var i = 0; i < \(count); i++) document.getElementById('late' + i).dispatchEvent(new Event('load'));
+            'dispatched';
             """)
-        _ = try await waitForBoxToGrow(webView, from: before, by: Double(count) * 50 - 1)
-        let (after, scale, held) = try await waitForCardToHold(hosted, "box", tries: 200)
-        #expect(held, "card is \(webView.bounds.height)pt tall; the grown block ends at \(after.bottom * scale)pt")
         try await Task.sleep(for: .milliseconds(300))
-        let reads = Int(await CanaryKit.eval(webView, "String(window.__tmTestMeasureCount)", in: RenderContentWorld.isolated)) ?? -1
-        #expect(reads >= 1 && reads <= count / 2, "\(count) image settles took \(reads) height reads")
+        let afterBurst = await reads()
+        #expect(afterBurst == "1", "\(count) image settles in one turn took \(afterBurst) height reads")
 
-        // A later settle after the burst gets its own re-read: the card follows the last image.
-        _ = await CanaryKit.eval(webView, "document.getElementById('late\(count)').setAttribute('src', '\(absoluteLayoutOnePixelPNG)'); 'swapped'")
-        let last = try await waitForBoxToGrow(webView, from: before, by: Double(count + 1) * 50 - 1)
-        let (_, lastScale, heldLast) = try await waitForCardToHold(hosted, "box", tries: 200)
-        #expect(heldLast, "card is \(webView.bounds.height)pt tall; after the last image the block ends at \(last.bottom * lastScale)pt")
+        // The slot cleared when that read ran, so a later settle gets its own.
+        _ = await CanaryKit.eval(webView, "document.getElementById('late0').dispatchEvent(new Event('load')); 'dispatched'")
         try await Task.sleep(for: .milliseconds(300))
-        let laterReads = Int(await CanaryKit.eval(webView, "String(window.__tmTestMeasureCount)", in: RenderContentWorld.isolated)) ?? -1
-        #expect(laterReads > reads, "the later settle was not re-read (\(laterReads) reads after \(reads))")
+        let afterLater = await reads()
+        #expect(afterLater == "2", "a later settle took the count from 1 to \(afterLater)")
     }
 
     /// A quote inside an absolutely positioned block: the body stays empty, so only the toggle's
