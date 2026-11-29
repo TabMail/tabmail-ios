@@ -6487,7 +6487,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 // floor its own sentence, and it keeps a server that offers no
                 // STARTTLS from staying `.queued` forever: `isTransientSendError`
                 // reads that bare `.tlsFailed` refusal as transient, so without the
-                // mapping the user would never get the Retry/Discard agency Outbox
+                // mapping the user would never get the Retry/Move to Drafts agency Outbox
                 // Rules 7/9 promise. Any other failed STARTTLS upgrade is judged by
                 // `AccountManager.isTransientSTARTTLSFailure`.
                 throw Self.mapTransportSecurityFailure(

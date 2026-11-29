@@ -874,7 +874,7 @@ extension AccountManager {
     /// check) is judged as the same error is on
     /// the implicit-TLS port 465, where it arrives bare: by
     /// `isTransientTransportText`. So a certificate that does not verify takes the
-    /// bounded strikes and ends Failed with Retry/Discard, as on 465, instead of
+    /// bounded strikes and ends Failed with Retry/Move to Drafts, as on 465, instead of
     /// staying queued for good. (A server below the TLS 1.2 floor never reaches
     /// here: `IMAPProvider.mapTransportSecurityFailure` names it first.)
     ///
