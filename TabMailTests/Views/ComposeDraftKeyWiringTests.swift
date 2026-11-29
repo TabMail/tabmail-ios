@@ -78,6 +78,8 @@ struct ComposeDraftKeyWiringTests {
         let branch = String(afterFailed[..<failedBranch.upperBound])
         #expect(branch.contains("draftReadState = .error"), "a failed read leaves the compose unable to save or send")
         #expect(!branch.contains("isHydratingPreparedDraft = false"), "nothing may be typed under a key that was never confirmed")
+        #expect(branch.contains("sendError = \"This draft did not finish loading. Close and reopen it to try again.\""),
+                "the person is told why the compose takes no input")
     }
 
     @Test("A key move registers the new id, unregisters the old one, then rebinds, in one step and only if still open")
@@ -91,6 +93,8 @@ struct ComposeDraftKeyWiringTests {
         let moveRange = try #require(resolver.range(of: steps), "register, unregister and rebind are adjacent, with no suspension between")
         #expect(openCheck.upperBound <= moveGuard.lowerBound, "a compose that closed during the read moves nothing")
         #expect(moveGuard.upperBound <= moveRange.lowerBound)
+        let afterCheck = String(resolver[openCheck.upperBound..<moveRange.upperBound])
+        #expect(!afterCheck.contains("await"), "nothing suspends between the close check and the move")
         #expect(Self.count("draftId = resolved", in: text) == 1)
     }
 
@@ -191,5 +195,24 @@ struct ComposeLifecycleDisappearanceTests {
         #expect(tracker.hasDisappeared)
         tracker.armFallback {}
         #expect(!tracker.hasDisappeared, "a reappeared compose loads again")
+    }
+}
+
+/// The parent tail of every reply and forward key a compose builds.
+@Suite("Compose parent key")
+@MainActor
+struct ComposeParentKeyTests {
+    @Test("A reply's parent key is the email's account and stable identity")
+    func parentKeyIsAccountAndStableId() {
+        let header = MessageHeader(
+            messageId: "42", subject: "Hello", from: "someone@example.com", fromAddress: "someone@example.com",
+            to: "user@example.com", date: Date(), snippet: "", folderId: "acc1:INBOX",
+            accountId: "acc1", folderPath: "INBOX", isInInbox: true)
+        let key = ComposeView.parentKey(of: header)
+        let expected = "acc1:\(header.stableId)"
+        #expect(key == expected)
+        let parent = Draft.replyKeyParent(draftKey: Draft.draftKey(replyTo: key, isForward: false, newId: nil), isForward: false)
+        #expect(parent?.accountId == "acc1")
+        #expect(parent?.stableId == header.stableId)
     }
 }

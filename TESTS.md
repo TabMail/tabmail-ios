@@ -1696,5 +1696,6 @@ a repeated appear keeps the key, and the key moves only when it differs; a faile
 Edit pill of such a compose stays closed while the gate is on (a prepared open keeps its pill); the view's appear and
 disappear hooks register, release and report the close in order; the resolver passes the compose's own parent and kind; a Drafts open asks the Outbox before the reload acts on the row, and
 the held-draft view offers Close only, with its Outbox message. `ComposeLifecycleDisappearanceTests` checks that
-the lifecycle tracker reports a close until the next appear. The hosted view's timing is not driven from a unit
+the lifecycle tracker reports a close until the next appear, and `ComposeParentKeyTests` that a reply's parent key is
+the email's account and stable identity. The hosted view's timing is not driven from a unit
 test.

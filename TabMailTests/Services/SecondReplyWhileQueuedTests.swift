@@ -18,9 +18,9 @@ enum SecondComposeKind: String, CaseIterable, Sendable {
 private let secondWhileQueuedCases: [(SecondComposeKind, Bool)] =
     SecondComposeKind.allCases.flatMap { kind in [(kind, false), (kind, true)] }
 
-/// A reply and a forward, each with the first sent from either account.
+/// Every kind again, each with the first sent from either account.
 private let secondAfterFailureCases: [(SecondComposeKind, Bool)] =
-    [SecondComposeKind.reply, .forward].flatMap { kind in [(kind, false), (kind, true)] }
+    SecondComposeKind.allCases.flatMap { kind in [(kind, false), (kind, true)] }
 
 /// Every state an Outbox row can be in while it still holds its draft.
 enum HeldOutboxState: String, CaseIterable, Sendable {
