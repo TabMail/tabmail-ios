@@ -16,8 +16,10 @@ final class OutboxActionController {
     enum Failure: Equatable, Sendable {
         case destructiveNotConfirmed
         /// The kept draft could not be returned, so nothing changed. `willSend`:
-        /// the row is queued, so the drain may still send it (a later failure can
-        /// still park it as failed); a failed row waits for Retry.
+        /// the write read the row as queued, so the drain may still send it (a
+        /// later failure can still park it as failed); a failed row waits for
+        /// Retry. Taken from the write, not from the row on screen, which can lag
+        /// a Retry or a send failure.
         case moveToDraftsNotConfirmed(willSend: Bool)
         case retryNotConfirmed
 
@@ -91,8 +93,8 @@ final class OutboxActionController {
             }
         case .refusedNotCancellable:
             failure = .destructiveNotConfirmed
-        case .refusedNotReturned:
-            failure = .moveToDraftsNotConfirmed(willSend: status == .queued)
+        case .refusedNotReturned(let willSend):
+            failure = .moveToDraftsNotConfirmed(willSend: willSend)
         }
     }
 

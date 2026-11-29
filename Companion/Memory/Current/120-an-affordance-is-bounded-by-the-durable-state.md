@@ -91,8 +91,11 @@ wrapper is deleted.
 in the same write, all or nothing (any failure rolls the whole write back and the row stays). The
 second action is renamed: `OutboxCancellationAction.discard` became `.moveToDrafts`, labelled "Move to
 Drafts" with the `doc` icon. The executor answers `moved`, `refusedNotCancellable` ("Couldn't update
-Outbox", as before) or `refusedNotReturned` ("Couldn't move to Drafts. The message is still in the
-Outbox."). The downgrade reasoning above is unchanged: both labels run the same confirmed write.
+Outbox", as before, also for a write that fails at its commit) or `refusedNotReturned` ("Couldn't move
+to Drafts. The message is still in the Outbox.", adding "and may still be sent." when the write read
+the row as queued; the status comes from the write, never from the rendered row, which can lag a
+Retry or a send failure). The downgrade reasoning above is unchanged: both labels run the same
+confirmed write.
 
 > **When a contract is ambiguous, look for a sibling affordance over the same durable state before
 > designing anything.** If one exists, the ambiguity is usually already resolved somewhere in the

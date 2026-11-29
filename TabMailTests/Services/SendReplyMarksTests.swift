@@ -700,7 +700,7 @@ struct SendReplyMarksTests {
             _ = try await pool.write { db in try Draft.deleteOne(db, key: draftId) }
             let tagsBeforeRefusal = try Self.queuedTags(pool)
             let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(queued.outboxId)
-            #expect(result == .refusedNotReturned)
+            #expect(result == .refusedNotReturned(willSend: true))
             let kept = try await pool.read { db in try OutboxMessage.fetchOne(db, key: queued.outboxId) }
             #expect(kept != nil, "a refused move must leave the send in the Outbox")
             let marksAfterRefusal = try Self.marks(pool, headerId: originalId)

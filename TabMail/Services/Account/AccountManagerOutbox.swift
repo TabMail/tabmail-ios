@@ -2131,9 +2131,11 @@ extension AccountManager {
         /// The draft row the deleted Outbox row kept, as that row named it (its
         /// draft id, account and generation). Nil when the row named none.
         let keptDraft: PendingSendService.RetainedDraftAuthority?
+        /// The deleted row's status as this write read it. Nil when refused.
+        let status: OutboxStatus?
 
         static let refused = HeldOutboxCancellation(
-            deleted: false, dir: nil, revertedOriginalHeaderId: nil, keptDraft: nil)
+            deleted: false, dir: nil, revertedOriginalHeaderId: nil, keptDraft: nil, status: nil)
     }
 
     /// The database half of `discardOutboxMessageConfirmed`, so it can join a
@@ -2158,7 +2160,7 @@ extension AccountManager {
         }
         return HeldOutboxCancellation(
             deleted: true, dir: msg.attachmentsDirName,
-            revertedOriginalHeaderId: reverted, keptDraft: keptDraft)
+            revertedOriginalHeaderId: reverted, keptDraft: keptDraft, status: msg.outboxStatus)
     }
 
     /// The work after an Outbox cancellation commits.
@@ -2230,7 +2232,9 @@ extension AccountManager {
         case refusedNotCancellable
         /// The kept draft could not be returned to Drafts, so nothing changed: the
         /// message is still in the Outbox with its words and attachments.
-        case refusedNotReturned
+        /// `willSend`: the row was queued when the write read it, so the drain may
+        /// still send it; false for a failed row, which waits for Retry.
+        case refusedNotReturned(willSend: Bool)
     }
 
     /// The Outbox row's swipe: cancel the row and return its kept draft to Drafts,
@@ -2251,11 +2255,16 @@ extension AccountManager {
                     db: db, messageId: messageId, authority: nil,
                     allowCancelWithoutReturn: false)
             }
-        } catch {
+        } catch let notReturned as KeptDraftNotReturned {
             // Rolled back: the row, its attachments and the original's marks are
-            // as they were.
-            BackgroundSyncLogger.logDebug("[Outbox] not moved to Drafts, still in the Outbox: \(error)")
-            return .refusedNotReturned
+            // as they were, at the status this write read.
+            BackgroundSyncLogger.logDebug("[Outbox] not moved to Drafts, still in the Outbox: \(notReturned)")
+            return .refusedNotReturned(willSend: notReturned.status == .queued)
+        } catch {
+            // The write failed before or at its commit, so the row's state was not
+            // confirmed: rolled back, nothing changed.
+            BackgroundSyncLogger.logDebug("[Outbox] move to Drafts not confirmed: \(error)")
+            return .refusedNotCancellable
         }
         guard outcome.cancel.deleted, let admission = outcome.admission else { return .refusedNotCancellable }
         finishOutboxCancellation(outcome.cancel)
@@ -2274,6 +2283,8 @@ extension AccountManager {
     /// The kept draft could not be returned, and the caller does not allow the
     /// cancellation alone: thrown inside the write so the whole write rolls back.
     struct KeptDraftNotReturned: Error {
+        /// The row's status as the write read it, before the rollback.
+        let status: OutboxStatus?
         let underlying: Error?
     }
 
@@ -2306,7 +2317,7 @@ extension AccountManager {
             }
         }
         if admission == nil && !allowCancelWithoutReturn {
-            throw KeptDraftNotReturned(underlying: returnError)
+            throw KeptDraftNotReturned(status: cancel.status, underlying: returnError)
         }
         return CancelReturningKeptDraft(cancel: cancel, admission: admission, returnError: returnError)
     }

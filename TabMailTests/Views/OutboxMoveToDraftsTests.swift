@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -230,8 +231,17 @@ struct OutboxMoveToDraftsTests {
         let words = "Here are the numbers for next quarter."
         let cursor = ComposeGenerationCursor(newEpoch: UUID().uuidString, initialExpectedPredecessor: nil)
         let sendingId = sendingAccount(shape, fixture)
-        let outbox = try await send(
-            fixture, draft(id, fixture, body: words, accountId: sendingId), cursor: cursor, shape: shape)
+        // Send keeps two attachment copies: the draft's, which the message keeps
+        // in Drafts, and the Outbox row's, which the move removes.
+        let draftDir = "outbox-move-draft-\(UUID().uuidString)"
+        defer { DraftAttachmentStorage.deleteAttachments(dirName: draftDir) }
+        let attachmentBytes = Data("Figures for the plan.".utf8)
+        try DraftAttachmentStorage.saveAttachments(
+            [DraftAttachment(filename: "figures.txt", mimeType: "text/plain", data: attachmentBytes)],
+            dirName: draftDir)
+        var sent = draft(id, fixture, body: words, accountId: sendingId)
+        sent.attachmentsDirName = draftDir
+        let outbox = try await send(fixture, sent, cursor: cursor, shape: shape)
         outboxId = outbox.id
 
         let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(outbox.id)
@@ -244,6 +254,10 @@ struct OutboxMoveToDraftsTests {
         let kept = try #require(keptAfter)
         #expect(kept.body == words)
         #expect(kept.instanceEpoch == cursor.newEpoch, "the move must keep the row's generation")
+        #expect(kept.attachmentsDirName == draftDir, "the message must keep its attachments in Drafts")
+        let reopened = try DraftAttachmentStorage.loadAttachments(dirName: kept.attachmentsDirName)
+        let reopenedBytes = reopened.map(\.data)
+        #expect(reopenedBytes == [attachmentBytes], "\(shape.rawValue): the draft's attachment must reopen")
         let listable = try await waitForListableEntry(fixture)
         #expect(listable.count == 1, "\(shape.rawValue): expected one listable Drafts entry, got \(listable.count)")
         guard listable.count == 1 else { return }
@@ -277,6 +291,8 @@ struct OutboxMoveToDraftsTests {
         case absent
         /// The provider already accepted the send.
         case sent
+        /// The write fails at its commit.
+        case commitRefused
     }
 
     @Test("A swipe that cannot return the message to Drafts changes nothing: the row, its attachments and the kept draft stay",
@@ -346,18 +362,25 @@ struct OutboxMoveToDraftsTests {
                     sql: "UPDATE outboxMessage SET sentAt = ? WHERE id = ?",
                     arguments: [Date(), outbox.id])
             }
+        case .commitRefused:
+            fixture.pool.add(transactionObserver: CommitRefuser(), extent: .databaseLifetime)
         }
         let rowBefore = try await rowState(fixture, outbox.id)
         try #require((rowBefore == nil) == (refusal == .absent), "precondition: the row is present unless absent")
         let draftBefore = try await keptDraft(fixture, id)
         let savesBefore = try await serverSaves(fixture, id).count
 
-        let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(outbox.id)
+        let (result, posted) = countingChangePosts {
+            AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(outbox.id)
+        }
 
-        let notCancellable: Set<Refusal> = [.sending, .absent, .sent]
+        // Not cancellable, or the write's outcome is not confirmed: the general
+        // refusal. Otherwise the row was read as queued, so it may still be sent.
+        let notCancellable: Set<Refusal> = [.sending, .absent, .sent, .commitRefused]
         let expected: AccountManager.OutboxMoveToDraftsResult =
-            notCancellable.contains(refusal) ? .refusedNotCancellable : .refusedNotReturned
+            notCancellable.contains(refusal) ? .refusedNotCancellable : .refusedNotReturned(willSend: true)
         #expect(result == expected, "\(refusal.rawValue): \(result)")
+        #expect(posted == 0, "\(refusal.rawValue): a refusal changed nothing, so it must announce no change")
         let stateAfter = try await rowState(fixture, outbox.id)
         #expect(stateAfter == rowBefore,
                 "\(refusal.rawValue): the row must stay as it was")
@@ -370,6 +393,99 @@ struct OutboxMoveToDraftsTests {
         #expect(entriesAfter.isEmpty, "\(refusal.rawValue): a Drafts entry was written")
         let savesAfter = try await serverSaves(fixture, id).count
         #expect(savesAfter == savesBefore)
+    }
+
+    /// Refuses the commit of any write that deletes an Outbox row.
+    private final class CommitRefuser: TransactionObserver, Sendable {
+        struct Refused: Error {}
+        private let deletingOutbox = Mutex(false)
+        func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool {
+            if case .delete(let table) = eventKind { return table == OutboxMessage.databaseTableName }
+            return false
+        }
+        func databaseDidChange(with event: DatabaseEvent) { deletingOutbox.withLock { $0 = true } }
+        func databaseWillCommit() throws {
+            if deletingOutbox.withLock({ $0 }) { throw Refused() }
+        }
+        func databaseDidCommit(_ db: Database) { deletingOutbox.withLock { $0 = false } }
+        func databaseDidRollback(_ db: Database) { deletingOutbox.withLock { $0 = false } }
+    }
+
+    /// Runs `body` and counts the change notices posted while it runs: the ones a
+    /// committed cancellation posts for the Outbox, the Inbox and the original.
+    private func countingChangePosts<T>(_ body: () -> T) -> (T, Int) {
+        let posts = Mutex(0)
+        let names: [Notification.Name] = [.backgroundDataDidChange, .inboxDataDidChange, .messageDataDidChange]
+        let tokens = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                posts.withLock { $0 += 1 }
+            }
+        }
+        defer { tokens.forEach { NotificationCenter.default.removeObserver($0) } }
+        let value = body()
+        return (value, posts.withLock { $0 })
+    }
+
+    // MARK: - The refusal's text follows the row as the write read it
+
+    /// The row on screen lags the database until the list refreshes.
+    enum StatusLag: String, CaseIterable, Sendable {
+        /// Shown failed; the user's Retry already queued it again.
+        case retriedAfterRender
+        /// Shown queued; a send failure already parked it as failed.
+        case failedAfterRender
+    }
+
+    @Test("A refused move says the message may still be sent exactly when the write read it as queued",
+          arguments: StatusLag.allCases)
+    func refusalTextFollowsTheStatusTheWriteRead(_ lag: StatusLag) async throws {
+        let fixture = try makeFixture()
+        var outboxId: String?
+        defer { finish(fixture, outboxId: outboxId) }
+        let id = draftId(.newMessage, fixture)
+        let cursor = ComposeGenerationCursor(newEpoch: UUID().uuidString, initialExpectedPredecessor: nil)
+        let shown: Shape = lag == .retriedAfterRender ? .failedRow : .newMessage
+        let outbox = try await send(
+            fixture, draft(id, fixture, body: "Words that must not be lost."), cursor: cursor, shape: shown)
+        outboxId = outbox.id
+        // A future hold keeps the drain from claiming the row while the test runs.
+        let hold = Date().addingTimeInterval(SyncConfig.outboxUndoHoldSeconds + SyncConfig.outboxClaimBufferSeconds)
+        try await fixture.pool.write { db in
+            try db.execute(sql: "UPDATE outboxMessage SET holdUntil = ? WHERE id = ?", arguments: [hold, outbox.id])
+        }
+        // The kept draft is gone, so the move is refused.
+        _ = try await fixture.pool.write { db in try Draft.deleteOne(db, key: id) }
+        switch lag {
+        case .retriedAfterRender:
+            let retried = AccountManager.shared.retryOutboxMessage(outbox.id)
+            try #require(retried, "precondition: Retry queued the row again")
+        case .failedAfterRender:
+            try await fixture.pool.write { db in
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET status = ? WHERE id = ?",
+                    arguments: [OutboxStatus.failed.rawValue, outbox.id])
+            }
+        }
+        let durableBefore = try await rowState(fixture, outbox.id)
+        let controller = OutboxActionController()
+
+        controller.attemptDestructive(
+            messageId: outbox.id,
+            presentedAction: .moveToDrafts,
+            status: outbox.outboxStatus,
+            sentAt: nil,
+            holdUntil: hold,
+            at: hold.addingTimeInterval(1),
+            cancelConfirmed: {
+                AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(outbox.id)
+            })
+
+        let expectedWillSend = lag == .retriedAfterRender
+        #expect(controller.failure == .moveToDraftsNotConfirmed(willSend: expectedWillSend), "\(lag.rawValue)")
+        let durableAfter = try await rowState(fixture, outbox.id)
+        #expect(durableAfter == durableBefore, "\(lag.rawValue): the row must stay as it was")
+        let expectedStatus = expectedWillSend ? OutboxStatus.queued.rawValue : OutboxStatus.failed.rawValue
+        #expect(durableAfter?.status == expectedStatus)
     }
 
     // MARK: - The same send's Undo toast

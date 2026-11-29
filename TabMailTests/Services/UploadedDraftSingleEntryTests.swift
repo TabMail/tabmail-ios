@@ -279,9 +279,23 @@ struct UploadedDraftSingleEntryTests {
         outbox.status = OutboxStatus.failed.rawValue
         let failed = outbox
         try await fixture.pool.write { db in try failed.insert(db) }
+        // The move's own server save: this draft, its generation, the sending
+        // account and the Drafts folder.
+        let draftId = uploaded.draftId
+        let epoch = uploaded.cursor.newEpoch
+        let accountId = fixture.accountId
+        let movesSaves: @Sendable (Database) throws -> Int = { db in
+            try PendingOperation.fetchAll(db).filter {
+                $0.type == .saveDraft && $0.draftId == draftId && $0.instanceEpoch == epoch
+                    && $0.accountId == accountId && $0.folderPath == Self.draftsPath
+            }.count
+        }
+        let savesBefore = try await fixture.pool.read(movesSaves)
 
         let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(failed.id)
         #expect(result == .moved)
+        let savesAfter = try await fixture.pool.read(movesSaves)
+        #expect(savesAfter == savesBefore + 1, "the move must queue its own server save: \(savesBefore) -> \(savesAfter)")
 
         try await expectOneEntryAndUpload(
             fixture, draftId: uploaded.draftId, serverHeaderId: uploaded.serverHeaderId,

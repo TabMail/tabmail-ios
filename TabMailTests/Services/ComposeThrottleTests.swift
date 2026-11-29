@@ -1289,7 +1289,7 @@ struct OutboxListCancellationInvariantTests {
             at: Date(),
             cancelConfirmed: {
                 calls += 1
-                return .refusedNotReturned
+                return .refusedNotReturned(willSend: false)
             })
 
         #expect(calls == 1, "non-vacuity: the row was eligible and the executor ran")
@@ -1315,9 +1315,29 @@ struct OutboxListCancellationInvariantTests {
                 sentAt: nil,
                 holdUntil: holdUntil,
                 at: instant,
-                cancelConfirmed: { .refusedNotReturned })
+                cancelConfirmed: { .refusedNotReturned(willSend: true) })
             #expect(controller.failure == .moveToDraftsNotConfirmed(willSend: true))
             #expect(controller.failure?.message == "The message is still in the Outbox and may still be sent.")
+        }
+    }
+
+    /// The row on screen can lag a Retry or a send failure, so the text comes
+    /// from the status the write read, never from the rendered row.
+    @Test("A refused move's text follows the write's answer, not the row on screen")
+    func notReturnedTextFollowsTheWriteNotTheRenderedRow() {
+        let holdUntil = Date().addingTimeInterval(-60)
+        for (shown, willSend) in [(OutboxStatus.failed, true), (.queued, false)] {
+            let controller = OutboxActionController()
+            controller.attemptDestructive(
+                messageId: "outbox-\(UUID().uuidString)",
+                presentedAction: .moveToDrafts,
+                status: shown,
+                sentAt: nil,
+                holdUntil: holdUntil,
+                at: Date(),
+                cancelConfirmed: { .refusedNotReturned(willSend: willSend) })
+            #expect(controller.failure == .moveToDraftsNotConfirmed(willSend: willSend),
+                    "shown \(shown.rawValue)")
         }
     }
 
@@ -1347,13 +1367,23 @@ struct OutboxListCancellationInvariantTests {
         let call = "AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(message.id)"
         #expect(outbox.components(separatedBy: call).count == 2)
         #expect(!outbox.contains("discardOutboxMessageConfirmed"))
-        #expect(outbox.contains("actionController.attemptDestructive( messageId: message.id,"))
-        // The executor is the synchronous call itself, so the cancellation
-        // commits in the gesture's turn, before the drain's claim.
-        let executor = [
-            "cancelConfirmed: { AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(message.id) } )",
+        // The trailing swipe button calls the controller directly in its action,
+        // with the synchronous call itself as the executor, so the cancellation
+        // commits in the gesture's turn, before the drain's claim; its label and
+        // icon are the action's own.
+        let trailingSwipe = [
+            ".swipeActions(edge: .trailing, allowsFullSwipe: true) { ",
+            "if let cancellationAction = heldState.action { ",
+            "Button(role: .destructive) { ",
+            "actionController.attemptDestructive( messageId: message.id, ",
+            "presentedAction: cancellationAction, status: message.outboxStatus, ",
+            "sentAt: message.sentAt, holdUntil: message.holdUntil, at: Date(), ",
+            "cancelConfirmed: { AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(message.id) } ) ",
+            "} label: { ",
+            "Label(cancellationAction.label, systemImage: cancellationAction.systemImage) ",
+            "} } }",
         ].joined()
-        #expect(outbox.components(separatedBy: executor).count == 2)
+        #expect(outbox.components(separatedBy: trailingSwipe).count == 2)
         let tips = try Self.normalizedSource("TabMail/Views/Components/AppTips.swift")
         #expect(tips.contains("Swipe right to retry a failed send. Swipe left to move it to Drafts."))
         #expect(!tips.contains("Swipe left to discard"))
