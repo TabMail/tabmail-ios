@@ -2034,11 +2034,12 @@ struct OptimisticSentProductionProbeTests {
         #expect(result.uidMigratedOldIds == (mode == .date ? [placeholder.messageId] : []),
                 "precondition: the listing leg under test ran")
         guard synced.headers.count == 1 else { return }
+        #expect(synced.headers[0].hasAttachments == attached, "the list shows the copy's paperclip")
 
         // The body fetch the body queues run for a row whose body is not complete.
         let fetcher = MockEmailProvider()
         await fetcher.setFetchMessageResult(FullMessageInfo(
-            header: copyHeader, htmlBody: nil, textBody: "Body",
+            header: copyHeader, htmlBody: nil, textBody: Self.serverBodyText,
             attachments: attached
                 ? [AttachmentInfo(filename: "report.txt", contentType: "text/plain", section: "2", size: 6, encoding: "base64")]
                 : []))
@@ -2057,7 +2058,16 @@ struct OptimisticSentProductionProbeTests {
         let body = try #require(stored, "the copy has a body")
         let filenames = body.attachments.map(\.filename)
         #expect(filenames == (attached ? ["report.txt"] : []))
+        // With attachments the server's body is shown; without, the body the
+        // send composed stays.
+        let html = body.htmlContent ?? ""
+        #expect(html.contains(Self.serverBodyText) == attached)
+        #expect(html.contains("Body") == !attached)
     }
+
+    /// The text of the server copy's body, distinct from the body the send
+    /// composes ("Body"), so a test can tell which one is stored.
+    private static let serverBodyText = "Fetched from the server"
 
     @Test("post-send optimistic insertion is idempotent when the RFC header already exists")
     func existingRfcHeaderSkipsTheOptimisticInsert() async throws {
