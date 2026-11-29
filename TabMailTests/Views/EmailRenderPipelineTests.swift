@@ -355,6 +355,17 @@ struct EmailRenderPipelineTests {
     // production the swap is deferred until after all documentEnd scripts.
     private static func widthPipelineHarness(trueWidth: Int) -> String {
         """
+        // `deferredImageLoadJS` reads `document.body`, `classList` and
+        // `parentElement` through prototype getters. This harness models no
+        // shadowed names, so each getter returns the node's own field (and an
+        // empty class list where the node models none).
+        function Node() {}
+        function Element() {}
+        function Document() {}
+        var _noClasses = { contains: function (c) { return false; } };
+        Object.defineProperty(Node.prototype, 'parentElement', { get: function () { return this.parentElement || null; } });
+        Object.defineProperty(Element.prototype, 'classList', { get: function () { return this.classList || _noClasses; } });
+        Object.defineProperty(Document.prototype, 'body', { get: function () { return this.body || null; } });
         var DEVICE_W = 288, TRUE_W = \(trueWidth), SKELETON_W = 326;
         var _vw = DEVICE_W;      // current layout viewport (CSS px) — driven by the meta
         var _msgs = [];
@@ -2708,19 +2719,48 @@ struct EmailRenderPipelineTests {
         var _previewMode = false, _selected = null, _bodyClasses = [];
         var _imgs = [], _rafQ = [], _timerQ = [], _logs = [];
         \(previewSetup)
+        // `deferredImageLoadJS` reads `document.body`, `classList` and
+        // `parentElement` through these prototype getters, never through the
+        // node. The real tree lives in `__parent` / `__classList` / `__body`,
+        // so an OWN property of the same name on a node stands in for a form
+        // control named like that built-in (HTML named access), exactly as
+        // WebKit's form and document named getters behave. The cascade model
+        // below reads the slots too: CSS never sees a named control.
+        //
+        // `_parentReads` counts the getter's calls; past `_parentReadLimit` it
+        // throws, so a walk that never ends fails the test instead of hanging
+        // the test process.
+        var _parentReads = 0, _parentReadLimit = \(DeferredImageLoadConfig.maxAncestorSteps * 8);
+        function Node() {}
+        function Element() {}
+        Element.prototype = Object.create(Node.prototype);
+        function Document() {}
+        Object.defineProperty(Node.prototype, 'parentElement', { get: function () {
+            if (++_parentReads > _parentReadLimit) throw new Error('ancestor walk did not end');
+            return this.__parent;
+        } });
+        Object.defineProperty(Element.prototype, 'classList', { get: function () { return this.__classList; } });
+        Object.defineProperty(Document.prototype, 'body', { get: function () { return this.__body; } });
         function _mkEl(tag, classes) {
             var list = (classes || '').split(' ').filter(function (c) { return c.length > 0; });
-            var el = {
-                tagName: tag, className: classes || '', parentElement: null, _attrs: {},
-                classList: { contains: function (c) { return list.indexOf(c) >= 0; } },
-                getAttribute: function (k) { return (k in el._attrs) ? el._attrs[k] : null; },
-                setAttribute: function (k, v) { el._attrs[k] = v; },
-                removeAttribute: function (k) { delete el._attrs[k]; },
-                hasAttribute: function (k) { return (k in el._attrs); }
-            };
+            var el = Object.create(Element.prototype);
+            el.tagName = tag;
+            el.className = classes || '';
+            el.__parent = null;
+            el._attrs = {};
+            el.__classList = { contains: function (c) { return list.indexOf(c) >= 0; } };
+            el.getAttribute = function (k) { return (k in el._attrs) ? el._attrs[k] : null; };
+            el.setAttribute = function (k, v) { el._attrs[k] = v; };
+            el.removeAttribute = function (k) { delete el._attrs[k]; };
+            el.hasAttribute = function (k) { return (k in el._attrs); };
             return el;
         }
-        function _append(parent, child) { child.parentElement = parent; return child; }
+        function _append(parent, child) { child.__parent = parent; return child; }
+        // Gives `el` an own property `name` holding `value`: what a form control
+        // named `name` inside the form `el` does to `el.name`.
+        function _nameControl(el, name, value) {
+            Object.defineProperty(el, name, { value: value, configurable: true });
+        }
         function _mkImg(parent, id) {
             var img = _mkEl('IMG', '');
             img._id = id;
@@ -2729,9 +2769,9 @@ struct EmailRenderPipelineTests {
             _imgs.push(img);
             return img;
         }
-        function _hasClass(el, c) { return !!(el && el.classList && el.classList.contains(c)); }
+        function _hasClass(el, c) { return !!(el && el.__classList && el.__classList.contains(c)); }
         var _body = _mkEl('BODY', '');
-        _body.classList = { contains: function (c) { return _bodyClasses.indexOf(c) >= 0; } };
+        _body.__classList = { contains: function (c) { return _bodyClasses.indexOf(c) >= 0; } };
         // The parent message's own body, and a COLLAPSED quote — the in-document
         // reveal ("Show quoted text") that a general visibility predicate would
         // strand. Both live in every message; the .eml sections do not.
@@ -2746,12 +2786,12 @@ struct EmailRenderPipelineTests {
                 if (_hasClass(el, 'tm-eml-section')) {
                     return el.getAttribute('data-filename') === _selected ? 'block' : 'none';
                 }
-                if (el.parentElement === _body) return 'none';   // > *:not(.tm-eml-section)
+                if (el.__parent === _body) return 'none';   // > *:not(.tm-eml-section)
                 if (_hasClass(el, 'tm-eml-headers')) return 'none';
             } else if (_hasClass(el, 'tm-eml-section')) {
                 return 'none';
             }
-            if (_hasClass(el, 'tm-quote-content') && _hasClass(el.parentElement, 'tm-collapsed')) {
+            if (_hasClass(el, 'tm-quote-content') && _hasClass(el.__parent, 'tm-collapsed')) {
                 return 'none';
             }
             // Not one of ours: the SENDER's stylesheet. Last, so an app rule
@@ -2759,14 +2799,13 @@ struct EmailRenderPipelineTests {
             if (el._senderHidden) return 'none';
             return 'block';
         }
-        var document = {
-            readyState: 'complete',
-            body: _body,
-            querySelectorAll: function (s) {
-                return _imgs.filter(function (im) {
-                    return im.hasAttribute('data-tmsrc') || im.hasAttribute('data-tmsrcset');
-                });
-            }
+        var document = Object.create(Document.prototype);
+        document.readyState = 'complete';
+        document.__body = _body;
+        document.querySelectorAll = function (s) {
+            return _imgs.filter(function (im) {
+                return im.hasAttribute('data-tmsrc') || im.hasAttribute('data-tmsrcset');
+            });
         };
         var window = {
             addEventListener: function () {},
@@ -3025,6 +3064,184 @@ struct EmailRenderPipelineTests {
             "_imgs.filter(function (im) { return im._id === 'emlA' && im.getAttribute('src') === 'https://example.com/emlA.png'; }).length"
         )?.toInt32()
         #expect(emlAFetched == 1)
+    }
+
+    /// Builds `<form>` holding one image under `parent` and gives the form the
+    /// named controls `name` stands for. `ctl.contains` throws like
+    /// `Node.contains` given a string, as WebKit's does.
+    private static func namedControlFormJS(
+        parent: String, imageId: String, name: ImageLoaderFormControlName
+    ) -> String {
+        let shadow: String
+        switch name {
+        case .email:
+            shadow = ""
+        case .classList:
+            shadow = "_nameControl(form, 'classList', ctl);"
+        case .parentElement:
+            shadow = "_nameControl(form, 'parentElement', ctl);"
+        case .classListAndParentElement:
+            shadow = "_nameControl(form, 'classList', ctl); _nameControl(form, 'parentElement', ctl);"
+        }
+        return """
+            (function () {
+                var form = _append(\(parent), _mkEl('FORM', ''));
+                var ctl = _append(form, _mkEl('INPUT', ''));
+                ctl.contains = function (other) {
+                    if (typeof other !== 'object') throw new TypeError("Argument 1 ('other') to Node.contains must be an instance of Node");
+                    return false;
+                };
+                \(shadow)
+                _mkImg(form, '\(imageId)');
+            })();
+            """
+    }
+
+    @Test("main view: an .eml section's image stays withheld whatever its form's controls are named",
+          arguments: ImageLoaderFormControlName.allCases)
+    func deferredSwapWithholdsSectionImageWhateverItsFormControlsAreNamed(_ name: ImageLoaderFormControlName) {
+        let ctx = makeHiddenSectionContext()
+        ctx.evaluateScript("""
+            var secC = _append(_body, _mkEl('DIV', 'tm-eml-section'));
+            secC._attrs['data-filename'] = 'c.eml';
+            """ + Self.namedControlFormJS(parent: "secC", imageId: "emlC", name: name))
+        #expect(ctx.exception == nil, "fixture threw: \(ctx.exception?.toString() ?? "")")
+        // The fixture is in the state it names: the section is hidden by our
+        // rule, and the form's own properties are the control where named.
+        #expect(ctx.evaluateScript("_display(secC)")?.toString() == "none")
+        let form = "_imgs[_imgs.length - 1].__parent"
+        let classListIsControl = ctx.evaluateScript("\(form).classList.tagName === 'INPUT'")?.toBool()
+        let parentIsControl = ctx.evaluateScript("\(form).parentElement.tagName === 'INPUT'")?.toBool()
+        #expect(classListIsControl == (name == .classList || name == .classListAndParentElement))
+        #expect(parentIsControl == (name == .parentElement || name == .classListAndParentElement))
+
+        ctx.evaluateScript("runPostPaint(); runFailsafe()")
+        #expect(ctx.exception == nil, "swap arms threw: \(ctx.exception?.toString() ?? "")")
+        #expect(fetchedIds(ctx) == "parent,quoted")
+        #expect(deferredIds(ctx) == "emlA,emlB,emlC")
+        let walkEnded = ctx.evaluateScript("_parentReads <= _parentReadLimit")?.toBool()
+        #expect(walkEnded == true)
+    }
+
+    @Test("an image in the message's own body still loads whatever its form's controls are named",
+          arguments: ImageLoaderFormControlName.allCases)
+    func deferredSwapLoadsBodyImageWhateverItsFormControlsAreNamed(_ name: ImageLoaderFormControlName) {
+        // The other direction: reading the real tree must not withhold an
+        // image the user can see.
+        let ctx = makeHiddenSectionContext()
+        ctx.evaluateScript("var bodyDiv = _append(_body, _mkEl('DIV', 'tm-email-body'));"
+            + Self.namedControlFormJS(parent: "bodyDiv", imageId: "form", name: name))
+        #expect(ctx.exception == nil, "fixture threw: \(ctx.exception?.toString() ?? "")")
+        ctx.evaluateScript("runPostPaint(); runFailsafe()")
+        #expect(ctx.exception == nil, "swap arms threw: \(ctx.exception?.toString() ?? "")")
+        #expect(fetchedIds(ctx) == "form,parent,quoted")
+        #expect(deferredIds(ctx) == "emlA,emlB")
+    }
+
+    @Test("preview sheet: the parent message stays withheld when an image is named body")
+    func deferredSwapPreviewWithholdsParentWhenAnImageIsNamedBody() {
+        // `<img name="body">` makes `document.body` that image. Read through
+        // the node, the direct-<body>-child arm would never match and the
+        // parent message's images would load behind the preview sheet.
+        let ctx = makeHiddenSectionContext(previewFilename: "a.eml")
+        ctx.evaluateScript("_nameControl(document, 'body', _mkEl('IMG', ''));")
+        #expect(ctx.exception == nil, "fixture threw: \(ctx.exception?.toString() ?? "")")
+        let bodyIsImage = ctx.evaluateScript("document.body.tagName === 'IMG'")?.toBool()
+        #expect(bodyIsImage == true)
+        ctx.evaluateScript("runPostPaint(); runFailsafe()")
+        #expect(ctx.exception == nil, "swap arms threw: \(ctx.exception?.toString() ?? "")")
+        #expect(fetchedIds(ctx) == "emlA")
+        #expect(deferredIds(ctx) == "emlB,parent,quoted")
+    }
+
+    /// An image `depth` nodes below `<body>`, counting itself: `depth - 1`
+    /// plain wrappers, then the image.
+    private static func nestedImageJS(depth: Int, imageId: String) -> String {
+        """
+        (function () {
+            var el = _body;
+            for (var i = 0; i < \(depth - 1); i++) el = _append(el, _mkEl('DIV', ''));
+            _mkImg(el, '\(imageId)');
+        })();
+        """
+    }
+
+    @Test("the ancestor walk is bounded: a chain within the limit loads, one node more is withheld")
+    func deferredSwapAncestorWalkIsBounded() {
+        let limit = DeferredImageLoadConfig.maxAncestorSteps
+        // Fixed, not derived from the limit: the deepest tree a real message
+        // reaches is WebKit's parser default of 512 plus our own wrappers, so
+        // an image this deep must load whatever the limit is set to.
+        let deepRealTree = 600
+        let ctx = makeHiddenSectionContext(includeEmlSections: false)
+        ctx.evaluateScript(Self.nestedImageJS(depth: limit, imageId: "atLimit")
+            + Self.nestedImageJS(depth: limit + 1, imageId: "pastLimit")
+            + Self.nestedImageJS(depth: deepRealTree, imageId: "deep"))
+        #expect(ctx.exception == nil, "fixture threw: \(ctx.exception?.toString() ?? "")")
+        ctx.evaluateScript("runPostPaint(); runFailsafe()")
+        #expect(ctx.exception == nil, "swap arms threw: \(ctx.exception?.toString() ?? "")")
+        #expect(fetchedIds(ctx) == "atLimit,deep,parent,quoted")
+        #expect(deferredIds(ctx) == "pastLimit")
+    }
+
+    @Test("an ancestor chain that never reaches the body is withheld, and the walk ends")
+    func deferredSwapWithholdsImageWhoseAncestorsLoop() {
+        let ctx = makeHiddenSectionContext(includeEmlSections: false)
+        ctx.evaluateScript("""
+            var loopA = _mkEl('DIV', ''), loopB = _mkEl('DIV', '');
+            loopA.__parent = loopB;
+            loopB.__parent = loopA;
+            _mkImg(loopA, 'looped');
+            """)
+        #expect(ctx.exception == nil, "fixture threw: \(ctx.exception?.toString() ?? "")")
+        ctx.evaluateScript("runPostPaint(); runFailsafe()")
+        #expect(ctx.exception == nil, "swap arms threw: \(ctx.exception?.toString() ?? "")")
+        #expect(fetchedIds(ctx) == "parent,quoted")
+        #expect(deferredIds(ctx) == "looped")
+        let walkEnded = ctx.evaluateScript("_parentReads <= _parentReadLimit")?.toBool()
+        #expect(walkEnded == true)
+    }
+
+    @Test("a throw inside the section check withholds that image and the loop goes on")
+    func deferredSwapSectionCheckFailsClosed() {
+        // `getComputedStyle` throwing for one governed node: before this the
+        // check answered "visible" and the image loaded. `emlA` also carries a
+        // deferred srcset, so both URL paths are observed, and a visible image
+        // (`late`) comes AFTER it in document order, so a swap that stopped at
+        // the throw would leave `late` unloaded.
+        let ctx = makeHiddenSectionContext()
+        ctx.evaluateScript("""
+            _imgs.filter(function (im) { return im._id === 'emlA'; })[0]._attrs['data-tmsrcset'] = 'https://example.com/emlA-2x.png 2x';
+            _mkImg(_append(_body, _mkEl('DIV', 'tm-email-body')), 'late');
+            var _realStyle = window.getComputedStyle;
+            window.getComputedStyle = function (el) {
+                if (el.getAttribute('data-filename') === 'a.eml') throw new Error('style unavailable');
+                return _realStyle(el);
+            };
+            function emlAState() {
+                var im = _imgs.filter(function (i) { return i._id === 'emlA'; })[0];
+                return [im.getAttribute('data-tmsrc'), im.getAttribute('data-tmsrcset'),
+                        String(im.hasAttribute('src')), String(im.hasAttribute('srcset')),
+                        im.getAttribute('data-tmwithheld')].join('|');
+            }
+            """)
+        #expect(ctx.exception == nil, "fixture threw: \(ctx.exception?.toString() ?? "")")
+        let withheldState = "https://example.com/emlA.png|https://example.com/emlA-2x.png 2x|false|false|1"
+
+        // One callback alone already loads the image after the throwing one.
+        ctx.evaluateScript("runPostPaint()")
+        #expect(ctx.exception == nil, "post-paint threw: \(ctx.exception?.toString() ?? "")")
+        #expect(fetchedIds(ctx) == "late,parent,quoted")
+        #expect(deferredIds(ctx) == "emlA,emlB")
+        let afterPostPaint = ctx.evaluateScript("emlAState()")?.toString()
+        #expect(afterPostPaint == withheldState)
+
+        ctx.evaluateScript("runFailsafe()")
+        #expect(ctx.exception == nil, "failsafe threw: \(ctx.exception?.toString() ?? "")")
+        #expect(fetchedIds(ctx) == "late,parent,quoted")
+        #expect(deferredIds(ctx) == "emlA,emlB")
+        let afterFailsafe = ctx.evaluateScript("emlAState()")?.toString()
+        #expect(afterFailsafe == withheldState)
     }
 
     @Test("the swapped/withheld census is emitted per trigger, and only under the debug gate")
@@ -5627,4 +5844,12 @@ struct RenderPathLogSinkTests {
                     """)
         }
     }
+}
+
+/// Names a form control may take inside a message, for the remote image
+/// loader's section check. `email` is the control: an ordinary name shadows
+/// nothing.
+enum ImageLoaderFormControlName: String, CaseIterable, CustomTestStringConvertible {
+    case email, classList, parentElement, classListAndParentElement
+    var testDescription: String { rawValue }
 }
