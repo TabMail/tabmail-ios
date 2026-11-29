@@ -2384,6 +2384,9 @@ struct EmailRenderPipelineTests {
         function requestAnimationFrame(fn) { fn(); }
         function setTimeout(fn, t) { fn(); }
         """)
+        // The shared height measure the render bootstrap installs at document start;
+        // fitViewportJS's delayed re-reads call it.
+        ctx.evaluateScript(_measureBodyHeightJS)
         #expect(ctx.exception == nil, "harness threw: \(ctx.exception?.toString() ?? "")")
         return ctx
     }
@@ -2403,6 +2406,28 @@ struct EmailRenderPipelineTests {
         #expect(layoutVp(ctx) == 0)
         let metaContent = ctx.evaluateScript("_meta._content")?.toString() ?? ""
         #expect(metaContent.contains("device-width"))
+    }
+
+    @Test("A widen's delayed re-reads post the content height of an email whose body box is empty")
+    func fitViewportPostWidenMeasuresAnEmptyBody() {
+        // ios#1680: every block is out of flow (absolutely positioned), so the body box is
+        // empty, and the 490px table ends 640px down. The re-reads after the widen must post
+        // that height at the widened viewport; a body-only read is 0 and posts nothing.
+        let ctx = makeClipAwareContext(scrollerOverflowX: nil)
+        ctx.evaluateScript("""
+            document.body.scrollHeight = 0;
+            document.body.getBoundingClientRect = function () { return { left: 0, right: _vw, width: _vw, height: 0, top: 0, bottom: 0 }; };
+            scroller.getBoundingClientRect = function () { return { left: 0, right: 286, width: 286, height: 0, top: 0, bottom: 0 }; };
+            table.getBoundingClientRect = function () { return { left: 0, right: 490, width: 490, height: 100, top: 540, bottom: 640 }; };
+            """)
+        ctx.evaluateScript("window.__tmDeviceWidth = 288;" + _fitViewportJS)
+        #expect(ctx.exception == nil, "fit threw: \(ctx.exception?.toString() ?? "")")
+        #expect(layoutVp(ctx) == 490)
+        let posts = ctx.evaluateScript("""
+            JSON.stringify(_msgs.filter(function (m) { return typeof m.source === 'string' && m.source.indexOf('postWiden-') === 0; })
+                                .map(function (m) { return [m.h, m.vp]; }))
+            """)?.toString()
+        #expect(posts == "[[640,490],[640,490],[640,490]]", "post-widen re-reads: \(posts ?? "nil")")
     }
 
     @Test("measureMaxRight still widens the SAME overflow with no clipping ancestor (regression guard)")
@@ -3383,14 +3408,6 @@ struct EmailRenderPipelineTests {
     func monitorUsesMessageHandler() {
         let js = _monitorHeightJS
         #expect(js.contains("window.webkit.messageHandlers.heightChanged.postMessage"))
-    }
-
-    @Test("monitorHeightJS debounces identical heights")
-    func monitorDebouncesSameHeight() {
-        let js = _monitorHeightJS
-        // Don't post if height didn't change — avoids churning the
-        // SwiftUI binding for no-op ResizeObserver fires.
-        #expect(js.contains("h !== lastH"))
     }
 
     // MARK: - Safety: no removed escape hatches

@@ -30,43 +30,14 @@ private let absoluteLayoutMeasureCases: [AbsoluteLayoutMeasureCase] = [
         ready: "block",
         premise: "String(document.body.getBoundingClientRect().top >= 40)",
         expected: "String(Math.ceil(document.getElementById('block').getBoundingClientRect().bottom + scrollY))"),
-    // A positioned block that clips its overflow paints nothing below its own bottom.
+    // The measure reads boxes, not paint: a block cut off by its parent's overflow still counts
+    // in full. The cost is blank space under the parent; the measure never cuts content off.
     AbsoluteLayoutMeasureCase(
-        name: "a block clipped by its positioned parent counts only to the parent's bottom",
+        name: "a block clipped by its parent still counts in full, so nothing is ever cut off",
         html: #"<div id="clipper" style="position:absolute;top:0;left:0;width:200px;height:300px;overflow:hidden"><div id="inner" style="position:absolute;top:250px;left:0;width:200px;height:400px;background:#00c000">Placeholder clipped</div></div>"#,
         ready: "inner",
         premise: "String(document.getElementById('inner').getBoundingClientRect().bottom > document.getElementById('clipper').getBoundingClientRect().bottom + 100)",
-        expected: "String(Math.ceil(document.getElementById('clipper').getBoundingClientRect().bottom + scrollY))"),
-    // A static parent that clips does not hold an absolutely positioned child: the child
-    // paints in full, so it counts in full.
-    AbsoluteLayoutMeasureCase(
-        name: "a block escapes a clipping parent that is not positioned",
-        html: #"<div style="overflow:hidden"><div id="block" style="position:absolute;top:0;left:0;width:200px;height:500px;background:#00c000">Placeholder escaped</div></div>"#,
-        ready: "block",
-        premise: "'true'",
-        expected: "String(Math.ceil(document.getElementById('block').getBoundingClientRect().bottom + scrollY))"),
-    // A `display: contents` wrapper has no box, so its `position` holds nothing: the block
-    // still belongs to the viewport and escapes the static clipping parent.
-    AbsoluteLayoutMeasureCase(
-        name: "a boxless positioned wrapper does not put a block under a static clip",
-        html: #"<div style="overflow:hidden"><div style="display:contents;position:relative"><div id="block" style="position:absolute;top:0;left:0;width:200px;height:500px;background:#00c000">Placeholder escaped</div></div></div>"#,
-        ready: "block",
-        premise: "'true'",
-        expected: "String(Math.ceil(document.getElementById('block').getBoundingClientRect().bottom + scrollY))"),
-    // A transformed parent holds even a fixed child, so its clip cuts the child off.
-    AbsoluteLayoutMeasureCase(
-        name: "a fixed block inside a transformed clipping parent counts only to the parent's bottom",
-        html: #"<div id="clipper" style="position:absolute;top:0;left:0;width:200px;height:120px;overflow:hidden;transform:translateX(0)"><div id="pinned" style="position:fixed;top:600px;left:0;width:200px;height:100px;background:#00c000">Placeholder pinned</div></div>"#,
-        ready: "pinned",
-        premise: "String(document.getElementById('pinned').getBoundingClientRect().bottom > document.getElementById('clipper').getBoundingClientRect().bottom + 100)",
-        expected: "String(Math.ceil(document.getElementById('clipper').getBoundingClientRect().bottom + scrollY))"),
-    // Control: a fixed block with no transformed parent escapes every clip and counts in full.
-    AbsoluteLayoutMeasureCase(
-        name: "a fixed block with no transformed parent counts in full",
-        html: #"<div style="position:absolute;top:0;left:0;width:200px;height:120px;overflow:hidden"><div id="pinned" style="position:fixed;top:600px;left:0;width:200px;height:100px;background:#00c000">Placeholder pinned</div></div>"#,
-        ready: "pinned",
-        premise: "'true'",
-        expected: "String(Math.ceil(document.getElementById('pinned').getBoundingClientRect().bottom + scrollY))"),
+        expected: "String(Math.ceil(document.getElementById('inner').getBoundingClientRect().bottom + scrollY))"),
     // Control: nothing rendered, nothing to size; the measure stays 0 and posts nothing.
     AbsoluteLayoutMeasureCase(
         name: "an email with nothing rendered measures 0",
@@ -82,11 +53,37 @@ private let absoluteLayoutMeasureCases: [AbsoluteLayoutMeasureCase] = [
         ready: "flow",
         premise: "String(document.body.getBoundingClientRect().height > 0 && document.body.getBoundingClientRect().height < 400)",
         expected: "String(Math.ceil(document.body.getBoundingClientRect().height))"),
+    // Control: when the body's box is shorter than its scroll height (a negative margin pulls
+    // the box up past its content), the measure keeps the box height, as before.
+    AbsoluteLayoutMeasureCase(
+        name: "an in-flow body shorter than its scroll height keeps the box height",
+        html: #"<div id="flow" style="height:100px;margin-bottom:-60px">Placeholder line</div>"#,
+        ready: "flow",
+        premise: "String(Math.ceil(document.body.getBoundingClientRect().height) > 0 && Math.ceil(document.body.getBoundingClientRect().height) < document.body.scrollHeight)",
+        expected: "String(Math.ceil(document.body.getBoundingClientRect().height))"),
 ]
 
 /// A 1x1 PNG: drawn into a 200px-wide box it is 200px tall once it has loaded. At file scope
 /// because a `@Test` argument list cannot name a static member of its own suite.
 private let absoluteLayoutOnePixelPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+/// A late image and how it changes its block once it settles. The failed image gets its own
+/// height from `[src]` (a broken image's fallback box is WebKit's own business), so the
+/// block's growth does not depend on how WebKit draws the fallback.
+struct AbsoluteLayoutLateImageCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let src: String
+    let style: String
+    /// The event the image fires when it settles.
+    let event: String
+    var testDescription: String { name }
+}
+
+private let absoluteLayoutLateImageCases = [
+    AbsoluteLayoutLateImageCase(name: "an image that loads", src: absoluteLayoutOnePixelPNG, style: "", event: "load"),
+    AbsoluteLayoutLateImageCase(name: "an image that fails", src: "data:image/png;base64,AAAA",
+                                style: "<style>#late0[src]{height:250px !important}</style>", event: "error"),
+]
 
 /// An email laid out entirely in absolutely positioned blocks (a report generator's export:
 /// `div.<class> div {position:absolute}`, each section a `div` with `top`/`left`/`width`/`height`)
@@ -302,15 +299,27 @@ struct EmailAbsoluteLayoutHeightTests {
 
     /// A late image that loads, and one that fails: either way the block changes size while the
     /// body stays empty, so its size observer never fires.
-    @Test("A remote image that settles late and changes a block resizes the card", arguments: [absoluteLayoutOnePixelPNG, "data:image/png;base64,AAAA"])
-    func lateImageResizesTheCard(_ src: String) async throws {
-        let (hosted, before, beforeScale) = try await hostSizedBox(Self.lateImages(1, alt: "Placeholder late image", width: 200))
+    @Test("A remote image that settles late and changes a block resizes the card", arguments: absoluteLayoutLateImageCases)
+    func lateImageResizesTheCard(_ lateCase: AbsoluteLayoutLateImageCase) async throws {
+        let (hosted, before, beforeScale) = try await hostSizedBox(lateCase.style + Self.lateImages(1, alt: "Placeholder late image", width: 200))
         defer { hosted.tearDown() }
         let webView = hosted.webView
         try #require(Double(webView.bounds.height) < (before.bottom + 100) * beforeScale - 1,
                      "the card (\(webView.bounds.height)pt) already holds the grown block, so the test would prove nothing")
 
-        _ = await CanaryKit.eval(webView, "document.getElementById('late0').setAttribute('src', '\(src)'); 'swapped'")
+        // Witness the settle event itself, so a pass means the image really loaded or failed.
+        _ = await CanaryKit.eval(webView, """
+            window.__tmTestSettled = '';
+            document.getElementById('late0').addEventListener('\(lateCase.event)', function () { window.__tmTestSettled = '\(lateCase.event)'; });
+            'listening';
+            """, in: RenderContentWorld.isolated)
+        _ = await CanaryKit.eval(webView, "document.getElementById('late0').setAttribute('src', '\(lateCase.src)'); 'swapped'")
+        var fired = ""
+        for _ in 0..<200 where fired != lateCase.event {
+            fired = await CanaryKit.eval(webView, "String(window.__tmTestSettled)", in: RenderContentWorld.isolated)
+            if fired != lateCase.event { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        try #require(fired == lateCase.event, "the image never fired '\(lateCase.event)'")
         _ = try await waitForBoxToGrow(webView, from: before, by: 100)
         #expect(await CanaryKit.eval(webView, "String(document.body.getBoundingClientRect().height)") == "0",
                 "the body must stay empty, or its own size observer would carry the change")
@@ -325,7 +334,8 @@ struct EmailAbsoluteLayoutHeightTests {
     @Test("A burst of image settles re-reads the height once, and a non-image load reads nothing")
     func imageBurstReadsOnce() async throws {
         let count = 8
-        let (hosted, before, _) = try await hostSizedBox(Self.lateImages(count, alt: "", width: 50))
+        // One more image than the burst, for a later settle of its own.
+        let (hosted, before, _) = try await hostSizedBox(Self.lateImages(count + 1, alt: "", width: 50))
         defer { hosted.tearDown() }
         let webView = hosted.webView
         // Count the shared measure's calls from here on (every height producer calls it through
@@ -352,6 +362,15 @@ struct EmailAbsoluteLayoutHeightTests {
         try await Task.sleep(for: .milliseconds(300))
         let reads = Int(await CanaryKit.eval(webView, "String(window.__tmTestMeasureCount)", in: RenderContentWorld.isolated)) ?? -1
         #expect(reads >= 1 && reads <= count / 2, "\(count) image settles took \(reads) height reads")
+
+        // A later settle after the burst gets its own re-read: the card follows the last image.
+        _ = await CanaryKit.eval(webView, "document.getElementById('late\(count)').setAttribute('src', '\(absoluteLayoutOnePixelPNG)'); 'swapped'")
+        let last = try await waitForBoxToGrow(webView, from: before, by: Double(count + 1) * 50 - 1)
+        let (_, lastScale, heldLast) = try await waitForCardToHold(hosted, "box", tries: 200)
+        #expect(heldLast, "card is \(webView.bounds.height)pt tall; after the last image the block ends at \(last.bottom * lastScale)pt")
+        try await Task.sleep(for: .milliseconds(300))
+        let laterReads = Int(await CanaryKit.eval(webView, "String(window.__tmTestMeasureCount)", in: RenderContentWorld.isolated)) ?? -1
+        #expect(laterReads > reads, "the later settle was not re-read (\(laterReads) reads after \(reads))")
     }
 
     /// A width re-fit of fixed-size content keeps its CSS height but changes the layout viewport,
@@ -378,6 +397,42 @@ struct EmailAbsoluteLayoutHeightTests {
             return abs(Double(webView.bounds.height) - expected) <= 1
         }
         #expect(resized, "card is \(webView.bounds.height)pt; \(h)px at a \(newVp)px viewport on a \(width)pt card is \(expected)pt")
+    }
+
+    /// The card's height changes through another producer (a quote or invite toggle posts its
+    /// own height), then the content returns to its earlier height and an image settle wakes the
+    /// monitor. The return must apply even though it equals what the monitor itself last posted.
+    @Test("A height that returns to an earlier value after another producer changed the card still applies")
+    func heightReturningToAnEarlierValueApplies() async throws {
+        // The image sits out of the way (1px, at the top), so its load changes nothing but wakes
+        // the monitor. 200px wide: no widen, so CSS px and points are 1:1.
+        let html = #"<div id="box" style="position:absolute;top:0;left:0;width:200px;height:300px;background:#00c000"><img id="late0" alt="" style="position:absolute;top:0;left:0;width:1px"></div>"#
+        let (hosted, _, scale) = try await hostSizedBox(html)
+        defer { hosted.tearDown() }
+        let webView = hosted.webView
+        try #require(scale == 1, "the block was scaled (\(scale)), so the heights below are not 1:1")
+        let heightA = Double(webView.bounds.height)
+
+        // B: the block grows and the disclosure producer posts it.
+        _ = await CanaryKit.eval(webView, """
+            document.getElementById('box').style.height = '500px';
+            \(_postDisclosureHeightJS)
+            'posted';
+            """, in: RenderContentWorld.isolated)
+        let atB = await CanaryKit.waitUntil(5) {
+            hosted.window.layoutIfNeeded()
+            return abs(Double(webView.bounds.height) - 500) <= 1
+        }
+        try #require(atB, "the disclosure post did not take the card to 500pt (it is \(webView.bounds.height)pt)")
+
+        // Back to A: the block shrinks and an image settles.
+        _ = await CanaryKit.eval(webView, "document.getElementById('box').style.height = '300px'; 'shrunk'")
+        _ = await CanaryKit.eval(webView, "document.getElementById('late0').setAttribute('src', '\(absoluteLayoutOnePixelPNG)'); 'swapped'")
+        let backAtA = await CanaryKit.waitUntil(5) {
+            hosted.window.layoutIfNeeded()
+            return abs(Double(webView.bounds.height) - heightA) <= 1
+        }
+        #expect(backAtA, "card is \(webView.bounds.height)pt; the block is back to \(heightA)pt")
     }
 
     /// A quote inside an absolutely positioned block: the body stays empty, so only the toggle's
