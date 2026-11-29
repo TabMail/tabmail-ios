@@ -618,6 +618,9 @@ struct SendReplyMarksTests {
         /// The same swipe when the kept draft is gone: refused, so the send and
         /// the original's marks stay as Send left them.
         case outboxMoveRefusedKeptDraftGone
+        /// The same swipe when taking back the original's changes fails: refused
+        /// as unconfirmed, and nothing changed.
+        case outboxMoveRefusedRevertFails
     }
 
     /// The whole path: Send through `queueSend`, then each production removal,
@@ -709,6 +712,30 @@ struct SendReplyMarksTests {
             #expect(tagsAfterRefusal == tagsBeforeRefusal, "a refused move must queue no tag change: \(tagsAfterRefusal)")
             let postedAtRefusal = posts.withLock { $0 }
             #expect(postedAtRefusal == 0, "a refused move changed nothing, so it must not announce a change")
+            return
+        case .outboxMoveRefusedRevertFails:
+            try await pool.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER refuse_original_revert BEFORE UPDATE ON \(MessageHeader.databaseTableName)
+                    WHEN OLD.id = '\(originalId)'
+                    BEGIN SELECT RAISE(ABORT, 'refused for the test'); END
+                    """)
+            }
+            let tagsBeforeRefusal = try Self.queuedTags(pool)
+            let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(queued.outboxId)
+            #expect(result == .refusedNotCancellable)
+            let kept = try await pool.read { db in try OutboxMessage.fetchOne(db, key: queued.outboxId) }
+            #expect(kept != nil, "an unconfirmed move must leave the send in the Outbox")
+            let marksAfterRefusal = try Self.marks(pool, headerId: originalId)
+            #expect(marksAfterRefusal == held, "an unconfirmed move must leave Send's marks: \(marksAfterRefusal)")
+            let tagsAfterRefusal = try Self.queuedTags(pool)
+            #expect(tagsAfterRefusal == tagsBeforeRefusal, "an unconfirmed move must queue no tag change: \(tagsAfterRefusal)")
+            let entries = try await pool.read { db in
+                try MessageHeader.filter(Column("folderId") == "\(accountId):Drafts").fetchCount(db)
+            }
+            #expect(entries == 0, "an unconfirmed move must write no Drafts entry")
+            let postedAtRefusal = posts.withLock { $0 }
+            #expect(postedAtRefusal == 0, "an unconfirmed move changed nothing, so it must not announce a change")
             return
         }
 

@@ -1384,6 +1384,28 @@ struct OutboxListCancellationInvariantTests {
             "} } }",
         ].joined()
         #expect(outbox.components(separatedBy: trailingSwipe).count == 2)
+        // The list owns the controller, every row reports through it, and its
+        // alert shows the failure's own title and message.
+        #expect(outbox.contains("@State private var actionController = OutboxActionController()"))
+        #expect(outbox.contains("OutboxRow(message: msg, actionController: actionController)"))
+        let alert = [
+            ".alert(actionController.failure?.title ?? \"Couldn't update Outbox\", isPresented: Binding( ",
+            "get: { actionController.failure != nil }, ",
+            "set: { if !$0 { actionController.dismissFailure() } } )) { ",
+            "Button(\"OK\", role: .cancel) { actionController.dismissFailure() } ",
+            "} message: { Text(actionController.failure?.message ?? \"\") }",
+        ].joined()
+        #expect(outbox.components(separatedBy: alert).count == 2)
+        // The Drafts work runs only after the write committed a move: scheduled
+        // after the guard on the write's outcome, never inside the write.
+        let manager = try Self.normalizedSource("TabMail/Services/Account/AccountManagerOutbox.swift")
+        let afterCommit = [
+            "guard outcome.cancel.deleted, let admission = outcome.admission else { return .refusedNotCancellable } ",
+            "finishOutboxCancellation(outcome.cancel) ",
+            "Task { await self.finishDraftsAdmission(admission) } ",
+            "return .moved }",
+        ].joined()
+        #expect(manager.components(separatedBy: afterCommit).count == 2)
         let tips = try Self.normalizedSource("TabMail/Views/Components/AppTips.swift")
         #expect(tips.contains("Swipe right to retry a failed send. Swipe left to move it to Drafts."))
         #expect(!tips.contains("Swipe left to discard"))

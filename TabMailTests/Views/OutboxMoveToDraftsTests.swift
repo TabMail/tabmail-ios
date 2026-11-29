@@ -281,6 +281,9 @@ struct OutboxMoveToDraftsTests {
         case keptDraftDeletedThroughUploadedCopy
         /// The return's server save cannot be written.
         case serverSaveRefused
+        /// The kept row's own save through the draft store cannot be written
+        /// (the Drafts admission alone may not stand in for it).
+        case keptDraftSaveRefused
         /// The row names no draft.
         case noDraftId
         /// The row names its draft but no generation.
@@ -339,6 +342,13 @@ struct OutboxMoveToDraftsTests {
             try await fixture.pool.write { db in
                 try db.execute(sql: """
                     CREATE TRIGGER refuse_draft_save BEFORE INSERT ON pendingOperation
+                    BEGIN SELECT RAISE(ABORT, 'refused for the test'); END
+                    """)
+            }
+        case .keptDraftSaveRefused:
+            try await fixture.pool.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER refuse_kept_draft_save BEFORE UPDATE ON draft
                     BEGIN SELECT RAISE(ABORT, 'refused for the test'); END
                     """)
             }
