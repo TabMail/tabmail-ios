@@ -4005,8 +4005,8 @@ private let collapseICSJS = """
 ///   - `userDisclosure`: true after app-owned quote/invite chrome was
 ///     toggled, so native disarms its opening anchor before applying `h`
 /// Swift converts the height to device points with
-/// `bounds.width / vp` and sets `@State height`, dropping a message whose
-/// point height equals the applied one. Content-only measurement.
+/// `bounds.width / vp` and sets `@State height`. One message per real
+/// layout change, content-only measurement.
 ///
 /// NOT `max(body.scrollHeight, documentElement.scrollHeight)` — that
 /// includes the layout-viewport-height floor. NOT `scrollView.contentSize.height`
@@ -5106,6 +5106,7 @@ private var eatGutterMarginsJS: String {
 internal var _monitorHeightJS: String { monitorHeightJS }
 private let monitorHeightJS = """
     (function() {
+        var lastH = 0;
         // Defense-in-depth scroll pin. The webview is sized to content height
         // and the parent SwiftUI ScrollView owns scrolling, so <body> must
         // never hold a vertical scroll offset. overflow-x:clip on html/body
@@ -5165,15 +5166,8 @@ private let monitorHeightJS = """
             // window.innerWidth only before the first fit() has stamped it
             // (initial documentEnd report).
             var vp = window.__tmLayoutVp || window.__tmDeviceWidth || window.innerWidth;
-            // Every positive measurement posts; Swift's handleHeightMessage
-            // drops one whose point height equals the applied height. No
-            // dedup here: other producers (_postDisclosureHeightJS,
-            // fitViewportJS's postAfterWiden) change the applied height
-            // without this function seeing it, and a width re-fit of
-            // fixed-size content keeps its CSS height while its point height
-            // changes, so a private "same as last time" check here dropped
-            // real changes (ios#1680).
-            if (h > 0) {
+            if (h > 0 && h !== lastH) {
+                lastH = h;
                 try {
                     window.webkit.messageHandlers.heightChanged.postMessage({
                         ...\(_consumeUserDisclosureExpression),
@@ -5220,7 +5214,7 @@ private let monitorHeightJS = """
         // later. It matters most when the body box is empty (an email made
         // only of absolutely positioned blocks, ios#1680): there the body
         // never resizes, RO stays silent, and this is the only wakeup when a
-        // late image grows a block. Each fire goes through Swift's equal-height
+        // late image grows a block. Each fire goes through report()'s lastH
         // dedup, so no spam if the height didn't actually change. A burst of
         // settles (the deferred loader swaps every remote image in one pass)
         // shares one pending re-read: report() then measures once for the
@@ -5336,8 +5330,8 @@ private var fixImageAspectRatioJS: String {
         function fixAndReport(img) {
             if (tmFixImgAspect(img, log)) {
                 // Height changed to the true ratio — nudge the height monitor so
-                // the webview frame resizes. An unchanged height is dropped by
-                // Swift; one-shot per image (flag), and once corrected the ratio
+                // the webview frame resizes. Deduped by monitorHeightJS's lastH
+                // guard; one-shot per image (flag), and once corrected the ratio
                 // matches so it cannot re-fire.
                 try { if (window.__tmReportHeight) window.__tmReportHeight(); } catch(_) {}
             }
@@ -6710,10 +6704,10 @@ private let fitViewportJS: String = {
         // with a stale body.scrollHeight (Fireworks repro: RO reports
         // 4191 but body settles to 4349 ~100ms later) and never re-fire.
         //
-        // Each scheduled callback posts the message directly with `source`
-        // flagged. Historical: the previous version (calling
-        // __tmReportHeight, which then deduped on its own last height; that
-        // dedup was later removed, ios#1680) produced ZERO extra posts in 7/7 Fireworks
+        // Each scheduled callback BYPASSES monitorHeightJS's lastH dedup
+        // by posting the message directly with `source` flagged. Necessary
+        // because the previous version (calling __tmReportHeight, which
+        // dedups on lastH) produced ZERO extra posts in 7/7 Fireworks
         // opens — either the setTimeouts didn't fire (timer throttling
         // when the WebView is briefly off-screen during sheet present),
         // or body.scrollHeight was still 4191 at fire time. The

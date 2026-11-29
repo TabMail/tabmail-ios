@@ -3439,6 +3439,14 @@ struct EmailRenderPipelineTests {
         #expect(js.contains("window.webkit.messageHandlers.heightChanged.postMessage"))
     }
 
+    @Test("monitorHeightJS debounces identical heights")
+    func monitorDebouncesSameHeight() {
+        let js = _monitorHeightJS
+        // Don't post if height didn't change — avoids churning the
+        // SwiftUI binding for no-op ResizeObserver fires.
+        #expect(js.contains("h !== lastH"))
+    }
+
     // MARK: - Safety: no removed escape hatches
 
     @Test("No +24pt overshoot bandaid re-introduced in monitorHeightJS")
