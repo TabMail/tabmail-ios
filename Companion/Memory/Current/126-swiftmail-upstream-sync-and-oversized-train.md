@@ -584,3 +584,25 @@ serializer that writes recipients:
   token only inside NIOSSL's `handshakeFailed(` rendering, so the same token in a host name (the host-name check
   repeats it) or in a server's reply is not a TLS-floor refusal. The app's end-to-end tests run both through the pinned library, so a
   wording change upstream fails them at the next re-pin. Detail: `IOS-TLS-002`, amendment 2026-11-28.
+
+## 2026-11-29 — fork main is a pure upstream mirror again (`e89c14d`)
+
+- Upstream merged both of our series: the search series (`f34a6da`..`64b294d`) as #339 (`f100f8b`, patch-identical),
+  and the STARTTLS error-detail series (`e4f5f9f`..`5f21d26`) as #346 (`d7e1f6b`), with the same source changes plus
+  a journal note and a test-only `Int32(SHUT_WR)` cast for Linux. Fork `main` was reset to upstream `e89c14d` with no
+  deviation replayed (no open upstream PR of ours). `5f21d26`, the previous pin, stays fetchable through the fork
+  branch `fix/smtp-starttls-error-detail`.
+- Collision check of the source delta `5f21d26..e89c14d` (#341, #344, #347; #349 is CI only):
+  - #341 adds `IMAPServer.init(minimumCommandTimeoutSeconds:)`, default 0, which leaves every wait as before
+    (greeting 5 s, AUTHENTICATE 10 s, command and handler timeouts, pipelined fetch, IDLE entry). The app does not
+    pass it, so no sync wait changes. Upstream added it for a server answering NAMESPACE in just over 5 s; adopting
+    it would be a sync timing change and needs its own decision.
+  - #344 reuses one formatter per envelope date format. Top-level dates are unchanged. An embedded message's
+    envelope now uses the same parser as the top level (no-time-zone forms, US named zones, month case), so the
+    forwarded-message header block (`IMAPFetchMapping.envelope(of:)`) may show a date where it was blank. A date
+    that parsed before is unchanged.
+  - #347 adds `MailCertificateVerificationPolicy.customRoots` and the types `MailCertificate` and
+    `MailCertificateError`. The app never switches over the policy and keeps the defaults (`MailTransportPolicy`),
+    and no app type shares those names.
+  - The SMTP sources are unchanged, so every text the app's STARTTLS classification reads (`IOS-TLS-002`) is the same.
+- App and NSE pin `e89c14d160f2d9e80a17ff0cccc6cf31cc4ca953` (`project.yml` and the root `Package.resolved`).
