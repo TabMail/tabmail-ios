@@ -15,7 +15,7 @@ private let temporaryRefusalNamingTheFloorToken =
     "454 4.7.0 TLS not available: " + IMAPProvider.tlsProtocolVersionAlert
 
 /// **The system property: a send to an SMTP server whose STARTTLS upgrade can
-/// never succeed ends Failed with Retry/Discard instead of staying queued for
+/// never succeed ends Failed with Retry/Move to Drafts instead of staying queued for
 /// good; a server below the TLS 1.2 floor is named; a failure that can clear by
 /// itself keeps the send queued with no strike.**
 ///

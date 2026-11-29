@@ -1025,7 +1025,7 @@ private final class HostedOutboxDeadlineHarness {
 /// Pins the exact production view-driver and parent-owned feedback controller.
 /// `OutboxRowDeadlineRefreshDriver` owns the one-shot `invalidationAt` task and
 /// the hosted-row test exercises its render connection rather than a replica of
-/// its policy. Gesture tests cover both the safe Cancel→Discard downgrade and the
+/// its policy. Gesture tests cover both the safe Cancel→Move to Drafts downgrade and the
 /// refusal directions. A refusal is never a dead swipe.
 @Suite("Outbox list cancellation shares the durable buffered deadline",
        .serialized, .processGlobalState)
@@ -1065,13 +1065,13 @@ struct OutboxListCancellationInvariantTests {
                 "OutboxRow must schedule a one-shot invalidation at the exact deadline")
         #expect(OutboxDeadlineScheduler.nanoseconds(until: deadline, at: justBefore) > 0,
                 "the exact timer must have a real positive interval before the deadline")
-        #expect(boundary.action == .discard,
+        #expect(boundary.action == .moveToDrafts,
                 "the exact deadline must withdraw the Cancel Send promise")
         #expect(boundary.invalidationAt == nil,
                 "after invalidation there must be no stale deadline to schedule again")
         #expect(OutboxDeadlineScheduler.nanoseconds(until: deadline, at: atBoundary) == 0,
                 "the exact boundary is an immediate invalidation, not a 1 Hz approximation")
-        #expect(buffered.action == .discard,
+        #expect(buffered.action == .moveToDrafts,
                 "a raw holdUntil check would wrongly keep calling this Cancel Send")
         #expect(insideBuffer < holdUntil,
                 "fixture: the downgrade instant is still inside the raw durable hold")
@@ -1127,21 +1127,21 @@ struct OutboxListCancellationInvariantTests {
 
         harness.release(at: deadline)
         await waitUntil {
-            harness.renderedActions.contains(.discard)
+            harness.renderedActions.contains(.moveToDrafts)
         }
 
-        #expect(harness.renderedActions.contains(.discard),
-                "the deadline task must invalidate local state and re-render Discard")
+        #expect(harness.renderedActions.contains(.moveToDrafts),
+                "the deadline task must invalidate local state and re-render Move to Drafts")
         #expect(harness.renderedActions.first == .cancelSend,
                 "the hosted production connection must exercise the pre-boundary render")
-        #expect(harness.renderedActions.last == .discard,
+        #expect(harness.renderedActions.last == .moveToDrafts,
                 "the same hosted row must resolve again at the released boundary")
         // Let UIKit finish the host's appearance transition before teardown;
         // the assertion path itself is already complete.
         try? await Task.sleep(for: .milliseconds(100))
     }
 
-    @Test("A Cancel Send rendered before the deadline still executes after its safe Discard downgrade")
+    @Test("A Cancel Send rendered before the deadline still executes after its safe Move to Drafts downgrade")
     func staleRenderedCancellationAcceptsSafeDowngrade() {
         let holdUntil = Date().addingTimeInterval(60)
         let deadline = OutboxCancellationPolicy.undoDeadline(for: holdUntil)
@@ -1149,14 +1149,15 @@ struct OutboxListCancellationInvariantTests {
         var discardCalls = 0
 
         controller.attemptDestructive(
+            messageId: "outbox-\(UUID().uuidString)",
             presentedAction: .cancelSend,
             status: .queued,
             sentAt: nil,
             holdUntil: holdUntil,
             at: deadline,
-            discardConfirmed: {
+            cancelConfirmed: {
                 discardCalls += 1
-                return true
+                return .moved
             }
         )
 
@@ -1175,14 +1176,15 @@ struct OutboxListCancellationInvariantTests {
         var discardCalls = 0
 
         controller.attemptDestructive(
+            messageId: "outbox-\(UUID().uuidString)",
             presentedAction: .cancelSend,
             status: .queued,
             sentAt: nil,
             holdUntil: holdUntil,
             at: beforeDeadline,
-            discardConfirmed: {
+            cancelConfirmed: {
                 discardCalls += 1
-                return false
+                return .refusedNotCancellable
             }
         )
 
@@ -1200,14 +1202,15 @@ struct OutboxListCancellationInvariantTests {
         var discardCalls = 0
 
         controller.attemptDestructive(
+            messageId: "outbox-\(UUID().uuidString)",
             presentedAction: .cancelSend,
             status: .sending,
             sentAt: nil,
             holdUntil: .distantFuture,
             at: Date(),
-            discardConfirmed: {
+            cancelConfirmed: {
                 discardCalls += 1
-                return true
+                return .moved
             })
 
         #expect(discardCalls == 0,
@@ -1223,23 +1226,25 @@ struct OutboxListCancellationInvariantTests {
         let controller = OutboxActionController()
 
         controller.attemptDestructive(
+            messageId: "outbox-\(UUID().uuidString)",
             presentedAction: .cancelSend,
             status: .queued,
             sentAt: nil,
             holdUntil: holdUntil,
             at: beforeDeadline,
-            discardConfirmed: { false }
+            cancelConfirmed: { .refusedNotCancellable }
         )
         #expect(controller.failure != nil,
                 "fixture: establish visible failure before proving success clears it")
 
         controller.attemptDestructive(
+            messageId: "outbox-\(UUID().uuidString)",
             presentedAction: .cancelSend,
             status: .queued,
             sentAt: nil,
             holdUntil: holdUntil,
             at: beforeDeadline,
-            discardConfirmed: { true }
+            cancelConfirmed: { .moved }
         )
         #expect(controller.failure == nil,
                 "a committed delete must not leave a false refusal alert")
@@ -1251,14 +1256,15 @@ struct OutboxListCancellationInvariantTests {
         var rowExists = true
 
         controller.attemptDestructive(
-            presentedAction: .discard,
+            messageId: "outbox-\(UUID().uuidString)",
+            presentedAction: .moveToDrafts,
             status: .failed,
             sentAt: nil,
             holdUntil: nil,
             at: Date(),
-            discardConfirmed: {
+            cancelConfirmed: {
                 rowExists = false
-                return false
+                return .refusedNotCancellable
             })
 
         #expect(rowExists == false,
@@ -1267,6 +1273,142 @@ struct OutboxListCancellationInvariantTests {
                 "OutboxView's controller must outlive any one ForEach row")
         #expect(controller.failure?.title.isEmpty == false,
                 "the surviving parent state must carry visible presentation content")
+    }
+
+    @Test("A move to Drafts that could not return the draft says the message is still in the Outbox")
+    func notReturnedRefusalSaysStillInOutbox() {
+        let controller = OutboxActionController()
+        var calls = 0
+
+        controller.attemptDestructive(
+            messageId: "outbox-\(UUID().uuidString)",
+            presentedAction: .moveToDrafts,
+            status: .failed,
+            sentAt: nil,
+            holdUntil: nil,
+            at: Date(),
+            cancelConfirmed: {
+                calls += 1
+                return .refusedNotReturned(willSend: false)
+            })
+
+        #expect(calls == 1, "non-vacuity: the row was eligible and the executor ran")
+        #expect(controller.failure == .moveToDraftsNotConfirmed(willSend: false))
+        #expect(controller.failure?.title == "Couldn't move to Drafts")
+        #expect(controller.failure?.message == "The message is still in the Outbox.")
+    }
+
+    /// A queued row that cannot be moved may still be sent by the drain, so the
+    /// alert must not imply the send stopped.
+    @Test("A refused move of a queued send says the message may still be sent")
+    func notReturnedRefusalOfQueuedSaysItWillBeSent() {
+        let holdUntil = Date().addingTimeInterval(60)
+        let beforeDeadline = OutboxCancellationPolicy.undoDeadline(for: holdUntil)
+            .addingTimeInterval(-0.5)
+        for (action, instant) in [(OutboxCancellationAction.cancelSend, beforeDeadline),
+                                  (.moveToDrafts, holdUntil.addingTimeInterval(1))] {
+            let controller = OutboxActionController()
+            controller.attemptDestructive(
+                messageId: "outbox-\(UUID().uuidString)",
+                presentedAction: action,
+                status: .queued,
+                sentAt: nil,
+                holdUntil: holdUntil,
+                at: instant,
+                cancelConfirmed: { .refusedNotReturned(willSend: true) })
+            #expect(controller.failure == .moveToDraftsNotConfirmed(willSend: true))
+            #expect(controller.failure?.message == "The message is still in the Outbox and may still be sent.")
+        }
+    }
+
+    /// The row on screen can lag a Retry or a send failure, so the text comes
+    /// from the status the write read, never from the rendered row.
+    @Test("A refused move's text follows the write's answer, not the row on screen")
+    func notReturnedTextFollowsTheWriteNotTheRenderedRow() {
+        let holdUntil = Date().addingTimeInterval(-60)
+        for (shown, willSend) in [(OutboxStatus.failed, true), (.queued, false)] {
+            let controller = OutboxActionController()
+            controller.attemptDestructive(
+                messageId: "outbox-\(UUID().uuidString)",
+                presentedAction: .moveToDrafts,
+                status: shown,
+                sentAt: nil,
+                holdUntil: holdUntil,
+                at: Date(),
+                cancelConfirmed: { .refusedNotReturned(willSend: willSend) })
+            #expect(controller.failure == .moveToDraftsNotConfirmed(willSend: willSend),
+                    "shown \(shown.rawValue)")
+        }
+    }
+
+    @Test("The second Outbox action is Move to Drafts with a non-trash icon")
+    func moveToDraftsLabelAndIcon() {
+        #expect(OutboxCancellationAction.moveToDrafts.label == "Move to Drafts")
+        #expect(OutboxCancellationAction.moveToDrafts.systemImage == "doc")
+        #expect(OutboxCancellationAction.cancelSend.label == "Cancel Send")
+        #expect(OutboxCancellationAction.cancelSend.systemImage == "xmark.circle")
+    }
+
+    private static func normalizedSource(_ path: String) throws -> String {
+        let projectRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let text = try String(contentsOf: projectRoot.appendingPathComponent(path), encoding: .utf8)
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// The swipe runs the all-or-nothing move to Drafts, never the plain
+    /// cancellation, and names its own row so the controller can take down that
+    /// send's Undo toast (behaviour in OutboxMoveToDraftsTests).
+    @Test("The Outbox swipe moves the message to Drafts and names its row")
+    func swipeWiringMovesToDraftsAndDismissesToast() throws {
+        let outbox = try Self.normalizedSource("TabMail/Views/Outbox/OutboxView.swift")
+        let call = "AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(message.id)"
+        #expect(outbox.components(separatedBy: call).count == 2)
+        #expect(!outbox.contains("discardOutboxMessageConfirmed"))
+        // The trailing swipe button calls the controller directly in its action,
+        // with the synchronous call itself as the executor, so the cancellation
+        // commits in the gesture's turn, before the drain's claim; its label and
+        // icon are the action's own.
+        let trailingSwipe = [
+            ".swipeActions(edge: .trailing, allowsFullSwipe: true) { ",
+            "if let cancellationAction = heldState.action { ",
+            "Button(role: .destructive) { ",
+            "actionController.attemptDestructive( messageId: message.id, ",
+            "presentedAction: cancellationAction, status: message.outboxStatus, ",
+            "sentAt: message.sentAt, holdUntil: message.holdUntil, at: Date(), ",
+            "cancelConfirmed: { AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(message.id) } ) ",
+            "} label: { ",
+            "Label(cancellationAction.label, systemImage: cancellationAction.systemImage) ",
+            "} } }",
+        ].joined()
+        #expect(outbox.components(separatedBy: trailingSwipe).count == 2)
+        // The list owns the controller, every row reports through it, and its
+        // alert shows the failure's own title and message.
+        #expect(outbox.contains("@State private var actionController = OutboxActionController()"))
+        #expect(outbox.contains("OutboxRow(message: msg, actionController: actionController)"))
+        let alert = [
+            ".alert(actionController.failure?.title ?? \"Couldn't update Outbox\", isPresented: Binding( ",
+            "get: { actionController.failure != nil }, ",
+            "set: { if !$0 { actionController.dismissFailure() } } )) { ",
+            "Button(\"OK\", role: .cancel) { actionController.dismissFailure() } ",
+            "} message: { Text(actionController.failure?.message ?? \"\") }",
+        ].joined()
+        #expect(outbox.components(separatedBy: alert).count == 2)
+        // The Drafts work runs only after the write committed a move: scheduled
+        // after the guard on the write's outcome, never inside the write.
+        let manager = try Self.normalizedSource("TabMail/Services/Account/AccountManagerOutbox.swift")
+        let afterCommit = [
+            "guard outcome.cancel.deleted, let admission = outcome.admission else { return .refusedNotCancellable } ",
+            "finishOutboxCancellation(outcome.cancel) ",
+            "Task { await self.finishDraftsAdmission(admission) } ",
+            "return .moved }",
+        ].joined()
+        #expect(manager.components(separatedBy: afterCommit).count == 2)
+        let tips = try Self.normalizedSource("TabMail/Views/Components/AppTips.swift")
+        #expect(tips.contains("Swipe right to retry a failed send. Swipe left to move it to Drafts."))
+        #expect(!tips.contains("Swipe left to discard"))
     }
 
     @Test("Retry refusal is visible and a confirmed Retry clears it")
@@ -1298,7 +1440,7 @@ struct OutboxListCancellationInvariantTests {
         let failedUnsent = OutboxHeldState.resolve(
             status: .failed, sentAt: nil, holdUntil: nil, at: now
         )
-        #expect(failedUnsent.action == .discard)
+        #expect(failedUnsent.action == .moveToDrafts)
         #expect(failedUnsent.retryAvailable,
                 "non-vacuity: the exact state admitted by Retry must expose it")
         let sending = OutboxHeldState.resolve(

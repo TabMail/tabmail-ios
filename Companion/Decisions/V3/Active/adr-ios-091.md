@@ -814,6 +814,13 @@ removes only the Outbox row and leaves the draft row unlisted; a reply under the
 from Reply, but a new message, and now a reply with a key of its own, has no way back to its words. That
 predates this change for new messages and is tracked as #1689.
 
+**Amended 2026-11-29 (#1689).** The Outbox swipe now returns the message to Drafts in the same write as
+the cancellation (Cancel Send, or "Move to Drafts" after the hold or for a failed send), so the held row
+opens again from Drafts; if the row cannot be returned (for example after the trim above, #1685, or a
+delete through its uploaded copy, #1696), nothing changes and the message stays in the Outbox. The
+refusal text above now reads "This draft is in the Outbox. Cancel it or move it to Drafts there to edit
+it."
+
 **Tests.** `SecondReplyWhileQueuedTests` (a second reply, reply-all or forward while the first is
 queued and after it failed, with and without a changed From account; every held Outbox state; a third
 compose; another email's hold leaving a saved draft to reopen; a discard in the second keeps the first;

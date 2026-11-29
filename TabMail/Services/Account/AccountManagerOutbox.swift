@@ -184,7 +184,7 @@ extension AccountManager {
 
     /// Whether an Outbox row still holds this draft row: any status (queued, sending,
     /// failed, or sent and not yet finalized), since each keeps its draft until it
-    /// completes or the person cancels or discards it. No account filter: the draft id
+    /// completes or the person cancels it or moves it to Drafts. No account filter: the draft id
     /// is the draft table's primary key, and a send whose From account was changed
     /// stores that account on its Outbox row. A reply or forward compose never binds a
     /// held row (`ComposeDraftKey.resolve`), and the Drafts folder refuses to open one
@@ -722,7 +722,7 @@ extension AccountManager {
             // 2. Transient (connection, timeout, STARTTLS refused for now): keep
             //    'queued' indefinitely without incrementing retryCount. Resolves on its own.
             // 3. Permanent (auth, command rejected, a TLS handshake that failed):
-            //    increment retryCount, mark 'failed' after 3 attempts so user can retry or discard.
+            //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
             if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
                 BackgroundSyncLogger.logError("Send failed for \(current.id): \(error)", source: "outbox:\(current.accountId)")
             }
@@ -874,7 +874,7 @@ extension AccountManager {
     /// check) is judged as the same error is on
     /// the implicit-TLS port 465, where it arrives bare: by
     /// `isTransientTransportText`. So a certificate that does not verify takes the
-    /// bounded strikes and ends Failed with Retry/Discard, as on 465, instead of
+    /// bounded strikes and ends Failed with Retry/Move to Drafts, as on 465, instead of
     /// staying queued for good. (A server below the TLS 1.2 floor never reaches
     /// here: `IMAPProvider.mapTransportSecurityFailure` names it first.)
     ///
@@ -2088,7 +2088,9 @@ extension AccountManager {
 
     /// Cancel one still-queued Outbox row and report whether the delete committed.
     /// Undo reopens compose only after this exact confirmation. Sending or sent-at
-    /// rows are not cancellation authority; failed-but-unsent rows remain discardable.
+    /// rows are not cancellation authority; failed-but-unsent rows remain cancellable.
+    /// Used only by Undo's arm for a send that is proven not this generation; the
+    /// Outbox swipe uses `cancelOutboxMessageReturningDraftConfirmed`.
     @discardableResult
     nonisolated func discardOutboxMessageConfirmed(_ messageId: String) -> Bool {
         do {
@@ -2126,9 +2128,14 @@ extension AccountManager {
         let dir: String?
         /// The original whose queue-time changes the cancellation undid.
         let revertedOriginalHeaderId: String?
+        /// The draft row the deleted Outbox row kept, as that row named it (its
+        /// draft id, account and generation). Nil when the row named none.
+        let keptDraft: PendingSendService.RetainedDraftAuthority?
+        /// The deleted row's status as this write read it. Nil when refused.
+        let status: OutboxStatus?
 
         static let refused = HeldOutboxCancellation(
-            deleted: false, dir: nil, revertedOriginalHeaderId: nil)
+            deleted: false, dir: nil, revertedOriginalHeaderId: nil, keptDraft: nil, status: nil)
     }
 
     /// The database half of `discardOutboxMessageConfirmed`, so it can join a
@@ -2145,9 +2152,15 @@ extension AccountManager {
             return .refused
         }
         let reverted = try revertQueuedOriginalChanges(of: msg, db: db)
+        var keptDraft: PendingSendService.RetainedDraftAuthority?
+        if let draftId = msg.draftId, !draftId.isEmpty,
+           let epoch = msg.instanceEpoch, !epoch.isEmpty {
+            keptDraft = PendingSendService.RetainedDraftAuthority(
+                draftId: draftId, accountId: msg.accountId, instanceEpoch: epoch)
+        }
         return HeldOutboxCancellation(
             deleted: true, dir: msg.attachmentsDirName,
-            revertedOriginalHeaderId: reverted)
+            revertedOriginalHeaderId: reverted, keptDraft: keptDraft, status: msg.outboxStatus)
     }
 
     /// The work after an Outbox cancellation commits.
@@ -2174,12 +2187,12 @@ extension AccountManager {
     /// (its comment above): the cancellation must land in the Undo tap's own
     /// main-actor turn, before the drain's claim.
     ///
-    /// In one transaction: the cancellation; then, in a savepoint, the kept row
-    /// saved at its own generation (`DraftStore.admitSave` with that generation as
-    /// both new and expected, so it neither rotates nor is re-minted, and a row
-    /// that changed generation is refused) and its Drafts admission
-    /// (`admitDraftToDrafts`, the same write `queueDraftSave` makes). If the
-    /// savepoint fails, the cancellation still commits and `returnedToDrafts` is
+    /// In one transaction (`cancelReturningKeptDraft`): the cancellation; then, in a
+    /// savepoint, the kept row saved at its own generation (`DraftStore.admitSave`
+    /// with that generation as both new and expected, so it neither rotates nor is
+    /// re-minted, and a row that changed generation is refused) and its Drafts
+    /// admission (`admitDraftToDrafts`, the same write `queueDraftSave` makes). If
+    /// the savepoint fails, the cancellation still commits and `returnedToDrafts` is
     /// false; the caller opens the compose as unsaved so Close asks to save it.
     /// `cancelled` false means nothing changed at all.
     nonisolated func discardOutboxMessageReturningDraftConfirmed(
@@ -2187,25 +2200,13 @@ extension AccountManager {
         authority: PendingSendService.RetainedDraftAuthority
     ) -> (cancelled: Bool, returnedToDrafts: Bool) {
         do {
+            let outcome = try AppDatabase.dbPool.write { db in
+                try Self.cancelReturningKeptDraft(
+                    db: db, messageId: messageId, authority: authority,
+                    allowCancelWithoutReturn: true)
+            }
             // A failed return is reported after the write commits: a log line
             // written inside the write would outlive a rollback.
-            let outcome = try AppDatabase.dbPool.write {
-                db -> (cancel: HeldOutboxCancellation, admission: DraftsAdmission?, returnError: Error?) in
-                let cancel = try Self.cancelHeldOutboxRow(db: db, messageId: messageId)
-                guard cancel.deleted else { return (cancel, nil, nil) }
-                var admission: DraftsAdmission?
-                var returnError: Error?
-                do {
-                    try db.inSavepoint {
-                        admission = try Self.returnKeptDraftToDrafts(db: db, authority: authority)
-                        return admission == nil ? .rollback : .commit
-                    }
-                } catch {
-                    admission = nil
-                    returnError = error
-                }
-                return (cancel, admission, returnError)
-            }
             if let returnError = outcome.returnError {
                 BackgroundSyncLogger.logDebug("[UndoSend] kept draft not returned to Drafts: \(authority.draftId) \(returnError)")
             }
@@ -2219,6 +2220,106 @@ extension AccountManager {
             BackgroundSyncLogger.logDebug("[Outbox] ERROR: Failed to cancel \(messageId): \(error)")
             return (false, false)
         }
+    }
+
+    /// What the Outbox row's swipe (Cancel Send, or Move to Drafts once the hold
+    /// has passed or the send failed) did.
+    enum OutboxMoveToDraftsResult: Equatable, Sendable {
+        /// The row is gone and its message is back in Drafts.
+        case moved
+        /// The row could not be cancelled (sending, sent, or already gone);
+        /// nothing changed.
+        case refusedNotCancellable
+        /// The kept draft could not be returned to Drafts, so nothing changed: the
+        /// message is still in the Outbox with its words and attachments.
+        /// `willSend`: the row was queued when the write read it, so the drain may
+        /// still send it; false for a failed row, which waits for Retry.
+        case refusedNotReturned(willSend: Bool)
+    }
+
+    /// The Outbox row's swipe: cancel the row and return its kept draft to Drafts,
+    /// ALL OR NOTHING (#1689). Unlike Undo Send, nothing reopens the compose here,
+    /// so a cancellation without the return would delete the only way back to the
+    /// words, and when the kept row is gone (#1685, #1696) the last copy of them.
+    /// Any failure rolls the whole write back and leaves the row as it was.
+    ///
+    /// Synchronous like `discardOutboxMessageConfirmed`, for the same reason (its
+    /// comment above): the swipe can land just before the buffered deadline, and
+    /// the cancellation must commit in the gesture's own main-actor turn, before
+    /// the drain's claim. Keep it synchronous.
+    nonisolated func cancelOutboxMessageReturningDraftConfirmed(_ messageId: String) -> OutboxMoveToDraftsResult {
+        let outcome: CancelReturningKeptDraft
+        do {
+            outcome = try AppDatabase.dbPool.write { db in
+                try Self.cancelReturningKeptDraft(
+                    db: db, messageId: messageId, authority: nil,
+                    allowCancelWithoutReturn: false)
+            }
+        } catch let notReturned as KeptDraftNotReturned {
+            // Rolled back: the row, its attachments and the original's marks are
+            // as they were, at the status this write read.
+            BackgroundSyncLogger.logDebug("[Outbox] not moved to Drafts, still in the Outbox: \(notReturned)")
+            return .refusedNotReturned(willSend: notReturned.status == .queued)
+        } catch {
+            // The write failed before or at its commit, so the row's state was not
+            // confirmed: rolled back, nothing changed.
+            BackgroundSyncLogger.logDebug("[Outbox] move to Drafts not confirmed: \(error)")
+            return .refusedNotCancellable
+        }
+        guard outcome.cancel.deleted, let admission = outcome.admission else { return .refusedNotCancellable }
+        finishOutboxCancellation(outcome.cancel)
+        Task { await self.finishDraftsAdmission(admission) }
+        return .moved
+    }
+
+    /// What `cancelReturningKeptDraft` committed.
+    struct CancelReturningKeptDraft: Sendable {
+        let cancel: HeldOutboxCancellation
+        let admission: DraftsAdmission?
+        /// Why the savepoint failed, when it threw.
+        let returnError: Error?
+    }
+
+    /// The kept draft could not be returned, and the caller does not allow the
+    /// cancellation alone: thrown inside the write so the whole write rolls back.
+    struct KeptDraftNotReturned: Error {
+        /// The row's status as the write read it, before the rollback.
+        let status: OutboxStatus?
+        let underlying: Error?
+    }
+
+    /// The one write body of Undo Send and the Outbox swipe: the cancellation, then
+    /// in a savepoint the kept draft's return to Drafts. `authority` nil takes the
+    /// kept draft the deleted row names. `allowCancelWithoutReturn` is the one
+    /// difference between the callers: Undo reopens the compose from the kept row,
+    /// so it may commit the cancellation alone; the swipe may not, and throws
+    /// `KeptDraftNotReturned` instead.
+    static func cancelReturningKeptDraft(
+        db: Database, messageId: String,
+        authority: PendingSendService.RetainedDraftAuthority?,
+        allowCancelWithoutReturn: Bool
+    ) throws -> CancelReturningKeptDraft {
+        let cancel = try cancelHeldOutboxRow(db: db, messageId: messageId)
+        guard cancel.deleted else {
+            return CancelReturningKeptDraft(cancel: cancel, admission: nil, returnError: nil)
+        }
+        var admission: DraftsAdmission?
+        var returnError: Error?
+        if let kept = authority ?? cancel.keptDraft {
+            do {
+                try db.inSavepoint {
+                    admission = try returnKeptDraftToDrafts(db: db, authority: kept)
+                    return admission == nil ? .rollback : .commit
+                }
+            } catch {
+                admission = nil
+                returnError = error
+            }
+        }
+        if admission == nil && !allowCancelWithoutReturn {
+            throw KeptDraftNotReturned(status: cancel.status, underlying: returnError)
+        }
+        return CancelReturningKeptDraft(cancel: cancel, admission: admission, returnError: returnError)
     }
 
     /// The kept row through the normal draft save, inside the caller's write.

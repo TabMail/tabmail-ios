@@ -167,6 +167,9 @@ struct OutboxReconcileInFlightSendTests {
                 and its attachments are gone, and `stampSentAt` will match no row, so nothing ever \
                 appends it to Sent
                 """)
+            let moveAccepted = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(outboxId)
+            #expect(moveAccepted == .refusedNotCancellable,
+                    "the Outbox swipe moved a message whose SMTP transaction was on the wire to Drafts")
             let survives = try outboxRow(pool, outboxId) != nil
             #expect(survives, "the durable row backing an in-flight send was deleted")
 
@@ -225,6 +228,9 @@ struct OutboxReconcileInFlightSendTests {
             let discardAccepted = AccountManager.shared.discardOutboxMessageConfirmed(outboxId)
             #expect(discardAccepted == false,
                     "the foreground entry made a message whose SMTP was on the wire discardable")
+            let moveAccepted = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(outboxId)
+            #expect(moveAccepted == .refusedNotCancellable,
+                    "the foreground entry let the Outbox swipe move an on-the-wire message to Drafts")
             let survives = try outboxRow(pool, outboxId) != nil
             #expect(survives, "the durable row backing an in-flight send was deleted")
 

@@ -157,7 +157,7 @@ struct IMAPTLSFloorErrorTests {
 
     // MARK: - Send-path classification (Outbox Rules 7 / 9)
 
-    /// The row must escalate to `.failed` and hand the user Retry/Discard, instead
+    /// The row must escalate to `.failed` and hand the user Retry/Move to Drafts, instead
     /// of sitting `.queued` forever against a server that cannot accept it.
     @Test("A TLS-floor send failure is permanent, so the outbox row escalates instead of queueing forever")
     func tlsFloorSendFailureIsPermanent() throws {

@@ -18,6 +18,9 @@ Drafts, the Outbox discard) undoes exactly that record. The first reply marks th
 clears its Reply tag; the second finds it already marked and records nothing. Undoing the first
 therefore takes the mark and the tag clear back while the second is still waiting: the original shows
 its Reply tag and no reply arrow.
+(Amended 2026-11-29, #1689: "the Outbox discard" is now the Outbox swipe, Cancel Send or "Move to
+Drafts", which returns the message to Drafts in the same write; it still runs `cancelHeldOutboxRow`, so
+what it takes back is unchanged.)
 
 The removal deliberately reads no other outbox row: a check for "another live reply to this original"
 would put a scan in the synchronous Undo write, which runs inside the hold's deadline

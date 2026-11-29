@@ -415,6 +415,18 @@ synchronous `@MainActor` writes are exactly the five enumerated above, and they 
 | 4 | `AccountManager.retryOutboxMessage(_:)` | Undo-Send / outbox | inconclusive / **DO NOT TOUCH** |
 | 5 | `AccountManager.discardOutboxMessageConfirmed(_:)` | Undo-Send / outbox | **MUST STAY SYNCHRONOUS** |
 
+**Amendment (2026-11-29, iOS #1689): member 5's verdict covers the Outbox swipe's write too.** The Outbox
+row's swipe (Cancel Send, or Move to Drafts once the hold has passed or the send failed) no longer calls
+`discardOutboxMessageConfirmed`: it calls `AccountManager.cancelOutboxMessageReturningDraftConfirmed(_:)`,
+which cancels the row and returns its kept draft to Drafts in one write, all or nothing. Undo Send's
+`discardOutboxMessageReturningDraftConfirmed(_:authority:)` and the swipe share that write body
+(`cancelReturningKeptDraft`). Both are **MUST STAY SYNCHRONOUS** for member 5's reason: the swipe can land
+inside the buffered deadline, and the cancellation must commit in the gesture's own main-actor turn,
+before the drain's claim. The swipe's executor closure is synchronous (`cancelConfirmed: () ->
+OutboxMoveToDraftsResult`), so an async conversion fails to build. `discardOutboxMessageConfirmed` itself
+stays, for Undo's `.mismatchOrAbsent` arm. The member count of this census is unchanged (the new write
+inherits member 5's classification; it is not a new inconclusive member).
+
 ⚠️ **Read the table before restating the count.** Summarising these as "the five Undo-Send writes", or
 as five members of one hazard, is wrong in both directions and has already been done once:
 
