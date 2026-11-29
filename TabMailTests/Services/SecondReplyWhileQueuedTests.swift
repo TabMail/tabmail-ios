@@ -56,10 +56,10 @@ enum HeldOutboxState: String, CaseIterable, Sendable {
 @MainActor
 struct SecondReplyWhileQueuedTests {
 
-    static let parentAccount = "acc1"
-    static let otherAccount = "acc2"
-    static let parentKey = "acc1:<parent-1@example.com>"
-    static let otherParentKey = "acc1:<parent-2@example.com>"
+    nonisolated static let parentAccount = "acc1"
+    nonisolated static let otherAccount = "acc2"
+    nonisolated static let parentKey = "acc1:<parent-1@example.com>"
+    nonisolated static let otherParentKey = "acc1:<parent-2@example.com>"
 
     struct Sent {
         let draftId: String
