@@ -3330,8 +3330,9 @@ function sweepQuoteContent(quoteStart, content, body, logFn) {
 /// Values for `deferredImageLoadJS`.
 enum DeferredImageLoadConfig {
     /// The most ancestors `hiddenByViewMode` walks from an image toward
-    /// `<body>`. A longer chain counts as hidden. WebKit's HTML parser caps
-    /// tree depth at 512, so a real message stays far below this.
+    /// `<body>`. A longer chain counts as hidden. WebKit's HTML parser limits
+    /// tree depth to 512 by default; this leaves headroom for that and for
+    /// the subtrees our own scripts move.
     static let maxAncestorSteps = 4096
 }
 

@@ -86,7 +86,8 @@ form never end, and `<img name="body">` makes `document.body` that image. Three 
   `Element.prototype` and `Node.prototype` getters, captured once at the top of `deferredImageLoadJS`
   and called with `.call`, so a node's own named properties cannot change what the walk sees.
 - The walk is bounded by `DeferredImageLoadConfig.maxAncestorSteps`; a longer chain counts as hidden.
-  WebKit's parser caps tree depth at 512, so a real message never reaches it.
+  WebKit's HTML parser limits tree depth to 512 by default, so the bound leaves wide headroom for a
+  parsed message and for the subtrees our own scripts move.
 - A throw counts as hidden. The try/catch still keeps one image's throw from aborting the loop.
 
 With the prototype reads nothing in an ordinary message throws here, so the closed direction withholds

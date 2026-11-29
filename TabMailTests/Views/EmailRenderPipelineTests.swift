@@ -3169,13 +3169,18 @@ struct EmailRenderPipelineTests {
     @Test("the ancestor walk is bounded: a chain within the limit loads, one node more is withheld")
     func deferredSwapAncestorWalkIsBounded() {
         let limit = DeferredImageLoadConfig.maxAncestorSteps
+        // Fixed, not derived from the limit: the deepest tree a real message
+        // reaches is WebKit's parser default of 512 plus our own wrappers, so
+        // an image this deep must load whatever the limit is set to.
+        let deepRealTree = 600
         let ctx = makeHiddenSectionContext(includeEmlSections: false)
         ctx.evaluateScript(Self.nestedImageJS(depth: limit, imageId: "atLimit")
-            + Self.nestedImageJS(depth: limit + 1, imageId: "pastLimit"))
+            + Self.nestedImageJS(depth: limit + 1, imageId: "pastLimit")
+            + Self.nestedImageJS(depth: deepRealTree, imageId: "deep"))
         #expect(ctx.exception == nil, "fixture threw: \(ctx.exception?.toString() ?? "")")
         ctx.evaluateScript("runPostPaint(); runFailsafe()")
         #expect(ctx.exception == nil, "swap arms threw: \(ctx.exception?.toString() ?? "")")
-        #expect(fetchedIds(ctx) == "atLimit,parent,quoted")
+        #expect(fetchedIds(ctx) == "atLimit,deep,parent,quoted")
         #expect(deferredIds(ctx) == "pastLimit")
     }
 
@@ -3200,19 +3205,43 @@ struct EmailRenderPipelineTests {
     @Test("a throw inside the section check withholds that image and the loop goes on")
     func deferredSwapSectionCheckFailsClosed() {
         // `getComputedStyle` throwing for one governed node: before this the
-        // check answered "visible" and the image loaded.
+        // check answered "visible" and the image loaded. `emlA` also carries a
+        // deferred srcset, so both URL paths are observed, and a visible image
+        // (`late`) comes AFTER it in document order, so a swap that stopped at
+        // the throw would leave `late` unloaded.
         let ctx = makeHiddenSectionContext()
         ctx.evaluateScript("""
+            _imgs.filter(function (im) { return im._id === 'emlA'; })[0]._attrs['data-tmsrcset'] = 'https://example.com/emlA-2x.png 2x';
+            _mkImg(_append(_body, _mkEl('DIV', 'tm-email-body')), 'late');
             var _realStyle = window.getComputedStyle;
             window.getComputedStyle = function (el) {
                 if (el.getAttribute('data-filename') === 'a.eml') throw new Error('style unavailable');
                 return _realStyle(el);
             };
+            function emlAState() {
+                var im = _imgs.filter(function (i) { return i._id === 'emlA'; })[0];
+                return [im.getAttribute('data-tmsrc'), im.getAttribute('data-tmsrcset'),
+                        String(im.hasAttribute('src')), String(im.hasAttribute('srcset')),
+                        im.getAttribute('data-tmwithheld')].join('|');
+            }
             """)
-        ctx.evaluateScript("runPostPaint(); runFailsafe()")
-        #expect(ctx.exception == nil, "swap arms threw: \(ctx.exception?.toString() ?? "")")
-        #expect(fetchedIds(ctx) == "parent,quoted")
+        #expect(ctx.exception == nil, "fixture threw: \(ctx.exception?.toString() ?? "")")
+        let withheldState = "https://example.com/emlA.png|https://example.com/emlA-2x.png 2x|false|false|1"
+
+        // One callback alone already loads the image after the throwing one.
+        ctx.evaluateScript("runPostPaint()")
+        #expect(ctx.exception == nil, "post-paint threw: \(ctx.exception?.toString() ?? "")")
+        #expect(fetchedIds(ctx) == "late,parent,quoted")
         #expect(deferredIds(ctx) == "emlA,emlB")
+        let afterPostPaint = ctx.evaluateScript("emlAState()")?.toString()
+        #expect(afterPostPaint == withheldState)
+
+        ctx.evaluateScript("runFailsafe()")
+        #expect(ctx.exception == nil, "failsafe threw: \(ctx.exception?.toString() ?? "")")
+        #expect(fetchedIds(ctx) == "late,parent,quoted")
+        #expect(deferredIds(ctx) == "emlA,emlB")
+        let afterFailsafe = ctx.evaluateScript("emlAState()")?.toString()
+        #expect(afterFailsafe == withheldState)
     }
 
     @Test("the swapped/withheld census is emitted per trigger, and only under the debug gate")
