@@ -750,8 +750,9 @@ struct EmailRenderSecurityCanaryTests {
         // Past deferredImageLoadJS's 1500 ms failsafe, which the script arms during the load.
         try? await Task.sleep(for: .seconds(2))
 
-        // The fixture is in the state it names.
-        #expect(await CanaryKit.eval(wv, "String(document.getElementById('formNamed').classList.tagName)") == "INPUT")
+        // The fixture is in the state it names, in the loader's own content world.
+        #expect(await CanaryKit.eval(wv, "String(document.getElementById('formNamed').classList.tagName)",
+                                     in: RenderContentWorld.isolated) == "INPUT")
         #expect(await CanaryKit.eval(wv, "getComputedStyle(document.getElementById('secNamed')).display") == "none")
 
         func attribute(_ id: String, _ name: String) async -> String {
