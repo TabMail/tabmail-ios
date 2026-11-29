@@ -73,6 +73,34 @@ extension SyncEngine {
             stableIds: StableIds(from: placeholder, to: copy))
     }
 
+    /// Whether the body of a row the sync replaces by the server's copy moves
+    /// to the copy, deciding the copy's attachment flag and body state with it.
+    /// One rule for the three legs that replace a sent or saved email's
+    /// placeholder (`sent-…`, `draft-…`): full sync's dedup and UID remap, and
+    /// the change reader's dedup.
+    ///
+    /// A placeholder holds the body composed on the device, which lists no
+    /// attachments (`AccountManager.insertOptimisticSentHeader`, the draft
+    /// save). When the server's copy lists attachments, that body would stand
+    /// in for the copy's own for good, as a body fetch never replaces a stored
+    /// body (`BodyFetchProcessor.persistDisplayableBody`), so the email would
+    /// never show its attachments. The copy then starts with no body and
+    /// nothing that claims one, and the normal body fetch reads it. The copy
+    /// takes the listing's attachment flag either way. Any other replaced row's
+    /// body moves as before, and its header is left as the caller built it.
+    ///
+    /// - Returns: `true` when the caller moves the replaced row's body to `copy`.
+    nonisolated static func carriesPlaceholderBody(
+        from replaced: MessageHeader, to copy: inout MessageHeader, copyListsAttachments: Bool
+    ) -> Bool {
+        guard isSyntheticPlaceholderId(replaced.messageId) else { return true }
+        copy.hasAttachments = copyListsAttachments
+        guard copyListsAttachments else { return true }
+        copy.bodyComplete = false
+        copy.bodyEmptyConfirmed = false
+        return false
+    }
+
     /// The user labels of a row the sync replaces by another row, read before
     /// the old row is deleted: its `messageUserLabel` rows cascade with it, and
     /// the listing's label set can miss a label whose op has not drained. The
@@ -1942,6 +1970,10 @@ extension SyncEngine {
                     migrated.date = match.date
                     migrated.providerDate = match.providerOrderDate
                 }
+                // A placeholder's local body is not carried when the copy lists
+                // attachments; the copy takes the listing's attachment flag.
+                let carriesBody = Self.carriesPlaceholderBody(
+                    from: staleMsg, to: &migrated, copyListsAttachments: match.hasAttachments)
                 // SHARED WITH THE DRAIN. `MessageHeaderRekey.apply` is this
                 // block's own sequence, extracted verbatim so the drain can run
                 // the IDENTICAL re-key earlier on the server's `COPYUID`
@@ -1952,7 +1984,8 @@ extension SyncEngine {
                 // and the two FK-cascading child tables (`messageReference`
                 // rebuilt, `messageUserLabel` carried) this block used to
                 // destroy silently.
-                guard try MessageHeaderRekey.apply(from: staleMsg, to: migrated, db: db) else {
+                guard try MessageHeaderRekey.apply(
+                    from: staleMsg, to: migrated, carryingBody: carriesBody, db: db) else {
                     if DebugModeManager.isLoggingEnabled() {
                         print("[Sync] UID remap: SKIPPING migrate-insert for \(newId) — already present")
                     }
@@ -2319,13 +2352,19 @@ extension SyncEngine {
                     let oldId = optimistic.id
                     // RFC-only placeholder adoption is not native ownership.
                     header.observedUidValidity = nil
-                    // Capture body for migration — defer insert until after header (FK constraint)
+                    // Capture body for migration — defer insert until after header (FK constraint).
+                    // A placeholder's local body is dropped with it, not carried, when
+                    // the copy lists attachments (`carriesPlaceholderBody`).
                     var deferredBody: MessageBody?
+                    let carriesBody = Self.carriesPlaceholderBody(
+                        from: optimistic, to: &header, copyListsAttachments: info.hasAttachments)
                     if let body = try MessageBody.fetchOne(db, key: ContentKey(rawValue: oldId)) {
-                        var newBody = body
-                        newBody.id = ContentKey(rawValue: header.id)
                         try MessageBody.deleteOne(db, key: ContentKey(rawValue: oldId))
-                        deferredBody = newBody
+                        if carriesBody {
+                            var newBody = body
+                            newBody.id = ContentKey(rawValue: header.id)
+                            deferredBody = newBody
+                        }
                     }
                     // MessageAICache uses composite key, not headerId — unlikely for drafts
                     // but clean up if present. Shared-helper keys so any drift between

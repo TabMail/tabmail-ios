@@ -72,7 +72,7 @@ Search the topic text below as subsystem keywords. Each link is mandatory when i
 | Raw NIO error types must be added to `isConnectionError` by NSError DOMAIN, not substring (2026-07-04) | [read in full](Companion/Memory/Current/046-raw-nio-error-types-must-be-added-to-isconnectionerror-by-nserror-domain.md) |
 | A bridged `NSError` code is never an HTTP status (`error.code == 409` on a provider error is dead): read it through `httpStatus(of:)` (2026-11-09, #480) | [read in full](Companion/Memory/Current/140-a-bridged-nserror-code-is-never-an-http-status.md) |
 | ICS Calendar Import — Invisible SFSafariViewController Hack | [read in full](Companion/Memory/Current/047-ics-calendar-import-invisible-sfsafariviewcontroller-hack.md) |
-| Attachment Support | [read in full](Companion/Memory/Current/048-attachment-support.md) |
+| Attachment Support (incl. Sent placeholder body vs server copy attachments) | [read in full](Companion/Memory/Current/048-attachment-support.md) |
 | Compose AI Suggestion — chat pill edits suggestion in place when bubble is visible | [read in full](Companion/Memory/Current/049-compose-ai-suggestion-chat-pill-edits-suggestion-in-place-when-bubble-is.md) |
 | Compose body — caret-aware scroll, NO input gating | [read in full](Companion/Memory/Current/050-compose-body-caret-aware-scroll-no-input-gating.md) |
 | Compose Attachments | [read in full](Companion/Memory/Current/051-compose-attachments.md) |
