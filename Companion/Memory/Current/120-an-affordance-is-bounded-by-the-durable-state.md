@@ -86,6 +86,14 @@ outbox empties, which remains a separate, pre-existing presentation-lifetime lim
 Failed-unsent rows retain Discard, sent/sending rows expose nothing, and the unused void discard
 wrapper is deleted.
 
+**Amended 2026-11-29 (iOS #1689).** The gesture no longer calls `discardOutboxMessageConfirmed`: it calls
+`cancelOutboxMessageReturningDraftConfirmed`, which cancels the row and returns its kept draft to Drafts
+in the same write, all or nothing (any failure rolls the whole write back and the row stays). The
+second action is renamed: `OutboxCancellationAction.discard` became `.moveToDrafts`, labelled "Move to
+Drafts" with the `doc` icon. The executor answers `moved`, `refusedNotCancellable` ("Couldn't update
+Outbox", as before) or `refusedNotReturned` ("Couldn't move to Drafts. The message is still in the
+Outbox."). The downgrade reasoning above is unchanged: both labels run the same confirmed write.
+
 > **When a contract is ambiguous, look for a sibling affordance over the same durable state before
 > designing anything.** If one exists, the ambiguity is usually already resolved somewhere in the
 > tree, and the fix is consistency with shipped behaviour rather than a new invention. This is the

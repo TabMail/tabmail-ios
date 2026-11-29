@@ -293,10 +293,10 @@ struct DeviceSyncTip: Tip {
 
 // MARK: - Outbox Tips
 
-/// Shown on first outbox visit to teach swipe gestures (retry/discard).
+/// Shown on first outbox visit to teach swipe gestures (retry/move to Drafts).
 struct OutboxSwipeActionsTip: Tip {
     var title: Text { Text("Swipe for Actions") }
-    var message: Text? { Text("Swipe right to retry a failed send. Swipe left to discard.\u{00A0}") }
+    var message: Text? { Text("Swipe right to retry a failed send. Swipe left to move it to Drafts.\u{00A0}") }
     var image: Image? { Image(systemName: "hand.draw") }
 
     var rules: [Rule] {

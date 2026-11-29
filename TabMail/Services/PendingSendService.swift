@@ -8,19 +8,21 @@ import GRDB
 /// The destructive action an Outbox row may truthfully offer at an instant.
 enum OutboxCancellationAction: Equatable, Sendable {
     case cancelSend
-    case discard
+    /// A queued row past its buffered hold (offline or stuck), or a failed row:
+    /// the row leaves the Outbox and its message returns to Drafts.
+    case moveToDrafts
 
     var label: String {
         switch self {
         case .cancelSend: "Cancel Send"
-        case .discard: "Discard"
+        case .moveToDrafts: "Move to Drafts"
         }
     }
 
     var systemImage: String {
         switch self {
         case .cancelSend: "xmark.circle"
-        case .discard: "trash"
+        case .moveToDrafts: "doc"
         }
     }
 }
@@ -57,9 +59,9 @@ enum OutboxCancellationPolicy {
     /// Resolve from durable row state at a caller-supplied instant. A queued row
     /// loses its cancellation affordance at the SAME buffered deadline as the
     /// compose toast. After that boundary a queued row may still offer the
-    /// lower-guarantee Discard action so an offline/stuck send retains user
-    /// agency, but it must not still call that action "Cancel Send". Failed rows
-    /// remain discardable and sending rows offer no destructive action.
+    /// lower-guarantee Move to Drafts action so an offline/stuck send retains
+    /// user agency, but it must not still call that action "Cancel Send". Failed
+    /// rows may be moved to Drafts and sending rows offer no destructive action.
     static func action(
         status: OutboxStatus,
         sentAt: Date?,
@@ -72,11 +74,11 @@ enum OutboxCancellationPolicy {
         guard sentAt == nil else { return nil }
         switch status {
         case .queued:
-            return instant < undoDeadline(for: holdUntil) ? .cancelSend : .discard
+            return instant < undoDeadline(for: holdUntil) ? .cancelSend : .moveToDrafts
         case .sending:
             return nil
         case .failed:
-            return .discard
+            return .moveToDrafts
         }
     }
 }

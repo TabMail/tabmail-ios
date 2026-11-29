@@ -15,11 +15,14 @@ import TipKit
 final class OutboxActionController {
     enum Failure: Equatable, Sendable {
         case destructiveNotConfirmed
+        /// The kept draft could not be returned, so nothing changed.
+        case moveToDraftsNotConfirmed
         case retryNotConfirmed
 
         var title: String {
             switch self {
             case .destructiveNotConfirmed: "Couldn't update Outbox"
+            case .moveToDraftsNotConfirmed: "Couldn't move to Drafts"
             case .retryNotConfirmed: "Couldn't retry"
             }
         }
@@ -28,6 +31,8 @@ final class OutboxActionController {
             switch self {
             case .destructiveNotConfirmed:
                 "The change wasn't confirmed. The message may already be sending or may no longer be in the Outbox."
+            case .moveToDraftsNotConfirmed:
+                "The message is still in the Outbox."
             case .retryNotConfirmed:
                 "Retry wasn't confirmed. The message may no longer be failed or may no longer be in the Outbox."
             }
@@ -37,18 +42,19 @@ final class OutboxActionController {
     private(set) var failure: Failure?
 
     /// Re-resolve at the gesture instant, then require a confirmed synchronous
-    /// delete. A presented Cancel Send may legitimately downgrade to Discard at
-    /// the buffered deadline: both actions execute the same safe confirmed
-    /// delete, and the durable hold still prevents a drain claim until holdUntil.
-    /// Refuse only when no destructive action is currently safe, or when the
-    /// executor rejects after winning the DB race.
+    /// move to Drafts. A presented Cancel Send may legitimately downgrade to Move
+    /// to Drafts at the buffered deadline: both actions execute the same safe
+    /// confirmed cancellation with the kept draft's return, and the durable hold
+    /// still prevents a drain claim until holdUntil. Refuse only when no
+    /// destructive action is currently safe, or when the executor rejects after
+    /// winning the DB race.
     func attemptDestructive(
         presentedAction: OutboxCancellationAction,
         status: OutboxStatus,
         sentAt: Date?,
         holdUntil: Date?,
         at instant: Date,
-        discardConfirmed: () -> Bool
+        cancelConfirmed: () -> AccountManager.OutboxMoveToDraftsResult
     ) {
         let currentAction = OutboxCancellationPolicy.action(
             status: status,
@@ -58,20 +64,23 @@ final class OutboxActionController {
         )
         switch (presentedAction, currentAction) {
         case (.cancelSend, .cancelSend?),
-             (.cancelSend, .discard?),
-             (.discard, .cancelSend?),
-             (.discard, .discard?):
+             (.cancelSend, .moveToDrafts?),
+             (.moveToDrafts, .cancelSend?),
+             (.moveToDrafts, .moveToDrafts?):
             break
         case (_, nil):
             failure = .destructiveNotConfirmed
             return
         }
 
-        guard discardConfirmed() else {
+        switch cancelConfirmed() {
+        case .moved:
+            failure = nil
+        case .refusedNotCancellable:
             failure = .destructiveNotConfirmed
-            return
+        case .refusedNotReturned:
+            failure = .moveToDraftsNotConfirmed
         }
-        failure = nil
     }
 
     func attemptRetry(retryConfirmed: () -> Bool) {
@@ -89,7 +98,7 @@ final class OutboxActionController {
 
 /// Production view-driver state for the Outbox row's destructive affordance.
 /// `invalidationAt` is the exact wall-clock transition from Cancel Send to
-/// Discard; the row schedules a one-shot invalidation there instead of relying
+/// Move to Drafts; the row schedules a one-shot invalidation there instead of relying
 /// on the unrelated one-second countdown cadence.
 struct OutboxHeldState: Equatable, Sendable {
     let action: OutboxCancellationAction?
@@ -362,8 +371,14 @@ struct OutboxRow: View {
                             sentAt: message.sentAt,
                             holdUntil: message.holdUntil,
                             at: Date(),
-                            discardConfirmed: {
-                                AccountManager.shared.discardOutboxMessageConfirmed(message.id)
+                            cancelConfirmed: {
+                                let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(message.id)
+                                // The same send's Undo toast would otherwise offer an
+                                // Undo for a message that is now in Drafts.
+                                if result == .moved, PendingSendService.shared.current?.id == message.id {
+                                    PendingSendService.shared.dismiss()
+                                }
+                                return result
                             }
                         )
                     } label: {

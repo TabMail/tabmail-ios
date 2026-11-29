@@ -17,6 +17,9 @@
 8. **Only drain `.queued`** — `.failed` messages require explicit user Retry. Prevents infinite retry loops and spam.
 9. **Auto-retry then escalate** — retryCount < 3 keeps as `queued` (auto-retry). retryCount >= 3 marks `failed` (user action). Manual Retry resets retryCount to 0.
 10. **Discard guard** — Cannot discard a `sending` message. The email may have already left the server.
+    Since #1689 (2026-11-29) the Outbox swipe no longer discards: Cancel Send and "Move to Drafts" both
+    cancel the row and return its kept draft to Drafts in one write (all or nothing), and the guard is
+    unchanged: a `sending` row, or one with `sentAt`, is refused.
 
 See `Companion/Decisions/Active/adr-ios-019.md` for the full **ADR-IOS-019** architectural context.
 

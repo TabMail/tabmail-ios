@@ -609,10 +609,15 @@ struct SendReplyMarksTests {
         /// The toast's Undo (`PendingSendService.undo`), which returns the kept
         /// draft to Drafts in the same write.
         case undoToDrafts
-        /// The Outbox's discard of a held send (`discardOutboxMessageConfirmed`).
-        case outboxDiscard
-        /// The Outbox's discard of a send that failed.
-        case outboxDiscardAfterFailure
+        /// The Outbox swipe on a held send
+        /// (`cancelOutboxMessageReturningDraftConfirmed`), which returns the kept
+        /// draft to Drafts in the same write.
+        case outboxMoveToDrafts
+        /// The same swipe on a send that failed.
+        case outboxMoveToDraftsAfterFailure
+        /// The same swipe when the kept draft is gone: refused, so the send and
+        /// the original's marks stay as Send left them.
+        case outboxMoveRefusedKeptDraftGone
     }
 
     /// The whole path: Send through `queueSend`, then each production removal,
@@ -677,16 +682,29 @@ struct SendReplyMarksTests {
                 toSummary: "To: sender@example.com", holdUntil: queued.holdUntil)
             let snapshot = PendingSendService.shared.undo()
             #expect(snapshot != nil, "precondition: the Undo was confirmed")
-        case .outboxDiscard, .outboxDiscardAfterFailure:
-            if removal == .outboxDiscardAfterFailure {
+        case .outboxMoveToDrafts, .outboxMoveToDraftsAfterFailure:
+            if removal == .outboxMoveToDraftsAfterFailure {
                 try await pool.write { db in
                     try db.execute(
                         sql: "UPDATE outboxMessage SET status = ? WHERE id = ?",
                         arguments: [OutboxStatus.failed.rawValue, queued.outboxId])
                 }
             }
-            let discarded = AccountManager.shared.discardOutboxMessageConfirmed(queued.outboxId)
-            #expect(discarded, "precondition: the discard was confirmed")
+            let moved = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(queued.outboxId)
+            #expect(moved == .moved, "precondition: the move to Drafts was confirmed")
+            let entries = try await pool.read { db in
+                try MessageHeader.filter(Column("folderId") == "\(accountId):Drafts").fetchCount(db)
+            }
+            #expect(entries == 1, "\(removal.rawValue): the message must be back in Drafts")
+        case .outboxMoveRefusedKeptDraftGone:
+            _ = try await pool.write { db in try Draft.deleteOne(db, key: draftId) }
+            let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(queued.outboxId)
+            #expect(result == .refusedNotReturned)
+            let kept = try await pool.read { db in try OutboxMessage.fetchOne(db, key: queued.outboxId) }
+            #expect(kept != nil, "a refused move must leave the send in the Outbox")
+            let marksAfterRefusal = try Self.marks(pool, headerId: originalId)
+            #expect(marksAfterRefusal == held, "a refused move must leave Send's marks: \(marksAfterRefusal)")
+            return
         }
 
         let remaining = try await pool.read { db in try OutboxMessage.fetchOne(db, key: queued.outboxId) }

@@ -13,7 +13,7 @@ import GRDB
 //     each second (the Timer publisher in OutboxRow drives the redraw).
 //   - Swipe left: label should read "Cancel Send" only before the buffered
 //     cancellation deadline (`holdUntil - outboxClaimBufferSeconds`), then
-//     "Discard" through the final claim-buffer interval and for non-held rows.
+//     "Move to Drafts" through the final claim-buffer interval and for non-held rows.
 
 /// Seed a held OutboxMessage with holdUntil at `secondsFromNow` in the future.
 private func seedHeld(

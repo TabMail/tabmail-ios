@@ -65,6 +65,9 @@ The completion (`deleteCompletedSendAtomic`) and an unsent removal (`cancelHeldO
     the stored mark when the server reports none), so the message keeps a reply or forward arrow for a
     send that never went out. The Gmail case is fixed (above); these IMAP and Graph cases are
     accepted (2026-11-25) and stay open as #1500.
+    (Amended 2026-11-29, #1689: "the Outbox discard" is now the Outbox swipe, Cancel Send or "Move to
+    Drafts", which returns the message to Drafts in the same write; it still runs `cancelHeldOutboxRow`,
+    so what it takes back is unchanged.)
 - **A move made elsewhere is not covered.** Sync never carries the pointer (above). If another client, another device or a server
   rule moves the original while the send is held, sync removes the old row and stores the moved
   message as a new row, and only its Message-ID ties that row to the queued send. So the
