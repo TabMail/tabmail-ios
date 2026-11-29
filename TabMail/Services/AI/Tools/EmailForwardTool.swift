@@ -107,22 +107,6 @@ struct EmailForwardTool: AgentTool, Sendable {
             }
         }
 
-        // Short-circuit duplicate retries — see EmailReplyTool for rationale.
-        // Key on (accountId, stableId of source email, .forward mode) so
-        // forwarding to different recipient sets the second time is still
-        // blocked — the agent should be told "already forwarded" rather
-        // than open a duplicate compose. If the user legitimately wants a
-        // second forward, they wait out the TTL or phrase differently.
-        let cacheKey = RecentlyCompletedComposeCache.Key(
-            accountId: header.accountId,
-            stableId: header.stableId,
-            mode: .forward
-        )
-        if await MainActor.run(body: { ctx.router.recentlySentCompose.isRecentlySent(cacheKey) }) {
-            BackgroundSyncLogger.logDebug("[EmailForwardTool] Skipping duplicate forward for \(header.accountId):\(header.stableId) — recently sent")
-            return "This email was already forwarded moments ago. No further action needed."
-        }
-
         // Suspend until the user sends, dismisses, or Stop cancels the task.
         let outcome = await ctx.router.enqueueComposeAndAwaitOutcome { onOutcome, state in
             AgentToolRouter.ComposeRequest(
@@ -136,11 +120,6 @@ struct EmailForwardTool: AgentTool, Sendable {
                 onOutcome: onOutcome,
                 outcomeState: state
             )
-        }
-        if case .sent = outcome {
-            await MainActor.run {
-                ctx.router.recentlySentCompose.markSent(cacheKey)
-            }
         }
         return outcome.describeForLLM
     }

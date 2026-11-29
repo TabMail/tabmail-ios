@@ -44,14 +44,14 @@ extension ChatIdTranslator: ChatIdTranslating {}
 /// Production: `ToolContext()` — uses `AppDatabase.dbPool`, `ChatIdTranslator.shared`,
 /// and `AgentToolRouter.shared`.
 /// Tests: `ToolContext(db: testDb, translator: mockTranslator, router: AgentToolRouter())`
-/// — fully isolated, including per-test compose queue / dedup cache.
+/// — fully isolated, including a per-test compose queue.
 struct ToolContext: Sendable {
     let db: any DatabaseReader & Sendable
     let translator: any ChatIdTranslating
 
     /// Optional router override. `nil` → resolve to `AgentToolRouter.shared` lazily on
     /// the MainActor via `router`. Set to a fresh `AgentToolRouter()` in tests so each
-    /// test gets isolated compose-queue and dedup-cache state — eliminates the cross-suite
+    /// test gets its own compose-queue state — eliminates the cross-suite
     /// contention that made `EmailReplyToolTests` / `EmailComposeToolOutcomeTests` flaky
     /// when run in parallel with each other or with `AgentToolRouterTests`.
     private let routerOverride: AgentToolRouter?
