@@ -38,6 +38,16 @@ private let absoluteLayoutMeasureCases: [AbsoluteLayoutMeasureCase] = [
         ready: "inner",
         premise: "String(document.getElementById('inner').getBoundingClientRect().bottom > document.getElementById('clipper').getBoundingClientRect().bottom + 100)",
         expected: "String(Math.ceil(document.getElementById('inner').getBoundingClientRect().bottom + scrollY))"),
+    // An element box with no area adds nothing: an empty positioned marker (0px tall) and a
+    // 0px-wide strut both reach below the block, and neither stretches the card. They sit
+    // inside a wrapper, so only the element walk sees them (the text read adds the boxes of
+    // body's direct children only).
+    AbsoluteLayoutMeasureCase(
+        name: "positioned boxes with no area add nothing below the content",
+        html: #"<div id="wrap"><div id="block" style="position:absolute;top:0;left:0;width:200px;height:200px;background:#00c000">Placeholder block</div><div id="marker" style="position:absolute;top:600px;left:0;width:200px"></div><div id="strut" style="position:absolute;top:0;left:0;width:0;height:900px"></div></div>"#,
+        ready: "strut",
+        premise: "(function () { var b = document.getElementById('block').getBoundingClientRect(), m = document.getElementById('marker').getBoundingClientRect(), s = document.getElementById('strut').getBoundingClientRect(); return String(document.body.scrollHeight === 0 && m.height === 0 && m.width > 0 && m.top > b.bottom && s.width === 0 && s.height > 0 && s.bottom > b.bottom); })()",
+        expected: "String(Math.ceil(document.getElementById('block').getBoundingClientRect().bottom + scrollY))"),
     // Text that overflows a fixed-height block has no element box of its own: the block's box
     // ends at 20px, so only the text read reaches the last line.
     AbsoluteLayoutMeasureCase(
