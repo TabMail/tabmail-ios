@@ -789,7 +789,8 @@ with that `draftId`, in any status.
   or sent until the key is final. The load reads the Outbox through `ComposeDraftKey.resolve` before it
   reads the draft. When the row is held, the compose registers the new id, unregisters the old one and
   rebinds `draftId` in one main-actor step, so the registry always names the bound id. A failed read
-  fails closed (the compose shows a load error and cannot save or send). A compose that closed during
+  fails closed: the gate stays on, so the compose shows a load error, takes no input, cannot save or
+  send, and only closes. A compose that closed during
   the read moves nothing and resets its load, so a later appear runs it again. A repeated appear keeps
   the key the load resolved.
 - **Drafts folder.** `DraftOpenPreparation.prepare` refuses a held draft with
@@ -820,6 +821,7 @@ the Drafts-folder refusal by id and from its row, and the fail-closed read), `Fr
 (the new key's parse, cross-kind refusal, and the moved-parent lookup), and `ComposeDraftKeyWiringTests`
 (the view's calls, the gate, the Edit pill's draft id, and the Drafts open order).
 
-**Edit pill.** The pill reads and writes its chat and edit history under the compose's draft id. It gets
-none until the load has bound the row (`ComposeView.pillDraftId`), so a pill opened while the key is
-still provisional, or after a failed read, never shows or keeps another message's chat.
+**Edit pill.** The pill reads and keeps its chat and edit history under the compose's draft id, and
+restores them only when it expands. It is disabled while the gate is on, like the fields and the
+attachment controls, so it never shows or keeps another message's chat under a provisional key, and its
+first expansion restores the bound draft's history.

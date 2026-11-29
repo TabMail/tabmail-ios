@@ -366,7 +366,8 @@ struct SecondReplyWhileQueuedTests {
         let observed = try await pool.read { db in try Draft.fetchOne(db, key: key) }
         #expect(observed == nil, "a key of its own starts with no row")
         // The second compose saves its own words (an autosave), then the person discards.
-        let secondEpoch = UUID().uuidString
+        // It adopts the generation of any row its key found, as the load path does.
+        let secondEpoch = observed?.instanceEpoch ?? UUID().uuidString
         let now = Date().timeIntervalSince1970
         let secondDraft = Draft(
             id: key, accountId: Self.parentAccount,
@@ -374,7 +375,7 @@ struct SecondReplyWhileQueuedTests {
             subject: "Second words", body: "second body", replyToId: nil,
             isForward: false, editHistoryJSON: nil, createdAt: now, updatedAt: now)
         let saved = try await pool.write { db in
-            try DraftStore.admitSave(secondDraft, newEpoch: secondEpoch, expectedPredecessor: nil, db: db)
+            try DraftStore.admitSave(secondDraft, newEpoch: secondEpoch, expectedPredecessor: observed?.instanceEpoch, db: db)
         }
         #expect(saved == .applied)
         let outcome = await ComposeDraftDiscard.run(
@@ -397,6 +398,38 @@ struct SecondReplyWhileQueuedTests {
         #expect(returned)
         let afterUndo = try Self.draftRow(pool, first.draftId)
         #expect(afterUndo?.body == "first body")
+    }
+
+    @Test("Undo of the second send gives back the second's own words and leaves the first queued")
+    func undoOfSecondReturnsItsOwnWords() async throws {
+        let fixture = try Self.makeDatabase()
+        defer { Self.retire(fixture) }
+        let pool = fixture.pool
+
+        let first = try await Self.composeAndSend(
+            pool, kind: .reply, from: nil, subject: "First words", body: "first body")
+        let second = try await Self.composeAndSend(
+            pool, kind: .reply, from: nil, subject: "Second words", body: "second body")
+        #expect(second.draftId != first.draftId)
+
+        let authority = PendingSendService.RetainedDraftAuthority(
+            draftId: second.draftId, accountId: second.account, instanceEpoch: second.epoch)
+        let returned = try await pool.write { db -> Bool in
+            let cancel = try AccountManager.cancelHeldOutboxRow(db: db, messageId: second.outboxId)
+            guard cancel.deleted else { return false }
+            return try AccountManager.returnKeptDraftToDrafts(db: db, authority: authority) != nil
+        }
+        #expect(returned)
+        let reopened = await DraftOpenPreparation.prepare(.draftId(second.draftId))
+        guard case .ready(let prepared) = reopened else {
+            Issue.record("the second's returned draft must open, got \(reopened)")
+            return
+        }
+        #expect(prepared.draft.body == "second body")
+        let firstRow = try Self.outboxRow(pool, first.outboxId)
+        let firstDraft = try Self.draftRow(pool, first.draftId)
+        #expect(firstRow?.body == "first body")
+        #expect(firstDraft?.body == "first body")
     }
 
     // MARK: - Opening a held draft from Drafts

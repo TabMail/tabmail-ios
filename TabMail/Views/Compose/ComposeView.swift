@@ -1242,6 +1242,8 @@ struct ComposeView: View {
     /// - #1684, a reply or forward opened without an explicit draft: its key is not
     ///   final until the load has asked whether an Outbox row holds the per-email row
     ///   (`ComposeDraftKey.resolve`), so nothing may be typed, saved or sent under it.
+    ///   When that read fails it stays set: the compose shows the error and only closes.
+    /// While set, the fields, the attachment controls and the Edit pill are disabled.
     @State private var isHydratingPreparedDraft = false
     /// PORT — sticky initial-read state from v2final ComposeDraftGuards.
     /// `.error` is never reinterpreted as genuine absence later in this view.
@@ -1797,7 +1799,7 @@ struct ComposeView: View {
                         // Bubble visible → edit the suggestion; otherwise edit the body.
                         draftBody: showingSuggestion ? (currentSuggestion ?? "") : messageBody,
                         composeContext: buildComposeEditContext(),
-                        draftId: pillDraftId,
+                        draftId: draftId,
                         draftReplyToId: replyTo?.id,
                         draftIsReplyAll: isReplyAll,
                         // T5.8 — the reply target's ADDRESS travels with its PK, from
@@ -1826,6 +1828,12 @@ struct ComposeView: View {
                             showAgentToast(reply)
                         }
                     )
+                    // The pill reads and keeps its chat and edit history under
+                    // `draftId`, and restores them only when it expands. Until the load
+                    // has bound the row, a reply or forward's key may name another
+                    // message's row (an Outbox row may hold it, #1684), so the pill
+                    // stays closed, like the other controls.
+                    .disabled(isHydratingPreparedDraft)
                     .padding(.top, chatExpanded ? 0 : (Self.headerHeight - 56) / 2)
                     .scaleEffect(pillAppeared ? 1 : 0.6)
                     .opacity(pillAppeared ? 1 : 0)
@@ -2577,15 +2585,6 @@ struct ComposeView: View {
         "\(reply.accountId):\(reply.stableId)"
     }
 
-    /// The draft id the Edit pill reads and writes its chat and edit history under:
-    /// none until the load has bound the row. Until then a reply or forward's key is
-    /// provisional (an Outbox row may hold it, #1684), and after a failed read it is
-    /// never confirmed, so an expanded pill must not open another message's chat or
-    /// keep its session.
-    private var pillDraftId: String? {
-        isHydratingPreparedDraft || draftReadState == .error ? nil : draftId
-    }
-
     private enum DraftKeyResolution {
         /// `draftId` is final: the per-email key, or a key of its own when an Outbox
         /// row holds the per-email row.
@@ -2622,7 +2621,7 @@ struct ComposeView: View {
         guard !lifecycleTracker.hasDisappeared else { return .closedBeforeResolution }
         if resolved != draftId {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ComposeView] draft key: \(draftId) is held by the Outbox, using \(resolved)")
+                BackgroundSyncLogger.logDebug("[ComposeView] draft key: the Outbox holds the per-email row, using a key of its own")
             }
             DraftSessionRegistry.shared.register(resolved)
             DraftSessionRegistry.shared.unregister(draftId)
@@ -2646,9 +2645,10 @@ struct ComposeView: View {
                 loadedDraft = false
                 return
             case .readFailed:
+                // The gate stays on: the key was never confirmed, so nothing may be
+                // typed under it. Close dismisses without writing.
                 draftReadState = .error
                 sendError = "This draft did not finish loading. Close and reopen it to try again."
-                isHydratingPreparedDraft = false
                 return
             }
         }
@@ -4095,7 +4095,7 @@ private struct AttachmentPreparationFailureAlert: ViewModifier {
     /// worth giving. (This string promised a bare "forward the message again" until an audit round
     /// traced the resolver.)
     ///
-    /// ⚠️ **And it must say DISCARD, not "close" — the second round caught that too.** A saved,
+    /// ⚠️ **And it must say DISCARD, not "close".** A saved,
     /// unsent forward keeps the per-email key (`forward:<accountId>:<stableId>`; only a row an
     /// Outbox row holds makes a Forward take a key of its own, `ComposeDraftKey.resolve`), and `snapshotInitialState()` runs
     /// synchronously at the end of `prepopulate()`, BEFORE any carry task lands. So in the mixed

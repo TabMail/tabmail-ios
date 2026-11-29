@@ -69,13 +69,13 @@ struct ComposeDraftKeyWiringTests {
         #expect(resolver.contains("try ComposeDraftKey.resolve(parentKey: parentKey, isForward: forward, db: db)"))
         #expect(Self.count("ComposeDraftKey.resolve(", in: text) == 1, "the view's one production call")
         #expect(resolver.contains("} catch {"))
-        #expect(resolver.contains("return .readFailed"))
         let load = try Self.body(after: "private func loadDraftOrPrepopulate() async {", in: text)
         let failed = try #require(load.range(of: "case .readFailed:"))
         let afterFailed = String(load[failed.upperBound...])
         let failedBranch = try #require(afterFailed.range(of: "return"))
         let branch = String(afterFailed[..<failedBranch.upperBound])
         #expect(branch.contains("draftReadState = .error"), "a failed read leaves the compose unable to save or send")
+        #expect(!branch.contains("isHydratingPreparedDraft = false"), "nothing may be typed under a key that was never confirmed")
     }
 
     @Test("A key move registers the new id, unregisters the old one, then rebinds, in one step and only if still open")
@@ -83,9 +83,12 @@ struct ComposeDraftKeyWiringTests {
         let text = try Self.source()
         let resolver = try Self.body(after: "private func resolveDraftKeyBeforeLoad(reply: MessageHeader) async -> DraftKeyResolution {", in: text)
         let openCheck = try #require(resolver.range(of: "guard !lifecycleTracker.hasDisappeared else { return .closedBeforeResolution }"))
-        let move = "DraftSessionRegistry.shared.register(resolved) DraftSessionRegistry.shared.unregister(draftId) draftId = resolved"
-        let moveRange = try #require(resolver.range(of: move), "register, unregister and rebind are adjacent, with no suspension between")
-        #expect(openCheck.upperBound <= moveRange.lowerBound, "a compose that closed during the read moves nothing")
+        let move = "if resolved != draftId { if DebugModeManager.isLoggingEnabled() {"
+        let moveGuard = try #require(resolver.range(of: move), "the key moves only when the resolved key differs")
+        let steps = "DraftSessionRegistry.shared.register(resolved) DraftSessionRegistry.shared.unregister(draftId) draftId = resolved"
+        let moveRange = try #require(resolver.range(of: steps), "register, unregister and rebind are adjacent, with no suspension between")
+        #expect(openCheck.upperBound <= moveGuard.lowerBound, "a compose that closed during the read moves nothing")
+        #expect(moveGuard.upperBound <= moveRange.lowerBound)
         #expect(Self.count("draftId = resolved", in: text) == 1)
     }
 
@@ -123,14 +126,13 @@ struct ComposeDraftKeyWiringTests {
         #expect(Self.count("lifecycleTracker.hasDisappeared", in: resolver) == 2)
     }
 
-    @Test("The Edit pill gets no draft id until the load has bound the row")
-    func pillWaitsForTheBoundRow() throws {
+    @Test("The Edit pill stays closed while the gate is on, so it never restores or keeps history under a provisional key")
+    func pillStaysClosedWhileGated() throws {
         let text = try Self.source()
-        #expect(text.contains("private var pillDraftId: String? { isHydratingPreparedDraft || draftReadState == .error ? nil : draftId }"))
         let pill = try #require(text.range(of: "DynamicIslandChat( draftSubject:"))
-        let pillCall = String(text[pill.lowerBound...].prefix(600))
-        #expect(pillCall.contains("draftId: pillDraftId,"))
-        #expect(!pillCall.contains("draftId: draftId,"), "the pill never reads the provisional key")
+        let nextLayer = try #require(text[pill.upperBound...].range(of: "// Layer 6:"))
+        let pillLayer = String(text[pill.lowerBound..<nextLayer.lowerBound])
+        #expect(pillLayer.contains(".disabled(isHydratingPreparedDraft) .padding(.top, chatExpanded ? 0 : (Self.headerHeight - 56) / 2)"))
     }
 
     @Test("A Drafts open asks the Outbox before the reload acts on the row, and a held draft offers Close only")
@@ -144,7 +146,7 @@ struct ComposeDraftKeyWiringTests {
         let branch = String(presenter[inOutbox.upperBound...].prefix(400))
         let nextCase = branch.range(of: "case .") ?? branch.range(of: "} }")
         let body = nextCase.map { String(branch[..<$0.lowerBound]) } ?? branch
-        #expect(body.contains("unavailable(systemImage: \"tray.and.arrow.up\""))
+        #expect(body.contains("unavailable(systemImage: \"tray.and.arrow.up\", message: \"This draft is in the Outbox. Cancel or discard it there to edit it.\")"))
         #expect(!body.contains("retryable("), "Try Again cannot succeed until the person acts in the Outbox")
     }
 
@@ -157,5 +159,22 @@ struct ComposeDraftKeyWiringTests {
         let assign = try #require(appear.range(of: "draftId = Draft.draftKey("))
         let register = try #require(appear.range(of: "DraftSessionRegistry.shared.register(draftId)"))
         #expect(assign.upperBound <= register.lowerBound, "the appear registers the key it set")
+    }
+}
+
+/// `ComposeView` asks the tracker whether its compose closed while the Outbox was
+/// being read; a stale answer either moves the key for a compose that is gone or
+/// leaves a reappeared compose unable to load.
+@Suite("Compose lifecycle tracker reports a close until the next appear")
+struct ComposeLifecycleDisappearanceTests {
+    @Test("A close is reported after the disappear and cleared by the next appear")
+    func disappearanceIsReportedUntilTheNextAppear() {
+        let tracker = ComposeLifecycleTracker()
+        tracker.armFallback {}
+        #expect(!tracker.hasDisappeared, "an open compose has not closed")
+        tracker.markDisappearedNormally()
+        #expect(tracker.hasDisappeared)
+        tracker.armFallback {}
+        #expect(!tracker.hasDisappeared, "a reappeared compose loads again")
     }
 }

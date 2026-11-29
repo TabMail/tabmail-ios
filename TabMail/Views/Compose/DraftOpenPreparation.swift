@@ -108,12 +108,12 @@ enum DraftOpenPreparation {
                 try AccountManager.draftHeldByOutbox(draftId: draftId, db: db)
             }
             if held {
-                BackgroundSyncLogger.logDebug("[DraftOpenPreparation] Draft is held by the Outbox: \(draftId)")
+                BackgroundSyncLogger.logDebug("[DraftOpenPreparation] The Outbox holds this draft: not opening it")
                 return .unavailable(.inOutbox)
             }
         } catch {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[DraftOpenPreparation] Outbox read THREW for \(draftId) — offering retry: \(error)")
+                BackgroundSyncLogger.logDebug("[DraftOpenPreparation] Outbox read THREW — offering retry: \(error)")
             }
             return .unavailable(.loadFailed)
         }

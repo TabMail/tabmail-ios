@@ -1680,7 +1680,7 @@ finalized): a new compose takes a key of its own and the Drafts folder refuses i
 are queued gets a third key and all three are sent. Another email's queued reply leaves this email's saved
 draft to open from Drafts and to reopen from Reply under the per-email key, at its saved generation. A discard
 in the second compose removes the second's own saved row and leaves the first's kept draft, so Undo gives its
-words back. A held draft does not open from the Drafts folder, by id or from its Drafts row
+words back; Undo of the second send gives back the second's own words and leaves the first queued. A held draft does not open from the Drafts folder, by id or from its Drafts row
 (`DraftOpenPreparation.prepare` answers `.unavailable(.inOutbox)`), until it is discarded in the Outbox; when
 the Outbox cannot be read, the open fails closed with `.unavailable(.loadFailed)` and no key can be chosen.
 `FreshDraftKeyParseTests` parses the `reply+`/`forward+` keys to their parent (including an identity that
@@ -1692,6 +1692,8 @@ and then starts the load; the load resolves the key before it reads the draft an
 resolver calls `ComposeDraftKey.resolve`, a failed read fails closed, and whether the compose closed is asked
 only after the read returns, on both outcomes; a key move registers the new id, unregisters the old one and
 rebinds in one step, only if the compose is still open; a compose that closed during the read resets its load;
-a repeated appear keeps the key; the Edit pill gets no draft id until the load has bound the row; a Drafts open
-asks the Outbox before the reload acts on the row, and the held-draft view offers Close only. The hosted view's
-timing is not driven from a unit test.
+a repeated appear keeps the key, and the key moves only when it differs; a failed read keeps the gate on; the
+Edit pill stays closed while the gate is on; a Drafts open asks the Outbox before the reload acts on the row, and
+the held-draft view offers Close only, with its Outbox message. `ComposeLifecycleDisappearanceTests` checks that
+the lifecycle tracker reports a close until the next appear. The hosted view's timing is not driven from a unit
+test.
