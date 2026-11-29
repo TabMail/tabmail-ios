@@ -182,6 +182,21 @@ extension AccountManager {
             arguments: [accountId, draftId])
     }
 
+    /// Whether an Outbox row still holds this draft row: any status (queued, sending,
+    /// failed, or sent and not yet finalized), since each keeps its draft until it
+    /// completes or the person cancels or discards it. No account filter: the draft id
+    /// is the draft table's primary key, and a send whose From account was changed
+    /// stores that account on its Outbox row. A reply or forward compose never binds a
+    /// held row (`ComposeDraftKey.resolve`), and the Drafts folder refuses to open one
+    /// (`DraftOpenPreparation.prepare`, #1684). Bounded: the table holds only
+    /// outstanding sends. Throws, so callers fail closed.
+    nonisolated static func draftHeldByOutbox(draftId: String, db: Database) throws -> Bool {
+        try Bool.fetchOne(
+            db,
+            sql: "SELECT EXISTS(SELECT 1 FROM outboxMessage WHERE draftId = ?)",
+            arguments: [draftId]) ?? false
+    }
+
     /// Pure persistence step of a queued send — the SINGLE SOURCE OF TRUTH for
     /// "turn this draft into (at most) one outbox row", with NO drain side effects
     /// (so tests can drive it deterministically). Saves attachments to disk

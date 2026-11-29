@@ -43,10 +43,14 @@ import Synchronization
 /// uses a SAVEPOINT because its caller's transaction also carries the user's
 /// brand-new chat turn, which must survive.
 ///
-/// REFCOUNTED: a deterministic draftId (`reply:{msg}` / `forward:{msg}`) can be
-/// open in two ComposeViews at once (two windows replying to the same message).
-/// A plain `Set` would collapse both registrations so the FIRST close exposes the
-/// still-open second. The refcount keeps the id protected until the LAST view closes.
+/// REFCOUNTED: one id can be registered more than once, for example a repeated
+/// `.onAppear` of one compose. The per-email reply and forward keys
+/// (`reply:{accountId}:{stableId}` / `forward:…`) are shared by every compose of
+/// that email, but the app presents one compose at a time, and a compose whose
+/// per-email row an Outbox row holds takes a key of its own
+/// (`ComposeDraftKey.resolve`, which relies on that single binder). A plain `Set`
+/// would collapse two registrations so the FIRST unregister exposes a still-open
+/// compose. The refcount keeps the id protected until the LAST registration goes.
 ///
 /// In-memory only. A missed `unregister` (SwiftUI does not guarantee `.onDisappear`)
 /// over-RETAINS (the safe direction — a draft is kept, never wrongly deleted) and
