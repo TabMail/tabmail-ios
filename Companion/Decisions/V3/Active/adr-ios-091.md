@@ -808,9 +808,18 @@ allows two composes at once must revisit the check. The `DraftSessionRegistry` h
 
 **Known limitation.** A draft trim can still remove the kept draft row of a message waiting in the
 Outbox, so Undo Send or Discard then brings nothing back; the queued send itself still goes out. It
-is tracked as its own issue (#1685) and is not changed here.
+is tracked as its own issue (#1685) and is not changed here. Cancel Send or Discard from the Outbox list
+removes only the Outbox row and leaves the draft row unlisted; a reply under the per-email key reopens
+from Reply, but a new message, and now a reply with a key of its own, has no way back to its words. That
+predates this change for new messages and is tracked as #1689.
 
 **Tests.** `SecondReplyWhileQueuedTests` (a second reply, reply-all or forward while the first is
-queued and after it failed, with and without a changed From account; a discard in the second keeps
-the first; the Drafts-folder refusal), `FreshDraftKeyParseTests` (the new key's parse, cross-kind
-refusal, and the moved-parent lookup), and `ComposeDraftKeyWiringTests` (the view's calls).
+queued and after it failed, with and without a changed From account; every held Outbox state; a third
+compose; another email's hold leaving a saved draft to reopen; a discard in the second keeps the first;
+the Drafts-folder refusal by id and from its row, and the fail-closed read), `FreshDraftKeyParseTests`
+(the new key's parse, cross-kind refusal, and the moved-parent lookup), and `ComposeDraftKeyWiringTests`
+(the view's calls, the gate, the Edit pill's draft id, and the Drafts open order).
+
+**Edit pill.** The pill reads and writes its chat and edit history under the compose's draft id. It gets
+none until the load has bound the row (`ComposeView.pillDraftId`), so a pill opened while the key is
+still provisional, or after a failed read, never shows or keeps another message's chat.

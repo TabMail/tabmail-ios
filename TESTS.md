@@ -1674,15 +1674,24 @@ real database: resolve the key with `ComposeDraftKey.resolve`, admit the save wi
 and queue it with `persistQueuedSend`. For a reply, a reply-all and a forward, each with the same and with a
 changed From account: a second compose while the first is queued gets a key of its own and both messages are
 queued with their own words; after the first failed, the second leaves the draft the failed send keeps, and
-the first's completion (`deleteCompletedSendAtomic`) still deletes only its own row. A discard in the second
-compose leaves the first's kept draft, so Undo gives its words back. A held draft does not open from
-the Drafts folder (`DraftOpenPreparation.prepare` answers `.unavailable(.inOutbox)`) until it is discarded
-there. With nothing held, Reply reopens the saved draft under the per-email key, and a held forward moves to a
-forward key of its own.
+the second's completion (sent and copied to Sent, then `deleteCompletedSendAtomic`) removes only its own draft
+and row. A draft counts as held in every Outbox state that keeps it (queued, sending, failed, sent but not yet
+finalized): a new compose takes a key of its own and the Drafts folder refuses it. A third compose while two
+are queued gets a third key and all three are sent. Another email's queued reply leaves this email's saved
+draft to open from Drafts and to reopen from Reply under the per-email key, at its saved generation. A discard
+in the second compose removes the second's own saved row and leaves the first's kept draft, so Undo gives its
+words back. A held draft does not open from the Drafts folder, by id or from its Drafts row
+(`DraftOpenPreparation.prepare` answers `.unavailable(.inOutbox)`), until it is discarded in the Outbox; when
+the Outbox cannot be read, the open fails closed with `.unavailable(.loadFailed)` and no key can be chosen.
 `FreshDraftKeyParseTests` parses the `reply+`/`forward+` keys to their parent (including an identity that
 starts with a combining mark), refuses a key of one kind as the other kind, and finds a parent that moved by
 its identity through `resolveReplyToHeader`.
-`ComposeDraftKeyWiringTests` is a source check on ComposeView: the load resolves the key before it reads the
-draft and while the gate is on; the resolver calls `ComposeDraftKey.resolve` and a failed read fails closed;
-a key move registers the new id, unregisters the old one and rebinds in one step, only if the compose is
-still open; a compose that closed during the read resets its load; a repeated appear keeps the key.
+`ComposeDraftKeyWiringTests` is a source check on ComposeView, `DraftOpenPreparation` and the Drafts failure
+view: a reply or forward with no explicit draft starts with the gate on, and the first appear registers its key
+and then starts the load; the load resolves the key before it reads the draft and while the gate is on; the
+resolver calls `ComposeDraftKey.resolve`, a failed read fails closed, and whether the compose closed is asked
+only after the read returns, on both outcomes; a key move registers the new id, unregisters the old one and
+rebinds in one step, only if the compose is still open; a compose that closed during the read resets its load;
+a repeated appear keeps the key; the Edit pill gets no draft id until the load has bound the row; a Drafts open
+asks the Outbox before the reload acts on the row, and the held-draft view offers Close only. The hosted view's
+timing is not driven from a unit test.

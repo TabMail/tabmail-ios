@@ -28,6 +28,16 @@ struct ComposeDraftKeyWiringTests {
         return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// A file of the app target with every run of whitespace made one space.
+    private static func appSource(_ path: String) throws -> String {
+        let projectRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let text = try String(contentsOf: projectRoot.appendingPathComponent(path), encoding: .utf8)
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     private static func count(_ needle: String, in text: String) -> Int {
         text.components(separatedBy: needle).count - 1
     }
@@ -89,6 +99,53 @@ struct ComposeDraftKeyWiringTests {
         let branch = String(afterClosed[..<closedReturn.upperBound])
         #expect(branch.contains("loadedDraft = false"))
         #expect(!branch.contains("isHydratingPreparedDraft = false"), "the gate stays on until a load binds the row")
+    }
+
+    @Test("A reply or forward with no explicit draft starts with the gate on, and the first appear starts the load")
+    func gateStartsOnAndAppearStartsTheLoad() throws {
+        let text = try Self.source()
+        #expect(text.contains("if prefillDraftId == nil, replyTo != nil { _isHydratingPreparedDraft = State(initialValue: true) }"))
+        let appear = try Self.body(after: "private func performInitialAppear() {", in: text)
+        let register = try #require(appear.range(of: "DraftSessionRegistry.shared.register(draftId)"))
+        let launch = try #require(appear.range(of: "Task { await loadDraftOrPrepopulate() }"))
+        #expect(register.upperBound <= launch.lowerBound, "the load starts after the key is registered")
+    }
+
+    @Test("The resolver asks whether the compose closed only after the Outbox read returns, on both outcomes")
+    func closedCheckFollowsTheRead() throws {
+        let text = try Self.source()
+        let resolver = try Self.body(after: "private func resolveDraftKeyBeforeLoad(reply: MessageHeader) async -> DraftKeyResolution {", in: text)
+        let read = try #require(resolver.range(of: "resolved = try await AppDatabase.dbPool.read {"))
+        let failedCheck = try #require(resolver.range(of: "return lifecycleTracker.hasDisappeared ? .closedBeforeResolution : .readFailed"))
+        let resolvedCheck = try #require(resolver.range(of: "guard !lifecycleTracker.hasDisappeared else { return .closedBeforeResolution }"))
+        #expect(read.upperBound <= failedCheck.lowerBound)
+        #expect(read.upperBound <= resolvedCheck.lowerBound)
+        #expect(Self.count("lifecycleTracker.hasDisappeared", in: resolver) == 2)
+    }
+
+    @Test("The Edit pill gets no draft id until the load has bound the row")
+    func pillWaitsForTheBoundRow() throws {
+        let text = try Self.source()
+        #expect(text.contains("private var pillDraftId: String? { isHydratingPreparedDraft || draftReadState == .error ? nil : draftId }"))
+        let pill = try #require(text.range(of: "DynamicIslandChat( draftSubject:"))
+        let pillCall = String(text[pill.lowerBound...].prefix(600))
+        #expect(pillCall.contains("draftId: pillDraftId,"))
+        #expect(!pillCall.contains("draftId: draftId,"), "the pill never reads the provisional key")
+    }
+
+    @Test("A Drafts open asks the Outbox before the reload acts on the row, and a held draft offers Close only")
+    func draftsOpenAsksTheOutboxFirst() throws {
+        let preparation = try Self.appSource("TabMail/Views/Compose/DraftOpenPreparation.swift")
+        let held = try #require(preparation.range(of: "try AccountManager.draftHeldByOutbox(draftId: draftId, db: db)"))
+        let reload = try #require(preparation.range(of: "await ExternalDraftAdoption.refreshBeforeOpen(draftId: draftId"))
+        #expect(held.upperBound <= reload.lowerBound)
+        let presenter = try Self.appSource("TabMail/Views/Compose/DraftComposePresenter.swift")
+        let inOutbox = try #require(presenter.range(of: "case .inOutbox:"))
+        let branch = String(presenter[inOutbox.upperBound...].prefix(400))
+        let nextCase = branch.range(of: "case .") ?? branch.range(of: "} }")
+        let body = nextCase.map { String(branch[..<$0.lowerBound]) } ?? branch
+        #expect(body.contains("unavailable(systemImage: \"tray.and.arrow.up\""))
+        #expect(!body.contains("retryable("), "Try Again cannot succeed until the person acts in the Outbox")
     }
 
     @Test("A repeated appear keeps the key the load has already resolved")

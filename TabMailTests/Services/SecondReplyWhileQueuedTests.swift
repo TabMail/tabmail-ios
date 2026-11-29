@@ -22,6 +22,18 @@ private let secondWhileQueuedCases: [(SecondComposeKind, Bool)] =
 private let secondAfterFailureCases: [(SecondComposeKind, Bool)] =
     [SecondComposeKind.reply, .forward].flatMap { kind in [(kind, false), (kind, true)] }
 
+/// Every state an Outbox row can be in while it still holds its draft.
+enum HeldOutboxState: String, CaseIterable, Sendable {
+    /// Waiting: the undo hold or an offline queue.
+    case queued
+    /// Claimed by the drain.
+    case sending
+    /// Failed, kept for Retry and Discard.
+    case failed
+    /// Sent, with its Sent copy and cleanup still to finish.
+    case sentUnfinalized
+}
+
 /// A second reply or forward of an email, made while the first is still in the
 /// Outbox, is sent with its own words, and the first is unchanged (#1684, #1226).
 ///
@@ -47,6 +59,7 @@ struct SecondReplyWhileQueuedTests {
     static let parentAccount = "acc1"
     static let otherAccount = "acc2"
     static let parentKey = "acc1:<parent-1@example.com>"
+    static let otherParentKey = "acc1:<parent-2@example.com>"
 
     struct Sent {
         let draftId: String
@@ -92,10 +105,11 @@ struct SecondReplyWhileQueuedTests {
     /// One reply or forward compose opened from the email, as `ComposeView` runs it,
     /// sent from `from` (nil: the account a bound row carries, else the parent's).
     static func composeAndSend(
-        _ pool: DatabasePool, kind: SecondComposeKind, from: String?, subject: String, body: String
+        _ pool: DatabasePool, kind: SecondComposeKind, from: String?, subject: String, body: String,
+        parent: String = parentKey
     ) async throws -> Sent {
         let key = try await pool.read { db in
-            try ComposeDraftKey.resolve(parentKey: parentKey, isForward: kind.isForward, db: db)
+            try ComposeDraftKey.resolve(parentKey: parent, isForward: kind.isForward, db: db)
         }
         let observed = try await pool.read { db in try Draft.fetchOne(db, key: key) }
         // The load path adopts a found row's generation; a compose with no row mints one.
@@ -124,6 +138,48 @@ struct SecondReplyWhileQueuedTests {
     static func markFailed(_ pool: DatabasePool, outboxId: String) async throws {
         try await pool.write { db in
             try db.execute(sql: "UPDATE outboxMessage SET status = 'failed' WHERE id = ?", arguments: [outboxId])
+        }
+    }
+
+    /// Put an Outbox row in one of the states that still hold its draft.
+    static func mark(_ pool: DatabasePool, outboxId: String, _ state: HeldOutboxState) async throws {
+        try await pool.write { db in
+            guard var row = try OutboxMessage.fetchOne(db, key: outboxId) else {
+                Issue.record("no Outbox row \(outboxId)")
+                return
+            }
+            switch state {
+            case .queued:
+                row.status = OutboxStatus.queued.rawValue
+            case .sending:
+                row.status = OutboxStatus.sending.rawValue
+            case .failed:
+                row.status = OutboxStatus.failed.rawValue
+            case .sentUnfinalized:
+                row.status = OutboxStatus.sending.rawValue
+                row.sentAt = Date()
+            }
+            try row.update(db)
+        }
+    }
+
+    /// The row a send that went out and was copied to Sent leaves for its completion.
+    static func markSentAndCopied(_ pool: DatabasePool, outboxId: String) async throws {
+        try await pool.write { db in
+            guard var row = try OutboxMessage.fetchOne(db, key: outboxId) else {
+                Issue.record("no Outbox row \(outboxId)")
+                return
+            }
+            row.status = OutboxStatus.sending.rawValue
+            row.sentAt = Date()
+            row.appendedToSent = true
+            try row.update(db)
+        }
+    }
+
+    static func resolve(_ pool: DatabasePool, parent: String = parentKey, isForward: Bool) async throws -> String {
+        try await pool.read { db in
+            try ComposeDraftKey.resolve(parentKey: parent, isForward: isForward, db: db)
         }
     }
 
@@ -186,15 +242,112 @@ struct SecondReplyWhileQueuedTests {
         #expect(afterSave?.body == "first body")
         #expect(afterSave?.instanceEpoch == first.epoch)
 
-        // The second send completes: its own draft goes, the failed send's stays.
+        // The second send goes out and is copied to Sent; its completion removes
+        // its own draft and row, and the failed send's stay.
+        try await Self.markSentAndCopied(pool, outboxId: second.outboxId)
         _ = try await pool.write { db in
             try AccountManager.deleteCompletedSendAtomic(outboxId: second.outboxId, db: db)
         }
+        let secondDraftAfter = try Self.draftRow(pool, second.draftId)
+        let secondRowAfter = try Self.outboxRow(pool, second.outboxId)
+        #expect(secondDraftAfter == nil)
+        #expect(secondRowAfter == nil)
         let afterCompletion = try Self.draftRow(pool, first.draftId)
         #expect(afterCompletion?.body == "first body")
         #expect(afterCompletion?.instanceEpoch == first.epoch)
         let firstRow = try Self.outboxRow(pool, first.outboxId)
         #expect(firstRow?.subject == "First words")
+        #expect(firstRow?.outboxStatus == .failed)
+    }
+
+    // MARK: - Every held state, and a third compose
+
+    @Test("A draft is held in every Outbox state that keeps it: a new compose takes a key of its own and Drafts refuses it",
+          arguments: HeldOutboxState.allCases)
+    func heldInEveryState(state: HeldOutboxState) async throws {
+        let fixture = try Self.makeDatabase()
+        defer { Self.retire(fixture) }
+        let pool = fixture.pool
+
+        let first = try await Self.composeAndSend(
+            pool, kind: .reply, from: nil, subject: "First words", body: "first body")
+        try await Self.mark(pool, outboxId: first.outboxId, state)
+
+        let key = try await Self.resolve(pool, isForward: false)
+        #expect(key != first.draftId)
+        #expect(key.hasPrefix(Draft.freshReplyPrefix))
+        let opened = await DraftOpenPreparation.prepare(.draftId(first.draftId))
+        guard case .unavailable(.inOutbox) = opened else {
+            Issue.record("a draft held by a \(state) row must not open from Drafts, got \(opened)")
+            return
+        }
+    }
+
+    @Test("A third compose while two are queued gets a key of its own again, and all three are sent")
+    func thirdWhileTwoQueued() async throws {
+        let fixture = try Self.makeDatabase()
+        defer { Self.retire(fixture) }
+        let pool = fixture.pool
+
+        var sent: [Sent] = []
+        for words in ["one", "two", "three"] {
+            sent.append(try await Self.composeAndSend(
+                pool, kind: .reply, from: nil, subject: "Words \(words)", body: "body \(words)"))
+        }
+        #expect(sent.count == 3)
+        guard sent.count == 3 else { return }
+        let draftIds = Set(sent.map(\.draftId))
+        let outboxIds = Set(sent.map(\.outboxId))
+        let dedupedCount = sent.filter(\.deduped).count
+        #expect(draftIds.count == 3)
+        #expect(outboxIds.count == 3)
+        #expect(dedupedCount == 0)
+        for (index, words) in ["one", "two", "three"].enumerated() {
+            let row = try Self.outboxRow(pool, sent[index].outboxId)
+            #expect(row?.body == "body \(words)")
+        }
+    }
+
+    @Test("Another email's queued reply leaves this email's saved draft to reopen under the per-email key")
+    func unrelatedHoldLeavesSavedDraftReopenable() async throws {
+        let fixture = try Self.makeDatabase()
+        defer { Self.retire(fixture) }
+        let pool = fixture.pool
+
+        // A reply to another email waits in the Outbox.
+        let other = try await Self.composeAndSend(
+            pool, kind: .reply, from: nil, subject: "Other words", body: "other body",
+            parent: Self.otherParentKey)
+        let otherRow = try Self.outboxRow(pool, other.outboxId)
+        #expect(otherRow != nil)
+
+        // This email has a saved, unsent reply draft.
+        let perEmail = Draft.draftKey(replyTo: Self.parentKey, isForward: false, newId: nil)
+        let savedEpoch = UUID().uuidString
+        let now = Date().timeIntervalSince1970
+        let saved = Draft(
+            id: perEmail, accountId: Self.parentAccount,
+            toJSON: "[\"someone@example.com\"]", ccJSON: "[]", bccJSON: "[]",
+            subject: "Saved words", body: "saved body", replyToId: nil,
+            isForward: false, editHistoryJSON: nil, createdAt: now, updatedAt: now)
+        let admitted = try await pool.write { db in
+            try DraftStore.admitSave(saved, newEpoch: savedEpoch, expectedPredecessor: nil, db: db)
+        }
+        #expect(admitted == .applied)
+
+        let key = try await Self.resolve(pool, isForward: false)
+        #expect(key == perEmail)
+        let opened = await DraftOpenPreparation.prepare(.draftId(perEmail))
+        guard case .ready(let prepared) = opened else {
+            Issue.record("an unheld saved draft must open from Drafts, got \(opened)")
+            return
+        }
+        #expect(prepared.draft.body == "saved body")
+        // Reply reopens it: the compose adopts the saved row's generation.
+        let reply = try await Self.composeAndSend(
+            pool, kind: .reply, from: nil, subject: "Saved words", body: "saved body, finished")
+        #expect(reply.draftId == perEmail)
+        #expect(reply.epoch == savedEpoch)
     }
 
     // MARK: - Discard in the second compose (#1226)
@@ -208,16 +361,29 @@ struct SecondReplyWhileQueuedTests {
         // Never pushed to the server: no serverDraftId, so Discard deletes the local row.
         let first = try await Self.composeAndSend(
             pool, kind: .reply, from: nil, subject: "First words", body: "first body")
-        let key = try await pool.read { db in
-            try ComposeDraftKey.resolve(parentKey: Self.parentKey, isForward: false, db: db)
-        }
+        let key = try await Self.resolve(pool, isForward: false)
+        #expect(key != first.draftId)
         let observed = try await pool.read { db in try Draft.fetchOne(db, key: key) }
+        #expect(observed == nil, "a key of its own starts with no row")
+        // The second compose saves its own words (an autosave), then the person discards.
+        let secondEpoch = UUID().uuidString
+        let now = Date().timeIntervalSince1970
+        let secondDraft = Draft(
+            id: key, accountId: Self.parentAccount,
+            toJSON: "[\"someone@example.com\"]", ccJSON: "[]", bccJSON: "[]",
+            subject: "Second words", body: "second body", replyToId: nil,
+            isForward: false, editHistoryJSON: nil, createdAt: now, updatedAt: now)
+        let saved = try await pool.write { db in
+            try DraftStore.admitSave(secondDraft, newEpoch: secondEpoch, expectedPredecessor: nil, db: db)
+        }
+        #expect(saved == .applied)
         let outcome = await ComposeDraftDiscard.run(
-            .unsavedEdits, draftId: key, epoch: observed?.instanceEpoch ?? UUID().uuidString,
-            readState: observed == nil ? .notFound : .loaded,
+            .unsavedEdits, draftId: key, epoch: secondEpoch, readState: .loaded,
             isSavingDraft: false, isSending: false, agentSendFence: ComposeAgentSendFence())
         #expect(outcome == .dismiss)
 
+        let secondAfterDiscard = try Self.draftRow(pool, key)
+        #expect(secondAfterDiscard == nil, "Discard removes the second compose's own row")
         let kept = try Self.draftRow(pool, first.draftId)
         #expect(kept?.body == "first body")
         // Undo of the first: the cancellation returns the kept draft to Drafts.
@@ -260,6 +426,63 @@ struct SecondReplyWhileQueuedTests {
             return
         }
         #expect(prepared.draft.body == "first body")
+    }
+
+    @Test("A held draft tapped in the Drafts folder list is refused the same way")
+    func draftsFolderRowRefusesHeldDraft() async throws {
+        let fixture = try Self.makeDatabase()
+        defer { Self.retire(fixture) }
+        let pool = fixture.pool
+
+        let first = try await Self.composeAndSend(
+            pool, kind: .reply, from: nil, subject: "First words", body: "first body")
+        let savedRow = try Self.draftRow(pool, first.draftId)
+        let draftRow = try #require(savedRow)
+        let folders = try await pool.read { db in try Folder.fetchAll(db) }
+        let folder = try #require(folders.first { $0.accountId == Self.parentAccount })
+        let header = MessageHeader(
+            messageId: "d1", subject: "First words", from: "user@example.com", fromAddress: "user@example.com",
+            to: "someone@example.com", date: Date(), snippet: "", folderId: folder.id,
+            accountId: Self.parentAccount, folderPath: folder.path, isInInbox: false)
+        let authority = LocallyAuthoredDraftOpenAuthority(
+            draftId: draftRow.id, accountId: draftRow.accountId, instanceEpoch: draftRow.instanceEpoch ?? "",
+            serverPushStatus: draftRow.serverPushStatus, runtimeKind: .gmail,
+            address: .placeholder(messageId: PendingOperation.draftPlaceholderMessageId(
+                draftId: draftRow.id, instanceEpoch: draftRow.instanceEpoch)))
+
+        let opened = await DraftOpenPreparation.prepare(.header(header), resolver: { authority })
+        guard case .unavailable(.inOutbox) = opened else {
+            Issue.record("a held draft must not open from its Drafts row, got \(opened)")
+            return
+        }
+    }
+
+    @Test("When the Outbox cannot be read, a Drafts open offers Try Again and binds nothing")
+    func draftsFolderOpenFailsClosedOnReadError() async throws {
+        let fixture = try Self.makeDatabase()
+        defer { Self.retire(fixture) }
+        let pool = fixture.pool
+
+        let first = try await Self.composeAndSend(
+            pool, kind: .reply, from: nil, subject: "First words", body: "first body")
+        // The Outbox read throws: its table is out of reach.
+        try await pool.writeWithoutTransaction { db in
+            try db.execute(sql: "ALTER TABLE outboxMessage RENAME TO outboxMessageAway")
+        }
+        let opened = await DraftOpenPreparation.prepare(.draftId(first.draftId))
+        guard case .unavailable(.loadFailed) = opened else {
+            Issue.record("a failed Outbox read must fail closed with Try Again, got \(opened)")
+            return
+        }
+        let keyRead = try await pool.read { db -> Bool in
+            do {
+                _ = try ComposeDraftKey.resolve(parentKey: Self.parentKey, isForward: false, db: db)
+                return true
+            } catch {
+                return false
+            }
+        }
+        #expect(!keyRead, "a compose cannot pick a key without the Outbox read")
     }
 
     // MARK: - The key

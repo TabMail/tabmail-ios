@@ -1797,7 +1797,7 @@ struct ComposeView: View {
                         // Bubble visible → edit the suggestion; otherwise edit the body.
                         draftBody: showingSuggestion ? (currentSuggestion ?? "") : messageBody,
                         composeContext: buildComposeEditContext(),
-                        draftId: draftId,
+                        draftId: pillDraftId,
                         draftReplyToId: replyTo?.id,
                         draftIsReplyAll: isReplyAll,
                         // T5.8 — the reply target's ADDRESS travels with its PK, from
@@ -2577,6 +2577,15 @@ struct ComposeView: View {
         "\(reply.accountId):\(reply.stableId)"
     }
 
+    /// The draft id the Edit pill reads and writes its chat and edit history under:
+    /// none until the load has bound the row. Until then a reply or forward's key is
+    /// provisional (an Outbox row may hold it, #1684), and after a failed read it is
+    /// never confirmed, so an expanded pill must not open another message's chat or
+    /// keep its session.
+    private var pillDraftId: String? {
+        isHydratingPreparedDraft || draftReadState == .error ? nil : draftId
+    }
+
     private enum DraftKeyResolution {
         /// `draftId` is final: the per-email key, or a key of its own when an Outbox
         /// row holds the per-email row.
@@ -2604,7 +2613,9 @@ struct ComposeView: View {
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ComposeView] draft key: Outbox read failed, not binding: \(error)")
             }
-            return .readFailed
+            // A compose that closed meanwhile resets like the success path below, so a
+            // later appear of the same view reads again instead of keeping the error.
+            return lifecycleTracker.hasDisappeared ? .closedBeforeResolution : .readFailed
         }
         // `performDisappear` has already unregistered `draftId`; moving now would
         // leave the new id registered for a compose that is gone.
