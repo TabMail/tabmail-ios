@@ -2360,6 +2360,10 @@ struct EmailRenderPipelineTests {
             readyState: 'complete',
             documentElement: { offsetHeight: 100, style: { setProperty: function () {} } },
             querySelector: function (s) { return s.indexOf('meta') >= 0 ? _meta : null; },
+            // No text in this stub: the measure's text read finds no line boxes.
+            createRange: function () {
+                return { selectNodeContents: function () {}, getBoundingClientRect: function () { return { width: 0, height: 0, top: 0, bottom: 0 }; } };
+            },
             body: {
                 scrollHeight: 300,
                 style: { setProperty: function () {} },
@@ -2412,9 +2416,9 @@ struct EmailRenderPipelineTests {
     func fitViewportPostWidenMeasuresAnEmptyBody() {
         // ios#1680: every block is out of flow (absolutely positioned), so the body box is
         // empty, and the 490px table ends 640px down. Each re-read after the widen must measure
-        // when it runs, so the timers queue here: the table then settles 60px lower and the page
-        // is scrolled 20px, so a value read at widen time (640) or in viewport coordinates (700)
-        // is wrong; the document bottom is 720. A body-only read is 0 and posts nothing.
+        // when it runs, so the timers queue here: the page is scrolled 20px and the table settles
+        // 10px lower before each timer runs, so a value read at widen time, read once and reused,
+        // or read in viewport coordinates is wrong. A body-only read is 0 and posts nothing.
         let ctx = makeClipAwareContext(scrollerOverflowX: nil)
         ctx.evaluateScript("""
             var _timers = [];
@@ -2428,10 +2432,18 @@ struct EmailRenderPipelineTests {
         #expect(ctx.exception == nil, "fit threw: \(ctx.exception?.toString() ?? "")")
         #expect(layoutVp(ctx) == 490)
         let settled = ctx.evaluateScript("""
-            var _widenPostsBeforeTimers = _msgs.filter(function (m) { return typeof m.source === 'string' && m.source.indexOf('postWiden-') === 0; }).length;
+            function _widenPosts() { return _msgs.filter(function (m) { return typeof m.source === 'string' && m.source.indexOf('postWiden-') === 0; }); }
+            var _widenPostsBeforeTimers = _widenPosts().length;
+            var _bottom = 640;
+            var _expectedPosts = [];
             window.scrollY = 20;
-            table.getBoundingClientRect = function () { return { left: 0, right: 490, width: 490, height: 100, top: 580, bottom: 700 }; };
-            for (var _i = 0; _i < _timers.length && _i < 50; _i++) { _timers[_i](); }
+            table.getBoundingClientRect = function () { return { left: 0, right: 490, width: 490, height: 100, top: _bottom - 100, bottom: _bottom }; };
+            for (var _i = 0; _i < _timers.length && _i < 50; _i++) {
+                _bottom += 10;
+                var _before = _widenPosts().length;
+                _timers[_i]();
+                if (_widenPosts().length > _before) _expectedPosts.push([_bottom + 20, 490]);
+            }
             String(_widenPostsBeforeTimers) + '/' + String(_timers.length);
             """)?.toString()
         #expect(ctx.exception == nil, "timers threw: \(ctx.exception?.toString() ?? "")")
@@ -2441,7 +2453,10 @@ struct EmailRenderPipelineTests {
             JSON.stringify(_msgs.filter(function (m) { return typeof m.source === 'string' && m.source.indexOf('postWiden-') === 0; })
                                 .map(function (m) { return [m.h, m.vp]; }))
             """)?.toString()
-        #expect(posts == "[[720,490],[720,490],[720,490]]", "post-widen re-reads: \(posts ?? "nil")")
+        let expectedPosts = ctx.evaluateScript("JSON.stringify(_expectedPosts)")?.toString()
+        let distinctHeights = ctx.evaluateScript("String(new Set(_widenPosts().map(function (m) { return m.h; })).size)")?.toString()
+        #expect(distinctHeights == "3", "the three re-reads must each measure their own geometry: \(posts ?? "nil")")
+        #expect(posts == expectedPosts, "post-widen re-reads \(posts ?? "nil"), geometry when each ran \(expectedPosts ?? "nil")")
     }
 
     @Test("measureMaxRight still widens the SAME overflow with no clipping ancestor (regression guard)")

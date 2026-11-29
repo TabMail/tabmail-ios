@@ -38,6 +38,22 @@ private let absoluteLayoutMeasureCases: [AbsoluteLayoutMeasureCase] = [
         ready: "inner",
         premise: "String(document.getElementById('inner').getBoundingClientRect().bottom > document.getElementById('clipper').getBoundingClientRect().bottom + 100)",
         expected: "String(Math.ceil(document.getElementById('inner').getBoundingClientRect().bottom + scrollY))"),
+    // Text that overflows a fixed-height block has no element box of its own: the block's box
+    // ends at 20px, so only the text read reaches the last line.
+    AbsoluteLayoutMeasureCase(
+        name: "text overflowing a fixed-height block counts to its last line",
+        html: #"<div id="block" style="position:absolute;top:0;left:0;width:120px;height:20px;font-size:16px;line-height:20px">Placeholder text that wraps onto several lines in this narrow fixed-height block and overflows it</div>"#,
+        ready: "block",
+        premise: "(function () { var r = document.createRange(); var t = document.getElementById('block').firstChild; r.setStart(t, t.length - 1); r.setEnd(t, t.length); return String(r.getBoundingClientRect().bottom > document.getElementById('block').getBoundingClientRect().bottom + 40); })()",
+        expected: "(function () { var r = document.createRange(); var t = document.getElementById('block').firstChild; r.setStart(t, t.length - 1); r.setEnd(t, t.length); return String(Math.ceil(r.getBoundingClientRect().bottom + scrollY)); })()"),
+    // The content of a closed <details> is still laid out, so it counts while closed: opening
+    // it can never put text below the card. The cost is blank space while it is closed.
+    AbsoluteLayoutMeasureCase(
+        name: "a closed details section counts its hidden content, so opening it cuts nothing off",
+        html: #"<div style="position:absolute;top:0;left:0;width:200px"><div style="height:100px"></div><details id="section"><summary>Placeholder summary</summary><div id="hidden" style="height:300px">Placeholder details</div></details></div>"#,
+        ready: "section",
+        premise: "String(document.getElementById('section').open === false)",
+        expected: "String(Math.ceil(document.getElementById('hidden').getBoundingClientRect().bottom + scrollY))"),
     // Control: nothing rendered, nothing to size; the measure stays 0 and posts nothing.
     AbsoluteLayoutMeasureCase(
         name: "an email with nothing rendered measures 0",
@@ -484,56 +500,5 @@ struct EmailAbsoluteLayoutHeightTests {
         #expect(shrunk, "card is \(webView.bounds.height)pt after collapsing; it was \(collapsedHeight)pt collapsed")
         try await Task.sleep(for: .milliseconds(300))
         #expect(disclosureSignals == 2, "each click is one disclosure; got \(disclosureSignals) for two clicks")
-    }
-
-    /// A sender's own `<details>` inside an absolutely positioned block: the body stays empty and
-    /// no app control is involved, so the toggle itself must wake the monitor, or the opened text
-    /// stays below the card for good.
-    @Test("Opening and closing a sender's details section in an empty-bodied email resizes the card")
-    func detailsToggleResizesTheCard() async throws {
-        var disclosureSignals = 0
-        let html = #"<div id="box" style="position:absolute;top:0;left:0;width:200px;background:#00c000"><div style="height:100px"></div>"#
-            + #"<details id="section"><summary id="summary">Placeholder summary</summary><div style="height:300px">Placeholder details</div></details></div>"#
-        let (hosted, closed, _) = try await hostSizedBox(html, onUserDisclosureToggle: { disclosureSignals += 1 })
-        defer { hosted.tearDown() }
-        let webView = hosted.webView
-        try #require(await CanaryKit.eval(webView, "String(document.getElementById('section').open === false)") == "true",
-                     "the details section is missing or already open")
-        let closedHeight = Double(webView.bounds.height)
-
-        // Witness each toggle event, so a pass means the section really opened and closed.
-        _ = await CanaryKit.eval(webView, """
-            window.__tmTestToggles = 0;
-            document.getElementById('section').addEventListener('toggle', function () { window.__tmTestToggles += 1; });
-            'listening';
-            """, in: RenderContentWorld.isolated)
-        func toggles() async -> String {
-            await CanaryKit.eval(webView, "String(window.__tmTestToggles)", in: RenderContentWorld.isolated)
-        }
-
-        // Open: the block grows while the body stays empty, and the card holds it.
-        _ = await CanaryKit.eval(webView, "document.getElementById('summary').click(); 'clicked'")
-        var fired = await toggles()
-        for _ in 0..<200 where fired != "1" {
-            try await Task.sleep(for: .milliseconds(25))
-            fired = await toggles()
-        }
-        try #require(fired == "1", "the section never fired 'toggle' on opening")
-        let opened = try await waitForBoxToGrow(webView, from: closed, by: 250)
-        #expect(await CanaryKit.eval(webView, "String(document.body.getBoundingClientRect().height)") == "0",
-                "the body must stay empty, or its own size observer would carry the change")
-        let (_, scale, held) = try await waitForCardToHold(hosted, "box", tries: 200)
-        #expect(held, "card is \(webView.bounds.height)pt tall; the opened block ends at \(opened.bottom * scale)pt")
-
-        // Close: the card shrinks back to the closed height.
-        _ = await CanaryKit.eval(webView, "document.getElementById('summary').click(); 'clicked'")
-        let shrunk = await CanaryKit.waitUntil(5) {
-            hosted.window.layoutIfNeeded()
-            return abs(Double(webView.bounds.height) - closedHeight) <= 1
-        }
-        let closingToggles = await toggles()
-        #expect(closingToggles == "2", "the section never fired 'toggle' on closing")
-        #expect(shrunk, "card is \(webView.bounds.height)pt after closing; it was \(closedHeight)pt closed")
-        #expect(disclosureSignals == 0, "a sender's details section is not the app's quote or invite control")
     }
 }

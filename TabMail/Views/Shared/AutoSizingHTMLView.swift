@@ -3472,7 +3472,12 @@ window.__tmConsumeUserDisclosure = function() {
 // shows the document from its top, so a sender's body margin or border is not
 // subtracted). It reads boxes, not paint: a block clipped by an ancestor's
 // overflow, or hidden with `visibility`, still counts in full, so such an email
-// can get blank space below its content but never loses any. Following CSS
+// can get blank space below its content but never loses any. The same holds
+// for the content of a closed <details>: WebKit still lays it out, so it
+// counts while closed and opening it changes nothing. Text gets its own read
+// (one range over the body, which covers every line box): a line that
+// overflows a fixed-height block has no element box of its own, so the
+// element walk alone ended at the block and cut the last lines off. Following CSS
 // clipping instead (containing blocks, boxless and inline elements, every
 // transform property) was tried and each rule left a way to cut visible
 // content off (ios#1680). Emails with in-flow content
@@ -3491,6 +3496,10 @@ window.__tmMeasureBodyHeight = function() {
             var r = all[i].getBoundingClientRect();
             if (r.width > 0 && r.height > 0 && r.bottom + pageTop > lowest) lowest = r.bottom + pageTop;
         }
+        var text = document.createRange();
+        text.selectNodeContents(body);
+        var t = text.getBoundingClientRect();
+        if (t.height > 0 && t.bottom + pageTop > lowest) lowest = t.bottom + pageTop;
         h = Math.ceil(lowest);
     }
     return { h: h, scroll: scroll, rect: rect };
@@ -3988,7 +3997,7 @@ private let collapseICSJS = """
 ///     (`_measureBodyHeightJS`): the body's measurement (content-only, since
 ///     our `html, body { height: auto; min-height: 0 }` override
 ///     prevents the viewport-height floor from inflating it), or, when the
-///     body box is empty, the lowest bottom of its element boxes
+///     body box is empty, the lowest bottom of its element and text boxes
 ///   - `scroll`, `rect`: the raw body readings, for diagnostics
 ///   - `vp`: the layout viewport in CSS px (`window.__tmLayoutVp` after a
 ///     widen, else the Swift-stamped `__tmDeviceWidth`, else
@@ -5216,20 +5225,15 @@ private let monitorHeightJS = """
         // settles (the deferred loader swaps every remote image in one pass)
         // shares one pending re-read: report() then measures once for the
         // burst, and the slot clears as it runs so a later settle gets its own.
-        // A sender's own <details> opening or closing is the same case: in an
-        // empty-bodied email the body never resizes, so its `toggle` (which
-        // does not bubble either) is the only wakeup, and without it the
-        // opened text stays below the card for good.
-        var settlePending = false;
-        function onLayoutSettled(event) {
-            var tag = event.target && event.target.tagName;
-            if ((tag !== 'IMG' && tag !== 'DETAILS') || settlePending) return;
-            settlePending = true;
-            setTimeout(function(){ settlePending = false; pinBodyScroll(); report(); }, 50);
+        var imageSettlePending = false;
+        function onImageSettled(event) {
+            var target = event.target;
+            if (!target || target.tagName !== 'IMG' || imageSettlePending) return;
+            imageSettlePending = true;
+            setTimeout(function(){ imageSettlePending = false; pinBodyScroll(); report(); }, 50);
         }
-        document.addEventListener('load', onLayoutSettled, true);
-        document.addEventListener('error', onLayoutSettled, true);
-        document.addEventListener('toggle', onLayoutSettled, true);
+        document.addEventListener('load', onImageSettled, true);
+        document.addEventListener('error', onImageSettled, true);
         // window.load fires after ALL subresources (images, stylesheets,
         // scheme-handler-served assets) finish loading. By then body's
         // scrollHeight has converged to its final value. One last sanity

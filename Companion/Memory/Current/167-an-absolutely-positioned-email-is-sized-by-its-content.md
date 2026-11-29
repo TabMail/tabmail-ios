@@ -1,7 +1,7 @@
 # 167 — An email made only of absolutely positioned blocks is sized by its content (ios#1680, 2026-11-28)
 
 **Status:** Current. Applies to `_measureBodyHeightJS` (`window.__tmMeasureBodyHeight`, installed in
-the document-start render bootstrap), its three callers, and `monitorHeightJS`'s image and details wakeup. Callers: `monitorHeightJS.report` (and its early
+the document-start render bootstrap), its three callers, and `monitorHeightJS`'s image wakeup. Callers: `monitorHeightJS.report` (and its early
 `requestFit` gate), `_postDisclosureHeightJS`, and `fitViewportJS`'s `postAfterWiden` re-reads.
 Related: memory 037 (render pipeline, ADR-IOS-039), memory 136 (rule hidden behind text).
 
@@ -57,12 +57,20 @@ settles (the deferred loader swaps every remote image in one pass) shares one pe
 so a sender's many images cost one walk, not one per image; the slot clears as it runs, so a later
 settle gets its own.
 
-**A sender's own `<details>`.** The wrapper keeps native `<details>` markup. Opening one inside an
-absolutely positioned block grows the block but not the body, so nothing re-measured and the opened
-text stayed below the card for good (reopening the message closes it again, so this does not recover).
-The same listener also hears `toggle` (it does not bubble either) from a `DETAILS` element and shares
-the pending re-read. The app's own quote and invite controls are not `<details>`; they keep their
-`_postDisclosureHeightJS` post.
+**Text lines.** An element box ends where the element's height says, but text can overflow it: a
+fixed-height block (an exporter sized it for its own font, and iOS wraps more lines) has line boxes
+below its border box and no descendant element to carry them, so the element walk alone ended at
+the block and cut the last lines off. The scan also reads one `Range` over the body's contents,
+whose bounding rectangle covers every text line box at any depth (and the top-level element boxes).
+Probe on macOS WebKit: a 20px block with wrapping text measured 20 before and 119 after (the last
+glyph's bottom).
+
+**A closed `<details>`.** WebKit still lays out the content of a closed `<details>` (probe: the
+hidden 300px block reports its full rectangle, and its text its line box), so it counts while the
+section is closed and opening it changes nothing; there is no wakeup for `toggle`. The cost is
+blank space under a closed section, the same direction as clipped blocks. A `toggle` wakeup was
+built and then deleted when the probe showed the measure never changes on toggle. If a WebKit release stops laying out closed content, the measure case for it
+turns red before opened text could be cut off.
 
 **No private dedup in the monitor.** `report()` used to drop a post whose CSS height equalled the
 last one IT had posted. Two cases broke on these emails, where the body never resizes: (1) fixed-size
@@ -84,7 +92,8 @@ rule it hides. The scan changes nothing for any email whose body has a height.
 **Accepted costs (not fixed):**
 - An email with some in-flow content AND absolutely positioned blocks below it still measures only
   the in-flow part (the body measurement is non-zero, so no scan).
-- Clipped or `visibility:hidden` blocks count in full (blank space below the content; see above).
+- Clipped or `visibility:hidden` blocks, and the content of a closed `<details>`, count in full
+  (blank space below the content; see above).
 - `fixImageAspectRatioJS` still reports once per corrected image (flag-guarded, at most once each);
   on an empty-bodied email each report is one walk. Transient, bounded by the image count.
 - A sender stylesheet whose layout depends on the viewport height (a `height` media query that
@@ -103,8 +112,9 @@ rule it hides. The scan changes nothing for any email whose body has a height.
   the 720px layout is scaled below 1x with the right-edge marker inside the card; and a snapshot
   shows both green markers (bottom and right edge) painted. Red on the pre-fix code (the card never
   gets a height). It also checks the first layout requested the early fit (`__tmFitRequested`).
-- `measureFollowsTheLowestBox` (five cases): a sender body margin; a block clipped by its parent
-  still counting in full (never cut off); and three controls (nothing rendered measures 0; in-flow
+- `measureFollowsTheLowestBox` (seven cases): a sender body margin; a block clipped by its parent
+  still counting in full (never cut off); text overflowing a fixed-height block counting to its last
+  line; a closed `<details>` counting its hidden content; and three controls (nothing rendered measures 0; in-flow
   content keeps the body measurement; an in-flow body whose box is shorter than its scroll height
   keeps the box height).
 - `lateImageResizesTheCard` (loaded, and failed with a `[src]` height so the growth is fixed): a
@@ -120,14 +130,12 @@ rule it hides. The scan changes nothing for any email whose body has a height.
   by an image settle); the card returns to A.
 - `quoteToggleResizesTheCard`: a real quote toggle inside an absolutely positioned block (body
   empty throughout); each click is one disclosure, and the card follows the block both ways.
-- `detailsToggleResizesTheCard`: a sender's `<details>` inside an absolutely positioned block (body
-  empty); each `toggle` is witnessed, the card holds the opened block and returns to the closed
-  height, and no app disclosure is signalled.
 
 `EmailRenderPipelineTests.fitViewportPostWidenMeasuresAnEmptyBody` (JSContext widen harness, which
 now installs the shared measure): with the body box empty, the widen's three delayed re-reads post
-the content height at the widened viewport. Its timers queue, and the table settles lower and the
-page scrolls before they run, so each re-read must measure when it runs, in document coordinates. `monitorRequestsEarlyFit` / `monitorPostsScrollAndRect`
+the content height at the widened viewport. Its timers queue, the page is scrolled, and the table
+settles lower before each one runs, so each re-read must measure its own geometry, in document
+coordinates (three distinct heights in callback order). `monitorRequestsEarlyFit` / `monitorPostsScrollAndRect`
 pin that the monitor calls the shared measure; `renderStateIsUnreachableFromTheDocumentWorld` lists
 `__tmMeasureBodyHeight` among the render globals (callable in the isolated world, undefined in the
 document's).
