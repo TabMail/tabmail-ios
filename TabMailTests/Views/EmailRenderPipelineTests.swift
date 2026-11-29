@@ -2360,6 +2360,10 @@ struct EmailRenderPipelineTests {
             readyState: 'complete',
             documentElement: { offsetHeight: 100, style: { setProperty: function () {} } },
             querySelector: function (s) { return s.indexOf('meta') >= 0 ? _meta : null; },
+            // No text in this stub: the measure's text read finds no line boxes.
+            createRange: function () {
+                return { selectNodeContents: function () {}, getBoundingClientRect: function () { return { width: 0, height: 0, top: 0, bottom: 0 }; } };
+            },
             body: {
                 scrollHeight: 300,
                 style: { setProperty: function () {} },
@@ -2384,6 +2388,9 @@ struct EmailRenderPipelineTests {
         function requestAnimationFrame(fn) { fn(); }
         function setTimeout(fn, t) { fn(); }
         """)
+        // The shared height measure the render bootstrap installs at document start;
+        // fitViewportJS's delayed re-reads call it.
+        ctx.evaluateScript(_measureBodyHeightJS)
         #expect(ctx.exception == nil, "harness threw: \(ctx.exception?.toString() ?? "")")
         return ctx
     }
@@ -2403,6 +2410,53 @@ struct EmailRenderPipelineTests {
         #expect(layoutVp(ctx) == 0)
         let metaContent = ctx.evaluateScript("_meta._content")?.toString() ?? ""
         #expect(metaContent.contains("device-width"))
+    }
+
+    @Test("A widen's delayed re-reads post the content height of an email whose body box is empty")
+    func fitViewportPostWidenMeasuresAnEmptyBody() {
+        // ios#1680: every block is out of flow (absolutely positioned), so the body box is
+        // empty, and the 490px table ends 640px down. Each re-read after the widen must measure
+        // when it runs, so the timers queue here: the page is scrolled 20px and the table settles
+        // 10px lower before each timer runs, so a value read at widen time, read once and reused,
+        // or read in viewport coordinates is wrong. A body-only read is 0 and posts nothing.
+        let ctx = makeClipAwareContext(scrollerOverflowX: nil)
+        ctx.evaluateScript("""
+            var _timers = [];
+            setTimeout = function (fn, t) { _timers.push(fn); };
+            document.body.scrollHeight = 0;
+            document.body.getBoundingClientRect = function () { return { left: 0, right: _vw, width: _vw, height: 0, top: 0, bottom: 0 }; };
+            scroller.getBoundingClientRect = function () { return { left: 0, right: 286, width: 286, height: 0, top: 0, bottom: 0 }; };
+            table.getBoundingClientRect = function () { return { left: 0, right: 490, width: 490, height: 100, top: 540, bottom: 640 }; };
+            """)
+        ctx.evaluateScript("window.__tmDeviceWidth = 288;" + _fitViewportJS)
+        #expect(ctx.exception == nil, "fit threw: \(ctx.exception?.toString() ?? "")")
+        #expect(layoutVp(ctx) == 490)
+        let settled = ctx.evaluateScript("""
+            function _widenPosts() { return _msgs.filter(function (m) { return typeof m.source === 'string' && m.source.indexOf('postWiden-') === 0; }); }
+            var _widenPostsBeforeTimers = _widenPosts().length;
+            var _bottom = 640;
+            var _expectedPosts = [];
+            window.scrollY = 20;
+            table.getBoundingClientRect = function () { return { left: 0, right: 490, width: 490, height: 100, top: _bottom - 100, bottom: _bottom }; };
+            for (var _i = 0; _i < _timers.length && _i < 50; _i++) {
+                _bottom += 10;
+                var _before = _widenPosts().length;
+                _timers[_i]();
+                if (_widenPosts().length > _before) _expectedPosts.push([_bottom + 20, 490]);
+            }
+            String(_widenPostsBeforeTimers) + '/' + String(_timers.length);
+            """)?.toString()
+        #expect(ctx.exception == nil, "timers threw: \(ctx.exception?.toString() ?? "")")
+        let postedBeforeTimers = settled?.hasPrefix("0/") == true
+        #expect(postedBeforeTimers, "re-reads posted before their timers ran: \(settled ?? "nil")")
+        let posts = ctx.evaluateScript("""
+            JSON.stringify(_msgs.filter(function (m) { return typeof m.source === 'string' && m.source.indexOf('postWiden-') === 0; })
+                                .map(function (m) { return [m.h, m.vp]; }))
+            """)?.toString()
+        let expectedPosts = ctx.evaluateScript("JSON.stringify(_expectedPosts)")?.toString()
+        let distinctHeights = ctx.evaluateScript("String(new Set(_widenPosts().map(function (m) { return m.h; })).size)")?.toString()
+        #expect(distinctHeights == "3", "the three re-reads must each measure their own geometry: \(posts ?? "nil")")
+        #expect(posts == expectedPosts, "post-widen re-reads \(posts ?? "nil"), geometry when each ran \(expectedPosts ?? "nil")")
     }
 
     @Test("measureMaxRight still widens the SAME overflow with no clipping ancestor (regression guard)")
@@ -2430,7 +2484,7 @@ struct EmailRenderPipelineTests {
         // sized + revealed as soon as the width is known. Once only.
         #expect(js.contains("requestFit: true"))
         #expect(js.contains("__tmFitRequested"))
-        #expect(js.contains("document.body.scrollHeight > 1"))
+        #expect(js.contains("window.__tmMeasureBodyHeight().h > 1"))
     }
 
     @Test("monitorHeightJS gates the first height post until fit() runs (no load flicker)")
@@ -3357,8 +3411,10 @@ struct EmailRenderPipelineTests {
         // inflated by a `min-height: 100vh` cascade that survives our
         // override. When rect < scroll, rect is what the user actually
         // sees on screen; we prefer it.
-        #expect(js.contains("document.body.scrollHeight"))
-        #expect(js.contains("document.body.getBoundingClientRect"))
+        // Both are read by the shared measure every height producer calls.
+        #expect(js.contains("window.__tmMeasureBodyHeight()"))
+        #expect(_measureBodyHeightJS.contains("body.scrollHeight"))
+        #expect(_measureBodyHeightJS.contains("body.getBoundingClientRect()"))
         // Payload has all four diagnostic fields.
         #expect(js.contains("h:"))
         #expect(js.contains("vp:"))

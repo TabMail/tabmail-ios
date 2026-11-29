@@ -1794,6 +1794,7 @@ struct RenderContentWorldIsolationTests {
         "__tmDeviceWidth", "__tmFitDone", "__tmFitRequested",
         "__tmUserDisclosurePending", "__tmUserDisclosureAnchorTop",
         "__tmArmUserDisclosure", "__tmConsumeUserDisclosure",
+        "__tmMeasureBodyHeight",
     ]
 
     /// `'reachable'` only where the bridge channel actually exists. Every failure mode
@@ -1862,6 +1863,10 @@ struct RenderContentWorldIsolationTests {
                 "monitorHeightJS must have run IN RenderContentWorld.isolated — if this is undefined the world migration is broken, not the test")
         #expect(isolatedAspect == "function",
                 "fixImageAspectRatioJS must have run in the same world as monitorHeightJS — a split world is the P3 failure mode")
+        let isolatedMeasure = await CanaryKit.eval(wv, "typeof window.__tmMeasureBodyHeight",
+                                                   in: RenderContentWorld.isolated)
+        #expect(isolatedMeasure == "function",
+                "the render bootstrap's shared height measure must be callable in the world every height producer runs in")
 
         // ── Side B: the document cannot see ANY of it. ──
         // Enumerated rather than sampled: one global left reachable is one the sender can
