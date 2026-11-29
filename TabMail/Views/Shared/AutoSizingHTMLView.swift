@@ -3327,6 +3327,14 @@ function sweepQuoteContent(quoteStart, content, body, logFn) {
 }
 """
 
+/// Values for `deferredImageLoadJS`.
+enum DeferredImageLoadConfig {
+    /// The most ancestors `hiddenByViewMode` walks from an image toward
+    /// `<body>`. A longer chain counts as hidden. WebKit's HTML parser caps
+    /// tree depth at 512, so a real message stays far below this.
+    static let maxAncestorSteps = 4096
+}
+
 /// Values for `fitQuoteContentJS`.
 enum QuoteFitConfig {
     /// A block may pass the quote's right edge by this many CSS px (sub-pixel
@@ -4026,7 +4034,7 @@ private let collapseICSJS = """
 ///
 /// `swap()` withholds the URL from images our own view-mode CSS has hidden — see
 /// `hiddenByViewMode` inside the emitted script for the predicate, its FOUR
-/// governing CSS rules, its fail-open guard, and the explicit list of what it does
+/// governing CSS rules, its fail-closed guard, and the explicit list of what it does
 /// NOT treat as hidden. The predicate is inside `swap()` on purpose: it is called
 /// from BOTH the post-paint arm and the 1500ms failsafe, and filtering at the call
 /// sites instead would let the failsafe re-fetch everything the post-paint arm
@@ -4111,6 +4119,12 @@ private func deferredImageLoadJS(diagnosticsEnabled: Bool, previewMode: Bool) ->
     }
     return """
     (function() {\(diagHelper)
+        // Built-in DOM reads for `hiddenByViewMode`, captured once before any
+        // message node is read. See the note above that function.
+        var readBody = Object.getOwnPropertyDescriptor(Document.prototype, 'body').get;
+        var readClassList = Object.getOwnPropertyDescriptor(Element.prototype, 'classList').get;
+        var readParent = Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get;
+        var maxAncestorSteps = \(DeferredImageLoadConfig.maxAncestorSteps);
         // TRUE when `im` sits inside a part of the document that OUR OWN
         // view-mode CSS (`EmailHTMLWrapper.wrapHTML`) has hidden. WebKit fetches
         // an <img> even under `display:none`, so without this the swap below
@@ -4219,22 +4233,39 @@ private func deferredImageLoadJS(diagnosticsEnabled: Bool, previewMode: Bool) ->
         // tested, and always lives inside its `.tm-quote-wrapper`, so it is
         // never a direct child of <body>.
         //
-        // Guarded the same way the debug-only diagnostic hook call is, and for
-        // the same reason — it runs inside the swap loop, so an uncaught throw
-        // would abort the loop and strand every remaining deferred image on the
-        // message. It FAILS OPEN (throw ⇒ treat
-        // as visible ⇒ swap), preserving the pre-change behaviour; the cost is
-        // that a DOM able to make `classList`/`getComputedStyle` throw would
-        // defeat the skip. T8 is a privacy leak, not a wrong-message or
-        // data-loss class defect, so trading a bounded privacy win for an
-        // unbounded rendering regression would be the wrong way round.
+        // It reads `document.body`, `classList` and `parentElement` through the
+        // prototype getters captured once at the top of this script, never
+        // through the node. HTML named access lets message markup shadow a
+        // built-in: `<form><input name="classList">` makes `form.classList` the
+        // input, `<input name="parentElement">` makes `form.parentElement` the
+        // input (whose parent is the form, so a walk through the node never
+        // ends), and `<img name="body">` makes `document.body` that image. The
+        // form and document named getters override built-ins in every content
+        // world, the isolated one this script runs in included. A getter taken
+        // from `Node.prototype` / `Element.prototype` / `Document.prototype` and
+        // invoked with `.call` reads the real tree whatever the node's own
+        // named properties say.
+        //
+        // The walk is bounded by `DeferredImageLoadConfig.maxAncestorSteps`; a
+        // chain longer than that (a cycle included) counts as hidden.
+        //
+        // It FAILS CLOSED: a throw anywhere in the walk counts as hidden, so the
+        // image keeps its deferred attribute and is marked withheld. The try
+        // still matters for the loop: it runs inside `swap()`, and an uncaught
+        // throw would abort the loop and strand every remaining deferred image
+        // on the message. Before 2026-11-29 the catch returned "visible"; with
+        // the built-in reads above nothing in an ordinary message can throw
+        // here, so the closed direction costs nothing a reader would see.
         function hiddenByViewMode(im) {
             try {
-                var body = document.body;
+                var body = readBody.call(document);
                 if (!body) return false;
                 var preview = \(previewMode ? "true" : "false");
                 var el = im;
-                while (el && el !== body) {
+                for (var steps = 0; el && el !== body; steps++) {
+                    if (steps >= maxAncestorSteps) return true;
+                    var classes = readClassList.call(el);
+                    var parent = readParent.call(el);
                     var governed = false;
                     // `.tm-eml-section` is governed in BOTH modes (main hides
                     // them all, preview hides every non-selected one), so its
@@ -4242,18 +4273,17 @@ private func deferredImageLoadJS(diagnosticsEnabled: Bool, previewMode: Bool) ->
                     // PREVIEW ONLY — see the mode-gate note in the doc comment
                     // above — so it carries the same `preview` gate as the
                     // direct-<body>-child arm below it.
-                    if (el.classList && (el.classList.contains('tm-eml-section') ||
-                                         (preview &&
-                                          el.classList.contains('tm-eml-headers')))) {
+                    if (classes.contains('tm-eml-section') ||
+                        (preview && classes.contains('tm-eml-headers'))) {
                         governed = true;
-                    } else if (preview && el.parentElement === body) {
+                    } else if (preview && parent === body) {
                         governed = true;
                     }
                     if (governed &&
                         window.getComputedStyle(el).display === 'none') return true;
-                    el = el.parentElement;
+                    el = parent;
                 }
-            } catch (_) {}
+            } catch (_) { return true; }
             return false;
         }
         function swap(trigger) {
