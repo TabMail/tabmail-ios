@@ -1826,8 +1826,9 @@ private struct HTMLWebView: UIViewRepresentable {
         }
 
         /// Consume the `{ h, vp }` payload from `monitorHeightJS` (ResizeObserver-
-        /// driven). `h` is `document.body.scrollHeight` in CSS px; `vp` is
-        /// `window.innerWidth` (the layout viewport, in CSS px). Convert to
+        /// driven). `h` is the content height in CSS px from
+        /// `window.__tmMeasureBodyHeight` (`scroll` and `rect` carry the raw
+        /// body readings); `vp` is the layout viewport, in CSS px. Convert to
         /// device points using the web view's actual frame width.
         private func handleHeightMessage(_ body: Any) {
             guard let webView = webView, webView.bounds.width > 0 else { return }
@@ -3473,9 +3474,12 @@ window.__tmConsumeUserDisclosure = function() {
 // (`overflow-y` other than visible) counts only up to that ancestor's bottom.
 // The clip follows CSS containing blocks: an absolutely positioned element
 // escapes a clipping ancestor unless that ancestor, or an element between
-// them, is positioned or transformed (it holds the absolute element), and a
-// fixed one escapes all of them. Emails with in-flow content keep the body
-// measurement and pay nothing extra.
+// them, is positioned or transformed (it holds the absolute element); a fixed
+// one escapes every clipping ancestor outside its nearest transformed one. A
+// `display: contents` element has no box, so it neither clips nor holds
+// anything and its children are walked as its parent's; a `display: none`
+// subtree paints nothing and is skipped. Emails with in-flow content keep the
+// body measurement and pay nothing extra.
 internal let _measureBodyHeightJS = """
 window.__tmMeasureBodyHeight = function() {
     var body = document.body;
@@ -3485,20 +3489,23 @@ window.__tmMeasureBodyHeight = function() {
     if (h <= 0) {
         var pageTop = window.scrollY || 0;
         var lowest = 0;
-        var walk = function(parent, flowClip, absClip) {
+        var walk = function(parent, flowClip, absClip, fixedClip) {
             for (var el = parent.firstElementChild; el; el = el.nextElementSibling) {
                 var style = getComputedStyle(el);
-                var clip = style.position === 'fixed' ? Infinity : (style.position === 'absolute' ? absClip : flowClip);
+                if (style.display === 'none') continue;
+                if (style.display === 'contents') { walk(el, flowClip, absClip, fixedClip); continue; }
+                var clip = style.position === 'fixed' ? fixedClip : (style.position === 'absolute' ? absClip : flowClip);
                 var r = el.getBoundingClientRect();
                 var bottom = r.bottom + pageTop;
                 var shown = Math.min(bottom, clip);
                 if (r.width > 0 && r.height > 0 && shown > lowest) lowest = shown;
                 var inner = style.overflowY !== 'visible' ? Math.min(clip, bottom) : clip;
-                var holdsAbsolute = style.position !== 'static' || style.transform !== 'none';
-                walk(el, inner, holdsAbsolute ? inner : absClip);
+                var transformed = style.transform !== 'none';
+                var holdsAbsolute = style.position !== 'static' || transformed;
+                walk(el, inner, holdsAbsolute ? inner : absClip, transformed ? inner : fixedClip);
             }
         };
-        walk(body, Infinity, Infinity);
+        walk(body, Infinity, Infinity, Infinity);
         h = Math.ceil(lowest);
     }
     return { h: h, scroll: scroll, rect: rect };
@@ -3992,9 +3999,12 @@ private let collapseICSJS = """
 /// changed" signal). Whenever body's layout dimensions change (image
 /// decoded, font loaded, CSS settled, width widened), we post a
 /// dictionary containing:
-///   - `h`: `document.body.scrollHeight` in CSS px (content-only, since
+///   - `h`: the content height in CSS px from `window.__tmMeasureBodyHeight`
+///     (`_measureBodyHeightJS`): the body's measurement (content-only, since
 ///     our `html, body { height: auto; min-height: 0 }` override
-///     prevents the viewport-height floor from inflating it)
+///     prevents the viewport-height floor from inflating it), or, when the
+///     body box is empty, the lowest painted bottom of its elements
+///   - `scroll`, `rect`: the raw body readings, for diagnostics
 ///   - `vp`: `window.innerWidth` in CSS px (the layout viewport,
 ///     post-widening)
 ///   - `userDisclosure`: true after app-owned quote/invite chrome was
@@ -5102,6 +5112,7 @@ internal var _monitorHeightJS: String { monitorHeightJS }
 private let monitorHeightJS = """
     (function() {
         var lastH = 0;
+        var lastVp = 0;
         // Defense-in-depth scroll pin. The webview is sized to content height
         // and the parent SwiftUI ScrollView owns scrolling, so <body> must
         // never hold a vertical scroll offset. overflow-x:clip on html/body
@@ -5161,8 +5172,12 @@ private let monitorHeightJS = """
             // window.innerWidth only before the first fit() has stamped it
             // (initial documentEnd report).
             var vp = window.__tmLayoutVp || window.__tmDeviceWidth || window.innerWidth;
-            if (h > 0 && h !== lastH) {
+            // A new layout viewport with the same CSS height is a new frame
+            // height in points (a width re-fit of fixed-size content), so it
+            // posts too; Swift drops a post whose point height is unchanged.
+            if (h > 0 && (h !== lastH || vp !== lastVp)) {
                 lastH = h;
+                lastVp = vp;
                 try {
                     window.webkit.messageHandlers.heightChanged.postMessage({
                         ...\(_consumeUserDisclosureExpression),
@@ -5210,11 +5225,16 @@ private let monitorHeightJS = """
         // only of absolutely positioned blocks, ios#1680): there the body
         // never resizes, RO stays silent, and this is the only wakeup when a
         // late image grows a block. Each fire goes through report()'s lastH
-        // dedup, so no spam if the height didn't actually change.
+        // dedup, so no spam if the height didn't actually change. A burst of
+        // settles (the deferred loader swaps every remote image in one pass)
+        // shares one pending re-read: report() then measures once for the
+        // burst, and the slot clears as it runs so a later settle gets its own.
+        var imageSettlePending = false;
         function onImageSettled(event) {
             var target = event.target;
-            if (!target || target.tagName !== 'IMG') return;
-            setTimeout(function(){ pinBodyScroll(); report(); }, 50);
+            if (!target || target.tagName !== 'IMG' || imageSettlePending) return;
+            imageSettlePending = true;
+            setTimeout(function(){ imageSettlePending = false; pinBodyScroll(); report(); }, 50);
         }
         document.addEventListener('load', onImageSettled, true);
         document.addEventListener('error', onImageSettled, true);

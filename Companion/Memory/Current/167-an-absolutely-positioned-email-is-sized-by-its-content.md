@@ -33,12 +33,16 @@ margin or border is not subtracted (an earlier draft measured from the body's to
 off the bottom; Codex review r2). An element inside an ancestor that clips vertically (`overflow-y`
 other than `visible`) counts only up to that ancestor's bottom, and the clip follows CSS containing
 blocks: an absolutely positioned element escapes a clipping ancestor unless that ancestor, or an
-element between them, is positioned or transformed, and a fixed one escapes all of them. Emails with
+element between them, is positioned or transformed; a fixed one escapes every clipping ancestor
+outside its nearest transformed one. A `display: contents` element has no box, so it neither clips
+nor holds anything (its `position` is ignored); a `display: none` subtree is skipped. Emails with
 in-flow content keep the body measurement and pay nothing extra. Measured on macOS WebKit with the
 wrapper's CSS (probe, 2026-11-28): the report fixture gives `h=1030` (body scroll 0, rect 0); a
 sender `body{margin-top:40px}` with a block ending at 300px gives 300; a block clipped by a
 positioned 300px parent gives 300; a block under a static `overflow:hidden` parent gives its full
-500; a static paragraph above the blocks gives `h=50` (see the limit below).
+500, also through a `display:contents;position:relative` wrapper; a fixed block at 600-700px inside
+a transformed 120px clipping section gives 120, and 700 without the transform; a static paragraph
+above the blocks gives `h=50` (see the limit below).
 
 **Late images.** The body never resizes in such an email, so `monitorHeightJS`'s `ResizeObserver`
 stays silent when an image grows a block. The monitor's image wakeup used to attach a listener per
@@ -47,7 +51,15 @@ before `deferredImageLoadJS` swaps its `src` in. It is now one capture-phase `lo
 on the document (those events do not bubble, but they capture), so it hears every image: in flight,
 swapped in later, or added by the sender's markup later. Each fire still goes through `report()`'s
 `lastH` dedup. (`fixImageAspectRatioJS` reports only when it corrects a distorted image, so a
-proportional late image had no wakeup at all.)
+proportional late image had no wakeup at all.) A burst of settles (the deferred loader swaps every
+remote image in one pass) shares one pending 50ms re-read, so a sender's many images cost one walk,
+not one per image; the slot clears as it runs, so a later settle gets its own.
+
+**Same height, new viewport.** `report()` used to drop a post whose CSS height equalled the last one.
+Fixed-size content (these reports) keeps its CSS height through a width re-fit (the card widens, the
+viewport resets, and no widen is needed any more), but its point height changes with the viewport,
+so the card kept the old point height and cut the bottom off. The dedup now compares height AND
+viewport; Swift already drops a post whose point height is unchanged.
 
 **Rejected: `position: relative` on the wrapper's `body`.** It makes the body the containing block, so
 the blocks count in `body.scrollHeight` with no script change, but it moves every absolutely
@@ -60,7 +72,12 @@ rule it hides (Codex review r1). The scan changes nothing for any email whose bo
 - An email with some in-flow content AND absolutely positioned blocks below it still measures only
   the in-flow part (the body measurement is non-zero, so no scan).
 - The walk reads boxes and the `overflow` clip only: `clip-path`, `clip` and masks are not read, so
-  a block hidden that way still counts at its full height.
+  a block hidden that way still counts at its full height; of the properties that make an element
+  hold fixed or absolute descendants, only `position` and `transform` are read (`filter`,
+  `perspective`, `contain`, `will-change` are not).
+- `fitViewportJS`'s delayed `postAfterWiden` re-reads use the shared measure but have no test of
+  their own: they exist for WebKit's stale layout right after a viewport widen, which no fixture
+  reproduces on demand, and absolutely positioned fixed-size blocks do not reflow with the widen.
 
 ## Tests
 
@@ -70,13 +87,19 @@ rule it hides (Codex review r1). The scan changes nothing for any email whose bo
   the 720px layout is scaled below 1x with the right-edge marker inside the card; and a snapshot
   shows both green markers (bottom and right edge) painted. Red on the pre-fix code (the card never
   gets a height).
-- `measureFollowsThePaintedBottom` (five cases): a sender body margin, a positioned clipping
-  parent, a static clipping parent the block escapes, and two controls (nothing rendered measures
-  0; in-flow content keeps the body measurement).
-- `lateImageResizesTheCard`: a src-less image inside a block gets its `src` after the card is sized
-  and grows the block by 200px; the card follows.
-- `disclosureToggleResizesTheCard`: a toggle in an empty-bodied email grows a block and posts
-  through `_postDisclosureHeightJS`; the app gets it as the user's disclosure and the card follows.
+  It also checks the first layout requested the early fit (`__tmFitRequested`).
+- `measureFollowsThePaintedBottom` (eight cases): a sender body margin, a positioned clipping
+  parent, a static clipping parent the block escapes (also through a boxless `display:contents`
+  wrapper), a fixed block inside a transformed clipping parent and its untransformed control, and
+  two controls (nothing rendered measures 0; in-flow content keeps the body measurement).
+- `lateImageResizesTheCard` (loaded and failed): a src-less image inside a block gets its `src`
+  after the card is sized and changes the block while the body stays empty; the card follows.
+- `imageBurstReadsOnce`: eight images settling together cost at most four height reads (one in
+  practice), and a `load` event from a non-image reads nothing.
+- `sameHeightNewViewportResizesTheCard`: the fit's layout-viewport stamp is moved by hand and the
+  monitor asked to report; the card takes the new point height.
+- `quoteToggleResizesTheCard`: a real quote toggle inside an absolutely positioned block (body
+  empty throughout); each click is one disclosure, and the card follows the block both ways.
 
 `EmailRenderPipelineTests.monitorRequestsEarlyFit` / `monitorPostsScrollAndRect` pin that the monitor
 calls the shared measure; `renderStateIsUnreachableFromTheDocumentWorld` lists

@@ -45,6 +45,28 @@ private let absoluteLayoutMeasureCases: [AbsoluteLayoutMeasureCase] = [
         ready: "block",
         premise: "'true'",
         expected: "String(Math.ceil(document.getElementById('block').getBoundingClientRect().bottom + scrollY))"),
+    // A `display: contents` wrapper has no box, so its `position` holds nothing: the block
+    // still belongs to the viewport and escapes the static clipping parent.
+    AbsoluteLayoutMeasureCase(
+        name: "a boxless positioned wrapper does not put a block under a static clip",
+        html: #"<div style="overflow:hidden"><div style="display:contents;position:relative"><div id="block" style="position:absolute;top:0;left:0;width:200px;height:500px;background:#00c000">Placeholder escaped</div></div></div>"#,
+        ready: "block",
+        premise: "'true'",
+        expected: "String(Math.ceil(document.getElementById('block').getBoundingClientRect().bottom + scrollY))"),
+    // A transformed parent holds even a fixed child, so its clip cuts the child off.
+    AbsoluteLayoutMeasureCase(
+        name: "a fixed block inside a transformed clipping parent counts only to the parent's bottom",
+        html: #"<div id="clipper" style="position:absolute;top:0;left:0;width:200px;height:120px;overflow:hidden;transform:translateX(0)"><div id="pinned" style="position:fixed;top:600px;left:0;width:200px;height:100px;background:#00c000">Placeholder pinned</div></div>"#,
+        ready: "pinned",
+        premise: "String(document.getElementById('pinned').getBoundingClientRect().bottom > document.getElementById('clipper').getBoundingClientRect().bottom + 100)",
+        expected: "String(Math.ceil(document.getElementById('clipper').getBoundingClientRect().bottom + scrollY))"),
+    // Control: a fixed block with no transformed parent escapes every clip and counts in full.
+    AbsoluteLayoutMeasureCase(
+        name: "a fixed block with no transformed parent counts in full",
+        html: #"<div style="position:absolute;top:0;left:0;width:200px;height:120px;overflow:hidden"><div id="pinned" style="position:fixed;top:600px;left:0;width:200px;height:100px;background:#00c000">Placeholder pinned</div></div>"#,
+        ready: "pinned",
+        premise: "'true'",
+        expected: "String(Math.ceil(document.getElementById('pinned').getBoundingClientRect().bottom + scrollY))"),
     // Control: nothing rendered, nothing to size; the measure stays 0 and posts nothing.
     AbsoluteLayoutMeasureCase(
         name: "an email with nothing rendered measures 0",
@@ -61,6 +83,10 @@ private let absoluteLayoutMeasureCases: [AbsoluteLayoutMeasureCase] = [
         premise: "String(document.body.getBoundingClientRect().height > 0 && document.body.getBoundingClientRect().height < 400)",
         expected: "String(Math.ceil(document.body.getBoundingClientRect().height))"),
 ]
+
+/// A 1x1 PNG: drawn into a 200px-wide box it is 200px tall once it has loaded. At file scope
+/// because a `@Test` argument list cannot name a static member of its own suite.
+private let absoluteLayoutOnePixelPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 /// An email laid out entirely in absolutely positioned blocks (a report generator's export:
 /// `div.<class> div {position:absolute}`, each section a `div` with `top`/`left`/`width`/`height`)
@@ -88,9 +114,6 @@ struct EmailAbsoluteLayoutHeightTests {
         </div>
         </div>
         """#
-
-    /// A 1x1 PNG: drawn into a 200px-wide box it is 200px tall once it has loaded.
-    private nonisolated static let onePixelPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
     /// Boxes in CSS px (document coordinates; the card never scrolls inside).
     private struct Box: Decodable {
@@ -214,6 +237,10 @@ struct EmailAbsoluteLayoutHeightTests {
         #expect(scale < 1, "the 720px layout was not scaled to the \(width)pt card (scale \(scale))")
         #expect(l.right.right * scale <= width + 1, "the right-edge marker ends at \(l.right.right * scale)pt on a \(width)pt card")
         #expect(l.lastText == "Placeholder last line")
+        // The first layout asked for the fit itself rather than waiting for the navigation to
+        // finish: the early request reads the shared measure, which sees the blocks.
+        #expect(await CanaryKit.eval(webView, "String(window.__tmFitRequested === true)", in: RenderContentWorld.isolated) == "true",
+                "the first layout never requested the early fit")
 
         // Painted where the user looks: both markers show green in a snapshot of the card.
         var bottomPixel: [UInt8] = []
@@ -240,63 +267,159 @@ struct EmailAbsoluteLayoutHeightTests {
         #expect(measured == expected, "measured \(measured), expected \(expected)")
     }
 
-    @Test("A remote image that loads late and grows a block resizes the card")
-    func lateImageResizesTheCard() async throws {
-        // `#late` has no src at first, like a remote image before the deferred loader swaps it
-        // in: it is `complete`, 0px tall, and the box ends at 100px.
-        let html = #"<div id="box" style="position:absolute;top:0;left:0;width:200px;background:#00c000"><div style="height:100px"></div><img id="late" alt="" style="display:block;width:200px"></div>"#
-        let hosted = try await host(html, ready: "late")
+    /// A block holding `count` src-less images (like remote images before the deferred loader
+    /// swaps their `src` in: `complete`, showing only their `alt` text), each `width` px wide.
+    private static func lateImages(_ count: Int, alt: String, width: Int) -> String {
+        let images = (0..<count).map {
+            #"<img id="late\#($0)" alt="\#(alt)" style="display:block;width:\#(width)px">"#
+        }.joined()
+        return #"<div id="box" style="position:absolute;top:0;left:0;width:200px;background:#00c000"><div style="height:100px"></div>"#
+            + images + "</div>"
+    }
+
+    /// Hosts `html`, waits for the card to hold `#box`, then lets the load-time re-reads (100ms,
+    /// 500ms, the 700ms liveness timer) pass so only the wakeup under test is left.
+    private func hostSizedBox(_ html: String,
+                              onUserDisclosureToggle: @escaping () -> Void = {}) async throws -> (HostedRenderView, Box, Double) {
+        let hosted = try await host(html, ready: "box", onUserDisclosureToggle: onUserDisclosureToggle)
+        let (before, scale, sized) = try await waitForCardToHold(hosted, "box")
+        if !sized { hosted.tearDown() }
+        try #require(sized, "the card was never sized for the block")
+        try await Task.sleep(for: .milliseconds(800))
+        return (hosted, before, scale)
+    }
+
+    /// Waits until `#box` ends at least `growth` px lower than `before`.
+    private func waitForBoxToGrow(_ webView: WKWebView, from before: Box, by growth: Double) async throws -> Box {
+        var grown = before
+        for _ in 0..<200 where grown.bottom < before.bottom + growth {
+            grown = try await box(webView, "box")
+            if grown.bottom < before.bottom + growth { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        try #require(grown.bottom >= before.bottom + growth, "the block never grew (it still ends at \(grown.bottom)px)")
+        return grown
+    }
+
+    /// A late image that loads, and one that fails: either way the block changes size while the
+    /// body stays empty, so its size observer never fires.
+    @Test("A remote image that settles late and changes a block resizes the card", arguments: [absoluteLayoutOnePixelPNG, "data:image/png;base64,AAAA"])
+    func lateImageResizesTheCard(_ src: String) async throws {
+        let (hosted, before, beforeScale) = try await hostSizedBox(Self.lateImages(1, alt: "Placeholder late image", width: 200))
         defer { hosted.tearDown() }
         let webView = hosted.webView
-        let (before, beforeScale, sized) = try await waitForCardToHold(hosted, "box")
-        try #require(sized, "the card was never sized for the block before the image loaded")
-        // Let the load-time re-reads (100ms, 500ms, fit timers) pass, so only an image wakeup is left.
-        try await Task.sleep(for: .milliseconds(800))
-        try #require(Double(webView.bounds.height) < (before.bottom + 150) * beforeScale - 1,
+        try #require(Double(webView.bounds.height) < (before.bottom + 100) * beforeScale - 1,
                      "the card (\(webView.bounds.height)pt) already holds the grown block, so the test would prove nothing")
 
-        // The swap: a src arrives, the image loads at 200x200, and the box grows to 300px. The
-        // body stays empty, so its size observer never fires.
-        _ = await CanaryKit.eval(webView, "document.getElementById('late').setAttribute('src', '\(Self.onePixelPNG)'); 'swapped'")
-        var grown = before
-        for _ in 0..<200 where grown.bottom < before.bottom + 150 {
-            grown = try await box(webView, "box")
-            if grown.bottom < before.bottom + 150 { try await Task.sleep(for: .milliseconds(25)) }
-        }
-        try #require(grown.bottom >= before.bottom + 150, "the image never loaded (box still ends at \(grown.bottom)px)")
+        _ = await CanaryKit.eval(webView, "document.getElementById('late0').setAttribute('src', '\(src)'); 'swapped'")
+        _ = try await waitForBoxToGrow(webView, from: before, by: 100)
+        #expect(await CanaryKit.eval(webView, "String(document.body.getBoundingClientRect().height)") == "0",
+                "the body must stay empty, or its own size observer would carry the change")
 
         let (after, scale, held) = try await waitForCardToHold(hosted, "box", tries: 200)
         #expect(held, "card is \(webView.bounds.height)pt tall; the grown block ends at \(after.bottom * scale)pt")
     }
 
-    @Test("A quote or invite toggle in an empty-bodied email posts the new height as the user's own disclosure")
-    func disclosureToggleResizesTheCard() async throws {
-        var disclosureSignals = 0
-        let html = #"<div id="block" style="position:absolute;top:0;left:0;width:200px;height:300px;background:#00c000">Placeholder block</div>"#
-        let hosted = try await host(html, ready: "block", onUserDisclosureToggle: { disclosureSignals += 1 })
+    /// Every image the deferred loader swaps in settles at about the same time; the card must
+    /// follow them with one re-read, not one full walk per image. A load event from anything but
+    /// an image is not an image settling and reads nothing.
+    @Test("A burst of image settles re-reads the height once, and a non-image load reads nothing")
+    func imageBurstReadsOnce() async throws {
+        let count = 8
+        let (hosted, before, _) = try await hostSizedBox(Self.lateImages(count, alt: "", width: 50))
         defer { hosted.tearDown() }
         let webView = hosted.webView
-        let (_, beforeScale, sized) = try await waitForCardToHold(hosted, "block")
-        try #require(sized, "the card was never sized for the block before the toggle")
-        try await Task.sleep(for: .milliseconds(800))
-        try #require(Double(webView.bounds.height) < 700 * beforeScale - 1,
-                     "the card (\(webView.bounds.height)pt) already holds the expanded block, so the test would prove nothing")
-
-        // What a toggle does: the content changes size, the toggle arms the one-shot disclosure
-        // tag, and the disclosure height producer posts. The body stays empty throughout.
+        // Count the shared measure's calls from here on (every height producer calls it through
+        // `window`, so the wrapper sees them all).
         _ = await CanaryKit.eval(webView, """
-            var tmBlock = document.getElementById('block');
-            tmBlock.style.height = '700px';
-            window.__tmArmUserDisclosure(tmBlock);
-            \(_postDisclosureHeightJS)
-            'posted';
+            window.__tmTestMeasureCount = 0;
+            var tmTestMeasure = window.__tmMeasureBodyHeight;
+            window.__tmMeasureBodyHeight = function() { window.__tmTestMeasureCount++; return tmTestMeasure(); };
+            'counting';
             """, in: RenderContentWorld.isolated)
 
-        let signalled = await CanaryKit.waitUntil(5) { disclosureSignals >= 1 }
-        #expect(signalled, "the toggle's height never reached the app as the user's disclosure")
-        let (after, scale, held) = try await waitForCardToHold(hosted, "block", tries: 200)
-        #expect(held, "card is \(webView.bounds.height)pt tall; the expanded block ends at \(after.bottom * scale)pt")
-        #expect(await CanaryKit.eval(webView, "String(window.__tmUserDisclosurePending)", in: RenderContentWorld.isolated) == "false",
-                "the disclosure tag must be consumed by the post that carried it")
+        _ = await CanaryKit.eval(webView, "document.getElementById('box').dispatchEvent(new Event('load')); 'dispatched'")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await CanaryKit.eval(webView, "String(window.__tmTestMeasureCount)", in: RenderContentWorld.isolated) == "0",
+                "a load event from a block is not an image settling")
+
+        _ = await CanaryKit.eval(webView, """
+            for (var i = 0; i < \(count); i++) document.getElementById('late' + i).setAttribute('src', '\(absoluteLayoutOnePixelPNG)');
+            'swapped';
+            """)
+        _ = try await waitForBoxToGrow(webView, from: before, by: Double(count) * 50 - 1)
+        let (after, scale, held) = try await waitForCardToHold(hosted, "box", tries: 200)
+        #expect(held, "card is \(webView.bounds.height)pt tall; the grown block ends at \(after.bottom * scale)pt")
+        try await Task.sleep(for: .milliseconds(300))
+        let reads = Int(await CanaryKit.eval(webView, "String(window.__tmTestMeasureCount)", in: RenderContentWorld.isolated)) ?? -1
+        #expect(reads >= 1 && reads <= count / 2, "\(count) image settles took \(reads) height reads")
+    }
+
+    /// A width re-fit of fixed-size content keeps its CSS height but changes the layout viewport,
+    /// so the card's height in points changes. Here the layout viewport the fit records is moved
+    /// by hand (as a re-fit to a wider card would move it) and the monitor asked to report.
+    @Test("A new layout viewport with the same content height still resizes the card")
+    func sameHeightNewViewportResizesTheCard() async throws {
+        let hosted = try await host(Self.report, ready: "last")
+        defer { hosted.tearDown() }
+        let webView = hosted.webView
+        let (_, _, covered) = try await waitForCardToHold(hosted, "lower")
+        try #require(covered, "the card was never sized for the report")
+        try await Task.sleep(for: .milliseconds(800))
+
+        let h = try #require(Double(await CanaryKit.eval(webView, "String(window.__tmMeasureBodyHeight().h)", in: RenderContentWorld.isolated)))
+        let vp = try #require(Double(await CanaryKit.eval(webView, "String(window.__tmLayoutVp)", in: RenderContentWorld.isolated)))
+        let newVp = (vp * 1.25).rounded()
+        let width = Double(webView.bounds.width)
+        _ = await CanaryKit.eval(webView, "window.__tmLayoutVp = \(Int(newVp)); window.__tmReportHeight(); 'reported'",
+                                 in: RenderContentWorld.isolated)
+        let expected = (h * width / newVp).rounded(.up)
+        let resized = await CanaryKit.waitUntil(5) {
+            hosted.window.layoutIfNeeded()
+            return abs(Double(webView.bounds.height) - expected) <= 1
+        }
+        #expect(resized, "card is \(webView.bounds.height)pt; \(h)px at a \(newVp)px viewport on a \(width)pt card is \(expected)pt")
+    }
+
+    /// A quote inside an absolutely positioned block: the body stays empty, so only the toggle's
+    /// own height post can resize the card, and each click must reach the app as the user's
+    /// disclosure with the matching height.
+    @Test("Clicking a quote toggle in an empty-bodied email resizes the card as the user's disclosure")
+    func quoteToggleResizesTheCard() async throws {
+        var disclosureSignals = 0
+        let quotedLines = (0..<8)
+            .map { "<p>Quoted line \($0): placeholder text long enough to change the block's height.</p>" }
+            .joined()
+        let html = #"<div id="box" style="position:absolute;top:0;left:0;width:300px">"#
+            + "<p>Placeholder reply stays visible.</p><div>-----Original Message-----</div>"
+            + "<div>From: Placeholder &lt;someone@example.com&gt;</div>" + quotedLines + "</div>"
+        let (hosted, collapsed, _) = try await hostSizedBox(html, onUserDisclosureToggle: { disclosureSignals += 1 })
+        defer { hosted.tearDown() }
+        let webView = hosted.webView
+        try #require(await CanaryKit.eval(webView, "String(!!document.querySelector('#box .tm-quote-wrapper.tm-collapsed'))",
+                                          in: RenderContentWorld.isolated) == "true",
+                     "the quote was not collapsed inside the block")
+        #expect(await CanaryKit.eval(webView, "String(document.body.getBoundingClientRect().height)") == "0")
+        let collapsedHeight = Double(webView.bounds.height)
+
+        // Expand: one tagged post, and the card holds the grown block.
+        _ = await CanaryKit.eval(webView, "document.querySelector('#box .tm-quote-toggle').click(); 'clicked'", in: RenderContentWorld.isolated)
+        let expandedSignal = await CanaryKit.waitUntil(5) { disclosureSignals >= 1 }
+        #expect(expandedSignal, "expanding never reached the app as the user's disclosure")
+        let expanded = try await waitForBoxToGrow(webView, from: collapsed, by: 150)
+        let (_, scale, heldExpanded) = try await waitForCardToHold(hosted, "box", tries: 200)
+        #expect(heldExpanded, "card is \(webView.bounds.height)pt tall; the expanded block ends at \(expanded.bottom * scale)pt")
+        #expect(await CanaryKit.eval(webView, "String(document.body.getBoundingClientRect().height)") == "0")
+
+        // Collapse: one more tagged post, and the card shrinks back.
+        _ = await CanaryKit.eval(webView, "document.querySelector('#box .tm-quote-toggle').click(); 'clicked'", in: RenderContentWorld.isolated)
+        let collapsedSignal = await CanaryKit.waitUntil(5) { disclosureSignals >= 2 }
+        #expect(collapsedSignal, "collapsing never reached the app as the user's disclosure")
+        let shrunk = await CanaryKit.waitUntil(5) {
+            hosted.window.layoutIfNeeded()
+            return abs(Double(webView.bounds.height) - collapsedHeight) <= 1
+        }
+        #expect(shrunk, "card is \(webView.bounds.height)pt after collapsing; it was \(collapsedHeight)pt collapsed")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(disclosureSignals == 2, "each click is one disclosure; got \(disclosureSignals) for two clicks")
     }
 }
