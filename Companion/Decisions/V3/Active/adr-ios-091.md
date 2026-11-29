@@ -822,6 +822,7 @@ the Drafts-folder refusal by id and from its row, and the fail-closed read), `Fr
 (the view's calls, the gate, the Edit pill's draft id, and the Drafts open order).
 
 **Edit pill.** The pill reads and keeps its chat and edit history under the compose's draft id, and
-restores them only when it expands. It is disabled while the gate is on, like the fields and the
-attachment controls, so it never shows or keeps another message's chat under a provisional key, and its
-first expansion restores the bound draft's history.
+restores them only when it expands. For a reply or forward opened without an explicit draft it is
+disabled while the gate is on, like the fields and the attachment controls, so it never shows or keeps
+another message's chat under a provisional key, and its first expansion restores the bound draft's
+history. A prepared open (#309) binds its own key from the start and keeps its pill as before.

@@ -283,6 +283,34 @@ struct SecondReplyWhileQueuedTests {
         }
     }
 
+    @Test("A second compose's own key is held while its send waits, so Drafts refuses it until it is cancelled")
+    func freshKeyIsHeldWhileItsSendWaits() async throws {
+        let fixture = try Self.makeDatabase()
+        defer { Self.retire(fixture) }
+        let pool = fixture.pool
+
+        _ = try await Self.composeAndSend(
+            pool, kind: .reply, from: nil, subject: "First words", body: "first body")
+        let second = try await Self.composeAndSend(
+            pool, kind: .reply, from: nil, subject: "Second words", body: "second body")
+        #expect(second.draftId.hasPrefix(Draft.freshReplyPrefix))
+        let whileHeld = await DraftOpenPreparation.prepare(.draftId(second.draftId))
+        guard case .unavailable(.inOutbox) = whileHeld else {
+            Issue.record("a held key of its own must not open from Drafts, got \(whileHeld)")
+            return
+        }
+        let cancelled = try await pool.write { db in
+            try AccountManager.cancelHeldOutboxRow(db: db, messageId: second.outboxId).deleted
+        }
+        #expect(cancelled)
+        let afterCancel = await DraftOpenPreparation.prepare(.draftId(second.draftId))
+        guard case .ready(let prepared) = afterCancel else {
+            Issue.record("after the cancel the second's draft must open, got \(afterCancel)")
+            return
+        }
+        #expect(prepared.draft.body == "second body")
+    }
+
     @Test("A third compose while two are queued gets a key of its own again, and all three are sent")
     func thirdWhileTwoQueued() async throws {
         let fixture = try Self.makeDatabase()

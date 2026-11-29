@@ -66,6 +66,8 @@ struct ComposeDraftKeyWiringTests {
     func resolverCallsTheSharedRule() throws {
         let text = try Self.source()
         let resolver = try Self.body(after: "private func resolveDraftKeyBeforeLoad(reply: MessageHeader) async -> DraftKeyResolution {", in: text)
+        #expect(resolver.contains("let parentKey = Self.parentKey(of: reply) let forward = isForward let resolved: String"),
+                "the resolver asks about this compose's own parent and kind")
         #expect(resolver.contains("try ComposeDraftKey.resolve(parentKey: parentKey, isForward: forward, db: db)"))
         #expect(Self.count("ComposeDraftKey.resolve(", in: text) == 1, "the view's one production call")
         #expect(resolver.contains("} catch {"))
@@ -126,13 +128,26 @@ struct ComposeDraftKeyWiringTests {
         #expect(Self.count("lifecycleTracker.hasDisappeared", in: resolver) == 2)
     }
 
-    @Test("The Edit pill stays closed while the gate is on, so it never restores or keeps history under a provisional key")
+    @Test("The Edit pill of a reply or forward with no explicit draft stays closed while the gate is on")
     func pillStaysClosedWhileGated() throws {
         let text = try Self.source()
         let pill = try #require(text.range(of: "DynamicIslandChat( draftSubject:"))
         let nextLayer = try #require(text[pill.upperBound...].range(of: "// Layer 6:"))
         let pillLayer = String(text[pill.lowerBound..<nextLayer.lowerBound])
-        #expect(pillLayer.contains(".disabled(isHydratingPreparedDraft) .padding(.top, chatExpanded ? 0 : (Self.headerHeight - 56) / 2)"))
+        #expect(pillLayer.contains(".disabled(isHydratingPreparedDraft && prefillDraftId == nil) .padding(.top, chatExpanded ? 0 : (Self.headerHeight - 56) / 2)"))
+    }
+
+    @Test("The view's appear and disappear hooks keep the registry and the close report in step")
+    func lifecycleHooksAreWired() throws {
+        let text = try Self.source()
+        #expect(text.contains(".onAppear { performInitialAppear() }"))
+        #expect(text.contains(".onAppear { performLifecycleAppear() } .onDisappear { performDisappear() }"))
+        let lifecycleAppear = try Self.body(after: "private func performLifecycleAppear() {", in: text)
+        #expect(lifecycleAppear.contains("lifecycleTracker.armFallback {"), "each appear clears the close report")
+        let disappear = try Self.body(after: "private func performDisappear() {", in: text)
+        let release = try #require(disappear.range(of: "DraftSessionRegistry.shared.unregister(draftId)"))
+        let mark = try #require(disappear.range(of: "lifecycleTracker.markDisappearedNormally()"))
+        #expect(release.upperBound <= mark.lowerBound, "the current id is released, then the close is reported")
     }
 
     @Test("A Drafts open asks the Outbox before the reload acts on the row, and a held draft offers Close only")
