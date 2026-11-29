@@ -23,12 +23,14 @@ struct AbsoluteLayoutMeasureCase: Sendable, CustomTestStringConvertible {
 
 private let absoluteLayoutMeasureCases: [AbsoluteLayoutMeasureCase] = [
     // The blocks belong to the viewport, so a sender's body margin does not move them: the
-    // card shows the document from its top, and the block ends at 300px there.
+    // card shows the document from its top, and the block ends at 300px there. The block sits
+    // inside a wrapper, so the text read adds only its text line, not its box (it adds the boxes
+    // of body's direct children only): the element walk's coordinates are what this case pins.
     AbsoluteLayoutMeasureCase(
         name: "a body pushed down by a sender margin does not cut off the block",
-        html: #"<style>body{margin-top:40px !important}</style><div id="block" style="position:absolute;top:100px;left:0;width:200px;height:200px;background:#00c000">Placeholder block</div>"#,
+        html: #"<style>body{margin-top:40px !important}</style><div id="wrap"><div id="block" style="position:absolute;top:100px;left:0;width:200px;height:200px;background:#00c000">Placeholder block</div></div>"#,
         ready: "block",
-        premise: "String(document.body.getBoundingClientRect().top >= 40)",
+        premise: "(function () { var r = document.createRange(); r.selectNodeContents(document.body); return String(document.body.getBoundingClientRect().top >= 40 && r.getBoundingClientRect().bottom + 40 < document.getElementById('block').getBoundingClientRect().bottom); })()",
         expected: "String(Math.ceil(document.getElementById('block').getBoundingClientRect().bottom + scrollY))"),
     // The measure reads boxes, not paint: a block cut off by its parent's overflow still counts
     // in full. The cost is blank space under the parent; the measure never cuts content off.
