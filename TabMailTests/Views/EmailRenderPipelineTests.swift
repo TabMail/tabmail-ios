@@ -2411,10 +2411,14 @@ struct EmailRenderPipelineTests {
     @Test("A widen's delayed re-reads post the content height of an email whose body box is empty")
     func fitViewportPostWidenMeasuresAnEmptyBody() {
         // ios#1680: every block is out of flow (absolutely positioned), so the body box is
-        // empty, and the 490px table ends 640px down. The re-reads after the widen must post
-        // that height at the widened viewport; a body-only read is 0 and posts nothing.
+        // empty, and the 490px table ends 640px down. Each re-read after the widen must measure
+        // when it runs, so the timers queue here: the table then settles 60px lower and the page
+        // is scrolled 20px, so a value read at widen time (640) or in viewport coordinates (700)
+        // is wrong; the document bottom is 720. A body-only read is 0 and posts nothing.
         let ctx = makeClipAwareContext(scrollerOverflowX: nil)
         ctx.evaluateScript("""
+            var _timers = [];
+            setTimeout = function (fn, t) { _timers.push(fn); };
             document.body.scrollHeight = 0;
             document.body.getBoundingClientRect = function () { return { left: 0, right: _vw, width: _vw, height: 0, top: 0, bottom: 0 }; };
             scroller.getBoundingClientRect = function () { return { left: 0, right: 286, width: 286, height: 0, top: 0, bottom: 0 }; };
@@ -2423,11 +2427,21 @@ struct EmailRenderPipelineTests {
         ctx.evaluateScript("window.__tmDeviceWidth = 288;" + _fitViewportJS)
         #expect(ctx.exception == nil, "fit threw: \(ctx.exception?.toString() ?? "")")
         #expect(layoutVp(ctx) == 490)
+        let settled = ctx.evaluateScript("""
+            var _widenPostsBeforeTimers = _msgs.filter(function (m) { return typeof m.source === 'string' && m.source.indexOf('postWiden-') === 0; }).length;
+            window.scrollY = 20;
+            table.getBoundingClientRect = function () { return { left: 0, right: 490, width: 490, height: 100, top: 580, bottom: 700 }; };
+            for (var _i = 0; _i < _timers.length && _i < 50; _i++) { _timers[_i](); }
+            String(_widenPostsBeforeTimers) + '/' + String(_timers.length);
+            """)?.toString()
+        #expect(ctx.exception == nil, "timers threw: \(ctx.exception?.toString() ?? "")")
+        let postedBeforeTimers = settled?.hasPrefix("0/") == true
+        #expect(postedBeforeTimers, "re-reads posted before their timers ran: \(settled ?? "nil")")
         let posts = ctx.evaluateScript("""
             JSON.stringify(_msgs.filter(function (m) { return typeof m.source === 'string' && m.source.indexOf('postWiden-') === 0; })
                                 .map(function (m) { return [m.h, m.vp]; }))
             """)?.toString()
-        #expect(posts == "[[640,490],[640,490],[640,490]]", "post-widen re-reads: \(posts ?? "nil")")
+        #expect(posts == "[[720,490],[720,490],[720,490]]", "post-widen re-reads: \(posts ?? "nil")")
     }
 
     @Test("measureMaxRight still widens the SAME overflow with no clipping ancestor (regression guard)")

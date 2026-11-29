@@ -1,7 +1,7 @@
 # 167 — An email made only of absolutely positioned blocks is sized by its content (ios#1680, 2026-11-28)
 
 **Status:** Current. Applies to `_measureBodyHeightJS` (`window.__tmMeasureBodyHeight`, installed in
-the document-start render bootstrap), its three callers, and `monitorHeightJS`'s image wakeup. Callers: `monitorHeightJS.report` (and its early
+the document-start render bootstrap), its three callers, and `monitorHeightJS`'s image and details wakeup. Callers: `monitorHeightJS.report` (and its early
 `requestFit` gate), `_postDisclosureHeightJS`, and `fitViewportJS`'s `postAfterWiden` re-reads.
 Related: memory 037 (render pipeline, ADR-IOS-039), memory 136 (rule hidden behind text).
 
@@ -57,6 +57,13 @@ settles (the deferred loader swaps every remote image in one pass) shares one pe
 so a sender's many images cost one walk, not one per image; the slot clears as it runs, so a later
 settle gets its own.
 
+**A sender's own `<details>`.** The wrapper keeps native `<details>` markup. Opening one inside an
+absolutely positioned block grows the block but not the body, so nothing re-measured and the opened
+text stayed below the card for good (reopening the message closes it again, so this does not recover).
+The same listener also hears `toggle` (it does not bubble either) from a `DETAILS` element and shares
+the pending re-read. The app's own quote and invite controls are not `<details>`; they keep their
+`_postDisclosureHeightJS` post.
+
 **No private dedup in the monitor.** `report()` used to drop a post whose CSS height equalled the
 last one IT had posted. Two cases broke on these emails, where the body never resizes: (1) fixed-size
 content keeps its CSS height through a width re-fit (the card widens, the viewport resets, no widen
@@ -80,6 +87,11 @@ rule it hides. The scan changes nothing for any email whose body has a height.
 - Clipped or `visibility:hidden` blocks count in full (blank space below the content; see above).
 - `fixImageAspectRatioJS` still reports once per corrected image (flag-guarded, at most once each);
   on an empty-bodied email each report is one walk. Transient, bounded by the image count.
+- A sender stylesheet whose layout depends on the viewport height (a `height` media query that
+  moves a block in or out of flow) can make the card alternate between two heights, since applying
+  one height changes the viewport that picks the other. Equal-height dropping cannot stop an
+  alternation. This is not new: an in-flow email with such a query loops the same way through the
+  body's size observer. It is traced from source, not seen in real mail: ios#1688 (P5).
 - A height that arrives during a pinch-zoom is dropped by the native side and not replayed when the
   gesture ends. This affects every email, not only these: ios#1687 (P4).
 
@@ -91,7 +103,7 @@ rule it hides. The scan changes nothing for any email whose body has a height.
   the 720px layout is scaled below 1x with the right-edge marker inside the card; and a snapshot
   shows both green markers (bottom and right edge) painted. Red on the pre-fix code (the card never
   gets a height). It also checks the first layout requested the early fit (`__tmFitRequested`).
-- `measureFollowsThePaintedBottom` (five cases): a sender body margin; a block clipped by its parent
+- `measureFollowsTheLowestBox` (five cases): a sender body margin; a block clipped by its parent
   still counting in full (never cut off); and three controls (nothing rendered measures 0; in-flow
   content keeps the body measurement; an in-flow body whose box is shorter than its scroll height
   keeps the box height).
@@ -101,16 +113,21 @@ rule it hides. The scan changes nothing for any email whose body has a height.
 - `imageBurstReadsOnce`: eight images settling together cost at most four height reads (one in
   practice), a `load` event from a non-image reads nothing, and a later ninth settle gets its own
   read and the card follows.
-- `sameHeightNewViewportResizesTheCard`: the fit's layout-viewport stamp is moved by hand and the
-  monitor asked to report; the card takes the new point height.
+- `sameHeightNewViewportResizesTheCard`: after every load-time producer has run (the widen's last
+  re-read is 1500ms after the fit), the fit's layout-viewport stamp is moved by hand and the monitor
+  asked to report; the card goes from the old point height to the new, distinct one.
 - `heightReturningToAnEarlierValueApplies`: A (monitor) -> B (disclosure post) -> A (monitor, woken
   by an image settle); the card returns to A.
 - `quoteToggleResizesTheCard`: a real quote toggle inside an absolutely positioned block (body
   empty throughout); each click is one disclosure, and the card follows the block both ways.
+- `detailsToggleResizesTheCard`: a sender's `<details>` inside an absolutely positioned block (body
+  empty); each `toggle` is witnessed, the card holds the opened block and returns to the closed
+  height, and no app disclosure is signalled.
 
 `EmailRenderPipelineTests.fitViewportPostWidenMeasuresAnEmptyBody` (JSContext widen harness, which
 now installs the shared measure): with the body box empty, the widen's three delayed re-reads post
-the content height at the widened viewport. `monitorRequestsEarlyFit` / `monitorPostsScrollAndRect`
+the content height at the widened viewport. Its timers queue, and the table settles lower and the
+page scrolls before they run, so each re-read must measure when it runs, in document coordinates. `monitorRequestsEarlyFit` / `monitorPostsScrollAndRect`
 pin that the monitor calls the shared measure; `renderStateIsUnreachableFromTheDocumentWorld` lists
 `__tmMeasureBodyHeight` among the render globals (callable in the isolated world, undefined in the
 document's).

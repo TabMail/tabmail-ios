@@ -90,7 +90,7 @@ private let absoluteLayoutLateImageCases = [
 /// has no in-flow content, so its body box is 0px tall, and those blocks belong to the viewport,
 /// not the body. The card was sized from the body alone and the email opened to an empty card.
 /// Hosted through the production view and scripts (`HostedRenderView`, a message card with its
-/// own fresh message key), the card must hold the whole lowest painted block, whichever height
+/// own fresh message key), the card must hold the whole lowest block, whichever height
 /// producer posts it (first layout and fit, a late image, a quote or invite toggle).
 @MainActor
 @Suite("An email made only of absolutely positioned blocks is sized to its content", .serialized, .processGlobalState)
@@ -253,8 +253,8 @@ struct EmailAbsoluteLayoutHeightTests {
         #expect(isGreen(rightPixel), "the right-edge marker is not painted: \(rightPixel)")
     }
 
-    @Test("The shared measure returns the lowest painted bottom of an empty-bodied email", arguments: absoluteLayoutMeasureCases)
-    func measureFollowsThePaintedBottom(_ measureCase: AbsoluteLayoutMeasureCase) async throws {
+    @Test("The shared measure returns the lowest box bottom of an empty-bodied email", arguments: absoluteLayoutMeasureCases)
+    func measureFollowsTheLowestBox(_ measureCase: AbsoluteLayoutMeasureCase) async throws {
         let hosted = try await host(measureCase.html, ready: measureCase.ready)
         defer { hosted.tearDown() }
         let webView = hosted.webView
@@ -383,15 +383,23 @@ struct EmailAbsoluteLayoutHeightTests {
         let webView = hosted.webView
         let (_, _, covered) = try await waitForCardToHold(hosted, "lower")
         try #require(covered, "the card was never sized for the report")
-        try await Task.sleep(for: .milliseconds(800))
+        // Let every load-time producer finish first, the fit's last delayed re-read (1500ms
+        // after the widen) included, so the monitor's report below is the only one that can
+        // apply the new viewport.
+        try await Task.sleep(for: .milliseconds(2500))
 
         let h = try #require(Double(await CanaryKit.eval(webView, "String(window.__tmMeasureBodyHeight().h)", in: RenderContentWorld.isolated)))
         let vp = try #require(Double(await CanaryKit.eval(webView, "String(window.__tmLayoutVp)", in: RenderContentWorld.isolated)))
         let newVp = (vp * 1.25).rounded()
         let width = Double(webView.bounds.width)
+        hosted.window.layoutIfNeeded()
+        let heightBefore = Double(webView.bounds.height)
+        try #require(abs(heightBefore - (h * width / vp).rounded(.up)) <= 1,
+                     "card is \(heightBefore)pt before the change; \(h)px at a \(vp)px viewport is \((h * width / vp).rounded(.up))pt")
         _ = await CanaryKit.eval(webView, "window.__tmLayoutVp = \(Int(newVp)); window.__tmReportHeight(); 'reported'",
                                  in: RenderContentWorld.isolated)
         let expected = (h * width / newVp).rounded(.up)
+        try #require(heightBefore - expected > 2, "the new viewport must change the card's height (\(heightBefore)pt to \(expected)pt)")
         let resized = await CanaryKit.waitUntil(5) {
             hosted.window.layoutIfNeeded()
             return abs(Double(webView.bounds.height) - expected) <= 1
@@ -476,5 +484,56 @@ struct EmailAbsoluteLayoutHeightTests {
         #expect(shrunk, "card is \(webView.bounds.height)pt after collapsing; it was \(collapsedHeight)pt collapsed")
         try await Task.sleep(for: .milliseconds(300))
         #expect(disclosureSignals == 2, "each click is one disclosure; got \(disclosureSignals) for two clicks")
+    }
+
+    /// A sender's own `<details>` inside an absolutely positioned block: the body stays empty and
+    /// no app control is involved, so the toggle itself must wake the monitor, or the opened text
+    /// stays below the card for good.
+    @Test("Opening and closing a sender's details section in an empty-bodied email resizes the card")
+    func detailsToggleResizesTheCard() async throws {
+        var disclosureSignals = 0
+        let html = #"<div id="box" style="position:absolute;top:0;left:0;width:200px;background:#00c000"><div style="height:100px"></div>"#
+            + #"<details id="section"><summary id="summary">Placeholder summary</summary><div style="height:300px">Placeholder details</div></details></div>"#
+        let (hosted, closed, _) = try await hostSizedBox(html, onUserDisclosureToggle: { disclosureSignals += 1 })
+        defer { hosted.tearDown() }
+        let webView = hosted.webView
+        try #require(await CanaryKit.eval(webView, "String(document.getElementById('section').open === false)") == "true",
+                     "the details section is missing or already open")
+        let closedHeight = Double(webView.bounds.height)
+
+        // Witness each toggle event, so a pass means the section really opened and closed.
+        _ = await CanaryKit.eval(webView, """
+            window.__tmTestToggles = 0;
+            document.getElementById('section').addEventListener('toggle', function () { window.__tmTestToggles += 1; });
+            'listening';
+            """, in: RenderContentWorld.isolated)
+        func toggles() async -> String {
+            await CanaryKit.eval(webView, "String(window.__tmTestToggles)", in: RenderContentWorld.isolated)
+        }
+
+        // Open: the block grows while the body stays empty, and the card holds it.
+        _ = await CanaryKit.eval(webView, "document.getElementById('summary').click(); 'clicked'")
+        var fired = await toggles()
+        for _ in 0..<200 where fired != "1" {
+            try await Task.sleep(for: .milliseconds(25))
+            fired = await toggles()
+        }
+        try #require(fired == "1", "the section never fired 'toggle' on opening")
+        let opened = try await waitForBoxToGrow(webView, from: closed, by: 250)
+        #expect(await CanaryKit.eval(webView, "String(document.body.getBoundingClientRect().height)") == "0",
+                "the body must stay empty, or its own size observer would carry the change")
+        let (_, scale, held) = try await waitForCardToHold(hosted, "box", tries: 200)
+        #expect(held, "card is \(webView.bounds.height)pt tall; the opened block ends at \(opened.bottom * scale)pt")
+
+        // Close: the card shrinks back to the closed height.
+        _ = await CanaryKit.eval(webView, "document.getElementById('summary').click(); 'clicked'")
+        let shrunk = await CanaryKit.waitUntil(5) {
+            hosted.window.layoutIfNeeded()
+            return abs(Double(webView.bounds.height) - closedHeight) <= 1
+        }
+        let closingToggles = await toggles()
+        #expect(closingToggles == "2", "the section never fired 'toggle' on closing")
+        #expect(shrunk, "card is \(webView.bounds.height)pt after closing; it was \(closedHeight)pt closed")
+        #expect(disclosureSignals == 0, "a sender's details section is not the app's quote or invite control")
     }
 }

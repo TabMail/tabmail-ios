@@ -3988,7 +3988,7 @@ private let collapseICSJS = """
 ///     (`_measureBodyHeightJS`): the body's measurement (content-only, since
 ///     our `html, body { height: auto; min-height: 0 }` override
 ///     prevents the viewport-height floor from inflating it), or, when the
-///     body box is empty, the lowest painted bottom of its elements
+///     body box is empty, the lowest bottom of its element boxes
 ///   - `scroll`, `rect`: the raw body readings, for diagnostics
 ///   - `vp`: the layout viewport in CSS px (`window.__tmLayoutVp` after a
 ///     widen, else the Swift-stamped `__tmDeviceWidth`, else
@@ -5216,15 +5216,20 @@ private let monitorHeightJS = """
         // settles (the deferred loader swaps every remote image in one pass)
         // shares one pending re-read: report() then measures once for the
         // burst, and the slot clears as it runs so a later settle gets its own.
-        var imageSettlePending = false;
-        function onImageSettled(event) {
-            var target = event.target;
-            if (!target || target.tagName !== 'IMG' || imageSettlePending) return;
-            imageSettlePending = true;
-            setTimeout(function(){ imageSettlePending = false; pinBodyScroll(); report(); }, 50);
+        // A sender's own <details> opening or closing is the same case: in an
+        // empty-bodied email the body never resizes, so its `toggle` (which
+        // does not bubble either) is the only wakeup, and without it the
+        // opened text stays below the card for good.
+        var settlePending = false;
+        function onLayoutSettled(event) {
+            var tag = event.target && event.target.tagName;
+            if ((tag !== 'IMG' && tag !== 'DETAILS') || settlePending) return;
+            settlePending = true;
+            setTimeout(function(){ settlePending = false; pinBodyScroll(); report(); }, 50);
         }
-        document.addEventListener('load', onImageSettled, true);
-        document.addEventListener('error', onImageSettled, true);
+        document.addEventListener('load', onLayoutSettled, true);
+        document.addEventListener('error', onLayoutSettled, true);
+        document.addEventListener('toggle', onLayoutSettled, true);
         // window.load fires after ALL subresources (images, stylesheets,
         // scheme-handler-served assets) finish loading. By then body's
         // scrollHeight has converged to its final value. One last sanity
