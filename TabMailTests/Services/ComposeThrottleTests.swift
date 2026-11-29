@@ -1298,9 +1298,9 @@ struct OutboxListCancellationInvariantTests {
         #expect(controller.failure?.message == "The message is still in the Outbox.")
     }
 
-    /// A queued row that cannot be moved is still sent by the drain, so the
+    /// A queued row that cannot be moved may still be sent by the drain, so the
     /// alert must not imply the send stopped.
-    @Test("A refused move of a queued send says the message will still be sent")
+    @Test("A refused move of a queued send says the message may still be sent")
     func notReturnedRefusalOfQueuedSaysItWillBeSent() {
         let holdUntil = Date().addingTimeInterval(60)
         let beforeDeadline = OutboxCancellationPolicy.undoDeadline(for: holdUntil)
@@ -1317,7 +1317,7 @@ struct OutboxListCancellationInvariantTests {
                 at: instant,
                 cancelConfirmed: { .refusedNotReturned })
             #expect(controller.failure == .moveToDraftsNotConfirmed(willSend: true))
-            #expect(controller.failure?.message == "The message is still in the Outbox and will be sent.")
+            #expect(controller.failure?.message == "The message is still in the Outbox and may still be sent.")
         }
     }
 
@@ -1348,6 +1348,12 @@ struct OutboxListCancellationInvariantTests {
         #expect(outbox.components(separatedBy: call).count == 2)
         #expect(!outbox.contains("discardOutboxMessageConfirmed"))
         #expect(outbox.contains("actionController.attemptDestructive( messageId: message.id,"))
+        // The executor is the synchronous call itself, so the cancellation
+        // commits in the gesture's turn, before the drain's claim.
+        let executor = [
+            "cancelConfirmed: { AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(message.id) } )",
+        ].joined()
+        #expect(outbox.components(separatedBy: executor).count == 2)
         let tips = try Self.normalizedSource("TabMail/Views/Components/AppTips.swift")
         #expect(tips.contains("Swipe right to retry a failed send. Swipe left to move it to Drafts."))
         #expect(!tips.contains("Swipe left to discard"))

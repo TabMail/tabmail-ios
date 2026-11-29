@@ -16,7 +16,8 @@ final class OutboxActionController {
     enum Failure: Equatable, Sendable {
         case destructiveNotConfirmed
         /// The kept draft could not be returned, so nothing changed. `willSend`:
-        /// the row is queued, so the drain still sends it; a failed row waits.
+        /// the row is queued, so the drain may still send it (a later failure can
+        /// still park it as failed); a failed row waits for Retry.
         case moveToDraftsNotConfirmed(willSend: Bool)
         case retryNotConfirmed
 
@@ -34,7 +35,7 @@ final class OutboxActionController {
                 "The change wasn't confirmed. The message may already be sending or may no longer be in the Outbox."
             case .moveToDraftsNotConfirmed(let willSend):
                 willSend
-                    ? "The message is still in the Outbox and will be sent."
+                    ? "The message is still in the Outbox and may still be sent."
                     : "The message is still in the Outbox."
             case .retryNotConfirmed:
                 "Retry wasn't confirmed. The message may no longer be failed or may no longer be in the Outbox."

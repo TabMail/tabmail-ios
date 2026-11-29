@@ -698,12 +698,17 @@ struct SendReplyMarksTests {
             #expect(entries == 1, "\(removal.rawValue): the message must be back in Drafts")
         case .outboxMoveRefusedKeptDraftGone:
             _ = try await pool.write { db in try Draft.deleteOne(db, key: draftId) }
+            let tagsBeforeRefusal = try Self.queuedTags(pool)
             let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(queued.outboxId)
             #expect(result == .refusedNotReturned)
             let kept = try await pool.read { db in try OutboxMessage.fetchOne(db, key: queued.outboxId) }
             #expect(kept != nil, "a refused move must leave the send in the Outbox")
             let marksAfterRefusal = try Self.marks(pool, headerId: originalId)
             #expect(marksAfterRefusal == held, "a refused move must leave Send's marks: \(marksAfterRefusal)")
+            let tagsAfterRefusal = try Self.queuedTags(pool)
+            #expect(tagsAfterRefusal == tagsBeforeRefusal, "a refused move must queue no tag change: \(tagsAfterRefusal)")
+            let postedAtRefusal = posts.withLock { $0 }
+            #expect(postedAtRefusal == 0, "a refused move changed nothing, so it must not announce a change")
             return
         }
 

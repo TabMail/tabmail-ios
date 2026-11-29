@@ -32,7 +32,10 @@ struct OutboxMoveToDraftsTests {
         let directory: URL
         let previous: AppDatabase?
         let accountId: String
+        /// A second account, the From account a reply was changed to in compose.
+        let otherAccountId: String
         var draftsFolderId: String { "\(accountId):Drafts" }
+        var otherDraftsFolderId: String { "\(otherAccountId):Drafts" }
     }
 
     private func makeFixture() throws -> Fixture {
@@ -44,20 +47,25 @@ struct OutboxMoveToDraftsTests {
             path: directory.appendingPathComponent("test.sqlite").path, configuration: configuration)
         let appDatabase = try AppDatabase(dbPool: pool)
         let accountId = "outbox-move-\(UUID().uuidString)"
+        let otherAccountId = "outbox-move-other-\(UUID().uuidString)"
         try pool.writeWithoutTransaction { db in
-            var account = Account(emailAddress: "sender@example.com", displayName: "Sender", provider: .imap)
-            account.id = accountId
-            try account.insert(db)
-            var drafts = Folder(name: "Drafts", path: "Drafts", role: .drafts, accountId: accountId)
-            drafts.lastKnownUidValidity = 1
-            try drafts.insert(db)
+            for (id, address) in [(accountId, "sender@example.com"), (otherAccountId, "other@example.com")] {
+                var account = Account(emailAddress: address, displayName: "Sender", provider: .imap)
+                account.id = id
+                try account.insert(db)
+                var drafts = Folder(name: "Drafts", path: "Drafts", role: .drafts, accountId: id)
+                drafts.lastKnownUidValidity = 1
+                try drafts.insert(db)
+            }
         }
         let previous = AppDatabase.shared.withLock { current -> AppDatabase? in
             let prior = current
             current = appDatabase
             return prior
         }
-        return Fixture(pool: pool, directory: directory, previous: previous, accountId: accountId)
+        return Fixture(
+            pool: pool, directory: directory, previous: previous,
+            accountId: accountId, otherAccountId: otherAccountId)
     }
 
     private func finish(_ fixture: Fixture, outboxId: String?) {
@@ -83,12 +91,20 @@ struct OutboxMoveToDraftsTests {
         case failedRow
         /// A queued send past its hold (offline or stuck).
         case pastHoldRow
+        /// A reply on the per-email key of one account whose From account was
+        /// changed in compose: the draft and the Outbox row carry the other account.
+        case replyFromOtherAccount
+    }
+
+    /// The account the draft and the Outbox row belong to.
+    private func sendingAccount(_ shape: Shape, _ fixture: Fixture) -> String {
+        shape == .replyFromOtherAccount ? fixture.otherAccountId : fixture.accountId
     }
 
     private func draftId(_ shape: Shape, _ fixture: Fixture) -> String {
         let stableId = "stable-\(UUID().uuidString)"
         switch shape {
-        case .perEmailReply:
+        case .perEmailReply, .replyFromOtherAccount:
             return "reply:\(fixture.accountId):\(stableId)"
         case .ownReplyKey:
             return "\(Draft.freshReplyPrefix)\(UUID().uuidString):\(fixture.accountId):\(stableId)"
@@ -97,10 +113,10 @@ struct OutboxMoveToDraftsTests {
         }
     }
 
-    private func draft(_ id: String, _ fixture: Fixture, body: String) -> Draft {
+    private func draft(_ id: String, _ fixture: Fixture, body: String, accountId: String? = nil) -> Draft {
         let now = Date().timeIntervalSince1970
         return Draft(
-            id: id, accountId: fixture.accountId,
+            id: id, accountId: accountId ?? fixture.accountId,
             toJSON: Draft.encodeStringArray(["recipient@example.com"]),
             ccJSON: Draft.encodeStringArray([]), bccJSON: Draft.encodeStringArray([]),
             subject: "Quarterly plan", body: body,
@@ -119,7 +135,7 @@ struct OutboxMoveToDraftsTests {
             try await DraftStore.shared.saveAsync(sent, epoch: epoch, expectedPredecessor: predecessor)
         }
         var outbox = OutboxMessage(
-            accountId: fixture.accountId,
+            accountId: sent.accountId,
             draft: DraftMessage(to: ["recipient@example.com"], subject: sent.subject, body: sent.body))
         if rowNamesDraft {
             outbox.draftId = sent.id
@@ -132,7 +148,7 @@ struct OutboxMoveToDraftsTests {
         case .failedRow:
             outbox.status = OutboxStatus.failed.rawValue
             outbox.errorMessage = "Server unavailable"
-        case .newMessage, .perEmailReply, .ownReplyKey:
+        case .newMessage, .perEmailReply, .ownReplyKey, .replyFromOtherAccount:
             outbox.holdUntil = Date().addingTimeInterval(
                 SyncConfig.outboxUndoHoldSeconds + SyncConfig.outboxClaimBufferSeconds)
         }
@@ -171,9 +187,12 @@ struct OutboxMoveToDraftsTests {
         try await fixture.pool.read { db in try Draft.fetchOne(db, key: id) }
     }
 
+    /// Every header in either account's Drafts folder.
     private func draftsEntries(_ fixture: Fixture) async throws -> [MessageHeader] {
         try await fixture.pool.read { db in
-            try MessageHeader.filter(Column("folderId") == fixture.draftsFolderId).fetchAll(db)
+            try MessageHeader
+                .filter([fixture.draftsFolderId, fixture.otherDraftsFolderId].contains(Column("folderId")))
+                .fetchAll(db)
         }
     }
 
@@ -210,7 +229,9 @@ struct OutboxMoveToDraftsTests {
         let id = draftId(shape, fixture)
         let words = "Here are the numbers for next quarter."
         let cursor = ComposeGenerationCursor(newEpoch: UUID().uuidString, initialExpectedPredecessor: nil)
-        let outbox = try await send(fixture, draft(id, fixture, body: words), cursor: cursor, shape: shape)
+        let sendingId = sendingAccount(shape, fixture)
+        let outbox = try await send(
+            fixture, draft(id, fixture, body: words, accountId: sendingId), cursor: cursor, shape: shape)
         outboxId = outbox.id
 
         let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(outbox.id)
@@ -227,9 +248,11 @@ struct OutboxMoveToDraftsTests {
         #expect(listable.count == 1, "\(shape.rawValue): expected one listable Drafts entry, got \(listable.count)")
         guard listable.count == 1 else { return }
         #expect(listable[0].snippet.contains(words))
+        #expect(listable[0].folderId == "\(sendingId):Drafts",
+                "\(shape.rawValue): the entry belongs in the sending account's Drafts")
         let saves = try await serverSaves(fixture, id)
         #expect(saves.count == 1, "\(shape.rawValue): expected one server save, got \(saves.count)")
-        #expect(saves.allSatisfy { $0.instanceEpoch == cursor.newEpoch })
+        #expect(saves.allSatisfy { $0.instanceEpoch == cursor.newEpoch && $0.accountId == sendingId })
     }
 
     // MARK: - Refused: nothing changes
@@ -246,6 +269,10 @@ struct OutboxMoveToDraftsTests {
         case serverSaveRefused
         /// The row names no draft.
         case noDraftId
+        /// The row names its draft but no generation.
+        case noEpoch
+        /// The kept draft is present but of another generation.
+        case keptDraftOtherGeneration
         /// The row is already gone.
         case absent
         /// The provider already accepted the send.
@@ -301,6 +328,16 @@ struct OutboxMoveToDraftsTests {
             }
         case .noDraftId:
             break
+        case .noEpoch:
+            try await fixture.pool.write { db in
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET instanceEpoch = NULL WHERE id = ?", arguments: [outbox.id])
+            }
+        case .keptDraftOtherGeneration:
+            try await fixture.pool.write { db in
+                try db.execute(
+                    sql: "UPDATE draft SET instanceEpoch = ? WHERE id = ?", arguments: [UUID().uuidString, id])
+            }
         case .absent:
             _ = try await fixture.pool.write { db in try OutboxMessage.deleteOne(db, key: outbox.id) }
         case .sent:
@@ -341,8 +378,10 @@ struct OutboxMoveToDraftsTests {
     enum ToastCase: String, CaseIterable, Sendable {
         /// The moved row's own toast: taken down.
         case sameRowMoved
-        /// The swipe was refused: the toast stays.
+        /// The swipe was refused because the draft could not be returned: the toast stays.
         case sameRowRefused
+        /// The swipe was refused because the send is under way: the toast stays.
+        case sameRowNotCancellable
         /// Another send's toast: it stays.
         case otherRowMoved
     }
@@ -375,6 +414,8 @@ struct OutboxMoveToDraftsTests {
             break
         case .sameRowRefused:
             _ = try await fixture.pool.write { db in try Draft.deleteOne(db, key: id) }
+        case .sameRowNotCancellable:
+            break
         case .otherRowMoved:
             let otherId = draftId(.newMessage, fixture)
             let otherCursor = ComposeGenerationCursor(
@@ -389,6 +430,14 @@ struct OutboxMoveToDraftsTests {
         PendingSendService.shared.present(
             outboxId: toastRow.id, draftId: toastDraftId, instanceEpoch: toastEpoch,
             toSummary: "To: recipient@example.com", holdUntil: toastRow.holdUntil)
+        if toastCase == .sameRowNotCancellable {
+            // A drain claimed the row after the swipe was offered.
+            try await fixture.pool.write { db in
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET status = ? WHERE id = ?",
+                    arguments: [OutboxStatus.sending.rawValue, outbox.id])
+            }
+        }
         let controller = OutboxActionController()
 
         controller.attemptDestructive(
@@ -414,6 +463,9 @@ struct OutboxMoveToDraftsTests {
         case .sameRowRefused:
             #expect(controller.failure == .moveToDraftsNotConfirmed(willSend: true))
             #expect(shownId == outbox.id, "a refused move must leave the toast")
+        case .sameRowNotCancellable:
+            #expect(controller.failure == .destructiveNotConfirmed)
+            #expect(shownId == outbox.id, "a refused cancellation must leave the toast")
         case .otherRowMoved:
             #expect(controller.failure == nil, "precondition: the move was confirmed")
             #expect(shownId == toastRow.id, "another send's toast must be left")

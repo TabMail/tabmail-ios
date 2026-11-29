@@ -260,6 +260,34 @@ struct UploadedDraftSingleEntryTests {
             mock: mock, words: latest)
     }
 
+    @Test("Moving a send of an uploaded draft from the Outbox to Drafts keeps one Drafts entry with the words sent",
+          arguments: Kind.allCases)
+    func outboxMoveOfUploadedDraftKeepsOneEntry(_ kind: Kind) async throws {
+        let fixture = try makeFixture(kind)
+        defer { finish(fixture) }
+        let mock = MockEmailProvider(saveDraftResult: .created(kind.created))
+        let uploaded = try await uploadedDraft(fixture, mock: mock)
+        let latest = "Final version of the plan, moved back from the Outbox."
+
+        // Edited offline, then sent and left failed in the Outbox; moved to Drafts.
+        try await write(fixture, draftId: uploaded.draftId, body: latest, cursor: uploaded.cursor)
+        var outbox = OutboxMessage(
+            accountId: fixture.accountId,
+            draft: DraftMessage(to: ["recipient@example.com"], subject: "Quarterly plan", body: latest))
+        outbox.draftId = uploaded.draftId
+        outbox.instanceEpoch = uploaded.cursor.newEpoch
+        outbox.status = OutboxStatus.failed.rawValue
+        let failed = outbox
+        try await fixture.pool.write { db in try failed.insert(db) }
+
+        let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(failed.id)
+        #expect(result == .moved)
+
+        try await expectOneEntryAndUpload(
+            fixture, draftId: uploaded.draftId, serverHeaderId: uploaded.serverHeaderId,
+            mock: mock, words: latest)
+    }
+
     @Test("A replacement upload with a new id leaves one Drafts entry, this draft's", arguments: Kind.allCases)
     func replacementUploadMovesTheOneEntry(_ kind: Kind) async throws {
         let fixture = try makeFixture(kind)
