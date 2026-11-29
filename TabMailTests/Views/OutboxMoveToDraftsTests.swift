@@ -61,6 +61,8 @@ struct OutboxMoveToDraftsTests {
     }
 
     private func finish(_ fixture: Fixture, outboxId: String?) {
+        PendingSendService.shared.dismiss()
+        PendingSendService.shared.dismissUndoFailure()
         if let outboxId {
             try? FileManager.default.removeItem(
                 at: OutboxMessage.attachmentsBaseDir.appendingPathComponent(outboxId, isDirectory: true))
@@ -244,6 +246,10 @@ struct OutboxMoveToDraftsTests {
         case serverSaveRefused
         /// The row names no draft.
         case noDraftId
+        /// The row is already gone.
+        case absent
+        /// The provider already accepted the send.
+        case sent
     }
 
     @Test("A swipe that cannot return the message to Drafts changes nothing: the row, its attachments and the kept draft stay",
@@ -295,16 +301,25 @@ struct OutboxMoveToDraftsTests {
             }
         case .noDraftId:
             break
+        case .absent:
+            _ = try await fixture.pool.write { db in try OutboxMessage.deleteOne(db, key: outbox.id) }
+        case .sent:
+            try await fixture.pool.write { db in
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET sentAt = ? WHERE id = ?",
+                    arguments: [Date(), outbox.id])
+            }
         }
-        let stateBefore = try await rowState(fixture, outbox.id)
-        let rowBefore = try #require(stateBefore)
+        let rowBefore = try await rowState(fixture, outbox.id)
+        try #require((rowBefore == nil) == (refusal == .absent), "precondition: the row is present unless absent")
         let draftBefore = try await keptDraft(fixture, id)
         let savesBefore = try await serverSaves(fixture, id).count
 
         let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(outbox.id)
 
+        let notCancellable: Set<Refusal> = [.sending, .absent, .sent]
         let expected: AccountManager.OutboxMoveToDraftsResult =
-            refusal == .sending ? .refusedNotCancellable : .refusedNotReturned
+            notCancellable.contains(refusal) ? .refusedNotCancellable : .refusedNotReturned
         #expect(result == expected, "\(refusal.rawValue): \(result)")
         let stateAfter = try await rowState(fixture, outbox.id)
         #expect(stateAfter == rowBefore,
@@ -318,5 +333,90 @@ struct OutboxMoveToDraftsTests {
         #expect(entriesAfter.isEmpty, "\(refusal.rawValue): a Drafts entry was written")
         let savesAfter = try await serverSaves(fixture, id).count
         #expect(savesAfter == savesBefore)
+    }
+
+    // MARK: - The same send's Undo toast
+
+    /// Where the swipe's toast check is pointed.
+    enum ToastCase: String, CaseIterable, Sendable {
+        /// The moved row's own toast: taken down.
+        case sameRowMoved
+        /// The swipe was refused: the toast stays.
+        case sameRowRefused
+        /// Another send's toast: it stays.
+        case otherRowMoved
+    }
+
+    /// After a confirmed swipe of a row, that row's Undo toast is gone, so a
+    /// later Undo tap cannot report "may already be sending" for a message now
+    /// in Drafts; a refused swipe, or a swipe of another row, leaves the toast.
+    @Test("A confirmed move takes down that send's Undo toast; a refusal or another send's toast is left",
+          arguments: ToastCase.allCases)
+    func moveTakesDownOnlyItsOwnToast(_ toastCase: ToastCase) async throws {
+        let fixture = try makeFixture()
+        var outboxId: String?
+        var otherOutboxId: String?
+        defer {
+            finish(fixture, outboxId: outboxId)
+            if let otherOutboxId {
+                try? FileManager.default.removeItem(
+                    at: OutboxMessage.attachmentsBaseDir.appendingPathComponent(otherOutboxId, isDirectory: true))
+            }
+        }
+        let id = draftId(.newMessage, fixture)
+        let cursor = ComposeGenerationCursor(newEpoch: UUID().uuidString, initialExpectedPredecessor: nil)
+        let outbox = try await send(fixture, draft(id, fixture, body: "Swiped message."), cursor: cursor)
+        outboxId = outbox.id
+        var toastRow = outbox
+        var toastDraftId = id
+        var toastEpoch = cursor.newEpoch
+        switch toastCase {
+        case .sameRowMoved:
+            break
+        case .sameRowRefused:
+            _ = try await fixture.pool.write { db in try Draft.deleteOne(db, key: id) }
+        case .otherRowMoved:
+            let otherId = draftId(.newMessage, fixture)
+            let otherCursor = ComposeGenerationCursor(
+                newEpoch: UUID().uuidString, initialExpectedPredecessor: nil)
+            let other = try await send(
+                fixture, draft(otherId, fixture, body: "Another message."), cursor: otherCursor)
+            otherOutboxId = other.id
+            toastRow = other
+            toastDraftId = otherId
+            toastEpoch = otherCursor.newEpoch
+        }
+        PendingSendService.shared.present(
+            outboxId: toastRow.id, draftId: toastDraftId, instanceEpoch: toastEpoch,
+            toSummary: "To: recipient@example.com", holdUntil: toastRow.holdUntil)
+        let controller = OutboxActionController()
+
+        controller.attemptDestructive(
+            messageId: outbox.id,
+            presentedAction: .cancelSend,
+            status: outbox.outboxStatus,
+            sentAt: nil,
+            holdUntil: outbox.holdUntil,
+            at: Date(),
+            cancelConfirmed: {
+                AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(outbox.id)
+            })
+
+        let shownId = PendingSendService.shared.current?.id
+        switch toastCase {
+        case .sameRowMoved:
+            #expect(controller.failure == nil, "precondition: the move was confirmed")
+            #expect(shownId == nil, "the moved send's toast must be taken down")
+            let undone = PendingSendService.shared.undo()
+            #expect(undone == nil)
+            #expect(PendingSendService.shared.undoFailureMessage == nil,
+                    "a later Undo tap must not report a failure for a message now in Drafts")
+        case .sameRowRefused:
+            #expect(controller.failure == .moveToDraftsNotConfirmed(willSend: true))
+            #expect(shownId == outbox.id, "a refused move must leave the toast")
+        case .otherRowMoved:
+            #expect(controller.failure == nil, "precondition: the move was confirmed")
+            #expect(shownId == toastRow.id, "another send's toast must be left")
+        }
     }
 }

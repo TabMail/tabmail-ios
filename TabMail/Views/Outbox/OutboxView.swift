@@ -15,8 +15,9 @@ import TipKit
 final class OutboxActionController {
     enum Failure: Equatable, Sendable {
         case destructiveNotConfirmed
-        /// The kept draft could not be returned, so nothing changed.
-        case moveToDraftsNotConfirmed
+        /// The kept draft could not be returned, so nothing changed. `willSend`:
+        /// the row is queued, so the drain still sends it; a failed row waits.
+        case moveToDraftsNotConfirmed(willSend: Bool)
         case retryNotConfirmed
 
         var title: String {
@@ -31,8 +32,10 @@ final class OutboxActionController {
             switch self {
             case .destructiveNotConfirmed:
                 "The change wasn't confirmed. The message may already be sending or may no longer be in the Outbox."
-            case .moveToDraftsNotConfirmed:
-                "The message is still in the Outbox."
+            case .moveToDraftsNotConfirmed(let willSend):
+                willSend
+                    ? "The message is still in the Outbox and will be sent."
+                    : "The message is still in the Outbox."
             case .retryNotConfirmed:
                 "Retry wasn't confirmed. The message may no longer be failed or may no longer be in the Outbox."
             }
@@ -48,7 +51,13 @@ final class OutboxActionController {
     /// still prevents a drain claim until holdUntil. Refuse only when no
     /// destructive action is currently safe, or when the executor rejects after
     /// winning the DB race.
+    ///
+    /// A confirmed move also takes down the Undo toast of the same send
+    /// (`messageId`), so a later Undo tap cannot report that a message now in
+    /// Drafts "may already be sending". A refusal, or another send's toast, is
+    /// left alone.
     func attemptDestructive(
+        messageId: String,
         presentedAction: OutboxCancellationAction,
         status: OutboxStatus,
         sentAt: Date?,
@@ -76,10 +85,13 @@ final class OutboxActionController {
         switch cancelConfirmed() {
         case .moved:
             failure = nil
+            if PendingSendService.shared.current?.id == messageId {
+                PendingSendService.shared.dismiss()
+            }
         case .refusedNotCancellable:
             failure = .destructiveNotConfirmed
         case .refusedNotReturned:
-            failure = .moveToDraftsNotConfirmed
+            failure = .moveToDraftsNotConfirmed(willSend: status == .queued)
         }
     }
 
@@ -366,19 +378,14 @@ struct OutboxRow: View {
                 if let cancellationAction = heldState.action {
                     Button(role: .destructive) {
                         actionController.attemptDestructive(
+                            messageId: message.id,
                             presentedAction: cancellationAction,
                             status: message.outboxStatus,
                             sentAt: message.sentAt,
                             holdUntil: message.holdUntil,
                             at: Date(),
                             cancelConfirmed: {
-                                let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(message.id)
-                                // The same send's Undo toast would otherwise offer an
-                                // Undo for a message that is now in Drafts.
-                                if result == .moved, PendingSendService.shared.current?.id == message.id {
-                                    PendingSendService.shared.dismiss()
-                                }
-                                return result
+                                AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(message.id)
                             }
                         )
                     } label: {

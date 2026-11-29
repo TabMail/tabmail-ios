@@ -11,7 +11,7 @@ import GRDB
 /// The per-email key (`reply:{accountId}:{stableId}` / `forward:…`) reopens a saved,
 /// unsent draft of that email. While an Outbox row still holds that row (the undo
 /// hold, an offline queue, a send in flight, or a failed send kept for Retry and
-/// Discard), binding it would show the first message's words, and its Send would be
+/// Move to Drafts), binding it would show the first message's words, and its Send would be
 /// taken as a repeat of the first, or overwrite the draft the failed send keeps. So a
 /// held row is never bound: the compose takes a key of its own
 /// (`Draft.draftKey(fresh: true)`) with the same parent tail, and starts like a first

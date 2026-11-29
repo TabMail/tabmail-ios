@@ -165,7 +165,7 @@ struct ComposeDraftKeyWiringTests {
         let branch = String(presenter[inOutbox.upperBound...].prefix(400))
         let nextCase = branch.range(of: "case .") ?? branch.range(of: "} }")
         let body = nextCase.map { String(branch[..<$0.lowerBound]) } ?? branch
-        #expect(body.contains("unavailable(systemImage: \"tray.and.arrow.up\", message: \"This draft is in the Outbox. Cancel or discard it there to edit it.\")"))
+        #expect(body.contains("unavailable(systemImage: \"tray.and.arrow.up\", message: \"This draft is in the Outbox. Cancel it or move it to Drafts there to edit it.\")"))
         #expect(!body.contains("retryable("), "Try Again cannot succeed until the person acts in the Outbox")
     }
 

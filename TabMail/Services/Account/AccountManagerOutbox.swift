@@ -184,7 +184,7 @@ extension AccountManager {
 
     /// Whether an Outbox row still holds this draft row: any status (queued, sending,
     /// failed, or sent and not yet finalized), since each keeps its draft until it
-    /// completes or the person cancels or discards it. No account filter: the draft id
+    /// completes or the person cancels it or moves it to Drafts. No account filter: the draft id
     /// is the draft table's primary key, and a send whose From account was changed
     /// stores that account on its Outbox row. A reply or forward compose never binds a
     /// held row (`ComposeDraftKey.resolve`), and the Drafts folder refuses to open one
@@ -722,7 +722,7 @@ extension AccountManager {
             // 2. Transient (connection, timeout, STARTTLS refused for now): keep
             //    'queued' indefinitely without incrementing retryCount. Resolves on its own.
             // 3. Permanent (auth, command rejected, a TLS handshake that failed):
-            //    increment retryCount, mark 'failed' after 3 attempts so user can retry or discard.
+            //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
             if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
                 BackgroundSyncLogger.logError("Send failed for \(current.id): \(error)", source: "outbox:\(current.accountId)")
             }
@@ -2088,7 +2088,9 @@ extension AccountManager {
 
     /// Cancel one still-queued Outbox row and report whether the delete committed.
     /// Undo reopens compose only after this exact confirmation. Sending or sent-at
-    /// rows are not cancellation authority; failed-but-unsent rows remain discardable.
+    /// rows are not cancellation authority; failed-but-unsent rows remain cancellable.
+    /// Used only by Undo's arm for a send that is proven not this generation; the
+    /// Outbox swipe uses `cancelOutboxMessageReturningDraftConfirmed`.
     @discardableResult
     nonisolated func discardOutboxMessageConfirmed(_ messageId: String) -> Bool {
         do {

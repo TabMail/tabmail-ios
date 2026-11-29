@@ -55,9 +55,9 @@ enum DraftOpenPreparation {
         /// suspended database made the user's tap silently do nothing at all.
         case loadFailed
         /// #1684: an Outbox row still holds this draft (a send in its undo hold, queued,
-        /// sending, or failed and kept for Retry and Discard). Binding it would let an
-        /// edit be taken as a repeat of that send, or a Discard delete the draft the
-        /// send keeps. Final until the person cancels or discards it in the Outbox.
+        /// sending, or failed and kept for Retry and Move to Drafts). Binding it would
+        /// let an edit be taken as a repeat of that send. Final until the person
+        /// cancels it or moves it to Drafts in the Outbox.
         case inOutbox
     }
 
