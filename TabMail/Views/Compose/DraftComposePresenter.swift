@@ -292,6 +292,11 @@ private struct DraftOpenFailureView: View {
             retryable(message: "This draft's account couldn't be verified. Please try again in a moment.")
         case .loadFailed:
             retryable(message: "This draft didn't finish loading. Please try again in a moment.")
+        case .inOutbox:
+            // Not retryable from here: it opens only once the person cancels or
+            // discards it in the Outbox (or its send finishes).
+            unavailable(systemImage: "tray.and.arrow.up",
+                        message: "This draft is in the Outbox. Cancel or discard it there to edit it.")
         }
     }
 

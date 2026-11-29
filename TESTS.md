@@ -1666,3 +1666,23 @@ receipt; the one sheet hangs on `RootView`'s own `body`, straight after the aler
 routed content the sign-out removes; the failed-age-check sign-out still arms the flag that shows neither notice. The shared
 `AccountDeletionConfirmation` names the server's date when it has one and none otherwise, shows the error line,
 and its Done runs the caller's action. The sheet's presentation is checked on a device.
+
+## A second reply or forward while the first is in the Outbox (#1684)
+
+`SecondReplyWhileQueuedTests` (serialized: it swaps the shared database) runs the compose path against a
+real database: resolve the key with `ComposeDraftKey.resolve`, admit the save with `DraftStore.admitSave`,
+and queue it with `persistQueuedSend`. For a reply, a reply-all and a forward, each with the same and with a
+changed From account: a second compose while the first is queued gets a key of its own and both messages are
+queued with their own words; after the first failed, the second leaves the draft the failed send keeps, and
+the first's completion (`deleteCompletedSendAtomic`) still deletes only its own row. A discard in the second
+compose leaves the first's kept draft, so Undo gives its words back. A held draft does not open from
+the Drafts folder (`DraftOpenPreparation.prepare` answers `.unavailable(.inOutbox)`) until it is discarded
+there. With nothing held, Reply reopens the saved draft under the per-email key, and a held forward moves to a
+forward key of its own.
+`FreshDraftKeyParseTests` parses the `reply+`/`forward+` keys to their parent (including an identity that
+starts with a combining mark), refuses a key of one kind as the other kind, and finds a parent that moved by
+its identity through `resolveReplyToHeader`.
+`ComposeDraftKeyWiringTests` is a source check on ComposeView: the load resolves the key before it reads the
+draft and while the gate is on; the resolver calls `ComposeDraftKey.resolve` and a failed read fails closed;
+a key move registers the new id, unregisters the old one and rebinds in one step, only if the compose is
+still open; a compose that closed during the read resets its load; a repeated appear keeps the key.

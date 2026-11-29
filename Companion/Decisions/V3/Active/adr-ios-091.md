@@ -760,3 +760,57 @@ Amendment (#563, 2026-11-13): `addFileAttachment` takes an optional inline place
 (`GraphInlinePlacement`: `isInline`, `contentId`), written on the single POST and on the upload
 session's `attachmentItem` (both documented optional properties). The split copy passes each file's own;
 the draft path passes none, so its wire bytes are unchanged.
+
+### A held draft row is never bound (#1684, 2026-11-29)
+
+Until now a reply or forward compose opened without an explicit draft (Reply, Reply All, Forward,
+and the assistant's reply and forward tools) always bound the per-email key, `reply:{accountId}:{stableId}`
+or `forward:…`. While an Outbox row still held that draft row (the undo hold, an offline queue, a send
+in flight, or a failed send kept for Retry and Discard), a second reply or forward of the same email
+bound the first message's row: it showed the first message's words, its Send was taken as a repeat of
+the first, and after a failed send it overwrote the draft the failed send keeps.
+
+**Decision.** No compose binds a draft row an Outbox row holds. "Held" means an `outboxMessage` row
+with that `draftId`, in any status.
+
+- **The key is no longer fixed per email and kind.** `ComposeDraftKey.resolve` returns the per-email
+  key when no Outbox row holds it, and otherwise a key of the compose's own,
+  `reply+{uuid}:{accountId}:{stableId}` or `forward+{uuid}:{accountId}:{stableId}`
+  (`Draft.draftKey(fresh: true)`). That compose finds no row and starts as a first reply would. The
+  key keeps the parent tail, so `Draft.replyKeyTail` parses it (its one new branch strips the kind's
+  own prefix and the uuid), and every tail consumer (the reply-to resolver behind
+  `DraftStore.uploadThreadHeaders`, `ExternalDraftAdoption.repliesElsewhere`, `DraftOpenPreparation`,
+  `Draft.resolveReplyQuote`, and `DraftStore.evictImpl`'s parent fallback) treats it like the per-email
+  key. It is a TabMail-written reply, so `isAdoptedKey` stays false and the quote and kind are kept.
+  Re-derive the parse census with
+  `rg -n 'replyKeyTail|replyKeyParent|hasPrefix\("(reply|forward|new|adopted)[:+]' TabMail`.
+- **ComposeView.** The per-email key is set and registered with `DraftSessionRegistry` on the first
+  appear, and `isHydratingPreparedDraft` starts on, as for a prepared open, so nothing is typed, saved
+  or sent until the key is final. The load reads the Outbox through `ComposeDraftKey.resolve` before it
+  reads the draft. When the row is held, the compose registers the new id, unregisters the old one and
+  rebinds `draftId` in one main-actor step, so the registry always names the bound id. A failed read
+  fails closed (the compose shows a load error and cannot save or send). A compose that closed during
+  the read moves nothing and resets its load, so a later appear runs it again. A repeated appear keeps
+  the key the load resolved.
+- **Drafts folder.** `DraftOpenPreparation.prepare` refuses a held draft with
+  `.unavailable(.inOutbox)`: Close only, "This draft is in the Outbox. Cancel or discard it there to
+  edit it." One gesture recovers it: Cancel Send or Discard in the Outbox keeps the draft row, which
+  then opens. A failed read is `.unavailable(.loadFailed)`. The Undo reopen is unaffected: its Outbox
+  row is released before it binds.
+- **Unchanged.** `persistQueuedSend`'s dedup still stops a double tap. No migration, no new column,
+  no change to the Outbox, Undo, eviction or server-draft paths.
+
+**Single-binder assumption.** The check relies on one compose being bound to a given key at a time:
+one compose is presented at a time (ADR-IOS-030's queue serialises the assistant's), the app has one
+scene (`UIApplicationSupportsMultipleScenes` is false), and it runs on iPhone only. A change that
+allows two composes at once must revisit the check. The `DraftSessionRegistry` header and
+`ComposeDraftKey` say the same.
+
+**Known limitation.** A draft trim can still remove the kept draft row of a message waiting in the
+Outbox, so Undo Send or Discard then brings nothing back; the queued send itself still goes out. It
+is tracked as its own issue (#1685) and is not changed here.
+
+**Tests.** `SecondReplyWhileQueuedTests` (a second reply, reply-all or forward while the first is
+queued and after it failed, with and without a changed From account; a discard in the second keeps
+the first; the Drafts-folder refusal), `FreshDraftKeyParseTests` (the new key's parse, cross-kind
+refusal, and the moved-parent lookup), and `ComposeDraftKeyWiringTests` (the view's calls).
