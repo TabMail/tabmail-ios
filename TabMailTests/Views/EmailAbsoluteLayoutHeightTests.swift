@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -140,6 +141,41 @@ struct EmailAbsoluteLayoutHeightTests {
         </div>
         """#
 
+    /// The full-document form of the report export. The outer positioned wrapper has no size
+    /// of its own, and the 720px page clips its nowrap lines. The block glyphs in the first
+    /// line give the snapshot solid glyph interiors to sample at either page scale.
+    private nonisolated static let clippedReport = #"""
+        <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://example.com/xhtml1-transitional.dtd"><HTML><style>
+        div.crystalstyle div {position:absolute;z-index:25}
+        div.crystalstyle a {text-decoration:none}
+        div.crystalstyle a img {border-style:none;border-width:0}
+        div.crystalstyle div.tbg {background:url("js/dhtmllib/images/transp.gif") repeat-x repeat-y}
+        .fc-0 {font-size:11pt;color:#000000;font-family:"Calibri";font-weight:normal}
+        .fc-1 {font-size:10pt;color:#000000;font-family:"Arial";font-weight:normal}
+        .fc-4 {font-size:11pt;color:#0563C1;font-family:"Calibri";font-weight:normal;text-decoration:underline !important}
+        .ad-0 {border-color:#000000;border-left-width:0px;border-right-width:0px;border-top-width:0px;border-bottom-width:0px}
+        </style>
+        <TITLE>Placeholder Report Viewer</TITLE>
+        <BODY BGCOLOR="FFFFFF" LEFTMARGIN=31 TOPMARGIN=31>
+        <Div class="crystalstyle" style="position:absolute;top:31px;left:31px;">
+        <div class="crystalstyle" style="margin-top:16px;margin-bottom:16px;margin-left:48px;margin-right:48px;top:0px;left:0px;width:720px;height:1023px;overflow:hidden;">
+        <div id="PageHeaderSection8" style="z-index:3;top:0px;left:0px;width:720px;height:46px;"></div>
+        <div id="DetailSection2" style="z-index:3;top:46px;left:0px;width:720px;height:105px;"></div>
+        <div id="Text2-0" class="ad-0" style="top:86px;left:0px;width:720px;height:63px;">
+        <p style="position:relative;padding-left:1px;margin:0px;white-space:nowrap;"><span style="position:relative;display:block;line-height:24px;"><span id="report-ink" class="fc-0" style="font-size:18px;">████████████████████████████████████</span></span></p>
+        </div>
+        <div class="ad-0" style="top:162px;left:0px;width:720px;height:63px;">
+        <p style="position:relative;padding-left:1px;margin:0px;white-space:nowrap;"><span style="position:relative;display:block;line-height:18px;"><span class="fc-1">Placeholder details for the report page, with a long line of text that extends beyond the visible card.</span></span></p>
+        <p style="position:relative;padding-left:1px;margin:0px;white-space:nowrap;"><span style="position:relative;display:block;line-height:18px;"><span class="fc-4">Placeholder reference line for the report page, with another long line of text that extends across the page.</span></span></p>
+        </div>
+        <div id="report-last" class="ad-0" style="top:995px;left:0px;width:720px;height:28px;">
+        <p style="position:relative;padding-left:1px;margin:0px;white-space:nowrap;"><span style="position:relative;display:block;line-height:18px;"><span class="fc-0">Placeholder last report line</span></span></p>
+        </div>
+        </div>
+        </div>
+        </BODY></HTML>
+        """#
+
     /// Boxes in CSS px (document coordinates; the card never scrolls inside).
     private struct Box: Decodable {
         let left: Double
@@ -184,16 +220,21 @@ struct EmailAbsoluteLayoutHeightTests {
     /// Hosts `html` as a message card with a fresh message key (no height seed from an earlier
     /// render, so the card starts unsized behind the loading placeholder, as a message does on its
     /// first open), and waits until element `ready` is in the document and the document is
-    /// revealed (the initial about:blank is not).
+    /// revealed (the initial about:blank is not). A paint check can wait for the element
+    /// alone so it can diagnose a document that stays hidden.
     private func host(_ html: String, ready id: String,
+                      userInterfaceStyle: UIUserInterfaceStyle = .light,
+                      waitForReveal: Bool = true,
                       onUserDisclosureToggle: @escaping () -> Void = {}) async throws -> HostedRenderView {
-        let hosted = try #require(await HostedRenderView(html: html, headerId: "abs-layout-\(UUID().uuidString)",
-                                                         userInterfaceStyle: .light,
-                                                         onUserDisclosureToggle: onUserDisclosureToggle))
+        let render = await HostedRenderView(html: html, headerId: "abs-layout-\(UUID().uuidString)",
+                                            userInterfaceStyle: userInterfaceStyle,
+                                            onUserDisclosureToggle: onUserDisclosureToggle)
+        let hosted = try #require(render)
+        let revealCheck = waitForReveal ? " && getComputedStyle(document.documentElement).opacity === '1'" : ""
         var ready = false
         for _ in 0..<400 where !ready {
             ready = await CanaryKit.eval(hosted.webView, """
-                String(!!document.getElementById('\(id)') && getComputedStyle(document.documentElement).opacity === '1')
+                String(!!document.getElementById('\(id)')\(revealCheck))
                 """, in: RenderContentWorld.isolated) == "true"
             if !ready { try await Task.sleep(for: .milliseconds(25)) }
         }
@@ -241,6 +282,111 @@ struct EmailAbsoluteLayoutHeightTests {
 
     private func isGreen(_ rgba: [UInt8]) -> Bool {
         rgba[3] > 200 && rgba[1] > 150 && rgba[0] < 80 && rgba[2] < 80
+    }
+
+    /// The report can have the full height of its page while the card still looks empty.
+    /// Sample the ink inside the visible width, beside an empty row of the same text block.
+    @Test("A clipped report paints visible text in light and dark mode",
+          arguments: [UIUserInterfaceStyle.light, .dark])
+    func clippedReportPaintsVisibleText(_ style: UIUserInterfaceStyle) async throws {
+        let hosted = try await host(Self.clippedReport, ready: "report-ink", userInterfaceStyle: style,
+                                    waitForReveal: false)
+        defer { hosted.tearDown() }
+        let webView = hosted.webView
+        let (last, scale, held) = try await waitForCardToHold(hosted, "report-last")
+
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        let backdrop = UIColor(Theme.cardBackground).resolvedColor(with: webView.traitCollection)
+        let resolved = backdrop.getRed(&r, green: &g, blue: &b, alpha: &a)
+        try #require(resolved, "the card backdrop could not be read as RGBA")
+        let backdropRGBA = [r, g, b, a].map { Int(($0 * 255).rounded()) }
+
+        // The snapshot keeps WebKit's transparency. Compare the colours the reader sees
+        // over the card, using the premultiplied RGB values returned by pixel(_:_:x:y:).
+        func luminance(_ rgba: [UInt8]) -> Double {
+            let uncovered = Double(255 - Int(rgba[3])) / 255
+            let linear = (0..<3).map { channel in
+                let value = (Double(rgba[channel]) + Double(backdropRGBA[channel]) * uncovered) / 255
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+
+        var inkPixels: [[UInt8]] = []
+        var backgroundPixels: [[UInt8]] = []
+        var maxContrast = 1.0
+        var visible = false
+        for _ in 0..<40 {
+            hosted.window.layoutIfNeeded()
+            let line = try await box(webView, "report-ink")
+            let zoom = Double(webView.scrollView.zoomScale)
+            let width = Double(webView.bounds.width)
+            let height = Double(webView.bounds.height)
+            let left = max(0, line.left * zoom)
+            let right = min(width, line.right * zoom)
+            let top = max(0, line.top * zoom)
+            let bottom = min(height, line.bottom * zoom)
+            let blankY = (line.bottom + 6) * zoom
+            if right > left, bottom > top, blankY < height {
+                let snapshot = try await webView.takeSnapshot(configuration: nil)
+                let cgImage = snapshot.cgImage
+                let image = try #require(cgImage)
+                inkPixels.removeAll()
+                backgroundPixels.removeAll()
+                maxContrast = 1
+                for column in 1...7 {
+                    let x = left + (right - left) * Double(column) / 8
+                    let background = try pixel(image, webView, x: x, y: blankY)
+                    backgroundPixels.append(background)
+                    let backgroundLight = luminance(background)
+                    for fraction in [0.25, 0.5, 0.75] {
+                        let y = top + (bottom - top) * fraction
+                        let ink = try pixel(image, webView, x: x, y: y)
+                        inkPixels.append(ink)
+                        let inkLight = luminance(ink)
+                        let contrast = (max(inkLight, backgroundLight) + 0.05) / (min(inkLight, backgroundLight) + 0.05)
+                        maxContrast = max(maxContrast, contrast)
+                    }
+                }
+                if maxContrast >= 3 {
+                    let opacity = await CanaryKit.eval(webView, "getComputedStyle(document.documentElement).opacity")
+                    visible = opacity == "1"
+                    if visible { break }
+                }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        var diagnostics = ""
+        if !held || !visible {
+            let state = await CanaryKit.eval(webView, """
+                (function () {
+                    const line = document.getElementById('report-ink');
+                    const css = getComputedStyle(line);
+                    const ancestors = [];
+                    for (let el = line; el; el = el.parentElement) {
+                        const s = getComputedStyle(el);
+                        ancestors.push({ tag: el.tagName, id: el.id, background: s.backgroundColor,
+                                         opacity: s.opacity, visibility: s.visibility, overflowX: s.overflowX });
+                    }
+                    return JSON.stringify({ rect: line.getBoundingClientRect().toJSON(),
+                                            color: css.color, opacity: css.opacity, visibility: css.visibility,
+                                            ancestors: ancestors,
+                                            htmlOpacity: getComputedStyle(document.documentElement).opacity,
+                                            viewportScale: window.visualViewport?.scale });
+                })()
+                """)
+            diagnostics = """
+                \(style) appearance, \(webView.bounds.width)x\(webView.bounds.height)pt card
+                Lowest block ends at \(last.bottom * scale)pt
+                \(state)
+                Ink RGBA: \(inkPixels)
+                Effective background at the sampled columns: blank-row snapshot RGBA \(backgroundPixels)
+                over card RGBA \(backdropRGBA). Maximum contrast: \(maxContrast):1.
+                """
+        }
+        #expect(held, "the card did not hold the lowest text block. \(diagnostics)")
+        #expect(visible, "no sampled glyph reached 3:1 contrast on the revealed page. \(diagnostics)")
     }
 
     @Test("The card holds the lowest section, paints its bottom and right-edge markers, and fits the layout to its width")
