@@ -636,33 +636,34 @@ struct AISettingAppliesToEveryRequestTests {
     func theBackendClientSendsOnlyAfterItsCheck() throws {
         let lines = Self.codeLines(try Self.source("TabMail/Services/BackendClient.swift"))
         let sendPattern = #"\.(bytes|data|upload|download)\((for|from):|(data|upload|download|webSocket)Task\("#
-        let sends = lines.indices.filter { lines[$0].range(of: sendPattern, options: .regularExpression) != nil }
-        // A send is an AI request by what it sends: the function it sits in names
-        // an AI endpoint or an LLM session. Every other send (the account, usage
-        // and model reads, the Device Sync pass) names neither.
-        let aiMarkers = [#"/completions/chat""#, "transcribePath", "llmSession", "llmLongOpSession"]
-        let aiSends = sends.filter { index in
-            let body = Self.enclosingFunction(of: index, in: lines)
-            return aiMarkers.contains { marker in body.contains { $0.contains(marker) } }
+        let allSends = lines.indices.filter { index in
+            lines[index].range(of: sendPattern, options: .regularExpression) != nil
+                && !lines[index].contains("sharedEphemeralSession")
         }
-        let aiSendLines = aiSends.map { lines[$0] }
-        #expect(aiSends.count == 2, "AI sends: \(aiSendLines)")
-        for index in aiSends {
+        // Every send off the shared session is an AI request, except the one
+        // known request that is not: the Device Sync pass, whose session is
+        // injected for tests. A new send counts here until it is classified.
+        let notAI: Set<String> = ["requestSyncConnectPass"]
+        let knownNotAI = allSends.filter { notAI.contains(Self.enclosingFunctionName(of: $0, in: lines) ?? "") }
+        #expect(knownNotAI.count == notAI.count, "each known non-AI request still sends once")
+        let sends = allSends.filter { !knownNotAI.contains($0) }
+        let sendLines = sends.map { lines[$0] }
+        #expect(sends.count == 2, "sends outside the shared session: \(sendLines)")
+        for index in sends {
             #expect(lines[index - 1].contains("try refuseIfAIOff()"), "\(lines[index]) is not right after the check")
             #expect(lines[index].contains("llmSession"))
         }
         // The LLM sessions carry nothing else.
         let sessionUses = lines.filter { $0.contains("llmSession.") || $0.contains("llmLongOpSession.") }
-        #expect(sessionUses.allSatisfy { line in aiSends.contains { lines[$0] == line } })
+        #expect(sessionUses.allSatisfy { line in sends.contains { lines[$0] == line } })
     }
 
-    /// The lines of the function around `index`: from the nearest `func` line
-    /// above it up to the next `func` line.
-    private static func enclosingFunction(of index: Int, in lines: [String]) -> ArraySlice<String> {
-        let isFunc: (String) -> Bool = { $0.range(of: #"\bfunc\s"#, options: .regularExpression) != nil }
-        let start = lines[...index].lastIndex(where: isFunc) ?? 0
-        let end = lines[(index + 1)...].firstIndex(where: isFunc) ?? lines.endIndex
-        return lines[start..<end]
+    /// The name of the function around `index`: the nearest `func` line above it.
+    private static func enclosingFunctionName(of index: Int, in lines: [String]) -> String? {
+        let pattern = #"\bfunc\s+(\w+)"#
+        guard let start = lines[...index].lastIndex(where: { $0.range(of: pattern, options: .regularExpression) != nil }),
+              let match = lines[start].range(of: pattern, options: .regularExpression) else { return nil }
+        return String(lines[start][match].split(whereSeparator: \.isWhitespace).last ?? "")
     }
 
     @Test("the notification extension sends AI requests only right after its check of the setting")
