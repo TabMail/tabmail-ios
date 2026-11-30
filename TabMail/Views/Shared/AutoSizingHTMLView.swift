@@ -6284,6 +6284,52 @@ private let fitViewportJS: String = {
     let logPrefix = debug ? """
         function log(s) { try { window.webkit.messageHandlers.consoleLog.postMessage('[FitViewport] ' + s); } catch(_){} }
         """ : "function log(s) {}"
+    // DIAGNOSTIC (ios#1680, debug builds of the log only): an email laid out
+    // in absolutely positioned boxes still opened blank on a device while the
+    // simulator fixture painted. List each absolute box's geometry and the
+    // style that decides it (width caps, overflow, visibility, containing
+    // block) just after reveal and once more after a settle delay, so the
+    // device log shows which box is empty and why. Both run from timers,
+    // never inside fit(): a synchronous style pass there delayed the height
+    // post enough to change the card height a test pins. Class/id/rect/style
+    // only, never text. Capped at ABS_DUMP_LIMIT boxes; emails without
+    // absolute boxes log nothing.
+    let absLayoutDump = debug ? """
+        var ABS_DUMP_LIMIT = 16;
+        var ABS_STYLE_SNIPPET = 160;
+        var ABS_LATE_DUMP_MS = 2000;
+        function dumpAbsoluteLayout(stage) {
+            try {
+                var all = document.body.getElementsByTagName('*');
+                var listed = 0, total = 0;
+                for (var i = 0; i < all.length; i++) {
+                    var el = all[i];
+                    var cs = window.getComputedStyle(el);
+                    if (cs.position !== 'absolute') continue;
+                    total++;
+                    if (listed >= ABS_DUMP_LIMIT) continue;
+                    if (listed === 0) {
+                        var br = document.body.getBoundingClientRect();
+                        var vv = window.visualViewport;
+                        log('absLayout[' + stage + '] body=' + Math.round(br.width) + 'x' + Math.round(br.height)
+                            + ' doc=' + document.documentElement.scrollWidth + 'x' + document.documentElement.scrollHeight
+                            + ' vvScale=' + (vv ? vv.scale : 'n/a') + ' layoutVp=' + (window.__tmLayoutVp || 0)
+                            + ' htmlOpacity=' + window.getComputedStyle(document.documentElement).opacity);
+                    }
+                    listed++;
+                    var r = el.getBoundingClientRect();
+                    var op = el.offsetParent;
+                    log('  abs ' + el.tagName + '#' + (el.id || '') + '.' + (typeof el.className === 'string' ? el.className : '')
+                        + ' rect=' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)
+                        + ' w=' + cs.width + ' maxW=' + cs.maxWidth + ' minW=' + cs.minWidth + ' ovX=' + cs.overflowX
+                        + ' disp=' + cs.display + ' vis=' + cs.visibility + ' opacity=' + cs.opacity + ' color=' + cs.color
+                        + ' cb=' + (op ? op.tagName + '.' + (typeof op.className === 'string' ? op.className : '') + ' w=' + Math.round(op.getBoundingClientRect().width) : 'null')
+                        + ' style=' + (el.getAttribute('style') || '').substring(0, ABS_STYLE_SNIPPET));
+                }
+                if (total > 0) log('absLayout[' + stage + '] ' + total + ' absolute boxes, ' + listed + ' listed');
+            } catch (e) { log('absLayout[' + stage + '] failed: ' + e); }
+        }
+        """ : "function dumpAbsoluteLayout(stage) {}"
     return """
     (function() {
         \(logPrefix)
@@ -6294,9 +6340,11 @@ private let fitViewportJS: String = {
         // AFTER WebKit's page-scale commit — the un-scaled widen frame is painted
         // while still opacity:0 and never seen. Inline+important beats the
         // stylesheet's opacity:0.
+        \(absLayoutDump)
         function reveal() {
             try { document.documentElement.style.setProperty('opacity', '1', 'important'); } catch(_){}
             \(debug ? "log('reveal epochMs=' + Date.now() + ' navigationMs=' + Math.round(performance.now()) + ' readyState=' + document.readyState);" : "")
+            \(debug ? "setTimeout(function() { dumpAbsoluteLayout('reveal'); }, 0); setTimeout(function() { dumpAbsoluteLayout('late'); }, ABS_LATE_DUMP_MS);" : "")
             // Tell Swift the content is now visible so the loading placeholder is
             // removed. Funnels through reveal() so EVERY reveal path (no-overflow,
             // widen, idempotent re-fit, vw<100 skip) emits it. Idempotent Swift-side.
