@@ -1999,7 +1999,12 @@ struct OptimisticSentProductionProbeTests {
                 ? [DraftAttachment(filename: "report.txt", mimeType: "text/plain", data: Data("report".utf8))]
                 : [])
         defer { removeAttachments(of: claimed) }
-        await send(claimed, messageId: messageId, accountId: accountId, provider: MockEmailProvider())
+        // A finished send lists Sent in the background on the sending provider.
+        // Its listing fails here, so it removes nothing, and the listing below
+        // is the one that meets the server's copy.
+        let sender = MockEmailProvider()
+        await sender.setFetchMessagesThrows(ProviderError.notConnected)
+        await send(claimed, messageId: messageId, accountId: accountId, provider: sender)
 
         let sent = try await sentRows(fixture.pool, accountId: accountId)
         let placeholderId = "\(accountId):Sent:sent-\(claimed.id)"
