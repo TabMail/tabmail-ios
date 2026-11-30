@@ -28,6 +28,9 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
         /// server-side rule. Defaults to empty so every pre-existing seed
         /// keeps its meaning.
         let categories: [String]
+        /// Graph's `hasAttachments` for this message. Defaults to false so every
+        /// pre-existing seed keeps its meaning.
+        let hasAttachments: Bool
 
         init(
             rfc822MessageId: String,
@@ -36,7 +39,8 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
             isRead: Bool = false,
             isFlagged: Bool = false,
             receivedAt: Date = Date(),
-            categories: [String] = []
+            categories: [String] = [],
+            hasAttachments: Bool = false
         ) {
             self.rfc822MessageId = rfc822MessageId
             self.providerMessageId = providerMessageId
@@ -45,6 +49,7 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
             self.isFlagged = isFlagged
             self.receivedAt = receivedAt
             self.categories = categories
+            self.hasAttachments = hasAttachments
         }
     }
 
@@ -70,6 +75,8 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
         /// (e.g. `Integer 0x1081`). A PATCH sets each named property and leaves
         /// the others alone; a move carries them with the message (#915).
         var extendedProperties: [String: String] = [:]
+        /// Graph's `hasAttachments`; kept across a move.
+        var hasAttachments = false
         /// The Graph conversation the message is filed in; nil = its own
         /// (`conversation-<Message-ID>`). A forward and the email it forwards
         /// share one on Outlook.
@@ -189,7 +196,8 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
                     isRead: $0.isRead,
                     isFlagged: $0.isFlagged,
                     receivedAt: $0.receivedAt,
-                    categories: $0.categories
+                    categories: $0.categories,
+                    hasAttachments: $0.hasAttachments
                 ))
             }
         )))
@@ -806,7 +814,8 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
                 receivedAt: prior.receivedAt,
                 categories: prior.categories,
                 lastVerb: prior.lastVerb,
-                extendedProperties: prior.extendedProperties
+                extendedProperties: prior.extendedProperties,
+                hasAttachments: prior.hasAttachments
             )
             model.messagesByProviderId[movedId] = next
             model.delta.log(folderId: prior.folderId, messageId: providerId, kind: .removed)
@@ -947,7 +956,7 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
             "receivedDateTime": message.receivedAt.iso8601String(),
             "isRead": message.isRead,
             "flag": ["flagStatus": message.isFlagged ? "flagged" : "notFlagged"],
-            "hasAttachments": false,
+            "hasAttachments": message.hasAttachments,
             "internetMessageId": "<\(message.rfc822MessageId)>",
             "conversationId": message.conversationId ?? "conversation-\(message.rfc822MessageId)",
             "categories": message.categories,

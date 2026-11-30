@@ -129,7 +129,7 @@ extension StatefulExchangeActionServer {
             model.messagesByProviderId[seed.providerMessageId] = Message(
                 rfc822MessageId: seed.rfc822MessageId, providerMessageId: seed.providerMessageId,
                 folderId: seed.folderId, isRead: seed.isRead, isFlagged: seed.isFlagged,
-                receivedAt: seed.receivedAt, categories: seed.categories)
+                receivedAt: seed.receivedAt, categories: seed.categories, hasAttachments: seed.hasAttachments)
             model.delta.log(folderId: seed.folderId, messageId: seed.providerMessageId, kind: .created)
         }
     }
@@ -144,7 +144,7 @@ extension StatefulExchangeActionServer {
             model.messagesByProviderId[movedId] = Message(
                 rfc822MessageId: prior.rfc822MessageId, providerMessageId: movedId, folderId: folderId,
                 isRead: prior.isRead, isFlagged: prior.isFlagged, receivedAt: prior.receivedAt,
-                categories: prior.categories)
+                categories: prior.categories, hasAttachments: prior.hasAttachments)
             model.delta.log(folderId: prior.folderId, messageId: providerMessageId, kind: .removed)
             model.delta.log(folderId: folderId, messageId: movedId, kind: .created)
             return movedId
