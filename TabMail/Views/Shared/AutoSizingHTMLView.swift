@@ -6284,6 +6284,52 @@ private let fitViewportJS: String = {
     let logPrefix = debug ? """
         function log(s) { try { window.webkit.messageHandlers.consoleLog.postMessage('[FitViewport] ' + s); } catch(_){} }
         """ : "function log(s) {}"
+    // DIAGNOSTIC (ios#1680, debug builds of the log only): an email laid out
+    // in absolutely positioned boxes still opened blank on a device while the
+    // simulator fixture painted. List each absolute box's geometry and the
+    // style that decides it (width caps, overflow, visibility, containing
+    // block) just after reveal and once more after a settle delay, so the
+    // device log shows which box is empty and why. Both run from timers,
+    // never inside fit(): a synchronous style pass there delayed the height
+    // post enough to change the card height a test pins. Class/id/rect/style
+    // only, never text. Capped at ABS_DUMP_LIMIT boxes; emails without
+    // absolute boxes log nothing.
+    let absLayoutDump = debug ? """
+        var ABS_DUMP_LIMIT = 16;
+        var ABS_STYLE_SNIPPET = 160;
+        var ABS_LATE_DUMP_MS = 2000;
+        function dumpAbsoluteLayout(stage) {
+            try {
+                var all = document.body.getElementsByTagName('*');
+                var listed = 0, total = 0;
+                for (var i = 0; i < all.length; i++) {
+                    var el = all[i];
+                    var cs = window.getComputedStyle(el);
+                    if (cs.position !== 'absolute') continue;
+                    total++;
+                    if (listed >= ABS_DUMP_LIMIT) continue;
+                    if (listed === 0) {
+                        var br = document.body.getBoundingClientRect();
+                        var vv = window.visualViewport;
+                        log('absLayout[' + stage + '] body=' + Math.round(br.width) + 'x' + Math.round(br.height)
+                            + ' doc=' + document.documentElement.scrollWidth + 'x' + document.documentElement.scrollHeight
+                            + ' vvScale=' + (vv ? vv.scale : 'n/a') + ' layoutVp=' + (window.__tmLayoutVp || 0)
+                            + ' htmlOpacity=' + window.getComputedStyle(document.documentElement).opacity);
+                    }
+                    listed++;
+                    var r = el.getBoundingClientRect();
+                    var op = el.offsetParent;
+                    log('  abs ' + el.tagName + '#' + (el.id || '') + '.' + (typeof el.className === 'string' ? el.className : '')
+                        + ' rect=' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)
+                        + ' w=' + cs.width + ' maxW=' + cs.maxWidth + ' minW=' + cs.minWidth + ' ovX=' + cs.overflowX
+                        + ' disp=' + cs.display + ' vis=' + cs.visibility + ' opacity=' + cs.opacity + ' color=' + cs.color
+                        + ' cb=' + (op ? op.tagName + '.' + (typeof op.className === 'string' ? op.className : '') + ' w=' + Math.round(op.getBoundingClientRect().width) : 'null')
+                        + ' style=' + (el.getAttribute('style') || '').substring(0, ABS_STYLE_SNIPPET));
+                }
+                if (total > 0) log('absLayout[' + stage + '] ' + total + ' absolute boxes, ' + listed + ' listed');
+            } catch (e) { log('absLayout[' + stage + '] failed: ' + e); }
+        }
+        """ : "function dumpAbsoluteLayout(stage) {}"
     return """
     (function() {
         \(logPrefix)
@@ -6294,9 +6340,11 @@ private let fitViewportJS: String = {
         // AFTER WebKit's page-scale commit — the un-scaled widen frame is painted
         // while still opacity:0 and never seen. Inline+important beats the
         // stylesheet's opacity:0.
+        \(absLayoutDump)
         function reveal() {
             try { document.documentElement.style.setProperty('opacity', '1', 'important'); } catch(_){}
             \(debug ? "log('reveal epochMs=' + Date.now() + ' navigationMs=' + Math.round(performance.now()) + ' readyState=' + document.readyState);" : "")
+            \(debug ? "setTimeout(function() { dumpAbsoluteLayout('reveal'); }, 0); setTimeout(function() { dumpAbsoluteLayout('late'); }, ABS_LATE_DUMP_MS);" : "")
             // Tell Swift the content is now visible so the loading placeholder is
             // removed. Funnels through reveal() so EVERY reveal path (no-overflow,
             // widen, idempotent re-fit, vw<100 skip) emits it. Idempotent Swift-side.
@@ -6390,6 +6438,43 @@ private let fitViewportJS: String = {
         }
         log('constrained ' + fixCount + ' oversized elements (vw=' + vw + ')');
         for (var s = 0; s < fixSamples.length; s++) log('  fix sample: ' + fixSamples[s]);
+
+        // ABSOLUTE BOX INSIDE AN ABSOLUTE BOX (ios#1680). The wrapper caps
+        // `table, div, p` at `max-width: 100% !important` (EmailHTMLWrapper).
+        // For an absolutely positioned box the 100% resolves against its
+        // containing block (the nearest positioned ancestor), not the email
+        // column. Report-generator exports place a fixed-size page box (720px
+        // wide, overflow:hidden) inside an outer absolutely positioned wrapper
+        // with no width of its own: that wrapper shrinks to its in-flow
+        // content, which is nothing (0px) or the mail service's inline 1x1
+        // open-tracking image (about 1px). The cap then collapsed the page box
+        // to that width and its overflow:hidden clipped every line of text.
+        // The card had the right height and nothing in it, and the scan below
+        // saw no width to fit (the text was skipped as clipped). An absolute
+        // containing block is out of flow, so its width says nothing about the
+        // column: lift the cap on an absolute box whose containing block is
+        // itself absolute or fixed. A box positioned inside an in-flow
+        // container (the usual position:relative wrapper) keeps the wrapper's
+        // responsive cap exactly as an in-flow box does. The first fix lifted
+        // only for a 0px containing block and missed the 1px one on the
+        // device. Document order visits an outer box before the boxes inside
+        // it, so each check reads the already-lifted outer width. This runs AFTER the
+        // width strip above: a lifted box is wider than the viewport, and the
+        // strip's width:auto would shrink an absolute box back to its
+        // content, which is about 0px here (absolute children only).
+        var absBoxes = document.body.querySelectorAll('table,div,p');
+        var liftCount = 0;
+        for (var ai = 0; ai < absBoxes.length; ai++) {
+            var ab = absBoxes[ai];
+            if (window.getComputedStyle(ab).position !== 'absolute') continue;
+            var cb = ab.offsetParent;
+            if (!cb) continue;
+            var cbPos = window.getComputedStyle(cb).position;
+            if (cbPos !== 'absolute' && cbPos !== 'fixed') continue;
+            ab.style.setProperty('max-width', 'none', 'important');
+            liftCount++;
+        }
+        if (liftCount > 0) log('lifted the width cap of ' + liftCount + ' absolute boxes inside an absolute containing block');
 
         // No Pass 2 table reflow. Prior attempts (display:block + tbody hacks,
         // word-break descendants, CSS zoom) all broke some layouts — multi-column
