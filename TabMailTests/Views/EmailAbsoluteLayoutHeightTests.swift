@@ -144,9 +144,10 @@ struct EmailAbsoluteLayoutHeightTests {
         </div>
         """#
 
-    /// The full-document form of the report export. The outer positioned wrapper has no size
-    /// of its own, and the 720px page clips its nowrap lines. The block glyphs in the first
-    /// line give the snapshot solid glyph interiors to sample at either page scale.
+    /// The full-document form of the report export. The outer positioned wrapper holds only the
+    /// mail service's inline 1x1 open-tracking image besides the absolute page, so it is one line
+    /// tall and about 1px wide, and the 720px page clips its nowrap lines. The block glyphs in the
+    /// first line give the snapshot solid glyph interiors to sample at either page scale.
     private nonisolated static let clippedReport = #"""
         <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://example.com/xhtml1-transitional.dtd"><HTML><style>
         div.crystalstyle div {position:absolute;z-index:25}
@@ -175,6 +176,7 @@ struct EmailAbsoluteLayoutHeightTests {
         <p style="position:relative;padding-left:1px;margin:0px;white-space:nowrap;"><span style="position:relative;display:block;line-height:18px;"><span class="fc-0">Placeholder last report line</span></span></p>
         </div>
         </div>
+        <img src="https://example.com/open.gif" alt="" width="1" height="1" border="0" style="height:1px !important;width:1px !important;border-width:0 !important;margin-top:0 !important;margin-bottom:0 !important;margin-right:0 !important;margin-left:0 !important;padding:0 !important">
         </div>
         </BODY></HTML>
         """#
