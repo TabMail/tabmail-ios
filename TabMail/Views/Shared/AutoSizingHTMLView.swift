@@ -6439,36 +6439,42 @@ private let fitViewportJS: String = {
         log('constrained ' + fixCount + ' oversized elements (vw=' + vw + ')');
         for (var s = 0; s < fixSamples.length; s++) log('  fix sample: ' + fixSamples[s]);
 
-        // ABSOLUTE BOX IN A ZERO-WIDTH CONTAINING BLOCK (ios#1680). The
-        // wrapper caps `table, div, p` at `max-width: 100% !important`
-        // (EmailHTMLWrapper). For an absolutely positioned box the 100%
-        // resolves against its containing block (the nearest positioned
-        // ancestor), not the email column. Report-generator exports place a
-        // fixed-size page box (720px wide, overflow:hidden) inside an outer
-        // absolutely positioned wrapper whose only children are absolute, so
-        // that wrapper is 0px wide and the cap collapses the page box to 0px:
-        // its overflow:hidden then clips every line of text. The card had the
-        // right height and nothing in it, and the scan below saw no width
-        // to fit (the text was skipped as clipped, the page box was 0px).
-        // Lift the cap only where it resolves against a zero-width containing
-        // block; a box capped by a real, non-zero container keeps the
-        // wrapper's responsive cap exactly as an in-flow box does. Document
-        // order visits an outer box before the boxes inside it, so each
-        // check reads the already-lifted outer width. This runs AFTER the
+        // ABSOLUTE BOX INSIDE AN ABSOLUTE BOX (ios#1680). The wrapper caps
+        // `table, div, p` at `max-width: 100% !important` (EmailHTMLWrapper).
+        // For an absolutely positioned box the 100% resolves against its
+        // containing block (the nearest positioned ancestor), not the email
+        // column. Report-generator exports place a fixed-size page box (720px
+        // wide, overflow:hidden) inside an outer absolutely positioned wrapper
+        // with no width of its own: that wrapper shrinks to its in-flow
+        // content, which is nothing (0px) or the mail service's inline 1x1
+        // open-tracking image (about 1px). The cap then collapsed the page box
+        // to that width and its overflow:hidden clipped every line of text.
+        // The card had the right height and nothing in it, and the scan below
+        // saw no width to fit (the text was skipped as clipped). An absolute
+        // containing block is out of flow, so its width says nothing about the
+        // column: lift the cap on an absolute box whose containing block is
+        // itself absolute or fixed. A box positioned inside an in-flow
+        // container (the usual position:relative wrapper) keeps the wrapper's
+        // responsive cap exactly as an in-flow box does. The first fix lifted
+        // only for a 0px containing block and missed the 1px one on the
+        // device. Document order visits an outer box before the boxes inside
+        // it, so each check reads the already-lifted outer width. This runs AFTER the
         // width strip above: a lifted box is wider than the viewport, and the
         // strip's width:auto would shrink an absolute box back to its
-        // content, which is 0px here (absolute children only).
+        // content, which is about 0px here (absolute children only).
         var absBoxes = document.body.querySelectorAll('table,div,p');
         var liftCount = 0;
         for (var ai = 0; ai < absBoxes.length; ai++) {
             var ab = absBoxes[ai];
             if (window.getComputedStyle(ab).position !== 'absolute') continue;
             var cb = ab.offsetParent;
-            if (!cb || cb.getBoundingClientRect().width > 0) continue;
+            if (!cb) continue;
+            var cbPos = window.getComputedStyle(cb).position;
+            if (cbPos !== 'absolute' && cbPos !== 'fixed') continue;
             ab.style.setProperty('max-width', 'none', 'important');
             liftCount++;
         }
-        if (liftCount > 0) log('lifted the width cap of ' + liftCount + ' absolute boxes in a zero-width containing block');
+        if (liftCount > 0) log('lifted the width cap of ' + liftCount + ' absolute boxes inside an absolute containing block');
 
         // No Pass 2 table reflow. Prior attempts (display:block + tbody hacks,
         // word-break descendants, CSS zoom) all broke some layouts — multi-column
