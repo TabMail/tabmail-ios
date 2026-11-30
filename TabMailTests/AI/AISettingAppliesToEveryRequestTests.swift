@@ -636,11 +636,19 @@ struct AISettingAppliesToEveryRequestTests {
     func theBackendClientSendsOnlyAfterItsCheck() throws {
         let lines = Self.codeLines(try Self.source("TabMail/Services/BackendClient.swift"))
         let sendPattern = #"\.(bytes|data|upload|download)\((for|from):|(data|upload|download|webSocket)Task\("#
-        let sends = lines.indices.filter { index in
+        let allSends = lines.indices.filter { index in
             lines[index].range(of: sendPattern, options: .regularExpression) != nil
                 && !lines[index].contains("sharedEphemeralSession")
         }
-        #expect(sends.count == 2, "sends outside the shared session: \(sends.map { lines[$0] })")
+        // Every send off the shared session is an AI request, except the one
+        // known request that is not: the Device Sync pass, whose session is
+        // injected for tests. A new send counts here until it is classified.
+        let notAI: Set<String> = ["requestSyncConnectPass"]
+        let knownNotAI = allSends.filter { notAI.contains(Self.enclosingFunctionName(of: $0, in: lines) ?? "") }
+        #expect(knownNotAI.count == notAI.count, "each known non-AI request still sends once")
+        let sends = allSends.filter { !knownNotAI.contains($0) }
+        let sendLines = sends.map { lines[$0] }
+        #expect(sends.count == 2, "sends outside the shared session: \(sendLines)")
         for index in sends {
             #expect(lines[index - 1].contains("try refuseIfAIOff()"), "\(lines[index]) is not right after the check")
             #expect(lines[index].contains("llmSession"))
@@ -648,6 +656,14 @@ struct AISettingAppliesToEveryRequestTests {
         // The LLM sessions carry nothing else.
         let sessionUses = lines.filter { $0.contains("llmSession.") || $0.contains("llmLongOpSession.") }
         #expect(sessionUses.allSatisfy { line in sends.contains { lines[$0] == line } })
+    }
+
+    /// The name of the function around `index`: the nearest `func` line above it.
+    private static func enclosingFunctionName(of index: Int, in lines: [String]) -> String? {
+        let pattern = #"\bfunc\s+(\w+)"#
+        guard let start = lines[...index].lastIndex(where: { $0.range(of: pattern, options: .regularExpression) != nil }),
+              let match = lines[start].range(of: pattern, options: .regularExpression) else { return nil }
+        return String(lines[start][match].split(whereSeparator: \.isWhitespace).last ?? "")
     }
 
     @Test("the notification extension sends AI requests only right after its check of the setting")
