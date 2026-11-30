@@ -4320,7 +4320,11 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                         return (mapped, observedEpoch, coverage)
                     } catch {
                         let msg = "\(error)"
-                        if msg.contains("Invalid messageset") || msg.contains("invalid messageset") {
+                        // A message expunged between SELECT and this FETCH leaves the window's top
+                        // sequence number invalid: Dovecot says "Invalid messageset", iCloud
+                        // "Invalid message number". Either way the listing proves nothing this pass.
+                        if msg.contains("Invalid messageset") || msg.contains("invalid messageset")
+                            || msg.contains("Invalid message number") || msg.contains("invalid message number") {
                             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] Invalid messageset for \(folder) (messageCount=\(selection.messageCount)) — skipping") }
                             return ([], observedEpoch, .unproven)
                         }
