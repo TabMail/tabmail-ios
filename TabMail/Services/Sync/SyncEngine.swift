@@ -1388,6 +1388,12 @@ actor SyncEngine {
         // "The operation couldn't be completed. (NIOCore.IOError error 1.)" (structs always bridge
         // code 1). Seen surfacing verbatim in the inbox error banner during a foreground poll (2026-07-04).
         if (error as NSError).domain == "NIOCore.IOError" { return true }
+        // NIOPosix.NIOConnectionError — a TCP connect that failed on every address (refused, no route
+        // to host, unreachable), passed through unwrapped by SwiftMail's connect. Its description is
+        // "Connection errors: SingleConnectionFailure(...)", which names neither the type nor any
+        // substring below, so without this check a failed connect reached the inbox error banner
+        // (1.11.8, "No route to host (errno: 65)"). Same domain check as the two above.
+        if (error as NSError).domain == "NIOPosix.NIOConnectionError" { return true }
         let msg = "\(error)"
         return msg.contains("notConnected") || msg.contains("not connected")
             || msg.contains("Connection reset") || msg.contains("command failed")
@@ -1397,7 +1403,7 @@ actor SyncEngine {
             || msg.contains("bad(Error in IMAP")
             || msg.contains("EPIPE") || msg.contains("timed out")
             || msg.contains("IMAPDecoderError") || msg.contains("IMAPDecodeError")
-            || msg.contains("NIOConnectionError") // NIOPosix.NIOConnectionError — TCP connection failed
+            || msg.contains("NIOConnectionError") // NIOPosix.NIOConnectionError (already-bridged string form)
             || msg.contains("ChannelError") // NIOCore.ChannelError (already-bridged string form)
             || msg.contains("NIOCore.IOError") // NIOCore.IOError (already-bridged string form)
             || msg.contains("DNS error") // NIO DNS resolution failure (no internet, DNS unreachable)
