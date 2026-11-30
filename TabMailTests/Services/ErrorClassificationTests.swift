@@ -5,6 +5,7 @@
 import Testing
 import Foundation
 import GRDB
+import SwiftMail
 @testable import TabMail
 
 /// Simple error type for testing string-based error classification.
@@ -362,5 +363,39 @@ struct IsMessageNotFoundErrorTests {
         if desc.contains("no such message") || desc.contains("UID not found") ||
            desc.contains("Message not found") || desc.contains("NONEXISTENT") { return true }
         return false
+    }
+}
+
+/// A connect that fails on the wire, with the error SwiftMail really throws (its type's init is not
+/// public, so no stand-in can reproduce it). 1.11.8 showed "Unable to refresh mail" for a phone with
+/// no route to the mail server: SwiftMail passes NIO's connect failure through unwrapped, as
+/// `NIOPosix.NIOConnectionError`, whose description ("Connection errors: SingleConnectionFailure(...)")
+/// matched none of `isConnectionError`'s checks.
+@Suite("A failed connect is a connection error")
+struct FailedConnectClassificationTests {
+
+    @Test("a refused connect is a connection error and raises no inbox error banner")
+    func refusedConnectIsAConnectionError() async throws {
+        // A port that was just listening and is now closed: the connect is refused at once.
+        let server = FakeIMAPServer(messages: [])
+        try server.start()
+        let port = server.port
+        server.stop()
+
+        let client = SwiftMail.IMAPServer(host: "127.0.0.1", port: port, useTLS: false)
+        var thrown: Error?
+        do {
+            try await client.connect()
+        } catch {
+            thrown = error
+        }
+        try? await client.disconnect()
+        let error = try #require(thrown)
+        let domain = (error as NSError).domain
+        #expect(domain == "NIOPosix.NIOConnectionError")
+        let isConnection = SyncEngine.isConnectionError(error)
+        #expect(isConnection)
+        let banner = InboxErrorBanner.text(for: error)
+        #expect(banner == nil)
     }
 }
