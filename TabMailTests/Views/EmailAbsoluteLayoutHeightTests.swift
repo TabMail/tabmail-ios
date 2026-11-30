@@ -114,6 +114,9 @@ private let absoluteLayoutLateImageCases = [
                                 style: "<style>#late0[src]{height:250px !important}</style>", event: "error"),
 ]
 
+/// The clipped report fixture's page width (its `width:720px`).
+private let clippedReportPageWidth: Double = 720
+
 /// An email laid out entirely in absolutely positioned blocks (a report generator's export:
 /// `div.<class> div {position:absolute}`, each section a `div` with `top`/`left`/`width`/`height`)
 /// has no in-flow content, so its body box is 0px tall, and those blocks belong to the viewport,
@@ -158,7 +161,7 @@ struct EmailAbsoluteLayoutHeightTests {
         <TITLE>Placeholder Report Viewer</TITLE>
         <BODY BGCOLOR="FFFFFF" LEFTMARGIN=31 TOPMARGIN=31>
         <Div class="crystalstyle" style="position:absolute;top:31px;left:31px;">
-        <div class="crystalstyle" style="margin-top:16px;margin-bottom:16px;margin-left:48px;margin-right:48px;top:0px;left:0px;width:720px;height:1023px;overflow:hidden;">
+        <div id="report-page" class="crystalstyle" style="margin-top:16px;margin-bottom:16px;margin-left:48px;margin-right:48px;top:0px;left:0px;width:720px;height:1023px;overflow:hidden;">
         <div id="PageHeaderSection8" style="z-index:3;top:0px;left:0px;width:720px;height:46px;"></div>
         <div id="DetailSection2" style="z-index:3;top:46px;left:0px;width:720px;height:105px;"></div>
         <div id="Text2-0" class="ad-0" style="top:86px;left:0px;width:720px;height:63px;">
@@ -387,6 +390,20 @@ struct EmailAbsoluteLayoutHeightTests {
         }
         #expect(held, "the card did not hold the lowest text block. \(diagnostics)")
         #expect(visible, "no sampled glyph reached 3:1 contrast on the revealed page. \(diagnostics)")
+
+        // Light and dark lay out the same page, so this check does not depend on colour: the
+        // report's page keeps its own width and fits inside the card. Before the fix the
+        // wrapper's width cap left it 0px wide at 1.0x in both styles; the light snapshot
+        // only looked right because it held black text painted before the cap applied.
+        let page = try await box(webView, "report-page")
+        let pageZoom = Double(webView.scrollView.zoomScale)
+        let pageWidth = page.right - page.left
+        let cardWidth = Double(webView.bounds.width)
+        let keepsWidth = pageWidth >= clippedReportPageWidth - 1
+        let fitsCard = page.right * pageZoom <= cardWidth + 1
+        let pageState = "\(style) appearance: page \(pageWidth)px wide, right edge \(page.right * pageZoom)pt at zoom \(pageZoom), card \(cardWidth)pt"
+        #expect(keepsWidth, "the report page lost its \(clippedReportPageWidth)px width. \(pageState)")
+        #expect(fitsCard, "the report page runs past the card's right edge. \(pageState)")
     }
 
     @Test("The card holds the lowest section, paints its bottom and right-edge markers, and fits the layout to its width")
