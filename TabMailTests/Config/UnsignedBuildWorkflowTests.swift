@@ -52,6 +52,46 @@ struct UnsignedBuildWorkflowTests {
         #expect(try lines().contains("permissions: {}"))
     }
 
+    /// GitHub matches context names in any letter case, and `toJSON(secrets)` hands a step every secret at once, so
+    /// every expression is read, lowercased, and must be one of the few this workflow needs.
+    @Test func itsExpressionsNameNoSecret() throws {
+        let text = try lines().joined(separator: "\n")
+        var expressions: Set<String> = []
+        var rest = text[...]
+        while let start = rest.range(of: "${{") {
+            let end = try #require(rest[start.upperBound...].range(of: "}}"))
+            expressions.insert(rest[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespaces))
+            rest = rest[end.upperBound...]
+        }
+        for expression in expressions {
+            #expect(!expression.lowercased().contains("secrets"), "\(expression)")
+        }
+        let allowed: Set<String> = [
+            "github.ref", "github.ref_name", "github.token", "steps.package.outputs.zip", "steps.attest.outputs.bundle-path",
+        ]
+        #expect(expressions == allowed)
+    }
+
+    /// The one job may write only what publishing the pre-release and its attestation needs.
+    @Test func theJobGrantsOnlyWhatPublishingNeeds() throws {
+        let all = try lines()
+        let grants = all.filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("permissions:") }
+        #expect(grants.map { $0.trimmingCharacters(in: .whitespaces) } == ["permissions: {}", "permissions:"])
+        let start = try #require(all.firstIndex(of: "    permissions:"))
+        let granted = all[(start + 1)...].prefix { $0.hasPrefix("      ") }.map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(Set(granted) == ["contents: write", "id-token: write", "attestations: write"])
+        #expect(granted.count == 3)
+    }
+
+    /// The run stops unless the runner has the exact Xcode build; it never falls back to another one.
+    @Test func itRequiresTheExactXcode() throws {
+        let all = try lines().map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(all.contains { $0.hasPrefix("XCODE_APP: /Applications/Xcode_") && $0.hasSuffix(".app") })
+        #expect(all.contains { $0.hasPrefix("XCODE_BUILD: \"") && $0.count > "XCODE_BUILD: \"\"".count })
+        #expect(all.contains("sudo xcode-select -s \"$XCODE_APP\""))
+        #expect(all.contains("xcodebuild -version | grep -qx \"Build version $XCODE_BUILD\" || {"))
+    }
+
     @Test func everyActionIsPinnedToAFullCommit() throws {
         let uses = try lines().map { $0.trimmingCharacters(in: .whitespaces) }.filter {
             $0.hasPrefix("uses:") || $0.hasPrefix("- uses:")
