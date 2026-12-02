@@ -1,0 +1,181 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Builds the app from a build tag (vX.Y.Z-build.N) with the example build settings and no
+# signing identity, attests the archive, and attaches both to the tag's pre-release.
+#
+# The archive is the input to a separate signing step. It holds only the placeholder values
+# from the example config, is not signed by a distribution identity, and cannot be installed.
+# The build tag must sit on main and name the version and build number the archive carries.
+#
+# Rules this file keeps (TabMailTests/Config/UnsignedBuildWorkflowTests.swift checks them):
+# - started only by pushing a build tag; no secrets, no environment;
+# - every action pinned to a full commit SHA;
+# - the exact Xcode is required; the run stops if it is missing.
+
+name: Build unsigned archive
+
+on:
+  push:
+    tags:
+      - "v*-build.*"
+
+permissions: {}
+
+concurrency:
+  group: build-unsigned-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  XCODE_APP: /Applications/Xcode_27.2.app
+  XCODE_BUILD: "27B52"
+  XCODEGEN_URL: https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+  XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check the tag
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-build\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' is not a build tag (vX.Y.Z-build.N)"
+            exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::the tagged commit is not on main"
+            exit 1
+          }
+
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+          xcodebuild -version | grep -qx "Build version $XCODE_BUILD" || {
+            echo "::error::Xcode build $XCODE_BUILD is required"
+            exit 1
+          }
+
+      - name: Install XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/xcodegen"
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+
+      - name: Generate the project from the example settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The example values only; no team, so nothing is signed for distribution.
+          grep -v '^DEVELOPMENT_TEAM' Secrets.xcconfig.example > Secrets.xcconfig
+          PATH="$RUNNER_TEMP/xcodegen/xcodegen/bin:$PATH" ./Scripts/xcodegen.sh
+
+      - name: Archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Signed ad hoc so the entitlements stay in the archive for the signing step.
+          xcodebuild archive \
+            -project TabMail.xcodeproj \
+            -scheme TabMail \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/TabMail.xcarchive" \
+            -disableAutomaticPackageResolution \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER=
+
+      - name: Check the archive
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/TabMail.xcarchive/Products/Applications/TabMail.app"
+          appex="$app/PlugIns/TabMailNotificationService.appex"
+          version="${TAG#v}"
+          version="${version%%-build.*}"
+          build="${TAG##*-build.}"
+          for bundle in "$app" "$appex"; do
+            plist="$bundle/Info.plist"
+            [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$version" ] || {
+              echo "::error::$bundle does not carry version $version"
+              exit 1
+            }
+            [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$build" ] || {
+              echo "::error::$bundle does not carry build number $build"
+              exit 1
+            }
+            codesign -d --entitlements - --xml "$bundle" > "$RUNNER_TEMP/entitlements.plist"
+            grep -q 'com.apple.security.application-groups' "$RUNNER_TEMP/entitlements.plist" || {
+              echo "::error::$bundle lost its entitlements"
+              exit 1
+            }
+          done
+
+      - name: Package
+        id: package
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          zip="$RUNNER_TEMP/out/TabMail-$TAG-unsigned.xcarchive.zip"
+          ditto -c -k --keepParent "$RUNNER_TEMP/TabMail.xcarchive" "$zip"
+          (cd "$RUNNER_TEMP/out" && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the archive
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.zip }}
+
+      - name: Publish the pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ZIP: ${{ steps.package.outputs.zip }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" "$RUNNER_TEMP/out/TabMail-$TAG-unsigned.attestation.jsonl"
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Unsigned build archive of commit $GITHUB_SHA, made by this repository's build workflow.
+
+          This is not a release. The archive is not signed for distribution, cannot be installed, and
+          holds only the placeholder values from the example build settings. It is the input to the
+          signed build, which checks the attestation attached here before using it.
+          EOF
+          gh release create "$TAG" \
+            --verify-tag \
+            --prerelease \
+            --title "$TAG (unsigned build archive)" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "$ZIP" "$ZIP.sha256" "$RUNNER_TEMP/out/TabMail-$TAG-unsigned.attestation.jsonl"
