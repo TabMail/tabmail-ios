@@ -803,14 +803,11 @@ struct ChatComposeRoutingTests {
         try await HostedAccessibility.withAutomation {
             try await withScreens(.inbox, backend, tag: "send-twice") { screens in
                 let router = AgentToolRouter.shared
-                let sent = RecentlyCompletedComposeCache.Key(
-                    accountId: screens.email.accountId, stableId: screens.email.stableId, mode: .reply)
                 let first = try await Self.askHeld(in: screens, backend: backend)
                 #expect(first.isFieldsOwnReply, "control: the field's own reply")
                 // The first reply goes out.
                 first.onOutcome(.sent)
                 try await Self.waitUntil { router.composeQueueDepth == 0 && !ActiveAgentTracker.shared.anyWorking }
-                #expect(!router.recentlySentCompose.isRecentlySent(sent), "the field's Send records nothing for a later ask to be refused by")
 
                 // At once, the user sends from the field again: a new compose, and its card.
                 let second = try await Self.askHeld(in: screens, backend: backend)

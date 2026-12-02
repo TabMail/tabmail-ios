@@ -515,6 +515,35 @@ delete) ending as the user's last gesture. `DeviceSyncReceiveTests` covers arriv
 re-apply, the connection end dropping everything waiting, the bound (messages plus held parts) renewing
 the connection, and an older `prompt_state` never landing on a newer edit. `DeviceSyncSocketBoundaryTests`
 runs a loopback WebSocket server to show a message read after its connection was replaced is dropped.
+`DeviceSyncConnectPassTests` drives `BackendClient.requestSyncConnectPass` on `FakeHTTP` with fixed relay
+addresses: `POST /ws/pass` goes to the given relay with the sign-in token only in its Authorization
+header and no body; a refused status (even with a pass in its body), an answer without a pass and an
+unreachable request give no pass, each from the served fixture; the socket's address
+(`DeviceSyncService.socketURL`) carries only the pass; and no source puts a token in a URL query.
+`DeviceSyncConnectTests` drives the service's own connect with a scripted token, pass, relay and
+foreground state (`DeviceSyncService.ConnectEnvironment`), whose requests a test can hold and answer later,
+and a loopback listener that records each request and can answer it (it fails the test at once if it never
+gets ready, and answering a request that is not held is a failed test): the socket opens with a fresh pass and
+its upgrade has no token and no Authorization header; no pass opens nothing and, on a new device, writes no
+new-device state, and the retry the backoff schedules (nothing else connects) opens the socket with a new
+pass asked with a token from a fresh lookup and sets the device up; a socket refused at the upgrade (401)
+ends and the scheduled retry connects with a new pass and a fresh token; with the app not active when the
+connect fails (no pass, or a refused upgrade) no retry is scheduled, and with the app turning inactive while
+the retry waits the wake connects nothing: no token, pass or upgrade until the app is active again and
+reconnects, with a fresh token and pass; no session ends a connect with no retry and a failed
+refresh takes the retry step, neither writing new-device state; every late answer (three token failures, a
+token, a pass, no pass) to a connect a network change replaced or a disconnect ended, delivered after that
+and waited out, opens nothing, asks for no pass, schedules no retry and writes no new-device timestamps,
+while the replacement goes on to open its socket with its own pass and set the new device up; both legs use
+the relay read at the connect's start whether the setting changes during the token or the pass wait, the
+next connect the new one; the live pass request, sent to a loopback HTTP listener, carries the token in
+its Authorization header and in no other line; and with the shipping pass request against a loopback relay
+that accepts the upgrade and sends its `connected` frame, a setting change during the token wait leaves both
+the pass request and the upgrade at the relay read at the start (the other relay sees nothing), the frame
+confirms the connection, the CONNECT log line names that relay, the one confirmation line ends at the user
+("CONNECTED as user" and the id's prefix, nothing after it) and no line carries the pass or the token. `DebugModeManagerTests` pins the real dev and production
+address pairs and that locking debug mode resets both; `DeviceSyncErrorRedactionTests` strips a pass from a
+failing URL as it does a token.
 
 ## Gmail thread binding — Send and draft uploads
 
@@ -1612,3 +1641,189 @@ noise, and `compare` writes the report and the manifest for every mode and stati
 build (105,000 headers) runs only when `TABMAIL_DB_PROOF_DIR` is set. The Mac side,
 `Scripts/db-proof-mac.py --self-test`, checks the same scan, seek and write properties with the host
 `sqlite3`.
+
+## Sign in with Apple — Apple's own sheet and the id_token exchange
+
+`AppleIDSignInTests` covers the native Sign in with Apple path that replaced the web sign-in for Apple.
+A raw nonce is 43 base64url characters (32 random bytes) and new on every call; its hash is SHA-256 in
+lowercase hex (two known vectors). The sheet's request asks for the email scope only and carries the
+hashed nonce, never the raw one. Apple's ID token is read as UTF-8 text; no token, an empty one or one
+that is not UTF-8 is `TabMailAuthError.noSession`. Closing the sheet ends as `CancellationError` (which
+the login view ignores), both as a typed `ASAuthorizationError.canceled` and as the bridged `NSError`;
+`.failed`, `.unknown` and a network error pass through unchanged. `TabMailAuthService.idTokenGrantRequest`
+for Apple posts to the auth server's `/auth/v1/token?grant_type=id_token` with the JSON content type, the
+publishable key as `apikey` and as the bearer, and a body of exactly the provider `apple`, the ID token and
+the raw nonce; for Google and Microsoft (`google`, `azure`) the body has no nonce. A sheet result that is
+not an Apple ID credential (a password credential) is `noSession`. The route cases run
+`TabMailAuthService.signInWithApple(authorize:)` with a stand-in sheet and a DEBUG stand-in for the sign-in's
+requests (`_setSignInTransportForTesting`, which covers the exchange and the billing sync) that records the
+request and refuses it with a 400, so no session is written: the sheet gets one email-only request, and the
+exchange sends the sheet's token as provider `apple` with a 43-character raw nonce whose SHA-256 is the
+request's nonce, ending as the server's message; a second attempt on the same service sends a different raw
+nonce, each matching its own sheet request's hash; a sheet that is closed (`CancellationError`), fails
+(`.failed` unchanged) or returns no token (`noSession`) sends nothing to the server. A Google or Microsoft
+`signInWithIdToken` that gives no nonce (the default) sends a body of exactly the provider and the token. The
+suite is serialized and runs under `.processGlobalState`, because its cases and the session suite below share
+that process-wide stand-in. A source check pins that the auth service has no
+`/auth/v1/authorize` URL, callback page or `ASWebAuthenticationSession`; the parsed `Info.plist` must have
+`CFBundleURLTypes`, lists no `tabmail-ios` URL scheme, and keeps exactly the Google and Microsoft redirect
+schemes and `mailto`; the parsed entitlements give `com.apple.developer.applesignin` exactly `["Default"]`.
+`AppleIDSignInSessionTests` (serialized, `.processGlobalState`: the real session slot, the App Group AI values
+and an empty app database) runs one Apple sign-in on a device signed in as an earlier test user with the AI
+choice made, and reads the device state at each request the sign-in sends. An accepted exchange (a synthetic
+200 session) leaves nothing written when the exchange is sent; by the billing sync, the new session is stored,
+the AI choice is cleared (no mail account), the sign-in epoch has moved on by one, and billing gets the new
+session's access token as the bearer. A refused exchange (400) or an unreadable 200 leaves the stored session,
+the AI choice and the epoch as they were, and sends no billing sync. `OneAISettingForTheDeviceTests` counts two session
+writes (the id-token and the code sign-in). The sheet itself (SwiftUI's `AuthorizationController`) is checked
+on a device.
+
+`AppleSignInRevokeTests` covers account deletion stopping TabMail's use of a Sign in with Apple account. An
+access token whose `app_metadata.providers` lists `apple` (alone or beside others) is an Apple account; other
+providers, no list, a list of the wrong type, no token, and tokens that are not three non-empty segments of
+base64url JSON are not; payloads using the base64url alphabet and no padding are read. The deletion sheet's
+request has no scopes and no nonce. A fresh code is the sheet's code as UTF-8 text; a closed or failed sheet, no
+data, empty data or data that is not UTF-8 gives none and never throws. `AppleIDSignIn.scheduleDeletion` runs the
+sheet once and then sends the deletion with the code for an Apple account; without a code (closed or failed sheet)
+it still sends the deletion, and any other account gets no sheet; a failed request passes through. Through
+`AccountDeletionSubscriptionCoordinator.execute` the order is both `/whoami` reads, then the sheet, then the
+request; a final re-read that blocks shows no sheet; the scheduled result carries billing's
+`apple_authorization_revoked` as it is (true, false or absent), and the status read-back gives nil
+(`AccountDeletionCoordinatorTests`). The request builders: `/account/delete` without a code has no body and with
+one exactly `apple_authorization_code`; `/account/age-ineligible` without a code is byte for byte
+`{"request_id":"..."}`, with one both keys; with or without a code the headers are exactly `Authorization` and
+`Content-Type` (the code goes only into the body). The manual steps show for an Apple account unless billing answered true. After a failed age check
+(`AgeAndTermsConsent.RefusalExit`, the screen's own state and decision): acknowledged at the check gives one sheet
+and one request with its code; a sheet with no code sends nothing more; a request never sent or unanswered is sent
+again without a code, then the sheet; still no answer stays on the refusal with no sheet, and the next OK asks
+again; a 409, a 400 or a gone session signs out with no sheet; any other account gets no sheet; an unanswered
+request with the code still signs out; after a sign-out decision a later OK (signing out failed on the device)
+signs out again with no request and no second sheet, whatever the code request's answer; with the request held in
+flight (sent at the check, or by OK on a device already blocked; the hold is one-shot, so a duplicate request
+shows) no sheet shows until its 2xx.
+`AppleSignInRevokeWireTests` sends through the real `BillingClient` methods over the `FakeHTTP` stub transport
+with a synthetic session: `/account/delete` has no body without a code and only the code with one, and the answer's
+revoke field is read; `/account/age-ineligible` (through `AgeAndTermsConsent.sendDeletionRequest`) has only
+`request_id` without a code (byte for byte) and both keys with one, both request ids UUIDs (billing refuses any
+other); every request goes to the exact URL with no query, and no URL, header name or header value carries the
+code (the stub's request handler records every header); the answer follows billing's status (2xx acknowledged,
+409 signs out, 503 asks again); with debug logging on, neither the sheet's code helper nor either deletion request
+(acknowledged or failed) writes the code to the app log. The request builders are checked for the exact URL,
+method, header set and timeout with and without a code.
+`AppleSignInRevokeWiringTests` is a source check on the two screens: Settings reads the account before the
+deletion starts, runs the sheet only inside the coordinator's scheduling step (one `performRequest`, no direct
+call), shows the manual steps and Apple's article only under `showsAppleManualStop` in `AccountDeletionConfirmation`
+(the one confirmation view), as a direct part of its content between the keep-account line and the error line (not
+inside the error branch, which the root's sheet never shows), sets the deletion screen's flag only from the tested
+predicate, directly in the scheduled case and before the receipt is built, and passes it to both confirmations (the screen's own after a failed sign-out, and `RootView`'s sheet
+through the receipt, which only passes it on), and says Apple's sheet comes next only under `isAppleAccount`; the code is the credential's `authorizationCode` on both screens (never the
+identity token); the age screen holds a `RefusalExit` over `sendDeletionRequest`, sends at the failed check without
+a code, ignores OK while one is under way, sends the decision for every account kept in the backend, leaves
+through `RefusalExit.leave` with the account read first, signs out once and only after a sign-out decision,
+and lets OK work again when signing out fails on the device, never calling billing directly.
+
+## Sign in with Apple — a revoked credential signs the person out
+
+`AppleCredentialRevokedCheckTests.swift` (memory 166):
+- **The Apple user id in the access token** (`AppleUserIDClaimTests`): each Apple issuer with an `amr` method of
+  `oauth` gives `user_metadata.sub`, also beside other methods; another issuer (a look-alike host included), no
+  issuer, `otp` or `password` only, an empty or missing `amr`, `amr` as plain strings or without a `method` key,
+  no `user_metadata`, a missing, empty or non-text `sub`, and malformed tokens give nil.
+- **The check** (`AppleCredentialRevokedCheckTests`, stand-ins for Apple's provider, the session slot and the
+  sign-out): `.revoked` asks Apple about the token's Apple id and signs out once; `.authorized`, `.notFound`,
+  `.transferred` and an error do nothing; no session, an email-code session, another provider or a malformed token
+  never asks Apple; a session that moved to another user, was signed out, or was replaced by an email-code session of
+  the same user while Apple answered is not signed out, nor is another user with the same Apple id or the same user
+  with another Apple id (each half of the identity check alone), while a refreshed token of the same Apple session is;
+  triggers while Apple answers and during the sign-out it causes are absorbed (one sign-out), and once both end, a
+  new session's trigger runs a new check; `start()` returns before Apple answers. The suite is `.processGlobalState`.
+- **Logs** (`AppleCredentialRevokedCheckLogTests`, serialized, `.processGlobalState`): with debug logging on, the
+  state, an error from Apple, the sign-out, a changed session and a skipped email-code session are logged (each
+  branch is checked to have run), and no line carries an Apple id, a token or the error's own text; with it off,
+  nothing is logged.
+- **Wiring** (`AppleCredentialRevokedCheckWiringTests`, source fence): the notice observer and the `.active` check
+  with `initial: true` sit in the ready Group that mounts `RootView`, beside the unchanged notification-cleanup
+  handler, as modifiers of the Group itself after its conditional children (never on a DEBUG-only scene); the check is started in exactly those two places, never awaited, and not from `AppDelegate`; the
+  production check uses Apple's `credentialState(forUserID:)`, the Keychain session and `TabMailAuthService.signOut()`.
+- `AppleSignInRevokeTests`' `isAppleAccount` cases pin the payload decode the two readers share
+  (`AppleIDSignIn.claims(accessToken:)`).
+
+## A failed SMTP STARTTLS upgrade keeps its cause
+
+`MailTransportEncryptionTests+STARTTLSFailures.swift` (part of `MailTransportEncryptionTests`, so serialized and
+`.processGlobalState`) runs the real Outbox drain against `FakeSMTPServer` in its STARTTLS modes: the server
+offers STARTTLS, then refuses it, never answers it, or accepts it and answers the client's first TLS bytes with
+a raw protocol_version alert (what a server below TLS 1.2 sends), with plain text, or by hanging up. The pinned
+SwiftMail reports the TLS layer's own error for a failed handshake (`SMTPServer.applyPostEHLOTLSPolicy`), so a
+below-floor server takes one strike per drain and is Failed on the third with the TLS-floor sentence, and any
+other failed handshake (the stand-in for a certificate that does not verify) or a hang-up takes the strikes as
+on port 465; a 454 refusal (also one whose words repeat the TLS-floor token) and an unanswered STARTTLS stay
+queued with no strike. A server that offers
+`starttls` in lower case is asked for STARTTLS. The stored error text is checked word for word, and
+`FakeSMTPServer.bytesAfterSTARTTLS` shows that after every accepted STARTTLS the client sent only a TLS
+handshake record, never a plain-text AUTH or MAIL FROM. `startTLSUpgradeFailureClassification` pins
+`AccountManager.isTransientSendError` on SwiftMail's exact wording, including the EHLO timeout after a completed
+upgrade, which no loopback fake can reach without a certificate, the closed connection before the handshake (pinned in SwiftMail by `connectionClosedBeforeTheHandshakeIsAConnectionFailure`; SwiftMail's `socketErrorDuringTheHandshakeIsAConnectionFailureReportedOverTheLaterEOF` pins that the first error before the handshake completes is the one reported, and with `socketErrorBeforeTheHandshakeIsAConnectionFailure` that a socket error is reported as `SMTP connection failed: <socket error>`; the classifier checks NIO's text for a reset, a timed-out read and a network that went down), and NIOSSL's two host-name check failures for hosts whose names hold the transient words; `hostnameMismatchOnImplicitTLSIsNotTransient` checks the same error as it arrives bare on 465. In
+`IMAPTLSFloorErrorTests`, `belowFloorSTARTTLSIsNamed` maps the below-floor alert in SwiftMail's upgrade-failure
+wording to the TLS-floor error, and `floorTokenOutsideTheHandshakeFailureIsNotRelabelled` shows that the token in a
+host name (STARTTLS and 465), a 454 reply, or a refused greeting leaves the error unchanged. `bytesAfterSTARTTLS(count:within:)` waits, bounded, for the fake to keep each connection's bytes, which it does only when the client hangs up.
+
+## Account deletion — the confirmation after sign-out
+
+`AccountDeletionReceiptTests` (in `AccountDeletionCoordinatorTests.swift`, serialized: one process-wide slot)
+covers the hand-off of the "Deletion Scheduled" confirmation to `RootView` across the deletion's sign-out: the
+receipt is in place while the sign-out runs (so the sign-out notification finds it) and carries the date and the
+manual-steps flag (`showsAppleManualStop`, checked true and false); after a successful sign-out it is taken once and
+a later sign-out finds none; a failed sign-out drops it.
+`AccountDeletionConfirmationWiringTests` is a source check on the two screens: the deletion screen's only
+sign-out is the one `completeSession` through `AccountDeletionReceipt.signOut` with the server's date and the
+manual-steps flag (no
+`TabMailAuthService.signOut()` either), and every scheduled deletion ends on the confirmation, with the error line
+after a failed sign-out; `RootView` takes the receipt at the end of its own `.tabMailDidSignOut` receiver, shows
+`AccountDeletionConfirmation` as a sheet from it, and touches the "Signed Out" alert's flag only there, without a
+receipt; the one sheet hangs on `RootView`'s own `body`, straight after the alert it replaces, not inside the
+routed content the sign-out removes; the failed-age-check sign-out still arms the flag that shows neither notice. The shared
+`AccountDeletionConfirmation` names the server's date when it has one and none otherwise, shows the error line,
+and its Done runs the caller's action. The sheet's presentation is checked on a device.
+
+## A second reply or forward while the first is in the Outbox (#1684)
+
+`SecondReplyWhileQueuedTests` (serialized: it swaps the shared database) runs the compose path against a
+real database: resolve the key with `ComposeDraftKey.resolve`, admit the save with `DraftStore.admitSave`,
+and queue it with `persistQueuedSend`. For a reply, a reply-all and a forward, each with the same and with a
+changed From account: a second compose while the first is queued gets a key of its own and both messages are
+queued with their own words; after the first failed, the second leaves the draft the failed send keeps, and
+the second's completion (sent and copied to Sent, then `deleteCompletedSendAtomic`) removes only its own draft
+and row. A draft counts as held in every Outbox state that keeps it (queued, sending, failed, sent but not yet
+finalized): a new compose takes a key of its own and the Drafts folder refuses it. A second compose's own key is held while its send waits, so Drafts refuses it until it is cancelled. A third compose
+while two are queued gets a third key and all three are sent. Another email's queued reply leaves this email's saved
+draft to open from Drafts and to reopen from Reply under the per-email key, at its saved generation. A discard
+in the second compose removes the second's own saved row and leaves the first's kept draft, so Undo gives its
+words back; Undo of the second send gives back the second's own words and leaves the first queued. A held draft does not open from the Drafts folder, by id or from its Drafts row
+(`DraftOpenPreparation.prepare` answers `.unavailable(.inOutbox)`), until it is discarded in the Outbox; when
+the Outbox cannot be read, the open fails closed with `.unavailable(.loadFailed)` and no key can be chosen.
+`FreshDraftKeyParseTests` parses the `reply+`/`forward+` keys to their parent (including an identity that
+starts with a combining mark), refuses a key of one kind as the other kind, and finds a parent that moved by
+its identity through `resolveReplyToHeader`.
+`ComposeDraftKeyWiringTests` is a source check on ComposeView, `DraftOpenPreparation` and the Drafts failure
+view: a reply or forward with no explicit draft starts with the gate on, and the first appear registers its key
+and then starts the load; the load resolves the key before it reads the draft and while the gate is on; the
+resolver calls `ComposeDraftKey.resolve`, a failed read fails closed, and whether the compose closed is asked
+only after the read returns, on both outcomes; a key move registers the new id, unregisters the old one and
+rebinds in one step, only if the compose is still open; a compose that closed during the read resets its load;
+a repeated appear keeps the key, and the key moves only when it differs; a failed read keeps the gate on; the
+Edit pill of such a compose stays closed while the gate is on (a prepared open keeps its pill); the view's appear and
+disappear hooks register, release and report the close in order; the resolver passes the compose's own parent and kind; a Drafts open asks the Outbox before the reload acts on the row, and
+the held-draft view offers Close only, with its Outbox message. `ComposeLifecycleDisappearanceTests` checks that
+the lifecycle tracker reports a close until the next appear, and `ComposeParentKeyTests` that a reply's parent key is
+the email's account and stable identity. The hosted view's timing is not driven from a unit
+test.
+
+## The assistant's reply and forward tools run again on the same email
+
+`ComposeToolRerunTests.swift` (ios#1467): the real `EmailReplyTool` and `EmailForwardTool` run twice on the same email,
+and the user sends from each compose. The second run opens a compose of the same mode for the same email, as the
+first did; no tool answers that the email was already sent. A person may reply or forward twice, for example to add
+something they forgot. Between runs the original is marked replied or forwarded, as a sent reply marks it, so a refusal
+on that mark fails too. A second forward closed without sending opens its compose and the tool reports it closed. Each
+run replays the compose window's open and close calls, and every wait has a deadline.

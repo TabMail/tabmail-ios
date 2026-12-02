@@ -10,6 +10,10 @@ The index row in `PROJECT_MEMORY.md` was edited too; it is restored to the manif
 ```text
 | Attachment Support (SwiftMail `fetchPart` returns EMPTY bytes for an absent `BODY[n]`, never nil: check BODYSTRUCTURE size) | [read in full](Companion/Memory/Current/048-attachment-support.md) |
 ```
+
+Added after the line beginning "- **PreviewFreezeGate is now defense-in-depth, NOT the correctness path for QuickLook.**":
+
+  - **A sent or saved email's placeholder body never lists attachments, so it is not carried to a server copy that does (ios#1701).** On IMAP and Outlook the send shows under a `sent-<outbox id>` placeholder whose body is composed on the device (`AccountManager.insertOptimisticSentHeader`): no `attachmentsJSON`, `bodyComplete=1`. The sync replaces it by the server's copy on three legs: full sync's `optimisticDedupSQL` dedup, full sync's UID remap (`MessageHeaderRekey.apply`), and the change reader's dedup (`SyncEngineChangesApply`). Each used to carry the placeholder's body to the copy, and a body fetch never replaces a stored body (`BodyFetchProcessor.persistDisplayableBody` inserts with `onConflict: .ignore`), so the Sent copy never showed its attachments. The one rule all three legs call: `SyncEngine.carriesPlaceholderBody(from:to:copyListsAttachments:)`. When the replaced row is a placeholder and the copy lists attachments, its body is dropped instead of carried and the copy starts with `bodyComplete=0`, so the normal body fetch reads the server's body; the copy takes the listing's attachment flag either way; a real-id row's body moves as before. Sent rows already broken before the fix are left as they are (owner 2026-11-29, no repair query). Tests: `OptimisticSentProductionProbeTests.serverCopyListsTheSentAttachments` (send, listing, body fetch, both full-sync legs), `PlaceholderCopyRekeyTests.changePassLeavesACopyWithAttachmentsItsOwnBody`, `onlyAPlaceholderBodyStaysBehind`.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Attachment Support

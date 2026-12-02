@@ -724,11 +724,17 @@ extension SyncEngine {
             db, sql: optimisticDedupSQL, arguments: [folder.id, rfc822, header.messageId]) {
             let oldId = optimistic.id
             carriedUserLabelIds = try userLabelIdsToCarry(from: oldId, db: db)
+            // A placeholder's local body is dropped with it, not carried, when
+            // the copy lists attachments (`carriesPlaceholderBody`).
+            let carriesBody = carriesPlaceholderBody(
+                from: optimistic, to: &header, copyListsAttachments: info.hasAttachments)
             if let body = try MessageBody.fetchOne(db, key: ContentKey(rawValue: oldId)) {
-                var newBody = body
-                newBody.id = ContentKey(rawValue: header.id)
                 try MessageBody.deleteOne(db, key: ContentKey(rawValue: oldId))
-                deferredBody = newBody
+                if carriesBody {
+                    var newBody = body
+                    newBody.id = ContentKey(rawValue: header.id)
+                    deferredBody = newBody
+                }
             }
             result.removedIds.append(oldId)
             if let rekey = placeholderReplacement(of: optimistic, by: header) {

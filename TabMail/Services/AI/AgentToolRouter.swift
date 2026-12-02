@@ -61,62 +61,6 @@ final class ComposeOutcomeState: @unchecked Sendable {
     }
 }
 
-/// Short-TTL in-memory cache of `(accountId, stableId, mode)` tuples whose
-/// compose tool recently resolved with `.sent`. Consulted by
-/// `EmailReplyTool` and `EmailForwardTool` before opening a compose window;
-/// on a hit, the tool returns a no-op "already sent" string instead of
-/// prompting the user a second time.
-///
-/// Motivation: when a Round 2 HTTP POST fails after a successful send, the
-/// chat's Retry button re-runs the turn from the user's original message.
-/// The LLM re-emits the same tool_call, which without this cache would
-/// re-open a compose window for a message that's already in the outbox —
-/// inviting the user to send twice. Cache TTL is deliberately short
-/// (`SyncConfig.composeRecentlySentTTLSeconds`, default 120s) so that
-/// legitimate "send another reply to the same email a few minutes later"
-/// intent is not suppressed.
-///
-/// In-memory only; lost on app kill. That's fine: the retry race is a
-/// single-session phenomenon. MainActor-isolated so no locking needed.
-@MainActor
-final class RecentlyCompletedComposeCache {
-    struct Key: Hashable {
-        let accountId: String
-        let stableId: String
-        let mode: AgentToolRouter.ComposeRequest.Mode
-    }
-
-    private var entries: [Key: Date] = [:]
-    private let ttl: TimeInterval
-
-    init(ttlSeconds: TimeInterval = 120) {
-        self.ttl = ttlSeconds
-    }
-
-    func markSent(_ key: Key) {
-        entries[key] = Date()
-    }
-
-    /// Returns true if the key is present and within TTL. Evicts stale
-    /// entries lazily as a side effect (no background reaper needed).
-    func isRecentlySent(_ key: Key) -> Bool {
-        guard let timestamp = entries[key] else { return false }
-        if Date().timeIntervalSince(timestamp) > ttl {
-            entries.removeValue(forKey: key)
-            return false
-        }
-        return true
-    }
-
-    /// Test-only: clear all entries.
-    func clearForTesting() {
-        entries.removeAll()
-    }
-
-    /// Test-only: current entry count.
-    var countForTesting: Int { entries.count }
-}
-
 /// Router for FSM-style agent tools that trigger UI actions (compose/reply/forward).
 /// Matching TB's FSM pattern: tool fires → UI opens → tool returns status message.
 /// On iOS, a compose tool queues a `ComposeRequest` stamped with the chat that asked
@@ -133,11 +77,6 @@ final class AgentToolRouter {
     /// requests, so no view ever takes another screen's request (ADR-IOS-053 Phase 2,
     /// replacing the global `pendingCompose` slot that the first observer took).
     private(set) var composeOffer = 0
-
-    /// Short-TTL cache of recently-successful sends keyed by the replied/forwarded
-    /// message. See `RecentlyCompletedComposeCache` for rationale.
-    /// `@ObservationIgnored` — it's an internal dedup table, not observable state.
-    @ObservationIgnored let recentlySentCompose = RecentlyCompletedComposeCache()
 
     // MARK: - Compose FIFO Queue (ADR-IOS-030)
 

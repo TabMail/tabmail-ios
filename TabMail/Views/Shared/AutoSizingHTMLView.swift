@@ -614,7 +614,7 @@ private struct HTMLWebView: UIViewRepresentable {
         // never break every height producer. The optional per-WebView diagnostic
         // stamp runs in the same first script; the previous didFinish evaluation
         // raced Fireworks' t100 callback and produced [HeightDiag id=?].
-        let renderBootstrapJS = _userDisclosureOwnershipJS + (
+        let renderBootstrapJS = _userDisclosureOwnershipJS + _measureBodyHeightJS + (
             DebugModeManager.isLoggingEnabled()
                 ? "window.__tmDiagId='\(context.coordinator.webViewId)';"
                 : ""
@@ -1826,8 +1826,9 @@ private struct HTMLWebView: UIViewRepresentable {
         }
 
         /// Consume the `{ h, vp }` payload from `monitorHeightJS` (ResizeObserver-
-        /// driven). `h` is `document.body.scrollHeight` in CSS px; `vp` is
-        /// `window.innerWidth` (the layout viewport, in CSS px). Convert to
+        /// driven). `h` is the content height in CSS px from
+        /// `window.__tmMeasureBodyHeight` (`scroll` and `rect` carry the raw
+        /// body readings); `vp` is the layout viewport, in CSS px. Convert to
         /// device points using the web view's actual frame width.
         private func handleHeightMessage(_ body: Any) {
             guard let webView = webView, webView.bounds.width > 0 else { return }
@@ -3326,6 +3327,15 @@ function sweepQuoteContent(quoteStart, content, body, logFn) {
 }
 """
 
+/// Values for `deferredImageLoadJS`.
+enum DeferredImageLoadConfig {
+    /// The most ancestors `hiddenByViewMode` walks from an image toward
+    /// `<body>`. A longer chain counts as hidden. WebKit's HTML parser limits
+    /// tree depth to 512 by default; this leaves headroom for that and for
+    /// the subtrees our own scripts move.
+    static let maxAncestorSteps = 4096
+}
+
 /// Values for `fitQuoteContentJS`.
 enum QuoteFitConfig {
     /// A block may pass the quote's right edge by this many CSS px (sub-pixel
@@ -3456,11 +3466,60 @@ window.__tmConsumeUserDisclosure = function() {
     return disclosure;
 };
 """
+// The body's content height in CSS px, read by every height producer
+// (`monitorHeightJS`, `_postDisclosureHeightJS`, `fitViewportJS`'s widen
+// re-reads). Installed in the document-start bootstrap so they all share it.
+//
+// `h` is the body measurement (`monitorHeightJS`'s doc comment says why the
+// body and never `documentElement.scrollHeight`, which carries the viewport
+// floor). When the body box is empty (`h` is 0) and the email still has
+// content, every element is out of the body's flow: an email laid out
+// entirely in absolutely positioned blocks (a report generator's export,
+// ios#1680) puts them on the viewport, so body.scrollHeight never counts them
+// and the card stayed blank. Only in that case, `h` is the lowest bottom edge
+// of any rendered element (non-zero box), in document coordinates (the card
+// shows the document from its top, so a sender's body margin or border is not
+// subtracted). It reads boxes, not paint: a block clipped by an ancestor's
+// overflow, or hidden with `visibility`, still counts in full, so such an email
+// can get blank space below its content but never loses any. The same holds
+// for the content of a closed <details>: WebKit still lays it out, so it
+// counts while closed and opening it changes nothing. Text gets its own read
+// (one range over the body, which covers every line box): a line that
+// overflows a fixed-height block has no element box of its own, so the
+// element walk alone ended at the block and cut the last lines off. Following CSS
+// clipping instead (containing blocks, boxless and inline elements, every
+// transform property) was tried and each rule left a way to cut visible
+// content off (ios#1680). Emails with in-flow content
+// keep the body measurement and pay nothing extra.
+internal let _measureBodyHeightJS = """
+window.__tmMeasureBodyHeight = function() {
+    var body = document.body;
+    var scroll = body.scrollHeight;
+    var rect = Math.ceil(body.getBoundingClientRect().height);
+    var h = rect > 0 && rect < scroll ? rect : scroll;
+    if (h <= 0) {
+        var pageTop = window.scrollY || 0;
+        var all = body.getElementsByTagName('*');
+        var lowest = 0;
+        for (var i = 0; i < all.length; i++) {
+            var r = all[i].getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && r.bottom + pageTop > lowest) lowest = r.bottom + pageTop;
+        }
+        var text = document.createRange();
+        text.selectNodeContents(body);
+        var t = text.getBoundingClientRect();
+        if (t.height > 0 && t.bottom + pageTop > lowest) lowest = t.bottom + pageTop;
+        h = Math.ceil(lowest);
+    }
+    return { h: h, scroll: scroll, rect: rect };
+};
+"""
 internal let _consumeUserDisclosureExpression = "(typeof window.__tmConsumeUserDisclosure === 'function' ? window.__tmConsumeUserDisclosure() : { userDisclosure: false })"
 internal let _postDisclosureHeightJS = """
-var tmScroll = document.body.scrollHeight;
-var tmRect = Math.ceil(document.body.getBoundingClientRect().height);
-var tmHeight = tmRect > 0 && tmRect < tmScroll ? tmRect : tmScroll;
+var tmMeasured = window.__tmMeasureBodyHeight();
+var tmScroll = tmMeasured.scroll;
+var tmRect = tmMeasured.rect;
+var tmHeight = tmMeasured.h;
 var tmVp = window.__tmLayoutVp || window.__tmDeviceWidth || window.innerWidth;
 if (tmHeight > 0) {
     window.webkit.messageHandlers.heightChanged.postMessage({
@@ -3943,11 +4002,15 @@ private let collapseICSJS = """
 /// changed" signal). Whenever body's layout dimensions change (image
 /// decoded, font loaded, CSS settled, width widened), we post a
 /// dictionary containing:
-///   - `h`: `document.body.scrollHeight` in CSS px (content-only, since
+///   - `h`: the content height in CSS px from `window.__tmMeasureBodyHeight`
+///     (`_measureBodyHeightJS`): the body's measurement (content-only, since
 ///     our `html, body { height: auto; min-height: 0 }` override
-///     prevents the viewport-height floor from inflating it)
-///   - `vp`: `window.innerWidth` in CSS px (the layout viewport,
-///     post-widening)
+///     prevents the viewport-height floor from inflating it), or, when the
+///     body box is empty, the lowest bottom of its element and text boxes
+///   - `scroll`, `rect`: the raw body readings, for diagnostics
+///   - `vp`: the layout viewport in CSS px (`window.__tmLayoutVp` after a
+///     widen, else the Swift-stamped `__tmDeviceWidth`, else
+///     `window.innerWidth`)
 ///   - `userDisclosure`: true after app-owned quote/invite chrome was
 ///     toggled, so native disarms its opening anchor before applying `h`
 /// Swift converts the height to device points with
@@ -3972,7 +4035,7 @@ private let collapseICSJS = """
 ///
 /// `swap()` withholds the URL from images our own view-mode CSS has hidden — see
 /// `hiddenByViewMode` inside the emitted script for the predicate, its FOUR
-/// governing CSS rules, its fail-open guard, and the explicit list of what it does
+/// governing CSS rules, its fail-closed guard, and the explicit list of what it does
 /// NOT treat as hidden. The predicate is inside `swap()` on purpose: it is called
 /// from BOTH the post-paint arm and the 1500ms failsafe, and filtering at the call
 /// sites instead would let the failsafe re-fetch everything the post-paint arm
@@ -4057,6 +4120,12 @@ private func deferredImageLoadJS(diagnosticsEnabled: Bool, previewMode: Bool) ->
     }
     return """
     (function() {\(diagHelper)
+        // Built-in DOM reads for `hiddenByViewMode`, captured once before any
+        // message node is read. See the note above that function.
+        var readBody = Object.getOwnPropertyDescriptor(Document.prototype, 'body').get;
+        var readClassList = Object.getOwnPropertyDescriptor(Element.prototype, 'classList').get;
+        var readParent = Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get;
+        var maxAncestorSteps = \(DeferredImageLoadConfig.maxAncestorSteps);
         // TRUE when `im` sits inside a part of the document that OUR OWN
         // view-mode CSS (`EmailHTMLWrapper.wrapHTML`) has hidden. WebKit fetches
         // an <img> even under `display:none`, so without this the swap below
@@ -4165,22 +4234,39 @@ private func deferredImageLoadJS(diagnosticsEnabled: Bool, previewMode: Bool) ->
         // tested, and always lives inside its `.tm-quote-wrapper`, so it is
         // never a direct child of <body>.
         //
-        // Guarded the same way the debug-only diagnostic hook call is, and for
-        // the same reason — it runs inside the swap loop, so an uncaught throw
-        // would abort the loop and strand every remaining deferred image on the
-        // message. It FAILS OPEN (throw ⇒ treat
-        // as visible ⇒ swap), preserving the pre-change behaviour; the cost is
-        // that a DOM able to make `classList`/`getComputedStyle` throw would
-        // defeat the skip. T8 is a privacy leak, not a wrong-message or
-        // data-loss class defect, so trading a bounded privacy win for an
-        // unbounded rendering regression would be the wrong way round.
+        // It reads `document.body`, `classList` and `parentElement` through the
+        // prototype getters captured once at the top of this script, never
+        // through the node. HTML named access lets message markup shadow a
+        // built-in: `<form><input name="classList">` makes `form.classList` the
+        // input, `<input name="parentElement">` makes `form.parentElement` the
+        // input (whose parent is the form, so a walk through the node never
+        // ends), and `<img name="body">` makes `document.body` that image. The
+        // form and document named getters override built-ins in every content
+        // world, the isolated one this script runs in included. A getter taken
+        // from `Node.prototype` / `Element.prototype` / `Document.prototype` and
+        // invoked with `.call` reads the real tree whatever the node's own
+        // named properties say.
+        //
+        // The walk is bounded by `DeferredImageLoadConfig.maxAncestorSteps`; a
+        // chain longer than that (a cycle included) counts as hidden.
+        //
+        // It FAILS CLOSED: a throw anywhere in the walk counts as hidden, so the
+        // image keeps its deferred attribute and is marked withheld. The try
+        // still matters for the loop: it runs inside `swap()`, and an uncaught
+        // throw would abort the loop and strand every remaining deferred image
+        // on the message. Before 2026-11-29 the catch returned "visible"; with
+        // the built-in reads above nothing in an ordinary message can throw
+        // here, so the closed direction costs nothing a reader would see.
         function hiddenByViewMode(im) {
             try {
-                var body = document.body;
+                var body = readBody.call(document);
                 if (!body) return false;
                 var preview = \(previewMode ? "true" : "false");
                 var el = im;
-                while (el && el !== body) {
+                for (var steps = 0; el && el !== body; steps++) {
+                    if (steps >= maxAncestorSteps) return true;
+                    var classes = readClassList.call(el);
+                    var parent = readParent.call(el);
                     var governed = false;
                     // `.tm-eml-section` is governed in BOTH modes (main hides
                     // them all, preview hides every non-selected one), so its
@@ -4188,18 +4274,17 @@ private func deferredImageLoadJS(diagnosticsEnabled: Bool, previewMode: Bool) ->
                     // PREVIEW ONLY — see the mode-gate note in the doc comment
                     // above — so it carries the same `preview` gate as the
                     // direct-<body>-child arm below it.
-                    if (el.classList && (el.classList.contains('tm-eml-section') ||
-                                         (preview &&
-                                          el.classList.contains('tm-eml-headers')))) {
+                    if (classes.contains('tm-eml-section') ||
+                        (preview && classes.contains('tm-eml-headers'))) {
                         governed = true;
-                    } else if (preview && el.parentElement === body) {
+                    } else if (preview && parent === body) {
                         governed = true;
                     }
                     if (governed &&
                         window.getComputedStyle(el).display === 'none') return true;
-                    el = el.parentElement;
+                    el = parent;
                 }
-            } catch (_) {}
+            } catch (_) { return true; }
             return false;
         }
         function swap(trigger) {
@@ -5087,20 +5172,22 @@ private let monitorHeightJS = """
                 // frame is sized + revealed as soon as the width is known. fit()
                 // then re-posts the final height through this same function
                 // (with __tmFitDone set). Once only — guarded by __tmFitRequested.
-                if (document.body.scrollHeight > 1 && !window.__tmFitRequested) {
+                if (!window.__tmFitRequested && window.__tmMeasureBodyHeight().h > 1) {
                     window.__tmFitRequested = true;
                     try { window.webkit.messageHandlers.heightChanged.postMessage({ requestFit: true }); } catch(e) {}
                 }
                 return;
             }
-            var scroll = document.body.scrollHeight;
-            var rect = Math.ceil(document.body.getBoundingClientRect().height);
-            // Prefer bounding rect (actual rendered height) over scrollHeight
-            // (which includes any overflow-y scrollable area, e.g. from a
+            // window.__tmMeasureBodyHeight (_measureBodyHeightJS) prefers the
+            // bounding rect (actual rendered height) over scrollHeight (which
+            // includes any overflow-y scrollable area, e.g. from a
             // `min-height: 100vh` body cascade that survives our override).
             // They almost always agree; when they don't, rect is the visible
             // extent and what the user actually sees.
-            var h = rect > 0 && rect < scroll ? rect : scroll;
+            var measured = window.__tmMeasureBodyHeight();
+            var scroll = measured.scroll;
+            var rect = measured.rect;
+            var h = measured.h;
             // Prefer the widened layout viewport stored by fitViewportJS —
             // window.innerWidth is unreliable in iOS WebKit after a runtime
             // viewport-meta change (WebKit bug 170595). When not widened,
@@ -5142,35 +5229,41 @@ private let monitorHeightJS = """
             new MutationObserver(function() { setTimeout(report, 100); })
                 .observe(document.body, { childList: true, subtree: true, attributes: true });
         }
-        // Image-load listeners. ResizeObserver should fire when a loading
+        // Image-load wakeup. ResizeObserver should fire when a loading
         // image's natural size resolves and grows body, but in practice on
         // iOS WKWebView with `BodyAssetSchemeHandler`-served inline images
         // (and external CDN images with `width=N` attributes that resolve
         // late), RO fires once mid-load with a stale body.scrollHeight (e.g.
         // 4191) and never re-fires when body grows to its final size (4349)
-        // ~100ms later. Listening directly to img.load / img.error events
-        // gives us a deterministic re-fire trigger anchored to the actual
-        // event (image bytes ready) rather than to the layout system's
-        // best-effort observer. Each fire goes through report()'s lastH
-        // dedup, so no spam if body didn't actually grow.
-        function attachImageListeners() {
-            var imgs = document.getElementsByTagName('img');
-            for (var i = 0; i < imgs.length; i++) {
-                var img = imgs[i];
-                if (img.__tmListenersAttached) continue;
-                img.__tmListenersAttached = true;
-                if (img.complete) continue; // already loaded; nothing to wait for
-                img.addEventListener('load', function() { setTimeout(function(){ pinBodyScroll(); report(); }, 50); }, { once: true });
-                img.addEventListener('error', function() { setTimeout(function(){ pinBodyScroll(); report(); }, 50); }, { once: true });
-            }
+        // ~100ms later. Listening to img load / error events gives us a
+        // deterministic re-fire trigger anchored to the actual event (image
+        // bytes ready) rather than to the layout system's best-effort
+        // observer. One capture-phase listener on the document (load and
+        // error do not bubble, but they do capture) hears every image: those
+        // in flight now, the remote ones deferredImageLoadJS swaps in after
+        // first paint (src-less, so `complete`, at documentEnd), and any added
+        // later. It matters most when the body box is empty (an email made
+        // only of absolutely positioned blocks, ios#1680): there the body
+        // never resizes, RO stays silent, and this is the only wakeup when a
+        // late image grows a block. Each fire goes through report()'s lastH
+        // dedup, so no spam if the height didn't actually change. A burst of
+        // settles (the deferred loader swaps every remote image in one pass)
+        // shares one pending re-read: report() then measures once for the
+        // burst, and the slot clears as it runs so a later settle gets its own.
+        var imageSettlePending = false;
+        function onImageSettled(event) {
+            var target = event.target;
+            if (!target || target.tagName !== 'IMG' || imageSettlePending) return;
+            imageSettlePending = true;
+            setTimeout(function(){ imageSettlePending = false; pinBodyScroll(); report(); }, 50);
         }
-        attachImageListeners();
+        document.addEventListener('load', onImageSettled, true);
+        document.addEventListener('error', onImageSettled, true);
         // window.load fires after ALL subresources (images, stylesheets,
         // scheme-handler-served assets) finish loading. By then body's
         // scrollHeight has converged to its final value. One last sanity
-        // re-fire belt-and-suspenders covers any image that escapes the
-        // per-img listener (e.g. background-image CSS, dynamically-added
-        // imgs by author scripts).
+        // re-fire belt-and-suspenders covers anything that escapes the
+        // image wakeup (e.g. background-image CSS, web fonts).
         if (document.readyState !== 'complete') {
             window.addEventListener('load', function() { setTimeout(report, 50); }, { once: true });
         }
@@ -5249,9 +5342,9 @@ function tmFixImgAspect(img, log) {
 /// Wires the shared `tmFixImgAspect` to every image's load event — covering
 /// BOTH inline `tabmail-asset://` images (loaded at first paint) AND remote
 /// images whose `src` is swapped in later by `deferredImageLoadJS` (those are
-/// `complete` with no src at documentEnd, so monitorHeightJS's image listeners
-/// skip them; this attaches its own non-`once` listeners + re-scans after the
-/// swap). Exposed for unit tests via `_fixImageAspectRatioJS`.
+/// `complete` with no src at documentEnd; this attaches its own non-`once`
+/// listeners + re-scans after the swap). Exposed for unit tests via
+/// `_fixImageAspectRatioJS`.
 internal var _fixImageAspectRatioJS: String { fixImageAspectRatioJS }
 private var fixImageAspectRatioJS: String {
     // Debug-gated log helper (same shape as fitViewportJS): a no-op function in
@@ -6191,6 +6284,52 @@ private let fitViewportJS: String = {
     let logPrefix = debug ? """
         function log(s) { try { window.webkit.messageHandlers.consoleLog.postMessage('[FitViewport] ' + s); } catch(_){} }
         """ : "function log(s) {}"
+    // DIAGNOSTIC (ios#1680, debug builds of the log only): an email laid out
+    // in absolutely positioned boxes still opened blank on a device while the
+    // simulator fixture painted. List each absolute box's geometry and the
+    // style that decides it (width caps, overflow, visibility, containing
+    // block) just after reveal and once more after a settle delay, so the
+    // device log shows which box is empty and why. Both run from timers,
+    // never inside fit(): a synchronous style pass there delayed the height
+    // post enough to change the card height a test pins. Class/id/rect/style
+    // only, never text. Capped at ABS_DUMP_LIMIT boxes; emails without
+    // absolute boxes log nothing.
+    let absLayoutDump = debug ? """
+        var ABS_DUMP_LIMIT = 16;
+        var ABS_STYLE_SNIPPET = 160;
+        var ABS_LATE_DUMP_MS = 2000;
+        function dumpAbsoluteLayout(stage) {
+            try {
+                var all = document.body.getElementsByTagName('*');
+                var listed = 0, total = 0;
+                for (var i = 0; i < all.length; i++) {
+                    var el = all[i];
+                    var cs = window.getComputedStyle(el);
+                    if (cs.position !== 'absolute') continue;
+                    total++;
+                    if (listed >= ABS_DUMP_LIMIT) continue;
+                    if (listed === 0) {
+                        var br = document.body.getBoundingClientRect();
+                        var vv = window.visualViewport;
+                        log('absLayout[' + stage + '] body=' + Math.round(br.width) + 'x' + Math.round(br.height)
+                            + ' doc=' + document.documentElement.scrollWidth + 'x' + document.documentElement.scrollHeight
+                            + ' vvScale=' + (vv ? vv.scale : 'n/a') + ' layoutVp=' + (window.__tmLayoutVp || 0)
+                            + ' htmlOpacity=' + window.getComputedStyle(document.documentElement).opacity);
+                    }
+                    listed++;
+                    var r = el.getBoundingClientRect();
+                    var op = el.offsetParent;
+                    log('  abs ' + el.tagName + '#' + (el.id || '') + '.' + (typeof el.className === 'string' ? el.className : '')
+                        + ' rect=' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)
+                        + ' w=' + cs.width + ' maxW=' + cs.maxWidth + ' minW=' + cs.minWidth + ' ovX=' + cs.overflowX
+                        + ' disp=' + cs.display + ' vis=' + cs.visibility + ' opacity=' + cs.opacity + ' color=' + cs.color
+                        + ' cb=' + (op ? op.tagName + '.' + (typeof op.className === 'string' ? op.className : '') + ' w=' + Math.round(op.getBoundingClientRect().width) : 'null')
+                        + ' style=' + (el.getAttribute('style') || '').substring(0, ABS_STYLE_SNIPPET));
+                }
+                if (total > 0) log('absLayout[' + stage + '] ' + total + ' absolute boxes, ' + listed + ' listed');
+            } catch (e) { log('absLayout[' + stage + '] failed: ' + e); }
+        }
+        """ : "function dumpAbsoluteLayout(stage) {}"
     return """
     (function() {
         \(logPrefix)
@@ -6201,9 +6340,11 @@ private let fitViewportJS: String = {
         // AFTER WebKit's page-scale commit — the un-scaled widen frame is painted
         // while still opacity:0 and never seen. Inline+important beats the
         // stylesheet's opacity:0.
+        \(absLayoutDump)
         function reveal() {
             try { document.documentElement.style.setProperty('opacity', '1', 'important'); } catch(_){}
             \(debug ? "log('reveal epochMs=' + Date.now() + ' navigationMs=' + Math.round(performance.now()) + ' readyState=' + document.readyState);" : "")
+            \(debug ? "setTimeout(function() { dumpAbsoluteLayout('reveal'); }, 0); setTimeout(function() { dumpAbsoluteLayout('late'); }, ABS_LATE_DUMP_MS);" : "")
             // Tell Swift the content is now visible so the loading placeholder is
             // removed. Funnels through reveal() so EVERY reveal path (no-overflow,
             // widen, idempotent re-fit, vw<100 skip) emits it. Idempotent Swift-side.
@@ -6297,6 +6438,43 @@ private let fitViewportJS: String = {
         }
         log('constrained ' + fixCount + ' oversized elements (vw=' + vw + ')');
         for (var s = 0; s < fixSamples.length; s++) log('  fix sample: ' + fixSamples[s]);
+
+        // ABSOLUTE BOX INSIDE AN ABSOLUTE BOX (ios#1680). The wrapper caps
+        // `table, div, p` at `max-width: 100% !important` (EmailHTMLWrapper).
+        // For an absolutely positioned box the 100% resolves against its
+        // containing block (the nearest positioned ancestor), not the email
+        // column. Report-generator exports place a fixed-size page box (720px
+        // wide, overflow:hidden) inside an outer absolutely positioned wrapper
+        // with no width of its own: that wrapper shrinks to its in-flow
+        // content, which is nothing (0px) or the mail service's inline 1x1
+        // open-tracking image (about 1px). The cap then collapsed the page box
+        // to that width and its overflow:hidden clipped every line of text.
+        // The card had the right height and nothing in it, and the scan below
+        // saw no width to fit (the text was skipped as clipped). An absolute
+        // containing block is out of flow, so its width says nothing about the
+        // column: lift the cap on an absolute box whose containing block is
+        // itself absolute or fixed. A box positioned inside an in-flow
+        // container (the usual position:relative wrapper) keeps the wrapper's
+        // responsive cap exactly as an in-flow box does. The first fix lifted
+        // only for a 0px containing block and missed the 1px one on the
+        // device. Document order visits an outer box before the boxes inside
+        // it, so each check reads the already-lifted outer width. This runs AFTER the
+        // width strip above: a lifted box is wider than the viewport, and the
+        // strip's width:auto would shrink an absolute box back to its
+        // content, which is about 0px here (absolute children only).
+        var absBoxes = document.body.querySelectorAll('table,div,p');
+        var liftCount = 0;
+        for (var ai = 0; ai < absBoxes.length; ai++) {
+            var ab = absBoxes[ai];
+            if (window.getComputedStyle(ab).position !== 'absolute') continue;
+            var cb = ab.offsetParent;
+            if (!cb) continue;
+            var cbPos = window.getComputedStyle(cb).position;
+            if (cbPos !== 'absolute' && cbPos !== 'fixed') continue;
+            ab.style.setProperty('max-width', 'none', 'important');
+            liftCount++;
+        }
+        if (liftCount > 0) log('lifted the width cap of ' + liftCount + ' absolute boxes inside an absolute containing block');
 
         // No Pass 2 table reflow. Prior attempts (display:block + tbody hacks,
         // word-break descendants, CSS zoom) all broke some layouts — multi-column
@@ -6656,9 +6834,10 @@ private let fitViewportJS: String = {
         // `if visualHeight != height` dedup, which is the right place.
         function postAfterWiden(stage) {
             try {
-                var scroll = document.body.scrollHeight;
-                var rect = Math.ceil(document.body.getBoundingClientRect().height);
-                var h = rect > 0 && rect < scroll ? rect : scroll;
+                var measured = window.__tmMeasureBodyHeight();
+                var scroll = measured.scroll;
+                var rect = measured.rect;
+                var h = measured.h;
                 var vp = window.__tmLayoutVp || window.innerWidth;
                 if (h > 0) {
                     log('postWiden(' + stage + ') firing: scroll=' + scroll + ' rect=' + rect + ' h=' + h + ' innerW=' + window.innerWidth);

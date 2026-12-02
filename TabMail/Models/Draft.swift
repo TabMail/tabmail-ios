@@ -9,8 +9,12 @@ import GRDB
 /// and inline edit history so compose chat can resume on reopen.
 ///
 /// Draft keys:
-/// - Reply: `"reply:{replyTo.id}"`
-/// - Forward: `"forward:{replyTo.id}"`
+/// - Reply: `"reply:{accountId}:{stableId}"`, one per email
+/// - Forward: `"forward:{accountId}:{stableId}"`, one per email
+/// - Reply or forward of its own: `"reply+{uuid}:{accountId}:{stableId}"` /
+///   `"forward+{uuid}:{accountId}:{stableId}"`, when the per-email row is still held by an
+///   Outbox row (`ComposeDraftKey.resolve`)
+/// - Adopted reply: `"adopted:{uuid}:{accountId}:{stableId}"` (`ExternalDraftAdoption`)
 /// - New compose: `"new:{uuid}"`
 /// - New email in the chat view: `"chat-new:{uuid}"` (`newEmailKey`)
 struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
@@ -218,8 +222,17 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
     // MARK: - Draft Key Helpers
 
     /// Build a draft key for reply/forward/new compose.
-    static func draftKey(replyTo: String?, isForward: Bool, newId: String?) -> String {
+    ///
+    /// A reply or forward key is `reply:{accountId}:{stableId}` (or `forward:`), one per
+    /// email and kind, so Reply on an email reopens its saved, unsent draft. `fresh`
+    /// builds `reply+{uuid}:{accountId}:{stableId}` (or `forward+`) instead: a key of its
+    /// own for a compose whose per-email row is still held by an Outbox row
+    /// (`ComposeDraftKey.resolve`). Both forms carry the same parent tail.
+    static func draftKey(replyTo: String?, isForward: Bool, newId: String?, fresh: Bool = false) -> String {
         if let replyId = replyTo {
+            if fresh {
+                return "\(isForward ? freshForwardPrefix : freshReplyPrefix)\(UUID().uuidString):\(replyId)"
+            }
             return isForward ? "forward:\(replyId)" : "reply:\(replyId)"
         }
         return "new:\(newId ?? UUID().uuidString)"
@@ -252,15 +265,25 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
         draftKey.hasPrefix(newEmailPrefix)
     }
 
+    /// Prefixes of a reply or forward key of its own (`draftKey(fresh: true)`).
+    static let freshReplyPrefix = "reply+"
+    static let freshForwardPrefix = "forward+"
+
     /// The `{accountId}:{stableId}` tail naming a reply's parent: after the prefix of
-    /// a TabMail reply or forward key, or after the uuid of an adopted reply's key
-    /// (`ExternalDraftAdoption.adoptedKey`) or of a separate reply's key (`separateReplyKey`).
-    /// Nil for any other key.
+    /// a TabMail reply or forward key, after the uuid of a reply or forward key of its
+    /// own (`draftKey(fresh: true)`, the kind's own prefix only), or after the uuid of
+    /// an adopted reply's key (`ExternalDraftAdoption.adoptedKey`) or of a separate
+    /// reply's key (`separateReplyKey`, replies only). Nil for any other key.
+    ///
+    /// This is the one parse of a key's parent. Re-derive that claim with
+    /// `rg -n 'replyKeyTail|replyKeyParent|hasPrefix\("(reply|forward|new|adopted)[:+]' TabMail`.
     static func replyKeyTail(draftKey: String, isForward: Bool) -> Substring? {
         let prefix = isForward ? "forward:" : "reply:"
         if draftKey.hasPrefix(prefix) { return draftKey.dropFirst(prefix.count) }
         let uuidPrefix: String
-        if ExternalDraftAdoption.isAdoptedKey(draftKey) {
+        if draftKey.hasPrefix(isForward ? freshForwardPrefix : freshReplyPrefix) {
+            uuidPrefix = isForward ? freshForwardPrefix : freshReplyPrefix
+        } else if ExternalDraftAdoption.isAdoptedKey(draftKey) {
             uuidPrefix = ExternalDraftAdoption.draftKeyPrefix
         } else if !isForward, draftKey.hasPrefix(separateReplyPrefix) {
             uuidPrefix = separateReplyPrefix

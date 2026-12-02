@@ -21,6 +21,14 @@ email returns to Drafts at once, as most mail clients do, so no close prompt is 
   server id (the same exact header id `queueDraftDelete` derives) instead of adding a placeholder. This
   also fixes the duplicate on an offline edit-save. Gmail's uploaded entry is keyed by the contained
   message id, which the row does not store, so Gmail still gets a placeholder (#1094).
+- The Outbox row's swipe returns the message to Drafts the same way (#1689, 2026-11-29): Cancel Send,
+  and the second action (a queued row past its hold, or a failed row), now labelled "Move to Drafts",
+  call `AccountManager.cancelOutboxMessageReturningDraftConfirmed`, which shares Undo's write body
+  (`cancelReturningKeptDraft`) with the kept draft named by the deleted row. Unlike Undo, nothing reopens
+  a compose there, so the swipe is ALL OR NOTHING: if the return fails, the whole write rolls back and
+  the row stays in the Outbox ("Couldn't move to Drafts. The message is still in the Outbox."). Undo
+  keeps its cancel-alone fallback. A failed or stuck send moved out of the Outbox therefore lands in
+  Drafts, including the server's Drafts folder.
 - The close decision is the pure function `ComposeDraftGuards.closeDecision(CloseState)`, which the
   compose's Close calls. `CloseState` carries the read state, the fields as loaded, the fields now,
   `loadedIsUnsaved`, `hasContent` and any unsettled work (an attachment still being prepared, or a

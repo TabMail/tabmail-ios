@@ -530,13 +530,19 @@ enum MessageHeaderRekey {
     ///    (`ChatStore.followRekeyedEmails`), and the `chatIdMapping` entry and
     ///    memory.db follow after it (`MailPointerMoves.followOutsideStoresInOrder`).
     ///
+    /// - Parameter carryingBody: `false` drops the old row's body instead of
+    ///   moving it to `migrated` (a sent or saved email's placeholder whose
+    ///   server copy lists attachments, `SyncEngine.carriesPlaceholderBody`).
+    ///   Every other caller carries it.
     /// - Returns: `true` when `migrated` was inserted. `false` when a row
     ///   already occupies the new id — in which case the old row is still gone,
     ///   which is the pre-existing behaviour of the sync path's `continue`
     ///   (the new id is the survivor and the old id's FTS entry is dropped by
     ///   the caller's ordinary stale handling rather than re-keyed).
     @discardableResult
-    static func apply(from old: MessageHeader, to migrated: MessageHeader, db: Database) throws -> Bool {
+    static func apply(
+        from old: MessageHeader, to migrated: MessageHeader, carryingBody: Bool = true, db: Database
+    ) throws -> Bool {
         let oldId = old.id
         let newId = migrated.id
         // Everything the delete destroys is read FIRST — see "ORDERING IS
@@ -552,7 +558,7 @@ enum MessageHeaderRekey {
         // instead of throwing UNIQUE.
         guard try MessageHeader.fetchOne(db, key: newId) == nil else { return false }
         try migrated.insert(db)
-        if var body = oldBody {
+        if carryingBody, var body = oldBody {
             body.id = ContentKey(rawValue: newId)
             try body.insert(db)
         }

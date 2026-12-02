@@ -172,6 +172,45 @@ struct PlaceholderCopyRekeyTests {
         #expect(graphId == nil)
     }
 
+    @Test("Only a placeholder replaced by a copy that lists attachments keeps its body from the copy")
+    func onlyAPlaceholderBodyStaysBehind() {
+        func row(_ messageId: String, attachments: Bool, bodyComplete: Bool) -> MessageHeader {
+            var header = MessageHeader(
+                messageId: messageId, subject: "s", from: "f", fromAddress: "f@example.com",
+                to: "t@example.com", date: Date(), snippet: "", folderId: "a:Sent", accountId: "a",
+                folderPath: "Sent", isInInbox: false)
+            header.hasAttachments = attachments
+            header.bodyComplete = bodyComplete
+            header.bodyEmptyConfirmed = bodyComplete
+            return header
+        }
+        let placeholder = row("sent-1", attachments: false, bodyComplete: true)
+        let draft = row("draft-1", attachments: false, bodyComplete: true)
+        let realId = row("499", attachments: false, bodyComplete: true)
+
+        var copy = row("500", attachments: false, bodyComplete: true)
+        let attachedCarries = SyncEngine.carriesPlaceholderBody(
+            from: placeholder, to: &copy, copyListsAttachments: true)
+        #expect(!attachedCarries)
+        #expect(copy.hasAttachments && !copy.bodyComplete && !copy.bodyEmptyConfirmed)
+
+        copy = row("500", attachments: false, bodyComplete: true)
+        let draftCarries = SyncEngine.carriesPlaceholderBody(from: draft, to: &copy, copyListsAttachments: true)
+        #expect(!draftCarries)
+        #expect(copy.hasAttachments && !copy.bodyComplete && !copy.bodyEmptyConfirmed)
+
+        copy = row("500", attachments: true, bodyComplete: true)
+        let plainCarries = SyncEngine.carriesPlaceholderBody(
+            from: placeholder, to: &copy, copyListsAttachments: false)
+        #expect(plainCarries)
+        #expect(!copy.hasAttachments && copy.bodyComplete && copy.bodyEmptyConfirmed)
+
+        copy = row("500", attachments: false, bodyComplete: true)
+        let realCarries = SyncEngine.carriesPlaceholderBody(from: realId, to: &copy, copyListsAttachments: true)
+        #expect(realCarries)
+        #expect(!copy.hasAttachments && copy.bodyComplete, "a real id's replacement is left as built")
+    }
+
     // MARK: - Full sync
 
     /// IMAP lists a large Sent or Drafts folder by a UID window, which never
@@ -378,6 +417,77 @@ struct PlaceholderCopyRekeyTests {
                 sessionId: SavedChatFixture.sessionId(accountId: w.accountId, stableId: "srv-copy"),
                 namingHeaderId: copy.id)
             #expect(chat == chatFollowed)
+        }
+    }
+
+    /// A sent email's placeholder holds the body composed on the device, which
+    /// lists no attachments, and a body fetch never replaces a stored body. So
+    /// when the server's copy lists attachments, the change pass leaves the copy
+    /// with no body to fetch its own; otherwise the local body moves to the copy.
+    /// The property, after the change pass and the body fetch: one Sent row,
+    /// whose stored body is the server's, listing the attachments.
+    @Test("Outlook's change pass leaves a Sent copy that lists attachments to fetch its own body",
+          arguments: [true, false])
+    func changePassLeavesACopyWithAttachmentsItsOwnBody(attached: Bool) async throws {
+        try await OutlookChangeReadingTests.withWorld { w in
+            let sent = OutlookChangeReadingTests.sent
+            try await w.foregroundPass()
+            try await w.foregroundPass()
+            let tracking = try FolderChangeState(raw: w.folder(sent).changeState).tracking
+            #expect(tracking, "precondition: Sent is tracked")
+
+            let placeholderId = "sent-\(UUID().uuidString)"
+            let rfc822 = "copy-\(UUID().uuidString.prefix(8))@example.com"
+            try w.insertRow(placeholderId, in: sent, date: Date())
+            let found = try w.row(placeholderId, in: sent)
+            let placeholder = try #require(found)
+            // As the send leaves it: the local body, complete.
+            try await w.pool.write { db in
+                var row = placeholder
+                row.rfc822MessageId = EmailFilter.normalizeMessageId("<\(rfc822)>")
+                row.bodyComplete = true
+                try row.update(db)
+                try MessageBody(
+                    contentKey: ContentKey(rawValue: placeholder.id),
+                    htmlContent: MessageBody.plainTextToHTML("Composed on the device")).insert(db)
+            }
+            w.server.deliver(StatefulExchangeActionServer.Seed(
+                rfc822MessageId: rfc822, providerMessageId: "srv-copy", folderId: sent,
+                isRead: true, isFlagged: false, receivedAt: Date(), hasAttachments: attached))
+
+            try await w.delta()
+
+            let sentIds = try w.rowIds(in: sent)
+            #expect(sentIds == ["srv-copy"], "the placeholder is retired")
+            let foundCopy = try w.row("srv-copy", in: sent)
+            let copy = try #require(foundCopy, "precondition: the change pass replaced the placeholder")
+            #expect(copy.hasAttachments == attached, "the list shows the copy's paperclip")
+
+            // The body fetch the body queues run for a row whose body is not complete.
+            let fetcher = MockEmailProvider()
+            await fetcher.setFetchMessageResult(FullMessageInfo(
+                header: Self.listed("srv-copy", rfc822: copy.rfc822MessageId ?? rfc822),
+                htmlBody: nil, textBody: "Fetched from the server",
+                attachments: attached
+                    ? [AttachmentInfo(filename: "report.txt", contentType: "text/plain", section: "att-1", size: 6, encoding: nil)]
+                    : []))
+            if !copy.bodyComplete {
+                _ = await BodyFetchProcessor.fetchAndProcess(
+                    item: BodyFetchProcessor.Item(
+                        headerId: copy.id, accountId: w.accountId, folderPath: sent, messageId: "srv-copy",
+                        isInInbox: false),
+                    provider: fetcher, enableAI: false)
+                await ActiveBodyQueue.shared.awaitDurableWritesForTesting()
+            }
+
+            let copyId = copy.id
+            let stored = try await w.pool.read { try MessageBody.fetchOne($0, key: ContentKey(rawValue: copyId)) }
+            let body = try #require(stored, "the copy has a body")
+            let filenames = body.attachments.map(\.filename)
+            #expect(filenames == (attached ? ["report.txt"] : []))
+            let html = body.htmlContent ?? ""
+            #expect(html.contains("Fetched from the server") == attached)
+            #expect(html.contains("Composed on the device") == !attached)
         }
     }
 

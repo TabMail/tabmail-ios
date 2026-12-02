@@ -75,6 +75,29 @@ regression would be the wrong way round. Sender script cannot install such an ac
 `allowsContentJavaScript = false` + `script-src 'none'` hold (ADR-IOS-076 decision 1); if that ever
 changes, revisit the default.
 
+**Amended 2026-11-29: it now FAILS CLOSED, and the paragraph above is history.** Its premise did not
+hold: no script is needed to make the walk throw. HTML named access lets markup shadow a built-in
+property, in every content world: `<form><input name="classList">` makes `form.classList` the input
+(so `.contains('tm-eml-section')` throws), `<input name="parentElement">` makes the walk through the
+form never end, and `<img name="body">` makes `document.body` that image. Three changes, all inside
+`hiddenByViewMode`:
+
+- `document.body`, `classList` and `parentElement` are read through the `Document.prototype`,
+  `Element.prototype` and `Node.prototype` getters, captured once at the top of `deferredImageLoadJS`
+  and called with `.call`, so a node's own named properties cannot change what the walk sees.
+- The walk is bounded by `DeferredImageLoadConfig.maxAncestorSteps`; a longer chain counts as hidden.
+  WebKit's HTML parser limits tree depth to 512 by default, so the bound leaves wide headroom for a
+  parsed message and for the subtrees our own scripts move.
+- A throw counts as hidden. The try/catch still keeps one image's throw from aborting the loop.
+
+With the prototype reads nothing in an ordinary message throws here, so the closed direction withholds
+nothing a reader would see. Tests: `EmailRenderPipelineTests`
+`.deferredSwapWithholdsSectionImageWhateverItsFormControlsAreNamed`,
+`.deferredSwapLoadsBodyImageWhateverItsFormControlsAreNamed`,
+`.deferredSwapPreviewWithholdsParentWhenAnImageIsNamedBody`, `.deferredSwapAncestorWalkIsBounded`,
+`.deferredSwapWithholdsImageWhoseAncestorsLoop`, `.deferredSwapSectionCheckFailsClosed`; hosted
+`EmailRenderSecurityCanaryTests.hiddenSectionImageWithNamedFormControl`.
+
 ## Relationship to the rest of the remote-image posture
 
 This does **not** make the render path "tracking-free" and must not be described that way.

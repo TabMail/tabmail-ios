@@ -1976,6 +1976,104 @@ struct OptimisticSentProductionProbeTests {
         }
     }
 
+    /// IMAP and Outlook do not name their Sent copy when the send returns, so a
+    /// sent email shows under a placeholder whose local body lists no
+    /// attachments. The sync later stores the server's copy in its place.
+    ///
+    /// The property: once the server's copy of a send with attachments is
+    /// stored and its body fetched, the stored body lists the attachments. A
+    /// send without attachments keeps its local body on the copy, with nothing
+    /// to fetch. Both listing legs that replace a placeholder are covered: the
+    /// UID window stores the copy as new, the date window remaps the
+    /// placeholder to it.
+    @Test("the server's copy of a sent email lists its attachments once its body is fetched",
+          arguments: [StaleWindowMode.uid, .date], [true, false])
+    func serverCopyListsTheSentAttachments(mode: StaleWindowMode, attached: Bool) async throws {
+        let accountId = "sentcopy-files-\(mode == .uid ? "uid" : "date")-\(attached)"
+        let fixture = try makePool(accountId: accountId)
+        defer { restore(fixture) }
+        let messageId = "<\(accountId)@example.com>"
+        let claimed = try seedClaimedSend(
+            pool: fixture.pool, accountId: accountId, outboxId: "outbox-\(accountId)", messageId: messageId,
+            attachments: attached
+                ? [DraftAttachment(filename: "report.txt", mimeType: "text/plain", data: Data("report".utf8))]
+                : [])
+        defer { removeAttachments(of: claimed) }
+        // A finished send lists Sent in the background on the sending provider.
+        // Its listing fails here, so it removes nothing, and the listing below
+        // is the one that meets the server's copy.
+        let sender = MockEmailProvider()
+        await sender.setFetchMessagesThrows(ProviderError.notConnected)
+        await send(claimed, messageId: messageId, accountId: accountId, provider: sender)
+
+        let sent = try await sentRows(fixture.pool, accountId: accountId)
+        let placeholderId = "\(accountId):Sent:sent-\(claimed.id)"
+        #expect(sent.headers.map(\.id) == [placeholderId], "precondition: the send shows under a placeholder")
+        #expect(sent.bodyIds == [placeholderId], "precondition: with its local body")
+        guard sent.headers.count == 1 else { return }
+        let placeholder = sent.headers[0]
+        let rfc822 = try #require(placeholder.rfc822MessageId)
+
+        // The server's copy, as the listing reads it: same Message-ID, its own
+        // UID, and the attachment flag from its structure.
+        let copyHeader = MessageHeaderInfo(
+            messageId: "500", rfc822MessageId: rfc822, inReplyTo: nil, references: [],
+            threadId: nil, subject: placeholder.subject, from: placeholder.from,
+            fromAddress: placeholder.fromAddress, to: placeholder.to, cc: "", bcc: "", replyTo: nil,
+            date: placeholder.date, snippet: "copy", isRead: true, isFlagged: false,
+            hasAttachments: attached, isReplied: false, isForwarded: false, actionTag: nil)
+        let folderId = "\(accountId):Sent"
+        let storedFolder = try await fixture.pool.read { try Folder.fetchOne($0, key: folderId) }
+        let folder = try #require(storedFolder)
+        let listing = MockEmailProvider(staleWindowMode: mode)
+        await listing.setFetchMessagesResult([copyHeader])
+        // Limit 1 with one record keeps the UID listing to a window; the date
+        // listing spans the folder and remaps the placeholder.
+        let result = try await SyncEngine.runListing(
+            for: folder, provider: listing, limit: mode == .uid ? 1 : 50,
+            dbPool: PrioritizedDatabase(pool: fixture.pool)).requireResult()
+
+        let copyId = "\(accountId):Sent:500"
+        let synced = try await sentRows(fixture.pool, accountId: accountId)
+        #expect(synced.headers.map(\.id) == [copyId], "precondition: the copy replaced the placeholder")
+        #expect(result.uidMigratedOldIds == (mode == .date ? [placeholder.messageId] : []),
+                "precondition: the listing leg under test ran")
+        guard synced.headers.count == 1 else { return }
+        #expect(synced.headers[0].hasAttachments == attached, "the list shows the copy's paperclip")
+
+        // The body fetch the body queues run for a row whose body is not complete.
+        let fetcher = MockEmailProvider()
+        await fetcher.setFetchMessageResult(FullMessageInfo(
+            header: copyHeader, htmlBody: nil, textBody: Self.serverBodyText,
+            attachments: attached
+                ? [AttachmentInfo(filename: "report.txt", contentType: "text/plain", section: "2", size: 6, encoding: "base64")]
+                : []))
+        if !synced.headers[0].bodyComplete {
+            _ = await BodyFetchProcessor.fetchAndProcess(
+                item: BodyFetchProcessor.Item(
+                    headerId: copyId, accountId: accountId, folderPath: "Sent", messageId: "500",
+                    isInInbox: false),
+                provider: fetcher, enableAI: false)
+            await ActiveBodyQueue.shared.awaitDurableWritesForTesting()
+        }
+
+        let stored = try await fixture.pool.read { db in
+            try MessageBody.fetchOne(db, key: ContentKey(rawValue: copyId))
+        }
+        let body = try #require(stored, "the copy has a body")
+        let filenames = body.attachments.map(\.filename)
+        #expect(filenames == (attached ? ["report.txt"] : []))
+        // With attachments the server's body is shown; without, the body the
+        // send composed stays.
+        let html = body.htmlContent ?? ""
+        #expect(html.contains(Self.serverBodyText) == attached)
+        #expect(html.contains("Body") == !attached)
+    }
+
+    /// The text of the server copy's body, distinct from the body the send
+    /// composes ("Body"), so a test can tell which one is stored.
+    private static let serverBodyText = "Fetched from the server"
+
     @Test("post-send optimistic insertion is idempotent when the RFC header already exists")
     func existingRfcHeaderSkipsTheOptimisticInsert() async throws {
         let accountId = "perf012-idempotent"

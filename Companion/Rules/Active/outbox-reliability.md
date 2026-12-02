@@ -14,9 +14,13 @@
 5. **No silent data corruption** — `loadAttachments()` throws if ANY file is unreadable. Never send an email with missing attachments. Mark as failed instead.
 6. **File I/O outside DB transactions** — Attachment disk ops outside `dbPool.write`. File failure inside a transaction rolls back the DB too.
 7. **No auto-discard, ever** — Outbox messages are NEVER automatically deleted. Failed messages stay visible. User always has agency.
+   Since #1689 (2026-11-29) the user's exit is "Move to Drafts" (or Cancel Send inside the hold), which returns the message to Drafts. Decided exception: a row whose kept draft is gone or of another generation, or that names no draft, cannot be moved; it keeps only Retry, and a queued one is still sent (the causes are tracked as #1685 and #1696).
 8. **Only drain `.queued`** — `.failed` messages require explicit user Retry. Prevents infinite retry loops and spam.
 9. **Auto-retry then escalate** — retryCount < 3 keeps as `queued` (auto-retry). retryCount >= 3 marks `failed` (user action). Manual Retry resets retryCount to 0.
 10. **Discard guard** — Cannot discard a `sending` message. The email may have already left the server.
+    Since #1689 (2026-11-29) the Outbox swipe no longer discards: Cancel Send and "Move to Drafts" both
+    cancel the row and return its kept draft to Drafts in one write (all or nothing), and the guard is
+    unchanged: a `sending` row, or one with `sentAt`, is refused.
 
 See `Companion/Decisions/Active/adr-ios-019.md` for the full **ADR-IOS-019** architectural context.
 

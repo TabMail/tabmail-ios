@@ -182,27 +182,11 @@ struct EmailReplyTool: AgentTool, Sendable {
     }
 
     /// Opens the reply's compose card and waits until the user sends, dismisses, or Stop cancels
-    /// the task. `origin`: the chat that asked, where the card opens. A retried turn re-emits its
-    /// tool call, so a reply sent moments ago opens nothing (`recentlySentCompose`).
+    /// the task. `origin`: the chat that asked, where the card opens.
     private func openReplyCard(
         header: MessageHeader, envelope: ChatReplyCompose, body: String?, suggestion: ReplyResult?,
         origin: ComposeOrigin, invocation: ToolInvocation
     ) async -> String {
-        // Short-circuit duplicate retries: if we just sent a reply to this
-        // same email within the TTL, don't re-prompt the user. Round 2 HTTP
-        // failures trigger a chat-turn retry that re-emits this tool_call;
-        // without this, the user sees a fresh compose window for a message
-        // that's already queued in the outbox.
-        let cacheKey = RecentlyCompletedComposeCache.Key(
-            accountId: header.accountId,
-            stableId: header.stableId,
-            mode: .reply
-        )
-        if await MainActor.run(body: { ctx.router.recentlySentCompose.isRecentlySent(cacheKey) }) {
-            BackgroundSyncLogger.logDebug("[EmailReplyTool] Skipping duplicate reply for \(header.accountId):\(header.stableId) — recently sent")
-            return "Reply to this email was already sent moments ago. No further action needed."
-        }
-
         // Suspend until the user sends, dismisses, or Stop cancels the task.
         // The helper threads onOutcome + outcomeState into ComposeRequest so
         // the MainActor-isolated ComposeView callback resumes this tool's
@@ -224,11 +208,6 @@ struct EmailReplyTool: AgentTool, Sendable {
                 onOutcome: onOutcome,
                 outcomeState: state
             )
-        }
-        if case .sent = outcome {
-            await MainActor.run {
-                ctx.router.recentlySentCompose.markSent(cacheKey)
-            }
         }
         return outcome.describeForLLM
     }

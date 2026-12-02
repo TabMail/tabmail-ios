@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import SwiftUI
+import AuthenticationServices
 import BackgroundTasks
 import UserNotifications
 import WebKit
@@ -528,6 +529,19 @@ struct TabMailApp: App {
                         .onChange(of: scenePhase) { _, newPhase in
                             if newPhase == .active {
                                 Task { await NotificationCleanupService.sweepOnForeground() }
+                            }
+                        }
+                        // Sign in with Apple revoked: Apple's notice, and every time the scene becomes
+                        // active (`initial: true` covers a cold launch into the foreground; `.revoked`
+                        // persists, so a notice missed while the app was closed is read here). Both only
+                        // start the check, which nothing waits on, and both live here beside RootView,
+                        // whose `.tabMailDidSignOut` receiver resets the signed-in screens.
+                        .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification).receive(on: DispatchQueue.main)) { _ in
+                            AppleCredentialRevokedCheck.shared.start()
+                        }
+                        .onChange(of: scenePhase, initial: true) { _, newPhase in
+                            if newPhase == .active {
+                                AppleCredentialRevokedCheck.shared.start()
                             }
                         }
                         // Inbox appears instantly (no transition) so only the splash

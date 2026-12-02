@@ -445,9 +445,7 @@ same AI result, kept as long as the email itself is shown.
    field under "Writing your email" (`ChatReplyField.writingStatus`); a compose that writes nothing
    ends the send with the words kept in the field and a note (`ChatFieldFill.Change.notWritten`,
    `DynamicIslandChat.notWrittenNote`). A no-reply sender's field composes too, under its "Replies
-   won't be read" line. The field's compose skips the 120-second repeat check
-   (`RecentlyCompletedComposeCache`, `EmailReplyTool.openReplyCard(usesRecentSendCache:)`), which guards an agent turn sending the
-   same reply twice; each field Send is the user's own ask. With the panel open the words go to the
+   won't be read" line. Each field Send is the user's own ask and opens its card, and so does every agent run: no reply or forward tool refuses a re-run on the same email (the 120-second repeat check, `RecentlyCompletedComposeCache`, was deleted, amendment 2026-12-02; main #1686). With the panel open the words go to the
    agent about this chat, with no nudge. The placeholders say which: "Write your reply" in the closed
    field (`ChatReplyField.writePlaceholder`), "Ask TabMail" in the open panel
    (`ChatReplyField.panelPlaceholder`, `PillDictationMode.placeholder(isChatPanel:)`). The agent
