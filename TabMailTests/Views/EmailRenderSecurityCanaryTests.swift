@@ -727,6 +727,48 @@ struct EmailRenderSecurityCanaryTests {
         #expect(src == "https://127.0.0.1:1/tm-canary-pixel.gif", "the original remote URL is restored verbatim")
     }
 
+    @Test("Canary: an image in a hidden .eml section stays withheld when its form names a control classList")
+    func hiddenSectionImageWithNamedFormControl() async {
+        // WebKit's form named getter overrides built-ins in every content world,
+        // so `form.classList` is the input below. The section check must read
+        // the real class list and keep this image withheld. The `email` form is
+        // the control; the body image must still load.
+        let body = """
+        <div class="tm-eml-section" data-filename="c.eml" id="secNamed"><form id="formNamed"><input name="classList">\
+        <img id="named" src="https://127.0.0.1:1/tm-canary-named.gif" width="10" height="10"></form></div>
+        <div class="tm-eml-section" data-filename="d.eml"><form><input name="email">\
+        <img id="plain" src="https://127.0.0.1:1/tm-canary-plain.gif" width="10" height="10"></form></div>
+        <form><input name="classList"><img id="visible" src="https://127.0.0.1:1/tm-canary-visible.gif" width="10" height="10"></form>
+        """
+        guard let host = await HostedRenderView(html: body, headerId: "canary-named-form-control") else {
+            #expect(Bool(false), "could not host AutoSizingHTMLView"); return
+        }
+        defer { host.tearDown() }
+        let wv = host.webView
+        #expect(await CanaryKit.waitForInitialLoad(wv),
+                "the document must finish loading within the bounded wait")
+        // Past deferredImageLoadJS's 1500 ms failsafe, which the script arms during the load.
+        try? await Task.sleep(for: .seconds(2))
+
+        // The fixture is in the state it names, in the loader's own content world.
+        #expect(await CanaryKit.eval(wv, "String(document.getElementById('formNamed').classList.tagName)",
+                                     in: RenderContentWorld.isolated) == "INPUT")
+        #expect(await CanaryKit.eval(wv, "getComputedStyle(document.getElementById('secNamed')).display") == "none")
+
+        func attribute(_ id: String, _ name: String) async -> String {
+            await CanaryKit.eval(wv, "String(document.getElementById('\(id)').getAttribute('\(name)'))")
+        }
+        let namedSrc = await attribute("named", "src")
+        let namedDeferred = await attribute("named", "data-tmsrc")
+        let plainSrc = await attribute("plain", "src")
+        let visibleSrc = await attribute("visible", "src")
+        print("[P1A] named src=\(namedSrc) deferred=\(namedDeferred) plain src=\(plainSrc) visible src=\(visibleSrc)")
+        #expect(namedSrc == "null", "the image under the hidden section is never given its URL")
+        #expect(namedDeferred == "https://127.0.0.1:1/tm-canary-named.gif")
+        #expect(plainSrc == "null")
+        #expect(visibleSrc == "https://127.0.0.1:1/tm-canary-visible.gif", "the body image still loads")
+    }
+
     @Test("Canary: custom-scheme subresources resolve against the base URL, origin unchanged by the nonce")
     func customSchemeSubresources() async {
         // Synthetic config: a recording handler is required to observe the exact URL WebKit asks for.
@@ -1794,6 +1836,7 @@ struct RenderContentWorldIsolationTests {
         "__tmDeviceWidth", "__tmFitDone", "__tmFitRequested",
         "__tmUserDisclosurePending", "__tmUserDisclosureAnchorTop",
         "__tmArmUserDisclosure", "__tmConsumeUserDisclosure",
+        "__tmMeasureBodyHeight",
     ]
 
     /// `'reachable'` only where the bridge channel actually exists. Every failure mode
@@ -1862,6 +1905,10 @@ struct RenderContentWorldIsolationTests {
                 "monitorHeightJS must have run IN RenderContentWorld.isolated — if this is undefined the world migration is broken, not the test")
         #expect(isolatedAspect == "function",
                 "fixImageAspectRatioJS must have run in the same world as monitorHeightJS — a split world is the P3 failure mode")
+        let isolatedMeasure = await CanaryKit.eval(wv, "typeof window.__tmMeasureBodyHeight",
+                                                   in: RenderContentWorld.isolated)
+        #expect(isolatedMeasure == "function",
+                "the render bootstrap's shared height measure must be callable in the world every height producer runs in")
 
         // ── Side B: the document cannot see ANY of it. ──
         // Enumerated rather than sampled: one global left reachable is one the sender can

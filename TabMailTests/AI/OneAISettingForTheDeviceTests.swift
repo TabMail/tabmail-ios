@@ -202,7 +202,7 @@ struct OneAISettingForTheDeviceTests {
         }
         let auth = try code("TabMail/Services/TabMailAuthService.swift")
         let writes = auth.indices.filter { auth[$0].contains("installNewSession(") }
-        #expect(writes.count == 3, "session writes: \(writes.map { auth[$0] })")
+        #expect(writes.count == 2, "session writes: \(writes.map { auth[$0] })")
         for index in writes {
             #expect(index > 0 && auth[index - 1] == "await Self.clearAIChoiceIfNoMailAccount()",
                     "before \(auth[index]): \(index > 0 ? auth[index - 1] : "")")
@@ -219,7 +219,7 @@ struct OneAISettingForTheDeviceTests {
                     .map { _ in file.lastPathComponent }
             }
         }
-        #expect(callers == Array(repeating: "TabMailAuthService.swift", count: 3), "\(callers)")
+        #expect(callers == Array(repeating: "TabMailAuthService.swift", count: 2), "\(callers)")
 
         // Only the sign-in step clears the device's AI answer. The one other clear is in
         // ChatSwipeTestScene.swift, a DEBUG-only UI-test scene that seeds the tutorial before the AI choice.

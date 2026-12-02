@@ -39,14 +39,6 @@
 		</dict>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>TabMail Auth</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>tabmail-ios</string>
-			</array>
-		</dict>
-		<dict>
-			<key>CFBundleURLName</key>
 			<string>Mail</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
@@ -62,10 +54,6 @@
 	<string>$(GOOGLE_CLIENT_ID)</string>
 	<key>GOOGLE_REDIRECT_SCHEME</key>
 	<string>$(GOOGLE_REDIRECT_SCHEME)</string>
-	<key>IMAP_CRED_ENCRYPTION_KEY_DEV</key>
-	<string>$(IMAP_CRED_ENCRYPTION_KEY_DEV)</string>
-	<key>IMAP_CRED_ENCRYPTION_KEY_PROD</key>
-	<string>$(IMAP_CRED_ENCRYPTION_KEY_PROD)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>

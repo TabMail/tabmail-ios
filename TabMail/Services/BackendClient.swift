@@ -72,16 +72,17 @@ actor BackendClient {
         throw AIOffError()
     }
 
-    /// A streamed AI request (completions). `session` nil is the default LLM session.
+    /// A streamed AI request (completions). `session` nil is the default LLM session. Like every AI
+    /// request, it never follows a redirect from TabMail's servers (`OwnServerRedirectPolicy`).
     private func aiBytes(for request: URLRequest, session: URLSession? = nil) async throws -> (URLSession.AsyncBytes, URLResponse) {
         try refuseIfAIOff()
-        return try await (session ?? llmSession).bytes(for: request)
+        return try await (session ?? llmSession).bytes(for: request, delegate: OwnServerRedirectPolicy.shared)
     }
 
     /// A plain AI request (dictation transcription and its warm-up).
     private func aiData(for request: URLRequest) async throws -> (Data, URLResponse) {
         try refuseIfAIOff()
-        return try await llmSession.data(for: request)
+        return try await llmSession.data(for: request, delegate: OwnServerRedirectPolicy.shared)
     }
 
     // 403 exponential backoff state — shared across all completions requests.
@@ -1544,6 +1545,42 @@ extension BackendClient {
             return probeResponse.results.isEmpty ? nil : probeResponse.results
         } catch {
             BackgroundSyncLogger.logDebug("[BackendClient] HTTPS probe error: \(error)")
+            return nil
+        }
+    }
+
+    /// A one-time pass for one Device Sync connect, from `relayBaseURL` (the connect's own snapshot of
+    /// the relay, `BackendConfig.syncEndpoints`). Device Sync's socket does not send the sign-in token:
+    /// the token goes only in the Authorization header of this HTTPS request, and the socket opens
+    /// with the pass (`DeviceSyncService.socketURL`). The pass is good for one connect, for a few
+    /// seconds. nil on any failure: the caller retries through its own reconnect.
+    static func requestSyncConnectPass(
+        token: String,
+        relayBaseURL: String,
+        session: URLSession = sharedEphemeralSession
+    ) async -> String? {
+        guard let url = URL(string: "\(relayBaseURL)/ws/pass") else { return nil }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await session.data(for: request, delegate: OwnServerRedirectPolicy.shared)
+            guard let httpResponse = response as? HTTPURLResponse,
+                  200..<300 ~= httpResponse.statusCode else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                BackgroundSyncLogger.logDebug("[BackendClient] Sync connect pass HTTP \(code)")
+                return nil
+            }
+
+            struct PassResponse: Decodable {
+                let pass: String
+            }
+            let pass = try JSONDecoder().decode(PassResponse.self, from: data).pass
+            return pass.isEmpty ? nil : pass
+        } catch {
+            BackgroundSyncLogger.logDebug("[BackendClient] Sync connect pass error: \(error)")
             return nil
         }
     }

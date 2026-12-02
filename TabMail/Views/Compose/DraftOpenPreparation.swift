@@ -54,6 +54,11 @@ enum DraftOpenPreparation {
         /// read collapsed into "not found" auto-dismissed, so a momentarily busy or
         /// suspended database made the user's tap silently do nothing at all.
         case loadFailed
+        /// #1684: an Outbox row still holds this draft (a send in its undo hold, queued,
+        /// sending, or failed and kept for Retry and Move to Drafts). Binding it would
+        /// let an edit be taken as a repeat of that send. Final until the person
+        /// cancels it or moves it to Drafts in the Outbox.
+        case inOutbox
     }
 
     enum Outcome {
@@ -95,6 +100,22 @@ enum DraftOpenPreparation {
             case .unsupportedAttachment:
                 return .unavailable(.unsupportedAttachment)
             }
+        }
+        // #1684: never bind a draft an Outbox row holds. Asked before the reload
+        // below, which acts on the row.
+        do {
+            let held = try await AppDatabase.dbPool.read { db in
+                try AccountManager.draftHeldByOutbox(draftId: draftId, db: db)
+            }
+            if held {
+                BackgroundSyncLogger.logDebug("[DraftOpenPreparation] The Outbox holds this draft: not opening it")
+                return .unavailable(.inOutbox)
+            }
+        } catch {
+            if DebugModeManager.isLoggingEnabled() {
+                BackgroundSyncLogger.logDebug("[DraftOpenPreparation] Outbox read THREW — offering retry: \(error)")
+            }
+            return .unavailable(.loadFailed)
         }
         // #217 (ADR-IOS-091): every open of a saved draft, from any screen, first
         // reloads a Gmail or Outlook row with no unsent edits from its server copy.

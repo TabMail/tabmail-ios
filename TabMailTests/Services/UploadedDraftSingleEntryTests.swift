@@ -260,6 +260,48 @@ struct UploadedDraftSingleEntryTests {
             mock: mock, words: latest)
     }
 
+    @Test("Moving a send of an uploaded draft from the Outbox to Drafts keeps one Drafts entry with the words sent",
+          arguments: Kind.allCases)
+    func outboxMoveOfUploadedDraftKeepsOneEntry(_ kind: Kind) async throws {
+        let fixture = try makeFixture(kind)
+        defer { finish(fixture) }
+        let mock = MockEmailProvider(saveDraftResult: .created(kind.created))
+        let uploaded = try await uploadedDraft(fixture, mock: mock)
+        let latest = "Final version of the plan, moved back from the Outbox."
+
+        // Edited offline, then sent and left failed in the Outbox; moved to Drafts.
+        try await write(fixture, draftId: uploaded.draftId, body: latest, cursor: uploaded.cursor)
+        var outbox = OutboxMessage(
+            accountId: fixture.accountId,
+            draft: DraftMessage(to: ["recipient@example.com"], subject: "Quarterly plan", body: latest))
+        outbox.draftId = uploaded.draftId
+        outbox.instanceEpoch = uploaded.cursor.newEpoch
+        outbox.status = OutboxStatus.failed.rawValue
+        let failed = outbox
+        try await fixture.pool.write { db in try failed.insert(db) }
+        // The move's own server save: this draft, its generation, the sending
+        // account and the Drafts folder.
+        let draftId = uploaded.draftId
+        let epoch = uploaded.cursor.newEpoch
+        let accountId = fixture.accountId
+        let movesSaves: @Sendable (Database) throws -> Int = { db in
+            try PendingOperation.fetchAll(db).filter {
+                $0.type == .saveDraft && $0.draftId == draftId && $0.instanceEpoch == epoch
+                    && $0.accountId == accountId && $0.folderPath == Self.draftsPath
+            }.count
+        }
+        let savesBefore = try await fixture.pool.read(movesSaves)
+
+        let result = AccountManager.shared.cancelOutboxMessageReturningDraftConfirmed(failed.id)
+        #expect(result == .moved)
+        let savesAfter = try await fixture.pool.read(movesSaves)
+        #expect(savesAfter == savesBefore + 1, "the move must queue its own server save: \(savesBefore) -> \(savesAfter)")
+
+        try await expectOneEntryAndUpload(
+            fixture, draftId: uploaded.draftId, serverHeaderId: uploaded.serverHeaderId,
+            mock: mock, words: latest)
+    }
+
     @Test("A replacement upload with a new id leaves one Drafts entry, this draft's", arguments: Kind.allCases)
     func replacementUploadMovesTheOneEntry(_ kind: Kind) async throws {
         let fixture = try makeFixture(kind)

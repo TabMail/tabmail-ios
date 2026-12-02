@@ -217,9 +217,10 @@ rewrite to the user's next opening of the app, with every save, search and AI to
      - maintenance (`SyncEngineMaintenance`, the evictions of `ChatStore` and `DraftStore`): detached, off
        the main thread; the stop cancels the foreground pass;
      - a tap the cover blocks: Settings' folder roles (`AccountDetailView`'s `setFolderRole`, `assignRole`,
-       `clearRole`) and the Outbox's retry, discard and discard-returning-draft
+       `clearRole`) and the Outbox's retry, discard, discard-returning-draft and move to Drafts
        (`AccountManagerOutbox.retryOutboxMessage`, `discardOutboxMessageConfirmed`,
-       `discardOutboxMessageReturningDraftConfirmed`);
+       `discardOutboxMessageReturningDraftConfirmed`, `cancelOutboxMessageReturningDraftConfirmed`,
+       the Outbox swipe since #1689, 2026-11-29);
      - launch and migration time (`AppDatabase`, `StartupMigrations`), the extension's staging database
        (a separate file, not rewritten), and the demo and screenshot modes.
      Reads go on during the rewrite on their own connections (WAL).
