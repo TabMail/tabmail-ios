@@ -522,7 +522,7 @@ same AI result, kept as long as the email itself is shown.
      (`alternativeLineLimit`). *Amended 2026-12-03 (owner's simulator smoke):* the chevron is gone
      ("serves no purpose"; `alternativeChevron` deleted), and "or" and the reply are two texts side
      by side, so a wrapped line starts under the reply's first word, not under "or"
-     (`alternativeLeadGap`; the block stays on the ghost's right edge; ios#1723). It shows only while the field is empty and signed in, never in the
+     (`alternativeLeadGap`; the block stays on the ghost's right edge; ios#1723; pinned by `ChatAlternativeLinkLayoutTests`). It shows only while the field is empty and signed in, never in the
      tutorial or while a dictation is under way, and only with an AI Suggestion that has one
      (`ChatThreadView.alternativeLink`); it reads the field's words itself (`ChatFieldWords`), so
      a keystroke redraws the line and not the chat, and a tap never replaces words the user wrote.

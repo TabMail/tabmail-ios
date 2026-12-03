@@ -76,8 +76,7 @@ struct ChatReplyFieldTests {
         let shown = shows ? ReplyResult(body: "Hi Alex", textMessage: "Tuesday works", changeCommand: alternative) : nil
         #expect(ChatReplyField.alternative(shown: shown) == expected)
         #expect(ChatSuggestionConfig.alternativeLabel("No rush") == "Or reply: No rush", "VoiceOver reads it as a reply")
-        #expect(ChatSuggestionConfig.alternativeLead == "or" && ChatSuggestionConfig.alternativeChevron == "›",
-                "the line reads: or <reply> ›")
+        #expect(ChatSuggestionConfig.alternativeLead == "or", "the line reads: or <reply>")
     }
 
     @Test("The AI Suggestion shows the reply's text message only for someone else's email with a full reply, to everyone")
@@ -1069,14 +1068,17 @@ struct ChatReplyFieldTests {
         #expect(Self.count("Button(", in: working) == 0, "nothing to tap")
 
         // The line under the ghost (the owner's mock E3): a gray "or", then the reply in the link's
-        // blue with a chevron, right-aligned and wrapping to two lines at most. Its place, its tap
-        // and when it shows are pinned in the running chat (`ChatSuggestionBubbleTests`).
+        // blue, side by side, wrapping to two lines at most; no chevron (owner's smoke, 2026-12-03).
+        // Its place, its tap and when it shows are pinned in the running chat
+        // (`ChatSuggestionBubbleTests`); a wrapped line's alignment in the drawn line
+        // (`ChatAlternativeLinkLayoutTests`).
         let link = try #require(bubble.range(of: "struct ChatAlternativeLink: View {")
             .flatMap { start in bubble[start.lowerBound...].range(of: "static let linkId").map { String(bubble[start.lowerBound..<$0.lowerBound]) } })
-        #expect(Self.count("Text(ChatSuggestionConfig.alternativeLead).foregroundStyle(Theme.textSecondary)", in: link) == 1, "a gray \"or\"")
+        #expect(Self.count("Text(ChatSuggestionConfig.alternativeLead) .foregroundStyle(Theme.textSecondary)", in: link) == 1, "a gray \"or\"")
         #expect(Self.count(".foregroundStyle(Theme.accent)", in: link) == 1, "the rest in the link's blue")
-        #expect(Self.count("\\(ChatSuggestionConfig.alternativeChevron)", in: link) == 1, "with the chevron")
-        #expect(Self.count(".multilineTextAlignment(.trailing)", in: link) == 1, "on the ghost's right edge")
+        #expect(Self.count("›", in: link) == 0 && Self.count("Chevron", in: link) == 0, "no chevron")
+        #expect(Self.count("HStack(alignment: .firstTextBaseline, spacing: ChatSuggestionConfig.alternativeLeadGap)", in: link) == 1,
+                "\"or\" and the reply side by side, on one baseline")
         #expect(Self.count(".lineLimit(ChatSuggestionConfig.alternativeLineLimit)", in: link) == 1
                 && ChatSuggestionConfig.alternativeLineLimit == 2, "a long reply wraps to a second line")
         let field = try Self.source("TabMail/Views/Inbox/DynamicIslandChat+ReplyField.swift")

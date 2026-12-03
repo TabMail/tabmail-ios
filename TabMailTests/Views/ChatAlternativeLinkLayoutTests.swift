@@ -89,7 +89,8 @@ struct ChatAlternativeLinkLayoutTests {
         let renderer = ImageRenderer(content: link
             .frame(width: width, alignment: .trailing)
             .fixedSize(horizontal: false, vertical: true)
-            .environment(\.colorScheme, .light))
+            .environment(\.colorScheme, .light)
+            .environment(\.dynamicTypeSize, .large))
         renderer.scale = scale
         let image = try #require(renderer.cgImage, "rendered")
         let w = image.width, h = image.height
@@ -109,11 +110,15 @@ struct ChatAlternativeLinkLayoutTests {
         #expect(bands.count == 2, "control: the reply wraps onto exactly two lines (bands \(bands))")
         guard bands.count == 2 else { return }
         let first = bands[0], second = bands[1]
-        let orStart = try #require(bitmap.leftmost(in: first, scale: Self.scale, where: bitmap.isGray), "the gray or is on the first line")
-        let replyStart = try #require(bitmap.leftmost(in: first, scale: Self.scale, where: bitmap.isBlue), "the reply starts on the first line")
-        let wrappedStart = try #require(bitmap.leftmost(in: second, scale: Self.scale, where: bitmap.isBlue), "the reply goes on in the second line")
+        let firstGray = bitmap.leftmost(in: first, scale: Self.scale, where: bitmap.isGray)
+        let firstBlue = bitmap.leftmost(in: first, scale: Self.scale, where: bitmap.isBlue)
+        let secondBlue = bitmap.leftmost(in: second, scale: Self.scale, where: bitmap.isBlue)
+        let secondGray = bitmap.leftmost(in: second, scale: Self.scale, where: bitmap.isGray)
+        let orStart = try #require(firstGray, "the gray or is on the first line")
+        let replyStart = try #require(firstBlue, "the reply starts on the first line")
+        let wrappedStart = try #require(secondBlue, "the reply goes on in the second line")
         #expect(orStart < replyStart, "or comes before the reply")
-        #expect(bitmap.leftmost(in: second, scale: Self.scale, where: bitmap.isGray) == nil, "no gray on the second line")
+        #expect(secondGray == nil, "no gray on the second line")
         let gap = abs(wrappedStart - replyStart)
         #expect(gap <= Self.tolerance,
                 "the second line starts under the reply's first word: reply at \(replyStart), wrapped line at \(wrappedStart)")
@@ -125,10 +130,13 @@ struct ChatAlternativeLinkLayoutTests {
         let bands = bitmap.lineBands()
         #expect(bands.count == 1, "one line (bands \(bands))")
         guard let line = bands.first else { return }
-        let right = try #require(bitmap.rightmostInk(scale: Self.scale), "ink drawn")
+        let rightmost = bitmap.rightmostInk(scale: Self.scale)
+        let right = try #require(rightmost, "ink drawn")
         #expect(right >= Self.width - Self.tolerance, "the line ends at the row's right edge: \(right) of \(Self.width)")
-        let orStart = try #require(bitmap.leftmost(in: line, scale: Self.scale, where: bitmap.isGray), "the gray or is drawn")
-        let replyStart = try #require(bitmap.leftmost(in: line, scale: Self.scale, where: bitmap.isBlue), "the reply is drawn")
+        let lineGray = bitmap.leftmost(in: line, scale: Self.scale, where: bitmap.isGray)
+        let lineBlue = bitmap.leftmost(in: line, scale: Self.scale, where: bitmap.isBlue)
+        let orStart = try #require(lineGray, "the gray or is drawn")
+        let replyStart = try #require(lineBlue, "the reply is drawn")
         #expect(orStart < replyStart, "or comes before the reply")
         #expect(orStart > Self.width / 2, "the short line sits at the trailing side, not the leading edge: or at \(orStart)")
     }
