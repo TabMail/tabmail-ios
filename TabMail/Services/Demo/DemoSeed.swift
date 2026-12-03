@@ -503,7 +503,7 @@ enum DemoSeed {
             // Inbox, and stores the empty-body sentinel ("ran, no reply needed") for a no-reply
             // sender. Without the sentinel a tagged message with no reply reads as "still
             // computing" (`MessageRowView.showShimmer`) and shimmers forever.
-            if let reply = m.suggestion ?? (folder.role == .inbox ? .filtered : nil) {
+            if let reply = m.suggestion ?? (folder.role == .inbox && EmailFilter.isNoReply(m.fromAddress) ? .filtered : nil) {
                 _ = header.replaceSuggestion(with: reply, ifStill: nil)
             }
             // Email reminders — ReminderBuilder picks these up and renders

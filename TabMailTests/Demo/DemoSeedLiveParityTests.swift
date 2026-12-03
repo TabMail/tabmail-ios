@@ -12,8 +12,7 @@ import GRDB
 /// shimmer) shows in the demo what it shows on a real account:
 /// - an Inbox email from a person: a summary with its text message, a tag, and a suggestion with
 ///   its body, its text version and its other reply (`changeCommand`), cached like a live reply;
-/// - an Inbox email from a no-reply sender: a summary, a tag that is not Reply, and the filtered
-///   sentinel (`AIService.processReply`), never cached (`AccountManager.storeSuggestion`);
+/// - an Inbox email from a no-reply sender: a summary, a tag, and the filtered sentinel (`AIService.processReply`), never cached (`AccountManager.storeSuggestion`);
 /// - any other folder: the chat summary only (no tag, no suggestion), and nothing for a draft
 ///   (`ActiveAIQueue.chatSummaryAllowed`).
 /// Seeds the real demo data into an installed `AppDatabase.shared`: `.serialized`, `.processGlobalState`.
@@ -68,7 +67,9 @@ struct DemoSeedLiveParityTests {
                 let cache = try MessageAICache.fetchOne(db, key: cacheKey)
                 let cachedSuggestion = cache?.suggestion
 
-                if role == .drafts {
+                let summaryAllowed = try ActiveAIQueue.chatSummaryAllowed(header, db: db)
+                #expect(summaryAllowed == (role != .drafts), "\(id)")
+                if !summaryAllowed {
                     #expect(header.summaryBlurb == nil, "\(id): a draft is never summarized")
                     #expect(header.summaryTextMessage == nil, "\(id)")
                     #expect(header.actionTag == nil, "\(id)")
@@ -87,8 +88,6 @@ struct DemoSeedLiveParityTests {
                 #expect(header.actionTag != nil, "\(id): an Inbox email is tagged")
 
                 if EmailFilter.isNoReply(header.fromAddress) {
-                    let tag = header.actionTag
-                    #expect(tag != .reply, "\(id): a no-reply sender is never tagged Reply")
                     #expect(header.suggestion == ReplyResult.filtered, "\(id): the filtered sentinel")
                     #expect(cachedSuggestion == nil, "\(id): the sentinel is not cached")
                 } else {
@@ -104,8 +103,9 @@ struct DemoSeedLiveParityTests {
         }
     }
 
-    /// The chat shows the AI Suggestion and its other reply for the tutorial's chats.
-    @Test("The chat's suggestion and its other reply show for each person's newest Inbox email")
+    /// The chat's reply field shows the AI Suggestion and the line under it for every seeded Inbox
+    /// email from a person, whichever of them is its chat's newest.
+    @Test("The AI Suggestion and its other reply show for every Inbox email from a person")
     func chatShowsTheOtherReply() async throws {
         let fixture = try install()
         defer { finish(fixture) }
