@@ -46,13 +46,12 @@ that seals `v4:` reaches anyone (TestFlight included). The server side keeps acc
 envelope for a period after the release, so builds that are not yet updated keep working.
 
 **Amendment (2026-12-03): `v4:` replaces `v3:`.** The first design sealed `v3:` with DHKEM(X25519) and
-ChaCha20-Poly1305 to a Mac-made X25519 key. Before any release sealed it (only a TestFlight build did),
+ChaCha20-Poly1305 to an X25519 key. Before any release sealed it (only a TestFlight build did),
 the envelope moved to the hybrid X-Wing suite, because these are long-lived IMAP passwords that pass
 through the push worker, and an envelope recorded now could otherwise be opened later by a quantum
-computer. The key pair is a 32-byte X-Wing seed made in GitHub, never on a Mac. One key type at a time:
+computer. The proxy's key pair is a 32-byte X-Wing seed. One key type at a time:
 the app seals only `v4:`, and nothing seals `v3:` any more. The layout above is the one the proxy's
-opener reads (tabmail-cloudflare ADR-CF-008), byte for byte. Until the key run prints the production public
-key, `proxyPublicKey` is empty and `shippedProxyKeySeals` fails, so no build can seal before then. A
+opener reads, byte for byte. Until the production key pair exists, `proxyPublicKey` is empty and `shippedProxyKeySeals` fails, so no build can seal before then. A
 hand-built ML-KEM-1024 + P-384 construction was rejected for the reason the first design rejected a
 hand-built ECDH + AES: HPKE is the standard and the platform ships X-Wing as its post-quantum suite.
 

@@ -120,7 +120,8 @@ struct PushClientRequestTests {
 
     /// An eligible subscribe whose seal fails sends nothing and does not succeed; the same
     /// request under a parsable key is the control.
-    @Test(arguments: ["", "not base64!", Data(repeating: 7, count: 31).base64EncodedString(), "control"])
+    @Test(arguments: ["", "not base64!", Data(repeating: 7, count: 31).base64EncodedString(),
+                      Data(repeating: 0xFF, count: 1216).base64EncodedString(), "control"])
     func imapSealFailureSendsNothing(key: String) async throws {
         PushRequestProtocol.reset(body: #"{"outcome":"active"}"#)
         let (client, session) = client()

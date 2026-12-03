@@ -262,8 +262,8 @@ struct IMAPAuthorityCredentialTests {
         #expect(throws: (any Error).self) { try context(device: String(repeating: "😀", count: 257)).credentialContext() }
     }
 
-    /// The same CryptoKit-made envelope the proxy's tests open: the layout, key id and info
-    /// built here match what the proxy reads.
+    /// A fixed CryptoKit-made envelope, shared with the proxy's opener test: the layout, key id
+    /// and info built here are the ones the proxy reads.
     @Test func proxyFixtureEnvelopeOpens() throws {
         // The synthetic public keys are 1216 bytes; their SHA-256 pins them (the key id is its prefix).
         #expect(hex(Data(SHA256.hash(data: keyA.publicKey.rawRepresentation)))
@@ -290,7 +290,7 @@ struct IMAPAuthorityCredentialTests {
     @Test func xwingMatchesTheDraftVectors() throws {
         let url = try #require(Bundle(for: XWingVectorsBundleToken.self).url(forResource: "xwing-draft06-vectors", withExtension: "json"))
         let data = try Data(contentsOf: url)
-        // The bytes of the proxy's copy (idle-proxy/test/fixtures/xwing-draft06-vectors.json).
+        // The bytes of the proxy's copy of the same file.
         #expect(hex(Data(SHA256.hash(data: data))) == "2803aa73b7ac862636dfa5ac0389b8d7d4224d2422dc507dd4c5909e8338f839")
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let vectors = try #require(object["vectors"] as? [[String: String]])

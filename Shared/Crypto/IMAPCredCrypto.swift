@@ -40,7 +40,8 @@ import CryptoKit
 
 enum IMAPCredCryptoError: Error {
     case invalidContext
-    /// The shipped proxy key is not a 1216-byte X-Wing public key. A build
+    /// The shipped proxy key is not 1216 bytes of base64 (a 1216-byte value
+    /// CryptoKit rejects throws CryptoKit's own error, with the same effect). A build
     /// problem: the subscribe fails without sending anything, and the
     /// shipped-key test (`shippedProxyKeySeals`) catches it before release.
     case invalidProxyKey
