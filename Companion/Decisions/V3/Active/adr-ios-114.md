@@ -519,7 +519,10 @@ same AI result, kept as long as the email itself is shown.
      `ChatSuggestionBubble`): a gray "or", then the reply in the link's blue, a little bolder, and a
      chevron (`ChatSuggestionConfig.alternativeLead`, `alternativeChevron`); VoiceOver reads
      "Or reply: <reply>" (`alternativeLabel`). A long reply wraps to a second line
-     (`alternativeLineLimit`). It shows only while the field is empty and signed in, never in the
+     (`alternativeLineLimit`). *Amended 2026-12-03 (owner's simulator smoke):* the chevron is gone
+     ("serves no purpose"; `alternativeChevron` deleted), and "or" and the reply are two texts side
+     by side, so a wrapped line starts under the reply's first word, not under "or"
+     (`alternativeLeadGap`; the block stays on the ghost's right edge; ios#1723; pinned by `ChatAlternativeLinkLayoutTests`). It shows only while the field is empty and signed in, never in the
      tutorial or while a dictation is under way, and only with an AI Suggestion that has one
      (`ChatThreadView.alternativeLink`); it reads the field's words itself (`ChatFieldWords`), so
      a keystroke redraws the line and not the chat, and a tap never replaces words the user wrote.
@@ -1760,7 +1763,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      opposite of the body), shown as "alt: " under the field while the AI Suggestion shows
      (`ChatReplyField.alternative(shown:)`); with none there is no line, and the configured
      examples are deleted (decision 10, *The closed field's words are the user's own message*).
-     Since the same day's mock E3 it shows under the AI Suggestion instead, as "or <reply> ›"
+     Since the same day's mock E3 it shows under the AI Suggestion instead, as "or <reply> ›" (no chevron since 2026-12-03)
      (`ChatAlternativeLink`, decision 10's amendment).
    - **The tutorial's practice edit is a whole compose result.** `TutorialChatScript.editedReply`
      returns the edited reply with its text version (`ReplyResult`), passed through the card's edit

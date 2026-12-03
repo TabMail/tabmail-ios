@@ -256,8 +256,9 @@ struct ChatSuggestionBubble: View {
 }
 
 /// The other reply that came with the AI Suggestion (`ChatReplyField.alternative`), as a light line
-/// under the ghost's caption: a gray "or", then the reply in blue, and a chevron (ADR-IOS-114
-/// decision 10; owner 2026-11-26, mock E3). A tap puts the reply in the field, ready to edit or
+/// under the ghost's caption: a gray "or", then the reply in blue (ADR-IOS-114 decision 10; owner
+/// 2026-11-26, mock E3; no chevron since the owner's smoke on 2026-12-03). A reply that wraps keeps
+/// its lines aligned with its own start, after "or". A tap puts the reply in the field, ready to edit or
 /// send (`put`); it never sends, and the ghost keeps its own tap. It shows only while the field is
 /// empty, so a tap never replaces the user's own words. It reads them here, in its own view, so a
 /// keystroke redraws this line and not the chat. The chat gives none while a dictation is under
@@ -271,23 +272,26 @@ struct ChatAlternativeLink: View {
     var body: some View {
         if ChatFieldWords.shared.fill(for: wordsKey).words.isEmpty {
             Button(action: put) {
-                Text("\(lead) \(Text(reply).fontWeight(.medium)) \(ChatSuggestionConfig.alternativeChevron)")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.accent)
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(ChatSuggestionConfig.alternativeLineLimit)
-                    .contentShape(Rectangle())
+                // "or" and the reply side by side, so a wrapped line starts under the reply's first
+                // word, not under "or" (owner smoke 2026-12-03); the block stays at the row's trailing edge.
+                HStack(alignment: .firstTextBaseline, spacing: ChatSuggestionConfig.alternativeLeadGap) {
+                    Text(ChatSuggestionConfig.alternativeLead)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize()
+                    Text(reply)
+                        .fontWeight(.medium)
+                        .foregroundStyle(Theme.accent)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(ChatSuggestionConfig.alternativeLineLimit)
+                }
+                .font(.footnote)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(ChatSuggestionConfig.alternativeLabel(reply))
             .accessibilityHint("Puts it in the field")
             .accessibilityIdentifier(Self.linkId)
         }
-    }
-
-    /// The gray "or"; the rest of the line takes the link's blue.
-    private var lead: Text {
-        Text(ChatSuggestionConfig.alternativeLead).foregroundStyle(Theme.textSecondary)
     }
 
     /// The line, as tests find it.

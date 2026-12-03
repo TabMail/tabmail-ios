@@ -279,13 +279,14 @@ enum ChatSuggestionConfig {
 
     /// The line under the ghost's line for the other reply that came with the AI Suggestion
     /// (`ChatReplyField.alternative`, `ChatAlternativeLink`): a gray "or", then the reply in blue,
-    /// a little bolder, and a chevron (owner 2026-11-26, mock E3). VoiceOver reads
-    /// "Or reply: <reply>", without the chevron.
+    /// a little bolder (owner 2026-11-26, mock E3; its chevron removed at the owner's smoke on
+    /// 2026-12-03). VoiceOver reads "Or reply: <reply>".
     static let alternativeLead = "or"
-    static let alternativeChevron = "›"
     static func alternativeLabel(_ alternative: String) -> String { "Or reply: \(alternative)" }
     /// The link's room above it, under the ghost's line.
     static let alternativeGap: CGFloat = 8
+    /// The room between the gray "or" and the reply, about one space of the link's font.
+    static let alternativeLeadGap: CGFloat = 4
     /// The link's lines before its end is cut; the reply is at most ten words.
     static let alternativeLineLimit = 2
 }
