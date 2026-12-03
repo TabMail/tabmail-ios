@@ -148,6 +148,17 @@ count, the engine versions, and every disagreement. Regenerate, never edit by ha
 
 ---
 
+## X-Wing fixtures (`XWing/`)
+
+`xwing-draft06-vectors.json` holds the test vectors of
+[draft-connolly-cfrg-xwing-kem-06](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-06),
+Appendix C (seed, public key, encapsulation randomness, ciphertext, shared secret), copied byte for byte. The
+backend's copy of the same file has the same SHA-256, which the iOS test pins
+(`2803aa73b7ac862636dfa5ac0389b8d7d4224d2422dc507dd4c5909e8338f839`), so both sides check their X-Wing against the
+same vectors. Never edit by hand.
+
+---
+
 ## Update protocol
 
 When Gmail/Graph change schemas, or a new RFC is relevant:
