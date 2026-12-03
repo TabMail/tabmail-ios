@@ -98,6 +98,13 @@ without creating a Supabase user. Implemented in three layers:
    returns empty results rather than running the LLM, even if upstream
    short-circuit logic ever changes.
 
+   *Amendment 2026-12-03 (chat view):* every seeded email holds what the live AI steps would
+   store for it, nothing more: an Inbox email from a person has a tag and a full suggestion (body,
+   text message and its other reply, `changeCommand`), cached; an Inbox email from a no-reply sender
+   has a tag and the filtered sentinel, which is not cached (`AccountManager.storeSuggestion`); any
+   other folder has the chat summary only, and a draft nothing (`ActiveAIQueue.chatSummaryAllowed`).
+   Pinned per email by `DemoSeedLiveParityTests`.
+
 **LLM call accounting:** the user-visible 50-call cap lives
 on iOS (`DemoModeStore.callsConsumed` in UserDefaults, persisting per
 install). Counter is decremented at three chokepoints — and only there:

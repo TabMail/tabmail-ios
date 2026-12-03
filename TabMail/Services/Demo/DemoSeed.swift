@@ -178,13 +178,18 @@ enum DemoSeed {
         /// The chat view's bubble (`summaryTextMessage`) and AI Suggestion (`replyTextMessage`).
         var textMessage: String? = nil
         var replyText: String? = nil
+        /// The suggestion's other reply, one line going the other way (`ReplyResult.changeCommand`,
+        /// the chat's line under the AI Suggestion).
+        var changeCommand: String? = nil
         var cc: String = ""
         /// Messages of one thread share a key (`computedThreadId`); nil stands alone.
         var thread: String? = nil
         /// The seeded message this one replies to (`demo-msg-<n>`).
         var inReplyTo: String? = nil
         /// The seeded AI Suggestion, one value (`MessageHeader.suggestion`).
-        var suggestion: ReplyResult? { replyBody.map { ReplyResult(body: $0, textMessage: replyText) } }
+        var suggestion: ReplyResult? {
+            replyBody.map { ReplyResult(body: $0, textMessage: replyText, changeCommand: changeCommand) }
+        }
         /// Moves the date this many hours back, to order a thread's emails on one day.
         var hoursEarlier: Int = 0
     }
@@ -207,7 +212,8 @@ enum DemoSeed {
             reminderTime: "17:00",
             reminderContent: "Send Q1 actuals + Q2 projections to Maya",
             textMessage: "Can you send me your team's Q1 actuals and Q2 projections by Friday? Headcount, tooling and contractors.",
-            replyText: "Sure, I'll send them by Thursday."
+            replyText: "Sure, I'll send them by Thursday.",
+            changeCommand: "Can I send them Monday instead?"
         ),
         SeededMessage(
             path: "INBOX",
@@ -223,6 +229,7 @@ enum DemoSeed {
             daysAgo: 2,
             textMessage: "Found two flights for the weekend: 5pm or 6:30pm, both about $240. Which one?",
             replyText: "Let's take the 5pm, I'll book my half tonight.",
+            changeCommand: "Let's take the 6:30pm for the better seats.",
             thread: "trip",
             inReplyTo: "demo-msg-16"
         ),
@@ -248,12 +255,11 @@ enum DemoSeed {
             to: demoEmail,
             body: "<p>tabmail-ios PR #1247 — \"Refactor InboxViewModel actor isolation\" by @devuser is ready for review. <a>View PR</a></p>",
             isRead: false, isFlagged: false,
-            action: .reply,
-            summaryBlurb: "Sarah opened PR #1247 to refactor InboxViewModel actor isolation — ready for your review.",
-            replyBody: "Reviewed — looks great, just left two minor comments on the dispatch order. LGTM after those.",
+            action: .archive,
+            summaryBlurb: "@devuser opened PR #1247 to refactor InboxViewModel actor isolation — ready for your review.",
+            replyBody: nil,
             daysAgo: 1,
-            textMessage: "PR #1247, the actor isolation refactor, is ready for your review.",
-            replyText: "Reviewed, two small comments. LGTM after those."
+            textMessage: "PR #1247, the actor isolation refactor, is ready for your review."
         ),
         SeededMessage(
             path: "INBOX",
@@ -285,7 +291,8 @@ enum DemoSeed {
             reminderTime: "20:00",
             reminderContent: "Call Mom (20 min)",
             textMessage: "Dad's surgery went well! Call me when you have 20 minutes?",
-            replyText: "So glad! I'll call you tonight around 8."
+            replyText: "So glad! I'll call you tonight around 8.",
+            changeCommand: "So glad! Can we talk this weekend?"
         ),
         SeededMessage(
             path: "INBOX",
@@ -318,6 +325,7 @@ enum DemoSeed {
             reminderContent: "RSVP for offsite + book hotel",
             textMessage: "Agenda's attached. Can you RSVP by Wednesday and say a few words on day one?",
             replyText: "Thanks Priya, I'm in, and happy to say a few words on day one.",
+            changeCommand: "Thanks Priya, I'm in, but I'd rather skip the talk.",
             cc: samLeeAddress,
             thread: "offsite",
             inReplyTo: "demo-msg-14"
@@ -413,9 +421,11 @@ enum DemoSeed {
             isRead: true, isFlagged: false,
             action: ActionTag.none,
             summaryBlurb: "Sam will book a hotel block for the offsite once the dates are final.",
-            replyBody: nil,
+            replyBody: "Thanks Sam, that works for me.\n\nAlex",
             daysAgo: 6,
             textMessage: "I'll book a hotel block for everyone once the dates are final.",
+            replyText: "Thanks Sam, that works for me.",
+            changeCommand: "I'll book my own room, thanks.",
             cc: "priya@workmail.example",
             thread: "offsite"
         ),
@@ -489,12 +499,11 @@ enum DemoSeed {
             header.tagSortOrder = m.action?.sortOrder ?? 99
             header.summaryBlurb = m.summaryBlurb
             header.summaryTextMessage = m.textMessage
-            // Empty-string sentinel = "reply pipeline ran, no reply needed"
-            // (MessageSnapshot.swift:32). Without this, a tagged demo message
-            // (e.g. .archive / .delete) with no precomputed reply has
-            // `cachedReply == nil` → MessageRowView.showShimmer treats it as
-            // "still computing reply" and renders the AI shimmer forever.
-            if let reply = m.suggestion ?? (m.action != nil ? .filtered : nil) {
+            // As the live reply step leaves it (`AIService.processReply`): it runs only for the
+            // Inbox, and stores the empty-body sentinel ("ran, no reply needed") for a no-reply
+            // sender. Without the sentinel a tagged message with no reply reads as "still
+            // computing" (`MessageRowView.showShimmer`) and shimmers forever.
+            if let reply = m.suggestion ?? (folder.role == .inbox && EmailFilter.isNoReply(m.fromAddress) ? .filtered : nil) {
                 _ = header.replaceSuggestion(with: reply, ifStill: nil)
             }
             // Email reminders — ReminderBuilder picks these up and renders
