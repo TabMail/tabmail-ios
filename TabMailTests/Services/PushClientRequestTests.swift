@@ -110,7 +110,7 @@ struct PushClientRequestTests {
         let body = try #require(JSONSerialization.jsonObject(with: sent.body) as? [String: Any])
         #expect(body["protocolVersion"] as? Int == 2)
         #expect(body["deviceId"] as? String == "device-a")
-        #expect((body["credsCiphertext"] as? String)?.hasPrefix("v3:") == true)
+        #expect((body["credsCiphertext"] as? String)?.hasPrefix("v4:") == true)
         #expect(String(decoding: sent.body, as: UTF8.self).contains("synthetic-password") == false)
         // What the proxy would open, authenticated by the fields this request carries.
         let opened = try SyntheticProxyKey.openSentBody(sent.body, with: recipient)

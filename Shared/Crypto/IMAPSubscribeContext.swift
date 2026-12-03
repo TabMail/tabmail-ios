@@ -34,7 +34,7 @@ struct IMAPSubscribeContext: Codable, Sendable, Equatable {
     /// The returned data is transient and must never become persisted retry work.
     func requestBody(credentialEnvelope: String) throws -> Data {
         _ = try credentialContext()
-        guard credentialEnvelope.hasPrefix("v3:"), credentialEnvelope.utf8.count > 3,
+        guard credentialEnvelope.hasPrefix("v4:"), credentialEnvelope.utf8.count > 3,
               credentialEnvelope.utf8.count <= 65_536 else {
             throw IMAPCredCryptoError.invalidContext
         }

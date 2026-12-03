@@ -6,32 +6,35 @@ import CryptoKit
 import Foundation
 @testable import TabMail
 
-/// Synthetic proxy key pairs (SHA-256 of fixed labels, the same pair the proxy's tests use)
-/// and an opener that reads a sent subscribe request the way the proxy does.
+/// Synthetic proxy key pairs (X-Wing seeds = SHA-256 of fixed labels, the same pair the
+/// proxy's tests use) and an opener that reads a sent subscribe request the way the proxy does.
 enum SyntheticProxyKey {
     enum OpenError: Error { case malformed, body }
 
-    static func key(_ label: String) throws -> Curve25519.KeyAgreement.PrivateKey {
-        try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(SHA256.hash(data: Data(label.utf8))))
+    /// The X-Wing encapsulated key's length.
+    static let encapsulatedKeyBytes = 1120
+
+    static func key(_ label: String) throws -> XWingMLKEM768X25519.PrivateKey {
+        try XWingMLKEM768X25519.PrivateKey(seedRepresentation: Data(SHA256.hash(data: Data(label.utf8))), publicKey: nil)
     }
 
-    static func a() throws -> Curve25519.KeyAgreement.PrivateKey { try key("tabmail-hpke-test-key-a") }
-    static func b() throws -> Curve25519.KeyAgreement.PrivateKey { try key("tabmail-hpke-test-key-b") }
+    static func a() throws -> XWingMLKEM768X25519.PrivateKey { try key("tabmail-hpke-test-key-a") }
+    static func b() throws -> XWingMLKEM768X25519.PrivateKey { try key("tabmail-hpke-test-key-b") }
 
     /// The base64 form `IMAPCredCrypto.sealingKey` takes.
-    static func encoded(_ key: Curve25519.KeyAgreement.PrivateKey) -> String {
+    static func encoded(_ key: XWingMLKEM768X25519.PrivateKey) -> String {
         key.publicKey.rawRepresentation.base64EncodedString()
     }
 
-    /// Opens a v3 envelope with `key`, taking the key id, encapsulated key and sealed bytes
+    /// Opens a v4 envelope with `key`, taking the key id, encapsulated key and sealed bytes
     /// from the wire. It does not pick a key by id, so another key reaches the HPKE open.
-    static func open(_ wire: String, with key: Curve25519.KeyAgreement.PrivateKey, aad: Data) throws -> Data {
-        guard wire.hasPrefix("v3:"), let packed = Data(base64Encoded: String(wire.dropFirst(3))),
-              packed.count > 8 + 32 + 16 else { throw OpenError.malformed }
-        var recipient = try HPKE.Recipient(privateKey: key, ciphersuite: .Curve25519_SHA256_ChachaPoly,
+    static func open(_ wire: String, with key: XWingMLKEM768X25519.PrivateKey, aad: Data) throws -> Data {
+        guard wire.hasPrefix("v4:"), let packed = Data(base64Encoded: String(wire.dropFirst(3))),
+              packed.count > 8 + encapsulatedKeyBytes + 16 else { throw OpenError.malformed }
+        var recipient = try HPKE.Recipient(privateKey: key, ciphersuite: .XWingMLKEM768X25519_SHA256_AES_GCM_256,
             info: IMAPCredCrypto.envelopeInfo(keyId: Data(packed.prefix(8))),
-            encapsulatedKey: Data(packed.dropFirst(8).prefix(32)))
-        return try recipient.open(Data(packed.dropFirst(40)), authenticating: aad)
+            encapsulatedKey: Data(packed.dropFirst(8).prefix(encapsulatedKeyBytes)))
+        return try recipient.open(Data(packed.dropFirst(8 + encapsulatedKeyBytes)), authenticating: aad)
     }
 
     /// The authenticated data assembled from a sent request body's own fields, in the
@@ -47,7 +50,7 @@ enum SyntheticProxyKey {
     }
 
     /// Opens the credentials a sent subscribe body carries, authenticated by that body's fields.
-    static func openSentBody(_ data: Data, with key: Curve25519.KeyAgreement.PrivateKey) throws -> IMAPCredPayload {
+    static func openSentBody(_ data: Data, with key: XWingMLKEM768X25519.PrivateKey) throws -> IMAPCredPayload {
         guard let body = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let wire = body["credsCiphertext"] as? String else { throw OpenError.body }
         return try JSONDecoder().decode(IMAPCredPayload.self, from: open(wire, with: key, aad: aad(ofBody: body)))
