@@ -34,11 +34,9 @@ struct ChatBubbleNameLineLayoutTests {
         defer { host.window.isHidden = true }
         let drawn = Self.inkFrames(in: host.window)
         try #require(!drawn.isEmpty, "nothing was drawn")
-        // The column starts right of the avatar, where the bubble and its sender line start.
-        let avatarRight = try #require(drawn.min { $0.minX < $1.minX }).maxX
-        let content = drawn.filter { $0.minX >= avatarRight }
-        let start = try #require(content.map(\.minX).min())
-        for frame in content {
+        // The column starts at the avatar, which starts the sender line, at the bubble's leading edge.
+        let start = try #require(drawn.map(\.minX).min())
+        for frame in drawn {
             #expect(frame.maxX <= start + Self.column + 0.5,
                     "drawn past the bubble column (\(start)...\(start + Self.column)): \(frame)")
             #expect(frame.maxX <= Self.screenWidth + 0.5, "drawn off the screen: \(frame)")
