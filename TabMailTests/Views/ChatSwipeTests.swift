@@ -335,6 +335,10 @@ struct ChatSwipeTests {
         #expect(text.contains(".lineLimit(1) .minimumScaleFactor(ChatViewLayout.swipeLabelMinScale)"), "a label never wraps")
         #expect(!text.contains(".lineLimit(2)"))
         #expect(ChatViewLayout.swipeFullIconScale > 1)
+        #expect(ChatViewLayout.swipeCircleSize * ChatViewLayout.swipeFullIconScale <= ChatViewLayout.swipeButtonWidth,
+                "the grown icon stays inside its own button's width, clear of the button beside it")
+        #expect(ChatViewLayout.swipeFullIconSpringDamping > 0 && ChatViewLayout.swipeFullIconSpringDamping < 1,
+                "the icon pops a little as it grows")
         #expect(ChatViewLayout.swipeLabelMinScale > 0 && ChatViewLayout.swipeLabelMinScale < 1)
     }
 
