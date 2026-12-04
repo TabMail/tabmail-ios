@@ -28,6 +28,8 @@ import Testing
 ///  6. A chat reply offer is never lost to its ordinary twin: one in flight hands the offer back
 ///     as a chat REPLY job once it ends without a text message, and a pending one is upgraded and
 ///     then asks the model, not the peer.
+///  7. A newest email without its body gets no chat reply job (it would find no body text and
+///     retry): the walk leaves it for a later walk, and an open asks for its body once.
 @Suite("Chat reply text backfill", .serialized, .processGlobalState)
 struct ChatReplyTextBackfillTests {
     private static let account = "reply-backfill"
@@ -454,5 +456,64 @@ struct ChatReplyTextBackfillTests {
                 #expect(http.recordedCalls().count == 1, "one model call: \(http.recordedCalls().count)")
             }
         }
+    }
+
+    // MARK: - 7. Only with its body
+
+    @Test("A newest email without its body gets no chat reply job: the walk leaves it for a later walk and an open asks for its body once")
+    func bodylessNewestAsksForTheBodyNotTheModel() async throws {
+        let now = Date()
+        let inbox = Self.header("bodyless-inbox", reply: Self.fullReply, date: now.addingTimeInterval(-600))
+        // Its summary is made, so only the reply branch can ask for the body.
+        var newest = Self.header("bodyless-newest", folder: "Archive", reply: Self.oldReply,
+                                 inReplyTo: inbox.rfc822MessageId, date: now)
+        newest.bodyComplete = false
+        // Neither summary nor reply made: both branches want the body, and it is asked once.
+        var bare = Self.header("bodyless-bare", folder: "Archive", reply: Self.oldReply)
+        bare.bodyComplete = false
+        bare.summaryBlurb = nil
+        bare.summaryTextMessage = nil
+        try await Self.withRows([inbox, newest, bare]) { pool in
+            try await ChatSummaryExecutionTests.withAIOn {
+                #expect(ActiveAIQueue.chatReplyWanted(newest), "control: its old reply is not done for the chat")
+                let walk = try ActiveAIQueue.chatWalkCandidates(pool: pool)
+                #expect(walk.replies.isEmpty, "no reply job without the body: \(walk.replies.map(\.headerId))")
+
+                let queue = ActiveAIQueue()
+                await queue.setDispatchSuppressedForTesting(true)
+                let requested = RequestedBodies()
+                for email in [newest, bare] {
+                    await queue.enqueueChatSummaries([email], newestId: email.id, requestBodies: { headers in
+                        await requested.add(headers.map(\.id))
+                    })
+                }
+                let queued = await Self.queuedChatReplies(queue)
+                #expect(queued.isEmpty, "no chat reply job without the body: \(queued)")
+                let asked = await requested.ids
+                #expect(asked == [newest.id, bare.id], "each body asked for once, at the front: \(asked)")
+            }
+        }
+    }
+
+    /// The bodies `enqueueChatSummaries` asked for, in order.
+    private actor RequestedBodies {
+        var ids: [String] = []
+        func add(_ more: [String]) { ids += more }
+    }
+
+    @Test("Source fence: the shown chat names its newest email for a reply only through newestForReply")
+    func openNamesTheNewestThroughNewestForReply() throws {
+        let source = try String(contentsOf: Self.chatViewSource, encoding: .utf8)
+        #expect(source.contains("let newestId = thread.newestForReply?.id"))
+        #expect(source.contains("enqueueChatSummaries(scope, newestId: newestId)"))
+        #expect(!source.contains("newestId: thread.newest"), "never the newest the user wrote")
+    }
+
+    private static var chatViewSource: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Services
+            .deletingLastPathComponent() // TabMailTests
+            .deletingLastPathComponent() // repo root
+            .appendingPathComponent("TabMail/Views/Chat/ChatThreadView.swift")
     }
 }

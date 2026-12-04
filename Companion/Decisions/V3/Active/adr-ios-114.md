@@ -161,7 +161,7 @@ same AI result, kept as long as the email itself is shown.
    `ActiveAIQueue.textlessChatJobs`, and `jobCompleted` retires it (`.answeredWithoutTextMessage`,
    `abandonWithoutCompletion`). The open, the walk and the drain all skip a job in
    that set, and so do the shown chat's database observation and its re-checks (decision 9)
-   (`enqueueChatSummaryJobs`, `retiredForProcess`). `rearmUnattributableJobs`, which runs
+   (`enqueueChatJobs`, was `enqueueChatSummaryJobs`; `retiredForProcess`). `rearmUnattributableJobs`, which runs
    at every sync start (launch, foreground return, every push wake, background refresh) and on
    suspension recovery, does not clear it: a sync cannot change the model's answer. The set starts
    empty in a new process, and AI re-enable (`ActiveAIQueue.aiReenabled`) empties it; nothing else
@@ -194,7 +194,9 @@ same AI result, kept as long as the email itself is shown.
    its text message (`ActiveAIQueue.replyDone`, the one reply-done check, asked through `jobDone`),
    and the walk (`chatWalkCandidates`, from the same rows it already reads: each thread's newest
    email) and an opened chat (`enqueueChatSummaries(_:newestId:)`, the newest the chat names) ask
-   for it when it lacks one (`chatReplyWanted`), in any folder but Drafts, as for summaries. The
+   for it when it lacks one (`chatReplyWanted`), in any folder but Drafts, as for summaries (so a
+   newest email outside the Inbox with no suggestion at all now gets one asked, Trash and Spam
+   included when the chat was opened from there, as for summaries). The
    same guards: a no-reply sender and an email confirmed to have no content (the local no-content
    summary: no body text to reply to) are done for the chat (a sentinel or peer reply stands; the
    chat shows none for them), the filtered sentinel is done, the user's own email is never asked
