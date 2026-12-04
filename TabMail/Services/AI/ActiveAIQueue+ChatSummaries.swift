@@ -9,8 +9,8 @@ import GRDB
 /// its re-checks, a row coming on screen) and the background walk ask the queue for: summaries with
 /// their text messages, and the AI Suggestion of each thread's newest email with its text message.
 extension ActiveAIQueue {
-    /// Whether a chat summary may be asked for this email: never for a draft. A draft's text is the
-    /// user's unsent words, and they never leave the device for a summary (ADR-IOS-114 decision 8),
+    /// Whether a chat job (a summary or a reply) may be asked for this email: never for a draft. A
+    /// draft's text is the user's unsent words, and they never leave the device (ADR-IOS-114 decision 8),
     /// whichever caller asks: the shown chat (its open, its database observation and its re-checks,
     /// an email joining it), a row coming on screen, the walk or a twin's hand-back. Decided from
     /// the email's OWN folder role, read with the row, so it never depends on what a screen loaded
@@ -36,7 +36,8 @@ extension ActiveAIQueue {
     /// `newestId`: the thread's newest email, when the caller passes it among `members`. Its AI
     /// Suggestion is asked for too, after the summaries, when it lacks one with a text message
     /// (`replyDone`), unless it is the user's own email (`EmailFilter.isSelfSent`: the chat shows no
-    /// suggestion on the user's turn). A suggestion stored before the text message existed is asked
+    /// suggestion on the user's turn). The caller passes it only when the chat does not count the
+    /// email as the user's own (`ChatThread.newestForReply`, whose `isOwn` also knows a Sent folder). A suggestion stored before the text message existed is asked
     /// for again this way (ADR-IOS-114 decision 8). Without its body it goes to the body queue as above.
     func enqueueChatSummaries(
         _ members: [MessageHeader],
@@ -81,9 +82,12 @@ extension ActiveAIQueue {
     }
 
     /// Whether the chat asks for the AI Suggestion of a thread's newest email: it lacks one with
-    /// a text message (`replyDone`), and it is not the user's own (`EmailFilter.isSelfSent`: the
-    /// chat shows no suggestion on the user's turn, and `processReply` filters it). Read outside
-    /// any database read: the address set may be loaded from the database on first use.
+    /// a text message (`replyDone`), and it is not from one of the user's addresses
+    /// (`EmailFilter.isSelfSent`: the chat shows no suggestion on the user's turn, and
+    /// `processReply` filters it). An email in a Sent folder sent from an alias is the user's own
+    /// too: each caller leaves it out by its folder (the walk's Sent folder ids, the open's
+    /// `ChatThread.newestForReply`). Read outside any database read: the address set may be loaded from the database
+    /// on first use.
     nonisolated static func chatReplyWanted(_ newest: MessageHeader) -> Bool {
         !replyDone(newest, forChat: true) && !EmailFilter.isSelfSent(newest.fromAddress)
     }
@@ -127,20 +131,25 @@ extension ActiveAIQueue {
     /// (launch, each foreground return and foreground poll, every push wake, BGAppRefresh and
     /// BGProcessing), AI re-enable and the AI redrives; never on drain.
     ///
-    /// From the same rows, each thread's newest email gets a reply job when it has its body and the
-    /// chat wants its AI Suggestion (`chatReplyWanted`), as an open asks for it: a suggestion stored
-    /// before the text message existed is asked for again (ADR-IOS-114 decision 8). No other read.
+    /// From the same rows, each thread's newest email gets a reply job when it has its body, is not
+    /// in a Sent folder (the user's own, an alias's included, as the chat's `isOwn` counts it) and
+    /// the chat wants its AI Suggestion (`chatReplyWanted`), as an open asks for it: a suggestion
+    /// stored before the text message existed is asked for again (ADR-IOS-114 decision 8). The
+    /// folder read that finds the Drafts folders finds the Sent folders too. No other read.
     nonisolated static func chatWalkCandidates(pool: DatabasePool) throws -> ChatWalk {
-        let (inbox, draftFolderIds) = try pool.read { db in
+        let (inbox, draftFolderIds, sentFolderIds) = try pool.read { db in
             let rows = try MessageHeader.fetchAll(db, sql: """
                 SELECT * FROM messageHeader
                 WHERE isInInbox = 1
                 ORDER BY date DESC, id DESC
                 LIMIT ?
             """, arguments: [SyncConfig.maxRecentEmails])
-            let drafts = try String.fetchAll(db, Folder.select(Column("id"))
-                .filter(Column("role") == FolderRole.drafts.rawValue))
-            return (rows, Set(drafts))
+            let folders = try Row.fetchAll(db, Folder.select(Column("id"), Column("role"))
+                .filter([FolderRole.drafts.rawValue, FolderRole.sent.rawValue].contains(Column("role"))))
+            let ids: (FolderRole) -> Set<String> = { role in
+                Set(folders.filter { ($0["role"] as String?) == role.rawValue }.map { $0["id"] as String })
+            }
+            return (rows, ids(.drafts), ids(.sent))
         }
         var seen = Set<String>()
         var members: [MessageHeader] = []
@@ -168,7 +177,7 @@ extension ActiveAIQueue {
                 .filter { $0.bodyComplete && !Self.summaryDone($0, forChat: true) }
                 .map { Self.chatJob($0, .summary) },
             replies: newestOfThreads
-                .filter { $0.bodyComplete && Self.chatReplyWanted($0) }
+                .filter { $0.bodyComplete && !sentFolderIds.contains($0.folderId) && Self.chatReplyWanted($0) }
                 .map { Self.chatJob($0, .reply) })
     }
 }

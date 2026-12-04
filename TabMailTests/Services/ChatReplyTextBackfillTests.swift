@@ -17,12 +17,17 @@ import Testing
 ///     message, which the chat's ghost shows (`ChatReplyField.shown`). An email whose suggestion
 ///     already has its text message gets no job.
 ///  2. Never asked for: a no-reply sender (its filtered sentinel or peer reply stands), the user's own
-///     email, the filtered sentinel, and an email the opened chat does not name as its newest.
+///     email (from an account address, or in a Sent folder from an alias), the filtered sentinel, an
+///     email confirmed to have no content (no body text to reply to: asking would retry forever), a
+///     draft, and an email the opened chat does not name as its newest.
 ///  3. A chat reply the model answers without a text message costs one model call per process,
 ///     however often the chat asks; AI re-enable asks once more.
 ///  4. A chat reply job asks the model, never a Device Sync peer, whose reply has none: over an old
 ///     reply, and over a peer reply written by the same job's peer check.
 ///  5. The ordinary (Thunderbird-parity) reply job is unchanged: an old suggestion finishes it.
+///  6. A chat reply offer is never lost to its ordinary twin: one in flight hands the offer back
+///     as a chat REPLY job once it ends without a text message, and a pending one is upgraded and
+///     then asks the model, not the peer.
 @Suite("Chat reply text backfill", .serialized, .processGlobalState)
 struct ChatReplyTextBackfillTests {
     private static let account = "reply-backfill"
@@ -31,14 +36,15 @@ struct ChatReplyTextBackfillTests {
 
     private static func header(
         _ uid: String, folder: String = "INBOX", fromAddress: String = "sender@example.com",
-        reply: ReplyResult? = nil
+        reply: ReplyResult? = nil, inReplyTo: String? = nil, date: Date = Date()
     ) -> MessageHeader {
         var header = MessageHeader(
             messageId: uid, subject: "Lunch \(uid)", from: "Sender", fromAddress: fromAddress,
-            to: "\(account)@example.com", date: Date(), snippet: "",
+            to: "\(account)@example.com", date: date, snippet: "",
             folderId: MessageIdentity.folderId(accountId: account, folderPath: folder),
             accountId: account, folderPath: folder, isInInbox: folder == "INBOX")
         header.rfc822MessageId = "<\(uid)@example.com>"
+        header.inReplyTo = inReplyTo
         header.headerComplete = true
         header.bodyComplete = true
         // Summary and action are made, so every model call counted is a reply's.
@@ -76,7 +82,7 @@ struct ChatReplyTextBackfillTests {
         Set(await queue.queuedJobsForTesting.filter { $0.jobType == .reply && $0.forChat }.map(\.headerId))
     }
 
-    /// The installed database with the account, its Inbox and Archive, `rows` inserted and each
+    /// The installed database with the account, its Inbox, Archive, Sent and Drafts, `rows` inserted and each
     /// one's body indexed; runs `body`, then removes the index entries and the database.
     private static func withRows(
         _ rows: [MessageHeader], _ body: (DatabasePool) async throws -> Void
@@ -89,6 +95,8 @@ struct ChatReplyTextBackfillTests {
         _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .gmail, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: account, path: "INBOX", role: .inbox, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: account, path: "Archive", role: .archive, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "Sent", role: .sent, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "Drafts", role: .drafts, pool: pool)
         EmailFilter.invalidateUserEmailCache()
         try await pool.write { db in for row in rows { try row.insert(db) } }
         for row in rows { try await ChatSummaryExecutionTests.index(row, body: "Lunch on Tuesday?") }
@@ -192,13 +200,18 @@ struct ChatReplyTextBackfillTests {
 
     // MARK: - 2. Never asked for
 
-    @Test("No chat reply is asked for a no-reply sender, the user's own email or the filtered sentinel, by the walk or an open")
+    @Test("No chat reply is asked for a no-reply sender, the user's own email, the filtered sentinel or an email with no content, by the walk or an open")
     func neverAskedForSendersWithNoSuggestion() async throws {
         let noReplyOld = Self.header("noreply-old", fromAddress: "noreply@example.com", reply: Self.oldReply)
         let noReplyNone = Self.header("noreply-none", fromAddress: "no-reply@example.com")
         let own = Self.header("own", fromAddress: "\(Self.account)@example.com", reply: Self.oldReply)
         let sentinel = Self.header("sentinel", reply: .filtered)
-        let rows = [noReplyOld, noReplyNone, own, sentinel]
+        // Confirmed to have no content (a subject-only email): the body fetch wrote the local
+        // no-content summary and no suggestion; there is no body text to reply to.
+        var noContent = Self.header("no-content")
+        noContent.summaryBlurb = MessageHeader.noContentSummary
+        noContent.summaryTextMessage = nil
+        let rows = [noReplyOld, noReplyNone, own, sentinel, noContent]
         try await Self.withRows(rows) { pool in
             let http = Self.replyBackend(textMessage: Self.replyText)
             defer { http.close() }
@@ -219,9 +232,85 @@ struct ChatReplyTextBackfillTests {
                 #expect(queued.isEmpty, "no chat reply job: \(queued)")
                 #expect(http.recordedCalls().isEmpty)
                 // The done rule agrees, so a chat job queued another way stops at its first check.
-                for row in [noReplyOld, noReplyNone, sentinel] {
+                for row in [noReplyOld, noReplyNone, sentinel, noContent] {
                     #expect(ActiveAIQueue.replyDone(row, forChat: true), "\(row.messageId): done for the chat")
                 }
+                // A chat reply job queued anyway (before the body fetch found no content) finishes
+                // at its first check instead of retrying with no body text, forever.
+                #expect(await queue.jobVerifiedCompleteForTesting(Self.chatReplyJob(noContent)),
+                        "a no-content email's chat reply job is finished")
+            }
+        }
+    }
+
+    @Test("The user's own email sent from an alias (in a Sent folder) gets no chat reply, from the walk or an open")
+    func aliasSentNewestIsNeverAsked() async throws {
+        let now = Date()
+        let inbox = Self.header("alias-inbox", reply: Self.fullReply, date: now.addingTimeInterval(-600))
+        // The user replied from an alias, not an account address: only its Sent folder says it is theirs.
+        var aliasSent = Self.header("alias-sent", folder: "Sent", fromAddress: "alias@example.com",
+                                    inReplyTo: inbox.rfc822MessageId, date: now)
+        // No summary yet, so the walk's summary job shows it reached this thread.
+        aliasSent.summaryBlurb = nil
+        aliasSent.summaryTextMessage = nil
+        try await Self.withRows([inbox, aliasSent]) { _ in
+            let http = Self.replyBackend(textMessage: Self.replyText)
+            defer { http.close() }
+            try await ChatSummaryExecutionTests.withAIOn {
+                let queue = ActiveAIQueue()
+                await queue.setDispatchSuppressedForTesting(true)
+                #expect(ActiveAIQueue.chatReplyWanted(aliasSent),
+                        "control: by its address alone the alias's email is not the user's")
+
+                await queue.repopulateFromDatabase(chatViewActive: true)
+                let walked = await Self.queuedChatReplies(queue)
+                #expect(walked.isEmpty, "the walk asks no reply for a Sent-folder newest: \(walked)")
+                let summaries = await queue.queuedJobsForTesting.filter { $0.headerId == aliasSent.id && $0.jobType == .summary }
+                #expect(summaries.count == 1, "control: the walk reached the thread and asked the Sent email's summary")
+
+                // The open names the newest only when the chat does not count it as the user's own.
+                let chat = ChatThread(
+                    members: [inbox, aliasSent], replyAddresses: { [$0.fromAddress] },
+                    ownAddresses: ["\(Self.account)@example.com"], draftFolderIds: [],
+                    sentFolderIds: [aliasSent.folderId], unreadAtOpen: [], preferredId: nil)
+                #expect(chat.newest?.id == aliasSent.id, "control: the alias's email is the chat's newest")
+                #expect(chat.newestForReply == nil, "the user's turn: no newest to ask a reply for")
+                let other = ChatThread(
+                    members: [inbox], replyAddresses: { [$0.fromAddress] },
+                    ownAddresses: ["\(Self.account)@example.com"], draftFolderIds: [],
+                    sentFolderIds: [aliasSent.folderId], unreadAtOpen: [], preferredId: nil)
+                #expect(other.newestForReply?.id == inbox.id, "control: someone else's newest is named")
+                #expect(http.recordedCalls().isEmpty)
+            }
+        }
+    }
+
+    @Test("A draft never gets a chat reply: not from the walk, not from an open, and a chat reply job forced onto one stops before the model")
+    func draftNeverGetsAChatReply() async throws {
+        let now = Date()
+        let inbox = Self.header("draft-inbox", reply: Self.oldReply, date: now.addingTimeInterval(-600))
+        let draft = Self.header("draft-newest", folder: "Drafts", reply: Self.oldReply,
+                                inReplyTo: inbox.rfc822MessageId, date: now)
+        try await Self.withRows([inbox, draft]) { pool in
+            let http = Self.replyBackend(textMessage: Self.replyText)
+            defer { http.close() }
+            try await ChatSummaryExecutionTests.withAIOn {
+                let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
+                let queue = ActiveAIQueue()
+                await queue.setDispatchSuppressedForTesting(true)
+
+                await queue.repopulateFromDatabase(chatViewActive: true)
+                let walked = await Self.queuedChatReplies(queue)
+                #expect(walked == [inbox.id], "the thread's newest real email, never the draft: \(walked)")
+
+                await queue.clearForTesting()
+                await queue.enqueueChatSummaries([draft], newestId: draft.id, requestBodies: { _ in })
+                let opened = await Self.queuedChatReplies(queue)
+                #expect(opened.isEmpty, "an open naming the draft asks nothing: \(opened)")
+
+                await queue.executeWholeJobForTesting(Self.chatReplyJob(draft), aiService: service)
+                #expect(http.recordedCalls().isEmpty, "the user's unsent words never reach the model")
+                #expect(try await Self.row(draft, pool)?.suggestion == Self.oldReply, "nothing written")
             }
         }
     }
@@ -305,6 +394,64 @@ struct ChatReplyTextBackfillTests {
                 await queue.executeWholeJobForTesting(job, aiService: service)
                 #expect(http.recordedCalls().isEmpty, "no model call")
                 #expect(try await Self.row(upgraded, pool)?.suggestion == Self.oldReply, "nothing written")
+            }
+        }
+    }
+
+    // MARK: - 6. The ordinary twin
+
+    @Test("A chat reply offer made while its ordinary reply job is in flight comes back as a chat reply job when that job ends without a text message")
+    func chatReplyOfferOutlivesInFlightTwin() async throws {
+        let email = Self.header("twin-in-flight")
+        try await Self.withRows([email]) { pool in
+            try await ChatSummaryExecutionTests.withAIOn {
+                let queue = ActiveAIQueue()
+                await queue.setDispatchSuppressedForTesting(true)
+                await queue.enqueue(headerId: email.id, accountId: email.accountId)
+                let inFlight = await queue.takePendingIntoFlightForTesting()
+                let twin = try #require(inFlight.first { $0.headerId == email.id && $0.jobType == .reply })
+                #expect(!twin.forChat, "control: the in-flight job is the ordinary reply")
+
+                await queue.enqueueChatSummaries([email], newestId: email.id, requestBodies: { _ in })
+                #expect(await Self.queuedChatReplies(queue).isEmpty, "control: the offer waits on its twin")
+                // The twin adopts a Device Sync peer's reply, which has no text message.
+                try await pool.write { db in
+                    try db.execute(sql: "UPDATE messageHeader SET cachedReply = 'A peer reply.', replyTextMessage = NULL WHERE id = ?",
+                                   arguments: [email.id])
+                }
+                await queue.finishInFlightWithNotificationsOffForTesting(twin)
+                let queued = await Self.queuedChatReplies(queue)
+                #expect(queued == [email.id], "the chat's reply offer is asked for once the twin is gone: \(queued)")
+            }
+        }
+    }
+
+    @Test("A pending ordinary reply job upgraded by the chat asks the model, not the peer, and stores the text message")
+    func upgradedPendingReplyAsksTheModel() async throws {
+        let email = Self.header("twin-pending")
+        try await Self.withRows([email]) { pool in
+            let http = Self.replyBackend(textMessage: Self.replyText)
+            defer { http.close() }
+            let peer: AIService.PeerProbe = { keys in
+                Dictionary(uniqueKeysWithValues: keys.map { key in
+                    (key, AICacheResult(summary: nil, action: nil, reply: "A peer reply."))
+                })
+            }
+            try await ChatSummaryExecutionTests.withAIOn {
+                let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: peer)
+                let queue = ActiveAIQueue()
+                await queue.setDispatchSuppressedForTesting(true)
+                await queue.enqueue(headerId: email.id, accountId: email.accountId)
+                await queue.enqueueChatSummaries([email], newestId: email.id, requestBodies: { _ in })
+                let replies = await queue.queuedJobsForTesting.filter { $0.headerId == email.id && $0.jobType == .reply }
+                #expect(replies.count == 1, "the chat offer upgrades the pending reply, never duplicates it")
+                #expect(replies.allSatisfy { $0.forChat && $0.windowExempt })
+
+                await Self.drain(queue, service)
+                let written = try await Self.row(email, pool)
+                #expect(written?.cachedReply == Self.replyBody, "the model's reply, not the peer's")
+                #expect(written?.replyTextMessage == Self.replyText, "with its text message")
+                #expect(http.recordedCalls().count == 1, "one model call: \(http.recordedCalls().count)")
             }
         }
     }

@@ -149,10 +149,14 @@ actor ActiveAIQueue {
     /// text message existed, or adopted from a Device Sync peer, has none (ADR-IOS-114 decision 4),
     /// so the chat asks for it again. Never for a no-reply sender, whose sentinel or peer reply
     /// stands: `processReply` filters such a sender, and the chat shows none for it, so asking
-    /// would retry forever. The ONE reply-done check, asked through `jobDone` and directly by the
-    /// chat requests (`enqueueChatSummaries`, `chatWalkCandidates`).
+    /// would retry forever. Never for an email confirmed to have no content (the local no-content
+    /// summary, `MessageHeader.noContentSummary`): it has no body text to reply to, so asking would
+    /// find none and retry forever, as `summaryDone` says. The ONE reply-done check, asked through
+    /// `jobDone` and directly by the chat requests (`enqueueChatSummaries`, `chatWalkCandidates`),
+    /// which also leave out the user's own email (`chatReplyWanted`).
     nonisolated static func replyDone(_ message: MessageHeader, forChat: Bool) -> Bool {
-        if forChat && EmailFilter.isNoReply(message.fromAddress) { return true }
+        if forChat && (EmailFilter.isNoReply(message.fromAddress)
+            || message.summaryBlurb == MessageHeader.noContentSummary) { return true }
         guard let suggestion = message.suggestion else { return false }
         return !forChat || suggestion.textMessage != nil || suggestion.body.isEmpty
     }
@@ -1053,7 +1057,7 @@ actor ActiveAIQueue {
         case scopeExited
         case needsRetry
         case writeRefused
-        /// A chat summary whose model call wrote a summary but no text message (`textlessChatJobs`).
+        /// A chat job whose model call wrote a summary or a reply but no text message (`textlessChatJobs`).
         case answeredWithoutTextMessage
     }
 
@@ -1139,7 +1143,7 @@ actor ActiveAIQueue {
         }
         let (message, chatAllowed, inRecentWindow) = state
         guard Self.inScope(message, chatAllowed: chatAllowed, for: job) else {
-            return .scopeExited // archived / moved out — every origin but a chat summary (any folder but Drafts)
+            return .scopeExited // archived / moved out — every origin but a chat job (any folder but Drafts)
         }
         guard !Self.windowRetires(job: job, inRecentWindow: inRecentWindow) else {
             return .scopeExited // sync-origin job deliberately outside the bounded AI population
@@ -1236,7 +1240,7 @@ actor ActiveAIQueue {
         // Inbox membership is the unconditional scope for EVERY origin: before
         // the pathway regating this was implied by the window check (the window
         // is a subset of the Inbox); a window-exempt job must not lose it. A chat
-        // summary may also run outside the Inbox, but never on a draft: this is the
+        // job (summary or reply) may also run outside the Inbox, but never on a draft: this is the
         // last check before the model call, for every caller that queued it.
         guard Self.inScope(message, chatAllowed: captured.chatAllowed, for: job) else { return .ordinary(retry: false) }
 
@@ -1456,7 +1460,7 @@ actor ActiveAIQueue {
         // Prevents any single job from consuming unbounded time (semaphore + HTTP + GRDB).
         let deadline = SyncConfig.llmJobDeadlineSeconds
         let result: Bool = await withTaskGroup(of: Bool?.self) { group in
-            group.addTask {
+            group.addTask { [message] in
                 switch job.jobType {
                 case .summary:
                     return await self.executeSummaryJob(job, message: message, plainText: plainText, account: account, target: target, config: config)

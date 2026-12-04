@@ -195,16 +195,25 @@ same AI result, kept as long as the email itself is shown.
    and the walk (`chatWalkCandidates`, from the same rows it already reads: each thread's newest
    email) and an opened chat (`enqueueChatSummaries(_:newestId:)`, the newest the chat names) ask
    for it when it lacks one (`chatReplyWanted`), in any folder but Drafts, as for summaries. The
-   same guards: a no-reply sender is done for the chat (its sentinel or peer reply stands; the chat
-   shows none for it), the user's own email (`EmailFilter.isSelfSent`) and the filtered sentinel are
-   never asked, and a reply the model answers without a text message joins `textlessChatJobs`
+   same guards: a no-reply sender and an email confirmed to have no content (the local no-content
+   summary: no body text to reply to) are done for the chat (a sentinel or peer reply stands; the
+   chat shows none for them), the filtered sentinel is done, the user's own email is never asked
+   (`EmailFilter.isSelfSent` by address, and by folder an email in a Sent folder, an alias's
+   included, as the chat's `isOwn` counts it: the walk leaves out the Sent folders it reads with the
+   Drafts folders, and an open passes `ChatThread.newestForReply`, the newest only when it is not
+   `isOwn`), and a reply the
+   model answers without a text message joins `textlessChatJobs`
    (one model call per email per process; AI re-enable asks again). A chat reply job asks the
    model, never the peer (`processReply(askPeer: false)`), and after the executor's peer check it
    starts from the row as that check left it, so its reply replaces a peer reply the check wrote
    (`storeSuggestion` stores only over the value it read). The new reply replaces the old one
    through the guarded writer, so a user edit stored without a text version is replaced too, as an
    old model reply is: no field records a suggestion's source, and none is added. The ordinary
-   (Thunderbird-parity) reply job is unchanged: any stored suggestion finishes it.
+   (Thunderbird-parity) reply job is unchanged: any stored suggestion finishes it. The chat reply job
+   is a further exception to ADR-IOS-008, like the chat summary: Thunderbird precomputes no reply
+   outside the Inbox and always asks the peer first. The walk's newest email of a thread is the
+   newest row of its lookup, not the chat's one-copy-per-email choice, so a thread with two copies
+   of its newest email can cost one extra model call; the chat's own newest is asked at the open.
 
 9. **The chat screen (amendment 2026-11-05).** With the chat view on
    (`ChatViewConfig.isActive` = the user's Settings toggle `chatViewEnabled` (default on, kept while
@@ -1814,7 +1823,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
       header write, updates the on-device AI cache in the same transaction, and goes through the app's
       prioritized writer.
     - **What the writer prevents.** Automatic producers expect the value they read (empty, or the filtered
-      sentinel), so a late automatic reply never replaces an accepted edit or a newer value. A user edit or
+      sentinel; the chat reply job of decision 8's 2026-12-04 amendment also a suggestion without its
+      text message), so a late automatic reply never replaces an accepted edit or a newer value. A user edit or
       recompute expects the suggestion it was shown.
     - **One envelope.** The suggestion slot holds only the Reply All draft. The reply envelope (subject,
       sender, To, Cc and Bcc by role) is built once, by the same builder for the ghost tap and the chat
