@@ -941,7 +941,8 @@ struct ChatThreadView: View {
     /// Asks for the summaries of the rows in scope, newest first: the newest
     /// `ChatViewConfig.summaryWindow` emails and every email shown during this presentation
     /// (`shownIds`). `only`: just these of them. The queue reads each row again and asks only for
-    /// what is missing. The chat view setting is read once per request, here and in `askAsShown`.
+    /// what is missing, the newest email's AI Suggestion with its text message included
+    /// (`newestId`). The chat view setting is read once per request, here and in `askAsShown`.
     private func askForSummaries(only changed: Set<String>? = nil) {
         guard ChatViewConfig.isActive else { return }
         let items = thread.items
@@ -950,7 +951,8 @@ struct ChatThreadView: View {
             .filter { (newest.contains($0.id) || shownIds.contains($0.id)) && changed?.contains($0.id) != false }
             .map(\.header)
         guard !scope.isEmpty else { return }
-        Task { await ActiveAIQueue.shared.enqueueChatSummaries(scope) }
+        let newestId = thread.newest?.id
+        Task { await ActiveAIQueue.shared.enqueueChatSummaries(scope, newestId: newestId) }
     }
 
     /// An email older than the newest `ChatViewConfig.summaryWindow` asks for its own summary when

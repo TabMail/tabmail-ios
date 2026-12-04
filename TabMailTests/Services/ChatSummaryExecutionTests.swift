@@ -224,7 +224,7 @@ struct ChatSummaryExecutionTests {
 
     // MARK: - 4. A chat summary is finished only with its text message
 
-    @Test("One done check: a chat summary needs its text message; an ordinary one, action and reply do not",
+    @Test("One done check: a chat summary and a chat reply need their text messages; an ordinary one and action do not",
           arguments: [ActiveAIQueue.AIJob.JobType.summary, .action, .reply])
     func jobDoneTable(type: ActiveAIQueue.AIJob.JobType) {
         let bare = Self.header("done-table", accountId: "table", folder: "INBOX")
@@ -234,6 +234,7 @@ struct ChatSummaryExecutionTests {
         legacy.cachedReply = "A reply."
         var complete = legacy
         complete.summaryTextMessage = "A text message."
+        complete.replyTextMessage = "A reply text message."
         var noContent = bare
         noContent.summaryBlurb = MessageHeader.noContentSummary
         func done(_ message: MessageHeader, chat: Bool) -> Bool {
@@ -243,9 +244,9 @@ struct ChatSummaryExecutionTests {
             #expect(!done(bare, chat: chat), "\(type) chat=\(chat): nothing stored is never done")
             #expect(done(complete, chat: chat), "\(type) chat=\(chat): everything stored is done")
         }
-        // The only row the two kinds of job disagree on: a summary without its text message.
+        // The only row the two kinds of job disagree on: a summary or a reply without its text message.
         #expect(done(legacy, chat: false))
-        #expect(done(legacy, chat: true) == (type != .summary), "\(type): only a chat summary still needs the text message")
+        #expect(done(legacy, chat: true) == (type == .action), "\(type): a chat summary and a chat reply still need the text message")
         if type == .summary {
             #expect(done(noContent, chat: true), "the no-content summary never gets a text message")
         }
@@ -414,6 +415,7 @@ struct ChatSummaryExecutionTests {
         email.actionTag = ActionTag.none
         email.actionTagSetAt = Date()
         email.cachedReply = "Thanks."
+        email.replyTextMessage = "Thanks!"
         try await pool.write { [email] db in try email.insert(db) }
         try await Self.index(email, body: "An image and an invitation.")
         let keys = [ContentKey(rawValue: email.id)]

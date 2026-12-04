@@ -187,6 +187,24 @@ same AI result, kept as long as the email itself is shown.
    pending twin is upgraded, a twin within the `recentlyCompleted` TTL no longer blocks the offer,
    and an in-flight twin keeps the offer (`ActiveAIQueue.chatOffersOnInFlightTwin`) until
    `jobCompleted` admits it.
+   *Amended 2026-12-04 (#1727, owner's phone smoke):* the chat asks for the AI Suggestion of a
+   thread's newest email the same way. A suggestion stored before the text message existed
+   (`v105_addAITextMessages` has no backfill), or adopted from a Device Sync peer, has none, so the
+   chat showed no AI Suggestion for it. A reply job now carries `forChat` too: it is done only with
+   its text message (`ActiveAIQueue.replyDone`, the one reply-done check, asked through `jobDone`),
+   and the walk (`chatWalkCandidates`, from the same rows it already reads: each thread's newest
+   email) and an opened chat (`enqueueChatSummaries(_:newestId:)`, the newest the chat names) ask
+   for it when it lacks one (`chatReplyWanted`), in any folder but Drafts, as for summaries. The
+   same guards: a no-reply sender is done for the chat (its sentinel or peer reply stands; the chat
+   shows none for it), the user's own email (`EmailFilter.isSelfSent`) and the filtered sentinel are
+   never asked, and a reply the model answers without a text message joins `textlessChatJobs`
+   (one model call per email per process; AI re-enable asks again). A chat reply job asks the
+   model, never the peer (`processReply(askPeer: false)`), and after the executor's peer check it
+   starts from the row as that check left it, so its reply replaces a peer reply the check wrote
+   (`storeSuggestion` stores only over the value it read). The new reply replaces the old one
+   through the guarded writer, so a user edit stored without a text version is replaced too, as an
+   old model reply is: no field records a suggestion's source, and none is added. The ordinary
+   (Thunderbird-parity) reply job is unchanged: any stored suggestion finishes it.
 
 9. **The chat screen (amendment 2026-11-05).** With the chat view on
    (`ChatViewConfig.isActive` = the user's Settings toggle `chatViewEnabled` (default on, kept while

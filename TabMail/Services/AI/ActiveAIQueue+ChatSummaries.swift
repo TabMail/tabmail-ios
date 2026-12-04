@@ -5,8 +5,9 @@
 import Foundation
 import GRDB
 
-/// The chat view's summary requests (ADR-IOS-114): what a shown chat (its open, its database
-/// observation and its re-checks, a row coming on screen) and the background walk ask the queue for.
+/// The chat view's requests (ADR-IOS-114): what a shown chat (its open, its database observation and
+/// its re-checks, a row coming on screen) and the background walk ask the queue for: summaries with
+/// their text messages, and the AI Suggestion of each thread's newest email with its text message.
 extension ActiveAIQueue {
     /// Whether a chat summary may be asked for this email: never for a draft. A draft's text is the
     /// user's unsent words, and they never leave the device for a summary (ADR-IOS-114 decision 8),
@@ -31,8 +32,15 @@ extension ActiveAIQueue {
     /// for it: the shown chat observes the row and asks again once its body lands, whatever writes
     /// it. A draft is never asked for (`chatSummaryAllowed`), whatever the caller passed: it gets no
     /// job and no body request. The caller checks `ChatViewConfig`.
+    ///
+    /// `newestId`: the thread's newest email, when the caller passes it among `members`. Its AI
+    /// Suggestion is asked for too, after the summaries, when it lacks one with a text message
+    /// (`replyDone`), unless it is the user's own email (`EmailFilter.isSelfSent`: the chat shows no
+    /// suggestion on the user's turn). A suggestion stored before the text message existed is asked
+    /// for again this way (ADR-IOS-114 decision 8). Without its body it goes to the body queue as above.
     func enqueueChatSummaries(
         _ members: [MessageHeader],
+        newestId: String? = nil,
         requestBodies: (@Sendable ([MessageHeader]) async -> Void)? = nil
     ) async {
         let ids = members.map(\.id)
@@ -41,13 +49,20 @@ extension ActiveAIQueue {
         }) else { return }
         let position = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let fresh = rows.sorted { (position[$0.id] ?? 0) < (position[$1.id] ?? 0) }
-        var ready: [(headerId: String, accountId: String)] = []
+        var jobs: [AIJob] = []
         var needBody: [MessageHeader] = []
         for member in fresh where !Self.summaryDone(member, forChat: true) {
             if member.bodyComplete {
-                ready.append((member.id, member.accountId))
+                jobs.append(Self.chatJob(member, .summary))
             } else {
                 needBody.append(member)
+            }
+        }
+        if let newest = fresh.first(where: { $0.id == newestId }), Self.chatReplyWanted(newest) {
+            if newest.bodyComplete {
+                jobs.append(Self.chatJob(newest, .reply))
+            } else if !needBody.contains(where: { $0.id == newest.id }) {
+                needBody.append(newest)
             }
         }
         if !needBody.isEmpty {
@@ -57,27 +72,43 @@ extension ActiveAIQueue {
                 await ActiveBodyQueue.shared.enqueueBatch(needBody, first: true)
             }
         }
-        enqueueChatSummaryJobs(ready, origin: "open", first: true)
+        enqueueChatJobs(jobs, origin: "open", first: true)
     }
 
-    /// Admit chat summary jobs (summary only, window-exempt, any folder). `first`: they go to the
-    /// front of the queue in the given order, pending ones already queued included.
-    func enqueueChatSummaryJobs(
-        _ items: [(headerId: String, accountId: String)], origin: String, first: Bool = false
-    ) {
+    /// A chat job for `message`: a summary or a reply, window-exempt, any folder (`AIJob.forChat`).
+    nonisolated static func chatJob(_ message: MessageHeader, _ type: AIJob.JobType) -> AIJob {
+        AIJob(headerId: message.id, accountId: message.accountId, jobType: type, windowExempt: true, forChat: true)
+    }
+
+    /// Whether the chat asks for the AI Suggestion of a thread's newest email: it lacks one with
+    /// a text message (`replyDone`), and it is not the user's own (`EmailFilter.isSelfSent`: the
+    /// chat shows no suggestion on the user's turn, and `processReply` filters it). Read outside
+    /// any database read: the address set may be loaded from the database on first use.
+    nonisolated static func chatReplyWanted(_ newest: MessageHeader) -> Bool {
+        !replyDone(newest, forChat: true) && !EmailFilter.isSelfSent(newest.fromAddress)
+    }
+
+    /// Admit chat jobs (`chatJob`: summaries and replies, window-exempt, any folder). `first`: they
+    /// go to the front of the queue in the given order, pending ones already queued included.
+    func enqueueChatJobs(_ offered: [AIJob], origin: String, first: Bool = false) {
         var admitted = 0
         var jobs: [AIJob] = []
-        for item in items {
-            let job = AIJob(headerId: item.headerId, accountId: item.accountId, jobType: .summary,
-                            windowExempt: true, forChat: true)
+        for job in offered {
             guard !retiredForProcess(job) else { continue }
             jobs.append(job)
             if admitOrUpgrade(job) != .rejected { admitted += 1 }
         }
         if first { storage.moveToFront(jobs) }
         guard admitted > 0 || (first && !jobs.isEmpty) else { return }
-        BackgroundSyncLogger.logAIProcessing("Enqueued \(admitted) chat summary job(s) (\(origin), total: \(storage.count))")
+        BackgroundSyncLogger.logAIProcessing("Enqueued \(admitted) chat job(s) (\(origin), total: \(storage.count))")
         scheduleDispatch()
+    }
+
+    /// What the background walk asks for: the summaries, then the replies (`chatWalkCandidates`).
+    struct ChatWalk {
+        let summaries: [AIJob]
+        let replies: [AIJob]
+        var jobs: [AIJob] { summaries + replies }
     }
 
     /// The background walk: the newest `ChatViewConfig.summaryWindow` emails of each thread of the
@@ -95,9 +126,11 @@ extension ActiveAIQueue {
     /// It runs at the end of `repopulateFromDatabase` with the chat view on: every `syncStartup`
     /// (launch, each foreground return and foreground poll, every push wake, BGAppRefresh and
     /// BGProcessing), AI re-enable and the AI redrives; never on drain.
-    nonisolated static func chatWalkCandidates(
-        pool: DatabasePool
-    ) throws -> [(headerId: String, accountId: String)] {
+    ///
+    /// From the same rows, each thread's newest email gets a reply job when it has its body and the
+    /// chat wants its AI Suggestion (`chatReplyWanted`), as an open asks for it: a suggestion stored
+    /// before the text message existed is asked for again (ADR-IOS-114 decision 8). No other read.
+    nonisolated static func chatWalkCandidates(pool: DatabasePool) throws -> ChatWalk {
         let (inbox, draftFolderIds) = try pool.read { db in
             let rows = try MessageHeader.fetchAll(db, sql: """
                 SELECT * FROM messageHeader
@@ -111,6 +144,8 @@ extension ActiveAIQueue {
         }
         var seen = Set<String>()
         var members: [MessageHeader] = []
+        var newestOfThreads: [MessageHeader] = []
+        var seenNewest = Set<String>()
         /// Per `threadId` of the row a lookup started from: the ids its reference search reached.
         var linkedByThreadId: [String: Set<String>] = [:]
         for row in inbox {
@@ -124,9 +159,16 @@ extension ActiveAIQueue {
             for member in thread.prefix(ChatViewConfig.summaryWindow) where seen.insert(member.id).inserted {
                 members.append(member)
             }
+            if let newest = thread.first, seenNewest.insert(newest.id).inserted {
+                newestOfThreads.append(newest)
+            }
         }
-        return members
-            .filter { $0.bodyComplete && !Self.summaryDone($0, forChat: true) }
-            .map { ($0.id, $0.accountId) }
+        return ChatWalk(
+            summaries: members
+                .filter { $0.bodyComplete && !Self.summaryDone($0, forChat: true) }
+                .map { Self.chatJob($0, .summary) },
+            replies: newestOfThreads
+                .filter { $0.bodyComplete && Self.chatReplyWanted($0) }
+                .map { Self.chatJob($0, .reply) })
     }
 }

@@ -453,7 +453,7 @@ struct ChatSummaryQueueTests {
         try insertHeader(accountId: acc, uid: "trashed", folderPath: "Trash", inReplyTo: Self.rfc("inbox"), pool: pool)
         try insertHeader(accountId: acc, uid: "unrelated", folderPath: "Archive", pool: pool)
 
-        let candidates = try ActiveAIQueue.chatWalkCandidates(pool: pool)
+        let candidates = try ActiveAIQueue.chatWalkCandidates(pool: pool).summaries
         #expect(candidates.map(\.headerId).sorted() == [inbox.id, root.id, sentReply.id].sorted())
         #expect(candidates.count == Set(candidates.map(\.headerId)).count, "each member once")
         #expect(candidates.allSatisfy { $0.accountId == acc })
@@ -477,7 +477,7 @@ struct ChatSummaryQueueTests {
         // Control: the same shape inside the window is walked.
         try insertHeader(accountId: acc, uid: "new-reply", folderPath: "Sent", inReplyTo: Self.rfc("r0"), pool: pool)
 
-        let ids = try ActiveAIQueue.chatWalkCandidates(pool: pool).map(\.headerId)
+        let ids = try ActiveAIQueue.chatWalkCandidates(pool: pool).summaries.map(\.headerId)
         #expect(ids == [MessageIdentity.headerId(accountId: acc, folderPath: "Sent", messageId: "new-reply")])
     }
 
@@ -526,7 +526,7 @@ struct ChatSummaryQueueTests {
                                      inReplyTo: i == 0 ? nil : Self.rfc("w\(i - 1)"), pool: pool)
             ids.append(h.id)
         }
-        let candidates = try ActiveAIQueue.chatWalkCandidates(pool: pool).map(\.headerId)
+        let candidates = try ActiveAIQueue.chatWalkCandidates(pool: pool).summaries.map(\.headerId)
         #expect(Set(candidates) == Set(ids.suffix(ChatViewConfig.summaryWindow)),
                 "the newest emails, which an open chat shows first; the rest wait for the chat to ask")
     }
@@ -555,7 +555,7 @@ struct ChatSummaryQueueTests {
         let thread = try ThreadDetection.findRelatedMessages(for: draft, in: pool)
         #expect(thread.count == length, "control: the draft is a member of the thread")
 
-        let candidates = try ActiveAIQueue.chatWalkCandidates(pool: pool).map(\.headerId)
+        let candidates = try ActiveAIQueue.chatWalkCandidates(pool: pool).summaries.map(\.headerId)
         #expect(!candidates.contains(draft.id), "no chat summary is asked for a draft: its text would leave the device for nothing shown")
         #expect(Set(candidates) == Set(ids.suffix(ChatViewConfig.summaryWindow)),
                 "the window holds the newest \(ChatViewConfig.summaryWindow) real emails: \(candidates)")
@@ -589,7 +589,7 @@ struct ChatSummaryQueueTests {
         // sqlite_master) once, which is not the walk's cost.
         func walk() throws -> (ids: Set<String>, statements: Int) {
             statements.withLock { $0.removeAll() }
-            let found = try ActiveAIQueue.chatWalkCandidates(pool: pool).map(\.headerId)
+            let found = try ActiveAIQueue.chatWalkCandidates(pool: pool).summaries.map(\.headerId)
             let queries = statements.withLock { log in
                 log.filter { $0.hasPrefix("SELECT") && !$0.contains("sqlite_master") && !$0.contains("sqlite_schema") }.count
             }
@@ -632,7 +632,7 @@ struct ChatSummaryQueueTests {
         let split = try insertHeader(accountId: acc, uid: "split", folderPath: "Archive",
                                      date: now.addingTimeInterval(-150), threadId: "t4", pool: pool)
 
-        let candidates = Set(try ActiveAIQueue.chatWalkCandidates(pool: pool).map(\.headerId))
+        let candidates = Set(try ActiveAIQueue.chatWalkCandidates(pool: pool).summaries.map(\.headerId))
         #expect(candidates.contains(reply.id), "the email of a row reached only by its native thread id: \(candidates)")
         #expect(candidates.contains(split.id), "the email of a row under another native thread id: \(candidates)")
     }
@@ -697,7 +697,7 @@ struct ChatSummaryQueueTests {
         let fromSourceSide = try ThreadDetection.related(to: sourceReply, in: pool)
         #expect(fromSourceSide.messages.map(\.id) == [source.id], "control: the source side's chat shows only its own emails")
 
-        let candidates = Set(try ActiveAIQueue.chatWalkCandidates(pool: pool).map(\.headerId))
+        let candidates = Set(try ActiveAIQueue.chatWalkCandidates(pool: pool).summaries.map(\.headerId))
         #expect(candidates == [source.id, sourceReply.id, forward.id, forwardReply.id],
                 "both sides of the forward are walked: \(candidates)")
     }

@@ -142,6 +142,8 @@ extension AIService {
     /// Generate or retrieve a cached reply for a message.
     /// Returns `ReplyResult.filtered` (an empty body) if quality filters exclude it (no-reply,
     /// self-sent), nil on an error (retried).
+    /// `askPeer`: ask a Device Sync peer for its reply before the model. A chat-view job passes false:
+    /// a peer (Thunderbird) reply has no text message, which the chat needs (ADR-IOS-114).
     /// Per-message dedup is handled by queue dedup (QueueStorage) and GRDB field checks.
     /// Runs in parallel with SA — does NOT depend on summary/action output.
     func processReply(
@@ -157,7 +159,8 @@ extension AIService {
         htmlContent: String?,
         userName: String,
         kbText: String,
-        compositionPrompt: String
+        compositionPrompt: String,
+        askPeer: Bool = true
     ) async throws -> ReplyResult? {
         BackgroundSyncLogger.logDebug("[AIService] processReply START for \(messageId)")
         BackgroundSyncLogger.logDebug("[AIService]   subject=\(subject.prefix(60))")
@@ -195,7 +198,7 @@ extension AIService {
         let replyCc = to             // Original To: recipients — matches TB's details.cc = recipients
 
         // Device Sync probe: ask peer for cached reply before running LLM
-        if let probeKey = rfc822MessageId {
+        if askPeer, let probeKey = rfc822MessageId {
             if let probeResults = await peerProbe([probeKey]),
                let cached = probeResults[probeKey],
                let peerReply = cached.reply, !peerReply.isEmpty {
