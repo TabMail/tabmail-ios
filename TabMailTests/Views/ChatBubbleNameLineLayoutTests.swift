@@ -34,11 +34,10 @@ struct ChatBubbleNameLineLayoutTests {
         defer { host.window.isHidden = true }
         let drawn = Self.inkFrames(in: host.window)
         try #require(!drawn.isEmpty, "nothing was drawn")
-        // The column starts right of the avatar, where the bubble and its sender line start.
-        let avatarRight = try #require(drawn.min { $0.minX < $1.minX }).maxX
-        let content = drawn.filter { $0.minX >= avatarRight }
-        let start = try #require(content.map(\.minX).min())
-        for frame in content {
+        // The column starts at the bubble's leading edge, where the label's first line starts (under
+        // the avatar, which starts the sender line).
+        let start = try #require(drawn.map(\.minX).min())
+        for frame in drawn {
             #expect(frame.maxX <= start + Self.column + 0.5,
                     "drawn past the bubble column (\(start)...\(start + Self.column)): \(frame)")
             #expect(frame.maxX <= Self.screenWidth + 0.5, "drawn off the screen: \(frame)")
@@ -62,12 +61,14 @@ struct ChatBubbleNameLineLayoutTests {
                 "the name takes more than one line: \(line.height)")
     }
 
-    @Test("At every normal text size the name and the label stay on one line", arguments: normalSizes)
-    func oneLineAtNormalSizes(size: DynamicTypeSize) throws {
+    @Test("At every normal text size the name and the label stay on one line, with and without the group's avatar",
+          arguments: normalSizes, [false, true])
+    func oneLineAtNormalSizes(size: DynamicTypeSize, showsAvatar: Bool) throws {
         let sender = ChatSenderLine(
-            item: Self.item(name: "Alex"))
+            item: Self.item(name: "Alex"), showsAvatar: showsAvatar)
         let line = Self.fittedSize(sender, width: Self.column, size: size)
-        let oneLine = Self.fittedSize(Text("Ag").font(ChatSenderLine.nameFont), width: Self.column, size: size).height
+        let text = Self.fittedSize(Text("Ag").font(ChatSenderLine.nameFont), width: Self.column, size: size).height
+        let oneLine = showsAvatar ? max(text, Self.scaledAvatar(size)) : text
         let label = Self.fittedSize(Text(Self.labelText).font(.caption), width: .greatestFiniteMagnitude, size: size)
         #expect(abs(line.height - oneLine) <= 1, "the line is \(line.height) tall; one line is \(oneLine)")
         #expect(line.width > label.width, "the name and the label are not side by side")
@@ -159,12 +160,13 @@ struct ChatBubbleNameLineLayoutTests {
         }
     }
 
-    @Test("The sender line is hidden from VoiceOver, in both layouts", arguments: [DynamicTypeSize.large, .accessibility5])
-    func senderLineHiddenFromVoiceOver(size: DynamicTypeSize) async throws {
+    @Test("The sender line is hidden from VoiceOver, in both layouts, with and without the group's avatar",
+          arguments: [DynamicTypeSize.large, .accessibility5], [false, true])
+    func senderLineHiddenFromVoiceOver(size: DynamicTypeSize, showsAvatar: Bool) async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
         let view = VStack {
             Text("Probe")
-            ChatSenderLine(item: Self.item(name: "Alex"))
+            ChatSenderLine(item: Self.item(name: "Alex"), showsAvatar: showsAvatar)
         }
         let host = try Self.host(view, size: size)
         defer { host.window.isHidden = true }
@@ -178,6 +180,12 @@ struct ChatBubbleNameLineLayoutTests {
     }
 
     // MARK: - Fixtures
+
+    /// The name line's avatar size at `size`, as `@ScaledMetric(relativeTo: .footnote)` scales it.
+    private static func scaledAvatar(_ size: DynamicTypeSize) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        return UIFontMetrics(forTextStyle: .footnote).scaledValue(for: ChatViewLayout.nameLineAvatarSize, compatibleWith: traits)
+    }
 
     private static let onlyTo = ChatThread.OnlyTo(
         includesYou: true, people: [ChatThread.Person(address: "sam@example.com", name: "Sam")])

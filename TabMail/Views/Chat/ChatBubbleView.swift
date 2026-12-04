@@ -5,7 +5,9 @@
 import SwiftUI
 
 /// One email of the chat: a gray bubble on the left from someone else, a blue one on the right
-/// from the user. Text only; tapping it opens the email card.
+/// from the user. Text only; tapping it opens the email card. In a group chat the sender's avatar
+/// starts the name line above the bubble (`ChatSenderLine`), so the bubble keeps a two-person chat's
+/// leading edge (owner smoke 2026-12-04, ios#1726).
 struct ChatBubbleView: View {
     let item: ChatThread.Item
     let isGroup: Bool
@@ -19,11 +21,6 @@ struct ChatBubbleView: View {
         VStack(alignment: item.isOwn ? .trailing : .leading, spacing: 4) {
             HStack(alignment: .bottom, spacing: 8) {
                 if item.isOwn { Spacer(minLength: 0) }
-                if showsSender {
-                    ChatAvatar(person: item.sender, size: ChatViewLayout.avatarSize)
-                        .contentShape(.contextMenuPreview, Circle())
-                        .copyAddressMenu(AddressCopy.person(item.sender))
-                }
                 VStack(alignment: item.isOwn ? .trailing : .leading, spacing: 4) {
                     if showsSender || item.repliedOnlyTo != nil {
                         nameLine
@@ -56,8 +53,8 @@ struct ChatBubbleView: View {
 
     private var showsSender: Bool { isGroup && !item.isOwn }
 
-    /// The sender's name line above the bubble.
-    private var nameLine: some View { ChatSenderLine(item: item) }
+    /// The sender's name line above the bubble; in a group chat it starts with the sender's avatar.
+    private var nameLine: some View { ChatSenderLine(item: item, showsAvatar: showsSender) }
 
     /// The full list: "You" for the user.
     static func listNames(_ only: ChatThread.OnlyTo) -> [String] {
@@ -607,13 +604,19 @@ struct ChatUnreadLine: View {
 /// The sender's name above a bubble (`ChatBubbleView`).
 struct ChatSenderLine: View {
     let item: ChatThread.Item
+    /// Group chats, someone else's email: the sender's avatar starts the name line, so it takes no
+    /// column of its own beside the bubble (owner smoke 2026-12-04, ios#1726).
+    let showsAvatar: Bool
 
     @State private var showsOnlyList: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The avatar grows with the name's text size.
+    @ScaledMetric(relativeTo: .footnote) private var avatarSize = ChatViewLayout.nameLineAvatarSize
 
     /// `showsOnlyList`: the full "replied only to" list starts open.
-    init(item: ChatThread.Item, showsOnlyList: Bool = false) {
+    init(item: ChatThread.Item, showsAvatar: Bool = false, showsOnlyList: Bool = false) {
         self.item = item
+        self.showsAvatar = showsAvatar
         _showsOnlyList = State(initialValue: showsOnlyList)
     }
 
@@ -625,13 +628,16 @@ struct ChatSenderLine: View {
     /// The sender's name (group chats), or "You" on the user's own email, with a gray
     /// "(replied only to …)" when the email did not go to everyone. One line; tap the
     /// label for the full list. At accessibility text sizes the name is one line of its own,
-    /// truncating, and the label wraps below it, so neither runs off the screen.
+    /// truncating, and the label wraps below it, so neither runs off the screen. With
+    /// `showsAvatar` the sender's avatar comes first on the name's line, in both layouts.
     var body: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: item.isOwn ? .trailing : .leading, spacing: 4) {
-                    senderName
-                        .lineLimit(1)
+                    withAvatar {
+                        senderName
+                            .lineLimit(1)
+                    }
                     if let only = item.repliedOnlyTo {
                         onlyToLabel(only)
                             .lineLimit(nil)
@@ -640,18 +646,36 @@ struct ChatSenderLine: View {
                     }
                 }
             } else {
-                // On one baseline: the name is a step larger than the label after it.
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    senderName
-                        .fixedSize()
-                    if let only = item.repliedOnlyTo {
-                        onlyToLabel(only)
+                withAvatar {
+                    // On one baseline: the name is a step larger than the label after it.
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        senderName
+                            .fixedSize()
+                        if let only = item.repliedOnlyTo {
+                            onlyToLabel(only)
+                        }
                     }
+                    .lineLimit(1)
                 }
-                .lineLimit(1)
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// `line` with the sender's avatar before it when `showsAvatar`, centered on it. The avatar keeps
+    /// its Copy Address menu; VoiceOver gets the same copy as the bubble's action (`ChatBubbleView`).
+    @ViewBuilder
+    private func withAvatar<Line: View>(@ViewBuilder _ line: () -> Line) -> some View {
+        if showsAvatar {
+            HStack(alignment: .center, spacing: ChatViewLayout.nameLineAvatarGap) {
+                ChatAvatar(person: item.sender, size: avatarSize)
+                    .contentShape(.contextMenuPreview, Circle())
+                    .copyAddressMenu(AddressCopy.person(item.sender))
+                line()
+            }
+        } else {
+            line()
+        }
     }
 
     /// The sender's name, a step larger than the "(replied only to …)" label after it.

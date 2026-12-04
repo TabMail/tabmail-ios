@@ -63,6 +63,10 @@ enum ChatViewLayout {
     static let highlightDuration: Duration = .seconds(1.2)
     static let avatarSize: CGFloat = 28
     static let headerAvatarSize: CGFloat = 32
+    /// A group chat's avatar at the start of the sender's name line above a bubble, at the default
+    /// text size (it grows with the name's text, `ChatSenderLine`), and its gap before the name.
+    static let nameLineAvatarSize: CGFloat = 20
+    static let nameLineAvatarGap: CGFloat = 6
     /// A new email's empty avatar: its person glyph's size, as a share of the avatar's.
     static let emptyAvatarGlyphScale: CGFloat = 0.45
     /// The header lists this many names, then "+N".

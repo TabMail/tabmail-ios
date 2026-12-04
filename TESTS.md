@@ -1584,7 +1584,7 @@ chip (`AddressCopy.recipient`, under the chip's shown name), a chat person (`Add
 one kept as written, `support team <support@localhost>`) and a contact the sheet's search finds
 (`AddressCopy.named`). `everyPlaceAttachesIt` reads the views' source: every `Text(message.from)`,
 `Text(message.fromAddress)`, To, Cc, Bcc and short recipient line of the card sits in a `CopyAddressMenu`
-with its own line's entries, every chat avatar in the header and beside a bubble, every person row of
+with its own line's entries, every chat avatar in the header and in a bubble's name line, every person row of
 the "Reply to" / "Add recipient" sheet and each contact its search finds carries `.copyAddressMenu` with
 that person, and the bubble gives VoiceOver the avatar's action when it shows the sender.
 `composeChipAttachesIt` finds it once in each recipient chip and never on a rejected entry.

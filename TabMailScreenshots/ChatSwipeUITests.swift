@@ -90,8 +90,7 @@ final class ChatSwipeUITests: XCTestCase {
         let unread = unreadLine(in: app)
         XCTAssertFalse(unread.exists, "control: every email is read, so no Unread line")
         let dy = bubble(2, in: app).frame.midY / app.frame.height
-        // From on the bubble (where dragRight starts; left of it are the avatar and the gap, which
-        // are not the bubble's) to the far side: past the full-swipe point.
+        // From on the bubble (where dragRight starts) to the far side: past the full-swipe point.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: dy))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: dy)))
         XCTAssertTrue(isInChat(app), "the chat stays")
