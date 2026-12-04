@@ -13,8 +13,9 @@ import UIKit
 /// as in a two-person chat (and the user's own bubble at the same trailing edge), so the avatar takes no
 /// column of its own; the avatar sits beside the sender's name, on its line, at the size the config
 /// gives scaled with the name's text, at normal and accessibility text sizes; at accessibility sizes
-/// the "(replied only to …)" label is still laid out in full below the name's line.
-@Suite("Chat group avatar in the name line", .serialized)
+/// the "(replied only to …)" label is still laid out in full below the name's line. The real bubble
+/// draws it: a group chat's incoming name line is as tall as the avatar line, not the name alone.
+@Suite("Chat group avatar in the name line", .serialized, .processGlobalState)
 @MainActor
 struct ChatGroupAvatarNameLineTests {
     private static let screenWidth: CGFloat = 390
@@ -26,12 +27,17 @@ struct ChatGroupAvatarNameLineTests {
     func bubbleKeepsTheTwoPersonEdge(isOwn: Bool, size: DynamicTypeSize) async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
         let item = Self.item(name: "Alex", onlyTo: nil, isOwn: isOwn)
+        // Top-aligned, so the name line above the group bubble moves the bubble down by its full height.
         let group = try Self.host(
-            ChatBubbleView(item: item, isGroup: true, extras: nil, isHighlighted: false, onOpen: {}), size: size)
+            ChatBubbleView(item: item, isGroup: true, extras: nil, isHighlighted: false, onOpen: {})
+                .frame(maxHeight: .infinity, alignment: .top), size: size)
         defer { group.isHidden = true }
         let pair = try Self.host(
-            ChatBubbleView(item: item, isGroup: false, extras: nil, isHighlighted: false, onOpen: {}), size: size)
+            ChatBubbleView(item: item, isGroup: false, extras: nil, isHighlighted: false, onOpen: {})
+                .frame(maxHeight: .infinity, alignment: .top), size: size)
         defer { pair.isHidden = true }
+        let nameOnly = Self.fittedSize(ChatSenderLine(item: item), size: size).height
+        let avatarLine = max(nameOnly, Self.scaledAvatar(size))
         try await HostedAccessibility.withAutomation {
             let inGroup = try await Self.bubbleFrame(in: group)
             let inPair = try await Self.bubbleFrame(in: pair)
@@ -42,6 +48,12 @@ struct ChatGroupAvatarNameLineTests {
                 #expect(inGroup.minY > inPair.minY + 1, "control: the group bubble has its name line: \(inGroup) vs \(inPair)")
                 #expect(abs(inGroup.minX - inPair.minX) <= 0.5,
                         "the group bubble is indented: group \(inGroup), two-person \(inPair)")
+                // The bubble's own name line carries the avatar: it is as tall as the avatar line,
+                // which is taller than the name alone at every size.
+                let drop = inGroup.minY - inPair.minY
+                #expect(avatarLine - nameOnly > 1, "control: the avatar line is taller than the name alone")
+                #expect(abs(drop - (avatarLine + Self.columnSpacing)) <= 1,
+                        "no avatar in the bubble's name line: the bubble sits \(drop) lower, expected \(avatarLine + Self.columnSpacing)")
             }
         }
     }
@@ -74,17 +86,27 @@ struct ChatGroupAvatarNameLineTests {
                 "the name's line and the label below it: \(line.height) tall, expected \(expected)")
     }
 
-    @Test("Source fence: the name line's avatar takes its size from the config, scaled with the name's text")
+    @Test("Source fence: the name line's avatar takes its size from the config, scaled with the name's text, starts the line, and shows for someone else's email in a group")
     func avatarSizeFromConfig() throws {
         let source = try String(contentsOf: Self.bubbleSource, encoding: .utf8)
         #expect(source.contains("@ScaledMetric(relativeTo: .footnote) private var avatarSize = ChatViewLayout.nameLineAvatarSize"))
         #expect(source.contains("ChatAvatar(person: item.sender, size: avatarSize)"))
+        #expect(source.contains("private var nameLine: some View { ChatSenderLine(item: item, showsAvatar: showsSender) }"))
+        #expect(source.contains("private var showsSender: Bool { isGroup && !item.isOwn }"))
+        // The avatar comes first in the name line: before the name and its label.
+        let withAvatar = try #require(source.range(of: "private func withAvatar"))
+        let rest = source[withAvatar.upperBound...]
+        let avatar = try #require(rest.range(of: "ChatAvatar(person: item.sender"))
+        let line = try #require(rest.range(of: "line()"))
+        #expect(avatar.lowerBound < line.lowerBound, "the avatar does not start the name line")
     }
 
     // MARK: - Fixtures
 
     /// `ChatSenderLine`'s stacked layout's spacing between the name's line and the label.
     private static let stackSpacing: CGFloat = 4
+    /// `ChatBubbleView`'s column spacing between the name line and the bubble.
+    private static let columnSpacing: CGFloat = 4
     private static let findWait: TimeInterval = 5
 
     private static var bubbleSource: URL {
