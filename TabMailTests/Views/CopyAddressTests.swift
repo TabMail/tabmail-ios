@@ -323,7 +323,7 @@ struct CopyAddressTests {
          "CopyAddressMenu(entries: Self.copyEntries(.recipients, of: message)", 1, 0, 1),
         ("TabMail/Views/Chat/ChatHeaderView.swift", "ChatAvatar(person: person, size: ChatViewLayout.headerAvatarSize)",
          ".copyAddressMenu(AddressCopy.person(person))", 0, 3, 1),
-        ("TabMail/Views/Chat/ChatBubbleView.swift", "ChatAvatar(person: item.sender, size: ChatViewLayout.avatarSize)",
+        ("TabMail/Views/Chat/ChatBubbleView.swift", "ChatAvatar(person: item.sender, size: avatarSize)",
          ".copyAddressMenu(AddressCopy.person(item.sender))", 0, 2, 1),
         ("TabMail/Views/Chat/ChatBubbleView.swift",
          "if showsSender, let copy = AddressCopy.accessibilityAction(AddressCopy.person(item.sender))",

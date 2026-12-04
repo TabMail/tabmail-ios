@@ -402,6 +402,16 @@ same AI result, kept as long as the email itself is shown.
    Every place reads the address with the same parser, so a stored sender holding more than the
    address (`ann@example.com (Ann Lee)`) copies the address alone. Tests: `CopyAddressTests`, and
    `ChatBubbleActionTests` for the VoiceOver action through the real clipboard.
+   *Amended 2026-12-04 (#1726, owner's phone smoke):* in a group chat the sender's avatar no longer
+   has a column of its own left of each incoming bubble, which indented the bubble, its chips and
+   its invite card by the avatar and its gap. It starts the sender's name line instead: [avatar]
+   Name (replied only to …) (`ChatSenderLine`, `showsAvatar`), so the bubble keeps a two-person
+   chat's leading edge. Its size is `ChatViewLayout.nameLineAvatarSize`, growing with the name's text
+   (`@ScaledMetric` relative to footnote), with `nameLineAvatarGap` before the name. At accessibility
+   text sizes it stays at the start of the name's own line and the label still wraps below. It keeps
+   the Copy Address menu above; own messages and two-person chats are unchanged ("the avatar beside
+   a bubble" above now means this one). Tests: `ChatGroupAvatarNameLineTests`,
+   `ChatBubbleNameLineLayoutTests`, `CopyAddressTests`.
 
 10. **The reply field (amendment 2026-11-05).** In the chat, today's
    pill on the newest email is shown as a reply field, [mic] [field] [Send]: `DynamicIslandChat`
