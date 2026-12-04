@@ -11,8 +11,10 @@ import CryptoKit
 //
 // Contract:
 //   • The app seals a JSON-serialized `{host, port?, username, password, security?}`
-//     blob with HPKE base mode (RFC 9180): DHKEM(X25519, HKDF-SHA256),
-//     HKDF-SHA256, ChaCha20-Poly1305. The recipient is the proxy's public key,
+//     blob with HPKE base mode (RFC 9180): the X-Wing KEM (ML-KEM-768 + X25519,
+//     draft-connolly-cfrg-xwing-kem-06), HKDF-SHA256, AES-256-GCM. A recorded
+//     envelope stays closed to a later quantum computer as long as either
+//     ML-KEM-768 or X25519 holds. The recipient is the proxy's public key,
 //     which ships in the app; only the proxy holds the private key, so the app
 //     carries nothing that can open an envelope.
 //   • The unified subscribe context is the authenticated data, so the envelope
@@ -20,12 +22,12 @@ import CryptoKit
 //     capability. The worker forwards the envelope unopened; it holds no key.
 //
 // Envelope format:
-//   "v3:" + base64(keyId ‖ enc ‖ ciphertext ‖ tag)
-//     • keyId: the first 8 bytes of SHA-256 over the raw 32-byte public key,
-//              derived from the key, never configured. The HPKE info is
-//              "tabmail-imap-subscribe-v3" ‖ 0x00 ‖ keyId, which binds it, and
+//   "v4:" + base64(keyId ‖ enc ‖ ciphertext ‖ tag)
+//     • keyId: the first 8 bytes of SHA-256 over the raw 1216-byte X-Wing public
+//              key, derived from the key, never configured. The HPKE info is
+//              "tabmail-imap-subscribe-v4" ‖ 0x00 ‖ keyId, which binds it, and
 //              the proxy uses it to pick its key while it holds two.
-//     • enc:   the 32-byte encapsulated key; one seal per envelope.
+//     • enc:   the 1120-byte X-Wing encapsulated key; one seal per envelope.
 //     • tag:   16 bytes, appended to the ciphertext by CryptoKit.
 //
 // One key for every build: the app always talks to the prod push worker and
@@ -38,7 +40,8 @@ import CryptoKit
 
 enum IMAPCredCryptoError: Error {
     case invalidContext
-    /// The shipped proxy key is not a 32-byte X25519 public key. A build
+    /// The shipped proxy key is not 1216 bytes of base64 (a 1216-byte value
+    /// CryptoKit rejects throws CryptoKit's own error, with the same effect). A build
     /// problem: the subscribe fails without sending anything, and the
     /// shipped-key test (`shippedProxyKeySeals`) catches it before release.
     case invalidProxyKey
@@ -65,14 +68,16 @@ struct IMAPCredPayload: Codable {
 }
 
 enum IMAPCredCrypto {
-    /// The IMAP push proxy's public key: raw X25519, base64. Not a secret.
-    static let proxyPublicKey = "z3K5rZvDFFUDkENNlcSA807/uZbQrzRrJ22cHaFvLQ4="
+    /// The IMAP push proxy's public key: raw X-Wing (1216 bytes), base64. Not a secret.
+    /// Empty until the key run prints the production key: no build may seal before
+    /// then, and `shippedProxyKeySeals` fails until it is set.
+    static let proxyPublicKey = ""
 
     /// The key `encrypt` seals to: the shipped proxy key. Only tests bind another,
     /// so both callers' real wiring can be opened with a synthetic key.
     @TaskLocal static var sealingKey = proxyPublicKey
 
-    /// V3 binds the envelope to the inputs of one unified subscribe request;
+    /// V4 binds the envelope to the inputs of one unified subscribe request;
     /// neither the payload nor the returned envelope belongs in persistent retry state.
     static func encrypt(_ payload: IMAPCredPayload, context: IMAPSubscribeContext) throws -> String {
         try sealAuthorityPayload(payload, context: context, to: proxyKey(sealingKey))
@@ -81,37 +86,40 @@ enum IMAPCredCrypto {
     /// Explicit-recipient seam also permits cross-platform tests with test keys.
     static func sealAuthorityPayload(
         _ payload: IMAPCredPayload, context: IMAPSubscribeContext,
-        to recipient: Curve25519.KeyAgreement.PublicKey
+        to recipient: XWingMLKEM768X25519.PublicKey
     ) throws -> String {
         let authenticatedContext = try context.credentialContext()
         let id = keyId(of: recipient)
         var sender = try HPKE.Sender(recipientKey: recipient,
-            ciphersuite: .Curve25519_SHA256_ChachaPoly, info: envelopeInfo(keyId: id))
+            ciphersuite: .XWingMLKEM768X25519_SHA256_AES_GCM_256, info: envelopeInfo(keyId: id))
         var plaintext = try JSONEncoder().encode(payload)
         defer { plaintext.resetBytes(in: 0..<plaintext.count) }
         let sealed = try sender.seal(plaintext, authenticating: authenticatedContext)
         var packed = id
         packed.append(sender.encapsulatedKey)
         packed.append(sealed)
-        return "v3:" + packed.base64EncodedString()
+        return "v4:" + packed.base64EncodedString()
     }
 
     /// The first 8 bytes of SHA-256 over the raw public key.
-    static func keyId(of key: Curve25519.KeyAgreement.PublicKey) -> Data {
+    static func keyId(of key: XWingMLKEM768X25519.PublicKey) -> Data {
         Data(SHA256.hash(data: key.rawRepresentation).prefix(8))
     }
 
     static func envelopeInfo(keyId: Data) -> Data {
-        var info = Data("tabmail-imap-subscribe-v3".utf8)
+        var info = Data("tabmail-imap-subscribe-v4".utf8)
         info.append(0)
         info.append(keyId)
         return info
     }
 
-    static func proxyKey(_ encoded: String) throws -> Curve25519.KeyAgreement.PublicKey {
-        guard let raw = Data(base64Encoded: encoded), raw.count == 32 else {
+    static func proxyKey(_ encoded: String) throws -> XWingMLKEM768X25519.PublicKey {
+        guard let raw = Data(base64Encoded: encoded), raw.count == publicKeyBytes else {
             throw IMAPCredCryptoError.invalidProxyKey
         }
-        return try Curve25519.KeyAgreement.PublicKey(rawRepresentation: raw)
+        return try XWingMLKEM768X25519.PublicKey(rawRepresentation: raw)
     }
+
+    /// An X-Wing public key: the ML-KEM-768 public key (1184 bytes) ‖ the X25519 public key (32).
+    static let publicKeyBytes = 1216
 }
