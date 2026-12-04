@@ -194,8 +194,10 @@ struct ChatReplyTextBackfillTests {
                 #expect(afterComplete == [newest.id], "a newest whose suggestion has its text message gets none: \(afterComplete)")
 
                 await Self.drain(queue, service)
-                #expect(try await Self.row(newest, pool)?.replyTextMessage == Self.replyText)
-                #expect(try await Self.row(older, pool)?.suggestion == Self.oldReply, "an older email's reply is not the chat's to ask for")
+                let newestRow = try await Self.row(newest, pool)
+                let olderRow = try await Self.row(older, pool)
+                #expect(newestRow?.replyTextMessage == Self.replyText)
+                #expect(olderRow?.suggestion == Self.oldReply, "an older email's reply is not the chat's to ask for")
             }
         }
     }
@@ -217,7 +219,7 @@ struct ChatReplyTextBackfillTests {
         try await Self.withRows(rows) { pool in
             let http = Self.replyBackend(textMessage: Self.replyText)
             defer { http.close() }
-            try await ChatSummaryExecutionTests.withAIOn {
+            await ChatSummaryExecutionTests.withAIOn {
                 let queue = ActiveAIQueue()
                 await queue.setDispatchSuppressedForTesting(true)
                 for row in rows {
@@ -258,7 +260,7 @@ struct ChatReplyTextBackfillTests {
         try await Self.withRows([inbox, aliasSent]) { _ in
             let http = Self.replyBackend(textMessage: Self.replyText)
             defer { http.close() }
-            try await ChatSummaryExecutionTests.withAIOn {
+            await ChatSummaryExecutionTests.withAIOn {
                 let queue = ActiveAIQueue()
                 await queue.setDispatchSuppressedForTesting(true)
                 #expect(ActiveAIQueue.chatReplyWanted(aliasSent),
@@ -312,7 +314,8 @@ struct ChatReplyTextBackfillTests {
 
                 await queue.executeWholeJobForTesting(Self.chatReplyJob(draft), aiService: service)
                 #expect(http.recordedCalls().isEmpty, "the user's unsent words never reach the model")
-                #expect(try await Self.row(draft, pool)?.suggestion == Self.oldReply, "nothing written")
+                let draftRow = try await Self.row(draft, pool)
+                #expect(draftRow?.suggestion == Self.oldReply, "nothing written")
             }
         }
     }
@@ -395,7 +398,8 @@ struct ChatReplyTextBackfillTests {
                 #expect(await queue.jobVerifiedCompleteForTesting(job), "an old suggestion finishes an ordinary job")
                 await queue.executeWholeJobForTesting(job, aiService: service)
                 #expect(http.recordedCalls().isEmpty, "no model call")
-                #expect(try await Self.row(upgraded, pool)?.suggestion == Self.oldReply, "nothing written")
+                let upgradedRow = try await Self.row(upgraded, pool)
+                #expect(upgradedRow?.suggestion == Self.oldReply, "nothing written")
             }
         }
     }
