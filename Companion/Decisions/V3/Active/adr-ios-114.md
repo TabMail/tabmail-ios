@@ -1220,6 +1220,13 @@ same AI result, kept as long as the email itself is shown.
    `ChatSwipeTests.fullSwipeHintMatchesTheLetGo`, `fullSwipeFeelWiring`, `bubbleSwipeWiring`;
    `ChatSwipeUITests.testFullRightSwipeOnABubbleRunsUnreadFromHere`,
    `testOwnActionsOpenTapJustAboveTheButtonsOnlyCloses`.
+   *Amended 2026-12-04 (phone check: the growth was too subtle):* the grown icon is larger and pops on an
+   under-damped spring (scale, response and damping in config). The room the clip leaves above and
+   below is sized from the spring's peak (`ChatSwipeReveal.iconPeakScale`), not its target, so the
+   clip never flattens the icon as it pops. Past the full-swipe point the edge button's label fades
+   out on the same spring, because the grown circle reaches over it, and fades back when the drag
+   backs off. Test: `ChatSwipeTests.grownIconFitsAtItsPeak` (checks the peak against a simulated
+   spring, the button's width and the room).
    **Decided 2026-11-06:** a whole-chat action leaves the user's sent copies and
    drafts where they are (a draft must stay in Drafts to stay editable; on Gmail a sent copy is the
    same email as its other labels).
