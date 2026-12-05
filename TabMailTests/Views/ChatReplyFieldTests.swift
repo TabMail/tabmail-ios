@@ -1880,7 +1880,8 @@ struct ChatReplyFieldTests {
                 "Done sets it")
         // The names open who the reply goes to, from the thread's own header or, for a thread a
         // new email's chat hosts, from the chat's header (`ChatThreadHeader.asksReplyTo`).
-        #expect(Self.count("ChatHeaderView(thread: thread) { openReplyTo() }", in: chat) == 1)
+        #expect(Self.count("ToolbarItem(placement: .principal) { ChatHeaderView(people: shownHeaderPeople) { openReplyTo() } }", in: chat) == 1,
+                "one header from the principal item's first build, never a branch that adds it later (ios#1741)")
         #expect(Self.count("private func openReplyTo() { guard TutorialCoordinator.shared.admits(.other) else { return } showsReplyTo = true }", in: chat) == 1)
         #expect(Self.count("guard asks else { return } hostedHeader?.asksReplyTo = false openReplyTo() }", in: chat) == 1)
         #expect(Self.count("showsReplyTo = true", in: chat) == 1, "nothing else opens it")

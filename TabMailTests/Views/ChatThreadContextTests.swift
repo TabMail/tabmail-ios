@@ -353,17 +353,17 @@ struct ChatThreadContextTests {
         for chat in [true, false] {
             // A search result carries the Message-ID it found; a reminder or a notification does not.
             for expected in [nil, "<draft@example.com>"] as [String?] {
-                #expect(MessageOpenView.route(messageId: draft.id, expectedRfc822MessageId: expected,
-                                              opensInChat: chat, pool: database) == .draftEditor(stored),
+                #expect(MessageOpenView.resolve(messageId: draft.id, expectedRfc822MessageId: expected,
+                                              opensInChat: chat, pool: database).route == .draftEditor(stored),
                         "a draft is edited, never shown as an empty chat (chat view \(chat), expected \(String(describing: expected)))")
             }
             let other: MessageOpenView.Route = chat ? .chat : .detail
-            #expect(MessageOpenView.route(messageId: email.id, opensInChat: chat, pool: database) == other,
+            #expect(MessageOpenView.resolve(messageId: email.id, opensInChat: chat, pool: database).route == other,
                     "control: an email that is not a draft")
-            #expect(MessageOpenView.route(messageId: draft.id, expectedRfc822MessageId: "<replaced@example.com>",
-                                          opensInChat: chat, pool: database) == other,
+            #expect(MessageOpenView.resolve(messageId: draft.id, expectedRfc822MessageId: "<replaced@example.com>",
+                                          opensInChat: chat, pool: database).route == other,
                     "a header that no longer is the draft searched for is left to the chat or detail, which refuse it")
-            #expect(MessageOpenView.route(messageId: "acc1:INBOX:missing", opensInChat: chat, pool: database) == other,
+            #expect(MessageOpenView.resolve(messageId: "acc1:INBOX:missing", opensInChat: chat, pool: database).route == other,
                     "a message not found shows the chat's or the detail's own Not Found")
         }
     }
@@ -393,8 +393,8 @@ struct ChatThreadContextTests {
         let fetched = try await pool.read { db in try MessageHeader.fetchOne(db, key: foundId) }
         let stored = try #require(fetched)
         for chat in [true, false] {
-            let kept = MessageOpenView.route(
-                messageId: foundId, expectedObservedUidValidity: searchedEpoch, opensInChat: chat, pool: database)
+            let kept = MessageOpenView.resolve(
+                messageId: foundId, expectedObservedUidValidity: searchedEpoch, opensInChat: chat, pool: database).route
             #expect(kept == .draftEditor(stored), "control: the address still holds the epoch search found (chat view \(chat))")
         }
 
@@ -405,11 +405,11 @@ struct ChatThreadContextTests {
         }
         for chat in [true, false] {
             let other: MessageOpenView.Route = chat ? .chat : .detail
-            let reseated = MessageOpenView.route(
-                messageId: foundId, expectedObservedUidValidity: searchedEpoch, opensInChat: chat, pool: database)
+            let reseated = MessageOpenView.resolve(
+                messageId: foundId, expectedObservedUidValidity: searchedEpoch, opensInChat: chat, pool: database).route
             #expect(reseated == other,
                     "a row re-seated under a new epoch is left to the chat or the detail, which refuse it (chat view \(chat))")
-            let unwitnessed = MessageOpenView.route(messageId: foundId, opensInChat: chat, pool: database)
+            let unwitnessed = MessageOpenView.resolve(messageId: foundId, opensInChat: chat, pool: database).route
             #expect(unwitnessed != other, "control: an open with no witness still goes to the draft editor (chat view \(chat))")
         }
     }

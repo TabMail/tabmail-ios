@@ -65,6 +65,10 @@ struct ChatThreadView: View {
     /// The hosting screen's read of this thread on the row that replaced its opened email
     /// (`ChatNewThreadView.followSend`): this view takes it in place (`adoptReopened`).
     let reopened: ChatThreadOpened?
+    /// The email the open's own read found before this view was pushed (`MessageOpenView.resolve`),
+    /// nil when none matched or for a hosted thread: the header's people on the first frames,
+    /// before this view's own reads come in.
+    let openedHeader: MessageHeader?
 
     @State private var context = ChatThreadContext()
     /// Emails that were unread when they first showed here; marked read as they show.
@@ -179,7 +183,7 @@ struct ChatThreadView: View {
 
     init(
         messageId: String, expectedRfc822MessageId: String? = nil, expectedObservedUidValidity: Int? = nil,
-        highlightsOpenedMessage: Bool = false
+        highlightsOpenedMessage: Bool = false, openedHeader: MessageHeader? = nil
     ) {
         self._viewModel = State(initialValue: MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
@@ -187,6 +191,7 @@ struct ChatThreadView: View {
         self.highlightsOpenedMessage = highlightsOpenedMessage
         self.hostedHeader = nil
         self.reopened = nil
+        self.openedHeader = openedHeader
     }
 
     /// A thread read before it shows (`ChatThreadOpened`): its first frame has the email and the
@@ -199,6 +204,7 @@ struct ChatThreadView: View {
         self.highlightsOpenedMessage = false
         self.hostedHeader = opened.header
         self.reopened = reopened
+        self.openedHeader = nil
     }
 
     // MARK: - Members
@@ -212,6 +218,33 @@ struct ChatThreadView: View {
 
     private var thread: ChatThread {
         Self.thread(members: members, context: context, unreadAtOpen: unreadAtOpen, preferredId: viewModel.message?.id)
+    }
+
+    /// Who the header shows (ADR-IOS-114 decision 15), from the chat's first frame, so it is in the
+    /// navigation bar before the chat slides in: once the thread's context is read, who the reply
+    /// goes to (`ChatThread.replyPeople`); before that, the same people from what is already in
+    /// memory: the emails read so far, else the email the open's read found (`opened`), with the
+    /// user's own addresses left out by the accounts the app already holds (`knownAccounts`,
+    /// `NavigationStore.accounts`). Nothing to show yet (no email found): nobody.
+    static func headerPeople(
+        _ thread: ChatThread, members: [MessageHeader], opened: MessageHeader?, context: ChatThreadContext,
+        knownAccounts: [Account]
+    ) -> [ChatThread.Person] {
+        if context.isLoaded, !members.isEmpty { return thread.replyPeople }
+        let early = members.isEmpty ? (opened.map { [$0] } ?? []) : members
+        guard !early.isEmpty else { return [] }
+        return Self.thread(
+            members: early, context: ChatThreadContext(accounts: knownAccounts), unreadAtOpen: [],
+            preferredId: early.first?.id
+        ).replyPeople
+    }
+
+    /// This chat's header people (`headerPeople`). A message the view model found gone shows its
+    /// Not Found, with nobody in the header.
+    private var shownHeaderPeople: [ChatThread.Person] {
+        Self.headerPeople(
+            thread, members: members, opened: viewModel.messageNotFound ? nil : openedHeader, context: context,
+            knownAccounts: navigationStore.accounts)
     }
 
     /// The chat of `members`, with `context` telling the user's own emails and folders apart.
@@ -344,11 +377,12 @@ struct ChatThreadView: View {
             // Back, the names under them. A hosted thread's header is its host's own item, there
             // for the host's whole life, so the bar never loses its header when the host becomes
             // this thread: a new item comes into the bar some commits after the content.
+            // One header from the first build, its people updated in place: content the item gains
+            // later (after an empty first build) came into the bar only once the push had ended,
+            // half a second after the bubbles (ios#1741).
             if hostedHeader == nil {
                 ToolbarItem(placement: .principal) {
-                    if viewModel.message != nil {
-                        ChatHeaderView(thread: thread) { openReplyTo() }
-                    }
+                    ChatHeaderView(people: shownHeaderPeople) { openReplyTo() }
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {

@@ -161,3 +161,92 @@ struct ChatHeaderPushTests {
         #expect(settledNamesAlex, "the settled header names who the chat is with: \(settled)")
     }
 }
+
+/// ADR-IOS-114 decision 15 (ios#1741): who the chat's header shows before the chat's own reads.
+///
+/// THE SYSTEM PROPERTY pinned here: from the first frame, with only the email the open's read found
+/// and the accounts the app already holds, the header shows who the reply goes to, never the user's
+/// own address; the thread's context, once read, never changes who that is; a message not found
+/// shows nobody. The open's read hands that email over (`MessageOpenView.resolve`).
+@Suite("Chat header people before the chat's reads")
+@MainActor
+struct ChatHeaderFirstFramePeopleTests {
+    private static let me = Account(emailAddress: "me@example.com", displayName: "Robin Lee", provider: .gmail)
+
+    private static func email(cc: String = "") -> MessageHeader {
+        MessageHeader(
+            messageId: "first1", subject: "Lunch", from: "Alex Example", fromAddress: "alex@example.com",
+            to: "me@example.com", date: Date().addingTimeInterval(-600), snippet: "Noon?",
+            folderId: MessageIdentity.folderId(accountId: "acc1", folderPath: "INBOX"),
+            accountId: "acc1", folderPath: "INBOX", isInInbox: true
+        ).withCc(cc)
+    }
+
+    private static func firstFrame(_ opened: MessageHeader?, accounts: [Account]) -> [ChatThread.Person] {
+        let empty = ChatThreadContext()
+        let thread = ChatThreadView.thread(members: [], context: empty, unreadAtOpen: [], preferredId: nil)
+        return ChatThreadView.headerPeople(thread, members: [], opened: opened, context: empty, knownAccounts: accounts)
+    }
+
+    private static func settled(_ opened: MessageHeader, accounts: [Account]) -> [ChatThread.Person] {
+        var context = ChatThreadContext(accounts: accounts)
+        context.isLoaded = true
+        let thread = ChatThreadView.thread(members: [opened], context: context, unreadAtOpen: [], preferredId: opened.id)
+        return ChatThreadView.headerPeople(thread, members: [opened], opened: opened, context: context, knownAccounts: accounts)
+    }
+
+    @Test("One-to-one and group: the first frame shows who the reply goes to, never the user, and the context keeps it")
+    func firstFramePeople() {
+        for group in [false, true] {
+            let opened = Self.email(cc: group ? "Blair Example <blair@example.com>" : "")
+            let first = Self.firstFrame(opened, accounts: [Self.me]).map(\.address)
+            let expected = group ? ["alex@example.com", "blair@example.com"] : ["alex@example.com"]
+            #expect(first.sorted() == expected, "group \(group): the first frame's people: \(first)")
+            let namesMe = first.contains("me@example.com")
+            #expect(!namesMe, "group \(group): the first frame never shows the user: \(first)")
+            let after = Self.settled(opened, accounts: [Self.me]).map(\.address)
+            #expect(after.sorted() == first.sorted(), "group \(group): the context changes nobody: \(first) then \(after)")
+        }
+    }
+
+    @Test("Before the chat's reads, the header's people come from the email the open found; none found shows nobody")
+    func nothingFoundShowsNobody() {
+        let none = Self.firstFrame(nil, accounts: [Self.me])
+        #expect(none.isEmpty, "no email found: nobody in the header")
+        let found = Self.firstFrame(Self.email(), accounts: [Self.me])
+        #expect(!found.isEmpty, "control: an email found fills the header on the first frame")
+    }
+
+    @Test("The open's route read hands the chat the email it found")
+    func routeHandsOverTheEmail() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
+        _ = try FolderEpochTestFixture.makeAccount(id: "acc1", provider: .gmail, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: "acc1", path: "INBOX", role: .inbox, pool: pool)
+        var email = Self.email()
+        email.rfc822MessageId = "<first-1@example.com>"
+        let stored = email
+        try await pool.write { db in try stored.insert(db) }
+        let database = PrioritizedDatabase(pool: pool)
+        let resolved = MessageOpenView.resolve(messageId: stored.id, opensInChat: true, pool: database)
+        let routed = resolved.route
+        #expect(routed == .chat, "control: the email opens as a chat")
+        let openedId = resolved.opened?.id
+        #expect(openedId == stored.id, "the chat gets the email the route read found")
+        let missing = MessageOpenView.resolve(messageId: "acc1:INBOX:missing", opensInChat: true, pool: database)
+        let missingOpened = missing.opened
+        #expect(missingOpened == nil, "no email found: nothing handed over")
+        let replaced = MessageOpenView.resolve(
+            messageId: stored.id, expectedRfc822MessageId: "<replaced@example.com>", opensInChat: true, pool: database)
+        let replacedOpened = replaced.opened
+        #expect(replacedOpened == nil, "a row that is no longer the email searched for is not handed over")
+    }
+}
+
+private extension MessageHeader {
+    func withCc(_ cc: String) -> MessageHeader {
+        var header = self
+        header.cc = cc
+        return header
+    }
+}

@@ -1649,6 +1649,27 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    clearing the subject and its gap at sampled scroll positions),
    `TutorialChatViewRunTests.chatCardHoldsItsRoom` (no bubble under the coach card in the bar, nor under the subject once it goes) and
    `ChatReplyFieldTests.messagesLayout` (the top bar, never a plain top inset).
+   *Amendment 2026-12-05 (#1741), the header is ready before the chat slides in:* a chat opened
+   from a list (`MessageOpenView`: inbox and thread rows, triage, a notification or reminder,
+   search, a chat pill) has its header in the navigation bar on every frame of its push. The
+   principal item is one `ChatHeaderView` from its first build, its people updated in place
+   (`ChatThreadView.headerPeople`): before the chat's own reads, the email the open's route read
+   already found (`MessageOpenView.resolve` hands it over as `openedHeader`; same query, no new
+   one) with the user's own addresses left out by the accounts the app holds
+   (`NavigationStore.accounts`); once the context is read, `ChatThread.replyPeople`, the same
+   people. No email found: an empty header; the chat shows its Not Found. *Superseded:* the item's
+   content was `if viewModel.message != nil { ChatHeaderView(thread:) }`, empty on the first build;
+   content the item gained later reached the bar only as the push ended (phone log: the email and
+   context in by 49-94 ms, the header at 510-539 ms, with the bubbles shown mid-push), and until the
+   context it listed the user's address beside the other person. A prefetch of the inbox rows'
+   Contacts photos, first proposed for this, was dropped: the photo lookups took 0-14 ms. Known
+   first-frame limit:
+   `NavigationStore.accounts` leaves out calendar-only accounts, so an email sent to such an
+   account's address shows that address until the context is read (about 15 ms); nothing is stored
+   or sent. Tests: `ChatHeaderPushTests` (the header on every sampled frame of an animated push,
+   one-to-one and group, never the user; red on the earlier code) and
+   `ChatHeaderFirstFramePeopleTests` (first-frame people, the context changing nobody, nothing
+   found showing nobody, the route handing over the email).
 
 16. **The AI Suggestion as a ghost bubble (amendment 2026-11-18; supersedes the parts of decisions
    10 and 13 that put the ready reply in the field).** The ready reply no longer sits in the reply
