@@ -20,7 +20,8 @@ import UIKit
 ///  2a. Every other chip opens THAT attachment, the file its own section holds, and not the card
 ///     (ios#1733): the attachment list's own tap, drawn as chips (`AttachmentListView.ChipStyle`).
 ///  2b. The card the chat opens is that email alone (`MessageDetailView` with `asChatCard`, ios#1742):
-///     no row swipe actions and the sideways close (`ChatCardSingleMessageTests` pins the card itself).
+///     no row swipe actions and the sideways close, which lets go of its freeze when the card closes
+///     mid-swipe (`ChatCardSingleMessageTests` pins the card itself).
 ///  3. The invite card under a bubble is that email's invite, and its button adds that invite's
 ///     calendar file.
 ///  4. A bubble that shows its sender offers VoiceOver "Copy <name>'s Address" (the avatar's menu,
@@ -276,12 +277,19 @@ struct ChatBubbleActionTests {
                 let card = try #require(chat.controller.presentedViewController?.view, "a card opened")
                 let opened = try await Self.waitUntil { Self.labels(card).contains { $0.contains(Self.subjects[1]) } }
                 #expect(opened, "control: the card shows Trip notes: \(Self.labels(card).prefix(20))")
-                let pans = ChatCardSingleMessageTests.sidewaysPans(in: card)
-                #expect(pans == 1, "the chat's card has the sideways close")
                 let swipes = Set(HostedAccessibility.actionNames(in: card)).intersection(["Archive", "Delete", "Read", "Unread", "Move"])
                 #expect(swipes.isEmpty, "and no row swipe actions: \(swipes)")
+                // The card has the sideways close (`ChatCardSwipeToClose`): a swipe held on it when it
+                // goes away lets go of the freeze. SwiftUI keeps the recognizer outside the view
+                // tree, so the swipe is driven through its own handler under the card's hold id.
+                let holdId = ChatCardSwipe.holdId(chat.headers[1].stableId)
+                defer { ChatSwipeHold.shared.releaseNow(holdId) }
+                ChatThreadViewLifecycleTests.swipe(.began, on: holdId)
+                #expect(PreviewFreezeGate.shared.isFrozen, "control: the card's swipe holds the freeze")
                 chat.controller.dismiss(animated: false)
                 try await Self.waitUntil { chat.controller.presentedViewController == nil }
+                try await Self.waitUntil { !PreviewFreezeGate.shared.isFrozen }
+                #expect(!PreviewFreezeGate.shared.isFrozen, "the chat's card has the sideways close, and closed mid-swipe it lets go")
             }
         }
     }

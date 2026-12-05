@@ -1647,16 +1647,21 @@ final class ChatSwipeUITests: XCTestCase {
         }
     }
 
-    /// A short, slow sideways drag on the card leaves it open: only a swipe past the close distance
-    /// or a flick closes it.
+    /// A short, slow sideways drag on the card leaves it open, and the email springs back to where it
+    /// was: only a swipe past the close distance or a flick closes it.
     func testShortSlowDragOnTheCardKeepsIt() {
         let app = launchIntoChat()
         openCard(2, in: app)
+        // The card's own email, by its sender's name in the card's header.
+        let sender = app.staticTexts.matching(NSPredicate(format: "label == %@", "Sender 2")).firstMatch
+        XCTAssertTrue(sender.waitForExistence(timeout: 5), "control: the card shows its email's sender")
+        let before = sender.frame.minX
         let dy = app.frame.midY / app.frame.height
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: dy))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: dy)),
                    withVelocity: .slow, thenHoldForDuration: 0.5)
         XCTAssertFalse(app.buttons["Sheet Grabber"].waitForNonExistence(timeout: 2), "the card stays open")
+        XCTAssertEqual(sender.frame.minX, before, accuracy: 2, "the email sprang back to where it was")
     }
 
     // MARK: - Left drags and taps while something is open

@@ -18,9 +18,12 @@ import UIKit
 ///     thread's emails around it.
 ///  2. The card offers none of the detail's row swipe actions (Archive, Delete, Read/Unread, Move);
 ///     the inbox detail offers them.
-///  3. The card carries the chat's sideways pan (`ChatHorizontalPan`), which closes it on a swipe
-///     either way (`ChatCardSwipe.closes`); the inbox detail carries none. The real drags are
-///     `ChatSwipeUITests.testSidewaysSwipeOnTheCardClosesIt` and its siblings.
+///  3. The card carries the chat's sideways swipe (`ChatCardSwipeToClose`), which closes it on a
+///     swipe either way (`ChatCardSwipe.closes`), and a card torn down mid-swipe lets go of the
+///     interaction freeze its swipe holds; the inbox detail has no such swipe. SwiftUI keeps a
+///     representable's recognizer outside the hosted view tree, so the swipe is driven through its
+///     own handler (`ChatHorizontalPan.handle`) under the card's hold id, as UIKit drives it. The real
+///     drags are `ChatSwipeUITests.testSidewaysSwipeOnTheCardClosesIt` and its siblings.
 ///  4. The close decision: a finished swipe either way past `cardSwipeCloseDistance`, or faster
 ///     than `swipeFlickVelocity`, closes; anything shorter and slower, or a cancelled one, does not.
 @Suite("The chat's card of one email", .serialized, .processGlobalState)
@@ -64,11 +67,14 @@ struct ChatCardSingleMessageTests {
         return headers
     }
 
-    /// What a hosted detail showed: the labels, the VoiceOver action names and the sideways pans.
+    /// What a hosted detail showed: the labels and the VoiceOver action names; and, for a swipe
+    /// begun under the card's hold id just before the detail was torn down, whether the freeze was
+    /// held then (the control) and is still held after the teardown.
     struct Shown {
         var labels: [String]
         var actions: [String]
-        var sidewaysPans: Int
+        var heldBeforeTeardown: Bool
+        var heldAfterTeardown: Bool
         /// How long the other emails took to show, for the inbox detail.
         var waited: Duration
     }
@@ -76,14 +82,31 @@ struct ChatCardSingleMessageTests {
     /// Hosts the detail of the thread's middle email, the chat's card (`asChatCard`) or the inbox's,
     /// in a window, and reads it once it shows that email: for the inbox detail once the thread's
     /// other emails show too (or `settle` is over), for the card after `settle`, so emails that would
-    /// arrive late have had the inbox detail's time to arrive.
+    /// arrive late have had the inbox detail's time to arrive. Then it begins a swipe under the card's
+    /// hold id and tears the detail down.
     private func shown(asChatCard: Bool, settle: Duration) async throws -> Shown {
-        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         let queue = ActiveAIQueue.shared
         await queue.setDispatchSuppressedForTesting(true)
         await queue.clearForTesting()
+        do {
+            let shown = try await hostedShown(asChatCard: asChatCard, settle: settle)
+            await queue.clearForTesting()
+            await queue.setDispatchSuppressedForTesting(false)
+            return shown
+        } catch {
+            await queue.clearForTesting()
+            await queue.setDispatchSuppressedForTesting(false)
+            throw error
+        }
+    }
+
+    private func hostedShown(asChatCard: Bool, settle: Duration) async throws -> Shown {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
         let headers = try Self.insertThread(pool: pool)
+        let holdId = ChatCardSwipe.holdId(headers[Self.opened].stableId)
+        // Whatever the test leaves held under the card's id is let go, so no later test sees a freeze.
+        defer { ChatSwipeHold.shared.releaseNow(holdId) }
 
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -93,10 +116,11 @@ struct ChatCardSingleMessageTests {
         }.environment(NavigationStore()))
         window.rootViewController = controller
         window.makeKeyAndVisible()
-        defer {
+        let close: @MainActor () -> Void = {
             window.isHidden = true
             window.rootViewController = nil
         }
+        defer { close() }
         let view = controller.view!
         let own = try await Self.waitUntil(within: .seconds(5)) {
             HostedAccessibility.labels(in: view).contains { $0.contains(Self.senders[Self.opened]) }
@@ -110,22 +134,21 @@ struct ChatCardSingleMessageTests {
             try await Self.waitUntil(within: settle) { Self.othersShown(in: HostedAccessibility.labels(in: view)) }
         }
         let waited = clock.now - start
-        let shown = Shown(labels: HostedAccessibility.labels(in: view), actions: HostedAccessibility.actionNames(in: view),
-                          sidewaysPans: Self.sidewaysPans(in: window), waited: waited)
-        await queue.clearForTesting()
-        await queue.setDispatchSuppressedForTesting(false)
-        return shown
+        let labels = HostedAccessibility.labels(in: view)
+        let actions = HostedAccessibility.actionNames(in: view)
+        // A finger holds the card's swipe, and the detail goes away before the swipe ends.
+        ChatThreadViewLifecycleTests.swipe(.began, on: holdId)
+        let heldBefore = PreviewFreezeGate.shared.isFrozen
+        close()
+        try await Self.waitUntil(within: .seconds(2)) { !PreviewFreezeGate.shared.isFrozen }
+        let heldAfter = PreviewFreezeGate.shared.isFrozen
+        return Shown(labels: labels, actions: actions, heldBeforeTeardown: heldBefore,
+                     heldAfterTeardown: heldAfter, waited: waited)
     }
 
     /// Whether any email of the thread other than the opened one shows, by its sender.
     private static func othersShown(in labels: [String]) -> Bool {
         senders.indices.contains { index in index != opened && labels.contains { $0.contains(senders[index]) } }
-    }
-
-    /// The chat's sideways pans (`ChatHorizontalPan.Recognizer`) on any view under `view`.
-    static func sidewaysPans(in view: UIView) -> Int {
-        (view.gestureRecognizers ?? []).filter { $0 is ChatHorizontalPan.Recognizer }.count
-            + view.subviews.reduce(0) { $0 + sidewaysPans(in: $1) }
     }
 
     /// Whether `condition` came true within `limit`.
@@ -152,14 +175,16 @@ struct ChatCardSingleMessageTests {
             let inboxOffersThem = inboxSwipes.isSuperset(of: ["Archive", "Delete", "Move"])
             #expect(inboxOffersThem,
                     "control: the inbox detail offers its row swipe actions: \(inbox.actions)")
-            #expect(inbox.sidewaysPans == 0, "the inbox detail has no sideways close")
+            #expect(inbox.heldBeforeTeardown, "control: a swipe under the card's id holds the freeze")
+            #expect(inbox.heldAfterTeardown, "control: the inbox detail has no card swipe to let it go")
 
             // The card, read after the time the inbox detail took for its thread, and a second more.
             let card = try await shown(asChatCard: true, settle: inbox.waited + .seconds(1))
             #expect(!Self.othersShown(in: card.labels), "the card is its email alone: \(card.labels.prefix(40))")
             let cardSwipes = Self.rowSwipeActions.intersection(card.actions)
             #expect(cardSwipes.isEmpty, "the card offers no row swipe actions: \(card.actions)")
-            #expect(card.sidewaysPans == 1, "the card has the one sideways close")
+            #expect(card.heldBeforeTeardown, "control: the card's swipe holds the freeze")
+            #expect(!card.heldAfterTeardown, "the card has the sideways swipe, and torn down mid-swipe it lets go")
         }
     }
 

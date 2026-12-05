@@ -266,7 +266,9 @@ same AI result, kept as long as the email itself is shown.
    not shown (`shownLaterMessages`/`shownEarlierMessages` empty) and no row swipe actions (Archive,
    Delete, Read/Unread, Move). A sideways swipe either way closes it (`ChatCardSwipeToClose`, the
    chat's own `ChatHorizontalPan`; closes past `ChatViewLayout.cardSwipeCloseDistance` or faster than
-   `swipeFlickVelocity`, `ChatCardSwipe.closes`); a swipe down still closes the sheet. The bottom bar
+   `swipeFlickVelocity`, `ChatCardSwipe.closes`); a swipe down still closes the sheet. Its swipe holds
+   decision 12's interaction freeze under its own id (`ChatCardSwipe.holdId`) and lets go at once when
+   the card goes away mid-swipe. The bottom bar
    (reply/forward, the chat pill, archive/delete/move) stays and acts on that email. The inbox detail
    is unchanged: the thread's emails around the opened one, each with its swipe actions. The view
    model still loads the thread as before; the card only does not show it. Tests:
