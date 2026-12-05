@@ -5,6 +5,7 @@
 import Foundation
 import GRDB
 import SwiftUI
+import QuickLook
 import Testing
 import UIKit
 @testable import TabMail
@@ -14,7 +15,10 @@ import UIKit
 /// THE SYSTEM PROPERTIES pinned here:
 ///  1. A bubble shows at most `ChatViewLayout.attachmentChipCount` attachment chips, then one "+N"
 ///     chip for the rest, as the header shows its names (`ChatThread.headerTitle`).
-///  2. The bubble, each of its chips and its "+N" open that email's card, never another email's.
+///  2. The bubble and its "+N" open that email's card, never another email's; so does the chip of
+///     an attached email, whose rendered sheet is on the card (the chat reads no body HTML).
+///  2a. Every other chip opens THAT attachment, the file its own section holds, and not the card
+///     (ios#1733): the attachment list's own tap, drawn as chips (`AttachmentListView.ChipStyle`).
 ///  3. The invite card under a bubble is that email's invite, and its button adds that invite's
 ///     calendar file.
 ///  4. A bubble that shows its sender offers VoiceOver "Copy <name>'s Address" (the avatar's menu,
@@ -31,8 +35,8 @@ struct ChatBubbleActionTests {
 
     private static func rfc(_ index: Int) -> String { "<bubble-\(index)@example.com>" }
 
-    /// The thread: e0 from Alex with seven attachments, e1 from Bo with two, e2 from Alex with an
-    /// invite, oldest first; each with its own subject.
+    /// The thread: e0 from Alex with seven attachments, e1 from Bo with a file and an attached email,
+    /// e2 from Alex with an invite, oldest first; each with its own subject.
     private static let subjects = ["Budget review", "Trip notes", "Planning call"]
     private static let senders = ["Alex Doe", "Bo Lee", "Alex Doe"]
 
@@ -81,7 +85,12 @@ struct ChatBubbleActionTests {
             var body = MessageBody(contentKey: ContentKey(rawValue: row.id), htmlContent: "<p>Note \(index)</p>")
             switch index {
             case 0: body.attachmentsJSON = try attachments("budget-", count: 7)
-            case 1: body.attachmentsJSON = try attachments("trip-", count: 2)
+            case 1:
+                let files = [
+                    AttachmentInfo(filename: "trip-1.pdf", contentType: "application/pdf", section: "2", size: 10, encoding: nil),
+                    AttachmentInfo(filename: "trip-2.eml", contentType: "message/rfc822", section: "3", size: 10, encoding: nil),
+                ]
+                body.attachmentsJSON = String(decoding: try JSONEncoder().encode(files), as: UTF8.self)
             default: body.icsText = ics()
             }
             let bodyRow = body
@@ -97,6 +106,8 @@ struct ChatBubbleActionTests {
     @MainActor
     struct Chat {
         let controller: UIHostingController<AnyView>
+        /// The thread's emails, oldest first.
+        let headers: [MessageHeader]
         var view: UIView { controller.view }
     }
 
@@ -121,7 +132,7 @@ struct ChatBubbleActionTests {
         }.environment(NavigationStore())))
         window.rootViewController = controller
         window.makeKeyAndVisible()
-        let chat = Chat(controller: controller)
+        let chat = Chat(controller: controller, headers: headers)
         defer {
             window.isHidden = true
             window.rootViewController = nil
@@ -185,7 +196,7 @@ struct ChatBubbleActionTests {
                 let chips = shown.filter { $0.hasPrefix("Attachment ") }
                 #expect(chips.filter { $0.contains("budget-") } == ["Attachment budget-1.pdf", "Attachment budget-2.pdf"],
                         "the first two of seven: \(chips)")
-                #expect(chips.filter { $0.contains("trip-") } == ["Attachment trip-1.pdf", "Attachment trip-2.pdf"], "both of two: \(chips)")
+                #expect(chips.filter { $0.contains("trip-") } == ["Attachment trip-1.pdf", "Attachment trip-2.eml"], "both of two: \(chips)")
                 let more = shown.filter { $0.hasSuffix("more attachments") }
                 #expect(more == ["5 more attachments"], "one + chip, for the five left of seven: \(more)")
                 #expect(shown.firstIndex(of: "5 more attachments") == shown.firstIndex(of: "Attachment budget-2.pdf").map { $0 + 1 },
@@ -194,7 +205,7 @@ struct ChatBubbleActionTests {
         }
     }
 
-    @Test("Pressing an attachment chip or +N opens that email's card, never another email's")
+    @Test("Pressing +N or an attached email's chip opens that email's card, never another email's")
     func controlsOpenTheirOwnEmail() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
         try await HostedAccessibility.withAutomation {
@@ -202,9 +213,8 @@ struct ChatBubbleActionTests {
                 #expect(Self.bubble(0, in: chat.view) != nil && Self.bubble(1, in: chat.view) != nil,
                         "control: the bubbles are on screen: \(Self.labels(chat.view))")
                 let presses: [(String, Int, NSObject?)] = [
-                    ("Budget review's first chip", 0, Self.element("Attachment budget-1.pdf", in: chat.view)),
                     ("Budget review's +5", 0, Self.element("5 more attachments", in: chat.view)),
-                    ("Trip notes' second chip", 1, Self.element("Attachment trip-2.pdf", in: chat.view)),
+                    ("Trip notes' attached email", 1, Self.element("Attachment trip-2.eml", in: chat.view)),
                 ]
                 for (name, index, control) in presses {
                     let control = try #require(control, "control: \(name) is on screen: \(Self.labels(chat.view))")
@@ -217,14 +227,63 @@ struct ChatBubbleActionTests {
                 }
             }
         }
-        // The bubble opens through the same `onOpen` as its chips, and the chat's `onOpen` opens
-        // that row's own email, by its address and Message-ID (ChatCardIdentityTests).
+        // The bubble opens through the same `onOpen` its chips open the card by, and the chat's
+        // `onOpen` opens that row's own email, by its address and Message-ID (ChatCardIdentityTests).
         let bubble = try Self.source("TabMail/Views/Chat/ChatBubbleView.swift")
         #expect(bubble.components(separatedBy: "private var bubble: some View { Button(action: onOpen) {").count == 2)
-        #expect(bubble.components(separatedBy: "Button(action: onOpen)").count == 4, "the bubble, each chip and +N")
+        #expect(bubble.components(separatedBy: "Button(action: onOpen)").count == 2, "the bubble alone")
+        #expect(bubble.components(separatedBy: "openCard: onOpen").count == 2, "+N and an attached email's chip")
         let thread = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
         #expect(thread.components(separatedBy: "onOpen: { cardMessage = item.header })").count == 2)
         #expect(thread.components(separatedBy: "MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId)").count == 2)
+    }
+
+    @Test("Pressing a named chip opens that attachment's own file, not the card")
+    func chipOpensItsOwnAttachment() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        // The asset store in its own folder, so the files below are served without a server.
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("chatChipAssets-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        BodyAssetStore._setTestEnvironment(containerURL: directory, queue: try BodyAssetStore._makeTestQueue())
+        defer {
+            BodyAssetStore._resetForTesting()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try await HostedAccessibility.withAutomation {
+            try await withChat { chat in
+                // Budget review's first two files, each cached with its own bytes for that email, so
+                // the file the preview shows tells which attachment opened.
+                let budget = chat.headers[0]
+                let stamp = try #require(AttachmentCacheIdentity.stamp(for: budget))
+                for section in ["2", "3"] {
+                    let written = BodyAssetStore.writeAttachment(
+                        contentKey: ContentKey(rawValue: budget.id), section: section, contentType: "application/pdf",
+                        data: Data("bytes of section \(section)".utf8), identityStamp: stamp)
+                    #expect(written != nil, "control: section \(section) is cached")
+                }
+                let chip = try #require(Self.element("Attachment budget-2.pdf", in: chat.view), "\(Self.labels(chat.view))")
+                #expect(chip.accessibilityActivate(), "control: the chip takes a press")
+                try await Self.waitUntil { chat.controller.presentedViewController is QLPreviewController }
+                let presented = chat.controller.presentedViewController
+                let preview = try #require(presented as? QLPreviewController,
+                                           "the chip opens a file preview, not the card: \(String(describing: presented))")
+                let item = preview.dataSource?.previewController(preview, previewItemAt: 0)
+                let url = try #require(item?.previewItemURL, "the preview holds a file")
+                let bytes = try Data(contentsOf: url)
+                #expect(url.lastPathComponent == "budget-2.pdf", "the pressed chip's file: \(url.lastPathComponent)")
+                #expect(bytes == Data("bytes of section 3".utf8), "budget-2.pdf's own section, not budget-1.pdf's")
+                chat.controller.dismiss(animated: false)
+                preview.delegate?.previewControllerDidDismiss?(preview)
+                try await Self.waitUntil { chat.controller.presentedViewController == nil }
+                // The dismiss releases the one QuickLook slot on the main actor; wait for it.
+                try await Self.waitUntil {
+                    let free = AttachmentQuickLook.reservePresentation()
+                    if free { AttachmentQuickLook.cancelReservedPresentation() }
+                    return free
+                }
+            }
+        }
     }
 
     @Test("VoiceOver's Copy Address on a bubble puts that bubble's sender's address on the clipboard")
