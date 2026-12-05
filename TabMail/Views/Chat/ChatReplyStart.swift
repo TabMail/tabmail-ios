@@ -9,11 +9,14 @@ import Foundation
 /// through the tap's own path (`ChatThreadView.openSuggestion`); this only decides when.
 ///
 /// One request per Reply tap, bound to that open: taken at most once, and dropped unfired when the
-/// chat leaves the screen, when something else comes up over it, when its newest email changes or
-/// when the user answers in the field's own words, before the suggestion is ready. Whether
-/// something is up is read each time the request is read, so a sheet still up when the chat lands
-/// drops it too. With no suggestion (the user's own email, signed out, the AI
-/// failed) it never fires and the chat stays as it is.
+/// open ends it (the user goes back, chooses another email, or opens a screen over the chat), when
+/// something else comes up over the chat, when its newest email changes or when the user answers
+/// in the field's own words, before the suggestion is ready. The open, not the chat's appearance,
+/// says when the user left: on iPhone the collapsed split view sends a disappear to a chat it then
+/// builds again for the same open (ADR-IOS-054), and the chat built again takes the request. A chat
+/// off screen never fires it (`landed`). Whether something is up is read each time the request is
+/// read, so a sheet still up when the chat lands drops it too. With no suggestion (the user's own
+/// email, signed out, the AI failed) it never fires and the chat stays as it is.
 struct ChatReplyStart: Equatable {
     /// What the chat shows now, read at each change.
     struct Input: Equatable {
@@ -53,8 +56,8 @@ struct ChatReplyStart: Equatable {
         return true
     }
 
-    /// The chat left the screen (closed, or a screen pushed over it), or the user answered in the
-    /// field, before the card opened.
+    /// The open ended the request (the user went back, chose another email or opened a screen over
+    /// the chat), or the user answered in the field, before the card opened.
     mutating func drop() {
         isPending = false
     }

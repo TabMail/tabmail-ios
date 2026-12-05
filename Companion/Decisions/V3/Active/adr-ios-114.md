@@ -1523,6 +1523,16 @@ same AI result, kept as long as the email itself is shown.
    chat starts its own request under the same rules (`MessageDetailView.onChatReplyTag`); the compose
    card never races the closing sheet. The card's bottom bar Reply / Reply All / Forward menu is
    unchanged. Tests: `ChatReplyStartTests`, `InboxReplyTagTests`.
+   *Amended 2026-12-05 (ios#1756, the request survives the phone's second build):* "the chat leaves
+   the screen" is read from the open, not from the chat's `onDisappear`. On iPhone, for a
+   Reply-tag open, the collapsed split view builds the chat, sends it a disappear and builds it
+   again for the same open (ADR-IOS-054, amendment 2026-12-05); ending the request there left the
+   chat built again with none. The chat's disappear now only marks it off screen (so it never fires there), and the
+   inbox tag's request ends when the open ends it: any selection change, going back included
+   (`keptAfterSelecting`), or a screen pushed over the chat (`pushedMessageId`,
+   `pushedShowsAccount` clear `replyStartId`); the chat drops a pending request when `startsReply`
+   turns false. The email card's Reply tag asks from a chat already on screen and has no open
+   behind it, so leaving the chat still ends that request.
 
 14. **One TabMail chat per thread (amendment 2026-11-16).** An email's TabMail chat belongs to its
    thread, with the chat view on or off. Decided 2026-11-16: "per-mail chat sessions now should be

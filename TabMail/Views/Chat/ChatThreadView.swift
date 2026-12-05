@@ -455,8 +455,13 @@ struct ChatThreadView: View {
         }
         .onDisappear {
             viewModel.isViewVisible = false
+            // Off screen, a Reply tag's request cannot land, so it never fires here. The inbox tag's
+            // request is the open's: on iPhone the collapsed split view sends a disappear to a chat
+            // it then builds again for the same open (ADR-IOS-054), so a disappear is not the user
+            // leaving, and the open ends it when the user does (`startsReply` turns false). The
+            // email card's tag asks from a chat already on screen, so leaving ends its request.
             isOnScreen = false
-            endReplyStart()
+            if !startsReply { endReplyStart() }
             chatExpanded = false
             ChatSwipeHold.shared.releaseNow(Self.fieldDragHoldId)
             ICSCalendarImporter.dismiss()
@@ -671,7 +676,9 @@ struct ChatThreadView: View {
                     takeReplyStart(input, shown: shown, thread: thread)
                 }
                 .onChange(of: startsReply) { _, starts in
-                    guard starts else { return }
+                    // The open ended the request (the user went back, chose another email or
+                    // opened a screen over the chat): it ends here too, unfired.
+                    guard starts else { return endReplyStart() }
                     replyStart = ChatReplyStart(requested: true)
                     takeReplyStartNow()
                 }
@@ -1323,8 +1330,8 @@ struct ChatThreadView: View {
         takeReplyStartNow()
     }
 
-    /// The Reply tag's request ends unfired, if one is pending (the chat left, or the user answered
-    /// in the field), and the open that asked is told.
+    /// The Reply tag's request ends unfired, if one is pending (the open ended it, or the user
+    /// answered in the field), and the open that asked is told.
     private func endReplyStart() {
         guard replyStart.isPending else { return }
         replyStart.drop()
