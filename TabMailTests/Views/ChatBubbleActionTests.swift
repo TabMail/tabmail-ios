@@ -262,7 +262,7 @@ struct ChatBubbleActionTests {
         #expect(list.components(separatedBy: "chips.openCard() } else { open(attachment) }").count == 2, "the chip's tap")
         let thread = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
         #expect(thread.components(separatedBy: "onOpen: { cardMessage = item.header })").count == 2)
-        #expect(thread.components(separatedBy: "MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId, asChatCard: true)").count == 2)
+        #expect(thread.components(separatedBy: "MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId, asChatCard: true, onChatReplyTag: { cardReplyTagTapped() })").count == 2)
     }
 
     @Test("The card the chat opens is that email alone: no row swipe actions, and the sideways close (ios#1742)")

@@ -824,8 +824,8 @@ struct ChatReplyFieldTests {
                 "the chat reads the inbox row's AI-source rule")
         // The ghost is only ever the suggestion the chat shows; the row's rule adds the working bubble alone.
         #expect(Self.count("if let text = shown?.textMessage { return .ready(text) }", in: text) == 1)
-        #expect(Self.count("suggestionPhase(on: $0, shown: shown, thread: thread)", in: text) == 1,
-                "the row's phase takes the suggestion the chat shows, whichever card is open")
+        #expect(Self.count("suggestionPhase(on: $0, shown: shown, thread: thread)", in: text) == 2,
+                "the row's phase takes the suggestion the chat shows, whichever card is open; the Reply tag's request (takeReplyStartNow) reads the same phase")
         #expect(Self.count("req.onOutcome(outcome) composeEnded(outcome, replyTo: req.mode == .reply ? req.replyTo : nil)", in: text) == 1,
                 "an agent compose hands on its outcome")
         let ended = try Self.body(of: "private func composeEnded(_ outcome: ComposeOutcome, replyTo: MessageHeader?) {", in: text)
