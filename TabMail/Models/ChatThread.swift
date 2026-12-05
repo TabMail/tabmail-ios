@@ -91,6 +91,11 @@ struct ChatThread: Equatable {
 
     var newest: MessageHeader? { items.last?.header }
 
+    /// The newest email when the chat may ask for its AI Suggestion: not the user's own (`isOwn`:
+    /// an own address, or a Sent folder, so an alias's sent email too). The chat shows no suggestion
+    /// on the user's turn, so it never asks the model for one (ADR-IOS-114 decision 8).
+    var newestForReply: MessageHeader? { items.last.flatMap { $0.isOwn ? nil : $0.header } }
+
     /// - Parameters:
     ///   - members: the opened email and the rest of its thread, in any order.
     ///   - replyAddresses: an email's Reply All recipients (`replyAllAudience`),

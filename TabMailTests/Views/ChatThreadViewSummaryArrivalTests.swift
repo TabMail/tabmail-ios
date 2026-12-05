@@ -80,6 +80,11 @@ extension ChatThreadViewLifecycleTests {
             if hasBody {
                 header.summaryBlurb = "A note."
                 header.summaryTextMessage = "Older note \(index)."
+            } else {
+                // The newest email's AI Suggestion is already made, with its text message, so the
+                // chat asks only for its summary and every model call counted is the summary's.
+                header.cachedReply = "Tuesday works."
+                header.replyTextMessage = "Tuesday works!"
             }
             let row = header
             try pool.write { db in

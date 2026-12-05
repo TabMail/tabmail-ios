@@ -8,7 +8,7 @@ import GRDB
 import JavaScriptCore
 @testable import TabMail
 
-@Suite("EmailFilter", .serialized)
+@Suite("EmailFilter", .serialized, .processGlobalState)
 struct EmailFilterTests {
 
     // MARK: - isNoReply
