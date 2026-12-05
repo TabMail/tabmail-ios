@@ -675,15 +675,15 @@ struct ChatNewThreadTests {
         // Never over the open panel, by drag or by VoiceOver.
         #expect(Self.count("let opensPanel = !chatExpanded return VStack(", in: view) == 1)
         #expect(Self.count(".gesture(ChatFieldPan(isEnabled: opensPanel, cut: fieldPanCut, moved: fieldDragMoved, ended: fieldDragEnded))", in: view) == 1)
-        #expect(Self.count("showChat: opensPanel ? { withAnimation(.spring(ChatThreadView.pillSpringModel)) { chatExpanded = true } } : nil,", in: view) == 1)
+        #expect(Self.count("showChat: opensPanel ? { withAnimation(.spring(ChatThreadView.pillSpringModel)) { panelOpenedByUser = !TutorialCoordinator.shared.isRunning chatExpanded = true } } : nil,", in: view) == 1)
         let moved = try Self.body(of: "private func fieldDragMoved(_ drag: ChatHorizontalPan.Sample) {", in: view)
         #expect(Self.count("fieldDrag.progress = ChatFieldDrag.progress(translation: drag.travel) }", in: moved) == 1)
         #expect(Self.count("chatExpanded", in: moved) == 0, "a move only swells the field")
         // A cancelled drag resets too, so the field never stays swollen; a finished drag that reaches
         // the open distance opens the panel, in the same spring.
         let ended = try Self.body(of: "private func fieldDragEnded(_ drag: ChatHorizontalPan.Sample, finished: Bool) {", in: view)
-        #expect(Self.count("let opens = finished && ChatFieldDrag.opens(letGo: drag)", in: ended) == 1)
-        #expect(Self.count("withAnimation(.spring(ChatThreadView.pillSpringModel)) { fieldDrag.progress = ChatFieldDrag.Progress() if opens { chatExpanded = true } }", in: ended) == 1,
+        #expect(Self.count("let letGo = ChatFieldDrag.opening(drag, finished: finished, tutorialRunning: TutorialCoordinator.shared.isRunning)", in: ended) == 1)
+        #expect(Self.count("withAnimation(.spring(ChatThreadView.pillSpringModel)) { fieldDrag.progress = ChatFieldDrag.Progress() if letGo.opens { panelOpenedByUser = letGo.listens chatExpanded = true } }", in: ended) == 1,
                 "the let-go opens the panel")
         // The freeze, from the gesture state, so a cancelled drag releases: held from the drag's start,
         // released after the settle and the freeze rule's cooldown, and at once if the field goes.
@@ -707,7 +707,7 @@ struct ChatNewThreadTests {
         // cover that opened meanwhile still holds it (`readThread`). A replacement's read goes to the
         // thread instead.
         #expect(Self.count("if thread != nil { guard read.viewModel.message != nil else { return } reopened = read return } guard !newEmailCovered, !chatExpanded else { return } thread = read }", in: view) == 1)
-        #expect(Self.count(".onChange(of: chatExpanded) { _, open in if !open { swapToThread() } }", in: view) == 1)
+        #expect(Self.count(".onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false swapToThread() } }", in: view) == 1)
         #expect(Self.count("showsAddRecipient || showsCamera || showsPhotoPicker || showsFilePicker || agentCompose != nil }", in: view) == 1)
     }
 

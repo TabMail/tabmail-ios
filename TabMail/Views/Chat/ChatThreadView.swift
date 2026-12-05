@@ -87,6 +87,9 @@ struct ChatThreadView: View {
 
     // The reply field: today's Chat pill on the newest email.
     @State private var chatExpanded = false
+    /// The open panel was opened by the user's drag up on the field, or its VoiceOver equivalent,
+    /// outside the tutorial (`ChatReplyField.listensOnOpen`); false once it closes.
+    @State private var panelOpenedByUser = false
     /// The collapsed field's height, notices and chips included: the height of the bottom bar,
     /// whose inset keeps the last bubble and the jump button above the field. The field grows to six
     /// lines, so it is measured; the open panel keeps the last resting height, and a drag's swell
@@ -441,6 +444,9 @@ struct ChatThreadView: View {
             ICSCalendarImporter.dismiss()
         }
         .onChange(of: isAnyPresentation) { _, active in viewModel.hasActivePresentation = active }
+        // However the panel closes, its opening's mark goes with it (`ChatReplyField.listensOnOpen`),
+        // so a later opening that is not the user's never listens.
+        .onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false } }
         .onReceive(NotificationCenter.default.publisher(for: .openMessageWithChat).receive(on: DispatchQueue.main)) { notification in
             guard let msgId = notification.userInfo?["messageId"] as? String, msgId == viewModel.messageId else { return }
             withAnimation(Self.pillSpring) { chatExpanded = true }
@@ -1278,7 +1284,13 @@ struct ChatThreadView: View {
                     drag: fieldDrag,
                     // The drag's VoiceOver equivalent (decision 12: every chat swipe has a named
                     // action), on the text field VoiceOver focuses; not over the panel.
-                    showChat: opensPanel ? { withAnimation(Self.pillSpring) { chatExpanded = true } } : nil,
+                    showChat: opensPanel ? {
+                        withAnimation(Self.pillSpring) {
+                            panelOpenedByUser = !TutorialCoordinator.shared.isRunning
+                            chatExpanded = true
+                        }
+                    } : nil,
+                    listensOnOpen: panelOpenedByUser,
                     // A closure, as `showChat`'s: the method itself is MainActor-isolated.
                     attach: knowsAudience ? { attachFromField($0) } : nil),
                 onFieldSend: { fieldSent($0) },
@@ -1372,10 +1384,13 @@ struct ChatThreadView: View {
     private func fieldDragEnded(_ drag: ChatHorizontalPan.Sample, finished: Bool) {
         // Debug UI tests only: a let-go or a cut-off (`ChatFieldDragMarker`).
         ChatFieldDragMarker.dragEnded(finished: finished)
-        let opens = finished && ChatFieldDrag.opens(letGo: drag)
+        let letGo = ChatFieldDrag.opening(drag, finished: finished, tutorialRunning: TutorialCoordinator.shared.isRunning)
         withAnimation(Self.pillSpring) {
             fieldDrag.progress = ChatFieldDrag.Progress()
-            if opens { chatExpanded = true }
+            if letGo.opens {
+                panelOpenedByUser = letGo.listens
+                chatExpanded = true
+            }
         }
     }
 

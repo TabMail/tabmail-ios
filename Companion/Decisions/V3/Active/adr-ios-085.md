@@ -395,3 +395,60 @@ amendment 2026-10-08).** Owner, 2026-10-08: the apps and the backend kept trying
 
 **Amendment 2026-10-31 — Opted out of AI: the pill's auto-start dictates on-device when no permission prompt is needed (owner smoke on a real iPhone; supersedes "the pill's auto-start never starts it" of the 2026-10-29 amendment).** Found on a real iPhone: with Opt Out of AI on, the mic worked when tapped, but opening the chat pill never started it, even with Auto-Enable Dictation on and both permissions already granted. *Scope and reason:* the 2026-10-29 rule existed so that a permission prompt never appears unasked, and it was stricter than that purpose (it stopped every auto-start, prompt or not). Auto-start (`startDictation(auto: true)`: on expand, after each agent turn) now follows the mic tap's path whenever neither permission would prompt: `OnDeviceSpeechRecognizer.start(locale:auto:)` runs only when speech recognition is `.authorized` and the microphone is `.granted` (`permissionsAlreadyGranted`). If either is still not determined, an auto-start does nothing (no capture, no request); a denied or restricted one already turns the mic off (`OnDeviceReadiness`). A tap is unchanged: it is the one place a permission is asked. The decision sits in the recognizer, which owns the permission request, with an injectable `permissionsGranted` seam beside `requestPermissions`; the pill only passes `auto`. A permission granted in Settings is read fresh at each start, so no state goes stale.
 - Tests: `OnDeviceSpeechRecognizerTests` (`anAutoStartRunsLikeATapWhenBothPermissionsAreGranted`, `anAutoStartDoesNothingWhenAPermissionStillNeedsAPrompt`, `aTapStillStartsWhenAPermissionIsUndetermined`, `onlyBothPermissionsAuthorizedNeedNoPrompt`) and the pill's source fence in `PillDictationModeTests`.
+
+**Amendment 2026-12-05 — In the chat view, Auto-Enable Dictation listens on the user's drag-open and after an answer (ios#1746, owner; supersedes ios#933's rule for the chat view).**
+Found in the owner's phone smoke of the chat view: with Auto-Enable Dictation on, dragging the
+chat's reply field open into the TabMail panel did not start dictation. Until then the one rule both
+automatic starts ask, `DynamicIslandChat.autoListens`, said "never in the chat view's reply field"
+(ios#933: "neither when the chat panel is dragged open nor after an answer"). Owner, 2026-12-05:
+"if I drag it open, it should turn on my dictation as well", and "yes, dictation should start again
+after an answer just like the other pill".
+- The rule is now `autoListens(autoDictation:inChat:chatListens:)`: the preference on, and outside the
+  chat view always, inside it only where the chat listens.
+  - **On open:** the chat listens only when the user opened the panel. That means a drag up let go
+    at the open distance (`ChatFieldDrag.opening`, used by both chats), or the drag's VoiceOver
+    equivalent "Show TabMail chat". The chat marks such an open (`panelOpenedByUser`, passed as
+    `ChatReplyField.listensOnOpen`) and clears the mark however the panel closes (an
+    `onChange(of: chatExpanded)` on the screen's own chain, not inside the pill's subtree). It
+    clears on close rather than setting the mark at every opening because one opening comes from
+    inside the pill (a confirmation card raising the panel), which the screen cannot mark.
+  - **What does not listen on open:** a drag that springs back or is cut off opens nothing. Other
+    openings (an answer raising the panel, the inbox agent toast's tap) start nothing on open, and
+    neither does the tutorial's drag-up step, which asks for the drag, not speech.
+  - **After the agent's turn:** the chat listens when the answer came back with the panel open, as
+    the inbox's pill does (owner 2026-12-05: "only when answer is back while open"). An answer that
+    came with the panel closed and raised it starts nothing, the same as in the inbox's pill, where
+    an answer that arrives collapsed never starts. This holds whichever of the two `onChange`
+    handlers (open, turn end) SwiftUI runs first: the answer path marks the turn
+    (`turnEndStartsNothing`) before it raises the panel, and the turn's end reads and clears it.
+  - **The closed field's compose** (the field's Send writing the user's email) is not an answer in
+    the panel: its end starts nothing, even if the user opened the panel while it ran. The same
+    flag marks it.
+  - **The tutorial's part-2 panel prompt** is an answer in the open panel, so dictation starts after
+    it, as the inbox tutorial's chat already does. Only the drag-up step is excluded.
+  - **Timing and guards:** both starts keep their timing and guards. They start 800 ms after the
+    open or the turn, and are cancelled when the panel collapses. They never start while the panel's
+    input has the keyboard, so typing never gets the mic over it.
+  - **Settings snapshot:** the preference is read when the open or the turn's end happens. That is
+    the operation's start.
+- Nothing starts while something covers the chat (`composeHostCovered`: the reply's compose card
+  or any sheet). After the agent's turn, the pill's own cover checks (ADR-IOS-030 amendment
+  2026-12-05, #1747, every pill) refuse when the turn ends and when the delayed start fires. In
+  the chat, a card or sheet coming up during the 800 ms wait also cancels a waiting start: this is
+  what keeps the drag-open's start, which checks no cover when it fires, from starting under it.
+  (First written with a chat-only check at the turn's end, which #1747's check for every pill made
+  redundant when the two met on `feature/chat-view`.)
+- Tests:
+  - `ChatDragOpenDictationRuleTests`: the drag's let-go (spring-back, cut off, open, tutorial),
+    and both chat views' and the pill's wiring.
+  - `ChatDragOpenDictationHostedTests`: a real chat and a fake backend. Opened the drag's way with
+    the preference on, it starts once; off, it starts nothing; the agent toast's opening starts
+    nothing, also after an earlier drag-open closed; an answer in the open panel starts again; an
+    answer that comes with the panel closed raises it and starts nothing.
+  - `ChatAnswerDictationHostedTests`: the chat's pill on an email. An answer in the open panel
+    starts again with the preference on; nothing with it off, under a card at the turn's end, or
+    with a card coming up during the wait. Opened by the drag it starts once (a control), and a
+    card coming up during the drag-open's wait cancels that start.
+  - `ChatReplyFieldTests.autoListens`, `autoListenWiring`.
+  - The starts are observed through the DEBUG seam `DynamicIslandChat._autoStartHook`, so no
+    microphone opens in tests.
