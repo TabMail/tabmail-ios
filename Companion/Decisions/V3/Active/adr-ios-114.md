@@ -259,6 +259,19 @@ same AI result, kept as long as the email itself is shown.
    the card, as "+N" does: the chat reads no body HTML, QuickLook has no renderer for an email, and
    the card's rendered-email sheet already works. Tests: `chipOpensItsOwnAttachment`,
    `controlsOpenTheirOwnEmail`.
+   *Amended 2026-12-05 (ios#1742, owner: "the opened up card should be the sole message, and then any
+   swipes left or right should just close it"):* the card is that email alone, not the thread's list.
+   It is today's `MessageDetailView` in chat-card mode (`asChatCard`, passed only by the chat's
+   sheet): the same rendering of the one email (no second renderer), with the thread's other emails
+   not shown (`shownLaterMessages`/`shownEarlierMessages` empty) and no row swipe actions (Archive,
+   Delete, Read/Unread, Move). A sideways swipe either way closes it (`ChatCardSwipeToClose`, the
+   chat's own `ChatHorizontalPan`; closes past `ChatViewLayout.cardSwipeCloseDistance` or faster than
+   `swipeFlickVelocity`, `ChatCardSwipe.closes`); a swipe down still closes the sheet. The bottom bar
+   (reply/forward, the chat pill, archive/delete/move) stays and acts on that email. The inbox detail
+   is unchanged: the thread's emails around the opened one, each with its swipe actions. The view
+   model still loads the thread as before; the card only does not show it. Tests:
+   `ChatCardSingleMessageTests`, `chatOpensTheSingleEmailCard`, `ChatSwipeUITests`
+   (`testSidewaysSwipeOnTheCardClosesIt`, `testShortSlowDragOnTheCardKeepsIt`).
    The inbox row shows the text message when the chat view is on (`MessageSnapshot.preview`).
    A bubble with no text message yet reads "Summarizing"; an email with nothing to summarize is
    done without one (`MessageHeader.noContentSummary`, which `summaryDone` counts as done), so its

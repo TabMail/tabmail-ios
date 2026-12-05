@@ -149,6 +149,9 @@ enum ChatViewLayout {
     /// The back swipe's zone at the screen's left edge, in points: with nothing open, a rightward
     /// drag that starts here goes back rather than opening a bubble's actions.
     static let backSwipeEdgeWidth: CGFloat = 24
+    /// The chat's card of one email (`ChatCardSwipeToClose`) closes on a sideways swipe let go past
+    /// this distance either way, in points, or faster than `swipeFlickVelocity`.
+    static let cardSwipeCloseDistance: CGFloat = 80
     /// The AI Suggestion's dashed outline: its line width and its dash and gap lengths.
     static let suggestionStrokeWidth: CGFloat = 1.5
     static let suggestionDash: [CGFloat] = [6, 4]

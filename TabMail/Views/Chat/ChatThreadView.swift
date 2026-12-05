@@ -431,9 +431,11 @@ struct ChatThreadView: View {
     private func presentations(on content: some View) -> some View {
         content
         .sheet(item: $cardMessage) { msg in
-            // Today's detail of that email, from the bottom; swipe down to return.
+            // Today's detail rendering of that email alone, from the bottom, with no row swipe
+            // actions: a swipe down, or sideways either way, returns (ADR-IOS-114 decision 9).
             NavigationStack {
-                MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId)
+                MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId,
+                                  asChatCard: true)
             }
             .presentationDragIndicator(.visible)
         }

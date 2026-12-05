@@ -60,6 +60,10 @@ struct MessageDetailView: View {
     /// or notification deep link. Only the pill path dwells the skeleton
     /// overlay — see `skeletonOverlayVisible` doc comment above.
     let opensWithSkeletonDwell: Bool
+    /// The chat's card of one email (ADR-IOS-114 decision 9): it shows that email alone, with no
+    /// row swipe actions, and a sideways swipe either way closes it (`ChatCardSwipeToClose`). The
+    /// inbox detail keeps the default: the thread's emails around it, each with its swipe actions.
+    let isChatCard: Bool
 #if DEBUG
     /// Test-only sensitivity seam. Production callers keep the default and
     /// disarm the opening anchor before applying disclosure-driven heights.
@@ -121,12 +125,14 @@ struct MessageDetailView: View {
         opensWithSkeletonDwell: Bool = false,
         expectedRfc822MessageId: String? = nil,
         expectedObservedUidValidity: Int? = nil,
+        asChatCard: Bool = false,
         testBypassesDisclosureOpenAnchorDisarm: Bool = false
     ) {
         self._viewModel = State(initialValue: MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity))
         self.opensWithSkeletonDwell = opensWithSkeletonDwell
+        self.isChatCard = asChatCard
         self.testBypassesDisclosureOpenAnchorDisarm = testBypassesDisclosureOpenAnchorDisarm
         self._skeletonOverlayVisible = State(initialValue: opensWithSkeletonDwell)
         if DebugModeManager.isLoggingEnabled() {
@@ -138,12 +144,14 @@ struct MessageDetailView: View {
         messageId: String,
         opensWithSkeletonDwell: Bool = false,
         expectedRfc822MessageId: String? = nil,
-        expectedObservedUidValidity: Int? = nil
+        expectedObservedUidValidity: Int? = nil,
+        asChatCard: Bool = false
     ) {
         self._viewModel = State(initialValue: MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity))
         self.opensWithSkeletonDwell = opensWithSkeletonDwell
+        self.isChatCard = asChatCard
         self._skeletonOverlayVisible = State(initialValue: opensWithSkeletonDwell)
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[DetailRender] MessageDetailView.init msgId=\(messageId.prefix(40))")
@@ -386,14 +394,29 @@ struct MessageDetailView: View {
         )
     }
 
-    /// Apply List row styling and native swipe actions to a card.
+    /// Apply List row styling and, outside the chat's card, native swipe actions to a card. The
+    /// chat's card offers none: a sideways swipe there closes it (`isChatCard`).
     @ViewBuilder
     private func cardRow(for msg: MessageHeader, isFocused: Bool) -> some View {
+        if isChatCard {
+            styledCardRow(for: msg, isFocused: isFocused)
+        } else {
+            swipeableCardRow(for: msg, isFocused: isFocused)
+        }
+    }
+
+    /// A card with List row styling only.
+    private func styledCardRow(for msg: MessageHeader, isFocused: Bool) -> some View {
         cardView(for: msg, isFocused: isFocused)
             .id(msg.stableId)
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+    }
+
+    /// A card with List row styling and the inbox detail's swipe actions.
+    private func swipeableCardRow(for msg: MessageHeader, isFocused: Bool) -> some View {
+        styledCardRow(for: msg, isFocused: isFocused)
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 RestrictedMailActionButton(
                     isRestricted: viewModel.folderMoveIsForbidden(msg),
@@ -452,7 +475,7 @@ struct MessageDetailView: View {
             ScrollViewReader { proxy in
                 List {
                     // Later/newer messages at top (newest first)
-                    ForEach(viewModel.laterMessages.reversed()) { msg in
+                    ForEach(shownLaterMessages.reversed()) { msg in
                         cardRow(for: msg, isFocused: false)
                     }
 
@@ -464,7 +487,7 @@ struct MessageDetailView: View {
                         })
 
                     // Earlier/older messages below (newest first)
-                    ForEach(viewModel.earlierMessages.reversed()) { msg in
+                    ForEach(shownEarlierMessages.reversed()) { msg in
                         cardRow(for: msg, isFocused: false)
                     }
 
@@ -511,12 +534,12 @@ struct MessageDetailView: View {
                         return i1 < i2
                     }) else { return }
                     guard best.id != chatContextMessage?.id else { return }
-                    let allMessages = viewModel.laterMessages + (viewModel.message.map { [$0] } ?? []) + viewModel.earlierMessages
+                    let allMessages = shownLaterMessages + (viewModel.message.map { [$0] } ?? []) + shownEarlierMessages
                     if let msg = allMessages.first(where: { $0.id == best.id }) {
                         chatContextMessage = msg
                     }
                 }
-                .onChange(of: viewModel.laterMessages.count) { _, _ in
+                .onChange(of: shownLaterMessages.count) { _, _ in
                     // Re-anchor when the initial later-message scan inserts rows
                     // above, but only while the opening gate still owns scroll.
                     // If the user pans or opens body disclosure before the scan
@@ -533,13 +556,13 @@ struct MessageDetailView: View {
                     reanchorFocusedCard(
                         proxy,
                         to: message.stableId,
-                        hasLaterMessages: !viewModel.laterMessages.isEmpty
+                        hasLaterMessages: !shownLaterMessages.isEmpty
                     )
                     Task { @MainActor in
                         reanchorFocusedCard(
                             proxy,
                             to: message.stableId,
-                            hasLaterMessages: !viewModel.laterMessages.isEmpty
+                            hasLaterMessages: !shownLaterMessages.isEmpty
                         )
                     }
                 }
@@ -556,9 +579,11 @@ struct MessageDetailView: View {
                     reanchorFocusedCard(
                         proxy,
                         to: message.stableId,
-                        hasLaterMessages: !viewModel.laterMessages.isEmpty
+                        hasLaterMessages: !shownLaterMessages.isEmpty
                     )
                 }
+                // The chat's card only: a sideways swipe either way closes it.
+                .modifier(ChatCardSwipeToClose(isOn: isChatCard, stableId: message.stableId))
             }
             .background(Palette.previewPaneBg)
             .overlay {
@@ -709,9 +734,20 @@ struct MessageDetailView: View {
         ActiveMessageResolver.resolve(
             context: chatContextMessage,
             focused: viewModel.message,
-            later: viewModel.laterMessages,
-            earlier: viewModel.earlierMessages
+            later: shownLaterMessages,
+            earlier: shownEarlierMessages
         )
+    }
+
+    /// The thread's newer emails this screen shows: none in the chat's card, which shows its email
+    /// alone (`isChatCard`).
+    var shownLaterMessages: [MessageHeader] {
+        isChatCard ? [] : viewModel.laterMessages
+    }
+
+    /// The thread's older emails this screen shows: none in the chat's card.
+    var shownEarlierMessages: [MessageHeader] {
+        isChatCard ? [] : viewModel.earlierMessages
     }
 
     /// Subject line of the currently selected (most-visible) message, for the nav bar title.

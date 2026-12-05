@@ -19,6 +19,8 @@ import UIKit
 ///     an attached email, whose rendered sheet is on the card (the chat reads no body HTML).
 ///  2a. Every other chip opens THAT attachment, the file its own section holds, and not the card
 ///     (ios#1733): the attachment list's own tap, drawn as chips (`AttachmentListView.ChipStyle`).
+///  2b. The card the chat opens is that email alone (`MessageDetailView` with `asChatCard`, ios#1742):
+///     no row swipe actions and the sideways close (`ChatCardSingleMessageTests` pins the card itself).
 ///  3. The invite card under a bubble is that email's invite, and its button adds that invite's
 ///     calendar file.
 ///  4. A bubble that shows its sender offers VoiceOver "Copy <name>'s Address" (the avatar's menu,
@@ -259,7 +261,29 @@ struct ChatBubbleActionTests {
         #expect(list.components(separatedBy: "chips.openCard() } else { open(attachment) }").count == 2, "the chip's tap")
         let thread = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
         #expect(thread.components(separatedBy: "onOpen: { cardMessage = item.header })").count == 2)
-        #expect(thread.components(separatedBy: "MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId)").count == 2)
+        #expect(thread.components(separatedBy: "MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId, asChatCard: true)").count == 2)
+    }
+
+    @Test("The card the chat opens is that email alone: no row swipe actions, and the sideways close (ios#1742)")
+    func chatOpensTheSingleEmailCard() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        try await HostedAccessibility.withAutomation {
+            try await withChat { chat in
+                let control = try #require(Self.element("Attachment trip-2.eml", in: chat.view),
+                                           "control: Trip notes' attached email is on screen: \(Self.labels(chat.view))")
+                #expect(control.accessibilityActivate(), "control: the chip takes a press")
+                try await Self.waitUntil { chat.controller.presentedViewController != nil }
+                let card = try #require(chat.controller.presentedViewController?.view, "a card opened")
+                let opened = try await Self.waitUntil { Self.labels(card).contains { $0.contains(Self.subjects[1]) } }
+                #expect(opened, "control: the card shows Trip notes: \(Self.labels(card).prefix(20))")
+                let pans = ChatCardSingleMessageTests.sidewaysPans(in: card)
+                #expect(pans == 1, "the chat's card has the sideways close")
+                let swipes = Set(HostedAccessibility.actionNames(in: card)).intersection(["Archive", "Delete", "Read", "Unread", "Move"])
+                #expect(swipes.isEmpty, "and no row swipe actions: \(swipes)")
+                chat.controller.dismiss(animated: false)
+                try await Self.waitUntil { chat.controller.presentedViewController == nil }
+            }
+        }
     }
 
     /// Presses `chip` and returns the file the QuickLook preview it opens holds (nil when it opened
