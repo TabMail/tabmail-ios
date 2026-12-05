@@ -93,3 +93,12 @@ ComposeView contains `.alert`, `.popover`, `.photosPicker`, `.fileImporter`, and
 - *Tests:* the same three suites, re-pinned on these seams and run from the classic screens (the inbox's chat and the email screen's) with the chat view setting off.
 
 ---
+
+**Amendment (2026-12-05, tabmail-ios #1747): the pill starts no dictation after an answer while its host's sheet or cover is up.**
+- *Problem:* an answer that opens a compose card left the pill expanded behind the full-screen cover; a covered view stays mounted, so the after-answer restart (`DynamicIslandChat`'s `onChange(of: isWorking)`) started the microphone 800 ms later behind the card whenever Auto-Enable Dictation was on.
+- *Decision:* the restart refuses while `composeHostCovered` (each host's own presentation state, which already gates `takeCompose(for:)`) is true: when the turn ends it reads the property, and when the delayed start fires it reads `hostCoveredNow`, the same value kept as `@State` by `onChange(of: composeHostCovered, initial: true)`, because the task's copy of the view would keep the property's value from when the task was made. It also covers the host's other sheets (Move). The compose card's own pill is never covered by itself.
+- *Considered and not taken:* collapsing the pill when the card opens, and the router's presentation count; with the asking screen's own pill taking its request on this branch, the host's covered state is the per-pill fact.
+- *Behaviour:* unchanged except that the microphone stays off; nothing restarts dictation when the card closes.
+- *Tests:* `ChatPillAutoRestartGuardTests` (source pins: both checks need the pill expanded and refuse while covered; the delayed check reads the live state).
+
+---
