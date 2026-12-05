@@ -85,14 +85,17 @@ struct MessageOpenView: View {
     }
 
     /// The chat this open shows, carrying the open's witnesses to its view model, and the email
-    /// the open's read found, which its header shows from its first frame.
+    /// the open's read found, which its header shows from its first frame. An open read before it
+    /// slid in (`ChatOpenPreparation`, a list's tap, which carries no witness) hands its read over.
     func chat(opened: MessageHeader? = nil) -> ChatThreadView {
-        ChatThreadView(
+        let carriesWitness = expectedRfc822MessageId != nil || expectedObservedUidValidity != nil
+        return ChatThreadView(
             messageId: messageId,
             expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity,
             highlightsOpenedMessage: highlightsMessage,
-            startsReply: startsReply, replyStartEnded: replyStartEnded, openedHeader: opened)
+            startsReply: startsReply, replyStartEnded: replyStartEnded, openedHeader: opened,
+            prepared: carriesWitness ? nil : ChatOpenPreparation.shared.read(for: messageId))
     }
 
     /// Today's detail this open shows, carrying the open's witnesses to its view model.

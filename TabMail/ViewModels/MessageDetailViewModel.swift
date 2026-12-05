@@ -1833,6 +1833,19 @@ final class MessageDetailViewModel {
             return
         }
 
+        // The thread's other emails are local rows, and none of what the scan reads comes with the
+        // body (the body fetch writes the snippet, the body flags and the AI fields), so their read
+        // starts now, not after the body, which may come from the server (ios#1757). A chat read
+        // before it slides in (`ChatThreadOpened.read`) then waits for local reads only. While a
+        // preview shows, the read waits for its end as any thread reload does (`reloadThread`), and
+        // that read before the slide ends without it, so the tap still opens its chat.
+        if PreviewFreezeGate.shared.isFrozen {
+            pendingThreadRefreshOnRelease = true
+            threadReadEnded = true
+        } else {
+            loadThreadMessagesAsync()
+        }
+
         // User tap on a message body counts as "accessed" — bump LRU on every
         // asset (kind=0 inline images + kind=1 attachments) belonging to this
         // message so eviction doesn't drop a message the user is actively
@@ -1889,7 +1902,6 @@ final class MessageDetailViewModel {
                 manager.enqueueWriteFromSynchronousContext { [manager] in
                     await manager.processOpenedMessage(msg)
                 }
-                loadThreadMessagesAsync()
                 return
             }
         } catch is CancellationError {
@@ -1916,7 +1928,6 @@ final class MessageDetailViewModel {
             manager.enqueueWriteFromSynchronousContext { [manager] in
                 await manager.processOpenedMessage(msg)
             }
-            loadThreadMessagesAsync()
             return
         }
         // Oversized-metadata quarantine (`bodyMetadataOversized`, stop-gap for the
@@ -1961,7 +1972,6 @@ final class MessageDetailViewModel {
             BootProfiler.mark("detail body OVERSIZED-QUARANTINED → report failure \(rid.prefix(24))")
             error = BodyFetchRefusal.quarantinedMessage
             isLoading = false
-            loadThreadMessagesAsync()
             return
         }
         // Address-corroboration pre-gate (`BodyAddressGate`). `optimisticMoveToFolder`
@@ -2047,7 +2057,9 @@ final class MessageDetailViewModel {
             }
             messageBody = try? await dbPool.pool.read { db in try MessageBody.fetchOne(db, key: postFetchId) }
         }
-        loadThreadMessagesAsync()
+        // No thread read here: the open read the thread at once (above), and the body fetch writes no
+        // other email and none of the thread's keys (ios#1757). New replies come in through sync's
+        // merge refresh (`refreshAfterMergeCommit`).
 
         // If body is still nil after all attempts, start polling as a safety net.
         // Covers: connection errors (where self.error stays nil), lock timeouts,
@@ -2675,6 +2687,12 @@ final class MessageDetailViewModel {
     /// True once a thread lookup has been applied (even one that found nothing): the chat view
     /// waits for it before its first scroll to the Unread line or a highlighted email.
     private(set) var hasLoadedThread = false
+    /// True once a thread lookup has ended, applied or not (a thrown read, one a preview freeze
+    /// held back, or one an open put off until a preview ends): what an open read before its chat
+    /// slides in waits for (`ChatThreadOpened.read`, ios#1757), so a failed read never leaves its
+    /// tap without a chat. `hasLoadedThread` stays the
+    /// lookup that was applied.
+    private(set) var threadReadEnded = false
 
     /// Thread messages that are chronologically before the focused message (oldest first).
     private(set) var earlierMessages: [MessageHeader] = []
@@ -2985,6 +3003,8 @@ final class MessageDetailViewModel {
         let scan = Task { await self.inDisplayTurn {
             // A newer scan is queued behind this one and reads later: skip.
             guard generation == self.threadLoadGeneration, let msg = self.message else { return }
+            // Every way out of this scan ends a read, the applied ones and the failed ones alike.
+            defer { self.threadReadEnded = true }
             // Probe the DB for *any* messages that could plausibly be thread-related,
             // to distinguish "no candidates exist" from "candidates exist but chain
             // lookup missed them". Debug-gated: the probe exists ONLY to feed the

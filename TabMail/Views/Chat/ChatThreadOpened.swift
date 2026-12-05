@@ -26,15 +26,23 @@ struct ChatThreadOpened {
     let context: ChatThreadContext
     let header: ChatThreadHeader
 
-    /// Reads the thread of the email `messageId`: until the email is resolved, never its body, which
-    /// may come from the server, then its context. Cancelled, it stops the load it started.
+    /// Reads the thread of the email `messageId`: until the email is resolved and the thread's other
+    /// emails are read (`threadReadEnded`, a failed read included), all local rows, never its body,
+    /// which may come from the server; then the context of all of them. Cancelled, it stops the
+    /// load it started.
     static func read(messageId: String) async -> ChatThreadOpened {
-        let viewModel = MessageDetailViewModel(messageId: messageId)
+        await read(viewModel: MessageDetailViewModel(messageId: messageId))
+    }
+
+    /// `read(messageId:)` with the view model given, which starts its load here (the tests give
+    /// theirs a held body fetch).
+    static func read(viewModel: MessageDetailViewModel) async -> ChatThreadOpened {
         let load = Task { await viewModel.loadBody() }
         return await withTaskCancellationHandler {
-            for await resolved in Observations({ @MainActor in viewModel.message != nil || viewModel.messageNotFound })
-            where resolved { break }
-            let members = viewModel.message.map { [$0] } ?? []
+            for await read in Observations({ @MainActor in
+                viewModel.messageNotFound || (viewModel.message != nil && viewModel.threadReadEnded)
+            }) where read { break }
+            let members = viewModel.messageNotFound ? [] : ChatThreadView.members(of: viewModel)
             let context = members.isEmpty
                 ? ChatThreadContext()
                 : await ChatThreadContext.load(members: members, pool: AppDatabase.dbPool)
@@ -60,5 +68,58 @@ final class ChatThreadHeader {
 
     init(people: [ChatThread.Person]) {
         self.people = people
+    }
+}
+
+/// An open from a list that slides its chat in only once the chat is read (ios#1757, ADR-IOS-114):
+/// the inbox's row tap and its Reply tag read the chat first (`ChatThreadOpened.read`, off the main
+/// actor's own work: the view model's reads), and only then set the selection that pushes it. The
+/// chat (`MessageOpenView`) takes the read in place of reading again after it shows, so its first
+/// frame already has what the read found. While a read runs, its row keeps its selected look
+/// (`pendingId`). One open at a time: a later tap, or the list going away, drops the earlier one
+/// (the last tap wins, nothing is queued). The finished read is held for as long as its open is the
+/// selection (`selectionChanged`): on iPhone the collapsed split view builds the chat again for the
+/// same open (ADR-IOS-054), and the chat built again takes the same read.
+@MainActor @Observable
+final class ChatOpenPreparation {
+    static let shared = ChatOpenPreparation()
+
+    /// The email whose chat is being read for an open, until its read ends or a later open drops it.
+    private(set) var pendingId: String?
+    /// The finished read, while its open is the selection, until a later open replaces it.
+    @ObservationIgnored private var prepared: (id: String, opened: ChatThreadOpened)?
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    /// Reads the chat of `messageId`, then runs `open` (which sets the selection that pushes it),
+    /// unless a later open or `cancel` came first.
+    func open(_ messageId: String, then open: @escaping @MainActor () -> Void) {
+        task?.cancel()
+        pendingId = messageId
+        task = Task {
+            let opened = await ChatThreadOpened.read(messageId: messageId)
+            guard !Task.isCancelled, self.pendingId == messageId else { return }
+            self.prepared = (messageId, opened)
+            self.pendingId = nil
+            self.task = nil
+            open()
+        }
+    }
+
+    /// Drops the open still reading, if any (its list went away). A finished read stays for its chat.
+    func cancel() {
+        task?.cancel()
+        task = nil
+        pendingId = nil
+    }
+
+    /// The finished read for `messageId`'s chat, if the last open read it and is still the selection.
+    func read(for messageId: String) -> ChatThreadOpened? {
+        prepared?.id == messageId ? prepared?.opened : nil
+    }
+
+    /// The selection is now `selectedId` (`MailNavigationView`): a read held for another open is let
+    /// go, as the open it was for has ended (the user went back or opened another email).
+    func selectionChanged(to selectedId: String?) {
+        if let prepared, prepared.id != selectedId { self.prepared = nil }
     }
 }

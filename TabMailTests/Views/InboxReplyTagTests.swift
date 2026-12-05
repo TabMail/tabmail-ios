@@ -138,8 +138,8 @@ struct InboxReplyTagTests {
         }
         let calls = inbox.components(separatedBy: "executeTaggedAction(").count - 1
         #expect(calls == surfaces.count + 1, "three surfaces and the function itself, no other caller: \(calls)")
-        #expect(inbox.contains("if ChatViewConfig.opensInChat { replyStartId = snapshot.id selectedMessageId = snapshot.id break }"),
-                "the chat view's Reply opens the chat and asks it to start the reply")
+        #expect(inbox.contains("ChatOpenPreparation.shared.open(id) { replyStartId = id selectedMessageId = id } break }"),
+                "the chat view's Reply opens the chat once it is read and asks it to start the reply, the request written first and only by the open that wins (ios#1757)")
     }
 
     @Test("The open carries the request into the chat; today's detail keeps its Reply All")
@@ -167,7 +167,7 @@ struct InboxReplyTagTests {
         #expect(navigation.contains("highlightsMessage: highlightsMessage, startsReply: startsReply, replyStartEnded: replyStartEnded)"),
                 "the resolved content passes it to MessageOpenView")
         let open = try Self.source("TabMail/Views/Chat/MessageOpenView.swift")
-        #expect(open.contains("highlightsOpenedMessage: highlightsMessage, startsReply: startsReply, replyStartEnded: replyStartEnded, openedHeader: opened)"),
+        #expect(open.contains("highlightsOpenedMessage: highlightsMessage, startsReply: startsReply, replyStartEnded: replyStartEnded, openedHeader: opened, prepared: carriesWitness ? nil : ChatOpenPreparation.shared.read(for: messageId))"),
                 "MessageOpenView passes it to the chat")
         let actions = try Self.source("TabMail/Views/Message/MessageDetailView+Actions.swift")
         #expect(actions.contains("case .reply: // The chat's card: the chat takes the reply (its AI Suggestion's card, after this // card closes). Elsewhere, today's Reply All compose. if let onChatReplyTag { onChatReplyTag() } else { replyAllMessage = message }"),
