@@ -27,11 +27,11 @@ struct ChatThreadOpened {
     let header: ChatThreadHeader
 
     /// Reads the thread of the email `messageId`: until the email is resolved and the thread's other
-    /// emails are read (`threadReadEnded`, a failed read included), all local rows, never its body,
-    /// which may come from the server; then the context of all of them. Cancelled, it stops the
+    /// emails are read (`threadReadEnded`, a failed read included), all local rows; then the context
+    /// of all of them. A chat loads no body (`loadsBody: false`, ios#1764). Cancelled, it stops the
     /// load it started.
     static func read(messageId: String) async -> ChatThreadOpened {
-        await read(viewModel: MessageDetailViewModel(messageId: messageId))
+        await read(viewModel: MessageDetailViewModel(messageId: messageId, loadsBody: false))
     }
 
     /// `read(messageId:)` with the view model given, which starts its load here (the tests give

@@ -22,6 +22,9 @@ import UIKit
 ///   the thread (`aReadDuringAPreviewStillOpens`).
 /// - An open reads the thread once, at the tap, also when its body comes from the server: the body
 ///   fetch writes no other email (`aServerBodyOpenReadsTheThreadOnce`).
+/// - A chat loads no body: it asks the server for none, starts no body poll and reads no stored
+///   body, and still shows its thread and marks the email read (`aChatOpenLoadsNoBody`,
+///   `aChatLeavesAStoredBodyUnread`); its two view models are made so (`aChatsViewModelsLoadNoBody`).
 /// - The last tap wins: an earlier tap's open, and the Reply tag's request with it, never happens;
 ///   the read is held while its open is the selection and let go once it is not
 ///   (`theLastTapWins`, `theListGoingAwayDropsTheOpen`).
@@ -65,6 +68,7 @@ struct ChatOpenReadFirstTests {
         var replyStart: String?
         var read: ChatThreadOpened?
         var scansRead = 0
+        var fetches = 0
     }
 
     /// Bounded: a condition that never holds fails the test rather than hanging it.
@@ -260,6 +264,66 @@ struct ChatOpenReadFirstTests {
         let scansRead = opens.scansRead
         #expect(asked == 1, "one thread scan is asked for per open: \(asked)")
         #expect(scansRead == 1, "the thread is read once per open, not again after the body: \(scansRead) reads")
+    }
+
+    @Test("A chat open on an email with no stored body fetches nothing and starts no poll, and still marks it read and shows its thread")
+    func aChatOpenLoadsNoBody() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: false, pool: pool)
+        let openedId = opened.id
+        try await pool.write { db in
+            try db.execute(sql: "UPDATE messageHeader SET isRead = 0 WHERE id = ?", arguments: [openedId])
+        }
+        let opens = Opens()
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool,
+            fetchBodyOverride: { _ in await MainActor.run { opens.fetches += 1 } }, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        viewModel._threadScanRequestHook = { _ in }
+
+        let read = await ChatThreadOpened.read(viewModel: viewModel)
+        await viewModel.markReadOnOpenIfNeeded()
+        let settled = await Self.waitUntil {
+            viewModel.threadScansEndedForTesting == viewModel.threadScansAskedForTesting
+                && viewModel.displayTurnIsIdleForTesting
+        }
+        try #require(settled, "control: every thread scan asked for ended")
+
+        let members = Set(ChatThreadView.members(of: read.viewModel).map(\.id))
+        #expect(members == [opened.id, earlier.id], "the chat shows the thread: \(members)")
+        let fetches = opens.fetches
+        #expect(fetches == 0, "a chat open asks the server for no body: \(fetches) fetches")
+        let polling = viewModel.hasStartedBodyPollForTesting
+        #expect(!polling, "a chat open starts no body poll")
+        #expect(viewModel.messageBody == nil, "a chat open loads no body")
+        #expect(viewModel.message?.isRead == true, "the chat open still marks the email read")
+    }
+
+    @Test("A chat never reads a stored body, at its open or when a preview's end refreshes it")
+    func aChatLeavesAStoredBodyUnread() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            PreviewFreezeGate.shared.end()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: true, pool: pool)
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in },
+            observeNotifications: true, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        // The open's thread read is put off by a preview, so its end runs the screen's refresh,
+        // which takes a body that landed meanwhile on a screen that loads one.
+        PreviewFreezeGate.shared.begin()
+        _ = await ChatThreadOpened.read(viewModel: viewModel)
+        #expect(viewModel.messageBody == nil, "the open reads no stored body")
+
+        PreviewFreezeGate.shared.end()
+        let refreshed = await Self.waitUntil { viewModel.hasLoadedThread }
+        #expect(refreshed, "control: the preview's end refreshed the chat")
+        #expect(viewModel.threadMessages.map(\.id) == [earlier.id], "control: the refresh read the thread")
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(viewModel.messageBody == nil, "the refresh reads no stored body either")
     }
 
     @Test("The last tap wins: an earlier tap's open, and its Reply request, never happen")
@@ -474,5 +538,19 @@ struct ChatOpenReadFirstTests {
                 "an open with a witness is told apart")
         #expect(open.contains("prepared: carriesWitness ? nil : ChatOpenPreparation.shared.read(for: messageId))"),
                 "only an open without a witness takes the held read; one with a witness checks its own")
+    }
+
+    /// Both places a chat makes its view model make it load no body (ios#1764); the tests above
+    /// drive a view model made that way directly.
+    @Test("A chat's view models are made to load no body")
+    func aChatsViewModelsLoadNoBody() throws {
+        let opened = try Self.source("TabMail/Views/Chat/ChatThreadOpened.swift")
+        #expect(opened.contains("await read(viewModel: MessageDetailViewModel(messageId: messageId, loadsBody: false))"),
+                "the read before the slide makes a chat's view model")
+        let view = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
+        #expect(view.contains("prepared?.viewModel ?? MessageDetailViewModel( messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId, expectedObservedUidValidity: expectedObservedUidValidity, loadsBody: false))"),
+                "a chat opened without that read makes a chat's view model too")
+        let made = view.components(separatedBy: "MessageDetailViewModel(").count - 1
+        #expect(made == 1, "the chat makes its view model in one place: \(made)")
     }
 }

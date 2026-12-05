@@ -1780,6 +1780,26 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    read, the selected look, the drops, the release and the witness check), and the Reply tag
    fences in `InboxReplyTagTests` and `TutorialChatViewTests`.
 
+   **Amendment 2026-12-05 (#1764): a chat loads no body.** Nothing a chat shows reads the opened
+   email's body: its bubbles show the emails' text messages (`ChatSummaryState`), a missing summary
+   is made from the search index's text (`ActiveAIQueue`), its attachment and invite extras are read
+   from the store by the context (`ChatThreadContext`), and its card is the email's own screen,
+   which loads the body when it opens (decision 9). The open used the email screen's load
+   (`loadBody`), so it read the stored body, and when the body cache had let it go (bodies outside
+   every inbox, 72 hours after caching) it fetched it from the server, and after a failed fetch
+   polled for it every 2 seconds, for a body no one saw. A chat's view model now loads no body
+   (`MessageDetailViewModel(loadsBody: false)`, made so by `ChatThreadOpened.read` and
+   `ChatThreadView`): it resolves the email, reads its thread and marks it read, and never reads,
+   fetches or polls for the body, at its open, at a merge refresh or a preview's end
+   (`refreshAfterMergeCommit`), or at a notification's staged seed. A load whose resolve was
+   cancelled is let go rather than handed to the body poll, and the chat's next appearance loads
+   again. The open-time AI request that came with a stored body (`processOpenedMessage`) goes with
+   it: the chat asks for its summaries and suggestion itself. The email screen is unchanged. Tests:
+   `ChatOpenReadFirstTests.aChatOpenLoadsNoBody` (no stored body: no fetch, no poll, the thread
+   shown and the email marked read), `aChatLeavesAStoredBodyUnread` (a stored body is read neither
+   at the open nor at the preview's end) and `aChatsViewModelsLoadNoBody` (both places a chat makes
+   its view model, in source).
+
 16. **The AI Suggestion as a ghost bubble (amendment 2026-11-18; supersedes the parts of decisions
    10 and 13 that put the ready reply in the field).** The ready reply no longer sits in the reply
    field. It shows as a ghost of the user's next message, where the reply lands once sent (after the
