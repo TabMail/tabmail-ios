@@ -1712,9 +1712,11 @@ final class ChatSwipeUITests: XCTestCase {
     }
 
     /// The inbox's Reply tag in the collapsed split view, as an iPhone opens it (ios#1756): the tag
-    /// writes the request and the selection directly, and the detail column opens the chat, which
-    /// the split view may build, send a disappear and build again for the same open
-    /// (ADR-IOS-054). The chat then opens the compose card a tap on the AI Suggestion opens.
+    /// writes the request and the selection directly, and the detail column opens the chat. The chat
+    /// then opens the compose card a tap on the AI Suggestion opens. A control: on the simulator
+    /// this fixture builds the chat once (it passes without the ios#1756 fix too), so the phone's
+    /// disappear and second build (ADR-IOS-054) are pinned by the hosted
+    /// `ChatReplyStartTests.rebuiltChatKeepsTheRequest`.
     func testInboxReplyTagInTheSplitViewOpensTheSuggestionsCard() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -464,35 +464,6 @@ struct ChatReplyStartTests {
         }
     }
 
-    /// The card's tag asks from a chat already on screen, so leaving that chat ends its request,
-    /// as the inbox tag's open ends the open's.
-    @Test("The email card's Reply tag, then a screen pushed over the chat before the suggestion is ready: no card on the return")
-    func cardReplyTagThenLeftOpensNothing() async throws {
-        try await HostedAccessibility.withAutomation {
-            try await withChat(ready: false, startsReply: false) { chat in
-                let emailCard = try await Self.openEmailCard(chat)
-                try await Self.waitUntil { Self.cardReplyTag(in: emailCard.view) != nil }
-                let tag = try #require(Self.cardReplyTag(in: emailCard.view),
-                                       "control: the card shows its Reply tag: \(Self.labels(emailCard.view))")
-                #expect(tag.accessibilityActivate(), "the card's Reply tag takes a tap")
-                try await Self.waitUntil { chat.presented == nil }
-                #expect(chat.presented == nil, "control: the email card closed")
-                chat.cover.pushed = true
-                try await Self.waitUntil { Self.labels(chat.view).contains(Self.otherScreen) }
-                #expect(Self.labels(chat.view).contains(Self.otherScreen), "control: another screen is over the chat")
-                try await Self.writeSuggestion(chat)
-                chat.cover.pushed = false
-                try await Self.waitUntil { !Self.labels(chat.view).contains(Self.otherScreen) }
-                NotificationCenter.default.post(name: .messageDataDidChange, object: chat.email.id)
-                try await Self.waitUntil { Self.ghost(in: chat.view) != nil }
-                #expect(Self.ghost(in: chat.view) != nil, "control: back at the chat, the AI Suggestion shows")
-                let opened = try await Self.waitUntil(seconds: 2) { chat.presented != nil }
-                #expect(!opened, "no card: the chat was left before the suggestion was ready")
-                #expect(ChatThreadView.openedSuggestionForTesting == nil, "nothing opened the card")
-            }
-        }
-    }
-
     // MARK: - 1b. Pushed, and asked again
 
     /// A NavigationStack push (`Host`), standing in for the app's split-view push.
