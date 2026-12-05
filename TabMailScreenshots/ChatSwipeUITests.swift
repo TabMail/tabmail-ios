@@ -20,6 +20,8 @@ import XCTest
 ///  - The header is the subject AND the tutorial's coach card under it: a drag or tap on the card
 ///    only closes the chat's buttons, and once the card goes the chat under where it sat is the
 ///    reveal's again.
+///  - A bubble's card (its email alone, ios#1742) closes on a sideways drag either way, back to the
+///    chat; a short, slow one leaves it open.
 /// "Went back" is read from the screen: the fixture's list shows again and the chat is gone.
 @MainActor
 final class ChatSwipeUITests: XCTestCase {
@@ -1629,6 +1631,39 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Sheet Grabber"].waitForExistence(timeout: 2), "the tap opened no card")
     }
 
+    // MARK: - The email card (ADR-IOS-114 decision 9, ios#1742)
+
+    /// A bubble's card is its email alone, with no row swipe actions: a sideways drag either way
+    /// closes it, back to the chat, and opens no Archive, Delete, Read or Move.
+    func testSidewaysSwipeOnTheCardClosesIt() {
+        let app = launchIntoChat()
+        for left in [true, false] {
+            let name = left ? "left" : "right"
+            openCard(2, in: app)
+            if left { dragLeft(atY: app.frame.midY, in: app) } else { dragRight(atY: app.frame.midY, in: app) }
+            XCTAssertTrue(app.buttons["Sheet Grabber"].waitForNonExistence(timeout: 5), "a \(name) drag closed the card")
+            XCTAssertFalse(app.buttons["Archive"].exists || app.buttons["Move"].exists, "and showed no row actions")
+            XCTAssertTrue(isInChat(app), "back in the chat after the \(name) drag")
+        }
+    }
+
+    /// A short, slow sideways drag on the card leaves it open, and the email springs back to where it
+    /// was: only a swipe past the close distance or a flick closes it.
+    func testShortSlowDragOnTheCardKeepsIt() {
+        let app = launchIntoChat()
+        openCard(2, in: app)
+        // The card's own email, by its sender's name in the card's header.
+        let sender = app.staticTexts.matching(NSPredicate(format: "label == %@", "Sender 2")).firstMatch
+        XCTAssertTrue(sender.waitForExistence(timeout: 5), "control: the card shows its email's sender")
+        let before = sender.frame.minX
+        let dy = app.frame.midY / app.frame.height
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: dy))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: dy)),
+                   withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertFalse(app.buttons["Sheet Grabber"].waitForNonExistence(timeout: 2), "the card stays open")
+        XCTAssertEqual(sender.frame.minX, before, accuracy: 2, "the email sprang back to where it was")
+    }
+
     // MARK: - Left drags and taps while something is open
 
     func testChatButtonsOpenLeftDragOnTheChatContinues() {
@@ -2083,6 +2118,12 @@ final class ChatSwipeUITests: XCTestCase {
         dragRight(on: bubble(index, in: app), in: app)
         XCTAssertTrue(bubbleActionsShow(app), "control: the bubble's actions open")
         XCTAssertFalse(app.buttons["Sheet Grabber"].exists, "the swipe opened no card")
+    }
+
+    /// Taps bubble `index` and waits for its card.
+    private func openCard(_ index: Int, in app: XCUIApplication) {
+        bubble(index, in: app).tap()
+        XCTAssertTrue(app.buttons["Sheet Grabber"].waitForExistence(timeout: 5), "control: the bubble's card opens")
     }
 
     private func openChatButtons(in app: XCUIApplication) {
