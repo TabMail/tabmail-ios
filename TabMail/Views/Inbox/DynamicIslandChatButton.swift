@@ -122,7 +122,7 @@ struct DynamicIslandChat: View {
     @State private var autoStartTask: Task<Void, Never>?
     /// In the chat view, this turn's end starts no dictation (ios#1746): its answer came with the
     /// panel closed and raised it, or it was the closed field's compose, not an answer in the panel.
-    /// Set during the turn, read and cleared when the turn ends.
+    /// Set during the turn, read and cleared when the turn ends; a turn in the panel starts with it cleared.
     @State private var turnEndStartsNothing = false
     /// `composeHostCovered` as the pill's own state, so the after-answer restart's delayed start
     /// reads the host's cover state when it fires: the task holds a copy of this view, whose `let`
@@ -2809,6 +2809,9 @@ struct DynamicIslandChat: View {
 
         // Show only the user's raw text in chat bubble (not the enriched prefix)
         chatMessages.append(ChatMessage(role: .user, content: text, timestamp: Date()))
+        // A turn in the panel starts unmarked (ios#1746): only its own answer, if it comes with the
+        // panel closed, marks it.
+        turnEndStartsNothing = false
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
@@ -3074,6 +3077,8 @@ struct DynamicIslandChat: View {
     private func resumeAgentChat() {
         guard !isWorking, let resume = pendingResume else { return }
         pendingResume = nil  // hide the affordance; re-armed on failure
+        // A new turn starts unmarked, as in `sendAgentChat`.
+        turnEndStartsNothing = false
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
