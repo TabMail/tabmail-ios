@@ -19,6 +19,7 @@ import UIKit
 ///     the field up far enough or with the drag's VoiceOver equivalent, outside the tutorial. A
 ///     drag that springs back opens nothing and starts nothing; any other opening of the panel (an
 ///     answer raising it, a notification) starts nothing, also after an earlier drag-open closed.
+///     A card or sheet coming up during the start's wait cancels it.
 ///  2. After an answer in the open panel, dictation starts again; after an answer that came with
 ///     the panel closed and raised it, nothing starts; with a card or sheet over the chat, at the
 ///     turn's end or during the start's wait, nothing starts.
@@ -295,7 +296,7 @@ struct ChatDragOpenDictationHostedTests {
     }
 }
 
-/// Property 2 at the pill (owner ruling 2026-12-05, ios#1746): the chat's pill, hosted with the
+/// Properties 1 and 2 at the pill (owner ruling 2026-12-05, ios#1746): the chat's pill, hosted with the
 /// chat's field on an email, its open, working and covered states driven as the chat drives them,
 /// for a card or sheet over the chat, which the real chat test cannot raise on cue.
 @Suite("Dictation again after an answer in the chat's panel", .serialized, .processGlobalState)
@@ -404,8 +405,8 @@ struct ChatAnswerDictationHostedTests {
         model.working = true
         try await Task.sleep(for: .milliseconds(300))
         if cover == .atTurnEnd {
-            // Up before the turn ends, so only the turn's own check (not the cancel as it comes up)
-            // can keep the start from firing.
+            // Up before the turn ends, so the cancel as it comes up plays no part (#1747's checks
+            // at the turn's end and when the start fires keep it from firing).
             model.covered = true
             try await Task.sleep(for: .milliseconds(300))
         }
