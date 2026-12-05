@@ -7,8 +7,11 @@ import GRDB
 
 /// What a bubble shows beyond its header: attachment chips and an invite card.
 struct ChatMemberExtras {
-    let attachmentNames: [String]
+    /// The top-level attachments its chips show and open (`AttachmentListView.ChipStyle`).
+    let attachments: [AttachmentInfo]
     let invite: ChatInvite?
+
+    var attachmentNames: [String] { attachments.map(\.filename) }
 }
 
 /// An invite read from the email's calendar file, not from AI.
@@ -74,12 +77,11 @@ struct ChatThreadContext {
                     body.attachmentsJSON = row["attachmentsJSON"]
                     body.icsText = row["icsText"]
                     let invite = body.icsText.flatMap(ChatInvite.from(icsText:))
-                    let names = body.attachments
+                    let attachments = body.attachments
                         .filter { $0.parentEmlSection == nil }
                         // The invite card stands for its calendar file.
                         .filter { invite == nil || !$0.contentType.lowercased().contains("text/calendar") }
-                        .map(\.filename)
-                    context.extras[body.id.rawValue] = ChatMemberExtras(attachmentNames: names, invite: invite)
+                    context.extras[body.id.rawValue] = ChatMemberExtras(attachments: attachments, invite: invite)
                 }
                 context.isLoaded = true
                 return context

@@ -26,12 +26,18 @@ struct ChatBubbleView: View {
                         nameLine
                     }
                     bubble
-                    if let names = extras?.attachmentNames, !names.isEmpty {
-                        let chips = Self.attachmentChips(names)
-                        ForEach(Array(chips.names.enumerated()), id: \.offset) { _, name in
-                            attachmentChip(name)
-                        }
-                        if chips.more > 0 { moreChip(chips.more) }
+                    if let attachments = extras?.attachments, !attachments.isEmpty {
+                        // Each chip opens its own file by the attachment list's tap; "+N" and an
+                        // attached email's chip open the card (ios#1733).
+                        AttachmentListView(
+                            message: item.header,
+                            attachments: attachments,
+                            chips: .init(
+                                limit: ChatViewLayout.attachmentChipCount,
+                                alignment: item.isOwn ? .trailing : .leading,
+                                openCard: onOpen
+                            )
+                        )
                     }
                     if let invite = extras?.invite {
                         ChatInviteCard(invite: invite)
@@ -138,46 +144,6 @@ struct ChatBubbleView: View {
         guard let only = item.repliedOnlyTo else { return "\(who) said: \(words)" }
         let names = only.names.joined(separator: ", ")
         return "\(who) replied only to \(names), \(item.isOwn ? "saying" : "said"): \(words)"
-    }
-
-    /// The chips a bubble shows: up to `chipCount` attachment names, then how many more, as the
-    /// header shows its names (`ChatThread.headerTitle`).
-    static func attachmentChips(_ names: [String], chipCount: Int = ChatViewLayout.attachmentChipCount) -> (names: [String], more: Int) {
-        (Array(names.prefix(chipCount)), max(0, names.count - chipCount))
-    }
-
-    /// "+N": opens the email's card, which lists every attachment.
-    private func moreChip(_ more: Int) -> some View {
-        Button(action: onOpen) {
-            chipLabel {
-                Text("+\(more)")
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(more) more attachments")
-    }
-
-    private func chipLabel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .font(.caption)
-            .foregroundStyle(Theme.textPrimary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(Palette.boxBg))
-            .overlay(Capsule().stroke(Palette.separator, lineWidth: 0.5))
-    }
-
-    private func attachmentChip(_ name: String) -> some View {
-        Button(action: onOpen) {
-            chipLabel {
-                HStack(spacing: 4) {
-                    Image(systemName: "paperclip")
-                    Text(name).lineLimit(1).truncationMode(.middle)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Attachment \(name)")
     }
 }
 

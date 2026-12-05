@@ -251,6 +251,14 @@ same AI result, kept as long as the email itself is shown.
    *Amended 2026-11-16:* a bubble shows at most `ChatViewLayout.attachmentChipCount` (2) attachment
    chips, then one "+N" chip for the rest, as the header shows its names (`ChatThread.headerTitle`).
    "+N" opens the email's card, which lists every attachment. Tests: `ChatBubbleActionTests`.
+   *Amended 2026-12-04 (ios#1733, owner smoke: "tapping the attachment should open the attachment
+   not the detail view"):* each named chip opens THAT attachment by the attachment list's own tap
+   (`AttachmentListView` drawn as chips, `AttachmentListView.ChipStyle`: the calendar import, the
+   cached or downloaded file in QuickLook, the same name refusal), not the card. The context hands
+   the chips the `AttachmentInfo` list it already reads; no new query. An attached email's chip opens
+   the card, as "+N" does: the chat reads no body HTML, QuickLook has no renderer for an email, and
+   the card's rendered-email sheet already works. Tests: `chipOpensItsOwnAttachment`,
+   `controlsOpenTheirOwnEmail`.
    The inbox row shows the text message when the chat view is on (`MessageSnapshot.preview`).
    A bubble with no text message yet reads "Summarizing"; an email with nothing to summarize is
    done without one (`MessageHeader.noContentSummary`, which `summaryDone` counts as done), so its
