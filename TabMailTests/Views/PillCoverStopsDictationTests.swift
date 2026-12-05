@@ -10,9 +10,12 @@ import Testing
 import UIKit
 @testable import TabMail
 
-/// THE SYSTEM PROPERTY pinned here (ios#1752): a dictation that is listening ends when its host's
-/// card or sheet comes up over the pill (`composeHostCovered`), in every pill: the chat view's and
-/// the email screen's. Its words would still land in the input (`DictationController.finish`).
+/// THE SYSTEM PROPERTIES pinned here (ios#1752), in every pill (the chat view's and the email
+/// screen's):
+///  1. A dictation that is listening ends when its host's card or sheet comes up over the pill
+///     (`composeHostCovered`). Its words would still land in the input (`DictationController.finish`).
+///  2. An automatic start still in its wait never fires under a card or sheet that came up during
+///     it (on the email screen's pill, with a control that the same opening starts once).
 ///
 /// The pill is hosted on an email with a test database, its dictation made by
 /// `DynamicIslandChat._makeDictation`: a real `DictationController` whose microphone access the
@@ -89,9 +92,13 @@ struct PillCoverStopsDictationTests {
         return message
     }
 
-    /// Hosts the open pill, taps its mic, then brings the host's cover up. Returns whether the
-    /// pill's dictation was listening after the tap, and after the cover.
-    private func listening(inChat: Bool) async throws -> (afterTap: Bool, afterCover: Bool) {
+    /// Hosts the pill (the chat view's or the email screen's) on an email with a test database,
+    /// its dictation made by `_makeDictation`, and runs `body` with its model, its view and the
+    /// dictations it made; every process-global setting is put back after.
+    private func hosted<T>(
+        inChat: Bool, autoDictation: Bool, expanded: Bool,
+        _ body: (Model, UIView, Made) async throws -> T
+    ) async throws -> T {
         let defaults = UserDefaults.standard
         let savedAuto = defaults.object(forKey: ChatPillState.autoDictationKey)
         let savedPrompt = defaults.object(forKey: ChatPillState.dictationPromptShownKey)
@@ -126,8 +133,7 @@ struct PillCoverStopsDictationTests {
             if gateWasActive { gate.openGate() } else { gate.closeGate() }
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
-        // No automatic start: only the mic's tap starts the dictation.
-        defaults.set(false, forKey: ChatPillState.autoDictationKey)
+        defaults.set(autoDictation, forKey: ChatPillState.autoDictationKey)
         defaults.set(true, forKey: ChatPillState.dictationPromptShownKey)
         optOutStore.set(false, forKey: AIService.optOutAllAIKey)
         OnboardingTipGate.onboardingComplete = false
@@ -135,6 +141,7 @@ struct PillCoverStopsDictationTests {
         let message = try Self.insertEmail(pool: pool)
 
         let model = Model()
+        model.expanded = expanded
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
@@ -148,6 +155,14 @@ struct PillCoverStopsDictationTests {
 
         return try await HostedAccessibility.withAutomation {
             let view = try #require(window.rootViewController?.view)
+            return try await body(model, view, made)
+        }
+    }
+
+    /// Hosts the open pill with no automatic start, taps its mic, then brings the host's cover up.
+    /// Returns whether the pill's dictation was listening after the tap, and after the cover.
+    private func listening(inChat: Bool) async throws -> (afterTap: Bool, afterCover: Bool) {
+        try await hosted(inChat: inChat, autoDictation: false, expanded: true) { model, view, made in
             let mic = HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Dictate" }
             let labels = HostedAccessibility.labels(in: view)
             let tapped = mic?.accessibilityActivate() ?? false
@@ -159,6 +174,28 @@ struct PillCoverStopsDictationTests {
             model.covered = true
             try await Task.sleep(for: .milliseconds(300))
             return (afterTap, made.anyListening)
+        }
+    }
+
+    @MainActor
+    final class Starts { var count = 0 }
+
+    /// Opens the email screen's pill with Auto-Enable Dictation on and, when `cover`, brings the
+    /// host's cover up 300 ms into the on-open start's 800 ms wait. Returns how many automatic
+    /// starts fired, counted through `_autoStartHook` (no microphone).
+    private func onOpenStarts(cover: Bool) async throws -> Int {
+        let starts = Starts()
+        DynamicIslandChat._autoStartHook = { starts.count += 1 }
+        defer { DynamicIslandChat._autoStartHook = nil }
+        return try await hosted(inChat: false, autoDictation: true, expanded: false) { model, _, _ in
+            model.expanded = true
+            if cover {
+                try await Task.sleep(for: .milliseconds(300))
+                model.covered = true
+            }
+            // Past the start's wait, with room for a late start to show.
+            try await Task.sleep(for: .milliseconds(1500))
+            return starts.count
         }
     }
 
@@ -174,5 +211,17 @@ struct PillCoverStopsDictationTests {
         let result = try await listening(inChat: false)
         #expect(result.afterTap, "the mic's tap starts the dictation")
         #expect(!result.afterCover, "the cover ends it")
+    }
+
+    @Test("Control: on the email screen, opening the pill with Auto-Enable Dictation on starts dictation once")
+    func emailScreenOpenStarts() async throws {
+        let count = try await onOpenStarts(cover: false)
+        #expect(count == 1, "the start on open fires once (\(count))")
+    }
+
+    @Test("On the email screen, a card or sheet coming up during the start on open's wait cancels it")
+    func emailScreenCoverDuringTheOpenWait() async throws {
+        let count = try await onOpenStarts(cover: true)
+        #expect(count == 0, "the waiting start never fires under the cover (\(count))")
     }
 }

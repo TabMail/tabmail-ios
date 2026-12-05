@@ -888,15 +888,13 @@ struct DynamicIslandChat: View {
             }
         }
         .onChange(of: composeHostCovered) { _, covered in
-            // A card or sheet coming up over the host. In the chat it cancels a waiting automatic
-            // start: the start on the drag-open checks no cover when it fires (the after-answer one
-            // does). In every pill a live dictation ends, as when the field takes focus: its words
-            // still land in the input (ios#1752).
+            // A card or sheet coming up over the host, in every pill (ios#1752): a waiting automatic
+            // start is cancelled (the start on open checks no cover when it fires; the after-answer
+            // one does), and a live dictation ends, as when the field takes focus: its words still
+            // land in the input.
             guard covered else { return }
-            if replyField != nil {
-                autoStartTask?.cancel()
-                autoStartTask = nil
-            }
+            autoStartTask?.cancel()
+            autoStartTask = nil
             dictation.finish()
             speech.stop()
         }

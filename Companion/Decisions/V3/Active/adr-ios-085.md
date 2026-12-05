@@ -435,9 +435,10 @@ after an answer just like the other pill".
     the operation's start.
 - Nothing starts while something covers the chat (`composeHostCovered`: the reply's compose card
   or any sheet). After the agent's turn, the pill's own cover checks (ADR-IOS-030 amendment
-  2026-12-05, #1747, every pill) refuse when the turn ends and when the delayed start fires. In
-  the chat, a card or sheet coming up during the 800 ms wait also cancels a waiting start: this is
-  what keeps the drag-open's start, which checks no cover when it fires, from starting under it.
+  2026-12-05, #1747, every pill) refuse when the turn ends and when the delayed start fires. A
+  card or sheet coming up during the 800 ms wait also cancels a waiting start: this is what keeps
+  the start on open (the drag-open's in the chat), which checks no cover when it fires, from
+  starting under it. (Chat-only at first; every pill since #1752.)
   (First written with a chat-only check at the turn's end, which #1747's check for every pill made
   redundant when the two met on `feature/chat-view`.)
   A dictation already listening also ends when a card or sheet comes up, in every pill (ADR-IOS-030
