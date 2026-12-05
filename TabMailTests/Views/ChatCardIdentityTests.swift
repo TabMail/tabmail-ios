@@ -224,7 +224,7 @@ struct ChatCardIdentityTests {
         // is installed).
         let viewModel: MessageDetailViewModel
         if opensInChat {
-            let chat = open.chat
+            let chat = open.chat()
             let highlights = chat.highlightsOpenedMessage
             #expect(highlights, "the chat search opens glows the email search found")
             viewModel = chat.viewModel
@@ -305,7 +305,7 @@ struct ChatCardIdentityTests {
             var it = gateStream.makeAsyncIterator()
             _ = await it.next()
         }
-        let viewModel = opensInChat ? open.chat.viewModel : open.detail.viewModel
+        let viewModel = opensInChat ? open.chat().viewModel : open.detail.viewModel
         await viewModel.markReadOnOpenIfNeeded()
         let registered = intentCycles()
         #expect(registered.isEmpty, "no read is registered for the replacement")
@@ -385,9 +385,11 @@ struct ChatCardIdentityTests {
         #expect(search.components(separatedBy: ".navigationDestination(for: OpenTarget.self) { target in Self.destination(for: target) }").count == 2,
                 "a result's tap shows the open SearchView.destination builds")
         let open = try flat("TabMail/Views/Chat/MessageOpenView.swift")
-        #expect(open.components(separatedBy: "var body: some View { switch route(pool: AppDatabase.dbPool) {").count == 2,
-                "the body shows the route route(pool:) computes")
-        #expect(open.components(separatedBy: "Self.route(").count == 2, "the static route has one caller, route(pool:)")
+        #expect(open.components(separatedBy: "var body: some View { let resolved = resolve(pool: AppDatabase.dbPool) switch resolved.route {").count == 2,
+                "the body shows the route resolve(pool:) computes")
+        #expect(open.components(separatedBy: "Self.resolve(").count == 2, "the static resolve has one caller, resolve(pool:)")
+        #expect(open.components(separatedBy: "case .chat: chat(opened: resolved.opened)").count == 2,
+                "the chat takes the email the route's read found, for its header's first frame")
     }
 
     @Test("The chat's card passes the bubble's Message-ID with its address")

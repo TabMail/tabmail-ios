@@ -65,6 +65,10 @@ struct ChatThreadView: View {
     /// The hosting screen's read of this thread on the row that replaced its opened email
     /// (`ChatNewThreadView.followSend`): this view takes it in place (`adoptReopened`).
     let reopened: ChatThreadOpened?
+    /// The email the open's own read found before this view was pushed (`MessageOpenView.resolve`),
+    /// nil when none matched or for a hosted thread: the header's people on the first frames,
+    /// before this view's own reads come in.
+    let openedHeader: MessageHeader?
 
     @State private var context = ChatThreadContext()
     /// Emails that were unread when they first showed here; marked read as they show.
@@ -179,7 +183,7 @@ struct ChatThreadView: View {
 
     init(
         messageId: String, expectedRfc822MessageId: String? = nil, expectedObservedUidValidity: Int? = nil,
-        highlightsOpenedMessage: Bool = false
+        highlightsOpenedMessage: Bool = false, openedHeader: MessageHeader? = nil
     ) {
         self._viewModel = State(initialValue: MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
@@ -187,6 +191,7 @@ struct ChatThreadView: View {
         self.highlightsOpenedMessage = highlightsOpenedMessage
         self.hostedHeader = nil
         self.reopened = nil
+        self.openedHeader = openedHeader
     }
 
     /// A thread read before it shows (`ChatThreadOpened`): its first frame has the email and the
@@ -199,6 +204,7 @@ struct ChatThreadView: View {
         self.highlightsOpenedMessage = false
         self.hostedHeader = opened.header
         self.reopened = reopened
+        self.openedHeader = nil
     }
 
     // MARK: - Members
@@ -212,6 +218,44 @@ struct ChatThreadView: View {
 
     private var thread: ChatThread {
         Self.thread(members: members, context: context, unreadAtOpen: unreadAtOpen, preferredId: viewModel.message?.id)
+    }
+
+    /// Who the header shows (ADR-IOS-114 decision 15), from the chat's first frame, so it is in the
+    /// navigation bar before the chat slides in: once the thread's context is read, who the reply
+    /// goes to (`ChatThread.replyPeople`); before that, the same people from what is already in
+    /// memory: the emails read so far, else the email the open's read found (`opened`), with the
+    /// user's own addresses left out by the accounts the app already holds (`knownAccounts`,
+    /// `NavigationStore.accounts`). Nothing to show yet (no email found): nobody.
+    static func headerPeople(
+        _ thread: ChatThread, members: [MessageHeader], opened: MessageHeader?, context: ChatThreadContext,
+        knownAccounts: [Account]
+    ) -> [ChatThread.Person] {
+        if context.isLoaded, !members.isEmpty { return thread.replyPeople }
+        let early = members.isEmpty ? (opened.map { [$0] } ?? []) : members
+        guard !early.isEmpty else { return [] }
+        return Self.thread(
+            members: early, context: ChatThreadContext(accounts: knownAccounts), unreadAtOpen: [],
+            preferredId: early.first?.id
+        ).replyPeople
+    }
+
+    /// This chat's header people (`headerPeople`). A message the view model found gone shows its
+    /// Not Found, with nobody in the header.
+    private var shownHeaderPeople: [ChatThread.Person] {
+        // The app's accounts are read only until the context has its own: a sidebar refresh
+        // reassigns them, and the chat need not draw again for it.
+        Self.headerPeople(
+            thread, members: members, opened: viewModel.messageNotFound ? nil : openedHeader, context: context,
+            knownAccounts: context.isLoaded ? context.accounts : navigationStore.accounts)
+    }
+
+    /// Who the reply goes to is known: the thread's emails are in and its context read, with the
+    /// newest email's own account among the accounts read (`isLoaded` alone is also set when the
+    /// context read failed). Until then the reply's people could list nobody, or the user beside
+    /// the other person: "Reply to" (`ChatReplyToSheet`, from `ChatThread.replyPeople`) opens
+    /// nothing, while the header already shows who the chat is with, and the paperclip waits.
+    static func knowsReplyAudience(hasLoadedThread: Bool, contextLoaded: Bool, newestAccountRead: Bool) -> Bool {
+        hasLoadedThread && contextLoaded && newestAccountRead
     }
 
     /// The chat of `members`, with `context` telling the user's own emails and folders apart.
@@ -344,11 +388,12 @@ struct ChatThreadView: View {
             // Back, the names under them. A hosted thread's header is its host's own item, there
             // for the host's whole life, so the bar never loses its header when the host becomes
             // this thread: a new item comes into the bar some commits after the content.
+            // One header from the first build, its people updated in place: content the item gains
+            // later (after an empty first build) came into the bar only once the push had ended,
+            // half a second after the bubbles (ios#1741).
             if hostedHeader == nil {
                 ToolbarItem(placement: .principal) {
-                    if viewModel.message != nil {
-                        ChatHeaderView(thread: thread) { openReplyTo() }
-                    }
+                    ChatHeaderView(people: shownHeaderPeople) { openReplyTo() }
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -878,7 +923,11 @@ struct ChatThreadView: View {
 
     /// The header's names: who the reply goes to. The tutorial's mail actions are off.
     private func openReplyTo() {
-        guard TutorialCoordinator.shared.admits(.other) else { return }
+        guard TutorialCoordinator.shared.admits(.other),
+              Self.knowsReplyAudience(
+                hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded,
+                newestAccountRead: context.accounts.contains(where: { $0.id == thread.newest?.accountId }))
+        else { return }
         showsReplyTo = true
     }
 
@@ -1196,8 +1245,9 @@ struct ChatThreadView: View {
         // The paperclip's card goes to the reply's people, so the paperclip shows only once the chat
         // can tell the user's own addresses from theirs: the thread loaded and the email's own
         // account read (`isLoaded` alone is also set when the context read failed).
-        let knowsAudience = viewModel.hasLoadedThread && context.isLoaded
-            && context.accounts.contains(where: { $0.id == newest.accountId })
+        let knowsAudience = Self.knowsReplyAudience(
+            hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded,
+            newestAccountRead: context.accounts.contains(where: { $0.id == newest.accountId }))
         let move = tutorialMove(thread)
         // In the tutorial the field opens the panel only at the step that asks for it.
         let opensPanel = !chatExpanded && (!TutorialCoordinator.shared.isRunning || move == .dragUp)

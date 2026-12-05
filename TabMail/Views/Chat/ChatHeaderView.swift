@@ -17,10 +17,6 @@ struct ChatHeaderView: View {
     static let replyHint = "Changes who gets your reply"
     static let newEmailHint = "Chooses who gets this email"
 
-    init(thread: ChatThread, onTapNames: (() -> Void)? = nil) {
-        self.init(people: thread.replyPeople, onTapNames: onTapNames)
-    }
-
     init(people: [ChatThread.Person], emptyTitle: String? = nil, hint: String = Self.replyHint,
          onTapNames: (() -> Void)? = nil) {
         self.people = people
