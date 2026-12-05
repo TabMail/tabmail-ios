@@ -278,8 +278,10 @@ same AI result, kept as long as the email itself is shown.
    a card from up here and from the bottom"):* the card's sheet has one detent,
    `.fraction(ChatViewLayout.cardHeightFraction)` (0.85), not the full-height default: on iOS 26 a
    sheet below `.large` floats, so the chat shows above the card and the sheet is inset at the bottom.
-   One detent, so it cannot be dragged up to full height; the email scrolls inside it. Test:
-   `ChatSwipeUITests.testCardLeavesAGapAboveIt`.
+   One detent, so it cannot be dragged up to full height; the email scrolls inside it. A tap on the
+   dimmed chat above it closes it, as a swipe down does. Test:
+   `ChatSwipeUITests.testCardLeavesAGapAboveIt` (the gap, the bottom bar reachable, and the height
+   kept after a drag up on the grabber).
    The inbox row shows the text message when the chat view is on (`MessageSnapshot.preview`).
    A bubble with no text message yet reads "Summarizing"; an email with nothing to summarize is
    done without one (`MessageHeader.noContentSummary`, which `summaryDone` counts as done), so its

@@ -152,9 +152,9 @@ enum ChatViewLayout {
     /// The chat's card of one email (`ChatCardSwipeToClose`) closes on a sideways swipe let go past
     /// this distance either way, in points, or faster than `swipeFlickVelocity`.
     static let cardSwipeCloseDistance: CGFloat = 80
-    /// A bubble's card of one email opens this share of the screen's height (its sheet's one
-    /// detent), so it floats as a card with the chat showing above it and a gap below it, rather
-    /// than covering the whole screen (ios#1748). Its email scrolls inside it.
+    /// A bubble's card of one email opens at this share of a full-height sheet's height (its
+    /// sheet's one detent, `.fraction`), so it floats as a card with the chat showing above it and
+    /// a gap below it, rather than covering the whole screen (ios#1748). Its email scrolls inside it.
     static let cardHeightFraction: CGFloat = 0.85
     /// The AI Suggestion's dashed outline: its line width and its dash and gap lengths.
     static let suggestionStrokeWidth: CGFloat = 1.5
