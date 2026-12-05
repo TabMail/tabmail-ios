@@ -427,8 +427,8 @@ after an answer just like the other pill".
   - **The tutorial's part-2 panel prompt** is an answer in the open panel, so dictation starts after
     it, as the inbox tutorial's chat already does. Only the drag-up step is excluded.
   - **Timing and guards:** both starts keep their timing and guards. They start 800 ms after the
-    open or the turn, and are cancelled when the panel collapses. They never start while a text
-    field has the keyboard, so typing never gets the mic over it.
+    open or the turn, and are cancelled when the panel collapses. They never start while the panel's
+    input has the keyboard, so typing never gets the mic over it.
   - **Settings snapshot:** the preference is read when the open or the turn's end happens. That is
     the operation's start.
 - After the agent's turn in the chat, nothing starts while something covers the chat

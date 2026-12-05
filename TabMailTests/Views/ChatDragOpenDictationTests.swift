@@ -328,7 +328,8 @@ struct ChatAnswerDictationHostedTests {
     @MainActor
     final class Starts { var count = 0 }
 
-    /// When, if at all, a card or sheet comes up over the chat.
+    /// When, if at all, a card or sheet comes up over the chat: already up as the turn ends, or
+    /// during the start's wait.
     enum Cover { case none, atTurnEnd, duringTheWait }
 
     private static func insertEmail(pool: DatabasePool) throws -> MessageHeader {
@@ -389,7 +390,12 @@ struct ChatAnswerDictationHostedTests {
         // One agent turn in the open panel.
         model.working = true
         try await Task.sleep(for: .milliseconds(300))
-        if cover == .atTurnEnd { model.covered = true }
+        if cover == .atTurnEnd {
+            // Up before the turn ends, so only the turn's own check (not the cancel as it comes up)
+            // can keep the start from firing.
+            model.covered = true
+            try await Task.sleep(for: .milliseconds(300))
+        }
         model.working = false
         if cover == .duringTheWait {
             try await Task.sleep(for: .milliseconds(300))
