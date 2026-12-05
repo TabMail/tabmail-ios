@@ -1664,6 +1664,30 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertEqual(sender.frame.minX, before, accuracy: 2, "the email sprang back to where it was")
     }
 
+    /// A bubble's card floats as a card: the chat shows in a gap above it, rather than the card
+    /// covering the whole screen as a full-height sheet does (ios#1748). Its email is still there.
+    func testCardLeavesAGapAboveIt() {
+        let app = launchIntoChat()
+        openCard(2, in: app)
+        let grabber = app.buttons["Sheet Grabber"]
+        let sender = app.staticTexts.matching(NSPredicate(format: "label == %@", "Sender 2")).firstMatch
+        XCTAssertTrue(sender.waitForExistence(timeout: 5), "control: the card shows its email's sender")
+        // The sheet rises into place: read its top once it has settled.
+        let gap = app.frame.height * Self.cardTopGapShare
+        let settled = Date().addingTimeInterval(Self.cardSettleTimeout)
+        while grabber.frame.minY <= gap, Date() < settled {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertGreaterThan(grabber.frame.minY, gap,
+                             "the card's top sits below a gap of \(Self.cardTopGapShare) of the screen (full height: under the status bar)")
+        XCTAssertLessThan(grabber.frame.minY, sender.frame.minY, "control: the grabber is the card's top, above its email")
+    }
+
+    /// The share of the screen's height the card leaves clear above it, at least. A full-height
+    /// sheet's grabber sits just under the status bar, under a tenth of the screen on an iPhone.
+    private static let cardTopGapShare: CGFloat = 0.12
+    private static let cardSettleTimeout: TimeInterval = 3
+
     // MARK: - Left drags and taps while something is open
 
     func testChatButtonsOpenLeftDragOnTheChatContinues() {

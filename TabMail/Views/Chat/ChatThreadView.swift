@@ -482,6 +482,7 @@ struct ChatThreadView: View {
                 MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId,
                                   asChatCard: true)
             }
+            .presentationDetents([.fraction(ChatViewLayout.cardHeightFraction)])
             .presentationDragIndicator(.visible)
         }
         .fullScreenCover(item: $readyReply, onDismiss: readyCardClosed) { ready in
