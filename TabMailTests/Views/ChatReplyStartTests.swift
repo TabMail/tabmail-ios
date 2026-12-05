@@ -389,12 +389,7 @@ struct ChatReplyStartTests {
     private func cardReplyTagOpensTheTapsCardBody() async throws {
         let tapped = try await tappedCard()
         let fromCard = try await withChat(ready: true, startsReply: false) { chat in
-            let chip = try #require(HostedAccessibility.elements(under: chat.view).first {
-                $0.accessibilityLabel == "Attachment \(Self.attachedName)"
-            }, "control: the attached email's chip shows: \(Self.labels(chat.view))")
-            #expect(chip.accessibilityActivate(), "control: the chip takes a press")
-            try await Self.waitUntil { chat.presented != nil }
-            let emailCard = try #require(chat.presented, "control: the email's card opened")
+            let emailCard = try await Self.openEmailCard(chat)
             try await Self.waitUntil { Self.cardReplyTag(in: emailCard.view) != nil }
             let tag = try #require(Self.cardReplyTag(in: emailCard.view),
                                    "control: the card shows its Reply tag: \(Self.labels(emailCard.view))")
@@ -414,8 +409,11 @@ struct ChatReplyStartTests {
 
     /// Opens the attached email's card with its chip, as the user presses it.
     private static func openEmailCard(_ chat: Chat) async throws -> UIViewController {
+        // The chip shows once the email's body has loaded, after its bubble.
+        let chipLabel = "Attachment \(attachedName)"
+        try await waitUntil { HostedAccessibility.labels(in: chat.view).contains(chipLabel) }
         let chip = try #require(HostedAccessibility.elements(under: chat.view).first {
-            $0.accessibilityLabel == "Attachment \(attachedName)"
+            $0.accessibilityLabel == chipLabel
         }, "control: the attached email's chip shows: \(labels(chat.view))")
         #expect(chip.accessibilityActivate(), "control: the chip takes a press")
         try await waitUntil { chat.presented != nil }
