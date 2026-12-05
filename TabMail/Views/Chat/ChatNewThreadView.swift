@@ -182,8 +182,14 @@ struct ChatNewThreadView: View {
         // The field's Send ended with no card up (nothing written, or Stop): the user's bubble
         // goes, and its words are back in the field.
         .onChange(of: chatWorking) { _, working in if !working { fieldMessage = nil } }
-        // The TabMail panel closing lets a waiting swap to the sent email's thread happen.
-        .onChange(of: chatExpanded) { _, open in if !open { swapToThread() } }
+        // The TabMail panel closing lets a waiting swap to the sent email's thread happen, and
+        // takes its opening's mark with it (`ChatReplyField.listensOnOpen`).
+        .onChange(of: chatExpanded) { _, open in
+            if !open {
+                panelOpenedByUser = false
+                swapToThread()
+            }
+        }
         .onAppear { opened() }
         // The camera's cover hides this screen without closing it.
         .onDisappear { if !showsCamera { closed() } }
@@ -333,7 +339,7 @@ struct ChatNewThreadView: View {
                                   cut: fieldPanCut, moved: fieldDragMoved, ended: fieldDragEnded))
             .modifier(ChatFieldDrag.Watch(model: fieldDrag) { fieldDragChanged($0) })
             // The panel opening under a held drag (the agent answering) cuts that drag off.
-            .onChange(of: chatExpanded) { _, expanded in if expanded { fieldPanCut() } else { panelOpenedByUser = false } }
+            .onChange(of: chatExpanded) { _, expanded in if expanded { fieldPanCut() } }
             // The field gone mid-drag (the swap to the sent email's thread, the screen closing):
             // its drag's freeze ends with it.
             .onDisappear { ChatSwipeHold.shared.releaseNow(ChatThreadView.fieldDragHoldId) }
@@ -398,8 +404,7 @@ struct ChatNewThreadView: View {
     /// finished drag that reaches the open distance (or a flick's predicted one) opens the panel in
     /// the same transaction, as in a thread's chat (`ChatThreadView.fieldDragEnded`).
     private func fieldDragEnded(_ drag: ChatHorizontalPan.Sample, finished: Bool) {
-        let letGo = ChatThreadView.fieldDragLetGo(
-            drag, finished: finished, tutorialRunning: TutorialCoordinator.shared.isRunning)
+        let letGo = ChatFieldDrag.opening(drag, finished: finished, tutorialRunning: TutorialCoordinator.shared.isRunning)
         withAnimation(.spring(ChatThreadView.pillSpringModel)) {
             fieldDrag.progress = ChatFieldDrag.Progress()
             if letGo.opens {

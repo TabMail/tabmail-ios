@@ -4,42 +4,41 @@
 
 import Foundation
 import GRDB
+import Observation
 import SwiftUI
 import Testing
 import UIKit
 @testable import TabMail
 
 /// ios#1746: dragging the chat's reply field open into the TabMail panel starts dictation when
-/// Auto-Enable Dictation is on, as opening the inbox's pill does.
+/// Auto-Enable Dictation is on, as opening the inbox's pill does, and an answer in the open panel
+/// starts it again, as in the inbox's pill.
 ///
-/// THE SYSTEM PROPERTY pinned here: in the chat view, dictation starts by itself only when the user
-/// opens the panel, by dragging the field up far enough or with the drag's VoiceOver equivalent,
-/// outside the tutorial, with the preference on. A drag that springs back opens nothing and starts
-/// nothing; with the preference off nothing starts; any other opening of the panel (an answer
-/// raising it, a notification) starts nothing (ios#933's rule for those stays).
-@Suite("Drag-open starts dictation: the rule and its wiring")
+/// THE SYSTEM PROPERTIES pinned here, with Auto-Enable Dictation on (off: nothing ever starts):
+///  1. In the chat view, dictation starts on open only when the user opens the panel, by dragging
+///     the field up far enough or with the drag's VoiceOver equivalent, outside the tutorial. A
+///     drag that springs back opens nothing and starts nothing; any other opening of the panel (an
+///     answer raising it, a notification) starts nothing, also after an earlier drag-open closed.
+///  2. After an answer in the open panel, dictation starts again; after an answer that came with
+///     the panel closed and raised it, nothing starts; with a card or sheet over the chat, at the
+///     turn's end or during the start's wait, nothing starts.
+/// (The gate's truth table: `ChatReplyFieldTests.autoListens`.)
+@Suite("Drag-open starts dictation: the let-go rule and the wiring")
 struct ChatDragOpenDictationRuleTests {
-    @Test("Dictation starts by itself with the preference on: outside the chat on any open, in the chat only where the chat listens",
-          arguments: [false, true], [false, true])
-    func gate(autoDictation: Bool, inChat: Bool) {
-        for chatListens in [false, true] {
-            let listens = DynamicIslandChat.autoListens(autoDictation: autoDictation, inChat: inChat, chatListens: chatListens)
-            let expected = autoDictation && (!inChat || chatListens)
-            #expect(listens == expected, "preference \(autoDictation), in chat \(inChat), chat listens \(chatListens)")
-        }
-    }
-
     @Test("A drag that springs back or is cut off opens nothing and starts nothing; an open listens outside the tutorial only")
     func letGo() {
-        let springsBack = ChatHorizontalPan.Sample(travel: CGSize(width: 0, height: -30), velocity: CGSize(width: 0, height: -90))
-        let opensIt = ChatHorizontalPan.Sample(travel: CGSize(width: 0, height: -60), velocity: .zero)
-        let short = ChatThreadView.fieldDragLetGo(springsBack, finished: true, tutorialRunning: false)
+        let distance = ChatViewLayout.fieldDragOpenDistance
+        let springsBack = ChatHorizontalPan.Sample(travel: CGSize(width: 0, height: -distance / 2), velocity: .zero)
+        let opensIt = ChatHorizontalPan.Sample(travel: CGSize(width: 0, height: -distance), velocity: .zero)
+        #expect(!ChatFieldDrag.opens(letGo: springsBack) && ChatFieldDrag.opens(letGo: opensIt),
+                "control: half the open distance springs back, the open distance opens")
+        let short = ChatFieldDrag.opening(springsBack, finished: true, tutorialRunning: false)
         #expect(!short.opens && !short.listens, "a drag short of the open distance springs back: no open, no dictation")
-        let cut = ChatThreadView.fieldDragLetGo(opensIt, finished: false, tutorialRunning: false)
+        let cut = ChatFieldDrag.opening(opensIt, finished: false, tutorialRunning: false)
         #expect(!cut.opens && !cut.listens, "a drag cut off (not finished) opens nothing")
-        let open = ChatThreadView.fieldDragLetGo(opensIt, finished: true, tutorialRunning: false)
+        let open = ChatFieldDrag.opening(opensIt, finished: true, tutorialRunning: false)
         #expect(open.opens && open.listens, "a drag let go at the open distance opens the panel and listens")
-        let tutorial = ChatThreadView.fieldDragLetGo(opensIt, finished: true, tutorialRunning: true)
+        let tutorial = ChatFieldDrag.opening(opensIt, finished: true, tutorialRunning: true)
         #expect(tutorial.opens && !tutorial.listens, "in the tutorial the drag-up step opens the panel without dictation")
     }
 
@@ -53,9 +52,13 @@ struct ChatDragOpenDictationRuleTests {
         text.components(separatedBy: needle).count - 1
     }
 
-    @Test("Both chat views mark only the drag-open and its VoiceOver equivalent, and clear the mark when the panel closes")
+    @Test("Both chat views mark only the drag-open and its VoiceOver equivalent, and clear the mark however the panel closes")
     func wiring() throws {
-        for path in ["TabMail/Views/Chat/ChatThreadView.swift", "TabMail/Views/Chat/ChatNewThreadView.swift"] {
+        let clears = [
+            "TabMail/Views/Chat/ChatThreadView.swift": ".onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false } }",
+            "TabMail/Views/Chat/ChatNewThreadView.swift": ".onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false swapToThread() } }",
+        ]
+        for (path, clear) in clears {
             let text = try Self.source(path)
             let marks = Self.count("panelOpenedByUser = ", in: text)
             #expect(marks == 4, "\(path): its declaration, the drag's let-go, the VoiceOver action and the close set the mark, nothing else (\(marks))")
@@ -63,25 +66,35 @@ struct ChatDragOpenDictationRuleTests {
             #expect(drag == 1, "\(path): the drag's let-go marks its own open")
             let voiceOver = Self.count("panelOpenedByUser = !TutorialCoordinator.shared.isRunning chatExpanded = true", in: text)
             #expect(voiceOver == 1, "\(path): the VoiceOver action marks its open, outside the tutorial")
-            let cleared = Self.count("else { panelOpenedByUser = false }", in: text)
-            #expect(cleared == 1, "\(path): the mark goes when the panel closes")
+            let cleared = Self.count(clear, in: text)
+            #expect(cleared == 1, "\(path): the mark goes when the panel closes, on the screen's own chain")
             let passed = Self.count("listensOnOpen: panelOpenedByUser,", in: text)
             #expect(passed == 1, "\(path): the field is told")
-            let rule = Self.count("fieldDragLetGo(", in: text)
-            #expect(rule >= 1, "\(path): the let-go goes through the one rule")
+            let rule = Self.count("ChatFieldDrag.opening(", in: text)
+            #expect(rule == 1, "\(path): the let-go goes through the one rule")
         }
         let pill = try Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
         let onOpen = Self.count("if Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: replyField?.listensOnOpen == true) {", in: pill)
         #expect(onOpen == 1, "the start on open asks the one rule with the field's mark")
-        let afterTurn = Self.count("guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: true), isExpanded, !isTextFieldFocused, !(replyField != nil && composeHostCovered) else {", in: pill)
-        #expect(afterTurn == 1, "the start after the agent's turn listens in the chat too, never under a card or sheet, nor over the keyboard")
+        let afterTurn = Self.count("let startsNothing = turnEndStartsNothing turnEndStartsNothing = false", in: pill)
+        #expect(afterTurn == 1, "the turn's end reads and clears its flag")
+        let gate = Self.count("guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: !startsNothing), isExpanded, !isTextFieldFocused, !(replyField != nil && composeHostCovered) else {", in: pill)
+        #expect(gate == 1, "the start after the agent's turn asks the one rule, never under a card or sheet, nor over the keyboard")
+        let raised = Self.count("if replyField != nil { turnEndStartsNothing = true } if let onAgentReply {", in: pill)
+        #expect(raised == 2, "both answer paths mark an answer that comes with the chat's panel closed")
+        let fieldCompose = Self.count("turnEndStartsNothing = true isWorking = true", in: pill)
+        #expect(fieldCompose == 1, "the closed field's compose marks its turn")
+        let cancel = Self.count("guard covered, replyField != nil else { return } autoStartTask?.cancel() autoStartTask = nil", in: pill)
+        #expect(cancel == 1, "a card or sheet coming up over the chat cancels a waiting start")
     }
 }
 
-/// The same property through a real chat: the panel opened with the drag's VoiceOver equivalent
-/// (`ChatViewConfig.showChatActionName`, which runs the same open as the drag), and by an opening
-/// that is not the user's (`.openMessageWithChat`, the inbox agent toast's tap). The start is seen
-/// through the pill's DEBUG seam (`DynamicIslandChat._autoStartHook`), so no microphone opens.
+/// Properties 1 and 2 through a real chat (`ChatThreadView`) and a fake backend
+/// (`ThreadChatTests.Backend`): the panel opened with the drag's VoiceOver equivalent
+/// (`ChatViewConfig.showChatActionName`, which runs the same open as the drag), by an opening that
+/// is not the user's (`.openMessageWithChat`, the inbox agent toast's tap), and by an answer. A
+/// start is seen through the pill's DEBUG seam (`DynamicIslandChat._autoStartHook`), so no
+/// microphone opens; each test waits out the start's whole wait, so a second start shows.
 @Suite("Drag-open starts dictation through a real chat", .serialized, .processGlobalState)
 @MainActor
 struct ChatDragOpenDictationHostedTests {
@@ -89,8 +102,6 @@ struct ChatDragOpenDictationHostedTests {
 
     @MainActor
     final class Starts { var count = 0 }
-
-    private enum Opening { case voiceOverDrag, notification }
 
     private static func insertEmail(pool: DatabasePool) throws -> MessageHeader {
         _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .gmail, pool: pool)
@@ -122,10 +133,20 @@ struct ChatDragOpenDictationHostedTests {
         return condition()
     }
 
-    /// Opens the chat's panel one way, with Auto-Enable Dictation `autoDictation`, and returns how
-    /// many times the start on open fired.
-    private func starts(autoDictation: Bool, opening: Opening) async throws -> Int {
-        let saved = ChatSummaryQueueTests.SavedChatViewState()
+    /// Longer than an automatic start's wait (800 ms after the open or the turn's end) with room
+    /// for a second start to show.
+    private static func waitOutAStart() async throws { try await Task.sleep(for: .milliseconds(2000)) }
+
+    private static func panelOpen(_ view: UIView) -> Bool {
+        HostedAccessibility.identifiers(in: view).contains("chatClose")
+    }
+
+    /// Mounts a chat on one email, with Auto-Enable Dictation `autoDictation` and `backend`
+    /// answering, and runs `body` once its field shows, nothing started yet.
+    private func withChat(
+        autoDictation: Bool, backend: ThreadChatTests.Backend = ThreadChatTests.Backend(),
+        _ body: @MainActor (UIView, MessageHeader, Starts) async throws -> Void
+    ) async throws {
         let defaults = UserDefaults.standard
         let savedAuto = defaults.object(forKey: ChatPillState.autoDictationKey)
         let savedPrompt = defaults.object(forKey: ChatPillState.dictationPromptShownKey)
@@ -141,10 +162,8 @@ struct ChatDragOpenDictationHostedTests {
             defaults.set(savedPrompt, forKey: ChatPillState.dictationPromptShownKey)
             OnboardingTipGate.onboardingComplete = savedTips
             if gateWasActive { gate.openGate() } else { gate.closeGate() }
-            saved.restore()
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
-        saved.setChatView(on: true)
         defaults.set(autoDictation, forKey: ChatPillState.autoDictationKey)
         defaults.set(true, forKey: ChatPillState.dictationPromptShownKey)
         OnboardingTipGate.onboardingComplete = false
@@ -152,90 +171,155 @@ struct ChatDragOpenDictationHostedTests {
         let header = try Self.insertEmail(pool: pool)
         let accounts = try await pool.read { db in try Account.fetchAll(db) }
 
-        let store = NavigationStore()
-        store.accounts = accounts
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
-        let root = NavigationStack { ChatThreadView(messageId: header.id) }
-            .environment(store)
-            .environment(\.hasTabMailSession, true)
-        window.rootViewController = UIHostingController(rootView: root)
-        window.makeKeyAndVisible()
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-
-        let name = ChatViewConfig.showChatActionName
-        func carrier() -> NSObject? {
-            HostedAccessibility.elements(under: window).first {
-                $0.isAccessibilityElement && ($0.accessibilityCustomActions?.contains { $0.name == name } ?? false)
+        try await ThreadChatTests.withBackend(backend, chatView: true) {
+            let store = NavigationStore()
+            store.accounts = accounts
+            let root = NavigationStack { ChatThreadView(messageId: header.id) }
+                .environment(store)
+                .environment(\.hasTabMailSession, true)
+            try await ThreadChatTests.mount(root) { view in
+                let name = ChatViewConfig.showChatActionName
+                let fieldShown = await Self.waitUntil {
+                    HostedAccessibility.elements(under: view).contains { $0.accessibilityCustomActions?.contains { $0.name == name } ?? false }
+                }
+                try #require(fieldShown, "control: the chat's field offers \"\(name)\": \(HostedAccessibility.labels(in: view).prefix(20))")
+                #expect(starts.count == 0, "control: nothing started before the panel opens")
+                try await body(view, header, starts)
             }
         }
-        let fieldShown = await Self.waitUntil { carrier() != nil }
-        try #require(fieldShown, "control: the chat's field offers \"\(name)\": \(HostedAccessibility.labels(in: window).prefix(20))")
-        #expect(starts.count == 0, "control: nothing started before the panel opens")
+    }
 
-        switch opening {
-        case .voiceOverDrag:
-            let element = try #require(carrier())
-            let action = try #require(element.accessibilityCustomActions?.first { $0.name == name })
-            let handler = try #require(action.actionHandler, "control: a SwiftUI action has a handler")
-            let ran = handler(action)
-            #expect(ran, "control: the action runs")
-        case .notification:
-            NotificationCenter.default.post(name: .openMessageWithChat, object: nil, userInfo: ["messageId": header.id])
-        }
-        let opened = await Self.waitUntil { HostedAccessibility.identifiers(in: window).contains("chatClose") }
-        #expect(opened, "control: the panel opened: \(HostedAccessibility.identifiers(in: window).prefix(20))")
-        // The start on open waits for the open's spring to settle (800 ms) before it fires.
-        _ = await Self.waitUntil(seconds: 2.5) { starts.count > 0 }
-        return starts.count
+    /// The panel opened by an opening that is not the user's: the inbox agent toast's tap.
+    private static func openByNotification(_ header: MessageHeader, in view: UIView) async {
+        NotificationCenter.default.post(name: .openMessageWithChat, object: nil, userInfo: ["messageId": header.id])
+        let opened = await waitUntil { panelOpen(view) }
+        #expect(opened, "control: the panel opened: \(HostedAccessibility.identifiers(in: view).prefix(20))")
+    }
+
+    private static func close(_ view: UIView) async {
+        #expect(HostedAccessibility.activate("chatClose", in: view), "control: the panel's close takes a tap")
+        let closed = await waitUntil { !panelOpen(view) }
+        #expect(closed, "control: the panel closed")
     }
 
     @Test("With Auto-Enable Dictation on, opening the panel the way the drag does starts dictation once")
     func dragOpenStarts() async throws {
-        let count = try await HostedAccessibility.withAutomation { try await starts(autoDictation: true, opening: .voiceOverDrag) }
-        #expect(count == 1, "the user's drag-open starts dictation (\(count) starts)")
+        #expect(HostedAccessibility.isAvailable, "control: the test can run the hosted VoiceOver action")
+        try await HostedAccessibility.withAutomation {
+            try await withChat(autoDictation: true) { view, _, starts in
+                try await ThreadChatTests.openPanel(in: view)
+                try await Self.waitOutAStart()
+                #expect(starts.count == 1, "the user's drag-open starts dictation, once (\(starts.count) starts)")
+            }
+        }
     }
 
     @Test("With Auto-Enable Dictation off, the drag-open starts nothing")
     func preferenceOffStartsNothing() async throws {
-        let count = try await HostedAccessibility.withAutomation { try await starts(autoDictation: false, opening: .voiceOverDrag) }
-        #expect(count == 0, "the preference off: no dictation (\(count) starts)")
+        #expect(HostedAccessibility.isAvailable, "control: the test can run the hosted VoiceOver action")
+        try await HostedAccessibility.withAutomation {
+            try await withChat(autoDictation: false) { view, _, starts in
+                try await ThreadChatTests.openPanel(in: view)
+                try await Self.waitOutAStart()
+                #expect(starts.count == 0, "the preference off: no dictation (\(starts.count) starts)")
+            }
+        }
     }
 
     @Test("An opening that is not the user's drag (the agent toast's tap) starts nothing, the preference on")
     func otherOpeningStartsNothing() async throws {
-        let count = try await HostedAccessibility.withAutomation { try await starts(autoDictation: true, opening: .notification) }
-        #expect(count == 0, "only the user's drag-open listens in the chat (\(count) starts)")
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted panel")
+        try await HostedAccessibility.withAutomation {
+            try await withChat(autoDictation: true) { view, header, starts in
+                await Self.openByNotification(header, in: view)
+                try await Self.waitOutAStart()
+                #expect(starts.count == 0, "only the user's drag-open listens in the chat (\(starts.count) starts)")
+            }
+        }
+    }
+
+    @Test("After a drag-open closes, a later opening that is not the user's starts nothing")
+    func closingClearsTheMark() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can run the hosted VoiceOver action")
+        try await HostedAccessibility.withAutomation {
+            try await withChat(autoDictation: true) { view, header, starts in
+                try await ThreadChatTests.openPanel(in: view)
+                try await Self.waitOutAStart()
+                #expect(starts.count == 1, "control: the drag-open started dictation (\(starts.count))")
+                await Self.close(view)
+                await Self.openByNotification(header, in: view)
+                try await Self.waitOutAStart()
+                #expect(starts.count == 1, "the drag-open's mark went with its close: the toast's opening starts nothing (\(starts.count))")
+            }
+        }
+    }
+
+    @Test("With Auto-Enable Dictation on, an answer in the open panel starts dictation again")
+    func answerInTheOpenPanelStartsAgain() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted Send")
+        try await HostedAccessibility.withAutomation {
+            let backend = ThreadChatTests.Backend()
+            try await withChat(autoDictation: true, backend: backend) { view, _, starts in
+                try await ThreadChatTests.openPanel(in: view)
+                try await Self.waitOutAStart()
+                #expect(starts.count == 1, "control: the drag-open started dictation (\(starts.count))")
+                try await ThreadChatTests.ask("Is it confirmed", in: view, backend: backend)
+                try await Self.waitOutAStart()
+                #expect(starts.count == 2, "the answer in the open panel starts dictation again (\(starts.count))")
+            }
+        }
+    }
+
+    @Test("An answer that comes with the panel closed raises it and starts nothing, the preference on")
+    func answerRaisingThePanelStartsNothing() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted Send")
+        try await HostedAccessibility.withAutomation {
+            let backend = ThreadChatTests.Backend(holdAnswers: true)
+            defer { backend.proceed.signal() }
+            try await withChat(autoDictation: true, backend: backend) { view, _, starts in
+                try await ThreadChatTests.openPanel(in: view)
+                try await Self.waitOutAStart()
+                #expect(starts.count == 1, "control: the drag-open started dictation (\(starts.count))")
+                try await ThreadChatTests.ask("Is it confirmed", in: view, backend: backend, answered: false)
+                let asked = await Task.detached { ThreadChatTests.waited(for: backend.asked) }.value
+                #expect(asked, "control: the question reached the backend")
+                // The user closes the panel while the agent works; the answer then raises it.
+                await Self.close(view)
+                backend.proceed.signal()
+                let answered = await Self.waitUntil(seconds: 10) { !ActiveAgentTracker.shared.anyWorking && Self.panelOpen(view) }
+                #expect(answered, "control: the answer came and raised the panel")
+                try await Self.waitOutAStart()
+                #expect(starts.count == 1, "an answer that raised the panel starts no dictation (\(starts.count))")
+            }
+        }
     }
 }
 
-/// The start after the agent's turn in the chat's reply field (owner ruling 2026-12-05, ios#1746):
-/// with Auto-Enable Dictation on, an answer in the open panel starts dictation again, as in the
-/// inbox's pill; with it off, or with a card or sheet over the chat, nothing starts. The pill is
-/// hosted alone with the chat's field, its open and working states driven as the chat drives them.
+/// Property 2 at the pill (owner ruling 2026-12-05, ios#1746): the chat's pill, hosted with the
+/// chat's field on an email, its open, working and covered states driven as the chat drives them,
+/// for a card or sheet over the chat, which the real chat test cannot raise on cue.
 @Suite("Dictation again after an answer in the chat's panel", .serialized, .processGlobalState)
 @MainActor
 struct ChatAnswerDictationHostedTests {
+    private static let account = "acc-answer-dictate"
+
     @MainActor @Observable
     final class Model {
         var expanded = false
         var working = false
+        var covered = false
     }
 
     struct Host: View {
         @Bindable var model: Model
-        let covered: Bool
+        let message: MessageHeader
 
         var body: some View {
             VStack {
                 Spacer()
                 DynamicIslandChat(
-                    isExpanded: $model.expanded, isWorking: $model.working,
-                    replyField: ChatReplyField(), composeHostCovered: covered)
+                    message: message, isExpanded: $model.expanded, isWorking: $model.working,
+                    replyField: ChatReplyField(), composeHostCovered: model.covered)
             }
             .environment(\.hasTabMailSession, true)
         }
@@ -244,25 +328,31 @@ struct ChatAnswerDictationHostedTests {
     @MainActor
     final class Starts { var count = 0 }
 
-    /// Bounded: a condition that never holds fails the test rather than hanging it.
-    private static func waitUntil(seconds: TimeInterval, _ condition: () -> Bool) async -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return condition()
+    /// When, if at all, a card or sheet comes up over the chat.
+    enum Cover { case none, atTurnEnd, duringTheWait }
+
+    private static func insertEmail(pool: DatabasePool) throws -> MessageHeader {
+        _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .gmail, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "INBOX", role: .inbox, pool: pool)
+        let message = MessageHeader(
+            messageId: "answer1", subject: "Lunch", from: "Alex Example", fromAddress: "alex@example.com",
+            to: "\(account)@example.com", date: Date().addingTimeInterval(-600), snippet: "Noon?",
+            folderId: MessageIdentity.folderId(accountId: account, folderPath: "INBOX"),
+            accountId: account, folderPath: "INBOX", isInInbox: true)
+        try pool.write { db in try message.insert(db) }
+        return message
     }
 
     /// Opens the panel (not by the user's drag), runs one agent turn in it, and returns how many
     /// automatic starts fired: (on the open, after the turn).
-    private func starts(autoDictation: Bool, covered: Bool) async throws -> (onOpen: Int, afterTurn: Int) {
+    private func starts(autoDictation: Bool, cover: Cover) async throws -> (onOpen: Int, afterTurn: Int) {
         let defaults = UserDefaults.standard
         let savedAuto = defaults.object(forKey: ChatPillState.autoDictationKey)
         let savedPrompt = defaults.object(forKey: ChatPillState.dictationPromptShownKey)
         let savedTips = OnboardingTipGate.onboardingComplete
         let gate = AISubscriptionGate.shared
         let gateWasActive = gate.isActive
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         let starts = Starts()
         DynamicIslandChat._autoStartHook = { starts.count += 1 }
         defer {
@@ -271,17 +361,19 @@ struct ChatAnswerDictationHostedTests {
             defaults.set(savedPrompt, forKey: ChatPillState.dictationPromptShownKey)
             OnboardingTipGate.onboardingComplete = savedTips
             if gateWasActive { gate.openGate() } else { gate.closeGate() }
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
         defaults.set(autoDictation, forKey: ChatPillState.autoDictationKey)
         defaults.set(true, forKey: ChatPillState.dictationPromptShownKey)
         OnboardingTipGate.onboardingComplete = false
         gate.openGate()
+        let message = try Self.insertEmail(pool: pool)
 
         let model = Model()
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
-        window.rootViewController = UIHostingController(rootView: Host(model: model, covered: covered))
+        window.rootViewController = UIHostingController(rootView: Host(model: model, message: message))
         window.makeKeyAndVisible()
         defer {
             window.isHidden = true
@@ -289,7 +381,7 @@ struct ChatAnswerDictationHostedTests {
         }
         try await Task.sleep(for: .milliseconds(300))
 
-        // The panel opens without the user's drag (as an answer or a notification raises it).
+        // The panel opens without the user's drag (as a notification raises it).
         model.expanded = true
         try await Task.sleep(for: .milliseconds(1500))
         let onOpen = starts.count
@@ -297,27 +389,39 @@ struct ChatAnswerDictationHostedTests {
         // One agent turn in the open panel.
         model.working = true
         try await Task.sleep(for: .milliseconds(300))
+        if cover == .atTurnEnd { model.covered = true }
         model.working = false
-        _ = await Self.waitUntil(seconds: 2.5) { starts.count > onOpen }
+        if cover == .duringTheWait {
+            try await Task.sleep(for: .milliseconds(300))
+            model.covered = true
+        }
+        // Past the start's 800 ms wait, with room for a second start to show.
+        try await Task.sleep(for: .milliseconds(2000))
         return (onOpen, starts.count - onOpen)
     }
 
     @Test("With Auto-Enable Dictation on, an answer in the chat's open panel starts dictation again; the opening itself did not")
     func answerStartsAgain() async throws {
-        let result = try await starts(autoDictation: true, covered: false)
+        let result = try await starts(autoDictation: true, cover: .none)
         #expect(result.onOpen == 0, "an opening that is not the user's drag starts nothing (\(result.onOpen))")
-        #expect(result.afterTurn == 1, "after the answer, dictation starts again (\(result.afterTurn))")
+        #expect(result.afterTurn == 1, "after the answer, dictation starts again, once (\(result.afterTurn))")
     }
 
     @Test("With Auto-Enable Dictation off, an answer starts nothing")
     func answerPreferenceOff() async throws {
-        let result = try await starts(autoDictation: false, covered: false)
+        let result = try await starts(autoDictation: false, cover: .none)
         #expect(result.onOpen == 0 && result.afterTurn == 0, "the preference off: no dictation (\(result))")
     }
 
-    @Test("With a card or sheet over the chat, an answer starts nothing")
+    @Test("With a card or sheet over the chat when the turn ends, an answer starts nothing")
     func answerUnderACard() async throws {
-        let result = try await starts(autoDictation: true, covered: true)
+        let result = try await starts(autoDictation: true, cover: .atTurnEnd)
         #expect(result.afterTurn == 0, "never under the reply's card or a sheet (\(result.afterTurn))")
+    }
+
+    @Test("A card or sheet coming up over the chat during the start's wait cancels it")
+    func cardDuringTheWait() async throws {
+        let result = try await starts(autoDictation: true, cover: .duringTheWait)
+        #expect(result.afterTurn == 0, "the waiting start never fires under the card (\(result.afterTurn))")
     }
 }

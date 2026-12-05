@@ -406,29 +406,45 @@ after an answer just like the other pill".
 - The rule is now `autoListens(autoDictation:inChat:chatListens:)`: the preference on, and outside the
   chat view always, inside it only where the chat listens.
   - **On open:** the chat listens only when the user opened the panel. That means a drag up let go
-    at the open distance (`ChatThreadView.fieldDragLetGo`, also used by the new email's chat), or
-    the drag's VoiceOver equivalent "Show TabMail chat". The chat marks such an open
-    (`panelOpenedByUser`, passed as `ChatReplyField.listensOnOpen`) and clears the mark when the
-    panel closes.
+    at the open distance (`ChatFieldDrag.opening`, used by both chats), or the drag's VoiceOver
+    equivalent "Show TabMail chat". The chat marks such an open (`panelOpenedByUser`, passed as
+    `ChatReplyField.listensOnOpen`) and clears the mark however the panel closes (an
+    `onChange(of: chatExpanded)` on the screen's own chain, not inside the pill's subtree). It
+    clears on close rather than setting the mark at every opening because one opening comes from
+    inside the pill (a confirmation card raising the panel), which the screen cannot mark.
   - **What does not listen on open:** a drag that springs back or is cut off opens nothing. Other
     openings (an answer raising the panel, the inbox agent toast's tap) start nothing on open, and
     neither does the tutorial's drag-up step, which asks for the drag, not speech.
-  - **After the agent's turn:** the chat listens, as the inbox's pill does.
+  - **After the agent's turn:** the chat listens when the answer came back with the panel open, as
+    the inbox's pill does (owner 2026-12-05: "only when answer is back while open"). An answer that
+    came with the panel closed and raised it starts nothing, the same as in the inbox's pill, where
+    an answer that arrives collapsed never starts. This holds whichever of the two `onChange`
+    handlers (open, turn end) SwiftUI runs first: the answer path marks the turn
+    (`turnEndStartsNothing`) before it raises the panel, and the turn's end reads and clears it.
+  - **The closed field's compose** (the field's Send writing the user's email) is not an answer in
+    the panel: its end starts nothing, even if the user opened the panel while it ran. The same
+    flag marks it.
+  - **The tutorial's part-2 panel prompt** is an answer in the open panel, so dictation starts after
+    it, as the inbox tutorial's chat already does. Only the drag-up step is excluded.
   - **Timing and guards:** both starts keep their timing and guards. They start 800 ms after the
     open or the turn, and are cancelled when the panel collapses. They never start while a text
     field has the keyboard, so typing never gets the mic over it.
   - **Settings snapshot:** the preference is read when the open or the turn's end happens. That is
     the operation's start.
 - After the agent's turn in the chat, nothing starts while something covers the chat
-  (`composeHostCovered`: the reply's compose card or any sheet). The other pills are unchanged. This is checked when
-  the turn ends; a card opening within the 800 ms wait is not re-checked.
+  (`composeHostCovered`: the reply's compose card or any sheet). It is checked when the turn ends,
+  and a card or sheet coming up during the 800 ms wait cancels a waiting start (on open too). The
+  other pills are unchanged (a main-branch issue tracks the inbox's and the email screen's pills).
 - Tests:
-  - `ChatDragOpenDictationRuleTests`: the rule's table, the drag's let-go (spring-back, cut off,
-    open, tutorial), and both chat views' wiring.
-  - `ChatDragOpenDictationHostedTests`: a real chat. Opened the drag's way with the preference on,
-    it starts once; off, it starts nothing; the agent toast's opening starts nothing.
-  - `ChatAnswerDictationHostedTests`: an answer in the open panel starts again with the preference
-    on, and nothing with it off or under a card.
+  - `ChatDragOpenDictationRuleTests`: the drag's let-go (spring-back, cut off, open, tutorial),
+    and both chat views' and the pill's wiring.
+  - `ChatDragOpenDictationHostedTests`: a real chat and a fake backend. Opened the drag's way with
+    the preference on, it starts once; off, it starts nothing; the agent toast's opening starts
+    nothing, also after an earlier drag-open closed; an answer in the open panel starts again; an
+    answer that comes with the panel closed raises it and starts nothing.
+  - `ChatAnswerDictationHostedTests`: the chat's pill on an email. An answer in the open panel
+    starts again with the preference on; nothing with it off, under a card at the turn's end, or
+    with a card coming up during the wait.
   - `ChatReplyFieldTests.autoListens`, `autoListenWiring`.
   - The starts are observed through the DEBUG seam `DynamicIslandChat._autoStartHook`, so no
     microphone opens in tests.

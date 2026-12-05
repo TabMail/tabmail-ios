@@ -444,6 +444,9 @@ struct ChatThreadView: View {
             ICSCalendarImporter.dismiss()
         }
         .onChange(of: isAnyPresentation) { _, active in viewModel.hasActivePresentation = active }
+        // However the panel closes, its opening's mark goes with it (`ChatReplyField.listensOnOpen`),
+        // so a later opening that is not the user's never listens.
+        .onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false } }
         .onReceive(NotificationCenter.default.publisher(for: .openMessageWithChat).receive(on: DispatchQueue.main)) { notification in
             guard let msgId = notification.userInfo?["messageId"] as? String, msgId == viewModel.messageId else { return }
             withAnimation(Self.pillSpring) { chatExpanded = true }
@@ -1311,9 +1314,7 @@ struct ChatThreadView: View {
             // A tap on the field (it takes focus) or the panel opening ends the tip. The panel
             // opening under a held drag (an agent answer, a notification) also cuts that drag off.
             .onChange(of: chatInputFocused) { _, focused in if focused { ChatFieldDragTip.close() } }
-            .onChange(of: chatExpanded) { _, expanded in
-                if expanded { ChatFieldDragTip.close(); fieldPanCut() } else { panelOpenedByUser = false }
-            }
+            .onChange(of: chatExpanded) { _, expanded in if expanded { ChatFieldDragTip.close(); fieldPanCut() } }
             // One container, so its frame is the field's own (ChatThreadLayoutTests).
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(Self.replyPillId)
@@ -1382,7 +1383,7 @@ struct ChatThreadView: View {
     private func fieldDragEnded(_ drag: ChatHorizontalPan.Sample, finished: Bool) {
         // Debug UI tests only: a let-go or a cut-off (`ChatFieldDragMarker`).
         ChatFieldDragMarker.dragEnded(finished: finished)
-        let letGo = Self.fieldDragLetGo(drag, finished: finished, tutorialRunning: TutorialCoordinator.shared.isRunning)
+        let letGo = ChatFieldDrag.opening(drag, finished: finished, tutorialRunning: TutorialCoordinator.shared.isRunning)
         withAnimation(Self.pillSpring) {
             fieldDrag.progress = ChatFieldDrag.Progress()
             if letGo.opens {
@@ -1390,17 +1391,6 @@ struct ChatThreadView: View {
                 chatExpanded = true
             }
         }
-    }
-
-    /// A drag up on the field let go: it opens the panel when it finished and its swell, or a
-    /// flick's predicted swell, reaches the open distance; a shorter one springs back and opens
-    /// nothing. An open listens (`ChatReplyField.listensOnOpen`: with Auto-Enable Dictation on,
-    /// dictation starts) outside the tutorial, whose drag-up step asks for the drag, not speech.
-    static func fieldDragLetGo(
-        _ drag: ChatHorizontalPan.Sample, finished: Bool, tutorialRunning: Bool
-    ) -> (opens: Bool, listens: Bool) {
-        let opens = finished && ChatFieldDrag.opens(letGo: drag)
-        return (opens, opens && !tutorialRunning)
     }
 
     /// A drag on the field began or ended (finished or cancelled). It holds the interaction freeze

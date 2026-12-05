@@ -194,4 +194,16 @@ enum ChatFieldDrag {
         opens(translation: drag.travel,
               predictedEndTranslation: predictedEnd(translation: drag.travel, velocity: drag.velocity))
     }
+
+    /// A drag up on the field let go (both chats): it opens the panel when it finished and its
+    /// swell, or a flick's predicted swell, reaches the open distance; a shorter one springs back
+    /// and opens nothing. An open listens (`ChatReplyField.listensOnOpen`: with Auto-Enable
+    /// Dictation on, dictation starts) outside the tutorial, whose drag-up step asks for the drag,
+    /// not speech.
+    static func opening(
+        _ drag: ChatHorizontalPan.Sample, finished: Bool, tutorialRunning: Bool
+    ) -> (opens: Bool, listens: Bool) {
+        let open = finished && Self.opens(letGo: drag)
+        return (open, open && !tutorialRunning)
+    }
 }

@@ -120,6 +120,10 @@ struct DynamicIslandChat: View {
     private let networkMonitor = NetworkMonitor.shared
     @AppStorage(AIService.optOutAllAIKey, store: AIService.optOutStore) private var optOutAllAI = false
     @State private var autoStartTask: Task<Void, Never>?
+    /// In the chat view, this turn's end starts no dictation (ios#1746): its answer came with the
+    /// panel closed and raised it, or it was the closed field's compose, not an answer in the panel.
+    /// Set during the turn, read and cleared when the turn ends.
+    @State private var turnEndStartsNothing = false
     /// Send was tapped while dictating: the dictation's text is sent as soon as it lands.
     @State private var sendWhenDictated = false
     @State var workingStatus = ""
@@ -829,12 +833,15 @@ struct DynamicIslandChat: View {
                 }
                 return
             }
-            // In the chat view too, after an answer (ios#1746), but not while something covers
-            // the chat, such as the reply's compose card or a sheet.
-            guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: true),
+            let startsNothing = turnEndStartsNothing
+            turnEndStartsNothing = false
+            // In the chat view too, after an answer in the open panel (ios#1746), but not after an
+            // answer that raised the panel or the closed field's compose, nor while something
+            // covers the chat, such as the reply's compose card or a sheet.
+            guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: !startsNothing),
                   isExpanded, !isTextFieldFocused, !(replyField != nil && composeHostCovered) else {
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — replyField=\(replyField != nil) autoDictation=\(autoDictation) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused) covered=\(composeHostCovered)")
+                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — replyField=\(replyField != nil) autoDictation=\(autoDictation) startsNothing=\(startsNothing) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused) covered=\(composeHostCovered)")
                 }
                 return
             }
@@ -864,6 +871,12 @@ struct DynamicIslandChat: View {
                 #endif
                 startDictation(auto: true)
             }
+        }
+        .onChange(of: composeHostCovered) { _, covered in
+            // A card or sheet coming up over the chat during an automatic start's wait cancels it.
+            guard covered, replyField != nil else { return }
+            autoStartTask?.cancel()
+            autoStartTask = nil
         }
         .task {
             guard isInboxChat else { return }
@@ -1590,9 +1603,10 @@ struct DynamicIslandChat: View {
     /// auto-dictation preference on. In the chat view's reply field only where the chat listens
     /// (`chatListens`, ios#1746): on open, when the user opened the panel by dragging the field up
     /// or with its VoiceOver equivalent (`ChatReplyField.listensOnOpen`), never on another opening
-    /// (an answer raising the panel, a notification); after the agent's turn, always, as in the
-    /// inbox's pill. The ONE decision both automatic starts ask.
-    static func autoListens(autoDictation: Bool, inChat: Bool, chatListens: Bool) -> Bool {
+    /// (an answer raising the panel, a notification); after the agent's turn, when it answered in
+    /// the open panel, as in the inbox's pill, not when its answer raised the panel nor after the
+    /// closed field's compose (`turnEndStartsNothing`). The ONE decision both automatic starts ask.
+    nonisolated static func autoListens(autoDictation: Bool, inChat: Bool, chatListens: Bool) -> Bool {
         autoDictation && (!inChat || chatListens)
     }
 
@@ -1845,6 +1859,9 @@ struct DynamicIslandChat: View {
         compose: @escaping @MainActor (ToolInvocation) async -> ChatFieldCompose.Written,
         ended: @escaping @MainActor (ChatFieldCompose.Written?) -> Void
     ) {
+        // The closed field writes the user's email: not an answer in the panel, so its end starts
+        // no dictation, even with the panel opened meanwhile.
+        turnEndStartsNothing = true
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
@@ -2963,6 +2980,8 @@ struct DynamicIslandChat: View {
                 ))
                 BackgroundSyncLogger.logDebug("[AIChatRender] chatMessages appended (count=\(chatMessages.count)), about to set isWorking=false")
                 if !isExpanded {
+                    // In the chat, this answer raises the panel; the turn's end starts nothing.
+                    if replyField != nil { turnEndStartsNothing = true }
                     if let onAgentReply {
                         // Parent view handles the toast (InboxView, ComposeView)
                         onAgentReply(displayText)
@@ -3103,6 +3122,8 @@ struct DynamicIslandChat: View {
                     animate: true
                 ))
                 if !isExpanded {
+                    // In the chat, this answer raises the panel; the turn's end starts nothing.
+                    if replyField != nil { turnEndStartsNothing = true }
                     if let onAgentReply {
                         onAgentReply(displayText)
                     } else {
