@@ -72,6 +72,23 @@ enum CNContactStoreHelper {
         return Array(contacts.prefix(limit))
     }
 
+    /// The thumbnail photo of a contact with this email address (the chat's avatars,
+    /// `ContactPhotoStore`), or nil when no contact has the address or none of them has a photo.
+    /// The caller checks that access is already granted; this never asks for it.
+    static func thumbnailImageData(forEmail address: String) -> Data? {
+        let store = CNContactStore()
+        do {
+            let contacts = try store.unifiedContacts(
+                matching: CNContact.predicateForContacts(matchingEmailAddress: address),
+                keysToFetch: [CNContactThumbnailImageDataKey as CNKeyDescriptor]
+            )
+            return contacts.lazy.compactMap(\.thumbnailImageData).first
+        } catch {
+            BackgroundSyncLogger.logDebug("[CNContactStoreHelper] thumbnail lookup failed: \(error)")
+            return nil
+        }
+    }
+
     /// Fetch a single contact by identifier (for edit/delete).
     static func fetchContact(identifier: String) throws -> CNContact {
         let store = CNContactStore()

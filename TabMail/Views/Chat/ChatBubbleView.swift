@@ -463,25 +463,6 @@ struct ChatUnsentReplyBubble: View {
     }
 }
 
-/// Initials in a circle of the person's color.
-struct ChatAvatar: View {
-    let person: ChatThread.Person
-    let size: CGFloat
-
-    static func color(for person: ChatThread.Person) -> Color {
-        Palette.chatPersonColors[person.colorIndex(count: Palette.chatPersonColors.count)]
-    }
-
-    var body: some View {
-        Text(person.initials)
-            .font(.system(size: size * 0.4, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Circle().fill(Self.color(for: person)))
-            .accessibilityHidden(true)
-    }
-}
-
 /// The invite's details from its calendar file, laid out like the agent's event card, with
 /// today's add-to-calendar screen behind the button.
 struct ChatInviteCard: View {
