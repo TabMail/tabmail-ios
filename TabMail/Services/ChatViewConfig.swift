@@ -50,6 +50,10 @@ enum ChatViewConfig {
     static let recentPeopleCount = 8
     static let recentPeopleScanCount = 100
 
+    /// The avatars' Contacts photos kept in memory (`ContactPhotoStore`), an address with no photo
+    /// included; reaching it starts the memory over.
+    static let contactPhotoCacheLimit = 200
+
     /// The reply field's VoiceOver action that opens the TabMail chat panel, the drag up's
     /// equivalent (`showChatAction`).
     static let showChatActionName = "Show TabMail chat"
