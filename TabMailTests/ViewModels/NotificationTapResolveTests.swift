@@ -541,17 +541,17 @@ struct NotificationTapResolveTests {
         #expect(!MessageDetailViewModel.shouldPopForUnresolvedTap(postedId: nil, selectedId: nil))
     }
 
-    @Test("Highlight: a notification's email stays highlighted only while its open is the selection")
+    @Test("Highlight and Reply-tag request: an id held for one open stays only while that open is the selection")
     @MainActor
-    func notificationHighlightEndsWithItsOpen() {
+    func heldIdEndsWithItsOpen() {
         let id = "acc1:INBOX:m1"
-        #expect(MessageDetailViewModel.notificationHighlight(afterSelecting: id, opened: id) == id,
+        #expect(MessageDetailViewModel.keptAfterSelecting(id, held: id) == id,
                 "the notification's own open keeps it")
-        #expect(MessageDetailViewModel.notificationHighlight(afterSelecting: nil, opened: id) == nil,
+        #expect(MessageDetailViewModel.keptAfterSelecting(nil, held: id) == nil,
                 "going back ends it")
-        #expect(MessageDetailViewModel.notificationHighlight(afterSelecting: "acc1:INBOX:m2", opened: id) == nil,
+        #expect(MessageDetailViewModel.keptAfterSelecting("acc1:INBOX:m2", held: id) == nil,
                 "opening another email ends it")
-        #expect(MessageDetailViewModel.notificationHighlight(afterSelecting: id, opened: nil) == nil,
+        #expect(MessageDetailViewModel.keptAfterSelecting(id, held: nil) == nil,
                 "a later inbox open of the same email is an ordinary open")
     }
 }

@@ -1688,6 +1688,29 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertGreaterThan(settledTop(of: grabber), gap, "and at its one height, below the gap")
     }
 
+    /// The card's Reply tag on the floating card (ios#1744): the card closes, and the chat then
+    /// opens the compose card a tap on the AI Suggestion opens. The card is one height, not full
+    /// height (ios#1748), so this is the Reply tag closing a floating sheet.
+    func testCardReplyTagClosesTheFloatingCardAndOpensTheSuggestionsCard() {
+        let app = launchIntoChat(readyAtOpen: true)
+        let ghost = app.descendants(matching: .any)["chat.aiSuggestion"].firstMatch
+        XCTAssertTrue(ghost.waitForExistence(timeout: 5), "control: the stored suggestion shows as the ghost")
+        openCard(3, in: app)
+        let grabber = app.buttons["Sheet Grabber"]
+        XCTAssertGreaterThan(settledTop(of: grabber), app.frame.height * Self.cardTopGapShare,
+                             "control: the card floats at its one height")
+        XCTAssertFalse(app.buttons["Send"].exists, "control: no compose card yet")
+        // The tag chip is a button labelled Reply; the bottom bar's Reply menu (`replyMenu`) and
+        // the images inside it carry the same label.
+        let tag = app.buttons
+            .matching(NSPredicate(format: "label == %@ AND identifier != %@", "Reply", "replyMenu")).firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 5), "control: the card shows its Reply tag")
+        tag.tap()
+        XCTAssertTrue(grabber.waitForNonExistence(timeout: 5), "the Reply tag closed the card")
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10), "then the suggestion's compose card opens")
+        XCTAssertTrue(app.buttons["Send"].firstMatch.exists, "the compose card shows Send, and nothing was sent")
+    }
+
     /// An element's top once two reads `restReadInterval` apart agree: the sheet has stopped moving.
     private func settledTop(of element: XCUIElement) -> CGFloat {
         let deadline = Date().addingTimeInterval(Self.dragMarkerPollLimit)

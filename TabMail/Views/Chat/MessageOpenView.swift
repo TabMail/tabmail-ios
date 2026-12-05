@@ -19,6 +19,10 @@ struct MessageOpenView: View {
     /// Opened from search or a notification: the chat scrolls to this email and its bubble
     /// glows briefly.
     var highlightsMessage = false
+    /// Opened by the inbox's Reply tag: the chat opens the AI Suggestion's card once it is ready
+    /// (`ChatReplyStart`); `replyStartEnded` tells the open the request has ended.
+    var startsReply = false
+    var replyStartEnded: (() -> Void)? = nil
     @State private var opensInChat = ChatViewConfig.opensInChat
 
     /// Where an open goes.
@@ -88,7 +92,7 @@ struct MessageOpenView: View {
             expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity,
             highlightsOpenedMessage: highlightsMessage,
-            openedHeader: opened)
+            startsReply: startsReply, replyStartEnded: replyStartEnded, openedHeader: opened)
     }
 
     /// Today's detail this open shows, carrying the open's witnesses to its view model.

@@ -196,6 +196,9 @@ struct InboxView: View {
     @State private var agentCompose: AgentToolRouter.ComposeRequest?
     @State private var sideButtonsReady = true
     @Binding var selectedMessageId: String?
+    /// The email the Reply tag opened in the chat, whose AI Suggestion's card opens once it is ready
+    /// (`ChatReplyStart`); held by `MailNavigationView` beside the selection.
+    @Binding var replyStartId: String?
     /// Real navigation-stack push target for PROGRAMMATIC opens (chat
     /// email-pill taps only). Decoupled from `selectedMessageId` / this
     /// view's `List(selection:)` binding — a pill-opened message id is often
@@ -263,12 +266,13 @@ struct InboxView: View {
     }
 
     init(title: String, folders: [Folder], selection: MailboxSelection, selectedMessageId: Binding<String?>, pushedMessageId: Binding<String?>,
-         emailsOpenBeside: Bool = false) {
+         replyStartId: Binding<String?> = .constant(nil), emailsOpenBeside: Bool = false) {
         self.title = title
         self.folders = folders
         self.selection = selection
         self._selectedMessageId = selectedMessageId
         self._pushedMessageId = pushedMessageId
+        self._replyStartId = replyStartId
         self.emailsOpenBeside = emailsOpenBeside
         // StateObject(wrappedValue:) is @autoclosure @escaping — the holder
         // (and its inner InboxViewModel) is constructed EXACTLY ONCE per
@@ -1734,9 +1738,11 @@ struct InboxView: View {
         TutorialCoordinator.shared.discovered(.tagTap)
         switch tag {
         case .reply:
-            // In the chat view the Reply tag opens the chat, its AI Suggestion ready as a
-            // ghost bubble; the chat marks emails read as they show.
+            // In the chat view the Reply tag opens the chat and its AI Suggestion's card, as a
+            // tap on the suggestion does, once it is ready (`ChatReplyStart`); the chat marks
+            // emails read as they show.
             if ChatViewConfig.opensInChat {
+                replyStartId = snapshot.id
                 selectedMessageId = snapshot.id
                 break
             }

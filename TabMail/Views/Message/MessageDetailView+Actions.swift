@@ -15,7 +15,13 @@ extension MessageDetailView {
         let result = tag.resolveAction(isMainMessage: message.id == viewModel.message?.id)
         switch result {
         case .reply:
-            replyAllMessage = message
+            // The chat's card: the chat takes the reply (its AI Suggestion's card, after this
+            // card closes). Elsewhere, today's Reply All compose.
+            if let onChatReplyTag {
+                onChatReplyTag()
+            } else {
+                replyAllMessage = message
+            }
         case .archiveAndDismiss:
             // archive() returns false for a no-op (already in the archive
             // folder) — don't dismiss the row/detail then.

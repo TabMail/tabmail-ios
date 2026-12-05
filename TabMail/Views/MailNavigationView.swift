@@ -114,6 +114,9 @@ struct MailNavigationView: View {
     @State private var pushedMessageId: String?
     /// The detail a notification tap opened, so its chat can highlight that email.
     @State private var notificationOpenedId: String?
+    /// The email the inbox's Reply tag opened, while that open is the selection and its chat has not
+    /// yet opened the AI Suggestion's card (`ChatReplyStart`).
+    @State private var replyStartId: String?
     /// #309: a saved draft a chat pill opened. Nothing is pushed: its compose
     /// cover opens at once and prepares the draft behind a spinner (#326).
     @State private var pillDraftOpen: DraftOpenRequest?
@@ -586,7 +589,7 @@ struct MailNavigationView: View {
             // `pushedMessageId` doc comment above for why pill opens use this
             // instead of `selectedMessageId`.
             MailContentColumn(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                              emailsOpenBeside: sizeClass == .regular)
+                              replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular)
                 .environment(\.listPresentationWriter, listPresentation)
                 .navigationDestination(item: $pushedMessageId) { id in
                     // On iPad an email pill's email opens in the detail column, beside the list.
@@ -606,7 +609,8 @@ struct MailNavigationView: View {
             // MailNavigationView don't cascade into the detail pane.
             // SwiftUI skips MessageDetailContainer.body when selectedMessageId
             // hasn't changed, even if the parent re-renders.
-            MessageDetailContainer(selectedMessageId: selectedMessageId, notificationOpenedId: notificationOpenedId)
+            MessageDetailContainer(selectedMessageId: selectedMessageId, notificationOpenedId: notificationOpenedId,
+                                   replyStartId: $replyStartId)
                 .environment(\.listPresentationBesideDetail, listPresentation)
         }
         .background(Palette.previewPaneBg)
@@ -629,8 +633,8 @@ struct MailNavigationView: View {
             }
         }
         .onChange(of: selectedMessageId) { _, newId in
-            notificationOpenedId = MessageDetailViewModel.notificationHighlight(
-                afterSelecting: newId, opened: notificationOpenedId)
+            notificationOpenedId = MessageDetailViewModel.keptAfterSelecting(newId, held: notificationOpenedId)
+            replyStartId = MessageDetailViewModel.keptAfterSelecting(newId, held: replyStartId)
         }
         .modifier(NavigationNotificationHandlers(selection: $selection, pushedShowsAccount: $pushedShowsAccount))
         .fullScreenCover(isPresented: $showsTutorialReplay) {
@@ -1049,6 +1053,7 @@ private struct MailContentColumn: View {
     let selection: MailboxSelection?
     @Binding var selectedMessageId: String?
     @Binding var pushedMessageId: String?
+    @Binding var replyStartId: String?
     /// The split view is expanded: an opened email shows beside the content column, not over it.
     let emailsOpenBeside: Bool
 
@@ -1057,7 +1062,7 @@ private struct MailContentColumn: View {
         case .unified, .folder:
             if let selection {
                 InboxColumnResolver(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                                    emailsOpenBeside: emailsOpenBeside)
+                                    replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside)
                     .id(selection)
             }
         case .outbox:
@@ -1114,13 +1119,14 @@ private struct InboxColumnResolver: View {
     let selection: MailboxSelection
     @Binding var selectedMessageId: String?
     @Binding var pushedMessageId: String?
+    @Binding var replyStartId: String?
     let emailsOpenBeside: Bool
     @Environment(NavigationStore.self) private var navigationStore
 
     var body: some View {
         let (title, matchingFolders) = resolve(selection)
         InboxView(title: title, folders: matchingFolders, selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                  emailsOpenBeside: emailsOpenBeside)
+                  replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside)
     }
 
     private func resolve(_ selection: MailboxSelection) -> (String, [Folder]) {
@@ -1260,18 +1266,22 @@ private struct OutboxSidebarRow: View {
 // MARK: - Detail Pane Container
 
 /// Isolated from MailNavigationView's observation so that GRDB writes
-/// don't cascade into the detail pane. SwiftUI compares `selectedMessageId`
-/// (the only stored input) and skips body re-evaluation when it hasn't changed.
+/// don't cascade into the detail pane. SwiftUI compares its stored inputs (the selection, the
+/// notification's open and the Reply tag's request) and skips body re-evaluation when none changed.
 private struct MessageDetailContainer: View {
     let selectedMessageId: String?
     /// The id a notification tap opened, while it is the selection.
     var notificationOpenedId: String?
+    /// The id the inbox's Reply tag opened, until its chat's request ends (`ChatReplyStart`).
+    @Binding var replyStartId: String?
 
     var body: some View {
         if let messageId = selectedMessageId {
             MessageDetailResolvedContent(
                 messageId: messageId, opensWithSkeletonDwell: false,
-                highlightsMessage: messageId == notificationOpenedId)
+                highlightsMessage: messageId == notificationOpenedId,
+                startsReply: messageId == replyStartId,
+                replyStartEnded: { if replyStartId == messageId { replyStartId = nil } })
         } else {
             ContentUnavailableView("Select a Message", systemImage: "envelope", description: Text("Choose a message to read"))
         }
@@ -1299,13 +1309,17 @@ private struct MessageDetailResolvedContent: View {
     /// Opened from a notification or an email reference: the chat scrolls to it and highlights
     /// it.
     var highlightsMessage = false
+    /// Opened by the inbox's Reply tag (`ChatReplyStart`).
+    var startsReply = false
+    var replyStartEnded: (() -> Void)? = nil
     @State private var openedMessage = OpenedMessage()
 
     var body: some View {
         MessageOpenView(
             messageId: openedMessage.currentId(for: messageId),
             opensWithSkeletonDwell: opensWithSkeletonDwell,
-            highlightsMessage: highlightsMessage)
+            highlightsMessage: highlightsMessage,
+            startsReply: startsReply, replyStartEnded: replyStartEnded)
             .id(openedMessage.identity(for: messageId))
             .onReceive(NotificationCenter.default.publisher(for: .mailPointersMoved)) { notification in
                 guard let moves = MailPointerMoves.posted(in: notification) else { return }

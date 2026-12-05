@@ -59,6 +59,16 @@ extension ChatViewConfig {
 struct ChatThreadView: View {
     @State var viewModel: MessageDetailViewModel
     let highlightsOpenedMessage: Bool
+    /// Opened by the inbox's Reply tag: once the AI Suggestion is ready, its card opens as a tap on
+    /// it opens it (`ChatReplyStart`). A later true (the tag tapped again on this open) asks again.
+    let startsReply: Bool
+    /// Tells the open that asked that its request has ended, taken or dropped.
+    let replyStartEnded: (() -> Void)?
+    /// The Reply tag's request on this open (`ChatReplyStart`).
+    @State private var replyStart: ChatReplyStart
+    /// The email card's Reply tag was tapped: its request starts once the card has closed
+    /// (`cardClosed`), so the compose card never races the closing sheet.
+    @State private var cardReplyAsked = false
     /// The header of a thread another screen hosts (`ChatThreadOpened`): that screen's own toolbar
     /// item shows it, and this view keeps its people and takes its tap. Nil: this view's own item.
     let hostedHeader: ChatThreadHeader?
@@ -186,12 +196,16 @@ struct ChatThreadView: View {
 
     init(
         messageId: String, expectedRfc822MessageId: String? = nil, expectedObservedUidValidity: Int? = nil,
-        highlightsOpenedMessage: Bool = false, openedHeader: MessageHeader? = nil
+        highlightsOpenedMessage: Bool = false, startsReply: Bool = false, replyStartEnded: (() -> Void)? = nil,
+        openedHeader: MessageHeader? = nil
     ) {
         self._viewModel = State(initialValue: MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity))
         self.highlightsOpenedMessage = highlightsOpenedMessage
+        self.startsReply = startsReply
+        self.replyStartEnded = replyStartEnded
+        self._replyStart = State(initialValue: ChatReplyStart(requested: startsReply))
         self.hostedHeader = nil
         self.reopened = nil
         self.openedHeader = openedHeader
@@ -205,6 +219,9 @@ struct ChatThreadView: View {
         self._viewModel = State(initialValue: opened.viewModel)
         self._context = State(initialValue: opened.context)
         self.highlightsOpenedMessage = false
+        self.startsReply = false
+        self.replyStartEnded = nil
+        self._replyStart = State(initialValue: ChatReplyStart(requested: false))
         self.hostedHeader = opened.header
         self.reopened = reopened
         self.openedHeader = nil
@@ -439,6 +456,7 @@ struct ChatThreadView: View {
         .onDisappear {
             viewModel.isViewVisible = false
             isOnScreen = false
+            endReplyStart()
             chatExpanded = false
             ChatSwipeHold.shared.releaseNow(Self.fieldDragHoldId)
             ICSCalendarImporter.dismiss()
@@ -481,12 +499,13 @@ struct ChatThreadView: View {
     /// The chat's sheets and covers, on `content` (the body's `container`) after its lifecycle modifiers.
     private func presentations(on content: some View) -> some View {
         content
-        .sheet(item: $cardMessage) { msg in
+        .sheet(item: $cardMessage, onDismiss: cardClosed) { msg in
             // Today's detail rendering of that email alone, from the bottom, with no row swipe
-            // actions: a swipe down, or sideways either way, returns (ADR-IOS-114 decision 9).
+            // actions: a swipe down, or sideways either way, returns (ADR-IOS-114 decision 9). Its
+            // Reply tag closes it and then does what a tap on the AI Suggestion does.
             NavigationStack {
                 MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId,
-                                  asChatCard: true)
+                                  asChatCard: true, onChatReplyTag: { cardReplyTagTapped() })
             }
             .presentationDetents([.fraction(ChatViewLayout.cardHeightFraction)])
             .presentationDragIndicator(.visible)
@@ -645,6 +664,16 @@ struct ChatThreadView: View {
                 }
                 .onChange(of: suggestion, initial: true) { old, new in
                     showSuggestion(new, from: old, proxy: proxy)
+                }
+                // The inbox's Reply tag: the AI Suggestion's card opens once the suggestion shows
+                // (`ChatReplyStart`), through the ghost's own tap.
+                .onChange(of: replyStartInput(thread, shown: shown, suggestion: suggestion), initial: true) { _, input in
+                    takeReplyStart(input, shown: shown, thread: thread)
+                }
+                .onChange(of: startsReply) { _, starts in
+                    guard starts else { return }
+                    replyStart = ChatReplyStart(requested: true)
+                    takeReplyStartNow()
                 }
                 // The user's own message going up in the AI Suggestion's place changes the row's
                 // height: the re-pin runs with the fill's animation, so the row stays above the field.
@@ -1240,11 +1269,97 @@ struct ChatThreadView: View {
             BackgroundSyncLogger.logDebug("[Chat] openSuggestion message=\(newest.id) alreadyOpen=\(readyReply != nil)")
         }
         readyReply = ChatReadyReply(message: newest, suggestion: shown, accounts: context.accounts)
+        #if DEBUG
+        Self.openedSuggestionForTesting = readyReply.map(OpenedSuggestion.init)
+        #endif
         // The ghost stays where it is while its card is up.
         heldGhost = shown.textMessage.map {
             ChatHeldGhost(text: $0, showsBubble: composeScreen(answering: newest) == .chat)
         }
     }
+
+    /// What the Reply tag's request reads (`ChatReplyStart.Input`): ready means the ghost shows, as
+    /// the chat draws it, with the suggestion its tap opens.
+    private func replyStartInput(_ thread: ChatThread, shown: ReplyResult?, suggestion: ChatSuggestionPhase?) -> ChatReplyStart.Input {
+        ChatReplyStart.Input(
+            landed: didInitialScroll && isOnScreen, newestId: thread.newest?.id,
+            suggestionReady: shown != nil && !suggestionGrowPending && suggestion?.isReady == true,
+            presenting: isAnyPresentation || listPresentationBesideDetail?.isUp == true
+                || ChatNewEmailCover.composeOrPreviewIsUp)
+    }
+
+    /// Opens the AI Suggestion's card for the Reply tag's request when it is taken, as the ghost's
+    /// tap does; tells the open once the request has ended.
+    private func takeReplyStart(_ input: ChatReplyStart.Input, shown: ReplyResult?, thread: ChatThread) {
+        guard replyStart.isPending else { return }
+        let taken = replyStart.take(input)
+        if !replyStart.isPending { replyStartEnded?() }
+        guard taken, let shown, let newest = thread.newest else { return }
+        openSuggestion(shown, on: newest, tutorialMove: tutorialMove(thread))
+    }
+
+    /// The Reply tag's request read against what the chat shows now.
+    private func takeReplyStartNow() {
+        let thread = thread
+        let shown = thread.newest.flatMap { shownSuggestion(on: $0, thread: thread) }
+        let suggestion = thread.newest.flatMap { suggestionPhase(on: $0, shown: shown, thread: thread) }
+        takeReplyStart(replyStartInput(thread, shown: shown, suggestion: suggestion), shown: shown, thread: thread)
+    }
+
+    /// The email card's Reply tag: the card closes first, and the request starts once it has
+    /// (`cardClosed`).
+    private func cardReplyTagTapped() {
+        cardReplyAsked = true
+        cardMessage = nil
+    }
+
+    /// The email card has closed: a Reply tag tapped on it starts its request now, as the inbox's
+    /// Reply tag does (`ChatReplyStart`), with the same one-shot rules.
+    private func cardClosed() {
+        guard cardReplyAsked else { return }
+        cardReplyAsked = false
+        endReplyStart()
+        replyStart = ChatReplyStart(requested: true)
+        takeReplyStartNow()
+    }
+
+    /// The Reply tag's request ends unfired, if one is pending (the chat left, or the user answered
+    /// in the field), and the open that asked is told.
+    private func endReplyStart() {
+        guard replyStart.isPending else { return }
+        replyStart.drop()
+        replyStartEnded?()
+    }
+
+    #if DEBUG
+    /// The AI Suggestion card `openSuggestion` last opened, for tests that compare two ways in:
+    /// the email it answers, the suggestion in its box, its envelope and the parent its own draft
+    /// names. Two cards are equal when all of those are; each card's draft is its own, so `draftId`
+    /// (a fresh key per card, `Draft.separateReplyKey`) is kept apart from the comparison.
+    struct OpenedSuggestion: Equatable {
+        let messageId: String
+        let suggestion: ReplyResult?
+        let compose: ChatReplyCompose
+        let draftParent: String?
+        let draftId: String
+
+        init(_ ready: ChatReadyReply) {
+            messageId = ready.message.id
+            suggestion = ready.suggestion
+            compose = ready.compose
+            draftParent = Draft.replyKeyTail(draftKey: ready.draftId, isForward: false).map(String.init)
+            draftId = ready.draftId
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.messageId == rhs.messageId && lhs.suggestion == rhs.suggestion
+                && lhs.compose == rhs.compose && lhs.draftParent == rhs.draftParent
+        }
+    }
+
+    /// Test seam: set by `openSuggestion` only; production never reads it.
+    static var openedSuggestionForTesting: OpenedSuggestion?
+    #endif
 
     private func pill(on newest: MessageHeader) -> some View {
         let isOwn = thread.items.last?.isOwn ?? false
@@ -1471,6 +1586,8 @@ struct ChatThreadView: View {
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[Chat] field send: message up len=\(text.count)")
         }
+        // The user answered in their own words: the Reply tag's request ends unfired.
+        endReplyStart()
         fieldMessage = ChatFieldMessage(text: text)
     }
 

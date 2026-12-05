@@ -319,7 +319,7 @@ struct ChatNewEmailRequestTests {
                 "the list column writes the state")
         // Every screen that opens in the detail column reads it: the selected email and an email
         // pill's email. Nothing in the list column does, so an email opened in Search still takes one.
-        #expect(Self.count("MessageDetailContainer(selectedMessageId: selectedMessageId, notificationOpenedId: notificationOpenedId) .environment(\\.listPresentationBesideDetail, listPresentation)", in: navigation) == 1,
+        #expect(Self.count("MessageDetailContainer(selectedMessageId: selectedMessageId, notificationOpenedId: notificationOpenedId, replyStartId: $replyStartId) .environment(\\.listPresentationBesideDetail, listPresentation)", in: navigation) == 1,
                 "the selected email in the detail column reads it")
         #expect(Self.count("PushedMessageDestination(messageId: id) .environment(\\.listPresentationBesideDetail, listPresentation)", in: navigation) == 1,
                 "an email pill's email, which opens in the detail column on iPad, reads it")
