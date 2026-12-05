@@ -78,8 +78,8 @@ struct ChatDragOpenDictationRuleTests {
         #expect(onOpen == 1, "the start on open asks the one rule with the field's mark")
         let afterTurn = Self.count("let startsNothing = turnEndStartsNothing turnEndStartsNothing = false", in: pill)
         #expect(afterTurn == 1, "the turn's end reads and clears its flag")
-        let gate = Self.count("guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: !startsNothing), isExpanded, !isTextFieldFocused, !(replyField != nil && composeHostCovered) else {", in: pill)
-        #expect(gate == 1, "the start after the agent's turn asks the one rule, never under a card or sheet, nor over the keyboard")
+        let gate = Self.count("guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: !startsNothing), isExpanded, !isTextFieldFocused else {", in: pill)
+        #expect(gate == 1, "the start after the agent's turn asks the one rule, never over the keyboard (the cover checks are #1747's)")
         let raised = Self.count("if replyField != nil { turnEndStartsNothing = true } if let onAgentReply {", in: pill)
         #expect(raised == 2, "both answer paths mark an answer that comes with the chat's panel closed")
         let fieldCompose = Self.count("turnEndStartsNothing = true isWorking = true", in: pill)
@@ -308,18 +308,26 @@ struct ChatAnswerDictationHostedTests {
         var expanded = false
         var working = false
         var covered = false
+        /// The field's mark of the user's drag-open, as the chat screen passes it.
+        var listensOnOpen = false
     }
 
     struct Host: View {
         @Bindable var model: Model
         let message: MessageHeader
 
+        private var field: ChatReplyField {
+            var field = ChatReplyField()
+            field.listensOnOpen = model.listensOnOpen
+            return field
+        }
+
         var body: some View {
             VStack {
                 Spacer()
                 DynamicIslandChat(
                     message: message, isExpanded: $model.expanded, isWorking: $model.working,
-                    replyField: ChatReplyField(), composeHostCovered: model.covered)
+                    replyField: field, composeHostCovered: model.covered)
             }
             .environment(\.hasTabMailSession, true)
         }
@@ -328,9 +336,9 @@ struct ChatAnswerDictationHostedTests {
     @MainActor
     final class Starts { var count = 0 }
 
-    /// When, if at all, a card or sheet comes up over the chat: already up as the turn ends, or
-    /// during the start's wait.
-    enum Cover { case none, atTurnEnd, duringTheWait }
+    /// When, if at all, a card or sheet comes up over the chat: during the wait of the start on
+    /// the opening, already up as the turn ends, or during the after-answer start's wait.
+    enum Cover { case none, duringTheOpenWait, atTurnEnd, duringTheWait }
 
     private static func insertEmail(pool: DatabasePool) throws -> MessageHeader {
         _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .gmail, pool: pool)
@@ -344,9 +352,9 @@ struct ChatAnswerDictationHostedTests {
         return message
     }
 
-    /// Opens the panel (not by the user's drag), runs one agent turn in it, and returns how many
-    /// automatic starts fired: (on the open, after the turn).
-    private func starts(autoDictation: Bool, cover: Cover) async throws -> (onOpen: Int, afterTurn: Int) {
+    /// Opens the panel (by the user's drag when `dragOpen`, otherwise not), runs one agent turn in
+    /// it, and returns how many automatic starts fired: (on the open, after the turn).
+    private func starts(autoDictation: Bool, cover: Cover, dragOpen: Bool = false) async throws -> (onOpen: Int, afterTurn: Int) {
         let defaults = UserDefaults.standard
         let savedAuto = defaults.object(forKey: ChatPillState.autoDictationKey)
         let savedPrompt = defaults.object(forKey: ChatPillState.dictationPromptShownKey)
@@ -371,6 +379,7 @@ struct ChatAnswerDictationHostedTests {
         let message = try Self.insertEmail(pool: pool)
 
         let model = Model()
+        model.listensOnOpen = dragOpen
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
@@ -382,8 +391,12 @@ struct ChatAnswerDictationHostedTests {
         }
         try await Task.sleep(for: .milliseconds(300))
 
-        // The panel opens without the user's drag (as a notification raises it).
+        // The panel opens, by the user's drag or without it (as a notification raises it).
         model.expanded = true
+        if cover == .duringTheOpenWait {
+            try await Task.sleep(for: .milliseconds(300))
+            model.covered = true
+        }
         try await Task.sleep(for: .milliseconds(1500))
         let onOpen = starts.count
 
@@ -413,6 +426,19 @@ struct ChatAnswerDictationHostedTests {
         #expect(result.afterTurn == 1, "after the answer, dictation starts again, once (\(result.afterTurn))")
     }
 
+    @Test("Control: in this host, the user's drag-open starts dictation once on the opening")
+    func dragOpenStartsInThisHost() async throws {
+        let result = try await starts(autoDictation: true, cover: .none, dragOpen: true)
+        #expect(result.onOpen == 1, "the drag-open starts dictation, once (\(result.onOpen))")
+    }
+
+    @Test("A card or sheet coming up over the chat during the drag-open's wait cancels its start")
+    func cardDuringTheOpenWait() async throws {
+        let result = try await starts(autoDictation: true, cover: .duringTheOpenWait, dragOpen: true)
+        #expect(result.onOpen == 0, "the waiting start never fires under the card (\(result.onOpen))")
+        #expect(result.afterTurn == 0, "nor after the answer, the card still up (\(result.afterTurn))")
+    }
+
     @Test("With Auto-Enable Dictation off, an answer starts nothing")
     func answerPreferenceOff() async throws {
         let result = try await starts(autoDictation: false, cover: .none)
@@ -425,7 +451,7 @@ struct ChatAnswerDictationHostedTests {
         #expect(result.afterTurn == 0, "never under the reply's card or a sheet (\(result.afterTurn))")
     }
 
-    @Test("A card or sheet coming up over the chat during the start's wait cancels it")
+    @Test("A card or sheet coming up over the chat during the after-answer start's wait stops it")
     func cardDuringTheWait() async throws {
         let result = try await starts(autoDictation: true, cover: .duringTheWait)
         #expect(result.afterTurn == 0, "the waiting start never fires under the card (\(result.afterTurn))")

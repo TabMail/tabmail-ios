@@ -124,6 +124,10 @@ struct DynamicIslandChat: View {
     /// panel closed and raised it, or it was the closed field's compose, not an answer in the panel.
     /// Set during the turn, read and cleared when the turn ends.
     @State private var turnEndStartsNothing = false
+    /// `composeHostCovered` as the pill's own state, so the after-answer restart's delayed start
+    /// reads the host's cover state when it fires: the task holds a copy of this view, whose `let`
+    /// keeps the value from when the task was made, while `@State` reads its live storage.
+    @State private var hostCoveredNow = false
     /// Send was tapped while dictating: the dictation's text is sent as soon as it lands.
     @State private var sendWhenDictated = false
     @State var workingStatus = ""
@@ -817,6 +821,9 @@ struct DynamicIslandChat: View {
             fieldSending = false
             withAnimation(expandSpring) { isExpanded = true }
         }
+        .onChange(of: composeHostCovered, initial: true) { _, covered in
+            hostCoveredNow = covered
+        }
         .onChange(of: isWorking) { wasWorking, nowWorking in
             if wasWorking && !nowWorking {
                 fieldSending = false
@@ -836,12 +843,11 @@ struct DynamicIslandChat: View {
             let startsNothing = turnEndStartsNothing
             turnEndStartsNothing = false
             // In the chat view too, after an answer in the open panel (ios#1746), but not after an
-            // answer that raised the panel or the closed field's compose, nor while something
-            // covers the chat, such as the reply's compose card or a sheet.
-            guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: !startsNothing),
-                  isExpanded, !isTextFieldFocused, !(replyField != nil && composeHostCovered) else {
+            // answer that raised the panel or the closed field's compose. (Never under a card or
+            // sheet: the cover checks below, #1747.)
+            guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: !startsNothing), isExpanded, !isTextFieldFocused else {
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — replyField=\(replyField != nil) autoDictation=\(autoDictation) startsNothing=\(startsNothing) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused) covered=\(composeHostCovered)")
+                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — replyField=\(replyField != nil) autoDictation=\(autoDictation) startsNothing=\(startsNothing) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused)")
                 }
                 return
             }
@@ -851,15 +857,24 @@ struct DynamicIslandChat: View {
                 }
                 return
             }
+            // A covered view stays mounted: under its host's sheet or cover (the compose card an
+            // answer just opened, a Move sheet) the pill must not record (#1747).
+            guard !composeHostCovered else {
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — the host's sheet or cover is up")
+                }
+                return
+            }
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: scheduling delayed start (800ms)")
             }
             autoStartTask?.cancel()
             autoStartTask = Task {
                 try? await Task.sleep(for: .milliseconds(800))
-                guard !Task.isCancelled, isExpanded, !isTextFieldFocused else {
+                // Read at fire time: `hostCoveredNow` is live state (see its declaration).
+                guard !Task.isCancelled, isExpanded, !isTextFieldFocused, !hostCoveredNow else {
                     if DebugModeManager.isLoggingEnabled() {
-                        BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: delayed task aborted — cancelled=\(Task.isCancelled) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused)")
+                        BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: delayed task aborted — cancelled=\(Task.isCancelled) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused) hostCovered=\(hostCoveredNow)")
                     }
                     return
                 }
@@ -873,7 +888,8 @@ struct DynamicIslandChat: View {
             }
         }
         .onChange(of: composeHostCovered) { _, covered in
-            // A card or sheet coming up over the chat during an automatic start's wait cancels it.
+            // A card or sheet coming up over the chat during an automatic start's wait cancels it:
+            // the start on the drag-open checks no cover when it fires (the after-answer one does).
             guard covered, replyField != nil else { return }
             autoStartTask?.cancel()
             autoStartTask = nil

@@ -431,10 +431,13 @@ after an answer just like the other pill".
     input has the keyboard, so typing never gets the mic over it.
   - **Settings snapshot:** the preference is read when the open or the turn's end happens. That is
     the operation's start.
-- After the agent's turn in the chat, nothing starts while something covers the chat
-  (`composeHostCovered`: the reply's compose card or any sheet). It is checked when the turn ends,
-  and a card or sheet coming up during the 800 ms wait cancels a waiting start (on open too). The
-  other pills are unchanged (a main-branch issue tracks the inbox's and the email screen's pills).
+- Nothing starts while something covers the chat (`composeHostCovered`: the reply's compose card
+  or any sheet). After the agent's turn, the pill's own cover checks (ADR-IOS-030 amendment
+  2026-12-05, #1747, every pill) refuse when the turn ends and when the delayed start fires. In
+  the chat, a card or sheet coming up during the 800 ms wait also cancels a waiting start: this is
+  what keeps the drag-open's start, which checks no cover when it fires, from starting under it.
+  (First written with a chat-only check at the turn's end, which #1747's check for every pill made
+  redundant when the two met on `feature/chat-view`.)
 - Tests:
   - `ChatDragOpenDictationRuleTests`: the drag's let-go (spring-back, cut off, open, tutorial),
     and both chat views' and the pill's wiring.
@@ -444,7 +447,8 @@ after an answer just like the other pill".
     answer that comes with the panel closed raises it and starts nothing.
   - `ChatAnswerDictationHostedTests`: the chat's pill on an email. An answer in the open panel
     starts again with the preference on; nothing with it off, under a card at the turn's end, or
-    with a card coming up during the wait.
+    with a card coming up during the wait. Opened by the drag it starts once (a control), and a
+    card coming up during the drag-open's wait cancels that start.
   - `ChatReplyFieldTests.autoListens`, `autoListenWiring`.
   - The starts are observed through the DEBUG seam `DynamicIslandChat._autoStartHook`, so no
     microphone opens in tests.
