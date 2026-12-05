@@ -1664,6 +1664,51 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertEqual(sender.frame.minX, before, accuracy: 2, "the email sprang back to where it was")
     }
 
+    /// A bubble's card floats as a card at one height: the chat shows in a gap above it, rather
+    /// than the card covering the whole screen as a full-height sheet does (ios#1748), and a drag
+    /// up on its grabber leaves it at that height. Its email and its bottom bar are still there.
+    func testCardLeavesAGapAboveIt() {
+        let app = launchIntoChat()
+        openCard(2, in: app)
+        let grabber = app.buttons["Sheet Grabber"]
+        let sender = app.staticTexts.matching(NSPredicate(format: "label == %@", "Sender 2")).firstMatch
+        XCTAssertTrue(sender.waitForExistence(timeout: 5), "control: the card shows its email's sender")
+        let gap = app.frame.height * Self.cardTopGapShare
+        let top = settledTop(of: grabber)
+        XCTAssertGreaterThan(top, gap,
+                             "the card's top sits below a gap of \(Self.cardTopGapShare) of the screen (full height: under the status bar)")
+        XCTAssertLessThan(top, sender.frame.minY, "control: the grabber is the card's top, above its email")
+        XCTAssertTrue(app.buttons["replyMenu"].isHittable, "the card's bottom bar is reachable")
+        // A full-height detent beside the card's would take this drag and stay there.
+        grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: Self.cardDragPress,
+                   thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: Self.cardDragUpTo)),
+                   withVelocity: .slow, thenHoldForDuration: Self.cardDragPress)
+        XCTAssertTrue(grabber.waitForExistence(timeout: 2), "the drag up leaves the card open")
+        XCTAssertGreaterThan(settledTop(of: grabber), gap, "and at its one height, below the gap")
+    }
+
+    /// An element's top once two reads `restReadInterval` apart agree: the sheet has stopped moving.
+    private func settledTop(of element: XCUIElement) -> CGFloat {
+        let deadline = Date().addingTimeInterval(Self.dragMarkerPollLimit)
+        var last: CGFloat?
+        repeat {
+            RunLoop.current.run(until: Date().addingTimeInterval(Self.restReadInterval))
+            let now = element.frame.minY
+            if now == last { return now }
+            last = now
+        } while Date() < deadline
+        return element.frame.minY
+    }
+
+    /// The share of the screen's height the card leaves clear above it, at least. A full-height
+    /// sheet's grabber sits just under the status bar, under a tenth of the screen on an iPhone.
+    private static let cardTopGapShare: CGFloat = 0.12
+    /// The drag up on the card's grabber: its press and hold, and how near the screen's top (as a
+    /// share of its height) it goes.
+    private static let cardDragPress: TimeInterval = 0.05
+    private static let cardDragUpTo: CGFloat = 0.02
+
     // MARK: - Left drags and taps while something is open
 
     func testChatButtonsOpenLeftDragOnTheChatContinues() {
