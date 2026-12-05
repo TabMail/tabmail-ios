@@ -233,4 +233,33 @@ struct MessageDetailStagedPublishTests {
         #expect(vm.messageBody?.htmlContent == "<p>staged body</p>")
         #expect(vm.isLoading == false)
     }
+
+    @MainActor
+    @Test("a chat's view model seeded by a publish reads its thread and adopts no staged body, with no poll (ios#1764)")
+    func chatSeedAdoptsNoBody() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanup(pool, dir, previous) }
+        NSEDataBridge.latestStagedRows.withLock { $0 = [] }
+
+        let row = stagedRow(messageId: "tapseed-600", subject: "Chat seed")
+        let vm = MessageDetailViewModel(
+            messageId: MessageDetailViewModel.notificationTapIdPrefix + "acc1::tapseed-600",
+            dbPool: pool, fetchBodyOverride: { _ in },
+            observeNotifications: true, loadsBody: false
+        )
+        defer { vm.cancelBodyPollForTesting() }
+
+        publish(
+            [row],
+            bodies: [row.headerId: NSEDataBridge.StagedBodySnapshot(
+                htmlContent: "<p>staged body</p>", attachmentsJSON: nil, icsText: nil
+            )]
+        )
+        await waitUntil { vm.message != nil && vm.threadReadEnded }
+        #expect(vm.message?.subject == "Chat seed", "the publish seeds the header")
+        #expect(vm.threadReadEnded, "the seed reads the thread")
+        #expect(vm.messageBody == nil, "a chat adopts no staged body")
+        let polling = vm.hasStartedBodyPollForTesting
+        #expect(!polling, "a chat's seed starts no body poll")
+    }
 }

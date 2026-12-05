@@ -11,9 +11,9 @@ import Observation
 /// the copy's id alone reads it after it shows: for its first frames it drew a spinner, then faded
 /// the email in on the other person's side, and moved it to the user's side once it had read the
 /// user's own addresses. Between the new email and the thread, that was a blink. So the chat reads
-/// the thread first, with the reads the thread makes anyway: its view model resolves the email
-/// (`MessageDetailViewModel.loadBody`, which goes on with the body and the thread's other emails as
-/// for any open), and its context (`ChatThreadContext.load`) tells the user's own emails apart. The
+/// the thread first, with the reads the thread makes anyway: its view model resolves the email and
+/// reads the thread's other emails (`MessageDetailViewModel.loadBody`; a chat's loads no body,
+/// ios#1764), and its context (`ChatThreadContext.load`) tells the user's own emails apart. The
 /// thread then starts with both (`ChatThreadView(opened:)`).
 ///
 /// Its header (`ChatThreadHeader`) is shown by the hosting screen's own toolbar item, the one item
@@ -28,8 +28,9 @@ struct ChatThreadOpened {
 
     /// Reads the thread of the email `messageId`: until the email is resolved and the thread's other
     /// emails are read (`threadReadEnded`, a failed read included), all local rows; then the context
-    /// of all of them. A chat loads no body (`loadsBody: false`, ios#1764). Cancelled, it stops the
-    /// load it started.
+    /// of all of them. A chat loads no body (`loadsBody: false`, ios#1764). Cancelled, it cancels the
+    /// load it started; a load cancelled while it resolves the email runs once more on a task of its
+    /// own and ends after the thread read (`deferAfterCancel`), local reads only.
     static func read(messageId: String) async -> ChatThreadOpened {
         await read(viewModel: MessageDetailViewModel(messageId: messageId, loadsBody: false))
     }

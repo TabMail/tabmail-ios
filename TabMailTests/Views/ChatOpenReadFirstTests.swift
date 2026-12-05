@@ -25,6 +25,9 @@ import UIKit
 /// - A chat loads no body: it asks the server for none, starts no body poll and reads no stored
 ///   body, and still shows its thread and marks the email read (`aChatOpenLoadsNoBody`,
 ///   `aChatLeavesAStoredBodyUnread`); its two view models are made so (`aChatsViewModelsLoadNoBody`).
+///   A chat open whose resolve is cancelled loads again by itself (`aCancelledChatOpenLoadsAgain`).
+///   Its open still asks for the opened email's action tag, from the queue, which reads the search
+///   text (`aChatOpenAsksForTheActionTag`, `theOpenedActionJobNeedsAnInboxEmailWithASummaryAndNoTag`).
 /// - The last tap wins: an earlier tap's open, and the Reply tag's request with it, never happens;
 ///   the read is held while its open is the selection and let go once it is not
 ///   (`theLastTapWins`, `theListGoingAwayDropsTheOpen`).
@@ -324,6 +327,112 @@ struct ChatOpenReadFirstTests {
         #expect(viewModel.threadMessages.map(\.id) == [earlier.id], "control: the refresh read the thread")
         try? await Task.sleep(for: .milliseconds(200))
         #expect(viewModel.messageBody == nil, "the refresh reads no stored body either")
+    }
+
+    @Test("A chat open whose resolve is cancelled loads again by itself: the email and its thread arrive, with no body poll")
+    func aCancelledChatOpenLoadsAgain() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: false, pool: pool)
+        let opens = Opens()
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool,
+            fetchBodyOverride: { _ in await MainActor.run { opens.fetches += 1 } }, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        viewModel._threadScanRequestHook = { _ in }
+        // The mark-read's own resolve holds the display turn, so the open's resolve waits behind it.
+        let gate = Gate()
+        viewModel._displayReadHook = { point in
+            if point == .markReadResolve { await gate.hold() }
+        }
+        let markRead = Task { await viewModel.markReadOnOpenIfNeeded() }
+        let held = await Self.waitUntil { gate.reached }
+        try #require(held, "control: the mark-read's resolve holds the turn")
+        let load = Task { await viewModel.loadBody() }
+        let waiting = await Self.waitUntil { viewModel.displayTurnWaitersForTesting == 1 }
+        try #require(waiting, "control: the open's resolve waits for the turn")
+
+        // The open's view task is cancelled while it waits, as when the app goes to the background:
+        // no new appearance comes to load the chat again.
+        load.cancel()
+        gate.open()
+        await load.value
+        await markRead.value
+
+        let loaded = await Self.waitUntil { viewModel.threadReadEnded }
+        #expect(loaded, "the cancelled open loads again by itself and reads the thread")
+        let settled = await Self.waitUntil {
+            viewModel.threadScansEndedForTesting == viewModel.threadScansAskedForTesting
+                && viewModel.displayTurnIsIdleForTesting
+        }
+        try #require(settled, "control: every thread scan asked for ended")
+        let members = Set(ChatThreadView.members(of: viewModel).map(\.id))
+        #expect(members == [opened.id, earlier.id], "the chat shows the thread: \(members)")
+        let fetches = opens.fetches
+        #expect(fetches == 0, "the reload asks the server for no body: \(fetches) fetches")
+        let polling = viewModel.hasStartedBodyPollForTesting
+        #expect(!polling, "a chat's cancelled open starts no body poll")
+        #expect(viewModel.messageBody == nil, "the reload loads no body")
+    }
+
+    @Test("A chat open asks the queue for the opened email's action tag, window-exempt and Inbox-scoped")
+    func aChatOpenAsksForTheActionTag() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        // The opened email has its body downloaded and a summary, and no action tag yet.
+        let (opened, _) = try Self.insertThread(openedHasBody: true, pool: pool)
+        let queue = ActiveAIQueue()
+        await queue.setDispatchSuppressedForTesting(true)
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in }, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        viewModel._aiQueueOverride = queue
+
+        _ = await ChatThreadOpened.read(viewModel: viewModel)
+        var queued: [ActiveAIQueue.AIJob] = []
+        for _ in 0..<150 where queued.isEmpty {
+            queued = await queue.queuedJobsForTesting
+            if queued.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        #expect(queued.count == 1, "the open asks for one job: \(queued.map(\.jobType))")
+        guard queued.count == 1 else { return }
+        let job = queued[0]
+        #expect(job.headerId == opened.id, "for the opened email")
+        #expect(job.jobType == .action, "its action tag")
+        #expect(job.windowExempt, "window-exempt, as every open")
+        #expect(!job.forChat, "Inbox-scoped, not a chat job")
+        #expect(viewModel.messageBody == nil, "control: the open read no body")
+    }
+
+    @Test("The open's action job is asked only for an Inbox email with its body, a summary and no action tag")
+    func theOpenedActionJobNeedsAnInboxEmailWithASummaryAndNoTag() {
+        var email = MessageHeader(
+            messageId: "tag1", subject: "Lunch", from: "Alex Example", fromAddress: "alex@example.com",
+            to: Self.ownAddress, date: Date(), snippet: "Noon?",
+            folderId: MessageIdentity.folderId(accountId: Self.account, folderPath: "INBOX"),
+            accountId: Self.account, folderPath: "INBOX", isInInbox: true)
+        email.bodyComplete = true
+        email.summaryBlurb = "Noon?"
+        let job = ActiveAIQueue.openedActionJob(email)
+        let askedId = job?.headerId
+        let askedType = job?.jobType
+        #expect(askedId == email.id, "asked for the opened email")
+        #expect(askedType == .action, "its action tag")
+        #expect(job?.windowExempt == true, "window-exempt")
+        #expect(job?.forChat == false, "not a chat job")
+
+        var tagged = email
+        tagged.setActionTag(.delete)
+        #expect(ActiveAIQueue.openedActionJob(tagged) == nil, "an email with its tag is not asked again")
+        var unsummarized = email
+        unsummarized.summaryBlurb = nil
+        #expect(ActiveAIQueue.openedActionJob(unsummarized) == nil, "without a summary the summary job's chain asks for it")
+        var noBody = email
+        noBody.bodyComplete = false
+        #expect(ActiveAIQueue.openedActionJob(noBody) == nil, "without its body it waits for the body queue")
+        var archived = email
+        archived.isInInbox = false
+        #expect(ActiveAIQueue.openedActionJob(archived) == nil, "outside the Inbox no action tag is asked")
     }
 
     @Test("The last tap wins: an earlier tap's open, and its Reply request, never happen")

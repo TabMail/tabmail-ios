@@ -1702,13 +1702,32 @@ final class MessageDetailViewModel {
 
     /// A load whose resolve was cancelled (a `.task` cancelled as the app goes to the background)
     /// hands the rest to the body poll, which runs on a task of its own. A chat has no body to
-    /// poll for: its load is let go instead, and the chat's next appearance loads again.
+    /// poll for: it runs the same load again on a task of its own, which the cancelled view task
+    /// cannot cancel, and that load ends at the chat's stop (`guard loadsBody`). Nothing else would
+    /// load it: going to the background brings no new appearance, and an appearance that comes
+    /// before the cancelled read ends finds the load already started (ios#1764).
     private func deferAfterCancel() {
         if loadsBody {
             startBodyPoll()
         } else {
             loadBodyCalled = false
+            Task { [weak self] in await self?.loadBody() }
         }
+    }
+
+    /// Test seam: the AI queue a chat's open asks for the action tag on (`askOpenedAction`), in
+    /// place of the shared one; a test gives a queue of its own with its dispatch held. No input
+    /// reaches the network, no production caller sets it.
+    @ObservationIgnored var _aiQueueOverride: ActiveAIQueue?
+
+    /// A chat's open asks for the opened email's action tag, as an open with a body does
+    /// (`AccountManager.processOpenedMessage`), from the local search text: no body read and no
+    /// server fetch (ios#1764). Decided from the header the open resolved; the queue's executor
+    /// reads the row again before any model call.
+    private func askOpenedAction(_ msg: MessageHeader) {
+        guard let job = ActiveAIQueue.openedActionJob(msg) else { return }
+        let queue = _aiQueueOverride ?? .shared
+        Task { await queue.enqueueChatJobs([job], origin: "open action", first: true) }
     }
 
     func loadBody() async {
@@ -1817,7 +1836,7 @@ final class MessageDetailViewModel {
             if !cancelledInitialRead, let msg { publishOpened(msg) }
         }
         if cancelledInitialRead {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled during initial DB read, deferring to body poll") }
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled during initial DB read, deferring (body poll, or a chat's own reload)") }
             BootProfiler.mark("detail loadBody CANCELLED (initial read) → poll")
             deferAfterCancel()
             return
@@ -1846,7 +1865,7 @@ final class MessageDetailViewModel {
                 // Task cancelled (e.g., SwiftUI .task during bg→fg transition).
                 // Don't mark as "not found" — defer to bodyPoll which runs in an
                 // independent Task immune to parent cancellation.
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled, deferring to body poll") }
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled, deferring (body poll, or a chat's own reload)") }
                 BootProfiler.mark("detail loadBody CANCELLED (resolve) → poll")
                 deferAfterCancel()
                 return
@@ -1895,9 +1914,11 @@ final class MessageDetailViewModel {
             }
         }
 
-        // A chat stops here: the email is resolved and its thread read, and it shows no body.
+        // A chat stops here: the email is resolved and its thread read, and it shows no body. It
+        // still asks for the opened email's action tag, from the local search text.
         guard loadsBody else {
             isLoading = false
+            askOpenedAction(msg)
             return
         }
 
