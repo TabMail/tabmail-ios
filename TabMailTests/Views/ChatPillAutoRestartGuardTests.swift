@@ -64,6 +64,8 @@ import Testing
         let watch = try #require(source.range(of: ".onChange(of: composeHostCovered, initial: true) { _, covered in"))
         let body = try #require(source[watch.upperBound...].split(separator: "}", maxSplits: 1).first)
         #expect(body.trimmingCharacters(in: .whitespacesAndNewlines) == "hostCoveredNow = covered")
-        #expect(source.components(separatedBy: "hostCoveredNow = ").count - 1 == 1, "one writer")
+        let writes = source.replacingOccurrences(of: "var hostCoveredNow = ", with: "")
+            .components(separatedBy: "hostCoveredNow = ").count - 1
+        #expect(writes == 1, "one writer besides the declaration")
     }
 }
