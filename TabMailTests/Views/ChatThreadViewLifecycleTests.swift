@@ -99,7 +99,8 @@ struct ChatThreadViewLifecycleTests {
     }
 
     private struct Opened {
-        /// The summary queue's chat jobs, front first, as email indices.
+        /// The summary queue's chat summary jobs, front first, as email indices (the newest email's
+        /// chat reply job, ADR-IOS-114 decision 8, is not one of them).
         let queued: [Int]
         /// The same jobs as header ids, including emails that joined after the open.
         let queuedIds: [String]
@@ -118,13 +119,13 @@ struct ChatThreadViewLifecycleTests {
         @MainActor var older: [Int] { queued.filter { !ChatThreadViewLifecycleTests.newest.contains($0) } }
     }
 
-    /// The chat jobs in the queue, front first, once they have not changed for a while.
+    /// The chat summary jobs in the queue, front first, once they have not changed for a while.
     private static func settledQueue(_ queue: ActiveAIQueue) async throws -> [String] {
         var jobs: [String] = []
         var stableFor = 0
         for _ in 0..<60 where stableFor < 4 {
             try await Task.sleep(for: .milliseconds(150))
-            let now = await queue.queuedJobsForTesting.filter(\.forChat).map(\.headerId)
+            let now = await queue.queuedJobsForTesting.filter { $0.forChat && $0.jobType == .summary }.map(\.headerId)
             stableFor = (!now.isEmpty && now == jobs) ? stableFor + 1 : 0
             jobs = now
         }
@@ -349,7 +350,7 @@ struct ChatThreadViewLifecycleTests {
             return (shown, scroll.contentOffset.y)
         }
         func chatJobs() async -> [Int] {
-            await queue.queuedJobsForTesting.filter(\.forChat).compactMap { index[$0.headerId] }
+            await queue.queuedJobsForTesting.filter { $0.forChat && $0.jobType == .summary }.compactMap { index[$0.headerId] }
         }
 
         // Before the landing: every email of the thread is in, the bubbles are laid out and still.
