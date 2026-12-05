@@ -291,9 +291,11 @@ struct ChatReplyStartTests {
     /// writers post.
     private static func writeSuggestion(_ chat: Chat) async throws {
         let id = chat.email.id
+        let reply = fullReply
+        let text = ready
         try await chat.pool.write { db in
             try db.execute(sql: "UPDATE messageHeader SET cachedReply = ?, replyTextMessage = ? WHERE id = ?",
-                           arguments: [fullReply, ready, id])
+                           arguments: [reply, text, id])
         }
         NotificationCenter.default.post(name: .messageDataDidChange, object: id)
     }
