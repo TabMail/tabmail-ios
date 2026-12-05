@@ -452,7 +452,8 @@ same AI result, kept as long as the email itself is shown.
    photo", bounded by `ChatViewConfig.contactPhotoCacheLimit`, and dropped on
    `CNContactStoreDidChange` (an answer running during the change is not kept; the avatars look up
    again, and a lookup cancelled by a newer one never writes its answer). The store keeps one
-   `CNContactStore` alive for its lifetime, only so that Contacts posts that notification
+   `CNContactStore` alive for its lifetime, only so that Contacts posts that notification (reported, not
+   documented, to need a live store)
    (`CNContactStoreHelper` makes one per call and keeps none). Each photo is decoded once at
    `ChatViewLayout.contactPhotoPixelSide` pixels a side, enough for the largest avatar, so the memory
    per photo is bounded. Nothing is stored and nothing reads the database. The lookup runs off the main thread, so

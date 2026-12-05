@@ -38,8 +38,8 @@ final class ContactPhotoStore {
     @ObservationIgnored private let lookup: @Sendable (String) -> Data?
     @ObservationIgnored private let cacheLimit: Int
     @ObservationIgnored private var changeObserver: (any NSObjectProtocol)?
-    /// Held for the store's lifetime only so that `CNContactStoreDidChange` is posted: Contacts
-    /// posts it to a process that keeps a `CNContactStore` alive, and `CNContactStoreHelper` makes
+    /// Held for the store's lifetime only so that `CNContactStoreDidChange` is posted: Contacts is
+    /// reported (not documented by Apple) to post it only to a process that keeps a `CNContactStore` alive, and `CNContactStoreHelper` makes
     /// a new one per call and keeps none. Nothing is read through it.
     @ObservationIgnored private let changeSource = CNContactStore()
 

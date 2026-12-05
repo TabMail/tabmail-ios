@@ -187,8 +187,15 @@ struct ChatContactPhotoAvatarTests {
     @Test("A Contacts change posted to the app's notification center clears the photos")
     func realChangeNotificationClears() async throws {
         let log = LookupLog()
-        let store = Self.store(
-            log: log, photos: ["alex@example.com": Self.photoData()], center: .default)
+        let data = Self.photoData()
+        // Built as the app builds it: the default notification center, not one passed in.
+        let store = ContactPhotoStore(
+            isAuthorized: { true },
+            lookup: { address in
+                log.record(address)
+                return address == "alex@example.com" ? data : nil
+            }
+        )
         _ = await store.photo(for: "alex@example.com")
         #expect(store.cachedPhoto(for: "alex@example.com") != nil, "control: the photo is kept")
         let before = store.generation
@@ -214,6 +221,15 @@ struct ChatContactPhotoAvatarTests {
         let photo = try #require(found)
         let pixels = max(photo.size.width, photo.size.height) * photo.scale
         #expect(pixels <= ChatViewLayout.contactPhotoPixelSide, "decoded at \(pixels) px")
+    }
+
+    @Test("The decode size covers the largest avatar: the name line's at the biggest accessibility text size, at 3x")
+    func decodeSizeCoversTheLargestAvatar() {
+        let biggest = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        let points = UIFontMetrics(forTextStyle: .footnote)
+            .scaledValue(for: ChatViewLayout.nameLineAvatarSize, compatibleWith: biggest)
+        let needed = max(points, ChatViewLayout.headerAvatarSize) * 3
+        #expect(ChatViewLayout.contactPhotoPixelSide >= needed, "needs \(needed) px")
     }
 
     @Test("The memory holds at most the config's number of addresses")
@@ -253,6 +269,7 @@ struct ChatContactPhotoAvatarTests {
         #expect(store.contains("Task.detached(priority: .utility)"))
         // The store keeps a CNContactStore alive so that Contacts posts its change notification.
         #expect(store.contains("@ObservationIgnored private let changeSource = CNContactStore()"))
+        #expect(store.contains("notificationCenter: NotificationCenter = .default"))
         #expect(store.contains("let side = ChatViewLayout.contactPhotoPixelSide"))
         // A cancelled lookup never writes its answer, and the photo swap does not restart the task.
         #expect(avatar.contains("guard !Task.isCancelled else { return }\n            loaded = Loaded(address: address, image: image)"))
