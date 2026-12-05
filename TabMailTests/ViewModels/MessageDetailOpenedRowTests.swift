@@ -526,9 +526,12 @@ struct MessageDetailOpenedRowTests {
             #expect(!change.scanAskedAtOnce, "opening an email where none was opened asks for no extra scan")
         }
         // The open's own scan after the lost header starts from no opened email and is not asked
-        // for; the only scan is the poll's after it fetched the body.
-        #expect(timeline.allScansAsked == 1,
-                "the recovery and the poll's fetch ask for exactly one thread scan, the poll's own")
+        // for. Two scans are asked: the open's at once, before its body, which may come from the
+        // server (ios#1757: the thread's emails are local rows, so a chat read before it slides in
+        // waits for them, never for the server), and the poll's after it fetched the body, for a
+        // reply that comes in with it. The recovery adds none.
+        #expect(timeline.allScansAsked == 2,
+                "the open's scan at once and the poll's after its fetch, none for the recovery: \(timeline.allScansAsked)")
         #expect(vm.messageBody != nil, "control: the poll fetched the body")
         #expect(violations.checks > 0, "control: the publications were checked")
         #expect(violations.found.isEmpty, "\(violations.found)")

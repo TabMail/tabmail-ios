@@ -18,6 +18,8 @@ import UIKit
 ///   emails and their context, while the body is still on its way (`readBeforeTheSlideHasTheThread`),
 ///   and a thread read that ends without its emails still ends it, so a tap never stays without a
 ///   chat (`aThreadReadThatEndsEmptyStillOpens`).
+/// - A read while a preview shows ends without reading the store, and the preview's end reads
+///   the thread (`aReadDuringAPreviewStillOpens`).
 /// - The last tap wins: an earlier tap's open, and the Reply tag's request with it, never happens;
 ///   the read is held while its open is the selection and let go once it is not
 ///   (`theLastTapWins`, `theListGoingAwayDropsTheOpen`).
@@ -60,6 +62,7 @@ struct ChatOpenReadFirstTests {
         var selected: String?
         var replyStart: String?
         var read: ChatThreadOpened?
+        var scansRead = 0
     }
 
     /// Bounded: a condition that never holds fails the test rather than hanging it.
@@ -189,6 +192,35 @@ struct ChatOpenReadFirstTests {
         #expect(ended, "the read ends, so the tap opens its chat")
         #expect(!viewModel.hasLoadedThread, "control: the thread's read was not applied")
         #expect(viewModel.threadReadEnded, "control: the thread's read ended")
+    }
+
+    @Test("A read before the slide while a preview shows ends without reading the store, and the thread is read when the preview ends")
+    func aReadDuringAPreviewStillOpens() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            PreviewFreezeGate.shared.end()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: true, pool: pool)
+        let viewModel = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in })
+        let opens = Opens()
+        viewModel._displayReadHook = { point in
+            if point == .threadScan { opens.scansRead += 1 }
+        }
+        PreviewFreezeGate.shared.begin()
+        let reading = Task { opens.read = await ChatThreadOpened.read(viewModel: viewModel) }
+        defer { reading.cancel() }
+
+        let ended = await Self.waitUntil { opens.read != nil }
+        #expect(ended, "the read ends while the preview shows, so the tap opens its chat")
+        let scansRead = opens.scansRead
+        #expect(scansRead == 0, "nothing reads the thread while the preview shows: \(scansRead) scans")
+        #expect(!viewModel.hasLoadedThread, "control: no thread is applied during the preview")
+
+        PreviewFreezeGate.shared.end()
+        let replayed = await Self.waitUntil { viewModel.hasLoadedThread }
+        #expect(replayed, "the preview's end reads the thread the open put off")
+        #expect(viewModel.threadMessages.map(\.id) == [earlier.id], "the thread's other email is read after the preview")
     }
 
     @Test("The last tap wins: an earlier tap's open, and its Reply request, never happen")

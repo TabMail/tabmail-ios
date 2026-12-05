@@ -1836,8 +1836,15 @@ final class MessageDetailViewModel {
         // The thread's other emails are local rows, and none of what the scan reads comes with the
         // body (the body fetch writes the snippet, the body flags and the AI fields), so their read
         // starts now, not after the body, which may come from the server (ios#1757). A chat read
-        // before it slides in (`ChatThreadOpened.read`) then waits for local reads only.
-        loadThreadMessagesAsync()
+        // before it slides in (`ChatThreadOpened.read`) then waits for local reads only. While a
+        // preview shows, the read waits for its end as any thread reload does (`reloadThread`), and
+        // that read before the slide ends without it, so the tap still opens its chat.
+        if PreviewFreezeGate.shared.isFrozen {
+            pendingThreadRefreshOnRelease = true
+            threadReadEnded = true
+        } else {
+            loadThreadMessagesAsync()
+        }
 
         // User tap on a message body counts as "accessed" — bump LRU on every
         // asset (kind=0 inline images + kind=1 attachments) belonging to this
@@ -2678,9 +2685,10 @@ final class MessageDetailViewModel {
     /// True once a thread lookup has been applied (even one that found nothing): the chat view
     /// waits for it before its first scroll to the Unread line or a highlighted email.
     private(set) var hasLoadedThread = false
-    /// True once a thread lookup has ended, applied or not (a thrown read, or one a preview freeze
-    /// held back): what an open read before its chat slides in waits for (`ChatThreadOpened.read`,
-    /// ios#1757), so a failed read never leaves its tap without a chat. `hasLoadedThread` stays the
+    /// True once a thread lookup has ended, applied or not (a thrown read, one a preview freeze
+    /// held back, or one an open put off until a preview ends): what an open read before its chat
+    /// slides in waits for (`ChatThreadOpened.read`, ios#1757), so a failed read never leaves its
+    /// tap without a chat. `hasLoadedThread` stays the
     /// lookup that was applied.
     private(set) var threadReadEnded = false
 

@@ -1757,7 +1757,12 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    the Message-ID, In-Reply-To, References, folder and thread keys; the body fetch writes the
    snippet, the body flags and the AI fields; the chat's summary requests read the rows again). The
    read after a server fetch and the poll's reads stay, so the opened email's bubble fills its body
-   when it arrives, as a not-yet-downloaded body did. This ends the #1741 limit that a tap on the
+   when it arrives, as a not-yet-downloaded body did. So an open whose body comes from the server
+   reads the thread twice, once at once and once after the fetch, with the same query
+   (`ThreadDetection.related`, unchanged). While a preview shows, the open's read waits for its
+   end as every thread reload does (`reloadThread`: `pendingThreadRefreshOnRelease`), and
+   `threadReadEnded` is set at once, so a chat read before its slide never waits on a preview.
+   This ends the #1741 limit that a tap on the
    names waited for the body. Opens from a notification, search, a reminder or a chat pill keep
    their read after the push, except that an open without a witness (a chat pill, a reminder, a
    remote search result) of the same email as the selection, while the selection's read is held,
@@ -1766,7 +1771,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    chat (decision 24) also becomes its thread whole. Tests: `ChatOpenReadFirstTests` (the thread
    read while the body fetch is held, the read before the slide holding the whole thread and its
    context before the body, a held-back thread read still ending it, the last tap winning with no
-   Reply request left behind, the read held while its open is the selection and let go after it,
+   Reply request left behind, the read held while its open is the selection and let go after it, a read during a preview ending without reading the store and the thread read at the preview's end,
    the list going away dropping the open, and, hosted, every frame of
    the push with both bubbles, the user's own email on the user's side, the subject line and the
    field and no spinner; and the inbox's wiring in source: the row tap and Reply tag through the
