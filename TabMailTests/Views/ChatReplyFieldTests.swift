@@ -1882,7 +1882,12 @@ struct ChatReplyFieldTests {
         // new email's chat hosts, from the chat's header (`ChatThreadHeader.asksReplyTo`).
         #expect(Self.count("ToolbarItem(placement: .principal) { ChatHeaderView(people: shownHeaderPeople) { openReplyTo() } }", in: chat) == 1,
                 "one header from the principal item's first build, never a branch that adds it later (ios#1741)")
-        #expect(Self.count("private func openReplyTo() { guard TutorialCoordinator.shared.admits(.other) else { return } showsReplyTo = true }", in: chat) == 1)
+        #expect(Self.count("private func openReplyTo() { guard TutorialCoordinator.shared.admits(.other), Self.knowsReplyAudience(hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded) else { return } showsReplyTo = true }", in: chat) == 1,
+                "the names open who the reply goes to only once it is known (ios#1741)")
+        #expect(Self.count("opened: viewModel.messageNotFound ? nil : openedHeader", in: chat) == 1,
+                "a message the chat found gone shows nobody in the header, whatever the open's read found")
+        #expect(Self.count("knownAccounts: context.isLoaded ? context.accounts : navigationStore.accounts", in: chat) == 1,
+                "the app's accounts are read only until the context has its own")
         #expect(Self.count("guard asks else { return } hostedHeader?.asksReplyTo = false openReplyTo() }", in: chat) == 1)
         #expect(Self.count("showsReplyTo = true", in: chat) == 1, "nothing else opens it")
         #expect(Self.count("Button { guard TutorialCoordinator.shared.admits(.other) else { return } forwardMessage = thread.newest }", in: chat) == 1)

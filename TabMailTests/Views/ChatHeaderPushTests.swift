@@ -168,7 +168,7 @@ struct ChatHeaderPushTests {
 /// and the accounts the app already holds, the header shows who the reply goes to, never the user's
 /// own address; the thread's context, once read, never changes who that is; a message not found
 /// shows nobody. The open's read hands that email over (`MessageOpenView.resolve`).
-@Suite("Chat header people before the chat's reads")
+@Suite("Chat header people before the chat's reads", .serialized, .processGlobalState)
 @MainActor
 struct ChatHeaderFirstFramePeopleTests {
     private static let me = Account(emailAddress: "me@example.com", displayName: "Robin Lee", provider: .gmail)
@@ -215,6 +215,16 @@ struct ChatHeaderFirstFramePeopleTests {
         #expect(none.isEmpty, "no email found: nobody in the header")
         let found = Self.firstFrame(Self.email(), accounts: [Self.me])
         #expect(!found.isEmpty, "control: an email found fills the header on the first frame")
+    }
+
+    @Test("The names open Reply to only once the thread's emails and its context are in")
+    func replyToWaitsForTheAudience() {
+        for (thread, context) in [(false, false), (true, false), (false, true)] {
+            let opens = ChatThreadView.knowsReplyAudience(hasLoadedThread: thread, contextLoaded: context)
+            #expect(!opens, "a tap before the audience is known opens nothing (emails \(thread), context \(context))")
+        }
+        let known = ChatThreadView.knowsReplyAudience(hasLoadedThread: true, contextLoaded: true)
+        #expect(known, "control: with both in, the names open Reply to")
     }
 
     @Test("The open's route read hands the chat the email it found")

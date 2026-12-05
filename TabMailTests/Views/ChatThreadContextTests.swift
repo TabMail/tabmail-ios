@@ -353,17 +353,21 @@ struct ChatThreadContextTests {
         for chat in [true, false] {
             // A search result carries the Message-ID it found; a reminder or a notification does not.
             for expected in [nil, "<draft@example.com>"] as [String?] {
-                #expect(MessageOpenView.resolve(messageId: draft.id, expectedRfc822MessageId: expected,
-                                              opensInChat: chat, pool: database).route == .draftEditor(stored),
+                let routed = MessageOpenView.resolve(messageId: draft.id, expectedRfc822MessageId: expected,
+                                                     opensInChat: chat, pool: database).route
+                #expect(routed == .draftEditor(stored),
                         "a draft is edited, never shown as an empty chat (chat view \(chat), expected \(String(describing: expected)))")
             }
             let other: MessageOpenView.Route = chat ? .chat : .detail
-            #expect(MessageOpenView.resolve(messageId: email.id, opensInChat: chat, pool: database).route == other,
+            let emailRoute = MessageOpenView.resolve(messageId: email.id, opensInChat: chat, pool: database).route
+            #expect(emailRoute == other,
                     "control: an email that is not a draft")
-            #expect(MessageOpenView.resolve(messageId: draft.id, expectedRfc822MessageId: "<replaced@example.com>",
-                                          opensInChat: chat, pool: database).route == other,
+            let replacedRoute = MessageOpenView.resolve(messageId: draft.id, expectedRfc822MessageId: "<replaced@example.com>",
+                                                        opensInChat: chat, pool: database).route
+            #expect(replacedRoute == other,
                     "a header that no longer is the draft searched for is left to the chat or detail, which refuse it")
-            #expect(MessageOpenView.resolve(messageId: "acc1:INBOX:missing", opensInChat: chat, pool: database).route == other,
+            let missingRoute = MessageOpenView.resolve(messageId: "acc1:INBOX:missing", opensInChat: chat, pool: database).route
+            #expect(missingRoute == other,
                     "a message not found shows the chat's or the detail's own Not Found")
         }
     }

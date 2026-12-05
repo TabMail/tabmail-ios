@@ -242,9 +242,18 @@ struct ChatThreadView: View {
     /// This chat's header people (`headerPeople`). A message the view model found gone shows its
     /// Not Found, with nobody in the header.
     private var shownHeaderPeople: [ChatThread.Person] {
+        // The app's accounts are read only until the context has its own: a sidebar refresh
+        // reassigns them, and the chat need not draw again for it.
         Self.headerPeople(
             thread, members: members, opened: viewModel.messageNotFound ? nil : openedHeader, context: context,
-            knownAccounts: navigationStore.accounts)
+            knownAccounts: context.isLoaded ? context.accounts : navigationStore.accounts)
+    }
+
+    /// Who the reply goes to is known: the thread's emails and its context are in. Until then
+    /// "Reply to" (`ChatReplyToSheet`, from `ChatThread.replyPeople`) could list nobody, or the user
+    /// beside the other person, while the header already shows who the chat is with.
+    static func knowsReplyAudience(hasLoadedThread: Bool, contextLoaded: Bool) -> Bool {
+        hasLoadedThread && contextLoaded
     }
 
     /// The chat of `members`, with `context` telling the user's own emails and folders apart.
@@ -912,7 +921,9 @@ struct ChatThreadView: View {
 
     /// The header's names: who the reply goes to. The tutorial's mail actions are off.
     private func openReplyTo() {
-        guard TutorialCoordinator.shared.admits(.other) else { return }
+        guard TutorialCoordinator.shared.admits(.other),
+              Self.knowsReplyAudience(hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded)
+        else { return }
         showsReplyTo = true
     }
 
