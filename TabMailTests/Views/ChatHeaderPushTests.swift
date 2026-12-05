@@ -160,6 +160,129 @@ struct ChatHeaderPushTests {
         let settledNamesAlex = settled.allSatisfy { $0.contains("Alex") }
         #expect(settledNamesAlex, "the settled header names who the chat is with: \(settled)")
     }
+
+    /// Holds a read at its point until `open()`; only the first arrival holds.
+    @MainActor
+    final class Gate {
+        private(set) var reached = false
+        private var isOpen = false
+        private var waiter: CheckedContinuation<Void, Never>?
+
+        func hold() async {
+            reached = true
+            if !isOpen { await withCheckedContinuation { waiter = $0 } }
+        }
+
+        func open() {
+            isOpen = true
+            waiter?.resume()
+            waiter = nil
+        }
+    }
+
+    /// Bounded: a condition that never holds fails the test rather than hanging it.
+    private static func waitUntil(seconds: TimeInterval = 3, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
+    /// The topmost screen presented over the window's root, if any.
+    private static func topPresented(_ window: UIWindow) -> UIViewController? {
+        var top = window.rootViewController?.presentedViewController
+        while let next = top?.presentedViewController { top = next }
+        return top
+    }
+
+    private static func replyToPeople(_ window: UIWindow) -> [String] {
+        guard let sheet = topPresented(window) else { return [] }
+        return HostedAccessibility.elements(under: sheet.view)
+            .filter { HostedAccessibility.identifier(of: $0) == ChatReplyToSheet.personId }
+            .map { $0.accessibilityLabel ?? "" }
+    }
+
+    @Test("A tap on the names before the thread's emails are read opens nothing; once they are, Reply to lists who the reply goes to, never the user")
+    func replyToWaitsForTheThread() async throws {
+        try await HostedAccessibility.withAutomation { try await replyToWaitsForTheThreadBody() }
+    }
+
+    private func replyToWaitsForTheThreadBody() async throws {
+        let saved = ChatSummaryQueueTests.SavedChatViewState()
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        let gate = Gate()
+        defer {
+            gate.open()
+            saved.restore()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        saved.setChatView(on: true)
+        let header = try Self.insertEmail(group: false, pool: pool)
+        // The body is on the device, so the open goes on to the thread's read with no server.
+        try await pool.write { db in
+            try MessageBody(contentKey: ContentKey(rawValue: header.id), htmlContent: "<p>Noon?</p>").insert(db)
+        }
+        let accounts = try await pool.read { db in try Account.fetchAll(db) }
+
+        // The thread read before it shows (`ChatThreadOpened`), its thread scan held.
+        let viewModel = MessageDetailViewModel(messageId: header.id)
+        viewModel._displayReadHook = { point in
+            if point == .threadScan, !gate.reached { await gate.hold() }
+        }
+        let load = Task { await viewModel.loadBody() }
+        defer { load.cancel() }
+        let held = await Self.waitUntil { viewModel.message != nil && gate.reached }
+        try #require(held, "control: the email is resolved and the thread's read is held")
+        let opened = try #require(viewModel.message)
+        let context = await ChatThreadContext.load(members: [opened], pool: AppDatabase.dbPool)
+        #expect(context.isLoaded, "control: the thread's context is read")
+        let openedAccountRead = context.accounts.contains { $0.id == opened.accountId }
+        #expect(openedAccountRead, "control: the email's account is read")
+        let thread = ChatThreadView.thread(
+            members: ChatThreadView.members(of: viewModel), context: context, unreadAtOpen: [], preferredId: opened.id)
+        let chatHeader = ChatThreadHeader(people: thread.replyPeople)
+
+        let store = NavigationStore()
+        store.accounts = accounts
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let root = NavigationStack {
+            ChatThreadView(opened: ChatThreadOpened(viewModel: viewModel, context: context, header: chatHeader))
+        }.environment(store)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.makeKeyAndVisible()
+        defer {
+            Self.topPresented(window)?.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!viewModel.hasLoadedThread, "control: the thread's emails are not read yet")
+
+        // The names' tap while the thread's emails are still being read: nothing opens.
+        chatHeader.asksReplyTo = true
+        let taken = await Self.waitUntil { !chatHeader.asksReplyTo }
+        #expect(taken, "control: the chat took the tap")
+        try await Task.sleep(for: .milliseconds(600))
+        let earlySheet = Self.topPresented(window)
+        #expect(earlySheet == nil, "before the thread's emails are read, the names open nothing: \(String(describing: earlySheet))")
+
+        // The thread's emails come in; the same tap now opens Reply to.
+        gate.open()
+        let loaded = await Self.waitUntil { viewModel.hasLoadedThread }
+        try #require(loaded, "control: the thread's emails are read")
+        chatHeader.asksReplyTo = true
+        let listed = await Self.waitUntil { !Self.replyToPeople(window).isEmpty }
+        let people = Self.replyToPeople(window)
+        #expect(listed, "once the thread's emails are read, the names open Reply to with its people: \(people)")
+        let listsAlex = people.contains { $0.contains("Alex") }
+        #expect(listsAlex, "Reply to lists who the reply goes to: \(people)")
+        let listsUser = people.contains { $0.contains(Self.account) }
+        #expect(!listsUser, "Reply to never lists the user: \(people)")
+    }
 }
 
 /// ADR-IOS-114 decision 15 (ios#1741): who the chat's header shows before the chat's own reads.
@@ -217,14 +340,19 @@ struct ChatHeaderFirstFramePeopleTests {
         #expect(!found.isEmpty, "control: an email found fills the header on the first frame")
     }
 
-    @Test("The names open Reply to only once the thread's emails and its context are in")
+    @Test("The names open Reply to only once the thread's emails, its context and the email's account are in")
     func replyToWaitsForTheAudience() {
-        for (thread, context) in [(false, false), (true, false), (false, true)] {
-            let opens = ChatThreadView.knowsReplyAudience(hasLoadedThread: thread, contextLoaded: context)
-            #expect(!opens, "a tap before the audience is known opens nothing (emails \(thread), context \(context))")
+        for thread in [false, true] {
+            for context in [false, true] {
+                for account in [false, true] where !(thread && context && account) {
+                    let opens = ChatThreadView.knowsReplyAudience(
+                        hasLoadedThread: thread, contextLoaded: context, newestAccountRead: account)
+                    #expect(!opens, "before the audience is known nothing opens (emails \(thread), context \(context), account \(account))")
+                }
+            }
         }
-        let known = ChatThreadView.knowsReplyAudience(hasLoadedThread: true, contextLoaded: true)
-        #expect(known, "control: with both in, the names open Reply to")
+        let known = ChatThreadView.knowsReplyAudience(hasLoadedThread: true, contextLoaded: true, newestAccountRead: true)
+        #expect(known, "control: with all three in, the names open Reply to")
     }
 
     @Test("The open's route read hands the chat the email it found")

@@ -249,11 +249,13 @@ struct ChatThreadView: View {
             knownAccounts: context.isLoaded ? context.accounts : navigationStore.accounts)
     }
 
-    /// Who the reply goes to is known: the thread's emails and its context are in. Until then
-    /// "Reply to" (`ChatReplyToSheet`, from `ChatThread.replyPeople`) could list nobody, or the user
-    /// beside the other person, while the header already shows who the chat is with.
-    static func knowsReplyAudience(hasLoadedThread: Bool, contextLoaded: Bool) -> Bool {
-        hasLoadedThread && contextLoaded
+    /// Who the reply goes to is known: the thread's emails are in and its context read, with the
+    /// newest email's own account among the accounts read (`isLoaded` alone is also set when the
+    /// context read failed). Until then the reply's people could list nobody, or the user beside
+    /// the other person: "Reply to" (`ChatReplyToSheet`, from `ChatThread.replyPeople`) opens
+    /// nothing, while the header already shows who the chat is with, and the paperclip waits.
+    static func knowsReplyAudience(hasLoadedThread: Bool, contextLoaded: Bool, newestAccountRead: Bool) -> Bool {
+        hasLoadedThread && contextLoaded && newestAccountRead
     }
 
     /// The chat of `members`, with `context` telling the user's own emails and folders apart.
@@ -922,7 +924,9 @@ struct ChatThreadView: View {
     /// The header's names: who the reply goes to. The tutorial's mail actions are off.
     private func openReplyTo() {
         guard TutorialCoordinator.shared.admits(.other),
-              Self.knowsReplyAudience(hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded)
+              Self.knowsReplyAudience(
+                hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded,
+                newestAccountRead: context.accounts.contains(where: { $0.id == thread.newest?.accountId }))
         else { return }
         showsReplyTo = true
     }
@@ -1241,8 +1245,9 @@ struct ChatThreadView: View {
         // The paperclip's card goes to the reply's people, so the paperclip shows only once the chat
         // can tell the user's own addresses from theirs: the thread loaded and the email's own
         // account read (`isLoaded` alone is also set when the context read failed).
-        let knowsAudience = viewModel.hasLoadedThread && context.isLoaded
-            && context.accounts.contains(where: { $0.id == newest.accountId })
+        let knowsAudience = Self.knowsReplyAudience(
+            hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded,
+            newestAccountRead: context.accounts.contains(where: { $0.id == newest.accountId }))
         let move = tutorialMove(thread)
         // In the tutorial the field opens the panel only at the step that asks for it.
         let opensPanel = !chatExpanded && (!TutorialCoordinator.shared.isRunning || move == .dragUp)

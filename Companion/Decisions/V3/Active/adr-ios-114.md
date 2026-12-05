@@ -1659,8 +1659,9 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    the app holds (`NavigationStore.accounts`, read only until the context has its own, so a sidebar
    refresh does not redraw the chat); once the context is read, `ChatThread.replyPeople`. A message
    the chat finds gone shows nobody in the header beside its Not Found; no email found shows an
-   empty header. The names open "Reply to" only once the thread's emails and its context are in
-   (`ChatThreadView.knowsReplyAudience`): before that the sheet, built from `ChatThread.replyPeople`,
+   empty header. The names open "Reply to" only once the thread's emails, its context and the
+   newest email's account are in (`ChatThreadView.knowsReplyAudience`, the same test the reply
+   field's paperclip uses): before that the sheet, built from `ChatThread.replyPeople`,
    could list nobody, or the user beside the other person, while the header showed only the other
    person; a tap then opens nothing. *Superseded:* the item's content was
    `if viewModel.message != nil { ChatHeaderView(thread:) }`, empty on the first build; content the
@@ -1668,8 +1669,11 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    49-94 ms, the header at 510-539 ms, with the bubbles shown mid-push), and until the context it
    listed the user's address beside the other person. A prefetch of the inbox rows' Contacts
    photos, first proposed for this, was dropped: the photo lookups took 0-14 ms.
-   Accepted limits, each until the context is read (about 50-95 ms after the open on the phone, or
-   to the end of the push if the bar holds in-place updates until then); nothing is stored or sent:
+   Accepted limits; nothing is stored or sent. The first lasts until the context is read (about
+   50-95 ms after the open on the phone, or to the end of the push if the bar holds in-place
+   updates until then). The second, and the window in which a tap on the names opens nothing, last
+   until the thread's emails are in: the thread's read starts only once the opened email's body is
+   in, which may mean a server fetch, so on a slow network that can be seconds after the push:
    - `NavigationStore.accounts` leaves out calendar-only and inactive accounts, and in demo mode
      holds only the demo account, so an email sent to one of those addresses (in demo mode, a real
      email to the user's real address) shows that address beside the other person.
@@ -1679,11 +1683,14 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      the header changes once the thread's emails are in, as it did before; only reading the
      thread before the push would avoid it.
    Tests: `ChatHeaderPushTests` (the header on every sampled frame of an animated push, one-to-one
-   and group, never the user; red on the earlier code), `ChatHeaderFirstFramePeopleTests`
+   and group, never the user, red on the earlier code; and, hosted, a tap on the names while the
+   thread's read is held opening nothing, then Reply to listing the other person, never the user,
+   once it is in), `ChatHeaderFirstFramePeopleTests`
    (first-frame people for a one-email thread, the context changing nobody, no email found showing
-   nobody, Reply to waiting for the audience, the route handing over the email) and
+   nobody, Reply to waiting for each of the three, the route handing over the email) and
    `ChatReplyFieldTests.recipientsWiring` (the one principal header, Not Found dropping the opened
-   email, the accounts read only before the context, `openReplyTo`'s guard).
+   email, the accounts read only before the context, `openReplyTo`'s guard), and
+   `ChatReplyAttachTests` (the paperclip's `knowsAudience` through the same helper).
 
 16. **The AI Suggestion as a ghost bubble (amendment 2026-11-18; supersedes the parts of decisions
    10 and 13 that put the ready reply in the field).** The ready reply no longer sits in the reply
