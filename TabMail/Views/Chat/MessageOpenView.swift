@@ -39,50 +39,60 @@ struct MessageOpenView: View {
     /// Message-ID it found (`expectedRfc822MessageId`), or, for a row without one, the address
     /// epoch it found (`expectedObservedUidValidity`): a header that no longer matches is not the
     /// draft searched for, so it goes to the chat or the detail, which refuse a replaced message.
-    nonisolated static func route(
+    /// `opened` is the email the read found (nil when none matched): the chat's header shows who
+    /// the chat is with from its first frame, built before the chat is pushed, never after
+    /// (ADR-IOS-114 decision 15).
+    nonisolated static func resolve(
         messageId: String, expectedRfc822MessageId: String? = nil, expectedObservedUidValidity: Int? = nil,
         opensInChat: Bool, pool: PrioritizedDatabase
-    ) -> Route {
+    ) -> (route: Route, opened: MessageHeader?) {
         let expected = ExpectedMessageIdentity(
             capturedRfc822MessageId: expectedRfc822MessageId,
             capturedObservedUidValidity: expectedObservedUidValidity)
-        let draft: MessageHeader? = try? pool.read { db in
+        let found: (header: MessageHeader, isDraft: Bool)? = try? pool.read { db in
             guard let header = try MessageHeader.fetchOne(db, key: messageId),
-                  expected?.matches(header) ?? true,
-                  try Folder.fetchOne(db, key: header.folderId)?.role == .drafts else { return nil }
-            return header
+                  expected?.matches(header) ?? true else { return nil }
+            let isDraft = try Folder.fetchOne(db, key: header.folderId)?.role == .drafts
+            return (header, isDraft)
         }
-        if let draft { return .draftEditor(draft) }
-        return opensInChat ? .chat : .detail
+        if let found, found.isDraft { return (.draftEditor(found.header), found.header) }
+        return (opensInChat ? .chat : .detail, found?.header)
     }
 
-    /// This open's route, the one its body shows: its address with every witness it carries, and
-    /// the Chat View choice it took when it was made.
+    /// This open's route and the email it found, the ones its body shows: its address with every
+    /// witness it carries, and the Chat View choice it took when it was made.
+    func resolve(pool: PrioritizedDatabase) -> (route: Route, opened: MessageHeader?) {
+        Self.resolve(messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
+                     expectedObservedUidValidity: expectedObservedUidValidity,
+                     opensInChat: opensInChat, pool: pool)
+    }
+
+    /// This open's route alone (`resolve`).
     func route(pool: PrioritizedDatabase) -> Route {
-        Self.route(messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
-                   expectedObservedUidValidity: expectedObservedUidValidity,
-                   opensInChat: opensInChat, pool: pool)
+        resolve(pool: pool).route
     }
 
     var body: some View {
-        switch route(pool: AppDatabase.dbPool) {
+        let resolved = resolve(pool: AppDatabase.dbPool)
+        switch resolved.route {
         case .draftEditor(let header):
             DraftComposePresenter(source: .header(header), presentedAsCover: false)
         case .chat:
-            chat
+            chat(opened: resolved.opened)
         case .detail:
             detail
         }
     }
 
-    /// The chat this open shows, carrying the open's witnesses to its view model.
-    var chat: ChatThreadView {
+    /// The chat this open shows, carrying the open's witnesses to its view model, and the email
+    /// the open's read found, which its header shows from its first frame.
+    func chat(opened: MessageHeader? = nil) -> ChatThreadView {
         ChatThreadView(
             messageId: messageId,
             expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity,
             highlightsOpenedMessage: highlightsMessage,
-            startsReply: startsReply, replyStartEnded: replyStartEnded)
+            startsReply: startsReply, replyStartEnded: replyStartEnded, openedHeader: opened)
     }
 
     /// Today's detail this open shows, carrying the open's witnesses to its view model.
