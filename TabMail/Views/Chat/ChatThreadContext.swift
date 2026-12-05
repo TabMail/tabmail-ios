@@ -5,27 +5,74 @@
 import Foundation
 import GRDB
 
-/// What a bubble shows beyond its header: attachment chips and an invite card.
+/// What a bubble shows beyond its header: attachment chips, "+N" for the rest, and an invite card.
 struct ChatMemberExtras {
-    /// The top-level attachments its chips show and open (`AttachmentListView.ChipStyle`).
+    /// The chips it shows and opens (`AttachmentListView.ChipStyle`).
     let attachments: [AttachmentInfo]
+    /// How many attachments more, shown as "+N".
+    let moreAttachments: Int
     let invite: ChatInvite?
 
     var attachmentNames: [String] { attachments.map(\.filename) }
+
+    init(_ extras: ChatExtras) {
+        attachments = (extras.chips ?? []).map(\.attachment)
+        moreAttachments = extras.moreAttachments ?? 0
+        invite = extras.invite
+    }
 }
 
-/// An invite read from the email's calendar file, not from AI.
-struct ChatInvite {
-    let parsed: ICSBuilder.ParsedInvite
-    let icsText: String
+/// An invite read from the email's calendar file, not from AI: what its card shows. Kept on the
+/// header with the chips (`ChatExtras`); the calendar file itself is not, and Add to Calendar reads
+/// it from the body (`calendarText`).
+struct ChatInvite: Codable, Equatable, Sendable {
+    let title: String
+    let start: Date
+    let end: Date?
+    let isAllDay: Bool
+    /// The organizer, then each attendee once, by name or else address: the first
+    /// `ChatViewLayout.inviteNameCount`, more than the card's two lines hold.
+    let people: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case title = "t", start = "s", end = "e", isAllDay = "d", people = "p"
+    }
 
     /// The calendar file holds an event the user can add: a request with a start time. Replies,
     /// refreshes and counters are refused, as by today's attachment tap.
     static func from(icsText: String) -> ChatInvite? {
-        guard let parsed = ICSBuilder.parseIncoming(icsText), parsed.startDate != nil,
+        guard let parsed = ICSBuilder.parseIncoming(icsText), let start = parsed.startDate,
               ICSCalendarImporter.allowsAddToCalendar(Data(icsText.utf8)),
               parsed.method.uppercased() != "CANCEL" else { return nil }
-        return ChatInvite(parsed: parsed, icsText: icsText)
+        var names: [String] = []
+        if let organizer = parsed.organizer {
+            names.append(organizer.name.isEmpty ? organizer.email : organizer.name)
+        }
+        for attendee in parsed.attendees {
+            let name = attendee.name.isEmpty ? attendee.email : attendee.name
+            if !names.contains(name) { names.append(name) }
+        }
+        return ChatInvite(
+            title: parsed.title, start: start, end: parsed.endDate, isAllDay: parsed.isAllDay,
+            people: Array(names.prefix(ChatViewLayout.inviteNameCount)))
+    }
+
+    /// The email's calendar file, for Add to Calendar: from its cached body, or, when a cleanup
+    /// took the body, from the body fetched again (`fetchBody`, the email view's own fetch). Nil
+    /// when the body holds none.
+    static func calendarText(
+        for message: MessageHeader, pool: PrioritizedDatabase,
+        fetchBody: @Sendable (MessageHeader) async throws -> Void
+    ) async throws -> String? {
+        if let cached = try await cachedCalendarText(id: message.id, pool: pool) { return cached }
+        try await fetchBody(message)
+        return try await cachedCalendarText(id: message.id, pool: pool)
+    }
+
+    private static func cachedCalendarText(id: String, pool: PrioritizedDatabase) async throws -> String? {
+        try await pool.read { db in
+            try String.fetchOne(db, sql: "SELECT icsText FROM messageBody WHERE id = ?", arguments: [id])
+        }
     }
 }
 
@@ -52,6 +99,12 @@ struct ChatThreadContext {
         return names
     }
 
+    /// A member's extras, when it has any to show.
+    private mutating func show(_ memberExtras: ChatExtras, for id: String) {
+        guard !memberExtras.isEmpty else { return }
+        extras[id] = ChatMemberExtras(memberExtras)
+    }
+
     static func load(members: [MessageHeader], pool: PrioritizedDatabase) async -> ChatThreadContext {
         let ids = members.map(\.id)
         let accountIds = Set(members.map(\.accountId))
@@ -67,21 +120,31 @@ struct ChatThreadContext {
                 context.sentFolderIds = Set(folders.filter { $0.role == .sent }.map(\.id))
                 let labelsById = try UserLabelStore.loadLabels(for: ids, in: db)
                 context.labels = UserLabel.union(ids.map { labelsById[$0] ?? [] })
-                // Every member's attachment list and calendar file, never its HTML: the thread is
-                // uncapped, so the stored bodies are not read here (the bubbles show text messages).
-                let rows = try Row.fetchAll(db, MessageBody
-                    .select(Column("id"), Column("attachmentsJSON"), Column("icsText"))
+                // Every member's chips and invite, from its header (`ChatExtras`), which no
+                // cleanup of the cached body takes. A member whose value is not computed yet
+                // (NULL: a body cached before v119) is read from its cached body as before: its
+                // attachment list and calendar file, never its HTML, as the thread is uncapped
+                // (the bubbles show text messages).
+                let stored = try Row.fetchAll(db, MessageHeader
+                    .select(Column("id"), Column(ChatExtras.columnName))
                     .filter(keys: ids))
-                for row in rows {
-                    var body = MessageBody(contentKey: ContentKey(rawValue: row["id"]), htmlContent: nil)
-                    body.attachmentsJSON = row["attachmentsJSON"]
-                    body.icsText = row["icsText"]
-                    let invite = body.icsText.flatMap(ChatInvite.from(icsText:))
-                    let attachments = body.attachments
-                        .filter { $0.parentEmlSection == nil }
-                        // The invite card stands for its calendar file.
-                        .filter { invite == nil || !$0.contentType.lowercased().contains("text/calendar") }
-                    context.extras[body.id.rawValue] = ChatMemberExtras(attachments: attachments, invite: invite)
+                var notComputed: [String] = []
+                for row in stored {
+                    let id: String = row["id"]
+                    if let json: String = row[ChatExtras.columnName] {
+                        if let extras = ChatExtras.decoded(json) { context.show(extras, for: id) }
+                    } else {
+                        notComputed.append(id)
+                    }
+                }
+                if !notComputed.isEmpty {
+                    let rows = try Row.fetchAll(db, MessageBody
+                        .select(Column("id"), Column("attachmentsJSON"), Column("icsText"))
+                        .filter(keys: notComputed))
+                    for row in rows {
+                        let extras = ChatExtras.make(attachmentsJSON: row["attachmentsJSON"], icsText: row["icsText"])
+                        context.show(extras, for: row["id"])
+                    }
                 }
                 context.isLoaded = true
                 return context

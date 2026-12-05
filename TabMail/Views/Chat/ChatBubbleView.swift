@@ -35,12 +35,13 @@ struct ChatBubbleView: View {
                             chips: .init(
                                 limit: ChatViewLayout.attachmentChipCount,
                                 alignment: item.isOwn ? .trailing : .leading,
-                                openCard: onOpen
+                                openCard: onOpen,
+                                notListed: extras?.moreAttachments ?? 0
                             )
                         )
                     }
                     if let invite = extras?.invite {
-                        ChatInviteCard(invite: invite)
+                        ChatInviteCard(invite: invite, message: item.header)
                     }
                     if item.isOwn {
                         Text("Sent")
@@ -464,9 +465,14 @@ struct ChatUnsentReplyBubble: View {
 }
 
 /// The invite's details from its calendar file, laid out like the agent's event card, with
-/// today's add-to-calendar screen behind the button.
+/// today's add-to-calendar screen behind the button. The button reads the calendar file from the
+/// email's body, fetching the body again when a cleanup took it (`ChatInvite.calendarText`).
 struct ChatInviteCard: View {
     let invite: ChatInvite
+    let message: MessageHeader
+
+    @State private var isLoading = false
+    @State private var loadFailed = false
 
     var body: some View {
         // One read of the device's zone. The invite's times are shown in it, so the card names no
@@ -479,18 +485,16 @@ struct ChatInviteCard: View {
                     .foregroundStyle(Theme.accent.opacity(0.7))
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(invite.parsed.title.isEmpty ? "Invitation" : invite.parsed.title)
+                    Text(invite.title.isEmpty ? "Invitation" : invite.title)
                         .font(.subheadline)
                         .fontWeight(.medium)
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(2)
-                    if let start = invite.parsed.startDate {
-                        Text(CalendarEventFormat.time(
-                            start: start, end: invite.parsed.endDate ?? start,
-                            isAllDay: invite.parsed.isAllDay, timeZone: deviceZone))
-                            .font(.caption)
-                            .foregroundStyle(Theme.textSecondary)
-                    }
+                    Text(CalendarEventFormat.time(
+                        start: invite.start, end: invite.end ?? invite.start,
+                        isAllDay: invite.isAllDay, timeZone: deviceZone))
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
                     if !people.isEmpty {
                         Label {
                             Text(people).lineLimit(2)
@@ -503,31 +507,45 @@ struct ChatInviteCard: View {
                 }
             }
             Button {
-                ICSCalendarImporter.presentCalendarImport(icsText: invite.icsText)
+                Task { await addToCalendar() }
             } label: {
-                Text("Add to Calendar")
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .frame(maxWidth: .infinity)
+                Group {
+                    if isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Add to Calendar")
+                    }
+                }
+                .font(.subheadline)
+                .fontWeight(.medium)
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .tint(Theme.accent)
+            .disabled(isLoading)
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 12).fill(Palette.boxBg))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.separator, lineWidth: 0.5))
+        .alert("Couldn't load the invitation", isPresented: $loadFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check your connection and try again.")
+        }
     }
 
-    private var people: String {
-        var names: [String] = []
-        if let organizer = invite.parsed.organizer {
-            names.append(organizer.name.isEmpty ? organizer.email : organizer.name)
+    private var people: String { invite.people.joined(separator: ", ") }
+
+    private func addToCalendar() async {
+        isLoading = true
+        defer { isLoading = false }
+        guard let text = try? await ChatInvite.calendarText(
+            for: message, pool: AppDatabase.dbPool,
+            fetchBody: { try await AccountManager.shared.fetchBody(for: $0) }) else {
+            loadFailed = true
+            return
         }
-        for attendee in invite.parsed.attendees {
-            let name = attendee.name.isEmpty ? attendee.email : attendee.name
-            if !names.contains(name) { names.append(name) }
-        }
-        return names.joined(separator: ", ")
+        ICSCalendarImporter.presentCalendarImport(icsText: text)
     }
 }
 

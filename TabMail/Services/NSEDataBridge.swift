@@ -3176,6 +3176,13 @@ enum NSEDataBridge {
         // Nothing to persist — NSE didn't render (old build / fetch failure).
         guard htmlContent != nil || textContent != nil else { return }
 
+        // What a chat bubble shows for this email (chips, invite card), on its header, whether or
+        // not the body below is kept: the attachment list and calendar file are right even when
+        // the HTML waits for the main app's re-render (`ChatExtras`).
+        try ChatExtras.write(
+            db, headerId: headerId,
+            extras: ChatExtras.make(attachmentsJSON: attachmentsJSON, icsText: icsText))
+
         // Insert MessageBody ONLY for fully-resolved bodies. Unresolved-CID
         // bodies are dropped on the floor; main app re-fetches + re-renders.
         if !hasUnresolvedCIDs {

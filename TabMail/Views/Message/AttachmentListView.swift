@@ -41,6 +41,9 @@ struct AttachmentListView: View {
         let limit: Int
         let alignment: HorizontalAlignment
         let openCard: () -> Void
+        /// How many attachments the email has beyond `attachments`, counted into "+N": the chat
+        /// keeps only the chips it shows (`ChatExtras`).
+        var notListed: Int = 0
     }
 
     private struct EmlPreviewState: Identifiable {
@@ -255,7 +258,7 @@ struct AttachmentListView: View {
             .disabled(downloadingSection != nil)
             .accessibilityLabel("Attachment \(AttachmentFilename.displayLabel(attachment.filename))")
         }
-        let more = visibleAttachments.count - shown.count
+        let more = visibleAttachments.count - shown.count + chips.notListed
         if more > 0 {
             // "+N": the email's card, which lists every attachment.
             Button(action: chips.openCard) {

@@ -35,3 +35,11 @@ an app-written flag could (the failure this ADR names). The row's existence rema
 the column is its mirror on the header, read only through `HTMLCachePair`. The three evictors still
 never touch `bodyComplete`, and deleting a `messageBody` row (any evictor) clears the column through
 the delete trigger with no code of its own.
+
+## Note 2026-12-05 (ios#1765, ADR-IOS-114 decision 9's amendment): what a cleanup of the body leaves
+
+Deleting a `messageBody` row discards the HTML, the attachment list and the calendar file, as
+before. What the chat view shows from them (its chips, "+N" and invite card) is now kept on the
+header (`messageHeader.chatExtrasJSON`, v119), written by the body writers in the body's own write,
+so no evictor changes and none of them takes it. The evictors still touch only `messageBody` (and
+never `bodyComplete`).

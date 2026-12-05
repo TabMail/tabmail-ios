@@ -549,6 +549,9 @@ enum MessageHeaderRekey {
         // LOAD-BEARING" above. Both deletes then run unconditionally, so the
         // collision return below cannot leave a duplicate plus a leak.
         let oldBody = try MessageBody.fetchOne(db, key: ContentKey(rawValue: oldId))
+        // The chat's chips and invite (`ChatExtras`): not in the record, so read from the row and
+        // carried with the body, even when a cleanup already took the body.
+        let chatExtras = try carryingBody ? ChatExtras.storedValue(db, headerId: oldId) : nil
         let carriedLabels = try MessageUserLabel
             .filter(Column("messageId") == oldId)
             .fetchAll(db)
@@ -561,6 +564,9 @@ enum MessageHeaderRekey {
         if carryingBody, var body = oldBody {
             body.id = ContentKey(rawValue: newId)
             try body.insert(db)
+        }
+        if let chatExtras {
+            try ChatExtras.setStoredValue(db, chatExtras, headerId: newId)
         }
         for label in carriedLabels {
             var carried = label

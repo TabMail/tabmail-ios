@@ -80,6 +80,8 @@ struct HTMLCachePairFenceTests {
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.loadBody": Allowed(count: 2, reason: readsHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.refetchBody": Allowed(count: 2, reason: readsHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.startBodyPoll": Allowed(count: 1, reason: readsHTML),
+        "TabMail/Views/Chat/ChatThreadContext.swift\tChatInvite.cachedCalendarText":
+            Allowed(count: 2, reason: "reads one body's calendar file for Add to Calendar, never its HTML or whether it is cached"),
         "TabMail/Views/Chat/ChatThreadContext.swift\tChatThreadContext.load":
             Allowed(count: 1, reason: "reads each member's attachment list and calendar file, never its HTML or whether it is cached"),
         "TabMail/Views/Compose/ComposeView.swift\tComposeView.recomputedReply": Allowed(count: 1, reason: readsHTML),

@@ -81,6 +81,9 @@ enum ChatViewLayout {
     static let headerNameCount = 2
     /// A bubble shows this many attachment chips, then one "+N" chip for the rest.
     static let attachmentChipCount = 2
+    /// An invite card's people line names at most this many (organizer first), more than its two
+    /// lines hold; they are kept on the header with the card (`ChatInvite.people`).
+    static let inviteNameCount = 8
     /// A row counts as shown once this share of it is visible (`ChatRowVisibility`)...
     static let shownShareOfRow: CGFloat = 0.5
     /// ...or once it fills this share of the chat's visible height, so a row taller than the screen

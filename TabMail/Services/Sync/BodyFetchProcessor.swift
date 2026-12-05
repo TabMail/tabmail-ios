@@ -513,6 +513,10 @@ enum BodyFetchProcessor {
         let item = fetchResult.item
         let dbPool = AppDatabase.dbPool
         let bodyToInsert = fetchResult.renderedBody
+        // What a chat bubble shows for this email (chips, invite card), kept on its header in the
+        // same write as the body so a cleanup of the body never takes it (`ChatExtras`). Computed
+        // here, outside the write.
+        let chatExtras = ChatExtras.make(attachmentsJSON: bodyToInsert.attachmentsJSON, icsText: bodyToInsert.icsText)
 
         // ── ADDRESS-CORROBORATION GATE (BodyAddressGate) ────────────────────────────
         // THE single enforcement point for every body write. All four callers converge
@@ -553,6 +557,7 @@ enum BodyFetchProcessor {
                 try await dbPool.write { db in
                     try persistDisplayableBody(
                         bodyToInsert,
+                        chatExtras: chatExtras,
                         item: item,
                         replaceExistingBody: replaceExistingBody,
                         db: db)
@@ -596,6 +601,7 @@ enum BodyFetchProcessor {
                 try await dbPool.write { db in
                     try persistDisplayableBody(
                         bodyToInsert,
+                        chatExtras: chatExtras,
                         item: item,
                         replaceExistingBody: replaceExistingBody,
                         db: db)
@@ -643,6 +649,7 @@ enum BodyFetchProcessor {
                         } else {
                             try bodyToInsert.insert(db, onConflict: .ignore)
                         }
+                        try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
                         try db.execute(
                             sql: """
                                 UPDATE messageHeader
@@ -693,10 +700,12 @@ enum BodyFetchProcessor {
 
     private static func persistDisplayableBody(
         _ body: MessageBody,
+        chatExtras: ChatExtras,
         item: Item,
         replaceExistingBody: Bool,
         db: Database
     ) throws {
+        try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
         guard replaceExistingBody else {
             try body.insert(db, onConflict: .ignore)
             return

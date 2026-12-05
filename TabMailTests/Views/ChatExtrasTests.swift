@@ -1,0 +1,486 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import GRDB
+import Synchronization
+import Testing
+@testable import TabMail
+
+/// ADR-IOS-114 (amendment 2026-12-05): a chat bubble's attachment chips, its "+N" and its invite
+/// card are kept on the email's header row (`messageHeader.chatExtrasJSON`, `ChatExtras`), so a
+/// cleanup of the cached body never takes them.
+///
+/// THE SYSTEM PROPERTIES pinned here:
+///  1. After each cleanup that deletes a cached body (the stale-body evict, the storage prune, the
+///     attachment budget's drop, "Delete All Email Attachments"), the chat still shows the email's
+///     chips, "+N" and invite card, and a chip still names the section its tap downloads.
+///  2. The body writers store the value: the body fetch and the notification extension's merge.
+///  3. A header whose value is not computed (NULL: a body cached before v119) is shown from its
+///     cached body as before; a computed value with nothing to show (`{}`) never reads the body.
+///  4. A re-key carries the value to the new id, also after a cleanup took the body.
+///  5. A whole-record write of a header copy read before the value was stored never clears it.
+///  6. Add to Calendar reads the calendar file from the cached body, and fetches the body again
+///     only when a cleanup took it.
+///
+/// `.processGlobalState`: the tests swap `AppDatabase.shared` and the asset store's environment.
+@Suite("Chat extras on the header", .serialized, .processGlobalState)
+struct ChatExtrasTests {
+
+    static let accountId = "acc1"
+
+    static let ics = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        METHOD:REQUEST
+        BEGIN:VEVENT
+        SUMMARY:Planning
+        DTSTART:20990105T170000Z
+        DTEND:20990105T180000Z
+        ORGANIZER;CN=Alex Doe:mailto:alex@example.com
+        ATTENDEE;CN=Bo Lee:mailto:bo@example.com
+        ATTENDEE:mailto:cy@example.com
+        END:VEVENT
+        END:VCALENDAR
+        """
+
+    /// An invite's calendar file, three files and a file inside an attached email: two chips
+    /// (agenda, notes), "+1" (slides), and the card standing for the calendar file.
+    static let attachments = [
+        AttachmentInfo(filename: "invite.ics", contentType: "text/calendar; method=REQUEST", section: "2", size: 10, encoding: nil),
+        AttachmentInfo(filename: "agenda.pdf", contentType: "application/pdf", section: "3", size: 20, encoding: "base64"),
+        AttachmentInfo(filename: "notes.pdf", contentType: "application/pdf", section: "4", size: 30, encoding: "base64"),
+        AttachmentInfo(filename: "inner.png", contentType: "image/png", section: "5.2", size: 10, encoding: nil, parentEmlSection: "5"),
+        AttachmentInfo(filename: "slides.pdf", contentType: "application/pdf", section: "6", size: 40, encoding: "base64"),
+    ]
+
+    static func attachmentsJSON(_ list: [AttachmentInfo] = attachments) -> String {
+        String(decoding: (try? JSONEncoder().encode(list)) ?? Data(), as: UTF8.self)
+    }
+
+    static func header(_ uid: String, folder: String = "INBOX", date: Date = Date()) -> MessageHeader {
+        MessageHeader(
+            messageId: uid, subject: "Plans", from: "Alex", fromAddress: "alex@example.com",
+            to: "acc1@example.com", date: date, snippet: "snippet",
+            folderId: MessageIdentity.folderId(accountId: accountId, folderPath: folder),
+            accountId: accountId, folderPath: folder, isInInbox: folder == "INBOX")
+    }
+
+    /// A migrated app database with one account, an INBOX and an Archive.
+    static func makeDB(trace: (@Sendable (String) -> Void)? = nil) throws -> (pool: DatabasePool, dir: URL, previous: AppDatabase?) {
+        let made = try FolderEpochTestFixture.makeAppDB(trace: trace)
+        _ = try FolderEpochTestFixture.makeAccount(id: accountId, provider: .imap, pool: made.pool)
+        try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "INBOX", role: .inbox, pool: made.pool)
+        try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "Archive", role: .archive, pool: made.pool)
+        return made
+    }
+
+    /// A cached body with the fixture's attachments and calendar file, and its header's value as
+    /// the body writers store it, in one write.
+    static func insertBodyAndExtras(_ db: Database, headerId: String, fetchedAt: Date = Date()) throws {
+        try db.execute(
+            sql: "INSERT INTO messageBody (id, htmlContent, attachmentsJSON, fetchedAt, icsText) VALUES (?, ?, ?, ?, ?)",
+            arguments: [headerId, "<p>Plans</p>", attachmentsJSON(), fetchedAt, ics])
+        try ChatExtras.write(db, headerId: headerId, extras: ChatExtras.make(attachments: attachments, icsText: ics))
+    }
+
+    static func bodyExists(_ pool: DatabasePool, _ id: String) throws -> Bool {
+        try pool.read { db in try MessageBody.filter(Column("id") == id).fetchCount(db) > 0 }
+    }
+
+    static func storedValue(_ pool: DatabasePool, _ id: String) throws -> String? {
+        try pool.read { db in try ChatExtras.storedValue(db, headerId: id) }
+    }
+
+    /// What the chat shows for the fixture's email.
+    static func expectFixtureExtras(_ extras: ChatMemberExtras?, _ when: String) {
+        #expect(extras?.attachmentNames == ["agenda.pdf", "notes.pdf"], "\(when): the chips")
+        #expect(extras?.attachments.map(\.section) == ["3", "4"], "\(when): the sections a chip tap downloads")
+        #expect(extras?.attachments.map(\.encoding) == ["base64", "base64"], "\(when): the encodings a chip tap decodes")
+        #expect(extras?.moreAttachments == 1, "\(when): +1 for slides.pdf")
+        #expect(extras?.invite?.title == "Planning", "\(when): the invite card")
+        #expect(extras?.invite?.people == ["Alex Doe", "Bo Lee", "cy@example.com"], "\(when): the invite's people")
+    }
+
+    // MARK: - The value
+
+    @Test("The value holds the first chips, the count of the rest and the invite; nothing to show is {}")
+    func theValue() throws {
+        let extras = ChatExtras.make(attachments: Self.attachments, icsText: Self.ics)
+        #expect(extras.chips?.map(\.filename) == ["agenda.pdf", "notes.pdf"])
+        #expect(extras.chips?.count == ChatViewLayout.attachmentChipCount)
+        #expect(extras.moreAttachments == 1)
+        #expect(extras.invite?.title == "Planning")
+        #expect(extras.invite?.isAllDay == false)
+        #expect(extras.invite?.end != nil)
+        let decoded = try #require(ChatExtras.decoded(extras.encoded))
+        #expect(decoded == extras, "the stored text reads back the same")
+        #expect(!extras.encoded.contains("BEGIN:VCALENDAR"), "never the calendar file itself")
+
+        // A cancel is no card, so its calendar file is a chip.
+        let cancel = Self.ics.replacingOccurrences(of: "METHOD:REQUEST", with: "METHOD:CANCEL")
+        let cancelled = ChatExtras.make(attachments: Self.attachments, icsText: cancel)
+        #expect(cancelled.invite == nil)
+        #expect(cancelled.chips?.map(\.filename) == ["invite.ics", "agenda.pdf"])
+        #expect(cancelled.moreAttachments == 2)
+
+        let empty = ChatExtras.make(attachments: [], icsText: nil)
+        #expect(empty.isEmpty)
+        #expect(empty.encoded == "{}")
+        #expect(ChatExtras.make(attachmentsJSON: nil, icsText: nil).encoded == "{}")
+        #expect(ChatExtras.decoded("not json") == nil)
+    }
+
+    @Test("An invite names at most inviteNameCount people, the organizer first, each once")
+    func inviteNames() throws {
+        let attendees = (1...(ChatViewLayout.inviteNameCount + 3))
+            .map { "ATTENDEE;CN=Person \($0):mailto:p\($0)@example.com" }
+            .joined(separator: "\n")
+        let ics = Self.ics.replacingOccurrences(
+            of: "ATTENDEE;CN=Bo Lee:mailto:bo@example.com",
+            with: "ATTENDEE;CN=Alex Doe:mailto:alex@example.com\n" + attendees)
+        let invite = try #require(ChatInvite.from(icsText: ics))
+        #expect(invite.people.count == ChatViewLayout.inviteNameCount)
+        #expect(invite.people.first == "Alex Doe")
+        #expect(invite.people.filter { $0 == "Alex Doe" }.count == 1, "the organizer listed again as an attendee shows once")
+    }
+
+    // MARK: - 1. Every cleanup of the body
+
+    enum Cleanup: String, CaseIterable, Sendable {
+        case staleEvict, storagePrune, attachmentBudgetDrop, deleteAllAttachments
+    }
+
+    @Test("The chips, +N and invite card stay after each cleanup takes the cached body", arguments: Cleanup.allCases)
+    func extrasSurviveEachCleanup(_ cleanup: Cleanup) async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        let assets = FileManager.default.temporaryDirectory.appendingPathComponent("chat-extras-assets-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        BodyAssetStore._setTestEnvironment(containerURL: assets, queue: try BodyAssetStore._makeTestQueue())
+        defer {
+            BodyAssetStore._resetForTesting()
+            try? FileManager.default.removeItem(at: assets)
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        // The email is in the Archive behind the folder's newest bodyCacheRecentPerFolder, with a
+        // body cached before the stale cutoff: every cleanup may take it.
+        let email = Self.header("1", folder: "Archive", date: Date().addingTimeInterval(-30 * 86_400))
+        let stale = Date().addingTimeInterval(-Double(SyncConfig.bodyCacheTTLHours + 1) * 3600)
+        try await pool.write { db in
+            for index in 0..<SyncConfig.bodyCacheRecentPerFolder {
+                try Self.header(String(1_000 + index), folder: "Archive",
+                                date: Date().addingTimeInterval(-Double(index) * 60)).insert(db)
+            }
+            try email.insert(db)
+            try Self.insertBodyAndExtras(db, headerId: email.id, fetchedAt: stale)
+            try SyncEngine.createDeferredIndexes(db)
+        }
+        let database = PrioritizedDatabase(pool: pool)
+        let before = await ChatThreadContext.load(members: [email], pool: database)
+        Self.expectFixtureExtras(before.extras[email.id], "control, before the cleanup")
+
+        switch cleanup {
+        case .staleEvict:
+            await SyncEngine.runEvictStaleBodies(dbPool: database, undoProtectedBodyIds: [], afterEachPage: {})
+        case .storagePrune:
+            _ = await SyncEngine.pruneFolderBodies(
+                dbPool: database, folderId: email.folderId, mode: .uid, floor: 0,
+                chunkSize: SyncConfig.pruneChunkSize, aboveTarget: { true }, afterEachBatch: {})
+        case .attachmentBudgetDrop:
+            _ = await BodyAssetMaintenance.dropMessage(contentKey: ContentKey(rawValue: email.id), inlineCount: 1)
+        case .deleteAllAttachments:
+            let pixel = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+            let written = BodyAssetStore.writeInlineImage(
+                contentKey: ContentKey(rawValue: email.id), contentId: "cid-1", contentType: "image/png", data: pixel)
+            #expect(written != nil, "setup: the email has an inline image")
+            await BodyAssetMaintenance.wipeAll(kind: .inlineImage)
+        }
+
+        let bodyLeft = try Self.bodyExists(pool, email.id)
+        #expect(!bodyLeft, "\(cleanup): the cleanup took the cached body")
+        let after = await ChatThreadContext.load(members: [email], pool: database)
+        Self.expectFixtureExtras(after.extras[email.id], "\(cleanup), after the cleanup")
+    }
+
+    // MARK: - 2. The writers
+
+    @Test("The body fetch stores the value on the header with the body")
+    func theBodyFetchStoresTheValue() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        try await pool.write { try email.insert($0) }
+        #expect(try Self.storedValue(pool, email.id) == nil, "setup: not computed before the body")
+
+        var body = MessageBody.create(contentKey: ContentKey(rawValue: email.id), htmlBody: "<p>Plans</p>")
+        body.attachmentsJSON = Self.attachmentsJSON()
+        body.icsText = Self.ics
+        let (result, _) = await BodyFetchProcessor.process(fetchResult: .init(
+            item: .init(headerId: email.id, accountId: email.accountId, folderPath: email.folderPath,
+                        messageId: email.messageId, isInInbox: true),
+            renderedBody: body, plainText: "Plans", hasAttachments: true, hasUnresolvedICS: false,
+            fetchedRfc822MessageId: nil), enableAI: false)
+        guard case .success = result else {
+            Issue.record("the body fetch did not store the body: \(result)")
+            return
+        }
+
+        let stored = try #require(try Self.storedValue(pool, email.id))
+        #expect(ChatExtras.decoded(stored) == ChatExtras.make(attachments: Self.attachments, icsText: Self.ics))
+        // Then a cleanup takes the body: the chat still shows everything.
+        try await pool.write { db in try db.execute(sql: "DELETE FROM messageBody WHERE id = ?", arguments: [email.id]) }
+        let context = await ChatThreadContext.load(members: [email], pool: PrioritizedDatabase(pool: pool))
+        Self.expectFixtureExtras(context.extras[email.id], "after the body fetch and a cleanup")
+    }
+
+    @Test("The body fetch of an email with nothing to show stores {}")
+    func theBodyFetchStoresEmpty() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        try await pool.write { try email.insert($0) }
+        let (result, _) = await BodyFetchProcessor.process(fetchResult: .init(
+            item: .init(headerId: email.id, accountId: email.accountId, folderPath: email.folderPath,
+                        messageId: email.messageId, isInInbox: true),
+            renderedBody: MessageBody.create(contentKey: ContentKey(rawValue: email.id), htmlBody: "<p>Hi</p>"),
+            plainText: "Hi", hasAttachments: false, hasUnresolvedICS: false,
+            fetchedRfc822MessageId: nil), enableAI: false)
+        guard case .success = result else {
+            Issue.record("the body fetch did not store the body: \(result)")
+            return
+        }
+        #expect(try Self.storedValue(pool, email.id) == "{}")
+    }
+
+    @Test("The notification extension's merge stores the value on the header it inserts")
+    func theExtensionMergeStoresTheValue() throws {
+        let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db, id: Self.accountId, email: "acc1@example.com")
+        try TestDatabase.insertFolder(db, name: "INBOX", path: "INBOX", role: .inbox, accountId: Self.accountId)
+        let staged = NSEDataBridge.StagedMessage(
+            id: "acc1:m-1", accountId: Self.accountId, accountEmail: "acc1@example.com", provider: "imap",
+            messageId: "m-1", rfc822MessageId: "staged@example.com", threadId: nil, folderPath: "INBOX",
+            subject: "Plans", senderName: "Alex", senderEmail: "alex@example.com", snippet: "snippet",
+            date: Date().addingTimeInterval(-3600).timeIntervalSince1970,
+            to: "acc1@example.com", cc: "", bcc: "", replyTo: nil, inReplyTo: nil, references: [],
+            isRead: false, isFlagged: false, hasAttachments: true, isReplied: false, isForwarded: false,
+            providerLabels: [],
+            summaryBlurb: nil, summaryTodos: nil, actionTag: nil,
+            reminderDate: nil, reminderTime: nil, reminderContent: nil,
+            processedAt: Date().timeIntervalSince1970, aiCompleted: false, notified: false,
+            htmlContent: "<p>Plans</p>", textContent: "Plans", attachmentsJSON: Self.attachmentsJSON(),
+            icsText: Self.ics, hasUnresolvedCIDs: false)
+        var fts: [NSEDataBridge.NSEFTSBodyItem] = []
+        try db.write { conn in _ = try NSEDataBridge.insertNewHeaderFromStaging(staged, db: conn, ftsBatch: &fts) }
+        let id = MessageIdentity.headerId(accountId: Self.accountId, folderPath: "INBOX", messageId: "m-1")
+        let stored = try #require(try db.read { try ChatExtras.storedValue($0, headerId: id) })
+        #expect(ChatExtras.decoded(stored) == ChatExtras.make(attachments: Self.attachments, icsText: Self.ics))
+    }
+
+    // MARK: - 3. Not computed, and nothing to show
+
+    @Test("A header not computed yet (a body cached before v119) shows its chips from the cached body")
+    func notComputedReadsTheBody() async throws {
+        let statements = Mutex<[String]>([])
+        let (pool, dir, previous) = try Self.makeDB(trace: { sql in statements.withLock { $0.append(sql) } })
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        try await pool.write { db in
+            try email.insert(db)
+            try db.execute(
+                sql: "INSERT INTO messageBody (id, htmlContent, attachmentsJSON, fetchedAt, icsText) VALUES (?, ?, ?, ?, ?)",
+                arguments: [email.id, "<p>Plans</p>", Self.attachmentsJSON(), Date(), Self.ics])
+        }
+        #expect(try Self.storedValue(pool, email.id) == nil, "setup: the value is not computed")
+        statements.withLock { $0.removeAll() }
+
+        let context = await ChatThreadContext.load(members: [email], pool: PrioritizedDatabase(pool: pool))
+
+        Self.expectFixtureExtras(context.extras[email.id], "from the cached body")
+        let bodyReads = statements.withLock { $0 }.filter { $0.contains("\"messageBody\"") }
+        #expect(!bodyReads.isEmpty, "the not-computed member is read from its body")
+        #expect(bodyReads.allSatisfy { !$0.contains("htmlContent") && !$0.contains("*") },
+                "only the attachment list and calendar file: \(bodyReads)")
+        #expect(try Self.storedValue(pool, email.id) == nil, "the read writes nothing")
+    }
+
+    @Test("A computed value never reads the body, {} included; a not-computed member does")
+    func computedNeverReadsTheBody() async throws {
+        let statements = Mutex<[String]>([])
+        let (pool, dir, previous) = try Self.makeDB(trace: { sql in statements.withLock { $0.append(sql) } })
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let nothing = Self.header("1")
+        let invite = Self.header("2")
+        try await pool.write { db in
+            try nothing.insert(db)
+            try invite.insert(db)
+            // The body of the email computed as {} lists attachments: a body read would show them.
+            try db.execute(
+                sql: "INSERT INTO messageBody (id, htmlContent, attachmentsJSON, fetchedAt, icsText) VALUES (?, ?, ?, ?, ?)",
+                arguments: [nothing.id, "<p>Hi</p>", Self.attachmentsJSON(), Date(), Self.ics])
+            try ChatExtras.write(db, headerId: nothing.id, extras: ChatExtras.make(attachments: [], icsText: nil))
+            try Self.insertBodyAndExtras(db, headerId: invite.id)
+        }
+        #expect(try Self.storedValue(pool, nothing.id) == "{}", "setup")
+        let database = PrioritizedDatabase(pool: pool)
+        statements.withLock { $0.removeAll() }
+
+        let context = await ChatThreadContext.load(members: [nothing, invite], pool: database)
+
+        #expect(context.extras[nothing.id] == nil, "{} shows nothing")
+        Self.expectFixtureExtras(context.extras[invite.id], "computed")
+        let bodyReads = statements.withLock { $0 }.filter { $0.contains("messageBody") }
+        #expect(bodyReads.isEmpty, "no computed member reads the body: \(bodyReads)")
+
+        // Control: the same thread with one member not computed reads the body.
+        try await pool.write { db in try ChatExtras.setStoredValue(db, nil, headerId: nothing.id) }
+        statements.withLock { $0.removeAll() }
+        let control = await ChatThreadContext.load(members: [nothing, invite], pool: database)
+        #expect(control.extras[nothing.id]?.attachmentNames == ["agenda.pdf", "notes.pdf"], "control: read from its body")
+        #expect(!statements.withLock { $0 }.filter { $0.contains("messageBody") }.isEmpty, "control: the trace sees a body read")
+    }
+
+    @Test("Writing the value a header already holds changes no row")
+    func rewritingTheSameValueWritesNothing() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        let extras = ChatExtras.make(attachments: Self.attachments, icsText: Self.ics)
+        let changes = try await pool.write { db -> [Int] in
+            try email.insert(db)
+            try ChatExtras.write(db, headerId: email.id, extras: extras)
+            let first = db.changesCount
+            try ChatExtras.write(db, headerId: email.id, extras: extras)
+            return [first, db.changesCount]
+        }
+        #expect(changes == [1, 0])
+    }
+
+    // MARK: - 4. Re-key
+
+    @Test("A re-key carries the value to the new id, also after a cleanup took the body")
+    func aRekeyCarriesTheValue() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let old = Self.header("1")
+        let dropped = Self.header("3")
+        try await pool.write { db in
+            for header in [old, dropped] {
+                try header.insert(db)
+                try Self.insertBodyAndExtras(db, headerId: header.id)
+            }
+            // A cleanup took both bodies.
+            try db.execute(sql: "DELETE FROM messageBody")
+        }
+        let value = try #require(try Self.storedValue(pool, old.id))
+        let migrated = Self.header("2")
+        let droppedMigrated = Self.header("4")
+        #expect(migrated.id != old.id)
+
+        try await pool.write { db in
+            let inserted = try MessageHeaderRekey.apply(from: old, to: migrated, db: db)
+            #expect(inserted, "setup: the re-key inserted the new header")
+            // A placeholder whose body is dropped, not carried: the next body fetch computes it.
+            _ = try MessageHeaderRekey.apply(from: dropped, to: droppedMigrated, carryingBody: false, db: db)
+        }
+
+        #expect(try Self.storedValue(pool, migrated.id) == value)
+        #expect(try Self.storedValue(pool, droppedMigrated.id) == nil, "not carried with a dropped body")
+        let context = await ChatThreadContext.load(members: [migrated], pool: PrioritizedDatabase(pool: pool))
+        Self.expectFixtureExtras(context.extras[migrated.id], "after the re-key")
+    }
+
+    // MARK: - 5. Whole-record writes
+
+    @Test("Saving or updating a header copy read before the value was stored never clears it")
+    func aStaleRecordWriteKeepsTheValue() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        try await pool.write { try email.insert($0) }
+        let emailId = email.id
+        // A copy read before the body arrived.
+        var stale = try #require(try await pool.read { try MessageHeader.fetchOne($0, key: emailId) })
+        try await pool.write { db in try Self.insertBodyAndExtras(db, headerId: emailId) }
+        let value = try #require(try Self.storedValue(pool, emailId))
+
+        stale.subject = "Saved"
+        let saved = stale
+        try await pool.write { db in try saved.save(db) }
+        #expect(try Self.storedValue(pool, emailId) == value, "after save")
+        stale.subject = "Updated"
+        let updated = stale
+        try await pool.write { db in try updated.update(db) }
+        #expect(try Self.storedValue(pool, emailId) == value, "after update")
+        let subject = try await pool.read { try MessageHeader.fetchOne($0, key: emailId)?.subject }
+        #expect(subject == "Updated", "control: the record writes landed")
+    }
+
+    // MARK: - 6. Add to Calendar
+
+    @Test("Add to Calendar reads the cached calendar file, and fetches the body again only when it is gone")
+    func addToCalendarText() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        try await pool.write { db in
+            try email.insert(db)
+            try Self.insertBodyAndExtras(db, headerId: email.id)
+        }
+        let database = PrioritizedDatabase(pool: pool)
+        let fetches = Mutex(0)
+        let emailId = email.id
+        let refetch: @Sendable (MessageHeader) async throws -> Void = { _ in
+            fetches.withLock { $0 += 1 }
+            try await pool.write { db in
+                try db.execute(
+                    sql: "INSERT INTO messageBody (id, htmlContent, attachmentsJSON, fetchedAt, icsText) VALUES (?, ?, ?, ?, ?)",
+                    arguments: [emailId, "<p>Plans</p>", Self.attachmentsJSON(), Date(), Self.ics])
+            }
+        }
+
+        let cached = try await ChatInvite.calendarText(for: email, pool: database, fetchBody: refetch)
+        #expect(cached == Self.ics)
+        #expect(fetches.withLock { $0 } == 0, "a cached body is not fetched again")
+
+        try await pool.write { db in try db.execute(sql: "DELETE FROM messageBody WHERE id = ?", arguments: [emailId]) }
+        let fetched = try await ChatInvite.calendarText(for: email, pool: database, fetchBody: refetch)
+        #expect(fetched == Self.ics, "read from the body fetched again")
+        #expect(fetches.withLock { $0 } == 1)
+
+        try await pool.write { db in try db.execute(sql: "DELETE FROM messageBody WHERE id = ?", arguments: [emailId]) }
+        let nothing = try await ChatInvite.calendarText(for: email, pool: database, fetchBody: { _ in })
+        #expect(nothing == nil, "a fetch that stores no body gives no calendar file")
+
+        struct Offline: Error {}
+        await #expect(throws: Offline.self) {
+            _ = try await ChatInvite.calendarText(for: email, pool: database, fetchBody: { _ in throw Offline() })
+        }
+    }
+}

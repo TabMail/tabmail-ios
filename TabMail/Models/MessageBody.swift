@@ -81,8 +81,12 @@ struct MessageBody: Codable, FetchableRecord, PersistableRecord, Identifiable, S
         EmailFilter.plainTextToHTML(text)
     }
 
-    var attachments: [AttachmentInfo] {
-        guard let json = attachmentsJSON, let data = json.data(using: .utf8) else { return [] }
+    var attachments: [AttachmentInfo] { Self.attachments(fromJSON: attachmentsJSON) }
+
+    /// The attachment list an `attachmentsJSON` value holds; empty when it is NULL or does not
+    /// decode.
+    static func attachments(fromJSON json: String?) -> [AttachmentInfo] {
+        guard let json, let data = json.data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([AttachmentInfo].self, from: data)) ?? []
     }
 }

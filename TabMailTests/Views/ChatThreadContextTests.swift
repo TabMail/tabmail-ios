@@ -104,7 +104,7 @@ struct ChatThreadContextTests {
         #expect(context.labels.map(\.name) == ["alpha", "Zed"], "the union, one each, by name")
 
         #expect(context.extras[invite.id]?.attachmentNames == ["agenda.pdf"], "the card stands for the calendar file")
-        #expect(context.extras[invite.id]?.invite?.parsed.title == "Planning")
+        #expect(context.extras[invite.id]?.invite?.title == "Planning")
         #expect(context.extras[files.id]?.attachmentNames == ["cancel.ics"])
         #expect(context.extras[files.id]?.invite == nil)
         #expect(context.extras[plain.id] == nil, "no body yet, nothing extra")
@@ -144,7 +144,7 @@ struct ChatThreadContextTests {
 
         #expect(context.extras.count == members.count, "every member, not a window")
         #expect(context.extras[members[29].id]?.attachmentNames == ["notes-30.pdf"])
-        #expect(context.extras[members[0].id]?.invite?.parsed.title == "Planning")
+        #expect(context.extras[members[0].id]?.invite?.title == "Planning")
         let bodyReads = statements.withLock { $0 }.filter { $0.contains("\"messageBody\"") }
         #expect(!bodyReads.isEmpty, "the load reads the body table")
         #expect(bodyReads.allSatisfy { !$0.contains("htmlContent") && !$0.contains("*") },
@@ -212,7 +212,7 @@ struct ChatThreadContextTests {
 
     @Test("An invite card needs a request the user can add, with a start time")
     func inviteFromCalendarFile() {
-        #expect(ChatInvite.from(icsText: Self.ics())?.parsed.title == "Planning")
+        #expect(ChatInvite.from(icsText: Self.ics())?.title == "Planning")
         #expect(ChatInvite.from(icsText: Self.ics(method: "CANCEL")) == nil)
         #expect(ChatInvite.from(icsText: Self.ics(method: "REPLY")) == nil)
         #expect(ChatInvite.from(icsText: Self.ics(start: false)) == nil)

@@ -282,6 +282,37 @@ same AI result, kept as long as the email itself is shown.
    dimmed chat above it closes it, as a swipe down does. Test:
    `ChatSwipeUITests.testCardLeavesAGapAboveIt` (the gap, the bottom bar reachable, and the height
    kept after a drag up on the grabber).
+   *Amended 2026-12-05 (ios#1765): the chips and the invite card live on the header.* They were read
+   from the cached body (`messageBody.attachmentsJSON`, `icsText`), so every cleanup of the body (the
+   stale-body evict, the storage prune, the attachment budget's drop, "Delete All Email Attachments",
+   ADR-IOS-050) took them off the bubble while its text message stayed. Now what the bubble shows is
+   kept on the header row next to the text message: `messageHeader.chatExtrasJSON`
+   (`v119_addMessageHeaderChatExtras`, ADD COLUMN, no index, no backfill), compact JSON
+   (`ChatExtras`: `a` the first `attachmentChipCount` chips, each its name, type, section, size and
+   encoding so its tap downloads the right file; `m` the "+N" count; `i` the invite's title, start,
+   end, all-day flag and first `ChatViewLayout.inviteNameCount` people). Never the raw calendar file
+   or HTML.
+   - *Writers:* the body writers only, in the body's own write: the body fetch
+     (`BodyFetchProcessor.process`, also on a confirmed-empty body) and the notification extension's
+     merge (`persistRenderedBodyFromStaging`); one UPDATE by primary key, skipped when the row already
+     holds the value; and a re-key, which carries the value to the new id with the body
+     (`MessageHeaderRekey.apply`; not when it drops a placeholder's body, whose next fetch computes
+     it). Compose, outbox and drafts write nothing. The evictors are unchanged: they delete only
+     `messageBody`, and the column lives as long as the header.
+   - *Outside the record:* the column is not in the `MessageHeader` record, as `htmlCachedAt` is not
+     (ADR-IOS-119), so a whole-record `save`/`update` of a copy read before the body arrived never
+     writes it back to NULL. No header trigger reads it (each is column-scoped).
+   - *NULL and `{}`:* NULL means not computed: every body cached before v119. For those members only,
+     `ChatThreadContext.load` runs the earlier read of the cached body's attachment list and calendar
+     file (by primary key, never the HTML), and writes nothing: no self-heal, no backfill job, no
+     marker. Such a member's chips go with its body as before, and come back on its next body fetch.
+     `{}` means computed with nothing to show: the chat never reads the body for it.
+   - *Add to Calendar:* the card keeps no calendar file. Its tap reads `icsText` from the cached body,
+     or, when a cleanup took it, fetches the body again through the email view's own fetch
+     (`AccountManager.fetchBody`) and reads it then (`ChatInvite.calendarText`); a failed fetch shows
+     "Couldn't load the invitation".
+   Tests: `ChatExtrasTests` (each cleanup, both writers, NULL and `{}`, the re-key, a stale-record
+   write, Add to Calendar).
    The inbox row shows the text message when the chat view is on (`MessageSnapshot.preview`).
    A bubble with no text message yet reads "Summarizing"; an email with nothing to summarize is
    done without one (`MessageHeader.noContentSummary`, which `summaryDone` counts as done), so its
