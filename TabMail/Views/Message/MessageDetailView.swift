@@ -64,6 +64,10 @@ struct MessageDetailView: View {
     /// row swipe actions, and a sideways swipe either way closes it (`ChatCardSwipeToClose`). The
     /// inbox detail keeps the default: the thread's emails around it, each with its swipe actions.
     let isChatCard: Bool
+    /// The chat's card: its Reply tag hands the reply to the chat, which closes the card and then
+    /// does what a tap on its AI Suggestion does (`ChatReplyStart`). Nil: the tag opens today's
+    /// Reply All compose.
+    let onChatReplyTag: (() -> Void)?
 #if DEBUG
     /// Test-only sensitivity seam. Production callers keep the default and
     /// disarm the opening anchor before applying disclosure-driven heights.
@@ -126,6 +130,7 @@ struct MessageDetailView: View {
         expectedRfc822MessageId: String? = nil,
         expectedObservedUidValidity: Int? = nil,
         asChatCard: Bool = false,
+        onChatReplyTag: (() -> Void)? = nil,
         testBypassesDisclosureOpenAnchorDisarm: Bool = false
     ) {
         self._viewModel = State(initialValue: MessageDetailViewModel(
@@ -133,6 +138,7 @@ struct MessageDetailView: View {
             expectedObservedUidValidity: expectedObservedUidValidity))
         self.opensWithSkeletonDwell = opensWithSkeletonDwell
         self.isChatCard = asChatCard
+        self.onChatReplyTag = onChatReplyTag
         self.testBypassesDisclosureOpenAnchorDisarm = testBypassesDisclosureOpenAnchorDisarm
         self._skeletonOverlayVisible = State(initialValue: opensWithSkeletonDwell)
         if DebugModeManager.isLoggingEnabled() {
@@ -145,13 +151,15 @@ struct MessageDetailView: View {
         opensWithSkeletonDwell: Bool = false,
         expectedRfc822MessageId: String? = nil,
         expectedObservedUidValidity: Int? = nil,
-        asChatCard: Bool = false
+        asChatCard: Bool = false,
+        onChatReplyTag: (() -> Void)? = nil
     ) {
         self._viewModel = State(initialValue: MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity))
         self.opensWithSkeletonDwell = opensWithSkeletonDwell
         self.isChatCard = asChatCard
+        self.onChatReplyTag = onChatReplyTag
         self._skeletonOverlayVisible = State(initialValue: opensWithSkeletonDwell)
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[DetailRender] MessageDetailView.init msgId=\(messageId.prefix(40))")

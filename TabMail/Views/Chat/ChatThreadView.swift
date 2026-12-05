@@ -66,6 +66,12 @@ struct ChatThreadView: View {
     let replyStartEnded: (() -> Void)?
     /// The Reply tag's request on this open (`ChatReplyStart`).
     @State private var replyStart: ChatReplyStart
+    /// The request came from the open (the inbox's Reply tag), which is told when it ends; one from
+    /// the email card's Reply tag tells nobody.
+    @State private var replyStartFromOpen: Bool
+    /// The email card's Reply tag was tapped: its request starts once the card has closed
+    /// (`cardClosed`), so the compose card never races the closing sheet.
+    @State private var cardReplyAsked = false
     /// The header of a thread another screen hosts (`ChatThreadOpened`): that screen's own toolbar
     /// item shows it, and this view keeps its people and takes its tap. Nil: this view's own item.
     let hostedHeader: ChatThreadHeader?
@@ -195,6 +201,7 @@ struct ChatThreadView: View {
         self.startsReply = startsReply
         self.replyStartEnded = replyStartEnded
         self._replyStart = State(initialValue: ChatReplyStart(requested: startsReply))
+        self._replyStartFromOpen = State(initialValue: startsReply)
         self.hostedHeader = nil
         self.reopened = nil
     }
@@ -210,6 +217,7 @@ struct ChatThreadView: View {
         self.startsReply = false
         self.replyStartEnded = nil
         self._replyStart = State(initialValue: ChatReplyStart(requested: false))
+        self._replyStartFromOpen = State(initialValue: false)
         self.hostedHeader = opened.header
         self.reopened = reopened
     }
@@ -406,7 +414,7 @@ struct ChatThreadView: View {
             isOnScreen = false
             if replyStart.isPending {
                 replyStart.drop()
-                replyStartEnded?()
+                if replyStartFromOpen { replyStartEnded?() }
             }
             chatExpanded = false
             ChatSwipeHold.shared.releaseNow(Self.fieldDragHoldId)
@@ -447,12 +455,13 @@ struct ChatThreadView: View {
     /// The chat's sheets and covers, on `content` (the body's `container`) after its lifecycle modifiers.
     private func presentations(on content: some View) -> some View {
         content
-        .sheet(item: $cardMessage) { msg in
+        .sheet(item: $cardMessage, onDismiss: cardClosed) { msg in
             // Today's detail rendering of that email alone, from the bottom, with no row swipe
-            // actions: a swipe down, or sideways either way, returns (ADR-IOS-114 decision 9).
+            // actions: a swipe down, or sideways either way, returns (ADR-IOS-114 decision 9). Its
+            // Reply tag closes it and then does what a tap on the AI Suggestion does.
             NavigationStack {
                 MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId,
-                                  asChatCard: true)
+                                  asChatCard: true, onChatReplyTag: { cardReplyTagTapped() })
             }
             .presentationDragIndicator(.visible)
         }
@@ -619,7 +628,8 @@ struct ChatThreadView: View {
                 .onChange(of: startsReply) { _, starts in
                     guard starts else { return }
                     replyStart = ChatReplyStart(requested: true)
-                    takeReplyStart(replyStartInput(thread, shown: shown, suggestion: suggestion), shown: shown, thread: thread)
+                    replyStartFromOpen = true
+                    takeReplyStartNow()
                 }
                 // The user's own message going up in the AI Suggestion's place changes the row's
                 // height: the re-pin runs with the fill's animation, so the row stays above the field.
@@ -1234,9 +1244,35 @@ struct ChatThreadView: View {
     private func takeReplyStart(_ input: ChatReplyStart.Input, shown: ReplyResult?, thread: ChatThread) {
         guard replyStart.isPending else { return }
         let taken = replyStart.take(input)
-        if !replyStart.isPending { replyStartEnded?() }
+        if !replyStart.isPending, replyStartFromOpen { replyStartEnded?() }
         guard taken, let shown, let newest = thread.newest else { return }
         openSuggestion(shown, on: newest, tutorialMove: tutorialMove(thread))
+    }
+
+    /// The Reply tag's request read against what the chat shows now.
+    private func takeReplyStartNow() {
+        let thread = thread
+        let shown = thread.newest.flatMap { shownSuggestion(on: $0, thread: thread) }
+        let suggestion = thread.newest.flatMap { suggestionPhase(on: $0, shown: shown, thread: thread) }
+        takeReplyStart(replyStartInput(thread, shown: shown, suggestion: suggestion), shown: shown, thread: thread)
+    }
+
+    /// The email card's Reply tag: the card closes first, and the request starts once it has
+    /// (`cardClosed`).
+    private func cardReplyTagTapped() {
+        cardReplyAsked = true
+        cardMessage = nil
+    }
+
+    /// The email card has closed: a Reply tag tapped on it starts its request now, as the inbox's
+    /// Reply tag does (`ChatReplyStart`), with the same one-shot rules.
+    private func cardClosed() {
+        guard cardReplyAsked else { return }
+        cardReplyAsked = false
+        if replyStart.isPending, replyStartFromOpen { replyStartEnded?() }
+        replyStart = ChatReplyStart(requested: true)
+        replyStartFromOpen = false
+        takeReplyStartNow()
     }
 
     #if DEBUG

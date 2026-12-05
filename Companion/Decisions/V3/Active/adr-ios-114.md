@@ -1499,8 +1499,11 @@ same AI result, kept as long as the email itself is shown.
    `ChatReplyStart` takes it at most once. It ends unfired when the selection changes, the chat leaves
    the screen, something comes up over the chat, or the chat's newest email changes before the
    suggestion is ready. With no suggestion (the user's own email, signed out, the AI failed) the chat
-   stays as it opened. The chat card's own Reply tag and its bottom bar's Reply menu are unchanged.
-   Tests: `ChatReplyStartTests`, `InboxReplyTagTests`.
+   stays as it opened. The chat's email card keeps its tag chips, and its Reply tag does the same from
+   inside the chat: the card closes, and once it has closed (the sheet's `onDismiss`, `cardClosed`) the
+   chat starts its own request under the same rules (`MessageDetailView.onChatReplyTag`); the compose
+   card never races the closing sheet. The card's bottom bar Reply / Reply All / Forward menu is
+   unchanged. Tests: `ChatReplyStartTests`, `InboxReplyTagTests`.
 
 14. **One TabMail chat per thread (amendment 2026-11-16).** An email's TabMail chat belongs to its
    thread, with the chat view on or off. Decided 2026-11-16: "per-mail chat sessions now should be
