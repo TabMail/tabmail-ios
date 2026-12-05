@@ -323,11 +323,22 @@ struct ChatSwipeTests {
         let ended = try Self.body(of: "private func ended(_ velocity: CGFloat, finished: Bool) {", in: text)
         #expect(ended.contains("case .full: close() fullSwipes += 1 edgeButton?.action()"), "the run's haptic goes with the full swipe only")
         #expect(Self.count("fullSwipes += 1", in: text) == 1)
-        #expect(text.contains(".scaleEffect(button.id == edgeButton?.id && isPastFull ? ChatViewLayout.swipeFullIconScale : 1)"),
-                "only the edge button's icon grows, and only past the point")
+        #expect(text.contains(".scaleEffect(button.id == edgeButton?.id && isPastFull ? ChatViewLayout.swipeFullIconScale : 1) .animation(Self.iconSpring, value: isPastFull)"),
+                "only the edge button's icon grows, only past the point, on the icon's spring")
         #expect(text.contains("HStack(alignment: .top, spacing: 0) { ForEach(buttons) { button in buttonView(button) } }"),
                 "the round buttons sit in one row")
-        #expect(text.contains("private static let iconRoom = ChatViewLayout.swipeCircleSize * (ChatViewLayout.swipeFullIconScale - 1) / 2"))
+        #expect(text.contains("nonisolated static let iconRoom = ChatViewLayout.swipeCircleSize * (iconPeakScale - 1) / 2"),
+                "the room is sized from the spring's peak, not its target")
+        #expect(text.contains("private static let iconSpring = Animation.spring(response: ChatViewLayout.swipeFullIconSpringResponse, dampingFraction: ChatViewLayout.swipeFullIconSpringDamping)"),
+                "the icon's spring comes from the config")
+        #expect(Self.count(".animation(Self.iconSpring, value: isPastFull)", in: text) == 2,
+                "the icon grows, and its label fades, on that spring")
+        #expect(text.contains(".frame(width: ChatViewLayout.swipeCircleSize, height: ChatViewLayout.swipeCircleSize) .background(button.tint, in: Circle())"),
+                "the round button is the circle the scale is of")
+        #expect(text.contains(".opacity(button.id == edgeButton?.id && isPastFull ? 0 : 1) .animation(Self.iconSpring, value: isPastFull)"),
+                "past the point only the edge button's label fades, on the icon's spring, as the grown icon reaches over it")
+        #expect(text.contains("} .frame(width: ChatViewLayout.swipeButtonWidth) } .buttonStyle(.plain)"),
+                "each button's column is the width the grown icon must fit")
         #expect(text.contains(".padding(.vertical, Self.iconRoom) .frame(width: abs(drag.offset), alignment: edge == .trailing ? .leading : .trailing) .clipped()"),
                 "the clip leaves room for the grown icon above and below, never flattening it")
         #expect(text.contains("$0.frame(in: .named(ChatSwipeOpen.space)).insetBy(dx: 0, dy: Self.iconRoom) } action: { buttonsFrame = $0"),
@@ -335,7 +346,42 @@ struct ChatSwipeTests {
         #expect(text.contains(".lineLimit(1) .minimumScaleFactor(ChatViewLayout.swipeLabelMinScale)"), "a label never wraps")
         #expect(!text.contains(".lineLimit(2)"))
         #expect(ChatViewLayout.swipeFullIconScale > 1)
+        #expect(ChatViewLayout.swipeFullIconSpringDamping > 0 && ChatViewLayout.swipeFullIconSpringDamping < 1,
+                "the icon pops a little as it grows")
         #expect(ChatViewLayout.swipeLabelMinScale > 0 && ChatViewLayout.swipeLabelMinScale < 1)
+    }
+
+    @Test("At its spring's peak the grown edge icon fits its button's width and the room the clip leaves above and below")
+    func grownIconFitsAtItsPeak() {
+        let target = ChatViewLayout.swipeFullIconScale
+        let peak = ChatSwipeReveal.iconPeakScale
+        #expect(peak > target, "control: the under-damped spring overshoots its target")
+        // The oracle: step SwiftUI's spring (natural frequency 2 pi / response, damping ratio =
+        // dampingFraction) from rest at scale 1 toward the target and keep its largest scale.
+        let simulated = Self.simulatedSpringPeak(from: 1, to: Double(target))
+        #expect(abs(Double(peak) - simulated) < 0.001)
+        #expect(ChatViewLayout.swipeCircleSize * peak <= ChatViewLayout.swipeButtonWidth,
+                "the grown icon stays inside its own button's width, clear of the button beside it")
+        let simulatedReach = ChatViewLayout.swipeCircleSize * (CGFloat(simulated) - 1) / 2
+        #expect(simulatedReach <= ChatSwipeReveal.iconRoom + 0.01,
+                "the clip never flattens the icon at its peak")
+    }
+
+    /// The largest value an under-damped spring reaches from rest at `start` toward `target`, by
+    /// semi-implicit Euler steps of x'' = -w^2 (x - target) - 2 d w x' over two responses.
+    private static func simulatedSpringPeak(from start: Double, to target: Double) -> Double {
+        let omega = 2 * Double.pi / ChatViewLayout.swipeFullIconSpringResponse
+        let damping = Double(ChatViewLayout.swipeFullIconSpringDamping)
+        let step = 1e-5
+        var position = start
+        var velocity = 0.0
+        var largest = start
+        for _ in 0..<Int(2 * ChatViewLayout.swipeFullIconSpringResponse / step) {
+            velocity += (-omega * omega * (position - target) - 2 * damping * omega * velocity) * step
+            position += velocity * step
+            largest = max(largest, position)
+        }
+        return largest
     }
 
     private static func count(_ needle: String, in text: String) -> Int {

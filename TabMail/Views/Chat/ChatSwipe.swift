@@ -230,8 +230,16 @@ struct ChatSwipeReveal: ViewModifier {
     private static let spring = Animation.spring(response: ChatViewLayout.swipeSpringResponse, dampingFraction: 0.86)
     private static let iconSpring = Animation.spring(response: ChatViewLayout.swipeFullIconSpringResponse,
                                                      dampingFraction: ChatViewLayout.swipeFullIconSpringDamping)
-    /// How far the grown edge icon reaches above and below its round button.
-    nonisolated private static let iconRoom = ChatViewLayout.swipeCircleSize * (ChatViewLayout.swipeFullIconScale - 1) / 2
+    /// The edge icon's largest scale as it grows past the full-swipe point: its spring is under-damped,
+    /// so it overshoots the target by exp(-pi d / sqrt(1 - d^2)) of the growth, for damping d, before
+    /// it settles.
+    nonisolated static let iconPeakScale: CGFloat = {
+        let damping = Double(ChatViewLayout.swipeFullIconSpringDamping)
+        let overshoot = exp(-Double.pi * damping / (1 - damping * damping).squareRoot())
+        return 1 + (ChatViewLayout.swipeFullIconScale - 1) * CGFloat(1 + overshoot)
+    }()
+    /// How far the grown edge icon reaches above and below its round button, at its peak.
+    nonisolated static let iconRoom = ChatViewLayout.swipeCircleSize * (iconPeakScale - 1) / 2
 
     func body(content: Content) -> some View {
         content
@@ -244,8 +252,9 @@ struct ChatSwipeReveal: ViewModifier {
                             buttonView(button)
                         }
                     }
-                    // Room above and below for the edge icon grown past the full-swipe point, so
-                    // the clip (which keeps the buttons inside the revealed width) never flattens it.
+                    // Room above and below for the edge icon grown past the full-swipe point, at the
+                    // peak of its spring, so the clip (which keeps the buttons inside the revealed
+                    // width) never flattens it.
                     .padding(.vertical, Self.iconRoom)
                     .frame(width: abs(drag.offset), alignment: edge == .trailing ? .leading : .trailing)
                     .clipped()
@@ -332,6 +341,11 @@ struct ChatSwipeReveal: ViewModifier {
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(ChatViewLayout.swipeLabelMinScale)
+                    // The grown icon reaches over its label: past the full-swipe point the edge
+                    // button's label fades out (letting go runs that button), and fades back in
+                    // when the drag backs off.
+                    .opacity(button.id == edgeButton?.id && isPastFull ? 0 : 1)
+                    .animation(Self.iconSpring, value: isPastFull)
             }
             .frame(width: ChatViewLayout.swipeButtonWidth)
         }
