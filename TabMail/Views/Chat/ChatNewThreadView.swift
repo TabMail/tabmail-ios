@@ -28,6 +28,9 @@ struct ChatNewThreadView: View {
 
     @State private var ownAddresses: Set<String> = []
     @State private var chatExpanded = false
+    /// The open panel was opened by the user's drag up on the field, or its VoiceOver equivalent
+    /// (`ChatReplyField.listensOnOpen`), as in a thread's chat; false once it closes.
+    @State private var panelOpenedByUser = false
     @State private var chatInputFocused = false
     @State private var chatWorking = false
     /// A drag up on the collapsed field, which opens the TabMail panel as a thread's field does
@@ -304,7 +307,13 @@ struct ChatNewThreadView: View {
                 replyField: ChatReplyField(
                     drag: fieldDrag,
                     // The drag's VoiceOver equivalent, as in a thread's chat; not over the panel.
-                    showChat: opensPanel ? { withAnimation(.spring(ChatThreadView.pillSpringModel)) { chatExpanded = true } } : nil,
+                    showChat: opensPanel ? {
+                        withAnimation(.spring(ChatThreadView.pillSpringModel)) {
+                            panelOpenedByUser = !TutorialCoordinator.shared.isRunning
+                            chatExpanded = true
+                        }
+                    } : nil,
+                    listensOnOpen: panelOpenedByUser,
                     newEmail: ChatNewEmailField(
                         startWords: model.startWords,
                         sessionKey: model.sessionKey,
@@ -324,7 +333,7 @@ struct ChatNewThreadView: View {
                                   cut: fieldPanCut, moved: fieldDragMoved, ended: fieldDragEnded))
             .modifier(ChatFieldDrag.Watch(model: fieldDrag) { fieldDragChanged($0) })
             // The panel opening under a held drag (the agent answering) cuts that drag off.
-            .onChange(of: chatExpanded) { _, expanded in if expanded { fieldPanCut() } }
+            .onChange(of: chatExpanded) { _, expanded in if expanded { fieldPanCut() } else { panelOpenedByUser = false } }
             // The field gone mid-drag (the swap to the sent email's thread, the screen closing):
             // its drag's freeze ends with it.
             .onDisappear { ChatSwipeHold.shared.releaseNow(ChatThreadView.fieldDragHoldId) }
@@ -389,10 +398,14 @@ struct ChatNewThreadView: View {
     /// finished drag that reaches the open distance (or a flick's predicted one) opens the panel in
     /// the same transaction, as in a thread's chat (`ChatThreadView.fieldDragEnded`).
     private func fieldDragEnded(_ drag: ChatHorizontalPan.Sample, finished: Bool) {
-        let opens = finished && ChatFieldDrag.opens(letGo: drag)
+        let letGo = ChatThreadView.fieldDragLetGo(
+            drag, finished: finished, tutorialRunning: TutorialCoordinator.shared.isRunning)
         withAnimation(.spring(ChatThreadView.pillSpringModel)) {
             fieldDrag.progress = ChatFieldDrag.Progress()
-            if opens { chatExpanded = true }
+            if letGo.opens {
+                panelOpenedByUser = letGo.listens
+                chatExpanded = true
+            }
         }
     }
 

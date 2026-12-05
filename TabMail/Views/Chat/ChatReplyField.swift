@@ -39,6 +39,12 @@ struct ChatReplyField {
     /// equivalent, offered on the element VoiceOver focuses (`showChatAction`); nil offers nothing
     /// (the panel open, the tutorial except at its drag-up step).
     var showChat: (() -> Void)? = nil
+    /// The panel is opening because the user dragged the field up, or used its VoiceOver
+    /// equivalent (`showChat`), outside the tutorial: with Auto-Enable Dictation on, dictation
+    /// starts as the inbox's pill starts it on open (`DynamicIslandChat.autoListens`, ios#1746).
+    /// False for every other opening (an answer raising the panel, a notification) and once the
+    /// panel closes.
+    var listensOnOpen = false
     /// A new email's chat (`ChatNewThreadView`): the field has no email to reply to; nil in a
     /// thread's chat.
     var newEmail: ChatNewEmailField? = nil

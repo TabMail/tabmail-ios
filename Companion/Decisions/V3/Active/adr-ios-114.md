@@ -501,6 +501,10 @@ same AI result, kept as long as the email itself is shown.
    sheet and empties the field, except after a compose the request opened (the compose was the
    answer). Dictation in the field replaces an unchanged AI Reply rather than appending to it, and
    the field never starts dictation by itself.
+   *Amended 2026-12-05 (ios#1746, owner):* with Auto-Enable Dictation on, the closed field still
+   never starts dictation by itself, but the open TabMail panel does, as the inbox's pill does: when
+   the user opens it by dragging the field up (or with the drag's VoiceOver equivalent), and again
+   after each answer in it. See ADR-IOS-085's amendment of that date.
    **Superseded 2026-11-25: the UI state decides what the field's words mean, and no model guesses
    it.** The routing above, where any other words went to the agent with a nudge
    (`ChatReplyField.agentMessage`) and the agent chose between writing a reply and answering, is

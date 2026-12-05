@@ -722,13 +722,18 @@ struct DynamicIslandChat: View {
                     }
                 }
 
-                if Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil) {
+                if Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil,
+                                    chatListens: replyField?.listensOnOpen == true) {
                     // Start dictation after the animation fully settles.
-                    // (Never in the chat view: there the mic listens only when tapped.)
+                    // (In the chat view only when the user dragged the panel open: any other
+                    // opening there, such as an answer raising it, starts nothing on open.)
                     // Task is stored so collapse cancels it (prevents a double start).
                     autoStartTask = Task {
                         try? await Task.sleep(for: .milliseconds(800))
                         guard !Task.isCancelled, isExpanded, !isTextFieldFocused else { return }
+                        #if DEBUG
+                        if let hook = Self._autoStartHook { hook(); return }
+                        #endif
                         startDictation(auto: true)
                     }
                 } else if !dictationPromptShown && !TutorialCoordinator.shared.isRunning && replyField == nil {
@@ -824,9 +829,12 @@ struct DynamicIslandChat: View {
                 }
                 return
             }
-            guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil), isExpanded, !isTextFieldFocused else {
+            // In the chat view too, after an answer (ios#1746), but not while something covers
+            // the chat, such as the reply's compose card or a sheet.
+            guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: true),
+                  isExpanded, !isTextFieldFocused, !(replyField != nil && composeHostCovered) else {
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — replyField=\(replyField != nil) autoDictation=\(autoDictation) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused)")
+                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — replyField=\(replyField != nil) autoDictation=\(autoDictation) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused) covered=\(composeHostCovered)")
                 }
                 return
             }
@@ -851,6 +859,9 @@ struct DynamicIslandChat: View {
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: calling startDictation")
                 }
+                #if DEBUG
+                if let hook = Self._autoStartHook { hook(); return }
+                #endif
                 startDictation(auto: true)
             }
         }
@@ -1576,11 +1587,21 @@ struct DynamicIslandChat: View {
     /// by a tap on the mic. The on-device recognizer asks for permission on a tap only: an auto-start
     /// runs when speech recognition and the microphone are both already granted, else it does nothing.
     /// Whether dictation starts by itself, on open and after the agent's turn: only with the
-    /// auto-dictation preference on, and never in the chat view's reply field, where the mic
-    /// listens only when tapped. The ONE decision both automatic starts ask.
-    static func autoListens(autoDictation: Bool, inChat: Bool) -> Bool {
-        autoDictation && !inChat
+    /// auto-dictation preference on. In the chat view's reply field only where the chat listens
+    /// (`chatListens`, ios#1746): on open, when the user opened the panel by dragging the field up
+    /// or with its VoiceOver equivalent (`ChatReplyField.listensOnOpen`), never on another opening
+    /// (an answer raising the panel, a notification); after the agent's turn, always, as in the
+    /// inbox's pill. The ONE decision both automatic starts ask.
+    static func autoListens(autoDictation: Bool, inChat: Bool, chatListens: Bool) -> Bool {
+        autoDictation && (!inChat || chatListens)
     }
+
+    #if DEBUG
+    /// Test seam: told in place of an automatic start (on open, after the agent's turn) once its
+    /// wait is over, so a hosted test sees the start without opening the microphone; nil starts
+    /// dictation.
+    @MainActor static var _autoStartHook: (@MainActor () -> Void)?
+    #endif
 
     private func startDictation(auto: Bool = false) {
         // Auto-start follows the mic button: while it is off, nothing starts.

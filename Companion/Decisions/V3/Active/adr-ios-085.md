@@ -395,3 +395,40 @@ amendment 2026-10-08).** Owner, 2026-10-08: the apps and the backend kept trying
 
 **Amendment 2026-10-31 — Opted out of AI: the pill's auto-start dictates on-device when no permission prompt is needed (owner smoke on a real iPhone; supersedes "the pill's auto-start never starts it" of the 2026-10-29 amendment).** Found on a real iPhone: with Opt Out of AI on, the mic worked when tapped, but opening the chat pill never started it, even with Auto-Enable Dictation on and both permissions already granted. *Scope and reason:* the 2026-10-29 rule existed so that a permission prompt never appears unasked, and it was stricter than that purpose (it stopped every auto-start, prompt or not). Auto-start (`startDictation(auto: true)`: on expand, after each agent turn) now follows the mic tap's path whenever neither permission would prompt: `OnDeviceSpeechRecognizer.start(locale:auto:)` runs only when speech recognition is `.authorized` and the microphone is `.granted` (`permissionsAlreadyGranted`). If either is still not determined, an auto-start does nothing (no capture, no request); a denied or restricted one already turns the mic off (`OnDeviceReadiness`). A tap is unchanged: it is the one place a permission is asked. The decision sits in the recognizer, which owns the permission request, with an injectable `permissionsGranted` seam beside `requestPermissions`; the pill only passes `auto`. A permission granted in Settings is read fresh at each start, so no state goes stale.
 - Tests: `OnDeviceSpeechRecognizerTests` (`anAutoStartRunsLikeATapWhenBothPermissionsAreGranted`, `anAutoStartDoesNothingWhenAPermissionStillNeedsAPrompt`, `aTapStillStartsWhenAPermissionIsUndetermined`, `onlyBothPermissionsAuthorizedNeedNoPrompt`) and the pill's source fence in `PillDictationModeTests`.
+
+**Amendment 2026-12-05 — In the chat view, Auto-Enable Dictation listens on the user's drag-open and after an answer (ios#1746, owner; supersedes ios#933's rule for the chat view).**
+Found in the owner's phone smoke of the chat view: with Auto-Enable Dictation on, dragging the
+chat's reply field open into the TabMail panel did not start dictation. Until then the one rule both
+automatic starts ask, `DynamicIslandChat.autoListens`, said "never in the chat view's reply field"
+(ios#933: "neither when the chat panel is dragged open nor after an answer"). Owner, 2026-12-05:
+"if I drag it open, it should turn on my dictation as well", and "yes, dictation should start again
+after an answer just like the other pill".
+- The rule is now `autoListens(autoDictation:inChat:chatListens:)`: the preference on, and outside the
+  chat view always, inside it only where the chat listens.
+  - **On open:** the chat listens only when the user opened the panel. That means a drag up let go
+    at the open distance (`ChatThreadView.fieldDragLetGo`, also used by the new email's chat), or
+    the drag's VoiceOver equivalent "Show TabMail chat". The chat marks such an open
+    (`panelOpenedByUser`, passed as `ChatReplyField.listensOnOpen`) and clears the mark when the
+    panel closes.
+  - **What does not listen on open:** a drag that springs back or is cut off opens nothing. Other
+    openings (an answer raising the panel, the inbox agent toast's tap) start nothing on open, and
+    neither does the tutorial's drag-up step, which asks for the drag, not speech.
+  - **After the agent's turn:** the chat listens, as the inbox's pill does.
+  - **Timing and guards:** both starts keep their timing and guards. They start 800 ms after the
+    open or the turn, and are cancelled when the panel collapses. They never start while a text
+    field has the keyboard, so typing never gets the mic over it.
+  - **Settings snapshot:** the preference is read when the open or the turn's end happens. That is
+    the operation's start.
+- After the agent's turn in the chat, nothing starts while something covers the chat
+  (`composeHostCovered`: the reply's compose card or any sheet). The other pills are unchanged. This is checked when
+  the turn ends; a card opening within the 800 ms wait is not re-checked.
+- Tests:
+  - `ChatDragOpenDictationRuleTests`: the rule's table, the drag's let-go (spring-back, cut off,
+    open, tutorial), and both chat views' wiring.
+  - `ChatDragOpenDictationHostedTests`: a real chat. Opened the drag's way with the preference on,
+    it starts once; off, it starts nothing; the agent toast's opening starts nothing.
+  - `ChatAnswerDictationHostedTests`: an answer in the open panel starts again with the preference
+    on, and nothing with it off or under a card.
+  - `ChatReplyFieldTests.autoListens`, `autoListenWiring`.
+  - The starts are observed through the DEBUG seam `DynamicIslandChat._autoStartHook`, so no
+    microphone opens in tests.
