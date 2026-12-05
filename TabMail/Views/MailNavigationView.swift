@@ -636,6 +636,15 @@ struct MailNavigationView: View {
             notificationOpenedId = MessageDetailViewModel.keptAfterSelecting(newId, held: notificationOpenedId)
             replyStartId = MessageDetailViewModel.keptAfterSelecting(newId, held: replyStartId)
         }
+        // A screen pushed over the chat (an email pill's email, the account page) ends the Reply
+        // tag's request too: the user left the chat. The open, not the chat's disappear, says so
+        // (ADR-IOS-054: the collapsed split view sends the chat a disappear it then builds again).
+        .onChange(of: pushedMessageId) { _, pushed in
+            if pushed != nil { replyStartId = nil }
+        }
+        .onChange(of: pushedShowsAccount) { _, shown in
+            if shown { replyStartId = nil }
+        }
         .modifier(NavigationNotificationHandlers(selection: $selection, pushedShowsAccount: $pushedShowsAccount))
         .fullScreenCover(isPresented: $showsTutorialReplay) {
             TutorialWelcomeView(onStart: {

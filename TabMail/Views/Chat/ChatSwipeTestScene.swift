@@ -13,7 +13,9 @@ import SwiftUI
 /// with its own navigation stack, as search opens chats. With `--chat-swipe-in-split` the list is the
 /// content column of a collapsed split view, entered from a sidebar, and opens the chat as the app
 /// opens one from a mailbox: the content column's push of `PushedMessageDestination`, through
-/// `MessageOpenView`. With `--chat-swipe-tutorial-card` the chat is instead the tutorial's practice
+/// `MessageOpenView`; adding `--chat-swipe-reply-tag-split`, the content column is instead a list
+/// whose row's Reply tag opens the email in the detail column, as the inbox's Reply tag does. With
+/// `--chat-swipe-tutorial-card` the chat is instead the tutorial's practice
 /// chat (Priya's, from the real tutorial seed) in Part 2, so its coach card sits in the header under
 /// the subject. "Move the tutorial on" moves the run to Part 3 at once, which takes the card away
 /// while the chat stays open: it sits in a strip under the whole navigation stack, outside the
@@ -27,6 +29,15 @@ struct ChatSwipeTestScene: View {
     @State private var showsSheet = false
     @State private var mailbox: String?
     @State private var pushedId: String?
+    /// `--chat-swipe-reply-tag-split`: the content column's selection and the Reply tag's request,
+    /// kept as `MailNavigationView` keeps `selectedMessageId` and `replyStartId`.
+    @State private var selectedId: String?
+    @State private var replyStartId: String?
+    /// `--chat-swipe-reply-tag-split` (with `--chat-swipe-in-split`): the content column is a
+    /// `List(selection:)` with one email row whose Reply tag opens the email in the detail column as
+    /// the inbox's tag does (`executeTaggedAction`: the request, then the selection, written
+    /// directly), and the detail column opens the selection through `MessageOpenView`.
+    private let replyTagSplit = ProcessInfo.processInfo.arguments.contains("--chat-swipe-reply-tag-split")
     /// `--chat-swipe-saved-draft`: what Drafts holds for the fixture, read each time the list shows.
     @State private var draftMarker = ""
     /// The tutorial variant's chat: Priya's practice email.
@@ -101,10 +112,22 @@ struct ChatSwipeTestScene: View {
                         }
                         .navigationTitle("Fixture mailboxes")
                     } content: {
-                        list
-                            .navigationDestination(item: $pushedId) { id in PushedMessageDestination(messageId: id) }
+                        if replyTagSplit {
+                            replyTagList
+                        } else {
+                            list
+                                .navigationDestination(item: $pushedId) { id in PushedMessageDestination(messageId: id) }
+                        }
                     } detail: {
-                        Text("No message")
+                        if replyTagSplit, let selectedId {
+                            MessageOpenView(messageId: selectedId, startsReply: selectedId == replyStartId,
+                                            replyStartEnded: { if replyStartId == selectedId { replyStartId = nil } })
+                        } else {
+                            Text("No message")
+                        }
+                    }
+                    .onChange(of: selectedId) { _, newId in
+                        replyStartId = MessageDetailViewModel.keptAfterSelecting(newId, held: replyStartId)
                     }
                 } else if tutorialCard {
                     // The strip sits below the whole navigation stack, not in its safe area, so
@@ -153,6 +176,26 @@ struct ChatSwipeTestScene: View {
             guard Self.suggestionOnJump else { return }
             Task { await Self.writeSuggestion() }
         }
+    }
+
+    /// The inbox's row as the split view's content column shows it: a row of the list's selection,
+    /// with a Reply tag that writes the request and the selection directly.
+    private var replyTagList: some View {
+        let id = Self.headerId(Self.count - 1)
+        return List(selection: $selectedId) {
+            HStack {
+                Text("Fixture email")
+                Spacer()
+                Button("Reply") {
+                    replyStartId = id
+                    selectedId = id
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("fixture.replyTag")
+            }
+            .tag(id)
+        }
+        .navigationTitle("Fixture list")
     }
 
     private var list: some View {

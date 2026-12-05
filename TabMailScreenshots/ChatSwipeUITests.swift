@@ -1711,6 +1711,27 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Send"].firstMatch.exists, "the compose card shows Send, and nothing was sent")
     }
 
+    /// The inbox's Reply tag in the collapsed split view, as an iPhone opens it (ios#1756): the tag
+    /// writes the request and the selection directly, and the detail column opens the chat, which
+    /// the split view may build, send a disappear and build again for the same open
+    /// (ADR-IOS-054). The chat then opens the compose card a tap on the AI Suggestion opens.
+    func testInboxReplyTagInTheSplitViewOpensTheSuggestionsCard() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--screenshot-splash", "--chat-swipe-ui-test", "--chat-swipe-in-split",
+                               "--chat-swipe-reply-tag-split", "--chat-swipe-ready"]
+        app.launch()
+        let inbox = app.descendants(matching: .any)["Fixture inbox"].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 20), "the split view shows its sidebar first")
+        inbox.tap()
+        let tag = app.buttons["fixture.replyTag"]
+        XCTAssertTrue(tag.waitForExistence(timeout: 20), "control: the email row shows its Reply tag")
+        tag.tap()
+        XCTAssertTrue(subject(in: app).waitForExistence(timeout: 10), "control: the chat opened")
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10), "the suggestion's compose card opens")
+        XCTAssertTrue(app.buttons["Send"].firstMatch.exists, "the compose card shows Send, and nothing was sent")
+    }
+
     /// An element's top once two reads `restReadInterval` apart agree: the sheet has stopped moving.
     private func settledTop(of element: XCUIElement) -> CGFloat {
         let deadline = Date().addingTimeInterval(Self.dragMarkerPollLimit)

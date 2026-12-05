@@ -22,8 +22,9 @@ import UIKit
 ///  3. Every Reply tag of the inbox goes through that one tap: an inbox row's tag, an expanded
 ///     thread's row tag and the triage row's stripe all call `executeTaggedAction`.
 ///  4. The request rides the open into the chat: the detail column's open of that email starts the
-///     reply, is told when the request ends, and any other selection ends it. Today's detail
-///     (no chat) keeps its Reply All compose on the Reply tag.
+///     reply, is told when the request ends, and any other selection (going back included) or a
+///     screen pushed over the chat ends it. Today's detail (no chat) keeps its Reply All compose
+///     on the Reply tag.
 @Suite("Reply tag in the inbox", .serialized, .processGlobalState)
 @MainActor
 struct InboxReplyTagTests {
@@ -156,7 +157,13 @@ struct InboxReplyTagTests {
         #expect(navigation.contains("startsReply: messageId == replyStartId, replyStartEnded: { if replyStartId == messageId { replyStartId = nil } })"),
                 "the selected email's open starts the reply it was asked for, and clears the request once told it ended")
         #expect(navigation.contains("replyStartId = MessageDetailViewModel.keptAfterSelecting(newId, held: replyStartId)"),
-                "any other selection ends the request")
+                "any other selection ends the request, going back (nil) included")
+        // The chat's disappear does not end the request (ADR-IOS-054: the collapsed split view sends
+        // one to a chat it then builds again), so a screen pushed over the chat ends it here.
+        #expect(navigation.contains(".onChange(of: pushedMessageId) { _, pushed in if pushed != nil { replyStartId = nil } }"),
+                "an email pill's email pushed over the chat ends the request")
+        #expect(navigation.contains(".onChange(of: pushedShowsAccount) { _, shown in if shown { replyStartId = nil } }"),
+                "the account page pushed over the chat ends the request")
         #expect(navigation.contains("highlightsMessage: highlightsMessage, startsReply: startsReply, replyStartEnded: replyStartEnded)"),
                 "the resolved content passes it to MessageOpenView")
         let open = try Self.source("TabMail/Views/Chat/MessageOpenView.swift")

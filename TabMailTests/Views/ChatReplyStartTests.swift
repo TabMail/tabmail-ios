@@ -23,8 +23,11 @@ import UIKit
 ///     same compose card opens, and nothing is sent. With no suggestion the card closes and the
 ///     chat stays.
 ///  2. A suggestion that is not ready yet: the card opens once it shows, while the chat stays.
-///  3. A chat that left the screen, had something come up over it, or whose user answered in the
-///     field's own words before the suggestion was ready never opens the card when it shows.
+///  1b. On iPhone the collapsed split view sends the chat a disappear and builds it again for the
+///     same open (ADR-IOS-054): the chat built again still opens the card.
+///  3. A chat the user left (back, or a screen pushed over it), had something come up over it, or
+///     whose user answered in the field's own words before the suggestion was ready never opens
+///     the card when it shows; a plain open of the email later opens none either.
 ///  4. The request is taken at most once; it ends unfired when the chat's newest email changes, or
 ///     something comes up over the chat, before the suggestion is ready; a plain open asks nothing.
 ///  (Its open keeps it only while that open is the selection: `NotificationTapResolveTests`, the
@@ -111,13 +114,20 @@ struct ChatReplyStartTests {
         var chatPushed = false
         /// The open's request (the Reply tag; set again, the tag tapped again on the open chat).
         var startsReply = false
+        /// The email is the selection; false is the user going back.
+        var selected = true
+        /// The chat is built; false, then true again, is the collapsed split view building the
+        /// chat again for the same open after a disappear (ADR-IOS-054), as the phone does.
+        var built = true
     }
 
     /// The open as the inbox's selection makes it, inside a stack a test can push over: the chat
     /// is the stack's root, or (`pushesChat`) pushed over a list with `navigationDestination`. That
     /// is a NavigationStack stand-in for the app's push: the app's compact `NavigationSplitView`
-    /// driven by `List(selection:)` (ADR-IOS-054, whose spurious `onDisappear` would drop a request)
-    /// is not hosted here.
+    /// driven by `List(selection:)` is not hosted here; its disappear and second build of the
+    /// chat are (`built`). The host keeps the request as `MailNavigationView` keeps `replyStartId`:
+    /// cleared when the chat says it ended, when the selection ends (`keptAfterSelecting`), and
+    /// when a screen is pushed over the chat.
     private struct Host: View {
         @Bindable var cover: Cover
         let messageId: String
@@ -138,11 +148,25 @@ struct ChatReplyStartTests {
         }
 
         private var chat: some View {
-            MessageOpenView(messageId: messageId, startsReply: cover.startsReply, replyStartEnded: ended)
-                .navigationDestination(isPresented: $cover.pushed) {
-                    Text(ChatReplyStartTests.otherScreen)
+            ZStack {
+                if cover.selected && cover.built {
+                    MessageOpenView(messageId: messageId, startsReply: cover.startsReply, replyStartEnded: {
+                        cover.startsReply = false
+                        ended()
+                    })
                 }
-                .environment(\.listPresentationBesideDetail, listPresentation)
+            }
+            .navigationDestination(isPresented: $cover.pushed) {
+                Text(ChatReplyStartTests.otherScreen)
+            }
+            .environment(\.listPresentationBesideDetail, listPresentation)
+            .onChange(of: cover.selected) { _, selected in
+                let held = cover.startsReply ? messageId : nil
+                cover.startsReply = MessageDetailViewModel.keptAfterSelecting(selected ? messageId : nil, held: held) != nil
+            }
+            .onChange(of: cover.pushed) { _, pushed in
+                if pushed { cover.startsReply = false }
+            }
         }
     }
 
@@ -440,6 +464,35 @@ struct ChatReplyStartTests {
         }
     }
 
+    /// The card's tag asks from a chat already on screen, so leaving that chat ends its request,
+    /// as the inbox tag's open ends the open's.
+    @Test("The email card's Reply tag, then a screen pushed over the chat before the suggestion is ready: no card on the return")
+    func cardReplyTagThenLeftOpensNothing() async throws {
+        try await HostedAccessibility.withAutomation {
+            try await withChat(ready: false, startsReply: false) { chat in
+                let emailCard = try await Self.openEmailCard(chat)
+                try await Self.waitUntil { Self.cardReplyTag(in: emailCard.view) != nil }
+                let tag = try #require(Self.cardReplyTag(in: emailCard.view),
+                                       "control: the card shows its Reply tag: \(Self.labels(emailCard.view))")
+                #expect(tag.accessibilityActivate(), "the card's Reply tag takes a tap")
+                try await Self.waitUntil { chat.presented == nil }
+                #expect(chat.presented == nil, "control: the email card closed")
+                chat.cover.pushed = true
+                try await Self.waitUntil { Self.labels(chat.view).contains(Self.otherScreen) }
+                #expect(Self.labels(chat.view).contains(Self.otherScreen), "control: another screen is over the chat")
+                try await Self.writeSuggestion(chat)
+                chat.cover.pushed = false
+                try await Self.waitUntil { !Self.labels(chat.view).contains(Self.otherScreen) }
+                NotificationCenter.default.post(name: .messageDataDidChange, object: chat.email.id)
+                try await Self.waitUntil { Self.ghost(in: chat.view) != nil }
+                #expect(Self.ghost(in: chat.view) != nil, "control: back at the chat, the AI Suggestion shows")
+                let opened = try await Self.waitUntil(seconds: 2) { chat.presented != nil }
+                #expect(!opened, "no card: the chat was left before the suggestion was ready")
+                #expect(ChatThreadView.openedSuggestionForTesting == nil, "nothing opened the card")
+            }
+        }
+    }
+
     // MARK: - 1b. Pushed, and asked again
 
     /// A NavigationStack push (`Host`), standing in for the app's split-view push.
@@ -489,6 +542,59 @@ struct ChatReplyStartTests {
                 #expect(chat.presented != nil, "the card opens once the suggestion shows")
                 #expect(ChatThreadView.openedSuggestionForTesting?.suggestion?.textMessage == Self.ready)
                 #expect(chat.ended == 1)
+            }
+        }
+    }
+
+    // MARK: - 1c. The phone's second build, and going back
+
+    /// The email's bubble shows: the chat is built and its open has landed.
+    private static func bubbleShows(_ chat: Chat) -> Bool {
+        labels(chat.view).contains { $0.contains("Lunch on Tuesday?") }
+    }
+
+    /// On iPhone the collapsed split view sends the chat a Reply-tag open builds a disappear, and
+    /// builds the chat again for the same open (ADR-IOS-054). The disappear is not the user leaving.
+    @Test("A chat built again for the same open after a disappear still opens the card for the Reply tag")
+    func rebuiltChatKeepsTheRequest() async throws {
+        try await HostedAccessibility.withAutomation {
+            try await withChat(ready: false, startsReply: true) { chat in
+                #expect(Self.ghost(in: chat.view) == nil, "control: no AI Suggestion yet")
+                chat.cover.built = false
+                try await Self.waitUntil { !Self.bubbleShows(chat) }
+                #expect(!Self.bubbleShows(chat), "control: the first chat is gone")
+                chat.cover.built = true
+                try await Self.waitUntil { Self.bubbleShows(chat) }
+                #expect(Self.bubbleShows(chat), "control: the chat is built again")
+                #expect(chat.cover.startsReply, "the disappear did not end the open's request")
+                try await Self.writeSuggestion(chat)
+                try await Self.waitUntil { chat.presented != nil }
+                #expect(chat.presented != nil, "the chat built again opens the card once the suggestion shows")
+                #expect(ChatThreadView.openedSuggestionForTesting?.suggestion?.textMessage == Self.ready)
+                try await Self.waitUntil { chat.ended == 1 }
+                #expect(chat.ended == 1, "the open is told its request ended, once")
+            }
+        }
+    }
+
+    @Test("Back before the suggestion is ready ends the request: a plain open of the email later opens no card")
+    func backThenPlainOpenOpensNothing() async throws {
+        try await HostedAccessibility.withAutomation {
+            try await withChat(ready: false, startsReply: true) { chat in
+                #expect(Self.ghost(in: chat.view) == nil, "control: no AI Suggestion yet")
+                chat.cover.selected = false
+                try await Self.waitUntil { !Self.bubbleShows(chat) }
+                #expect(!Self.bubbleShows(chat), "control: the user went back")
+                #expect(!chat.cover.startsReply, "going back ends the open's request")
+                chat.cover.selected = true
+                try await Self.waitUntil { Self.bubbleShows(chat) }
+                #expect(Self.bubbleShows(chat), "control: the email opened again, by a plain open")
+                try await Self.writeSuggestion(chat)
+                try await Self.waitUntil { Self.ghost(in: chat.view) != nil }
+                #expect(Self.ghost(in: chat.view) != nil, "control: the AI Suggestion shows")
+                let opened = try await Self.waitUntil(seconds: 2) { chat.presented != nil }
+                #expect(!opened, "no card: the plain open asked for none")
+                #expect(ChatThreadView.openedSuggestionForTesting == nil, "nothing opened the card")
             }
         }
     }
