@@ -22,9 +22,9 @@ import UIKit
 ///  1a. The Reply tag on the chat's email card does the same: the email card closes, then the
 ///     same compose card opens, and nothing is sent. With no suggestion the card closes and the
 ///     chat stays.
+///  1c. On iPhone the collapsed split view builds the chat, sends it a disappear and builds it
+///     again for the same open (ADR-IOS-054): the chat built again still opens the card.
 ///  2. A suggestion that is not ready yet: the card opens once it shows, while the chat stays.
-///  1b. On iPhone the collapsed split view sends the chat a disappear and builds it again for the
-///     same open (ADR-IOS-054): the chat built again still opens the card.
 ///  3. A chat the user left (back, or a screen pushed over it), had something come up over it, or
 ///     whose user answered in the field's own words before the suggestion was ready never opens
 ///     the card when it shows; a plain open of the email later opens none either.
@@ -553,8 +553,9 @@ struct ChatReplyStartTests {
         labels(chat.view).contains { $0.contains("Lunch on Tuesday?") }
     }
 
-    /// On iPhone the collapsed split view sends the chat a Reply-tag open builds a disappear, and
-    /// builds the chat again for the same open (ADR-IOS-054). The disappear is not the user leaving.
+    /// On iPhone, for a Reply-tag open, the collapsed split view builds the chat, sends it a
+    /// disappear and builds it again for the same open (ADR-IOS-054). The disappear is not the user
+    /// leaving.
     @Test("A chat built again for the same open after a disappear still opens the card for the Reply tag")
     func rebuiltChatKeepsTheRequest() async throws {
         try await HostedAccessibility.withAutomation {

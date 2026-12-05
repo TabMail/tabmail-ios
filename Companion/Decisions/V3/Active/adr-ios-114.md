@@ -1524,10 +1524,10 @@ same AI result, kept as long as the email itself is shown.
    card never races the closing sheet. The card's bottom bar Reply / Reply All / Forward menu is
    unchanged. Tests: `ChatReplyStartTests`, `InboxReplyTagTests`.
    *Amended 2026-12-05 (ios#1756, the request survives the phone's second build):* "the chat leaves
-   the screen" is read from the open, not from the chat's `onDisappear`. On iPhone the collapsed
-   split view sends the chat a Reply-tag open builds a disappear and builds it again for the same
-   open (ADR-IOS-054, amendment 2026-12-05); ending the request there left the chat built again
-   with none. The chat's disappear now only marks it off screen (so it never fires there), and the
+   the screen" is read from the open, not from the chat's `onDisappear`. On iPhone, for a
+   Reply-tag open, the collapsed split view builds the chat, sends it a disappear and builds it
+   again for the same open (ADR-IOS-054, amendment 2026-12-05); ending the request there left the
+   chat built again with none. The chat's disappear now only marks it off screen (so it never fires there), and the
    inbox tag's request ends when the open ends it: any selection change, going back included
    (`keptAfterSelecting`), or a screen pushed over the chat (`pushedMessageId`,
    `pushedShowsAccount` clear `replyStartId`); the chat drops a pending request when `startsReply`
