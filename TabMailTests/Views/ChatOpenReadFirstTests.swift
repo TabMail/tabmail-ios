@@ -204,7 +204,10 @@ struct ChatOpenReadFirstTests {
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
         let (opened, earlier) = try Self.insertThread(openedHasBody: true, pool: pool)
-        let viewModel = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in })
+        // Observing notifications, as the app's screens do: the preview's end reaches the screen
+        // only through its release listener.
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in }, observeNotifications: true)
         let opens = Opens()
         viewModel._displayReadHook = { point in
             if point == .threadScan { opens.scansRead += 1 }
@@ -242,6 +245,8 @@ struct ChatOpenReadFirstTests {
         viewModel._displayReadHook = { point in
             if point == .threadScan { opens.scansRead += 1 }
         }
+        // Counts the thread scans asked for and ended (the counters count only while it is set).
+        viewModel._threadScanRequestHook = { _ in }
 
         await viewModel.loadBody()
         let settled = await Self.waitUntil {
