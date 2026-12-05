@@ -440,6 +440,8 @@ after an answer just like the other pill".
   what keeps the drag-open's start, which checks no cover when it fires, from starting under it.
   (First written with a chat-only check at the turn's end, which #1747's check for every pill made
   redundant when the two met on `feature/chat-view`.)
+  A dictation already listening also ends when a card or sheet comes up, in every pill (ADR-IOS-030
+  amendment, #1752).
 - Tests:
   - `ChatDragOpenDictationRuleTests`: the drag's let-go (spring-back, cut off, open, tutorial),
     and both chat views' and the pill's wiring.

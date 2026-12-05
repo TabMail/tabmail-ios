@@ -101,4 +101,10 @@ ComposeView contains `.alert`, `.popover`, `.photosPicker`, `.fileImporter`, and
 - *Behaviour:* unchanged except that the microphone stays off; nothing restarts dictation when the card closes.
 - *Tests:* `ChatPillAutoRestartGuardTests` (source pins: both checks need the pill expanded and refuse while covered; the delayed check reads the live state).
 
+**Amendment (2026-12-05, tabmail-ios #1752): a dictation already listening ends when its host's sheet or cover comes up, in every pill.**
+- *Problem:* the #1747 checks stop an automatic start, but nothing ended a dictation already recording when `composeHostCovered` became true: one started by a tap (or the chat's drag-open) kept listening under the compose card or a sheet.
+- *Decision:* `DynamicIslandChat`'s `onChange(of: composeHostCovered)` ends a live dictation when the cover comes up, through the pill's existing stop path, the one used when the field takes focus (`dictation.finish()`, `speech.stop()`): its words still land in the input. Every pill (the inbox's, the email screen's, the chat view's); in the chat the same handler first cancels a waiting automatic start (ADR-IOS-085). The compose card's own pill is never covered by itself. Main has the same defect and takes the fix with the chat view's squash.
+- *Considered and not taken:* discarding the words, and a separate cover watcher.
+- *Tests:* `PillCoverStopsDictationTests` (hosted, the chat's pill and the email screen's pill on an email with a test database): the mic's tap starts a dictation, the cover ends it. The pill's dictation is made by the DEBUG-only `DynamicIslandChat._makeDictation`, a real `DictationController` whose microphone access is never answered, so no microphone opens. Source pin of the handler in `ChatDragOpenDictationRuleTests`.
+
 ---

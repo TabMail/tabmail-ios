@@ -109,7 +109,7 @@ struct DynamicIslandChat: View {
     /// its session.
     @State private var newEmailSession: String?
     @State private var inputSelection: TextSelection?
-    @State private var dictation = DictationController()
+    @State private var dictation = Self.makeDictation()
     /// Dictation for a user opted out of AI: Apple's recognition on this iPhone only (`PillDictationMode`).
     @State private var speech = OnDeviceSpeechRecognizer()
     /// The speech and microphone permissions, read again when the app becomes active (the user may
@@ -888,11 +888,17 @@ struct DynamicIslandChat: View {
             }
         }
         .onChange(of: composeHostCovered) { _, covered in
-            // A card or sheet coming up over the chat during an automatic start's wait cancels it:
-            // the start on the drag-open checks no cover when it fires (the after-answer one does).
-            guard covered, replyField != nil else { return }
-            autoStartTask?.cancel()
-            autoStartTask = nil
+            // A card or sheet coming up over the host. In the chat it cancels a waiting automatic
+            // start: the start on the drag-open checks no cover when it fires (the after-answer one
+            // does). In every pill a live dictation ends, as when the field takes focus: its words
+            // still land in the input (ios#1752).
+            guard covered else { return }
+            if replyField != nil {
+                autoStartTask?.cancel()
+                autoStartTask = nil
+            }
+            dictation.finish()
+            speech.stop()
         }
         .task {
             guard isInboxChat else { return }
@@ -1631,7 +1637,19 @@ struct DynamicIslandChat: View {
     /// wait is over, so a hosted test sees the start without opening the microphone; nil starts
     /// dictation.
     @MainActor static var _autoStartHook: (@MainActor () -> Void)?
+
+    /// Test seam: makes the pill's dictation in place of the real one (the microphone), so a hosted
+    /// test can drive a dictation that listens; nil makes the real one.
+    @MainActor static var _makeDictation: (@MainActor () -> DictationController)?
     #endif
+
+    /// The pill's dictation (`@State dictation`).
+    private static func makeDictation() -> DictationController {
+        #if DEBUG
+        if let make = _makeDictation { return make() }
+        #endif
+        return DictationController()
+    }
 
     private func startDictation(auto: Bool = false) {
         // Auto-start follows the mic button: while it is off, nothing starts.
