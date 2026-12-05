@@ -441,6 +441,25 @@ same AI result, kept as long as the email itself is shown.
    the Copy Address menu above; own messages and two-person chats are unchanged ("the avatar beside
    a bubble" above now means this one). Tests: `ChatGroupAvatarNameLineTests`,
    `ChatBubbleNameLineLayoutTests`, `CopyAddressTests`.
+   *Amended 2026-12-05 (#1737):* every chat avatar (`ChatAvatar`: the header's, the name line's, the
+   "Reply to" / "Add recipient" sheet's rows) shows the person's photo from the user's Contacts when
+   their address belongs to a contact with one, as Apple Mail does, and initials otherwise.
+   `ContactPhotoStore` reads it only while Contacts access is already granted (full or limited,
+   `CNContactStore.authorizationStatus`); it never asks, so opening a chat never shows the permission
+   prompt, and without access nothing is looked up. The match is by email address
+   (`CNContactStoreHelper.thumbnailImageData(forEmail:)`, `predicateForContacts(matchingEmailAddress:)`,
+   key `thumbnailImageData`). Photos are kept in memory only, by lowercased address and including "no
+   photo", bounded by `ChatViewConfig.contactPhotoCacheLimit`, and dropped on
+   `CNContactStoreDidChange` (an answer running during the change is not kept; the avatars look up
+   again, and a lookup cancelled by a newer one never writes its answer). The store keeps one
+   `CNContactStore` alive for its lifetime, only so that Contacts posts that notification (reported, not
+   documented, to need a live store)
+   (`CNContactStoreHelper` makes one per call and keeps none). Each photo is decoded once at
+   `ChatViewLayout.contactPhotoPixelSide` pixels a side, enough for the largest avatar, so the memory
+   per photo is bounded. Nothing is stored and nothing reads the database. The lookup runs off the main thread, so
+   the initials show first and the photo swaps in. The photo stays on the device, so the Contacts
+   usage text is unchanged. No network source (Gravatar, brand logos) for now. Tests:
+   `ChatContactPhotoAvatarTests`.
 
 10. **The reply field (amendment 2026-11-05).** In the chat, today's
    pill on the newest email is shown as a reply field, [mic] [field] [Send]: `DynamicIslandChat`
