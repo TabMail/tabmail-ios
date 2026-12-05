@@ -22,11 +22,11 @@ import Testing
        .enabled(if: DBProof.outputDirectory != nil))
 @MainActor
 struct ChatOpenBodyTimingProofTests {
-    private static let opens = 10
+    nonisolated private static let opens = 10
     /// Other emails added to each opened email's thread.
-    private static let threadSize = 4
+    nonisolated private static let threadSize = 4
     /// A body the size of an ordinary HTML email.
-    private static let bodyHTML = "<p>" + String(repeating: "Lorem ipsum dolor sit amet. ", count: 700) + "</p>"
+    nonisolated private static let bodyHTML = "<p>" + String(repeating: "Lorem ipsum dolor sit amet. ", count: 700) + "</p>"
 
     private static func ms(since start: ContinuousClock.Instant) -> Double {
         let elapsed = ContinuousClock.now - start
