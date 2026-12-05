@@ -1671,8 +1671,9 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    photos, first proposed for this, was dropped: the photo lookups took 0-14 ms.
    Accepted limits; nothing is stored or sent. The first lasts until the context is read (about
    50-95 ms after the open on the phone, or to the end of the push if the bar holds in-place
-   updates until then). The second, and the window in which a tap on the names opens nothing, last
-   until the thread's emails are in: the thread's read starts only once the opened email's body is
+   updates until then). The second lasts until the thread's emails are in, and the window in which
+   a tap on the names opens nothing until the thread's emails and its context are in (after a
+   failed context read, until a later read succeeds): the thread's read starts only once the opened email's body is
    in, which may mean a server fetch, so on a slow network that can be seconds after the push:
    - `NavigationStore.accounts` leaves out calendar-only and inactive accounts, and in demo mode
      holds only the demo account, so an email sent to one of those addresses (in demo mode, a real
@@ -1687,7 +1688,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    thread's read is held opening nothing, then Reply to listing the other person, never the user,
    once it is in), `ChatHeaderFirstFramePeopleTests`
    (first-frame people for a one-email thread, the context changing nobody, no email found showing
-   nobody, Reply to waiting for each of the three, the route handing over the email) and
+   nobody, Reply to waiting for each of the three, the route handing over the email),
    `ChatReplyFieldTests.recipientsWiring` (the one principal header, Not Found dropping the opened
    email, the accounts read only before the context, `openReplyTo`'s guard), and
    `ChatReplyAttachTests` (the paperclip's `knowsAudience` through the same helper).

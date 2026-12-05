@@ -14,7 +14,8 @@ import UIKit
 /// THE SYSTEM PROPERTY pinned here: a chat opened from a list (`MessageOpenView`, pushed onto a
 /// navigation stack as an inbox row's tap pushes it) has its header, who the chat is with, in the
 /// navigation bar on every frame of the push, never only once the push ends, and that header never
-/// names the user. One-to-one and group.
+/// names the user. One-to-one and group. And a tap on the names before the thread's emails are read
+/// opens nothing, so Reply to never lists nobody or the user (`replyToWaitsForTheThread`).
 ///
 /// The phone showed the header appearing at the end of the push, about half a second after the
 /// open, while its bubbles were there from the start.
@@ -213,8 +214,12 @@ struct ChatHeaderPushTests {
         let saved = ChatSummaryQueueTests.SavedChatViewState()
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         let gate = Gate()
+        // The landed chat may show its one-time AI summaries notice over Reply to: tips off.
+        let savedTips = OnboardingTipGate.onboardingComplete
+        OnboardingTipGate.onboardingComplete = false
         defer {
             gate.open()
+            OnboardingTipGate.onboardingComplete = savedTips
             saved.restore()
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
