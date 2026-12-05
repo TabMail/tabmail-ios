@@ -57,14 +57,20 @@ struct ChatOpenBodyTimingProofTests {
         let databaseDirectory = root.appendingPathComponent("chat-open-body-timing-db", isDirectory: true)
         try FileManager.default.createDirectory(at: databaseDirectory, withIntermediateDirectories: true)
         let base = try DBProof.prepareBase(in: databaseDirectory)
+        // The installed store is a copy in a test fixture directory of its own (a direct child of
+        // the temporary directory, as the teardown requires); the base stays for the next run.
+        let installDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: installDirectory, withIntermediateDirectories: true)
+        let installed = installDirectory.appendingPathComponent("t.sqlite")
+        try FileManager.default.copyItem(at: base, to: installed)
         var config = Configuration()
         config.foreignKeysEnabled = true
-        let pool = try DatabasePool(path: base.path, configuration: config)
+        let pool = try DatabasePool(path: installed.path, configuration: config)
         let appDatabase = try AppDatabase(dbPool: pool)
         let previous = AppDatabase.shared.withLock { current -> AppDatabase? in
             let prev = current; current = appDatabase; return prev
         }
-        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: databaseDirectory) }
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: installDirectory) }
 
         // The emails to open: inbox emails with their bodies, spread over the inbox, each given a
         // thread of its neighbours (replies to it).

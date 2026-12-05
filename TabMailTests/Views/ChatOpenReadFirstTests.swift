@@ -89,6 +89,10 @@ struct ChatOpenReadFirstTests {
             header.headerComplete = true
             header.bodyComplete = true
             header.isRead = true
+            // Summarized, so no bubble shows its own "Summarizing" spinner: the only spinner the
+            // hosted test can see is the chat's own, while it reads.
+            header.summaryBlurb = snippet
+            header.summaryTextMessage = snippet
             return header
         }
         var earlier = email("read1", minutesAgo: 30, snippet: "Free today?")

@@ -167,7 +167,7 @@ struct InboxReplyTagTests {
         #expect(navigation.contains("highlightsMessage: highlightsMessage, startsReply: startsReply, replyStartEnded: replyStartEnded)"),
                 "the resolved content passes it to MessageOpenView")
         let open = try Self.source("TabMail/Views/Chat/MessageOpenView.swift")
-        #expect(open.contains("highlightsOpenedMessage: highlightsMessage, startsReply: startsReply, replyStartEnded: replyStartEnded, openedHeader: opened)"),
+        #expect(open.contains("highlightsOpenedMessage: highlightsMessage, startsReply: startsReply, replyStartEnded: replyStartEnded, openedHeader: opened, prepared: carriesWitness ? nil : ChatOpenPreparation.shared.read(for: messageId))"),
                 "MessageOpenView passes it to the chat")
         let actions = try Self.source("TabMail/Views/Message/MessageDetailView+Actions.swift")
         #expect(actions.contains("case .reply: // The chat's card: the chat takes the reply (its AI Suggestion's card, after this // card closes). Elsewhere, today's Reply All compose. if let onChatReplyTag { onChatReplyTag() } else { replyAllMessage = message }"),
