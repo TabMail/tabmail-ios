@@ -62,11 +62,17 @@ struct ChatHeaderPushTests {
         return header
     }
 
-    /// The navigation controller SwiftUI's stack runs on.
-    private static func navigationController(in controller: UIViewController) -> UINavigationController? {
-        if let nav = controller as? UINavigationController { return nav }
-        for child in controller.children {
-            if let nav = navigationController(in: child) { return nav }
+    /// The navigation controller SwiftUI's stack runs on, found from the window's views (the stack
+    /// adds it once it first lays out).
+    private static func navigationController(in view: UIView) -> UINavigationController? {
+        var responder: UIResponder? = view
+        while let next = responder?.next {
+            if let nav = next as? UINavigationController { return nav }
+            if next is UIWindow { break }
+            responder = next
+        }
+        for subview in view.subviews {
+            if let nav = navigationController(in: subview) { return nav }
         }
         return nil
     }
@@ -97,7 +103,12 @@ struct ChatHeaderPushTests {
             window.isHidden = true
             window.rootViewController = nil
         }
-        let nav = try #require(Self.navigationController(in: controller), "the stack's navigation controller")
+        var found: UINavigationController?
+        for _ in 0..<40 where found == nil {
+            try await Task.sleep(for: .milliseconds(50))
+            found = Self.navigationController(in: window)
+        }
+        let nav = try #require(found, "control: the stack's navigation controller is up")
         try await Task.sleep(for: .milliseconds(300))
         #expect(nav.viewControllers.count == 1, "control: the list screen is up")
 
