@@ -50,43 +50,55 @@ struct ChatReplyStartTests {
     @Test("Taken once the open has landed and the suggestion is ready, and never again")
     func takenOnceWhenReady() {
         var start = ChatReplyStart(requested: true)
-        #expect(!start.take(Self.input(landed: false, ready: true)), "not before the open lands")
+        let startTaken1 = start.take(Self.input(landed: false, ready: true))
+        #expect(!startTaken1, "not before the open lands")
         #expect(start.isPending, "still waiting")
-        #expect(!start.take(Self.input()), "not before the suggestion is ready")
+        let startTaken2 = start.take(Self.input())
+        #expect(!startTaken2, "not before the suggestion is ready")
         #expect(start.isPending, "still waiting")
-        #expect(start.take(Self.input(ready: true)), "taken once the suggestion is ready")
+        let startTaken3 = start.take(Self.input(ready: true))
+        #expect(startTaken3, "taken once the suggestion is ready")
         #expect(!start.isPending, "taking it ends it")
-        #expect(!start.take(Self.input(ready: true)), "never a second time")
+        let startTaken4 = start.take(Self.input(ready: true))
+        #expect(!startTaken4, "never a second time")
     }
 
     @Test("A plain open asks nothing")
     func plainOpenAsksNothing() {
         var start = ChatReplyStart(requested: false)
-        #expect(!start.take(Self.input(ready: true)))
+        let startTaken1 = start.take(Self.input(ready: true))
+        #expect(!startTaken1)
         #expect(!start.isPending)
     }
 
     @Test("Ended unfired: the chat left, its newest email changed, or something came up over it")
     func endedUnfired() {
         var left = ChatReplyStart(requested: true)
-        #expect(!left.take(Self.input()))
+        let leftTaken1 = left.take(Self.input())
+        #expect(!leftTaken1)
         left.drop()
-        #expect(!left.take(Self.input(ready: true)), "the chat left before the suggestion was ready")
+        let leftTaken2 = left.take(Self.input(ready: true))
+        #expect(!leftTaken2, "the chat left before the suggestion was ready")
 
         var newer = ChatReplyStart(requested: true)
-        #expect(!newer.take(Self.input(newest: "e1")))
-        #expect(!newer.take(Self.input(newest: "e2", ready: true)), "a newer email's suggestion is not the one asked for")
+        let newerTaken1 = newer.take(Self.input(newest: "e1"))
+        #expect(!newerTaken1)
+        let newerTaken2 = newer.take(Self.input(newest: "e2", ready: true))
+        #expect(!newerTaken2, "a newer email's suggestion is not the one asked for")
         #expect(!newer.isPending)
 
         var covered = ChatReplyStart(requested: true)
-        #expect(!covered.take(Self.input(presenting: true)))
+        let coveredTaken1 = covered.take(Self.input(presenting: true))
+        #expect(!coveredTaken1)
         #expect(!covered.isPending, "a card or sheet the user opened ends it")
-        #expect(!covered.take(Self.input(ready: true)))
+        let coveredTaken2 = covered.take(Self.input(ready: true))
+        #expect(!coveredTaken2)
 
         var notLanded = ChatReplyStart(requested: true)
-        #expect(!notLanded.take(Self.input(landed: false, newest: "e0")))
-        #expect(notLanded.take(Self.input(newest: "e1", ready: true)),
-                "control: the newest before the landing is not the one the request binds")
+        let notLandedTaken1 = notLanded.take(Self.input(landed: false, newest: "e0"))
+        #expect(!notLandedTaken1)
+        let notLandedTaken2 = notLanded.take(Self.input(newest: "e1", ready: true))
+        #expect(notLandedTaken2, "control: the newest before the landing is not the one the request binds")
     }
 
     // MARK: - The chat, opened for real
