@@ -274,9 +274,10 @@ struct ChatBubbleActionTests {
         let item = preview.flatMap { $0.dataSource?.previewController($0, previewItemAt: 0) }
         let url = item?.previewItemURL
         chat.controller.dismiss(animated: false)
-        if let preview { preview.delegate?.previewControllerDidDismiss?(preview) }
         let closed = try await waitUntil { chat.controller.presentedViewController == nil }
-        // The dismiss releases the slot (and with it the freeze gate) on the main actor.
+        // UIKit tells the preview's delegate it was dismissed, which releases the slot (and with
+        // it the freeze gate) on the main actor. Calling the delegate here too would leave UIKit's
+        // own call to land later and close the next press's preview under it.
         let free = try await waitUntil {
             let free = AttachmentQuickLook.reservePresentation()
             if free { AttachmentQuickLook.cancelReservedPresentation() }
