@@ -80,6 +80,10 @@ struct ChatHeaderPushTests {
     @Test("The opened chat's header is in the bar on every frame of the push, never naming the user",
           arguments: [false, true])
     func headerDuringPush(group: Bool) async throws {
+        try await HostedAccessibility.withAutomation { try await headerDuringPushBody(group: group) }
+    }
+
+    private func headerDuringPushBody(group: Bool) async throws {
         let saved = ChatSummaryQueueTests.SavedChatViewState()
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         defer {
@@ -113,7 +117,10 @@ struct ChatHeaderPushTests {
         #expect(nav.viewControllers.count == 1, "control: the list screen is up")
 
         func names() -> [String] {
-            HostedAccessibility.labelsAndValues(of: ChatHeaderView.namesId, in: controller.view).compactMap { $0.label }
+            HostedAccessibility.labelsAndValues(of: ChatHeaderView.namesId, in: window).compactMap { $0.label }
+        }
+        func showsBubble() -> Bool {
+            HostedAccessibility.identifiers(in: window).contains(ChatBubbleView.bubbleId)
         }
 
         // The row's tap: the open is pushed, animated, as the inbox pushes it.
@@ -126,14 +133,16 @@ struct ChatHeaderPushTests {
         try #require(started, "control: the push runs as an animated transition")
 
         var duringPush: [[String]] = []
+        var bubbleDuringPush = false
         while nav.transitionCoordinator != nil, duringPush.count < 400 {
             duringPush.append(names())
+            bubbleDuringPush = bubbleDuringPush || showsBubble()
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(duringPush.count >= 3, "control: the push was sampled while it ran (\(duringPush.count) samples)")
 
         let missing = duringPush.filter { $0.isEmpty }.count
-        #expect(missing == 0, "the header is in the bar on every frame of the push: missing on \(missing) of \(duringPush.count)")
+        #expect(missing == 0, "the header is in the bar on every frame of the push: missing on \(missing) of \(duringPush.count) (a bubble showed during the push: \(bubbleDuringPush))")
         let shown = duringPush.flatMap { $0 }
         let namesAlex = shown.allSatisfy { $0.contains("Alex") }
         #expect(namesAlex, "the header names who the chat is with: \(Set(shown))")
