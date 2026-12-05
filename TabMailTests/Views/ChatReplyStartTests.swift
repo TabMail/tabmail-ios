@@ -102,11 +102,16 @@ struct ChatReplyStartTests {
     }
 
     /// The open as the inbox's selection makes it, inside a stack a test can push over: the chat
-    /// is the stack's root, or (`pushesChat`) pushed over a list as the app pushes it.
+    /// is the stack's root, or (`pushesChat`) pushed over a list with `navigationDestination`. That
+    /// is a NavigationStack stand-in for the app's push: the app's compact `NavigationSplitView`
+    /// driven by `List(selection:)` (ADR-IOS-054, whose spurious `onDisappear` would drop a request)
+    /// is not hosted here.
     private struct Host: View {
         @Bindable var cover: Cover
         let messageId: String
         let pushesChat: Bool
+        /// The iPad list's own sheet beside the detail, as the detail column reads it.
+        let listPresentation: ListPresentationState?
         let ended: () -> Void
 
         var body: some View {
@@ -125,6 +130,7 @@ struct ChatReplyStartTests {
                 .navigationDestination(isPresented: $cover.pushed) {
                     Text(ChatReplyStartTests.otherScreen)
                 }
+                .environment(\.listPresentationBesideDetail, listPresentation)
         }
     }
 
@@ -173,6 +179,7 @@ struct ChatReplyStartTests {
     /// Opens the email's chat as the selection opens it and runs `body`; every exit gives the
     /// queue and the settings back as they were.
     private func withChat<T>(ready: Bool, startsReply: Bool, pushesChat: Bool = false,
+                             listPresentation: ListPresentationState? = nil,
                              _ body: @MainActor (Chat) async throws -> T) async throws -> T {
         let saved = ChatSummaryQueueTests.SavedChatViewState()
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
@@ -200,7 +207,7 @@ struct ChatReplyStartTests {
         }
         do {
             let result = try await runChat(pool: pool, saved: saved, ready: ready, startsReply: startsReply,
-                                           pushesChat: pushesChat, body)
+                                           pushesChat: pushesChat, listPresentation: listPresentation, body)
             await queue.clearForTesting()
             await queue.setDispatchSuppressedForTesting(false)
             return result
@@ -213,18 +220,18 @@ struct ChatReplyStartTests {
 
     private func runChat<T>(
         pool: DatabasePool, saved: ChatSummaryQueueTests.SavedChatViewState, ready: Bool, startsReply: Bool,
-        pushesChat: Bool, _ body: @MainActor (Chat) async throws -> T
+        pushesChat: Bool, listPresentation: ListPresentationState?, _ body: @MainActor (Chat) async throws -> T
     ) async throws -> T {
         saved.setChatView(on: true)
         _ = try FolderEpochTestFixture.makeAccount(id: Self.account, provider: .gmail, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: Self.account, path: "INBOX", role: .inbox, pool: pool)
         let email = Self.header(ready: ready)
         // An attached email, whose chip opens the email's card.
-        var body = MessageBody(contentKey: ContentKey(rawValue: email.id), htmlContent: "<p>Lunch on Tuesday?</p>")
+        var messageBody = MessageBody(contentKey: ContentKey(rawValue: email.id), htmlContent: "<p>Lunch on Tuesday?</p>")
         let attached = [AttachmentInfo(filename: Self.attachedName, contentType: "message/rfc822", section: "2",
                                        size: 10, encoding: nil)]
-        body.attachmentsJSON = String(decoding: try JSONEncoder().encode(attached), as: UTF8.self)
-        let bodyRow = body
+        messageBody.attachmentsJSON = String(decoding: try JSONEncoder().encode(attached), as: UTF8.self)
+        let bodyRow = messageBody
         try await pool.write { db in
             try email.insert(db)
             try bodyRow.insert(db)
@@ -236,7 +243,8 @@ struct ChatReplyStartTests {
         let cover = Cover()
         cover.startsReply = startsReply
         var chatRef: Chat?
-        let host = Host(cover: cover, messageId: email.id, pushesChat: pushesChat) { chatRef?.ended += 1 }
+        let host = Host(cover: cover, messageId: email.id, pushesChat: pushesChat,
+                        listPresentation: listPresentation) { chatRef?.ended += 1 }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
@@ -422,7 +430,8 @@ struct ChatReplyStartTests {
 
     // MARK: - 1b. Pushed, and asked again
 
-    @Test("A chat pushed as the app pushes it opens the tap's card for the Reply tag")
+    /// A NavigationStack push (`Host`), standing in for the app's split-view push.
+    @Test("A chat pushed over a list opens the tap's card for the Reply tag")
     func pushedChatOpensTheCard() async throws {
         try await HostedAccessibility.withAutomation {
             try await withChat(ready: true, startsReply: true, pushesChat: true) { chat in
@@ -534,11 +543,111 @@ struct ChatReplyStartTests {
                 try await Self.waitUntil { chat.ended == 1 }
                 #expect(chat.ended == 1, "the user's own words end the request")
                 try await Self.writeSuggestion(chat)
+                // The field's send ended (nothing written): the row is the AI Suggestion again, ready
+                // to be tapped, so a waiting request would open its card now.
+                try await Self.waitUntil { Self.ghost(in: chat.view) != nil }
+                #expect(Self.ghost(in: chat.view) != nil, "control: the AI Suggestion shows, ready")
                 let opened = try await Self.waitUntil(seconds: 3) { chat.presented != nil }
                 #expect(!opened, "no card: the user already answered in their own words")
                 #expect(ChatThreadView.openedSuggestionForTesting == nil, "nothing opened the card")
                 #expect(chat.ended == 1, "told once")
             }
         }
+    }
+
+    // MARK: - 5. What the chat reads the request against
+
+    @Test("A newer email arriving before the suggestion is ready ends the request: no card for its suggestion")
+    func newerEmailEndsTheRequest() async throws {
+        try await HostedAccessibility.withAutomation {
+            try await withChat(ready: false, startsReply: true) { chat in
+                #expect(Self.ghost(in: chat.view) == nil, "control: no AI Suggestion yet")
+                var newer = MessageHeader(
+                    messageId: "reply-start-2", subject: "Re: Lunch plans", from: "Sam Lee <sam@example.com>",
+                    fromAddress: "sam@example.com", to: "me@example.com", date: Date(),
+                    snippet: "Or Wednesday?",
+                    folderId: MessageIdentity.folderId(accountId: Self.account, folderPath: "INBOX"),
+                    accountId: Self.account, folderPath: "INBOX", isInInbox: true)
+                newer.rfc822MessageId = "<reply-start-2@example.com>"
+                newer.inReplyTo = chat.email.rfc822MessageId
+                newer.headerComplete = true
+                newer.bodyComplete = true
+                newer.isRead = true
+                newer.summaryTextMessage = "Or Wednesday?"
+                newer.cachedReply = Self.fullReply
+                newer.replyTextMessage = Self.ready
+                let row = newer
+                try await chat.pool.write { db in
+                    try row.insert(db)
+                    try MessageBody(contentKey: ContentKey(rawValue: row.id), htmlContent: "<p>Or Wednesday?</p>").insert(db)
+                }
+                // Announced as a mail merge announces new mail.
+                NotificationCenter.default.post(name: .nseMergeDidCommit, object: nil)
+                try await Self.waitUntil { Self.labels(chat.view).contains { $0.contains("Or Wednesday?") } }
+                #expect(Self.labels(chat.view).contains { $0.contains("Or Wednesday?") }, "control: the newer email joined the chat")
+                // Its suggestion is ready and shows: a request bound to it would open the card now.
+                try await Self.waitUntil { Self.ghost(in: chat.view) != nil }
+                #expect(Self.ghost(in: chat.view) != nil, "control: the newer email's AI Suggestion shows, ready")
+                let opened = try await Self.waitUntil(seconds: 2) { chat.presented != nil }
+                #expect(!opened, "no card: the request was for the email the chat landed on")
+                #expect(ChatThreadView.openedSuggestionForTesting == nil, "nothing opened the card")
+                try await Self.waitUntil { chat.ended == 1 }
+                #expect(chat.ended == 1, "the newer email ends the request")
+            }
+        }
+    }
+
+    @Test("The iPad list's own sheet up beside the chat ends the request: no card when the suggestion shows")
+    func listSheetEndsTheRequest() async throws {
+        let list = ListPresentationState()
+        list.isUp = true
+        try await HostedAccessibility.withAutomation {
+            try await withChat(ready: false, startsReply: true, listPresentation: list) { chat in
+                #expect(Self.ghost(in: chat.view) == nil, "control: no AI Suggestion yet")
+                try await Self.writeSuggestion(chat)
+                try await Self.waitUntil { Self.ghost(in: chat.view) != nil }
+                #expect(Self.ghost(in: chat.view) != nil, "control: the AI Suggestion shows, ready")
+                let opened = try await Self.waitUntil(seconds: 2) { chat.presented != nil }
+                #expect(!opened, "no card: the list's sheet is up beside the chat")
+                #expect(ChatThreadView.openedSuggestionForTesting == nil, "nothing opened the card")
+                #expect(chat.ended == 1, "the list's sheet ends the request")
+            }
+        }
+    }
+
+    @Test("A compose up elsewhere ends the request: no card when the suggestion shows")
+    func composeElsewhereEndsTheRequest() async throws {
+        let router = AgentToolRouter.shared
+        try await HostedAccessibility.withAutomation {
+            try await withChat(ready: false, startsReply: true) { chat in
+                #expect(Self.ghost(in: chat.view) == nil, "control: no AI Suggestion yet")
+                router.composePresentationDidBegin()
+                #expect(ChatNewEmailCover.composeOrPreviewIsUp, "control: a compose is up")
+                try await Self.writeSuggestion(chat)
+                try await Self.waitUntil { Self.ghost(in: chat.view) != nil }
+                #expect(Self.ghost(in: chat.view) != nil, "control: the AI Suggestion shows, ready")
+                router.composePresentationDidEnd()
+                // The chat reads again with the compose gone: the request already ended.
+                NotificationCenter.default.post(name: .messageDataDidChange, object: chat.email.id)
+                let opened = try await Self.waitUntil(seconds: 2) { chat.presented != nil }
+                #expect(!opened, "no card: a compose was up when the suggestion showed")
+                #expect(ChatThreadView.openedSuggestionForTesting == nil, "nothing opened the card")
+                #expect(chat.ended == 1, "the compose ends the request")
+            }
+        }
+    }
+
+    private static func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    @Test("The chat reads the request against its landing and its newest email")
+    func requestInputWiring() throws {
+        let chat = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
+        #expect(chat.contains("ChatReplyStart.Input( landed: didInitialScroll && isOnScreen, newestId: thread.newest?.id,"),
+                "landed only once the first scroll settled and the chat is on screen; bound to the newest email")
     }
 }

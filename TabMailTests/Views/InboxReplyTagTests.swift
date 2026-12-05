@@ -144,6 +144,15 @@ struct InboxReplyTagTests {
     @Test("The open carries the request into the chat; today's detail keeps its Reply All")
     func theOpenCarriesTheRequest() throws {
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
+        // The list side: the request's binding reaches the app's one inbox (its default is for
+        // previews and tests only, so a dropped argument would still compile).
+        #expect(navigation.contains("MailContentColumn(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular)"),
+                "the navigation hands the request's binding to the content column")
+        #expect(navigation.contains("InboxColumnResolver(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside)"),
+                "the content column hands it to the inbox resolver")
+        #expect(navigation.contains("InboxView(title: title, folders: matchingFolders, selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside)"),
+                "the resolver hands it to the inbox")
+        #expect(navigation.components(separatedBy: "InboxView(").count - 1 == 1, "the navigation's only inbox")
         #expect(navigation.contains("startsReply: messageId == replyStartId, replyStartEnded: { if replyStartId == messageId { replyStartId = nil } })"),
                 "the selected email's open starts the reply it was asked for, and clears the request once told it ended")
         #expect(navigation.contains("replyStartId = MessageDetailViewModel.keptAfterSelecting(newId, held: replyStartId)"),
