@@ -342,17 +342,23 @@ struct ChatReplyFieldTests {
 
     // MARK: - 5. Dictation
 
-    @Test("Dictation starts by itself only with the preference on and never in the chat's reply field",
+    @Test("Dictation starts by itself only with the preference on; in the chat's reply field only where the chat listens",
           arguments: [false, true], [false, true])
     func autoListens(autoDictation: Bool, inChat: Bool) {
-        #expect(DynamicIslandChat.autoListens(autoDictation: autoDictation, inChat: inChat) == (autoDictation && !inChat))
+        for chatListens in [false, true] {
+            let listens = DynamicIslandChat.autoListens(autoDictation: autoDictation, inChat: inChat, chatListens: chatListens)
+            #expect(listens == (autoDictation && (!inChat || chatListens)), "chat listens \(chatListens)")
+        }
     }
 
     @Test("Both automatic dictation starts ask the one rule, and nothing else starts dictation by itself")
     func autoListenWiring() throws {
         let text = try Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
-        #expect(Self.count("Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil)", in: text) == 2,
-                "the open and the after-the-agent's-turn starts")
+        #expect(Self.count("Self.autoListens(", in: text) == 2, "the start on open and the start after the agent's turn")
+        #expect(Self.count("Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: replyField?.listensOnOpen == true)", in: text) == 1,
+                "the start on open: in the chat only on the user's drag-open (ios#1746)")
+        #expect(Self.count("Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: !startsNothing)", in: text) == 1,
+                "the start after the agent's turn: in the chat too, after an answer in the open panel (ios#1746)")
         #expect(Self.count("startDictation(auto: true)", in: text) == 3, "those two and the prompt's Enable; no other automatic start")
         #expect(Self.count("} else if !dictationPromptShown && !TutorialCoordinator.shared.isRunning && replyField == nil {", in: text) == 1,
                 "the prompt whose Enable starts dictation never shows in the chat")
@@ -1630,8 +1636,11 @@ struct ChatReplyFieldTests {
         #expect(Self.count("chatExpanded", in: moved) == 0, "a move only swells the field")
         // A cancelled drag resets too, so the field never stays swollen; only a finished drag opens.
         let ended = try Self.body(of: "private func fieldDragEnded(_ drag: ChatHorizontalPan.Sample, finished: Bool) {", in: chat)
-        #expect(Self.count("let opens = finished && ChatFieldDrag.opens(letGo: drag)", in: ended) == 1)
-        #expect(Self.count("withAnimation(Self.pillSpring) { fieldDrag.progress = ChatFieldDrag.Progress() if opens { chatExpanded = true } }", in: ended) == 1)
+        #expect(Self.count("let letGo = ChatFieldDrag.opening(drag, finished: finished, tutorialRunning: TutorialCoordinator.shared.isRunning)", in: ended) == 1)
+        #expect(Self.count("withAnimation(Self.pillSpring) { fieldDrag.progress = ChatFieldDrag.Progress() if letGo.opens { panelOpenedByUser = letGo.listens chatExpanded = true } }", in: ended) == 1)
+        let dragRule = try Self.source("TabMail/Views/Chat/ChatFieldBarRow.swift")
+        #expect(Self.count("-> (opens: Bool, listens: Bool) { let open = finished && Self.opens(letGo: drag) return (open, open && !tutorialRunning) }", in: dragRule) == 1,
+                "only a finished drag that reaches the open distance opens, and it listens outside the tutorial")
         // The freeze, under its own id, from the gesture state, so a cancelled drag releases.
         #expect(Self.count(".modifier(ChatFieldDrag.Watch(model: fieldDrag) { fieldDragChanged($0) })", in: chat) == 1)
         let dragModifiers = try Self.source("TabMail/Views/Chat/ChatFieldBarRow.swift")
@@ -1664,7 +1673,7 @@ struct ChatReplyFieldTests {
         // VoiceOver opens the panel with a named action on the text field it focuses, offered only
         // while the panel is closed, never on the field's container.
         #expect(ChatViewConfig.showChatActionName == "Show TabMail chat")
-        #expect(Self.count("showChat: opensPanel ? { withAnimation(Self.pillSpring) { chatExpanded = true } } : nil", in: chat) == 1)
+        #expect(Self.count("showChat: opensPanel ? { withAnimation(Self.pillSpring) { panelOpenedByUser = !TutorialCoordinator.shared.isRunning chatExpanded = true } } : nil", in: chat) == 1)
         #expect(Self.count("Button(ChatViewConfig.showChatActionName)", in: chat) == 0, "not on the container")
         let bar = try Self.source("TabMail/Views/Inbox/DynamicIslandChat+ReplyField.swift")
         // One helper, only while the panel is closed.

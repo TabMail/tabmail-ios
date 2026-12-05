@@ -120,6 +120,10 @@ struct DynamicIslandChat: View {
     private let networkMonitor = NetworkMonitor.shared
     @AppStorage(AIService.optOutAllAIKey, store: AIService.optOutStore) private var optOutAllAI = false
     @State private var autoStartTask: Task<Void, Never>?
+    /// In the chat view, this turn's end starts no dictation (ios#1746): its answer came with the
+    /// panel closed and raised it, or it was the closed field's compose, not an answer in the panel.
+    /// Set during the turn, read and cleared when the turn ends.
+    @State private var turnEndStartsNothing = false
     /// `composeHostCovered` as the pill's own state, so the after-answer restart's delayed start
     /// reads the host's cover state when it fires: the task holds a copy of this view, whose `let`
     /// keeps the value from when the task was made, while `@State` reads its live storage.
@@ -726,13 +730,18 @@ struct DynamicIslandChat: View {
                     }
                 }
 
-                if Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil) {
+                if Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil,
+                                    chatListens: replyField?.listensOnOpen == true) {
                     // Start dictation after the animation fully settles.
-                    // (Never in the chat view: there the mic listens only when tapped.)
+                    // (In the chat view only when the user dragged the panel open: any other
+                    // opening there, such as an answer raising it, starts nothing on open.)
                     // Task is stored so collapse cancels it (prevents a double start).
                     autoStartTask = Task {
                         try? await Task.sleep(for: .milliseconds(800))
                         guard !Task.isCancelled, isExpanded, !isTextFieldFocused else { return }
+                        #if DEBUG
+                        if let hook = Self._autoStartHook { hook(); return }
+                        #endif
                         startDictation(auto: true)
                     }
                 } else if !dictationPromptShown && !TutorialCoordinator.shared.isRunning && replyField == nil {
@@ -831,9 +840,14 @@ struct DynamicIslandChat: View {
                 }
                 return
             }
-            guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil), isExpanded, !isTextFieldFocused else {
+            let startsNothing = turnEndStartsNothing
+            turnEndStartsNothing = false
+            // In the chat view too, after an answer in the open panel (ios#1746), but not after an
+            // answer that raised the panel or the closed field's compose. (Never under a card or
+            // sheet: the cover checks below, #1747.)
+            guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: !startsNothing), isExpanded, !isTextFieldFocused else {
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — replyField=\(replyField != nil) autoDictation=\(autoDictation) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused)")
+                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — replyField=\(replyField != nil) autoDictation=\(autoDictation) startsNothing=\(startsNothing) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused)")
                 }
                 return
             }
@@ -867,8 +881,18 @@ struct DynamicIslandChat: View {
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: calling startDictation")
                 }
+                #if DEBUG
+                if let hook = Self._autoStartHook { hook(); return }
+                #endif
                 startDictation(auto: true)
             }
+        }
+        .onChange(of: composeHostCovered) { _, covered in
+            // A card or sheet coming up over the chat during an automatic start's wait cancels it:
+            // the start on the drag-open checks no cover when it fires (the after-answer one does).
+            guard covered, replyField != nil else { return }
+            autoStartTask?.cancel()
+            autoStartTask = nil
         }
         .task {
             guard isInboxChat else { return }
@@ -1592,11 +1616,22 @@ struct DynamicIslandChat: View {
     /// by a tap on the mic. The on-device recognizer asks for permission on a tap only: an auto-start
     /// runs when speech recognition and the microphone are both already granted, else it does nothing.
     /// Whether dictation starts by itself, on open and after the agent's turn: only with the
-    /// auto-dictation preference on, and never in the chat view's reply field, where the mic
-    /// listens only when tapped. The ONE decision both automatic starts ask.
-    static func autoListens(autoDictation: Bool, inChat: Bool) -> Bool {
-        autoDictation && !inChat
+    /// auto-dictation preference on. In the chat view's reply field only where the chat listens
+    /// (`chatListens`, ios#1746): on open, when the user opened the panel by dragging the field up
+    /// or with its VoiceOver equivalent (`ChatReplyField.listensOnOpen`), never on another opening
+    /// (an answer raising the panel, a notification); after the agent's turn, when it answered in
+    /// the open panel, as in the inbox's pill, not when its answer raised the panel nor after the
+    /// closed field's compose (`turnEndStartsNothing`). The ONE decision both automatic starts ask.
+    nonisolated static func autoListens(autoDictation: Bool, inChat: Bool, chatListens: Bool) -> Bool {
+        autoDictation && (!inChat || chatListens)
     }
+
+    #if DEBUG
+    /// Test seam: told in place of an automatic start (on open, after the agent's turn) once its
+    /// wait is over, so a hosted test sees the start without opening the microphone; nil starts
+    /// dictation.
+    @MainActor static var _autoStartHook: (@MainActor () -> Void)?
+    #endif
 
     private func startDictation(auto: Bool = false) {
         // Auto-start follows the mic button: while it is off, nothing starts.
@@ -1840,6 +1875,9 @@ struct DynamicIslandChat: View {
         compose: @escaping @MainActor (ToolInvocation) async -> ChatFieldCompose.Written,
         ended: @escaping @MainActor (ChatFieldCompose.Written?) -> Void
     ) {
+        // The closed field writes the user's email: not an answer in the panel, so its end starts
+        // no dictation, even with the panel opened meanwhile.
+        turnEndStartsNothing = true
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
@@ -2958,6 +2996,8 @@ struct DynamicIslandChat: View {
                 ))
                 BackgroundSyncLogger.logDebug("[AIChatRender] chatMessages appended (count=\(chatMessages.count)), about to set isWorking=false")
                 if !isExpanded {
+                    // In the chat, this answer raises the panel; the turn's end starts nothing.
+                    if replyField != nil { turnEndStartsNothing = true }
                     if let onAgentReply {
                         // Parent view handles the toast (InboxView, ComposeView)
                         onAgentReply(displayText)
@@ -3098,6 +3138,8 @@ struct DynamicIslandChat: View {
                     animate: true
                 ))
                 if !isExpanded {
+                    // In the chat, this answer raises the panel; the turn's end starts nothing.
+                    if replyField != nil { turnEndStartsNothing = true }
                     if let onAgentReply {
                         onAgentReply(displayText)
                     } else {
