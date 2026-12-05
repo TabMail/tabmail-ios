@@ -145,6 +145,45 @@ struct ChatContactPhotoAvatarTests {
         #expect(log.all.count == 2, "looked up again after the change: \(log.all)")
     }
 
+    @Test("Avatars asking for one address while its lookup runs share that one lookup")
+    func concurrentAsksShareOneLookup() async throws {
+        let log = LookupLog()
+        let release = DispatchSemaphore(value: 0)
+        let data = Self.photoData()
+        let store = ContactPhotoStore(
+            isAuthorized: { true },
+            lookup: { address in
+                log.record(address)
+                if log.all.count == 1 { release.wait() }
+                return data
+            },
+            notificationCenter: NotificationCenter()
+        )
+        let first = Task { await store.photo(for: "alex@example.com") }
+        for _ in 0..<100 where log.all.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(log.all.count == 1, "control: the first lookup is running")
+        let second = Task { await store.photo(for: "alex@example.com") }
+        // The second ask runs on the main actor while the first lookup is held.
+        try await Task.sleep(for: .milliseconds(50))
+        release.signal()
+        let firstPhoto = await first.value
+        let secondPhoto = await second.value
+        #expect(firstPhoto != nil)
+        #expect(secondPhoto != nil)
+        #expect(log.all.count == 1, "one lookup for both asks: \(log.all)")
+    }
+
+    @Test("An empty address is not looked up", arguments: ["", "   "])
+    func emptyAddressNotLookedUp(address: String) async {
+        let log = LookupLog()
+        let store = Self.store(log: log, photos: ["": Self.photoData()])
+        let photo = await store.photo(for: address)
+        #expect(photo == nil)
+        #expect(log.all.isEmpty)
+    }
+
     @Test("The memory holds at most the config's number of addresses")
     func memoryIsBounded() async {
         let log = LookupLog()
@@ -173,6 +212,11 @@ struct ChatContactPhotoAvatarTests {
             }
         }
         #expect(store.contains("CNContactStore.authorizationStatus(for: .contacts)"))
+        // The shipped store's gate is the real access status, not an always-yes seam.
+        #expect(store.contains("isAuthorized: @escaping @Sendable () -> Bool = ContactPhotoStore.accessGranted,"))
+        #expect(store.contains("guard !key.isEmpty, isAuthorized() else { return nil }"))
+        // A reused view shows a photo only for the address it was found for.
+        #expect(avatar.contains("if let loaded, loaded.address == person.address { return loaded.image }"))
         #expect(store.contains("lookup: @escaping @Sendable (String) -> Data? = CNContactStoreHelper.thumbnailImageData(forEmail:)"))
         #expect(store.contains("Task.detached(priority: .utility)"))
         #expect(helper.contains("CNContact.predicateForContacts(matchingEmailAddress: address)"))
