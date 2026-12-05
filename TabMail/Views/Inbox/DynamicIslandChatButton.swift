@@ -109,7 +109,7 @@ struct DynamicIslandChat: View {
     /// its session.
     @State private var newEmailSession: String?
     @State private var inputSelection: TextSelection?
-    @State private var dictation = DictationController()
+    @State private var dictation = Self.makeDictation()
     /// Dictation for a user opted out of AI: Apple's recognition on this iPhone only (`PillDictationMode`).
     @State private var speech = OnDeviceSpeechRecognizer()
     /// The speech and microphone permissions, read again when the app becomes active (the user may
@@ -122,7 +122,7 @@ struct DynamicIslandChat: View {
     @State private var autoStartTask: Task<Void, Never>?
     /// In the chat view, this turn's end starts no dictation (ios#1746): its answer came with the
     /// panel closed and raised it, or it was the closed field's compose, not an answer in the panel.
-    /// Set during the turn, read and cleared when the turn ends.
+    /// Set during the turn, read and cleared when the turn ends; a turn in the panel starts with it cleared.
     @State private var turnEndStartsNothing = false
     /// `composeHostCovered` as the pill's own state, so the after-answer restart's delayed start
     /// reads the host's cover state when it fires: the task holds a copy of this view, whose `let`
@@ -888,11 +888,15 @@ struct DynamicIslandChat: View {
             }
         }
         .onChange(of: composeHostCovered) { _, covered in
-            // A card or sheet coming up over the chat during an automatic start's wait cancels it:
-            // the start on the drag-open checks no cover when it fires (the after-answer one does).
-            guard covered, replyField != nil else { return }
+            // A card or sheet coming up over the host, in every pill (ios#1752): a waiting automatic
+            // start is cancelled (the start on open checks no cover when it fires; the after-answer
+            // one does), and a live dictation ends, as when the field takes focus: its words still
+            // land in the input.
+            guard covered else { return }
             autoStartTask?.cancel()
             autoStartTask = nil
+            dictation.finish()
+            speech.stop()
         }
         .task {
             guard isInboxChat else { return }
@@ -1631,7 +1635,19 @@ struct DynamicIslandChat: View {
     /// wait is over, so a hosted test sees the start without opening the microphone; nil starts
     /// dictation.
     @MainActor static var _autoStartHook: (@MainActor () -> Void)?
+
+    /// Test seam: makes the pill's dictation in place of the real one (the microphone), so a hosted
+    /// test can drive a dictation that listens; nil makes the real one.
+    @MainActor static var _makeDictation: (@MainActor () -> DictationController)?
     #endif
+
+    /// The pill's dictation (`@State dictation`).
+    private static func makeDictation() -> DictationController {
+        #if DEBUG
+        if let make = _makeDictation { return make() }
+        #endif
+        return DictationController()
+    }
 
     private func startDictation(auto: Bool = false) {
         // Auto-start follows the mic button: while it is off, nothing starts.
@@ -2809,6 +2825,9 @@ struct DynamicIslandChat: View {
 
         // Show only the user's raw text in chat bubble (not the enriched prefix)
         chatMessages.append(ChatMessage(role: .user, content: text, timestamp: Date()))
+        // A turn in the panel starts unmarked (ios#1746): only its own answer, if it comes with the
+        // panel closed, marks it.
+        turnEndStartsNothing = false
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
@@ -3074,6 +3093,8 @@ struct DynamicIslandChat: View {
     private func resumeAgentChat() {
         guard !isWorking, let resume = pendingResume else { return }
         pendingResume = nil  // hide the affordance; re-armed on failure
+        // A new turn starts unmarked, as in `sendAgentChat`.
+        turnEndStartsNothing = false
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()

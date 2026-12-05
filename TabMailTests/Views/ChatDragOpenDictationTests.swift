@@ -85,8 +85,10 @@ struct ChatDragOpenDictationRuleTests {
         #expect(raised == 2, "both answer paths mark an answer that comes with the chat's panel closed")
         let fieldCompose = Self.count("turnEndStartsNothing = true isWorking = true", in: pill)
         #expect(fieldCompose == 1, "the closed field's compose marks its turn")
-        let cancel = Self.count("guard covered, replyField != nil else { return } autoStartTask?.cancel() autoStartTask = nil", in: pill)
-        #expect(cancel == 1, "a card or sheet coming up over the chat cancels a waiting start")
+        let unmarked = Self.count("turnEndStartsNothing = false isWorking = true", in: pill)
+        #expect(unmarked == 2, "a turn in the panel (a send, a resume) starts unmarked, so no earlier turn's mark silences its answer")
+        let cancel = Self.count("guard covered else { return } autoStartTask?.cancel() autoStartTask = nil dictation.finish() speech.stop() }", in: pill)
+        #expect(cancel == 1, "in every pill, a card or sheet coming up cancels a waiting start and ends a live dictation")
     }
 }
 
