@@ -120,6 +120,10 @@ struct DynamicIslandChat: View {
     private let networkMonitor = NetworkMonitor.shared
     @AppStorage(AIService.optOutAllAIKey, store: AIService.optOutStore) private var optOutAllAI = false
     @State private var autoStartTask: Task<Void, Never>?
+    /// `composeHostCovered` as the pill's own state, so the after-answer restart's delayed start
+    /// reads the host's cover state when it fires: the task holds a copy of this view, whose `let`
+    /// keeps the value from when the task was made, while `@State` reads its live storage.
+    @State private var hostCoveredNow = false
     /// Send was tapped while dictating: the dictation's text is sent as soon as it lands.
     @State private var sendWhenDictated = false
     @State var workingStatus = ""
@@ -808,6 +812,9 @@ struct DynamicIslandChat: View {
             fieldSending = false
             withAnimation(expandSpring) { isExpanded = true }
         }
+        .onChange(of: composeHostCovered, initial: true) { _, covered in
+            hostCoveredNow = covered
+        }
         .onChange(of: isWorking) { wasWorking, nowWorking in
             if wasWorking && !nowWorking {
                 fieldSending = false
@@ -836,15 +843,24 @@ struct DynamicIslandChat: View {
                 }
                 return
             }
+            // A covered view stays mounted: under its host's sheet or cover (the compose card an
+            // answer just opened, a Move sheet) the pill must not record (#1747).
+            guard !composeHostCovered else {
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — the host's sheet or cover is up")
+                }
+                return
+            }
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: scheduling delayed start (800ms)")
             }
             autoStartTask?.cancel()
             autoStartTask = Task {
                 try? await Task.sleep(for: .milliseconds(800))
-                guard !Task.isCancelled, isExpanded, !isTextFieldFocused else {
+                // Read at fire time: `hostCoveredNow` is live state (see its declaration).
+                guard !Task.isCancelled, isExpanded, !isTextFieldFocused, !hostCoveredNow else {
                     if DebugModeManager.isLoggingEnabled() {
-                        BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: delayed task aborted — cancelled=\(Task.isCancelled) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused)")
+                        BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: delayed task aborted — cancelled=\(Task.isCancelled) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused) hostCovered=\(hostCoveredNow)")
                     }
                     return
                 }
