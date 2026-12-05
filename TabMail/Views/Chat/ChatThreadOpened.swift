@@ -77,14 +77,16 @@ final class ChatThreadHeader {
 /// chat (`MessageOpenView`) takes the read in place of reading again after it shows, so its first
 /// frame already has what the read found. While a read runs, its row keeps its selected look
 /// (`pendingId`). One open at a time: a later tap, or the list going away, drops the earlier one
-/// (the last tap wins, nothing is queued).
+/// (the last tap wins, nothing is queued). The finished read is held for as long as its open is the
+/// selection (`selectionChanged`): on iPhone the collapsed split view builds the chat again for the
+/// same open (ADR-IOS-054), and the chat built again takes the same read.
 @MainActor @Observable
 final class ChatOpenPreparation {
     static let shared = ChatOpenPreparation()
 
     /// The email whose chat is being read for an open, until its read ends or a later open drops it.
     private(set) var pendingId: String?
-    /// The finished read, until the chat for its email takes it (`take`) or a later open replaces it.
+    /// The finished read, while its open is the selection, until a later open replaces it.
     @ObservationIgnored private var prepared: (id: String, opened: ChatThreadOpened)?
     @ObservationIgnored private var task: Task<Void, Never>?
 
@@ -92,7 +94,6 @@ final class ChatOpenPreparation {
     /// unless a later open or `cancel` came first.
     func open(_ messageId: String, then open: @escaping @MainActor () -> Void) {
         task?.cancel()
-        prepared = nil
         pendingId = messageId
         task = Task {
             let opened = await ChatThreadOpened.read(messageId: messageId)
@@ -111,14 +112,14 @@ final class ChatOpenPreparation {
         pendingId = nil
     }
 
-    /// The finished read for `messageId`'s chat, if the last open read it; it stays until the chat
-    /// that shows it has appeared (`taken`), since SwiftUI may build the chat more than once first.
+    /// The finished read for `messageId`'s chat, if the last open read it and is still the selection.
     func read(for messageId: String) -> ChatThreadOpened? {
         prepared?.id == messageId ? prepared?.opened : nil
     }
 
-    /// The chat showing `viewModel` has appeared: the read it took is no longer held.
-    func taken(_ viewModel: MessageDetailViewModel) {
-        if prepared?.opened.viewModel === viewModel { prepared = nil }
+    /// The selection is now `selectedId` (`MailNavigationView`): a read held for another open is let
+    /// go, as the open it was for has ended (the user went back or opened another email).
+    func selectionChanged(to selectedId: String?) {
+        if let prepared, prepared.id != selectedId { self.prepared = nil }
     }
 }

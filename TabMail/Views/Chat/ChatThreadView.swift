@@ -454,7 +454,6 @@ struct ChatThreadView: View {
             #endif
             viewModel.isViewVisible = true
             isOnScreen = true
-            ChatOpenPreparation.shared.taken(viewModel)
             Task { await viewModel.loadBody() }
         }
         .onDisappear {

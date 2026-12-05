@@ -18,7 +18,8 @@ import UIKit
 ///   emails and their context, while the body is still on its way (`readBeforeTheSlideHasTheThread`),
 ///   and a thread read that ends without its emails still ends it, so a tap never stays without a
 ///   chat (`aThreadReadThatEndsEmptyStillOpens`).
-/// - The last tap wins: an earlier tap's open, and the Reply tag's request with it, never happens
+/// - The last tap wins: an earlier tap's open, and the Reply tag's request with it, never happens;
+///   the read is held while its open is the selection and let go once it is not
 ///   (`theLastTapWins`, `theListGoingAwayDropsTheOpen`).
 /// - Every frame of the push already has the subject line, the bubbles and the field, never the
 ///   spinner (`everyFrameOfThePushHasTheChat`).
@@ -203,9 +204,14 @@ struct ChatOpenReadFirstTests {
         #expect(preparation.read(for: earlier.id) != nil, "the later open's chat gets its read")
         #expect(preparation.read(for: opened.id) == nil, "the earlier open's read is gone")
 
-        // The chat that shows the read takes it.
-        if let read = preparation.read(for: earlier.id) { preparation.taken(read.viewModel) }
-        #expect(preparation.read(for: earlier.id) == nil, "a read is held only until its chat has appeared")
+        // The read stays while its open is the selection, so a chat built again for the same open
+        // (the collapsed split view, ADR-IOS-054) takes the same read; the open ending lets it go.
+        let first = preparation.read(for: earlier.id)?.viewModel
+        preparation.selectionChanged(to: earlier.id)
+        let kept = preparation.read(for: earlier.id)?.viewModel
+        #expect(kept != nil && kept === first, "the read stays while its open is the selection")
+        preparation.selectionChanged(to: nil)
+        #expect(preparation.read(for: earlier.id) == nil, "going back lets the read go")
     }
 
     @Test("The list going away during the read drops the open")
@@ -338,6 +344,8 @@ struct ChatOpenReadFirstTests {
         #expect(withoutSubject == 0, "every frame has the subject line: missing on \(withoutSubject) of \(frames.count)")
         let withoutField = frames.filter { !$0.field }.count
         #expect(withoutField == 0, "every frame has the field: missing on \(withoutField) of \(frames.count)")
-        #expect(ChatOpenPreparation.shared.read(for: opened.id) == nil, "the chat took the read once it appeared")
+        let shown = ChatOpenPreparation.shared.read(for: opened.id)
+        #expect(shown != nil, "control: the open's read is held while it is the selection")
+        ChatOpenPreparation.shared.selectionChanged(to: nil)
     }
 }

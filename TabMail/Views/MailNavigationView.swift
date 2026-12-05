@@ -635,6 +635,9 @@ struct MailNavigationView: View {
         .onChange(of: selectedMessageId) { _, newId in
             notificationOpenedId = MessageDetailViewModel.keptAfterSelecting(newId, held: notificationOpenedId)
             replyStartId = MessageDetailViewModel.keptAfterSelecting(newId, held: replyStartId)
+            // The read an inbox open made before its chat slid in is held only while that open is the
+            // selection (ios#1757).
+            ChatOpenPreparation.shared.selectionChanged(to: newId)
         }
         // A screen pushed over the chat (an email pill's email, the account page) ends the Reply
         // tag's request too: the user left the chat. The open, not the chat's disappear, says so
