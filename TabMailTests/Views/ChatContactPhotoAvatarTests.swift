@@ -184,6 +184,38 @@ struct ChatContactPhotoAvatarTests {
         #expect(log.all.isEmpty)
     }
 
+    @Test("A Contacts change posted to the app's notification center clears the photos")
+    func realChangeNotificationClears() async throws {
+        let log = LookupLog()
+        let store = Self.store(
+            log: log, photos: ["alex@example.com": Self.photoData()], center: .default)
+        _ = await store.photo(for: "alex@example.com")
+        #expect(store.cachedPhoto(for: "alex@example.com") != nil, "control: the photo is kept")
+        let before = store.generation
+        NotificationCenter.default.post(name: .CNContactStoreDidChange, object: nil)
+        for _ in 0..<100 where store.generation == before {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.cachedPhoto(for: "alex@example.com") == nil, "the change cleared it")
+        #expect(store.generation == before + 1)
+    }
+
+    @Test("A large Contacts photo is decoded at the config's size, not its own")
+    func decodedAtConfiguredSize() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 600), format: format).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 600, height: 600))
+        }
+        let log = LookupLog()
+        let store = Self.store(log: log, photos: ["alex@example.com": big])
+        let found = await store.photo(for: "alex@example.com")
+        let photo = try #require(found)
+        let pixels = max(photo.size.width, photo.size.height) * photo.scale
+        #expect(pixels <= ChatViewLayout.contactPhotoPixelSide, "decoded at \(pixels) px")
+    }
+
     @Test("The memory holds at most the config's number of addresses")
     func memoryIsBounded() async {
         let log = LookupLog()
@@ -219,6 +251,13 @@ struct ChatContactPhotoAvatarTests {
         #expect(avatar.contains("if let loaded, loaded.address == person.address { return loaded.image }"))
         #expect(store.contains("lookup: @escaping @Sendable (String) -> Data? = CNContactStoreHelper.thumbnailImageData(forEmail:)"))
         #expect(store.contains("Task.detached(priority: .utility)"))
+        // The store keeps a CNContactStore alive so that Contacts posts its change notification.
+        #expect(store.contains("@ObservationIgnored private let changeSource = CNContactStore()"))
+        #expect(store.contains("let side = ChatViewLayout.contactPhotoPixelSide"))
+        // A cancelled lookup never writes its answer, and the photo swap does not restart the task.
+        #expect(avatar.contains("guard !Task.isCancelled else { return }\n            loaded = Loaded(address: address, image: image)"))
+        #expect(avatar.contains("ZStack {"))
+        #expect(!avatar.contains("Group {"))
         #expect(helper.contains("CNContact.predicateForContacts(matchingEmailAddress: address)"))
         #expect(helper.contains("keysToFetch: [CNContactThumbnailImageDataKey as CNKeyDescriptor]"))
     }

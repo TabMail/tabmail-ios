@@ -13,6 +13,8 @@ import UIKit
 /// - Read only while Contacts access is ALREADY granted (full or limited). Nothing here asks for
 ///   access, so opening a chat never shows the permission prompt; without access every avatar keeps
 ///   its initials and nothing is looked up.
+/// - Each photo is decoded once at `ChatViewLayout.contactPhotoPixelSide`, enough for the largest
+///   avatar, so the memory per photo is bounded whatever the contact's thumbnail size.
 /// - The photos live in memory only, keyed by the lowercased address, an address with no photo
 ///   included, and are dropped when Contacts change (`CNContactStoreDidChange`). Nothing is stored
 ///   and nothing reads the database.
@@ -36,6 +38,10 @@ final class ContactPhotoStore {
     @ObservationIgnored private let lookup: @Sendable (String) -> Data?
     @ObservationIgnored private let cacheLimit: Int
     @ObservationIgnored private var changeObserver: (any NSObjectProtocol)?
+    /// Held for the store's lifetime only so that `CNContactStoreDidChange` is posted: Contacts
+    /// posts it to a process that keeps a `CNContactStore` alive, and `CNContactStoreHelper` makes
+    /// a new one per call and keeps none. Nothing is read through it.
+    @ObservationIgnored private let changeSource = CNContactStore()
 
     init(
         isAuthorized: @escaping @Sendable () -> Bool = ContactPhotoStore.accessGranted,
@@ -78,7 +84,8 @@ final class ContactPhotoStore {
         let lookup = lookup
         let task = Task.detached(priority: .utility) { () -> UIImage? in
             guard let data = lookup(key) else { return nil }
-            return await UIImage(data: data)?.byPreparingForDisplay()
+            let side = ChatViewLayout.contactPhotoPixelSide
+            return await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: side, height: side))
         }
         inFlight[key] = task
         let started = generation

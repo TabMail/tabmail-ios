@@ -67,6 +67,10 @@ enum ChatViewLayout {
     static let highlightDuration: Duration = .seconds(1.2)
     static let avatarSize: CGFloat = 28
     static let headerAvatarSize: CGFloat = 32
+    /// A Contacts photo is decoded once at this many pixels a side (`ContactPhotoStore`) and serves
+    /// every avatar: the largest, the group name line's at the biggest accessibility text size
+    /// (about 68 pt), at 3x.
+    static let contactPhotoPixelSide: CGFloat = 216
     /// A group chat's avatar at the start of the sender's name line above a bubble, at the default
     /// text size (it grows with the name's text, `ChatSenderLine`), and its gap before the name.
     static let nameLineAvatarSize: CGFloat = 20

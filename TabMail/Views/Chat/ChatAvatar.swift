@@ -35,7 +35,9 @@ struct ChatAvatar: View {
     }
 
     var body: some View {
-        Group {
+        // A ZStack, not a Group: a Group gives its modifiers to each branch, so the swap from the
+        // initials to the photo would start the lookup task again.
+        ZStack {
             if let photo {
                 Image(uiImage: photo)
                     .resizable()
@@ -54,6 +56,9 @@ struct ChatAvatar: View {
         .task(id: LookupKey(address: person.address, generation: ContactPhotoStore.shared.generation)) {
             let address = person.address
             let image = await ContactPhotoStore.shared.photo(for: address)
+            // A lookup cancelled by a newer one (another person, or a change in Contacts) may finish
+            // last; its answer would put back an old photo.
+            guard !Task.isCancelled else { return }
             loaded = Loaded(address: address, image: image)
         }
     }
