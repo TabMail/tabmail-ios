@@ -14,17 +14,22 @@ import UIKit
 ///
 /// THE SYSTEM PROPERTIES pinned here:
 ///  1. With the chat view on, tapping an email's Reply tag opens that email in the chat:
-///     the inbox selects it, and the chat marks it read as it shows.
-///  2. With the chat view off, the same tap keeps today's Reply: the email is marked read at once
-///     and nothing is selected.
+///     the inbox selects it, and the chat marks it read as it shows. The open asks the chat to
+///     start the reply (`replyStartId`, `ChatReplyStart`): `ChatReplyStartTests` pins what the
+///     chat does with it.
+///  2. With the chat view off, the same tap keeps today's Reply: the email is marked read at once,
+///     nothing is selected and nothing is asked of a chat.
+///  3. Every Reply tag of the inbox goes through that one tap: an inbox row's tag, an expanded
+///     thread's row tag and the triage row's stripe all call `executeTaggedAction`.
 @Suite("Reply tag in the inbox", .serialized, .processGlobalState)
 @MainActor
 struct InboxReplyTagTests {
     nonisolated private static let account = "acc-reply-tag"
 
-    /// The inbox's selected email, as `RootView` holds it.
+    /// The inbox's selected email and the Reply tag's request, as `MailNavigationView` holds them.
     private final class Selection {
         var id: String?
+        var replyStartId: String?
     }
 
     @Test("The Reply tag opens the chat with the chat view on, and today's Reply with it off", arguments: [true, false])
@@ -64,7 +69,8 @@ struct InboxReplyTagTests {
         let root = NavigationStack {
             InboxView(title: "Inbox", folders: [folder], selection: .unified(.inbox),
                       selectedMessageId: Binding(get: { selection.id }, set: { selection.id = $0 }),
-                      pushedMessageId: .constant(nil))
+                      pushedMessageId: .constant(nil),
+                      replyStartId: Binding(get: { selection.replyStartId }, set: { selection.replyStartId = $0 }))
         }
         .environment(NavigationStore())
         .environment(\.hasTabMailSession, true)
@@ -96,13 +102,39 @@ struct InboxReplyTagTests {
                 try await Task.sleep(for: .milliseconds(100))
             }
             #expect(selection.id == seeded.id, "the tap opens the email in the chat")
+            #expect(selection.replyStartId == seeded.id, "the open asks the chat to start the reply")
         } else {
             for _ in 0..<50 where try await !isRead() {
                 try await Task.sleep(for: .milliseconds(100))
             }
             #expect(try await isRead(), "today's Reply marks the email read")
             #expect(selection.id == nil, "today's Reply selects nothing")
+            #expect(selection.replyStartId == nil, "today's Reply asks no chat")
         }
         await AccountManager.shared.awaitWriteQueueDrain()
+    }
+
+    private static func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    @Test("Every Reply tag of the inbox is the one tap: row tag, thread row tag and triage stripe")
+    func everyReplyTagIsTheOneTap() throws {
+        let inbox = try Self.source("TabMail/Views/Inbox/InboxView.swift")
+        let surfaces = [
+            "onTagAction: { executeTaggedAction(snapshot, group: isExpanded ? nil : group,",
+            "ThreadChildCardView(message: child, onTagAction: { executeTaggedAction(child) }",
+            "onStripeAction: { executeTaggedAction(snapshot) }",
+        ]
+        for surface in surfaces {
+            #expect(inbox.contains(surface), "the surface calls the one tap: \(surface)")
+        }
+        let calls = inbox.components(separatedBy: "executeTaggedAction(").count - 1
+        #expect(calls == surfaces.count + 1, "three surfaces and the function itself, no other caller: \(calls)")
+        #expect(inbox.contains("if ChatViewConfig.opensInChat { replyStartId = snapshot.id selectedMessageId = snapshot.id break }"),
+                "the chat view's Reply opens the chat and asks it to start the reply")
     }
 }
