@@ -1755,10 +1755,12 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    (`loadBody`), not after its body: it was chained behind every body outcome since the first
    public code, with no reason recorded, and nothing it reads comes with the body (the scan reads
    the Message-ID, In-Reply-To, References, folder and thread keys; the body fetch writes the
-   snippet, the body flags and the AI fields; the chat's summary requests read the rows again). The
-   read after a server fetch and the poll's reads stay, so the opened email's bubble fills its body
-   when it arrives, as a not-yet-downloaded body did. So an open whose body comes from the server
-   reads the thread twice, once at once and once after the fetch, with the same query
+   snippet, the body flags and the AI fields; the chat's summary requests read the rows again). An
+   open reads the thread once, at the tap: the read that followed a server fetch is removed, as the
+   body fetch writes only the opened email's body and its body and AI columns, never another email
+   or a thread key, and replies that arrive meanwhile come in through sync's merge refresh
+   (`refreshAfterMergeCommit`). The body poll's reads stay: they list an opened email that was
+   recovered or replaced while its body was missing. The query is the same
    (`ThreadDetection.related`, unchanged). While a preview shows, the open's read waits for its
    end as every thread reload does (`reloadThread`: `pendingThreadRefreshOnRelease`), and
    `threadReadEnded` is set at once, so a chat read before its slide never waits on a preview.
@@ -1771,7 +1773,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    chat (decision 24) also becomes its thread whole. Tests: `ChatOpenReadFirstTests` (the thread
    read while the body fetch is held, the read before the slide holding the whole thread and its
    context before the body, a held-back thread read still ending it, the last tap winning with no
-   Reply request left behind, the read held while its open is the selection and let go after it, a read during a preview ending without reading the store and the thread read at the preview's end,
+   Reply request left behind, the read held while its open is the selection and let go after it, a read during a preview ending without reading the store and the thread read at the preview's end, an open whose body comes from the server reading the thread once,
    the list going away dropping the open, and, hosted, every frame of
    the push with both bubbles, the user's own email on the user's side, the subject line and the
    field and no spinner; and the inbox's wiring in source: the row tap and Reply tag through the

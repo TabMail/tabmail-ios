@@ -20,6 +20,8 @@ import UIKit
 ///   chat (`aThreadReadThatEndsEmptyStillOpens`).
 /// - A read while a preview shows ends without reading the store, and the preview's end reads
 ///   the thread (`aReadDuringAPreviewStillOpens`).
+/// - An open reads the thread once, at the tap, also when its body comes from the server: the body
+///   fetch writes no other email (`aServerBodyOpenReadsTheThreadOnce`).
 /// - The last tap wins: an earlier tap's open, and the Reply tag's request with it, never happens;
 ///   the read is held while its open is the selection and let go once it is not
 ///   (`theLastTapWins`, `theListGoingAwayDropsTheOpen`).
@@ -221,6 +223,38 @@ struct ChatOpenReadFirstTests {
         let replayed = await Self.waitUntil { viewModel.hasLoadedThread }
         #expect(replayed, "the preview's end reads the thread the open put off")
         #expect(viewModel.threadMessages.map(\.id) == [earlier.id], "the thread's other email is read after the preview")
+    }
+
+    @Test("An open whose body comes from the server reads the thread once, at the tap")
+    func aServerBodyOpenReadsTheThreadOnce() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: false, pool: pool)
+        let openedKey = ContentKey(rawValue: opened.id)
+        // The server's body lands as the body fetch writes it: the opened email's body only.
+        let viewModel = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in
+            try await pool.write { db in
+                try MessageBody(contentKey: openedKey, htmlContent: "<p>Noon?</p>").insert(db)
+            }
+        })
+        defer { viewModel.cancelBodyPollForTesting() }
+        let opens = Opens()
+        viewModel._displayReadHook = { point in
+            if point == .threadScan { opens.scansRead += 1 }
+        }
+
+        await viewModel.loadBody()
+        let settled = await Self.waitUntil {
+            viewModel.threadScansEndedForTesting == viewModel.threadScansAskedForTesting
+                && viewModel.displayTurnIsIdleForTesting
+        }
+        try #require(settled, "control: every thread scan asked for ended")
+        #expect(viewModel.messageBody != nil, "control: the body came from the server")
+        #expect(viewModel.threadMessages.map(\.id) == [earlier.id], "the thread's other email is read")
+        let asked = viewModel.threadScansAskedForTesting
+        let scansRead = opens.scansRead
+        #expect(asked == 1, "one thread scan is asked for per open: \(asked)")
+        #expect(scansRead == 1, "the thread is read once per open, not again after the body: \(scansRead) reads")
     }
 
     @Test("The last tap wins: an earlier tap's open, and its Reply request, never happen")

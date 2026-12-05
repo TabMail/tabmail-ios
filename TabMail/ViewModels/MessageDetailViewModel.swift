@@ -2057,7 +2057,9 @@ final class MessageDetailViewModel {
             }
             messageBody = try? await dbPool.pool.read { db in try MessageBody.fetchOne(db, key: postFetchId) }
         }
-        loadThreadMessagesAsync()
+        // No thread read here: the open read the thread at once (above), and the body fetch writes no
+        // other email and none of the thread's keys (ios#1757). New replies come in through sync's
+        // merge refresh (`refreshAfterMergeCommit`).
 
         // If body is still nil after all attempts, start polling as a safety net.
         // Covers: connection errors (where self.error stays nil), lock timeouts,

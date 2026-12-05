@@ -483,8 +483,8 @@ struct MessageDetailOpenedRowTests {
         defer { cleanUp(pool, dir, previous) }
         let (inboxCopy, allMailCopy, reply) = try insertCopyThread(into: pool)
         let inboxCopyId = inboxCopy.id
-        // A second reply that arrives with the All Mail copy's body: only a thread scan after the
-        // poll's fetch can list it.
+        // A second reply written while the poll fetches the All Mail copy's body: only the poll's
+        // scan for the recovered copy, after that fetch, can list it.
         let laterReply = header("later-reply-\(UUID().uuidString)", folder: "INBOX",
                                 rfc: "<later-reply-\(UUID().uuidString)@example.com>",
                                 inReplyTo: inboxCopy.rfc822MessageId, minutesAgo: 5)
@@ -525,13 +525,12 @@ struct MessageDetailOpenedRowTests {
         for change in firstOpens {
             #expect(!change.scanAskedAtOnce, "opening an email where none was opened asks for no extra scan")
         }
-        // The open's own scan after the lost header starts from no opened email and is not asked
-        // for. Two scans are asked: the open's at once, before its body, which may come from the
-        // server (ios#1757: the thread's emails are local rows, so a chat read before it slides in
-        // waits for them, never for the server), and the poll's after it fetched the body, for a
-        // reply that comes in with it. The recovery adds none.
+        // Two scans are asked: the open's at the tap, before its body (ios#1757: an open reads the
+        // thread once, and the thread's emails are local rows, so a chat read before it slides in
+        // waits for them, never for the server), and the poll's scan for the copy it recovered.
+        // The open adds none after its fetch, and the recovery none of its own.
         #expect(timeline.allScansAsked == 2,
-                "the open's scan at once and the poll's after its fetch, none for the recovery: \(timeline.allScansAsked)")
+                "the open's scan at the tap and the poll's for the recovered copy: \(timeline.allScansAsked)")
         #expect(vm.messageBody != nil, "control: the poll fetched the body")
         #expect(violations.checks > 0, "control: the publications were checked")
         #expect(violations.found.isEmpty, "\(violations.found)")
