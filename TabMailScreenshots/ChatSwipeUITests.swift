@@ -1700,7 +1700,9 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertGreaterThan(settledTop(of: grabber), app.frame.height * Self.cardTopGapShare,
                              "control: the card floats at its one height")
         XCTAssertFalse(app.buttons["Send"].exists, "control: no compose card yet")
-        let tag = app.descendants(matching: .any)
+        // The tag chip is a button labelled Reply; the bottom bar's Reply menu (`replyMenu`) and
+        // the images inside it carry the same label.
+        let tag = app.buttons
             .matching(NSPredicate(format: "label == %@ AND identifier != %@", "Reply", "replyMenu")).firstMatch
         XCTAssertTrue(tag.waitForExistence(timeout: 5), "control: the card shows its Reply tag")
         tag.tap()
