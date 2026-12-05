@@ -22,7 +22,10 @@ import UIKit
 ///   the read is held while its open is the selection and let go once it is not
 ///   (`theLastTapWins`, `theListGoingAwayDropsTheOpen`).
 /// - Every frame of the push already has the subject line, the bubbles and the field, never the
-///   spinner (`everyFrameOfThePushHasTheChat`).
+///   spinner, and the user's own email already on the user's side (`everyFrameOfThePushHasTheChat`).
+/// - The inbox's row tap and its Reply tag go through that read, the tapped row keeps its selected
+///   look meanwhile, the navigation lets the read go when the selection moves, and only an open
+///   without a witness takes it (`theInboxOpensThroughTheRead`).
 ///
 /// The phone showed the push with only the header and an empty chat, the rest dissolving in after
 /// the slide.
@@ -69,10 +72,11 @@ struct ChatOpenReadFirstTests {
         return condition()
     }
 
-    /// A thread of two emails from Alex to the user, in the Inbox: an earlier one and the one the
-    /// chat opens, a reply to it. The opened one's body is on the device only when `openedHasBody`.
+    /// A thread of two emails in the Inbox: an earlier one and the one the chat opens, Alex's reply
+    /// to it. The earlier one is from Alex too, or from the user when `earlierFromUser`. The opened
+    /// one's body is on the device only when `openedHasBody`.
     private static func insertThread(
-        openedHasBody: Bool, pool: DatabasePool
+        openedHasBody: Bool, earlierFromUser: Bool = false, pool: DatabasePool
     ) throws -> (opened: MessageHeader, earlier: MessageHeader) {
         _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .gmail, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: account, path: "INBOX", role: .inbox, pool: pool)
@@ -88,6 +92,11 @@ struct ChatOpenReadFirstTests {
             return header
         }
         var earlier = email("read1", minutesAgo: 30, snippet: "Free today?")
+        if earlierFromUser {
+            earlier.from = "Sam Example"
+            earlier.fromAddress = ownAddress
+            earlier.to = "alex@example.com"
+        }
         earlier.rfc822MessageId = "<read-first-1@example.com>"
         var opened = email("read2", minutesAgo: 10, snippet: "Noon?")
         opened.rfc822MessageId = "<read-first-2@example.com>"
@@ -277,11 +286,14 @@ struct ChatOpenReadFirstTests {
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         defer {
             ChatOpenPreparation.shared.cancel()
+            ChatOpenPreparation.shared.selectionChanged(to: nil)
             saved.restore()
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
         saved.setChatView(on: true)
-        let (opened, _) = try Self.insertThread(openedHasBody: true, pool: pool)
+        // The earlier email is the user's: only the thread's context tells it apart, so the side
+        // its bubble is on shows whether the chat's first frame has the read's context.
+        let (opened, _) = try Self.insertThread(openedHasBody: true, earlierFromUser: true, pool: pool)
         let accounts = try await pool.read { db in try Account.fetchAll(db) }
 
         let store = NavigationStore()
@@ -307,6 +319,7 @@ struct ChatOpenReadFirstTests {
 
         struct Frame {
             let bubbles: Int
+            let own: Bool
             let subject: Bool
             let field: Bool
             let spinner: Bool
@@ -314,8 +327,10 @@ struct ChatOpenReadFirstTests {
         func frame() -> Frame {
             let elements = HostedAccessibility.elements(under: window)
             let ids = elements.compactMap { HostedAccessibility.identifier(of: $0) }
+            let bubbles = elements.filter { HostedAccessibility.identifier(of: $0) == ChatBubbleView.bubbleId }
             return Frame(
                 bubbles: ids.filter { $0 == ChatBubbleView.bubbleId }.count,
+                own: bubbles.contains { $0.accessibilityLabel?.hasPrefix("You ") == true },
                 subject: elements.contains { $0.accessibilityLabel?.contains("Lunch") == true },
                 field: ids.contains(ChatThreadView.replyPillId),
                 spinner: Self.showsSpinner(window))
@@ -340,12 +355,49 @@ struct ChatOpenReadFirstTests {
         #expect(spinner == 0, "no frame of the push shows the spinner: \(spinner) of \(frames.count)")
         let withoutBubbles = frames.filter { $0.bubbles < 2 }.count
         #expect(withoutBubbles == 0, "every frame has both emails' bubbles: short on \(withoutBubbles) of \(frames.count)")
+        let withoutOwn = frames.filter { !$0.own }.count
+        #expect(withoutOwn == 0, "every frame has the user's own email on the user's side: missing on \(withoutOwn) of \(frames.count)")
         let withoutSubject = frames.filter { !$0.subject }.count
         #expect(withoutSubject == 0, "every frame has the subject line: missing on \(withoutSubject) of \(frames.count)")
         let withoutField = frames.filter { !$0.field }.count
         #expect(withoutField == 0, "every frame has the field: missing on \(withoutField) of \(frames.count)")
         let shown = ChatOpenPreparation.shared.read(for: opened.id)
         #expect(shown != nil, "control: the open's read is held while it is the selection")
-        ChatOpenPreparation.shared.selectionChanged(to: nil)
+    }
+
+    private static func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// The inbox's side of the read, which the tests above drive directly: a host of the whole
+    /// navigation does not run the collapsed split view's pushes, so the wiring is pinned in source.
+    @Test("The inbox opens through the read: row tap, Reply tag, selected look, release, witness")
+    func theInboxOpensThroughTheRead() throws {
+        let inbox = try Self.source("TabMail/Views/Inbox/InboxView.swift")
+        #expect(inbox.contains("} else if let newId = newValue, newId != selectedMessageId, ChatViewConfig.opensInChat {"),
+                "a row's tap in the chat view takes the read path")
+        #expect(inbox.contains("ChatOpenPreparation.shared.open(newId) { selectedMessageId = newId } } else { if newValue == nil { ChatOpenPreparation.shared.cancel() } selectedMessageId = newValue }"),
+                "the row's tap selects only once the read ends, and a cleared selection drops a pending open")
+        #expect(inbox.contains("selectedMessageId == id || ChatOpenPreparation.shared.pendingId == id"),
+                "a row whose chat is being read shows as selected")
+        let selectedLooks = inbox.components(separatedBy: "isSelected: showsSelected(snapshot.id)").count - 1
+        #expect(selectedLooks == 2, "the row and its background both take the selected look: \(selectedLooks)")
+        #expect(inbox.contains("ChatOpenPreparation.shared.cancel() let detailPushed: Bool = selectedMessageId != nil || pushedMessageId != nil"),
+                "the list going away drops a pending open")
+        #expect(inbox.contains("ChatOpenPreparation.shared.cancel() replyStartId = id break }"),
+                "the Reply tag on the open email drops a pending open of another row")
+        let cancels = inbox.components(separatedBy: "ChatOpenPreparation.shared.cancel()").count - 1
+        #expect(cancels == 3, "the three drops and no other: \(cancels)")
+        let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
+        #expect(navigation.contains("ChatOpenPreparation.shared.selectionChanged(to: newId) }"),
+                "the navigation lets the held read go when the selection moves")
+        let open = try Self.source("TabMail/Views/Chat/MessageOpenView.swift")
+        #expect(open.contains("let carriesWitness = expectedRfc822MessageId != nil || expectedObservedUidValidity != nil"),
+                "an open with a witness is told apart")
+        #expect(open.contains("prepared: carriesWitness ? nil : ChatOpenPreparation.shared.read(for: messageId))"),
+                "only an open without a witness takes the held read; one with a witness checks its own")
     }
 }
