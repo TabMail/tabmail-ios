@@ -1734,6 +1734,34 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    `ChatReplyFieldTests.recipientsWiring` (the one principal header, Not Found dropping the opened
    email, the accounts read only before the context, `openReplyTo`'s guard), and
    `ChatReplyAttachTests` (the paperclip's `knowsAudience` through the same helper).
+   *Amendment 2026-12-05 (#1757), the chat slides in only once it is read:* an inbox row's tap and
+   its Reply tag read the chat before the selection that pushes it is set
+   (`ChatOpenPreparation.open`, then `ChatThreadOpened.read`): the email, the thread's other emails
+   (`MessageDetailViewModel.threadReadEnded`, set however the thread's read ends) and the context of
+   all of them, all local rows. The chat (`MessageOpenView.chat`, an open with no witness) takes
+   that read in its first build (`ChatThreadView(prepared:)`, given up in `onAppear` through
+   `taken`), so every frame of the push has the subject line, the bubbles and the field; before,
+   only the header was ready (#1741) and the rest dissolved in after the slide. No bound and no
+   second mode: the slide always waits for the read, which never waits for the server. While it
+   reads, the tapped row keeps its selected look (`pendingId`); a later tap, or the list going away,
+   drops it (the last tap wins, nothing queued); the Reply tag writes `replyStartId` then the
+   selection only when its open wins, so a dropped tap leaves no request. A thread read that throws
+   or is held back by a preview still ends the read: the chat opens and shows that read's handling
+   as before, with no retry. The thread's read now starts as soon as the opened email is resolved
+   (`loadBody`), not after its body: it was chained behind every body outcome since the first
+   public code, with no reason recorded, and nothing it reads comes with the body (the scan reads
+   the Message-ID, In-Reply-To, References, folder and thread keys; the body fetch writes the
+   snippet, the body flags and the AI fields; the chat's summary requests read the rows again). The
+   read after a server fetch and the poll's reads stay, so the opened email's bubble fills its body
+   when it arrives, as a not-yet-downloaded body did. This ends the #1741 limit that a tap on the
+   names waited for the body. Opens from a notification, search, a reminder or a chat pill keep
+   their read after the push. `ChatThreadOpened.read` waits for the thread too, so a new email's
+   chat (decision 24) also becomes its thread whole. Tests: `ChatOpenReadFirstTests` (the thread
+   read while the body fetch is held, the read before the slide holding the whole thread and its
+   context before the body, a held-back thread read still ending it, the last tap winning with no
+   Reply request left behind, the list going away dropping the open, and, hosted, every frame of
+   the push with both bubbles, the subject line and the field and no spinner), and the Reply tag
+   fences in `InboxReplyTagTests` and `TutorialChatViewTests`.
 
 16. **The AI Suggestion as a ghost bubble (amendment 2026-11-18; supersedes the parts of decisions
    10 and 13 that put the ready reply in the field).** The ready reply no longer sits in the reply

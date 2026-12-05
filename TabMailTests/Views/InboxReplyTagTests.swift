@@ -138,8 +138,8 @@ struct InboxReplyTagTests {
         }
         let calls = inbox.components(separatedBy: "executeTaggedAction(").count - 1
         #expect(calls == surfaces.count + 1, "three surfaces and the function itself, no other caller: \(calls)")
-        #expect(inbox.contains("if ChatViewConfig.opensInChat { replyStartId = snapshot.id selectedMessageId = snapshot.id break }"),
-                "the chat view's Reply opens the chat and asks it to start the reply")
+        #expect(inbox.contains("ChatOpenPreparation.shared.open(id) { replyStartId = id selectedMessageId = id } break }"),
+                "the chat view's Reply opens the chat once it is read and asks it to start the reply, the request written first and only by the open that wins (ios#1757)")
     }
 
     @Test("The open carries the request into the chat; today's detail keeps its Reply All")

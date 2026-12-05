@@ -197,11 +197,14 @@ struct ChatThreadView: View {
     init(
         messageId: String, expectedRfc822MessageId: String? = nil, expectedObservedUidValidity: Int? = nil,
         highlightsOpenedMessage: Bool = false, startsReply: Bool = false, replyStartEnded: (() -> Void)? = nil,
-        openedHeader: MessageHeader? = nil
+        openedHeader: MessageHeader? = nil, prepared: ChatThreadOpened? = nil
     ) {
-        self._viewModel = State(initialValue: MessageDetailViewModel(
+        // `prepared`: the open read this chat before it slid in (`ChatOpenPreparation`), so its
+        // first frame has the email, the thread's other emails and their context (ios#1757).
+        self._viewModel = State(initialValue: prepared?.viewModel ?? MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity))
+        if let prepared { self._context = State(initialValue: prepared.context) }
         self.highlightsOpenedMessage = highlightsOpenedMessage
         self.startsReply = startsReply
         self.replyStartEnded = replyStartEnded
@@ -451,6 +454,7 @@ struct ChatThreadView: View {
             #endif
             viewModel.isViewVisible = true
             isOnScreen = true
+            ChatOpenPreparation.shared.taken(viewModel)
             Task { await viewModel.loadBody() }
         }
         .onDisappear {

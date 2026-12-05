@@ -389,11 +389,22 @@ struct InboxView: View {
                     } else if DebugModeManager.isLoggingEnabled() {
                         BackgroundSyncLogger.logDebug("[DetailRender] drafts tap: header already gone, not presenting id=\(newId.prefix(40))")
                     }
+                } else if let newId = newValue, newId != selectedMessageId, ChatViewConfig.opensInChat {
+                    // The chat slides in once it is read (ios#1757): the row keeps its selected
+                    // look meanwhile, and a later tap drops this one.
+                    ChatOpenPreparation.shared.open(newId) { selectedMessageId = newId }
                 } else {
+                    if newValue == nil { ChatOpenPreparation.shared.cancel() }
                     selectedMessageId = newValue
                 }
             }
         )
+    }
+
+    /// The row shows as selected: its email is open, or its chat is being read to open
+    /// (`ChatOpenPreparation`).
+    private func showsSelected(_ id: String) -> Bool {
+        selectedMessageId == id || ChatOpenPreparation.shared.pendingId == id
     }
 
     @State private var showUndoAlert = false
@@ -1022,6 +1033,8 @@ struct InboxView: View {
             dismissedMessages: $dismissedMessages,
             swipeFadingMessages: $swipeFadingMessages))
         .onDisappear {
+            // The list went away while a chat was read to open: that open is dropped (ios#1757).
+            ChatOpenPreparation.shared.cancel()
             let detailPushed: Bool = selectedMessageId != nil || pushedMessageId != nil
             BackgroundSyncLogger.logInbox("[\(viewModel.instanceTag)] InboxView.onDisappear sideButtonsReady=\(sideButtonsReady) chatExpanded=\(chatExpanded) selection=\(String(describing: selection)) detailPushed=\(detailPushed)")
             // Only hide the side buttons when a detail view is actually being
@@ -1556,7 +1569,7 @@ struct InboxView: View {
                         NavigationLink(value: snapshot.id) { EmptyView() }
                             .opacity(0)
                     }
-                    TriageRowView(message: snapshot, isSelected: selectedMessageId == snapshot.id,
+                    TriageRowView(message: snapshot, isSelected: showsSelected(snapshot.id),
                                   isDraftsFolder: isDraftsContext,
                                   fadeTop: fadeTop, fadeBottom: fadeBottom,
                                   prevTag: prevTag, nextTag: nextTag,
@@ -1570,7 +1583,7 @@ struct InboxView: View {
                 .opacity(swipeFadingMessages.contains(snapshot.id) ? 0 : 1)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(
-                    triageRowBackground(tag: effectiveTag, isSelected: selectedMessageId == snapshot.id,
+                    triageRowBackground(tag: effectiveTag, isSelected: showsSelected(snapshot.id),
                                         fadeTop: fadeTop, fadeBottom: fadeBottom,
                                         prevTag: prevTag, nextTag: nextTag)
                 )
@@ -1742,8 +1755,19 @@ struct InboxView: View {
             // tap on the suggestion does, once it is ready (`ChatReplyStart`); the chat marks
             // emails read as they show.
             if ChatViewConfig.opensInChat {
-                replyStartId = snapshot.id
-                selectedMessageId = snapshot.id
+                // Read first, as a row's tap (ios#1757): both are set only by the open that wins,
+                // the request first, so a dropped tap leaves no request behind.
+                let id = snapshot.id
+                guard selectedMessageId != id else {
+                    // Its chat is already open: it asks again (`ChatReplyStart`), nothing to read.
+                    ChatOpenPreparation.shared.cancel()
+                    replyStartId = id
+                    break
+                }
+                ChatOpenPreparation.shared.open(id) {
+                    replyStartId = id
+                    selectedMessageId = id
+                }
                 break
             }
             // Mark as read — user is actively dismissing (matches TB behavior).
