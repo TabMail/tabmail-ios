@@ -66,9 +66,6 @@ struct ChatThreadView: View {
     let replyStartEnded: (() -> Void)?
     /// The Reply tag's request on this open (`ChatReplyStart`).
     @State private var replyStart: ChatReplyStart
-    /// The request came from the open (the inbox's Reply tag), which is told when it ends; one from
-    /// the email card's Reply tag tells nobody.
-    @State private var replyStartFromOpen: Bool
     /// The email card's Reply tag was tapped: its request starts once the card has closed
     /// (`cardClosed`), so the compose card never races the closing sheet.
     @State private var cardReplyAsked = false
@@ -201,7 +198,6 @@ struct ChatThreadView: View {
         self.startsReply = startsReply
         self.replyStartEnded = replyStartEnded
         self._replyStart = State(initialValue: ChatReplyStart(requested: startsReply))
-        self._replyStartFromOpen = State(initialValue: startsReply)
         self.hostedHeader = nil
         self.reopened = nil
     }
@@ -217,7 +213,6 @@ struct ChatThreadView: View {
         self.startsReply = false
         self.replyStartEnded = nil
         self._replyStart = State(initialValue: ChatReplyStart(requested: false))
-        self._replyStartFromOpen = State(initialValue: false)
         self.hostedHeader = opened.header
         self.reopened = reopened
     }
@@ -412,10 +407,7 @@ struct ChatThreadView: View {
         .onDisappear {
             viewModel.isViewVisible = false
             isOnScreen = false
-            if replyStart.isPending {
-                replyStart.drop()
-                if replyStartFromOpen { replyStartEnded?() }
-            }
+            endReplyStart()
             chatExpanded = false
             ChatSwipeHold.shared.releaseNow(Self.fieldDragHoldId)
             ICSCalendarImporter.dismiss()
@@ -628,7 +620,6 @@ struct ChatThreadView: View {
                 .onChange(of: startsReply) { _, starts in
                     guard starts else { return }
                     replyStart = ChatReplyStart(requested: true)
-                    replyStartFromOpen = true
                     takeReplyStartNow()
                 }
                 // The user's own message going up in the AI Suggestion's place changes the row's
@@ -1236,7 +1227,8 @@ struct ChatThreadView: View {
         ChatReplyStart.Input(
             landed: didInitialScroll && isOnScreen, newestId: thread.newest?.id,
             suggestionReady: shown != nil && !suggestionGrowPending && suggestion?.isReady == true,
-            presenting: isAnyPresentation)
+            presenting: isAnyPresentation || listPresentationBesideDetail?.isUp == true
+                || ChatNewEmailCover.composeOrPreviewIsUp)
     }
 
     /// Opens the AI Suggestion's card for the Reply tag's request when it is taken, as the ghost's
@@ -1244,7 +1236,7 @@ struct ChatThreadView: View {
     private func takeReplyStart(_ input: ChatReplyStart.Input, shown: ReplyResult?, thread: ChatThread) {
         guard replyStart.isPending else { return }
         let taken = replyStart.take(input)
-        if !replyStart.isPending, replyStartFromOpen { replyStartEnded?() }
+        if !replyStart.isPending { replyStartEnded?() }
         guard taken, let shown, let newest = thread.newest else { return }
         openSuggestion(shown, on: newest, tutorialMove: tutorialMove(thread))
     }
@@ -1269,26 +1261,42 @@ struct ChatThreadView: View {
     private func cardClosed() {
         guard cardReplyAsked else { return }
         cardReplyAsked = false
-        if replyStart.isPending, replyStartFromOpen { replyStartEnded?() }
+        endReplyStart()
         replyStart = ChatReplyStart(requested: true)
-        replyStartFromOpen = false
         takeReplyStartNow()
+    }
+
+    /// The Reply tag's request ends unfired, if one is pending (the chat left, or the user answered
+    /// in the field), and the open that asked is told.
+    private func endReplyStart() {
+        guard replyStart.isPending else { return }
+        replyStart.drop()
+        replyStartEnded?()
     }
 
     #if DEBUG
     /// The AI Suggestion card `openSuggestion` last opened, for tests that compare two ways in:
-    /// the email it answers, the suggestion in its box, its envelope and its own draft.
+    /// the email it answers, the suggestion in its box, its envelope and the parent its own draft
+    /// names. Two cards are equal when all of those are; each card's draft is its own, so `draftId`
+    /// (a fresh key per card, `Draft.separateReplyKey`) is kept apart from the comparison.
     struct OpenedSuggestion: Equatable {
         let messageId: String
         let suggestion: ReplyResult?
         let compose: ChatReplyCompose
+        let draftParent: String?
         let draftId: String
 
         init(_ ready: ChatReadyReply) {
             messageId = ready.message.id
             suggestion = ready.suggestion
             compose = ready.compose
+            draftParent = Draft.replyKeyTail(draftKey: ready.draftId, isForward: false).map(String.init)
             draftId = ready.draftId
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.messageId == rhs.messageId && lhs.suggestion == rhs.suggestion
+                && lhs.compose == rhs.compose && lhs.draftParent == rhs.draftParent
         }
     }
 
@@ -1511,6 +1519,8 @@ struct ChatThreadView: View {
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[Chat] field send: message up len=\(text.count)")
         }
+        // The user answered in their own words: the Reply tag's request ends unfired.
+        endReplyStart()
         fieldMessage = ChatFieldMessage(text: text)
     }
 

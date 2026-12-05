@@ -633,9 +633,8 @@ struct MailNavigationView: View {
             }
         }
         .onChange(of: selectedMessageId) { _, newId in
-            notificationOpenedId = MessageDetailViewModel.notificationHighlight(
-                afterSelecting: newId, opened: notificationOpenedId)
-            replyStartId = ChatReplyStart.requestedId(afterSelecting: newId, requested: replyStartId)
+            notificationOpenedId = MessageDetailViewModel.keptAfterSelecting(newId, held: notificationOpenedId)
+            replyStartId = MessageDetailViewModel.keptAfterSelecting(newId, held: replyStartId)
         }
         .modifier(NavigationNotificationHandlers(selection: $selection, pushedShowsAccount: $pushedShowsAccount))
         .fullScreenCover(isPresented: $showsTutorialReplay) {
@@ -1267,8 +1266,8 @@ private struct OutboxSidebarRow: View {
 // MARK: - Detail Pane Container
 
 /// Isolated from MailNavigationView's observation so that GRDB writes
-/// don't cascade into the detail pane. SwiftUI compares `selectedMessageId`
-/// (the only stored input) and skips body re-evaluation when it hasn't changed.
+/// don't cascade into the detail pane. SwiftUI compares its stored inputs (the selection, the
+/// notification's open and the Reply tag's request) and skips body re-evaluation when none changed.
 private struct MessageDetailContainer: View {
     let selectedMessageId: String?
     /// The id a notification tap opened, while it is the selection.

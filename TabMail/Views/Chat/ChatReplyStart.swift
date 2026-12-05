@@ -9,8 +9,10 @@ import Foundation
 /// through the tap's own path (`ChatThreadView.openSuggestion`); this only decides when.
 ///
 /// One request per Reply tap, bound to that open: taken at most once, and dropped unfired when the
-/// chat leaves the screen, when something else comes up over it, or when its newest email changes
-/// before the suggestion is ready. With no suggestion (the user's own email, signed out, the AI
+/// chat leaves the screen, when something else comes up over it, when its newest email changes or
+/// when the user answers in the field's own words, before the suggestion is ready. Whether
+/// something is up is read each time the request is read, so a sheet still up when the chat lands
+/// drops it too. With no suggestion (the user's own email, signed out, the AI
 /// failed) it never fires and the chat stays as it is.
 struct ChatReplyStart: Equatable {
     /// What the chat shows now, read at each change.
@@ -51,14 +53,9 @@ struct ChatReplyStart: Equatable {
         return true
     }
 
-    /// The chat left the screen (closed, or a screen pushed over it) before the card opened.
+    /// The chat left the screen (closed, or a screen pushed over it), or the user answered in the
+    /// field, before the card opened.
     mutating func drop() {
         isPending = false
-    }
-
-    /// The Reply tag's request after a selection change: it stays only while its own open is the
-    /// selection, so any other selection ends it and a later open of the same email is an ordinary one.
-    static func requestedId(afterSelecting selectedId: String?, requested: String?) -> String? {
-        selectedId == requested ? requested : nil
     }
 }

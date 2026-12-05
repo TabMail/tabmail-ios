@@ -1497,9 +1497,15 @@ same AI result, kept as long as the email itself is shown.
    its compose card opens through the ghost's own tap (`openSuggestion`), with no second path. The open
    carries the request (`MailNavigationView.replyStartId`, beside the selection, `startsReply`), and
    `ChatReplyStart` takes it at most once. It ends unfired when the selection changes, the chat leaves
-   the screen, something comes up over the chat, or the chat's newest email changes before the
-   suggestion is ready. With no suggestion (the user's own email, signed out, the AI failed) the chat
-   stays as it opened. The chat's email card keeps its tag chips, and its Reply tag does the same from
+   the screen, something comes up over the chat (read each time the request is read, so a sheet
+   still up when the chat lands ends it too; on iPad the list's own sheet and a compose or preview
+   up anywhere count, as for the contact pill), the user sends their own words from the field, or
+   the chat's newest email changes before the suggestion is ready. The selection rule is the
+   notification highlight's (`MessageDetailViewModel.keptAfterSelecting`, one helper for both).
+   With no suggestion (the user's own email, signed out, the AI failed) the chat stays as it
+   opened. In the tutorial, the Reply tag on Priya's email goes straight to the review card, past
+   the chat's "Tap the AI Suggestion" coach card; the review card's own coaching shows as after
+   the tap (the step stays `replyToPriya`, and the tutorial's gate stays inside `openSuggestion`). The chat's email card keeps its tag chips, and its Reply tag does the same from
    inside the chat: the card closes, and once it has closed (the sheet's `onDismiss`, `cardClosed`) the
    chat starts its own request under the same rules (`MessageDetailView.onChatReplyTag`); the compose
    card never races the closing sheet. The card's bottom bar Reply / Reply All / Forward menu is
