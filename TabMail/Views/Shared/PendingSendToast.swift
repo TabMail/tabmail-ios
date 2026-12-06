@@ -125,8 +125,8 @@ enum ToastPlacementConfig {
     /// .bottom)`), so the padded frame reaches the safe area and is laid out from the edge; padding
     /// after the modifier would count from the safe area's top and put the toast over the bottom
     /// bar. 18 pt centres a one-line toast between the screen's bottom edge and the closed bottom
-    /// bar, the same gap above and below (owner, measured on an iPhone Pro Max: 12 pt left about
-    /// 25 pt above and 14 pt below), where it is easy to tap (it was -12, flush with the edge).
+    /// bar, the same gap above and below (measured on an iPhone Pro Max: 12 pt left about 25 pt above
+    /// and 14 pt below), where it is easy to tap (it was -12, flush with the edge).
     static let bottomPadding: CGFloat = 18
 }
 

@@ -25,7 +25,7 @@ A bottom notice pads by `ToastPlacementConfig.bottomPadding` and then ignores th
 (`.padding(.bottom, …).ignoresSafeArea(.container, edges: .bottom)`, the agent-toast capsule
 pattern, shared by `InboxNoticeCapsule`), so it is laid out from the screen edge and sits INSIDE the
 bottom safe area. Until ios#1805 the padding was negative, flush with the edge and hard to tap; it
-is now +12 pt, about one toast height up. Any fixture `.safeAreaInset(edge: .bottom)` control bar
+is now +18 pt, which centres a one-line toast between the edge and the closed bottom bar. Any fixture `.safeAreaInset(edge: .bottom)` control bar
 still renders **on top of it** and swallows `XCUIElement.tap()` — the element still `exists`, so
 existence assertions pass while the tap does nothing. `ServerDraftCloseTestScene` keeps its bar at
 the **top** in `--draft-delete-refused` mode for exactly this reason. In production nothing occupies
