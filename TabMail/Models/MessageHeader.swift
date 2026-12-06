@@ -301,7 +301,8 @@ struct MessageHeader: Codable, Equatable, FetchableRecord, PersistableRecord, Id
     ///
     /// The row is NOT retired: `bodyComplete` stays 0, the header stays FTS-indexed and
     /// searchable by subject and sender, the FTS membership self-heal still sees it, and
-    /// pull-to-refresh (`MessageDetailViewModel.refetchBody`) still performs a genuine
+    /// `MessageDetailViewModel.refetchBody` (pull-to-refresh in the inbox detail, the body
+    /// error's Retry button in both the detail and the chat's card) still performs a genuine
     /// retry. That retry is the user's escape hatch, and it is the reason the ⚠️ above
     /// still holds: this is an observation, not a verdict.
     ///

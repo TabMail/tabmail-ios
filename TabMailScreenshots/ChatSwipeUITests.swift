@@ -250,6 +250,26 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertTrue(isInChat(app), "the chat stays")
     }
 
+    /// A pull down at the top of the chat's card closes it, as a sheet's does: the card has no pull
+    /// to refresh to take the gesture (ios#1797).
+    func testPullingTheCardDownAtItsTopClosesIt() {
+        let app = launchIntoChat()
+        openCard(2, in: app)
+        let sender = app.staticTexts.matching(NSPredicate(format: "label == %@", "Sender 2")).firstMatch
+        XCTAssertTrue(sender.waitForExistence(timeout: 5), "control: the card shows its email, at its top")
+        // The fixture's emails have no body, so the card shows the body error: with a Retry
+        // button, and no instruction to pull.
+        XCTAssertTrue(app.buttons["Retry"].firstMatch.waitForExistence(timeout: 5), "the card's body error offers Retry")
+        let pullText = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Pull to retry")).firstMatch
+        XCTAssertFalse(pullText.exists, "the card's body error does not say to pull")
+        let start = sender.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0)
+        XCTAssertTrue(app.buttons["Sheet Grabber"].waitForNonExistence(timeout: 3),
+                      "the pull down at the email's top closed the card")
+        XCTAssertTrue(bubble(2, in: app).waitForExistence(timeout: 3), "control: the chat is back")
+    }
+
     /// At the top of its history (a short one is always there), a pull down closes the open panel
     /// on the let-go, as a sheet's does; a pull shorter than the close distance leaves it open.
     func testPullingTheOpenPanelsHistoryDownPastItsTopClosesIt() throws {

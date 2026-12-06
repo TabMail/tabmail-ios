@@ -77,6 +77,8 @@ struct ChatCardSingleMessageTests {
         var heldAfterTeardown: Bool
         /// How long the other emails took to show, for the inbox detail.
         var waited: Duration
+        /// Whether the detail's list has a pull to refresh (a refresh control on its scroll view).
+        var pullsToRefresh: Bool
     }
 
     /// Hosts the detail of the thread's middle email, the chat's card (`asChatCard`) or the inbox's,
@@ -136,6 +138,7 @@ struct ChatCardSingleMessageTests {
         let waited = clock.now - start
         let labels = HostedAccessibility.labels(in: view)
         let actions = HostedAccessibility.actionNames(in: view)
+        let pullsToRefresh = Self.hasRefreshControl(in: view)
         // A finger holds the card's swipe, and the detail goes away before the swipe ends.
         ChatThreadViewLifecycleTests.swipe(.began, on: holdId)
         let heldBefore = PreviewFreezeGate.shared.isFrozen
@@ -143,7 +146,13 @@ struct ChatCardSingleMessageTests {
         try await Self.waitUntil(within: .seconds(2)) { !PreviewFreezeGate.shared.isFrozen }
         let heldAfter = PreviewFreezeGate.shared.isFrozen
         return Shown(labels: labels, actions: actions, heldBeforeTeardown: heldBefore,
-                     heldAfterTeardown: heldAfter, waited: waited)
+                     heldAfterTeardown: heldAfter, waited: waited, pullsToRefresh: pullsToRefresh)
+    }
+
+    /// Whether any scroll view under `view` has a refresh control (SwiftUI's `refreshable` on a list).
+    private static func hasRefreshControl(in view: UIView) -> Bool {
+        if let scroll = view as? UIScrollView, scroll.refreshControl != nil { return true }
+        return view.subviews.contains { hasRefreshControl(in: $0) }
     }
 
     /// Whether any email of the thread other than the opened one shows, by its sender.
@@ -163,7 +172,7 @@ struct ChatCardSingleMessageTests {
         return try await condition()
     }
 
-    @Test("The card shows its email alone, with no row swipe actions and the sideways close; the inbox detail is unchanged")
+    @Test("The card shows its email alone, with no row swipe actions, no pull to refresh and the sideways close; the inbox detail is unchanged")
     func cardIsTheEmailAloneAndTheInboxDetailIsUnchanged() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted detail")
         try await HostedAccessibility.withAutomation {
@@ -177,6 +186,7 @@ struct ChatCardSingleMessageTests {
                     "control: the inbox detail offers its row swipe actions: \(inbox.actions)")
             #expect(inbox.heldBeforeTeardown, "control: a swipe under the card's id holds the freeze")
             #expect(inbox.heldAfterTeardown, "control: the inbox detail has no card swipe to let it go")
+            #expect(inbox.pullsToRefresh, "the inbox detail keeps its pull to refresh")
 
             // The card, read after the time the inbox detail took for its thread, and a second more.
             let card = try await shown(asChatCard: true, settle: inbox.waited + .seconds(1))
@@ -185,6 +195,7 @@ struct ChatCardSingleMessageTests {
             #expect(cardSwipes.isEmpty, "the card offers no row swipe actions: \(card.actions)")
             #expect(card.heldBeforeTeardown, "control: the card's swipe holds the freeze")
             #expect(!card.heldAfterTeardown, "the card has the sideways swipe, and torn down mid-swipe it lets go")
+            #expect(!card.pullsToRefresh, "the card has no pull to refresh: a pull at its top closes it (ios#1797)")
         }
     }
 
