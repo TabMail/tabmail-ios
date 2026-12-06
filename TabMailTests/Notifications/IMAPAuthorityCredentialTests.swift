@@ -319,11 +319,14 @@ struct IMAPAuthorityCredentialTests {
 
     /// The app seals to the shipped proxy key: a real X-Wing public key, not a test key.
     /// The one test that reads the shipped constant; every other test binds a synthetic key.
-    /// It fails until the production key is set: no build seals before then.
+    /// It pins the production key's decoded length and its key id, so a changed or
+    /// truncated constant fails here.
     @Test func shippedProxyKeySeals() throws {
+        let decoded = try #require(Data(base64Encoded: IMAPCredCrypto.proxyPublicKey))
+        #expect(decoded.count == 1216, "a raw X-Wing public key is 1216 bytes")
         let key = try IMAPCredCrypto.proxyKey(IMAPCredCrypto.proxyPublicKey)
-        // The production pair's key id, as the key run prints it (first 8 bytes of SHA-256).
-        #expect(hex(IMAPCredCrypto.keyId(of: key)) == "set-with-the-production-key")
+        // The production pair's key id, as the key run printed it (first 8 bytes of SHA-256).
+        #expect(hex(IMAPCredCrypto.keyId(of: key)) == "8df8270fdcb94a99")
         #expect(key.rawRepresentation.base64EncodedString() == IMAPCredCrypto.proxyPublicKey)
         #expect(key.rawRepresentation != keyA.publicKey.rawRepresentation)
         #expect(key.rawRepresentation != keyB.publicKey.rawRepresentation)
