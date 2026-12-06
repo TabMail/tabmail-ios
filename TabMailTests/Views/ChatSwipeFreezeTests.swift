@@ -273,6 +273,8 @@ extension ChatThreadViewLifecycleTests {
                 body: "Can we meet for dinner on Thursday?", snippet: "Can we meet for dinner on Thursday?")
             await BodyFetchProcessor.flushBatch([item], enableAI: false)
             try await Self.waitFor { await queue.queuedJobsForTesting.contains { $0.headerId == newest.id && $0.forChat } }
+            let asked = await queue.queuedJobsForTesting.contains { $0.headerId == newest.id && $0.forChat }
+            #expect(asked, "control: the landed body has its summary asked for")
             let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
             let summarize: @MainActor () async -> Void = {
                 for job in await queue.takePendingIntoFlightForTesting() {
