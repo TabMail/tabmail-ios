@@ -1882,7 +1882,11 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    text size; the subject line under the bar and the chat's text still do. Tests:
    `ChatHeaderFitAndRowOpenTests` (the header's fitted height at the smallest, default, largest and
    largest accessibility text sizes, red at 32 pt and 2 pt; a row tap through the list starting one
-   open, hosted; and the inbox's source holding no row link).
+   open, hosted; and the inbox's source holding no row link). The hosted row-tap test was dropped
+   afterwards with the open counter only it read (`ChatOpenPreparation.opensStarted`): driving the
+   list's collection view writes the selection once even with the link, so it stayed green on the
+   old code. The second write needs a real touch, so the source check (red on the old code) pins
+   the link's absence and the owner's phone smoke covers the touch.
 
    **Amendment 2026-12-05 (#1764): a chat loads no body.** Nothing a chat shows reads the opened
    email's body: its bubbles show the emails' text messages (`ChatSummaryState`), a missing summary
