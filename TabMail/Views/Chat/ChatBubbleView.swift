@@ -322,7 +322,7 @@ struct ChatFieldMessageBubble: View {
         return 1 - (1 - ChatSuggestionConfig.fieldMessageDimOpacity) * depth
     }
 
-    /// The bubble, as tests find it: while its email is written, and once it is.
+    /// The bubble, as tests find it: pulsing until its card opens, and held behind the card.
     static let writingId = "chat.fieldMessage.writing"
     static let bubbleId = "chat.fieldMessage"
 }
