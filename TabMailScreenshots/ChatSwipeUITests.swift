@@ -257,6 +257,11 @@ final class ChatSwipeUITests: XCTestCase {
         openCard(2, in: app)
         let sender = app.staticTexts.matching(NSPredicate(format: "label == %@", "Sender 2")).firstMatch
         XCTAssertTrue(sender.waitForExistence(timeout: 5), "control: the card shows its email, at its top")
+        // The fixture's emails have no body, so the card shows the body error: with a Retry
+        // button, and no instruction to pull.
+        XCTAssertTrue(app.buttons["Retry"].firstMatch.waitForExistence(timeout: 5), "the card's body error offers Retry")
+        let pullText = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Pull to retry")).firstMatch
+        XCTAssertFalse(pullText.exists, "the card's body error does not say to pull")
         let start = sender.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0)

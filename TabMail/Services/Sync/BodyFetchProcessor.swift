@@ -127,8 +127,8 @@ enum BodyFetchProcessor {
     ///      itself too. The sentence a RELEASE user reads is `MessageCardView`'s generic
     ///      "Unable to load message." with its Retry button, not `BodyFetchRefusal`'s specific text —
     ///      that view renders `viewModel.error` only under `DebugModeManager
-    ///      .isLoggingEnabled()`. Convenient here, since the shipped string names the one
-    ///      path that is exempt at the funnel. (Found by audit.)
+    ///      .isLoggingEnabled()`. Convenient here, since the shipped Retry button is the
+    ///      one path that is exempt at the funnel. (Found by audit.)
     ///   5. The inbox snippet loader refuses the row at its network tier and blacklists
     ///      it for the session (`InboxViewModel.loadSnippetBatch`), so an affected row
     ///      shows no snippet preview. The blacklist is cleared on every reload, which

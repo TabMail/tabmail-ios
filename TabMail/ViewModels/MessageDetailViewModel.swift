@@ -1538,8 +1538,9 @@ final class MessageDetailViewModel {
                 // Ends the poll (`return`, not `continue`): nothing is fetching this body
                 // in the background — the flag is what removed it from both queues — so
                 // there is no state change to wait for. The header-recovery half of the
-                // poll's job is complete too, since we just read the row. Pull-to-refresh
-                // remains the user's genuine retry, and it is exempt at the funnel.
+                // poll's job is complete too, since we just read the row. `refetchBody`
+                // (pull-to-refresh in the inbox detail, the error's Retry button in both
+                // hosts) remains the user's genuine retry, and it is exempt at the funnel.
                 let latestForQuarantine = try? await self.dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
                 if let latestForQuarantine, latestForQuarantine.isBodyQuarantined {
                     guard !self.isRefetchingBody else { continue }
@@ -1617,7 +1618,8 @@ final class MessageDetailViewModel {
                     // structurally cannot see — a row with `bodyComplete = 1` whose `messageBody`
                     // was evicted and whose re-fetch overflows, which no writer will flag
                     // (`AND bodyComplete = 0`) and no reader will gate (`&& !bodyComplete`).
-                    // Show the failure, stop paying for it; pull-to-refresh is still the retry.
+                    // Show the failure, stop paying for it; `refetchBody` (pull-to-refresh, the
+                    // error's Retry button) is still the retry.
                     // (Found by audit.)
                     if BodyFetchRefusal.endsPolling(error) {
                         guard !self.isRefetchingBody else { continue }
@@ -2010,8 +2012,8 @@ final class MessageDetailViewModel {
         //
         // Placed AFTER the durable-body and NSE-staged lookups above on purpose: if
         // bytes exist by any route, show them. The flag records one failed wire
-        // attempt, not a verdict that content is unobtainable, so pull-to-refresh
-        // (`refetchBody`) still performs a genuine retry — that is the user's escape
+        // attempt, not a verdict that content is unobtainable, so `refetchBody`
+        // (pull-to-refresh, the error's Retry button) still performs a genuine retry — that is the user's escape
         // hatch, and it is why this returns rather than latching anything.
         // `&& !msg.bodyComplete` is a FAIL-SAFE, not the primary defence. Every success
         // write clears the flag, so a row with a body should never reach here carrying
