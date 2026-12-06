@@ -30,7 +30,8 @@ struct ChatThreadOpened {
     /// emails are read (`threadReadEnded`, a failed read included), all local rows; then the context
     /// of all of them. A chat loads no body (`loadsBody: false`, ios#1764). Cancelled, it cancels the
     /// load it started; a load cancelled while it resolves the email runs once more on a task of its
-    /// own and ends after the thread read (`deferAfterCancel`), local reads only.
+    /// own and ends after the thread read (`deferAfterCancel`); like any open, it syncs the email's
+    /// folder only when the email is not on the device.
     static func read(messageId: String) async -> ChatThreadOpened {
         await read(viewModel: MessageDetailViewModel(messageId: messageId, loadsBody: false))
     }

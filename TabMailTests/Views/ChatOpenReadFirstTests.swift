@@ -25,7 +25,8 @@ import UIKit
 /// - A chat loads no body: it asks the server for none, starts no body poll and reads no stored
 ///   body, and still shows its thread and marks the email read (`aChatOpenLoadsNoBody`,
 ///   `aChatLeavesAStoredBodyUnread`); its two view models are made so (`aChatsViewModelsLoadNoBody`).
-///   A chat open whose resolve is cancelled loads again by itself (`aCancelledChatOpenLoadsAgain`).
+///   A chat open whose resolve is cancelled loads again by itself, whether its read was cancelled
+///   (`aCancelledChatOpenLoadsAgain`) or it found no email first (`aChatOpenCancelledAfterAMissLoadsAgain`).
 ///   Its open still asks for the opened email's action tag, from the queue, which reads the search
 ///   text (`aChatOpenAsksForTheActionTag`, `theOpenedActionJobNeedsAnInboxEmailWithASummaryAndNoTag`).
 /// - The last tap wins: an earlier tap's open, and the Reply tag's request with it, never happens;
@@ -375,28 +376,87 @@ struct ChatOpenReadFirstTests {
         #expect(viewModel.messageBody == nil, "the reload loads no body")
     }
 
-    @Test("A chat open asks the queue for the opened email's action tag, window-exempt and Inbox-scoped")
+    @Test("A chat open cancelled after its email was not found locally loads again by itself once the email is there, with no body poll")
+    func aChatOpenCancelledAfterAMissLoadsAgain() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: false, pool: pool)
+        let openedId = opened.id
+        // The opened email is not on the device yet when the open starts.
+        try await pool.write { db in
+            try db.execute(sql: "DELETE FROM messageHeader WHERE id = ?", arguments: [openedId])
+        }
+        let opens = Opens()
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool,
+            fetchBodyOverride: { _ in await MainActor.run { opens.fetches += 1 } }, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        viewModel._threadScanRequestHook = { _ in }
+        // Held after both of the open's local reads missed: the cancel lands after reads that did
+        // not throw, so the load leaves by its "not found while cancelled" exit.
+        let gate = Gate()
+        var heldWithoutEmail = false
+        viewModel._displayReadHook = { [weak viewModel] point in
+            guard point == .openResolve, !gate.reached else { return }
+            heldWithoutEmail = viewModel?.message == nil
+            await gate.hold()
+        }
+        let load = Task { await viewModel.loadBody() }
+        let held = await Self.waitUntil { gate.reached }
+        try #require(held, "control: the open's resolve reached its hold")
+        #expect(heldWithoutEmail, "control: the open's reads found no email")
+
+        // The open's view task is cancelled, and the email lands meanwhile.
+        load.cancel()
+        try await pool.write { db in try opened.insert(db) }
+        gate.open()
+        await load.value
+
+        let loaded = await Self.waitUntil { viewModel.threadReadEnded }
+        #expect(loaded, "the cancelled open loads again by itself and reads the thread")
+        let settled = await Self.waitUntil {
+            viewModel.threadScansEndedForTesting == viewModel.threadScansAskedForTesting
+                && viewModel.displayTurnIsIdleForTesting
+        }
+        try #require(settled, "control: every thread scan asked for ended")
+        let members = Set(ChatThreadView.members(of: viewModel).map(\.id))
+        #expect(members == [opened.id, earlier.id], "the chat shows the thread: \(members)")
+        let fetches = opens.fetches
+        #expect(fetches == 0, "the reload asks the server for no body: \(fetches) fetches")
+        let polling = viewModel.hasStartedBodyPollForTesting
+        #expect(!polling, "a chat's cancelled open starts no body poll")
+        #expect(viewModel.messageBody == nil, "the reload loads no body")
+    }
+
+    @Test("A chat open asks the queue for the opened email's action tag, at its front, window-exempt and Inbox-scoped")
     func aChatOpenAsksForTheActionTag() async throws {
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
         // The opened email has its body downloaded and a summary, and no action tag yet.
-        let (opened, _) = try Self.insertThread(openedHasBody: true, pool: pool)
+        let (opened, earlier) = try Self.insertThread(openedHasBody: true, pool: pool)
         let queue = ActiveAIQueue()
         await queue.setDispatchSuppressedForTesting(true)
+        // Background work already waits in the queue: the open's job goes in front of it.
+        await queue.enqueueBatch([(headerId: earlier.id, accountId: Self.account)])
+        let background = await queue.queuedJobsForTesting.count
+        try #require(background > 0, "control: background jobs wait in the queue")
         let viewModel = MessageDetailViewModel(
             messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in }, loadsBody: false)
         defer { viewModel.cancelBodyPollForTesting() }
         viewModel._aiQueueOverride = queue
 
         _ = await ChatThreadOpened.read(viewModel: viewModel)
+        var asked: [ActiveAIQueue.AIJob] = []
         var queued: [ActiveAIQueue.AIJob] = []
-        for _ in 0..<150 where queued.isEmpty {
+        for _ in 0..<150 where asked.isEmpty {
             queued = await queue.queuedJobsForTesting
-            if queued.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+            asked = queued.filter { $0.headerId == opened.id }
+            if asked.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
         }
-        #expect(queued.count == 1, "the open asks for one job: \(queued.map(\.jobType))")
-        guard queued.count == 1 else { return }
-        let job = queued[0]
+        #expect(asked.count == 1, "the open asks for one job: \(asked.map(\.jobType))")
+        guard asked.count == 1, let first = queued.first else { return }
+        let job = asked[0]
+        #expect(first.headerId == opened.id, "the open's job goes to the front, ahead of the background work")
         #expect(job.headerId == opened.id, "for the opened email")
         #expect(job.jobType == .action, "its action tag")
         #expect(job.windowExempt, "window-exempt, as every open")

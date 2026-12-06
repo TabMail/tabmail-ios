@@ -1339,8 +1339,10 @@ final class MessageDetailViewModel {
     }
 
     /// Header recovery for the poll (the designated un-cancelled recovery
-    /// task): a cancelled `loadBody` (`CANCELLED (initial read) → poll`)
-    /// latches `loadBodyCalled` and never runs the header-resolve ladder, and
+    /// task): a cancelled `loadBody` on a screen that loads a body
+    /// (`CANCELLED (initial read) → poll`; a chat reloads instead,
+    /// `deferAfterCancel`) latches `loadBodyCalled` and never runs the
+    /// header-resolve ladder, and
     /// for a NON-staged open (e.g. chat email pill → composite id of an older
     /// message) `seedAtInit`/`seedFromStagedPublish` can't seed either — so
     /// nothing sets `message`, and the detail view's skeleton (gated on the
@@ -1864,7 +1866,8 @@ final class MessageDetailViewModel {
             if Task.isCancelled {
                 // Task cancelled (e.g., SwiftUI .task during bg→fg transition).
                 // Don't mark as "not found" — defer to bodyPoll which runs in an
-                // independent Task immune to parent cancellation.
+                // independent Task immune to parent cancellation (a chat runs its
+                // load again instead: `deferAfterCancel`).
                 if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled, deferring (body poll, or a chat's own reload)") }
                 BootProfiler.mark("detail loadBody CANCELLED (resolve) → poll")
                 deferAfterCancel()
