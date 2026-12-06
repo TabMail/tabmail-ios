@@ -749,8 +749,8 @@ struct InboxView: View {
                 // touch to the newly pushed action.
                 .id(action.id)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .ignoresSafeArea(.container, edges: .bottom)
                 .padding(.bottom, ToastPlacementConfig.bottomPadding)
+                .ignoresSafeArea(.container, edges: .bottom)
             }
             // Agent reply toast — tapping deep-links to the relevant chat
             if let toast = agentToast {
@@ -763,8 +763,8 @@ struct InboxView: View {
                 }
                 .buttonStyle(.plain)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .ignoresSafeArea(.container, edges: .bottom)
                 .padding(.bottom, ToastPlacementConfig.bottomPadding)
+                .ignoresSafeArea(.container, edges: .bottom)
             }
             // Refused Drafts deletion notice (#147) — same presentation as the
             // agent toast; tapping only dismisses.
@@ -777,8 +777,8 @@ struct InboxView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("draft-delete-refused-notice")
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .ignoresSafeArea(.container, edges: .bottom)
                 .padding(.bottom, ToastPlacementConfig.bottomPadding)
+                .ignoresSafeArea(.container, edges: .bottom)
             }
         }
         .background(Color(.systemBackground))

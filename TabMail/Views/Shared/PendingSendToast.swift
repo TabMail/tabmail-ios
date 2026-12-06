@@ -120,16 +120,20 @@ struct PendingSendToast: View {
 /// Where the app's bottom toasts sit: the inbox undo chip, the undo-send toast, the agent and
 /// refusal notices, and the tutorial's locked-action toast.
 enum ToastPlacementConfig {
-    /// Padding below a toast that ignores the bottom safe area. About one toast height above the
-    /// screen's bottom edge, so the toast sits midway between that edge and the chat pill and
-    /// bottom bar, where it is easy to tap (it was -12, flush with the edge).
-    static let bottomPadding: CGFloat = 18
+    /// The gap between a toast and the screen's bottom edge. Each toast pads by it and THEN ignores
+    /// the bottom safe area (`.padding(.bottom, bottomPadding).ignoresSafeArea(.container, edges:
+    /// .bottom)`), so the padded frame reaches the safe area and is laid out from the edge; padding
+    /// after the modifier would count from the safe area's top and put the toast over the bottom
+    /// bar. 12 pt lifts a toast about one toast height off the edge, roughly midway between it and
+    /// the closed bottom bar, where it is easy to tap, and just under the bar while the chat pill is
+    /// open (it was -12, flush with the edge and hard to tap).
+    static let bottomPadding: CGFloat = 12
 }
 
 /// RootView's presenter of the undo-send toast, for the send whose Undo is on the toast
 /// (`PendingSendService.visibleToast`); a send whose Undo is on its chat bubble shows none.
-/// Positioning matches the inbox undo chip: ignore the bottom safe area and pad by
-/// `ToastPlacementConfig.bottomPadding`.
+/// Positioning matches the inbox undo chip: pad by `ToastPlacementConfig.bottomPadding`, then
+/// ignore the bottom safe area.
 struct PendingSendToastPresenter: ViewModifier {
     private var service: PendingSendService { PendingSendService.shared }
 
@@ -142,8 +146,8 @@ struct PendingSendToastPresenter: ViewModifier {
                     onDismiss: { service.dismiss() }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .ignoresSafeArea(.container, edges: .bottom)
                 .padding(.bottom, ToastPlacementConfig.bottomPadding)
+                .ignoresSafeArea(.container, edges: .bottom)
             }
         }
     }
