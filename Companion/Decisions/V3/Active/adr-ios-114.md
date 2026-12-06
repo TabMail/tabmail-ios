@@ -283,6 +283,16 @@ same AI result, kept as long as the email itself is shown.
    dimmed chat above it closes it, as a swipe down does. Test:
    `ChatSwipeUITests.testCardLeavesAGapAboveIt` (the gap, the bottom bar reachable, and the height
    kept after a drag up on the grabber).
+   *Amended 2026-12-06 (ios#1787, owner: "all you gotta do is just make the card larger and cover
+   enough of the screen size. Doesn't have to be exact."):* the fraction is 0.97, so the card's top
+   covers the chat's subject line and the chat's header (avatars, names) shows above it. Chosen by
+   arithmetic, not measured per device: a floating sheet is drawn at scale `(W - 16) / W` with its
+   bottom about `8 + scale * bottomInset` above the window's bottom, and `.fraction` is a share of the
+   full sheet's height (778 pt on the iPhone 17 Pro simulator), so the top sits about 109 pt down on
+   the 17 Pro (navigation bar ends at 106, subject text at about 116) and about 94 pt on a 390 x 844
+   phone (navigation bar ends at 91). Rejected the same day as over-sophisticated: a height computed
+   from where the card is drawn, read back from the sheet (the readings model, and its variants with
+   a snapshot detent, a settle wait or a presentation-finished gate). Never merged.
    *Amended 2026-12-06 (ios#1778, owner nitpick after the ba386201 phone smoke; owner picked the
    collapsing header from the HTML mocks):* the card shows no subject bar at its top. In chat-card
    mode `MessageDetailView` adds no principal subject item and hides its navigation bar

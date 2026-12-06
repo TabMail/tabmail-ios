@@ -170,7 +170,10 @@ enum ChatViewLayout {
     /// A bubble's card of one email opens at this share of a full-height sheet's height (its
     /// sheet's one detent, `.fraction`), so it floats as a card with the chat showing above it and
     /// a gap below it, rather than covering the whole screen (ios#1748). Its email scrolls inside it.
-    static let cardHeightFraction: CGFloat = 0.85
+    /// Tall enough that the card's top covers the chat's subject line while the chat's header shows
+    /// above it (ios#1787); by arithmetic on the floating sheet, its top sits about 109 pt down on an
+    /// iPhone 17 Pro and about 94 pt on a 390 x 844 phone, both just under the navigation bar.
+    static let cardHeightFraction: CGFloat = 0.97
     /// The card's collapsed header (`ChatCardCollapsedHeader`, the one-line sender and time bar shown
     /// once the email's subject has scrolled away): the room above its line, so the sheet's grabber
     /// keeps clear space above it, and the room below its line.
