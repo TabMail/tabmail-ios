@@ -21,6 +21,11 @@ import UIKit
 /// changes its emails. SwiftUI drops a `.task(id:)` value that changes more than once in a frame;
 /// a watch keyed by those values was left on the value before the landing and never asked.
 ///
+/// Also pinned: the watch follows the chat's emails after the landing, survives the iPhone's
+/// spurious disappear, stops while another screen covers the chat and resumes after, follows the
+/// view model the chat takes in place (`reopened`), and ends with the chat: a chat torn down while
+/// its navigation still shows it asks for nothing more.
+///
 /// The thread is in Archive, so the background walk (the newest Inbox rows' threads) never reaches
 /// it and cannot ask for it in the chat's place.
 extension ChatThreadViewLifecycleTests {
@@ -131,6 +136,244 @@ extension ChatThreadViewLifecycleTests {
         try await Self.pollWatch { await Self.chatSummaryQueued(newest, queue: queue) }
         let asked = await Self.chatSummaryQueued(newest, queue: queue)
         #expect(asked, "the landed chat asks for the summary of its email with a body and no summary")
+    }
+
+    // MARK: - The watch's lifetime
+
+    /// One email of a watch thread in Archive. `hasBody`: its body is downloaded; `summarized`: it
+    /// has its summary. Every email's AI Suggestion is made, so the chat asks only for summaries.
+    private static func insertWatchRow(
+        _ index: Int, hasBody: Bool, summarized: Bool, pool: DatabasePool
+    ) throws -> MessageHeader {
+        var header = MessageHeader(
+            messageId: "watch\(index)", subject: "Plans \(index)", from: "Sender \(index)",
+            fromAddress: "sender\(index)@example.com", to: "me@example.com",
+            date: Date().addingTimeInterval(TimeInterval(index - 4) * 600), snippet: "Note \(index)",
+            folderId: MessageIdentity.folderId(accountId: watchAccount, folderPath: "Archive"),
+            accountId: watchAccount, folderPath: "Archive", isInInbox: false)
+        header.rfc822MessageId = "<watch-\(index)@example.com>"
+        header.inReplyTo = index == 0 ? nil : "<watch-\(index - 1)@example.com>"
+        header.headerComplete = true
+        header.isRead = true
+        header.bodyComplete = hasBody
+        header.cachedReply = "Sounds good."
+        header.replyTextMessage = "Sounds good!"
+        if summarized {
+            header.summaryBlurb = "A note."
+            header.summaryTextMessage = "Plans note \(index)."
+        }
+        let row = header
+        try pool.write { db in
+            try row.insert(db)
+            if hasBody {
+                try MessageBody(contentKey: ContentKey(rawValue: row.id), htmlContent: "<p>Note \(index)</p>").insert(db)
+            }
+        }
+        return header
+    }
+
+    /// The database, queue and chat view setting for one case, the account and its Archive made;
+    /// `body` gets the pool and the queue. Every row is removed from the search index afterwards.
+    private func withWatchDatabase(_ body: (DatabasePool, ActiveAIQueue) async throws -> Void) async throws {
+        let saved = ChatSummaryQueueTests.SavedChatViewState()
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        let queue = ActiveAIQueue.shared
+        await queue.setDispatchSuppressedForTesting(true)
+        await queue.clearForTesting()
+        saved.setChatView(on: true)
+        defer {
+            saved.restore()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        func cleanUp() async {
+            await Self.cleanUpWatch(queue: queue)
+            let ids = (try? await pool.read { try MessageHeader.fetchAll($0).map(\.id) }) ?? []
+            try? await SearchIndex.shared.removeMessages(contentKeys: ids.map { ContentKey(rawValue: $0) })
+        }
+        do {
+            _ = try FolderEpochTestFixture.makeAccount(id: Self.watchAccount, provider: .gmail, pool: pool)
+            try FolderEpochTestFixture.insertFolder(accountId: Self.watchAccount, path: "Archive", role: .archive, pool: pool)
+            try await body(pool, queue)
+        } catch {
+            await cleanUp()
+            throw error
+        }
+        await cleanUp()
+    }
+
+    /// A window over the whole screen, showing `root`.
+    private static func showWindow(_ root: some View) throws -> UIWindow {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.makeKeyAndVisible()
+        return window
+    }
+
+    private static func closeWindow(_ window: UIWindow) {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    /// The body of `header` lands by the backfill writer, which asks for no AI.
+    private static func landBody(of header: MessageHeader) async {
+        let item = BodyFetchProcessor.ProcessedItem(
+            contentKey: ContentKey(rawValue: header.id), headerId: header.id, accountId: header.accountId,
+            isInInbox: false, body: "Shall we plan the trip?", snippet: "Shall we plan the trip?")
+        await BodyFetchProcessor.flushBatch([item], enableAI: false)
+    }
+
+    enum WatchEnding: String, CaseIterable, CustomTestStringConvertible {
+        /// The control: the chat stays on screen.
+        case stillShown
+        /// The chat is torn down while its list's selection still opens it.
+        case torndown
+
+        var testDescription: String { rawValue }
+    }
+
+    @Test("The watch follows an email that joins the landed chat, survives the phone's spurious disappear, and ends with the chat",
+          arguments: WatchEnding.allCases)
+    func theWatchFollowsAJoiningEmailAndEndsWithTheChat(ending: WatchEnding) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
+        try await HostedAccessibility.withAutomation {
+            try await withWatchDatabase { pool, queue in
+                let first = try Self.insertWatchRow(0, hasBody: true, summarized: true, pool: pool)
+                let waiting = try Self.insertWatchRow(1, hasBody: false, summarized: false, pool: pool)
+                try await ChatSummaryExecutionTests.index(waiting, body: nil)
+                let selectionOpen = SelectionOpenModel()
+                let window = try Self.showWindow(
+                    SelectionOpenSplitHost(model: selectionOpen, rows: [first.id]).environment(NavigationStore()))
+                defer { Self.closeWindow(window) }
+                func labels() -> [String] { window.rootViewController.map { HostedAccessibility.labels(in: $0.view) } ?? [] }
+                try await Task.sleep(for: .milliseconds(300))
+                selectionOpen.selected = first.id
+                try await Self.pollWatch { labels().contains { $0.hasSuffix("said: Plans note 0.") } }
+                #expect(labels().contains { $0.hasSuffix("said: Plans note 0.") }, "control: the chat lands: \(labels().prefix(12))")
+
+                // The phone's spurious disappear, while the open stays selected (ADR-IOS-054).
+                SelectionOpenSplitHost.sendSpuriousDisappear()
+                try await Task.sleep(for: .milliseconds(300))
+                #expect(selectionOpen.selected == first.id, "control: the open is still the selected one")
+
+                // An email joins the landed chat: the watch follows the chat's emails anew.
+                _ = try Self.insertWatchRow(2, hasBody: true, summarized: true, pool: pool)
+                NotificationCenter.default.post(name: .nseMergeDidCommit, object: nil)
+                try await Self.pollWatch { labels().contains { $0.hasSuffix("said: Plans note 2.") } }
+                #expect(labels().contains { $0.hasSuffix("said: Plans note 2.") }, "control: the joining email shows: \(labels().prefix(12))")
+                try await Task.sleep(for: .milliseconds(500))
+                let askedBefore = await Self.chatSummaryQueued(waiting, queue: queue)
+                #expect(!askedBefore, "control: no summary can be asked for without the body")
+
+                if ending == .torndown {
+                    // The selection still opens the chat, so only the chat's going can end its watch.
+                    Self.closeWindow(window)
+                    try await Task.sleep(for: .seconds(1))
+                }
+                await Self.landBody(of: waiting)
+                let landed = try await pool.read { try MessageHeader.fetchOne($0, key: waiting.id)?.bodyComplete }
+                #expect(landed == true, "control: the body landed")
+                switch ending {
+                case .stillShown:
+                    try await Self.pollWatch { await Self.chatSummaryQueued(waiting, queue: queue) }
+                    let asked = await Self.chatSummaryQueued(waiting, queue: queue)
+                    #expect(asked, "a body that lands in the shown chat has its summary asked for")
+                case .torndown:
+                    try await Task.sleep(for: .seconds(2))
+                    let asked = await Self.chatSummaryQueued(waiting, queue: queue)
+                    #expect(!asked, "a chat that is gone asks for nothing")
+                }
+            }
+        }
+    }
+
+    @Test("A chat the account page covers asks for nothing while covered, and asks once uncovered")
+    func aCoveredChatAsksOnceUncovered() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
+        try await HostedAccessibility.withAutomation {
+            try await withWatchDatabase { pool, queue in
+                let first = try Self.insertWatchRow(0, hasBody: true, summarized: true, pool: pool)
+                let waiting = try Self.insertWatchRow(1, hasBody: false, summarized: false, pool: pool)
+                try await ChatSummaryExecutionTests.index(waiting, body: nil)
+                let selectionOpen = SelectionOpenModel()
+                let window = try Self.showWindow(
+                    SelectionOpenSplitHost(model: selectionOpen, rows: [first.id]).environment(NavigationStore()))
+                defer { Self.closeWindow(window) }
+                func labels() -> [String] { window.rootViewController.map { HostedAccessibility.labels(in: $0.view) } ?? [] }
+                try await Task.sleep(for: .milliseconds(300))
+                selectionOpen.selected = first.id
+                try await Self.pollWatch { labels().contains { $0.hasSuffix("said: Plans note 0.") } }
+                #expect(labels().contains { $0.hasSuffix("said: Plans note 0.") }, "control: the chat lands: \(labels().prefix(12))")
+                try await Task.sleep(for: .seconds(1))
+
+                // The account page covers the chat (the slot no longer shows it); the body lands.
+                selectionOpen.showsAccount = true
+                try await Self.pollWatch { labels().contains(SelectionOpenSplitHost.accountPage) }
+                #expect(labels().contains(SelectionOpenSplitHost.accountPage), "control: the account page covers the chat")
+                try await Task.sleep(for: .seconds(1))
+                await Self.landBody(of: waiting)
+                try await Task.sleep(for: .seconds(2))
+                let askedCovered = await Self.chatSummaryQueued(waiting, queue: queue)
+                #expect(!askedCovered, "a covered chat asks for nothing")
+
+                selectionOpen.showsAccount = false
+                try await Self.pollWatch { await Self.chatSummaryQueued(waiting, queue: queue) }
+                let askedShown = await Self.chatSummaryQueued(waiting, queue: queue)
+                #expect(askedShown, "uncovered, the chat asks for the summary of the body that landed")
+            }
+        }
+    }
+
+    /// The host of a chat that takes another read of its thread in place (`reopened`).
+    @MainActor @Observable
+    final class ReopenModel {
+        let opened: ChatThreadOpened
+        var reopened: ChatThreadOpened?
+
+        init(opened: ChatThreadOpened) {
+            self.opened = opened
+        }
+    }
+
+    private struct ReopenHost: View {
+        let model: ReopenModel
+
+        var body: some View {
+            NavigationStack { ChatThreadView(opened: model.opened, reopened: model.reopened) }
+                .environment(NavigationStore())
+        }
+    }
+
+    @Test("A chat that takes another read of its thread in place watches the emails of the read it took")
+    func aReopenedChatWatchesTheReadItTook() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
+        try await HostedAccessibility.withAutomation {
+            try await withWatchDatabase { pool, queue in
+                let first = try Self.insertWatchRow(0, hasBody: true, summarized: true, pool: pool)
+                _ = try Self.insertWatchRow(1, hasBody: true, summarized: true, pool: pool)
+                let model = ReopenModel(opened: await ChatThreadOpened.read(messageId: first.id))
+                let window = try Self.showWindow(ReopenHost(model: model))
+                defer { Self.closeWindow(window) }
+                func labels() -> [String] { window.rootViewController.map { HostedAccessibility.labels(in: $0.view) } ?? [] }
+                try await Self.pollWatch { labels().contains { $0.hasSuffix("said: Plans note 1.") } }
+                #expect(labels().contains { $0.hasSuffix("said: Plans note 1.") }, "control: the chat lands: \(labels().prefix(12))")
+
+                // A newer email with its body and no summary, which only the next read has.
+                let newer = try Self.insertWatchRow(2, hasBody: true, summarized: false, pool: pool)
+                try await Task.sleep(for: .seconds(1))
+                let askedBefore = await Self.chatSummaryQueued(newer, queue: queue)
+                #expect(!askedBefore, "control: the first read does not have the newer email")
+
+                let reread = await ChatThreadOpened.read(messageId: first.id)
+                let rereadHasNewer = ChatThreadView.members(of: reread.viewModel).contains { $0.id == newer.id }
+                #expect(rereadHasNewer, "control: the next read has the newer email")
+                model.reopened = reread
+                try await Self.pollWatch { await Self.chatSummaryQueued(newer, queue: queue) }
+                let asked = await Self.chatSummaryQueued(newer, queue: queue)
+                #expect(asked, "the chat asks for the summary of the newer email the read it took has")
+            }
+        }
     }
 
     private static func chatSummaryQueued(_ header: MessageHeader, queue: ActiveAIQueue) async -> Bool {
