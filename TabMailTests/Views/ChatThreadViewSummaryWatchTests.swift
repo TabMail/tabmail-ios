@@ -418,4 +418,53 @@ extension ChatThreadViewLifecycleTests {
             try await Task.sleep(for: .milliseconds(100))
         }
     }
+
+    // MARK: - The gate itself
+
+    // The hosted chat cannot see these two: a second watch asks for what the first asks for (the
+    // queue keeps one job per email), and after the window closes nothing the watch asks reaches
+    // the queue, so the asks stay right while a watch is doubled or outlives its chat. Both leave
+    // a database observation running for nothing, so the gate is checked directly.
+
+    /// Counts the watches `SummaryGate` starts and how many still run.
+    @MainActor
+    private final class WatchRuns {
+        var started = 0
+        var running = 0
+
+        /// A watch that runs until it is cancelled.
+        func follow() async {
+            started += 1
+            running += 1
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+            running -= 1
+        }
+    }
+
+    @Test("The summary gate runs one watch however often the chat is shown, and leaving ends it")
+    func theSummaryGateRunsOneWatch() async throws {
+        let runs = WatchRuns()
+        let gate = ChatThreadView.SummaryGate()
+        gate.show(true, follow: runs.follow)
+        gate.show(true, follow: runs.follow)
+        try await Self.pollWatch { runs.started >= 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(runs.started == 1, "a chat shown again keeps its one watch")
+        #expect(runs.running == 1, "the watch runs while the chat is shown")
+        gate.show(false, follow: runs.follow)
+        try await Self.pollWatch { runs.running == 0 }
+        #expect(runs.running == 0, "a chat that leaves the screen has no watch running")
+    }
+
+    @Test("A summary gate that goes ends its watch")
+    func aGoneSummaryGateEndsItsWatch() async throws {
+        let runs = WatchRuns()
+        var gate: ChatThreadView.SummaryGate? = ChatThreadView.SummaryGate()
+        gate?.show(true, follow: runs.follow)
+        try await Self.pollWatch { runs.running == 1 }
+        #expect(runs.running == 1, "control: the watch runs while the chat is shown")
+        gate = nil
+        try await Self.pollWatch { runs.running == 0 }
+        #expect(runs.running == 0, "the chat's going ends its watch")
+    }
 }
