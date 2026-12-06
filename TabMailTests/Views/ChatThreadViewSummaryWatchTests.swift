@@ -126,10 +126,14 @@ extension ChatThreadViewLifecycleTests {
         let view = try #require(window.rootViewController?.view)
         func labels() -> [String] { HostedAccessibility.labels(in: view) }
 
-        // The chat opens and lands on both emails.
-        try await Self.pollWatch { labels().contains { $0.hasSuffix("said: Older plans note.") } }
+        // The chat opens and lands on both emails. The opened email's bubble shows before the
+        // chat's own load has read the thread, so the wait is for the read too.
+        func threadHasLanded() -> Bool {
+            viewModel.hasLoadedThread && viewModel.threadMessages.contains { $0.id == newest.id }
+        }
+        try await Self.pollWatch { labels().contains { $0.hasSuffix("said: Older plans note.") } && threadHasLanded() }
         #expect(labels().contains { $0.hasSuffix("said: Older plans note.") }, "control: the chat shows: \(labels().prefix(12))")
-        let threadRead = viewModel.hasLoadedThread && viewModel.threadMessages.contains { $0.id == newest.id }
+        let threadRead = threadHasLanded()
         #expect(threadRead, "control: the chat's own load read the thread")
 
         // The newer email has its body and no summary: the landed chat asks for it.
