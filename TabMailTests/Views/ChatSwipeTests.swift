@@ -129,7 +129,7 @@ struct ChatSwipeTests {
         let ids = ["a", "b"]
         #expect(ChatSwipe.inboxReadIds(rowIsRead: false, memberIds: ids, collapsedThread: true, chatActive: true) == ids)
         #expect(ChatSwipe.inboxReadIds(rowIsRead: true, memberIds: ids, collapsedThread: true, chatActive: true) == nil,
-                "Unread stays on the newest email")
+                "Unread is the copies' rule (`inboxUnreadIds`)")
         #expect(ChatSwipe.inboxReadIds(rowIsRead: false, memberIds: ids, collapsedThread: false, chatActive: true) == nil)
         #expect(ChatSwipe.inboxReadIds(rowIsRead: false, memberIds: ids, collapsedThread: true, chatActive: false) == nil)
     }
@@ -456,10 +456,51 @@ struct ChatSwipeTests {
         #expect(text.contains("|| showsMove"), "the move sheet pauses the detail like every presentation")
     }
 
+    private static func inboxRow(_ id: String, rfc: String?, isRead: Bool) -> MessageSnapshot {
+        var header = MessageHeader(
+            messageId: id, subject: "Launch plan", from: "sam@example.com", fromAddress: "sam@example.com",
+            to: "me@example.com", date: Date(), snippet: "Note \(id)",
+            folderId: MessageIdentity.folderId(accountId: "acc-swipe", folderPath: "INBOX"),
+            accountId: "acc-swipe", folderPath: "INBOX", isInInbox: true)
+        header.rfc822MessageId = rfc
+        header.isRead = isRead
+        return MessageSnapshot(from: header)
+    }
+
+    /// One email delivered to two of the user's addresses sits in the inbox twice, under one
+    /// Message-ID, and the chat shows it once. THE PROPERTY: Unread on its collapsed chat leaves
+    /// both copies unread, each named by its own row; another email of the chat stays as it is.
+    @Test("Unread on a collapsed chat marks the newest email and its copies, only with the chat view on")
+    func inboxUnread() {
+        let newest = Self.inboxRow("newest", rfc: "<alias@example.com>", isRead: true)
+        let copy = Self.inboxRow("copy", rfc: "<alias@example.com>", isRead: true)
+        let earlier = Self.inboxRow("earlier", rfc: "<earlier@example.com>", isRead: true)
+        let unreadCopy = Self.inboxRow("unread-copy", rfc: "<alias@example.com>", isRead: false)
+        let members = [newest, copy, earlier, unreadCopy]
+        let both = ChatSwipe.inboxUnreadIds(row: newest, members: members, collapsedThread: true, chatActive: true)
+        #expect(both == ["newest", "copy"],
+                "the copy goes unread with the newest; the other email and an already unread copy are left")
+        let noMessageId = ChatSwipe.inboxUnreadIds(
+            row: Self.inboxRow("bare", rfc: nil, isRead: true),
+            members: [Self.inboxRow("bare", rfc: nil, isRead: true), Self.inboxRow("other", rfc: nil, isRead: true)],
+            collapsedThread: true, chatActive: true)
+        #expect(noMessageId == nil, "rows without a Message-ID are never each other's copies")
+        let emptyMessageId = ChatSwipe.inboxUnreadIds(
+            row: Self.inboxRow("blank", rfc: "", isRead: true),
+            members: [Self.inboxRow("blank", rfc: "", isRead: true), Self.inboxRow("other", rfc: "", isRead: true)],
+            collapsedThread: true, chatActive: true)
+        #expect(emptyMessageId == nil)
+        let unreadRow = Self.inboxRow("newest", rfc: "<alias@example.com>", isRead: false)
+        #expect(ChatSwipe.inboxUnreadIds(row: unreadRow, members: members, collapsedThread: true, chatActive: true) == nil,
+                "an unread row's swipe is Read")
+        #expect(ChatSwipe.inboxUnreadIds(row: newest, members: members, collapsedThread: false, chatActive: true) == nil)
+        #expect(ChatSwipe.inboxUnreadIds(row: newest, members: members, collapsedThread: true, chatActive: false) == nil)
+    }
+
     @Test("The inbox's Read on a collapsed chat goes through the chat rule")
     func inboxReadWiring() throws {
         let text = try Self.source("TabMail/Views/Inbox/InboxView.swift")
-        #expect(text.contains("if let ids = ChatSwipe.inboxReadIds( rowIsRead: snapshot.isRead, memberIds: group.members.map(\\.id), collapsedThread: group.isThread && !isExpanded, chatActive: ChatViewConfig.isActive) { viewModel.markRead(ids) } else { viewModel.toggleRead(snapshot.id) }"))
+        #expect(text.contains("if let ids = ChatSwipe.inboxReadIds( rowIsRead: snapshot.isRead, memberIds: group.members.map(\\.id), collapsedThread: group.isThread && !isExpanded, chatActive: ChatViewConfig.isActive) { viewModel.markRead(ids) } else if let ids = ChatSwipe.inboxUnreadIds( row: snapshot, members: group.members, collapsedThread: group.isThread && !isExpanded, chatActive: ChatViewConfig.isActive) { for id in ids { viewModel.toggleRead(id) } } else { viewModel.toggleRead(snapshot.id) }"))
     }
 
     @Test("A reveal's drag follows the one rule, from what is open and where it starts")

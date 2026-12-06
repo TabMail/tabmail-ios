@@ -49,6 +49,19 @@ enum ChatSwipe {
         return memberIds
     }
 
+    /// Unread on a collapsed chat in the inbox marks its newest email unread together with that
+    /// email's copies the chat holds (one email delivered twice, to two of the user's addresses), as
+    /// Unread in the chat does (`MessageDetailViewModel.setRead`): each copy by its own row. A copy is
+    /// a read member carrying the row's Message-ID; the Message-ID picks only among the rows already
+    /// in the chat (ADR-IOS-068 D4). Nil means today's single-email toggle (Read, a single email, the
+    /// chat view off, or a row without a Message-ID).
+    static func inboxUnreadIds(row: MessageSnapshot, members: [MessageSnapshot], collapsedThread: Bool,
+                               chatActive: Bool) -> [String]? {
+        guard chatActive, collapsedThread, row.isRead,
+              let messageId = row.rfc822MessageId, !messageId.isEmpty else { return nil }
+        return [row.id] + members.filter { $0.id != row.id && $0.isRead && $0.rfc822MessageId == messageId }.map(\.id)
+    }
+
     /// Where a let-go swipe goes.
     enum Settle: Equatable { case closed, open, full }
 

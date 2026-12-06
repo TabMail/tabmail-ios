@@ -1381,12 +1381,17 @@ struct InboxView: View {
                     } else {
                         Button {
                             // With the chat view on, Read reads the whole collapsed chat,
-                            // as opening it does; Unread stays on the newest email.
+                            // as opening it does; Unread marks the newest email and its copies.
                             if let ids = ChatSwipe.inboxReadIds(
                                 rowIsRead: snapshot.isRead, memberIds: group.members.map(\.id),
                                 collapsedThread: group.isThread && !isExpanded,
                                 chatActive: ChatViewConfig.isActive) {
                                 viewModel.markRead(ids)
+                            } else if let ids = ChatSwipe.inboxUnreadIds(
+                                row: snapshot, members: group.members,
+                                collapsedThread: group.isThread && !isExpanded,
+                                chatActive: ChatViewConfig.isActive) {
+                                for id in ids { viewModel.toggleRead(id) }
                             } else {
                                 viewModel.toggleRead(snapshot.id)
                             }
