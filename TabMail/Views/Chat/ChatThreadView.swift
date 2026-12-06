@@ -93,6 +93,9 @@ struct ChatThreadView: View {
     /// host with no navigation slot (search, reminders, a plain stack), where those calls are
     /// exact.
     @State private var appeared = false
+    /// What the summary watch waits for, which it observes (`followSummaries`): the landing, and
+    /// whether the chat is on screen. Each is written where it changes.
+    @State private var summaryGate = SummaryGate()
     /// Whether the chat is on screen: as the app's navigation shows it (`ChatNavigationSlot`), a
     /// pushed screen covering it, else from its own appearance. Never from its own appearance in
     /// the app's navigation: on iPhone the collapsed split view sends a chat opened by the
@@ -394,9 +397,9 @@ struct ChatThreadView: View {
             context = loaded
             scrollOnceLoaded()
         }
-        .task(id: SummaryWatch(memberIds: members.map(\.id), landed: didInitialScroll, onScreen: isOnScreen)) {
-            await followSummaries()
-        }
+        // Keyed by the view model only, which changes once at most (`adoptReopened`): the watch
+        // itself follows its inputs by observing them (`followSummaries`, ios#1782).
+        .task(id: ObjectIdentifier(viewModel)) { await followSummaries() }
         // `initial`: a chat read before it shows (`ChatThreadOpened`) has its copies already, and
         // no change follows for them.
         .onChange(of: viewModel.threadCopies.map(\.id), initial: true) { _, _ in noteCopies() }
@@ -469,6 +472,7 @@ struct ChatThreadView: View {
             NSLog("[cv9diag] onAppear didInitialScroll=%d", didInitialScroll ? 1 : 0)
             #endif
             appeared = true
+            summaryGate.onScreen = isOnScreen
             viewModel.isViewVisible = navigationSlot?.shows ?? true
             Task { await viewModel.loadBody() }
         }
@@ -480,6 +484,7 @@ struct ChatThreadView: View {
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ChatView] onScreen=\(shown) slot=\(navigationSlot.map { "\($0.kind)" } ?? "none")")
             }
+            summaryGate.onScreen = shown
             if shown { viewModel.isViewVisible = true } else { leftScreen() }
         }
         .onChange(of: isAnyPresentation) { _, active in viewModel.hasActivePresentation = active }
@@ -999,6 +1004,7 @@ struct ChatThreadView: View {
         // be missing and the chat opens at the bottom.
         noteMembers()
         didInitialScroll = true
+        summaryGate.landed = true
         #if DEBUG
         NSLog("[cv9diag] scrollOnceLoaded landing")
         #endif
@@ -1028,14 +1034,44 @@ struct ChatThreadView: View {
         let onScreen: Bool
     }
 
+    /// The watch's inputs that are the chat's own state (`summaryGate`), observable so the watch
+    /// sees every change. SwiftUI drops a `.task(id:)` or `onChange` value that changes more than
+    /// once in a frame, as the landing, the emails and the on-screen flag do as a chat opens; a
+    /// dropped change left the watch on an earlier value, before the landing, for good, and the
+    /// chat never asked for its summaries (ios#1782).
+    @MainActor @Observable
+    final class SummaryGate {
+        var landed = false
+        var onScreen = false
+    }
+
+    /// Follows the watch's inputs (the chat's emails, from the view model; the landing and the
+    /// on-screen flag, from `summaryGate`) by observing them, so no change is lost, and restarts
+    /// the observation of the emails' summaries (`observeSummaries`) each time the watch changes.
+    private func followSummaries() async {
+        let viewModel = viewModel
+        let gate = summaryGate
+        var watch: SummaryWatch?
+        var observation: Task<Void, Never>?
+        defer { observation?.cancel() }
+        for await next in Observations({ @MainActor in
+            SummaryWatch(memberIds: Self.members(of: viewModel).map(\.id), landed: gate.landed, onScreen: gate.onScreen)
+        }) {
+            guard next != watch else { continue }
+            watch = next
+            observation?.cancel()
+            observation = nil
+            guard next.landed, next.onScreen else { continue }
+            observation = Task { await observeSummaries(of: next.memberIds) }
+        }
+    }
+
     /// While the chat is shown, after the landing, its emails' bodies and summaries are observed in
     /// the database (`ChatSummaryState`). The first value, at the open and each time the chat is
     /// shown again, asks for every row in scope; each later value asks for the rows whose state
     /// changed, so a body that lands by any writer gets its summary asked for at the front. Nothing
     /// is kept for a row that still waits: every ask reads the rows again (`enqueueChatSummaries`).
-    private func followSummaries() async {
-        guard didInitialScroll, isOnScreen else { return }
-        let ids = members.map(\.id)
+    private func observeSummaries(of ids: [String]) async {
         var previous: [ChatSummaryState]?
         do {
             for try await states in ChatSummaryState.changes(ids: ids) {
@@ -1607,6 +1643,7 @@ struct ChatThreadView: View {
     /// shows: the bindings are live, so this reads the navigation as it is now, as the chat goes.
     private func disappeared() {
         appeared = false
+        summaryGate.onScreen = isOnScreen
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ChatView] disappear slot=\(navigationSlot.map { "\($0.kind)" } ?? "none") onScreen=\(isOnScreen)")
         }

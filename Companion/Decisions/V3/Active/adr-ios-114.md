@@ -395,7 +395,16 @@ same AI result, kept as long as the email itself is shown.
      it is on screen, the chat observes its emails' body, summary and text message in the database
      (`ChatSummaryState`: one GRDB `ValueObservation` per shown chat, run by
      `ChatThreadView.followSummaries` in a `.task` keyed on the member ids, the landing and whether
-     the chat is on screen). The scope is the newest `summaryWindow` emails plus every email that
+     the chat is on screen). *Amended 2026-12-06 (ios#1782):* the `.task` is keyed by the view model
+     alone; `followSummaries` follows the member ids (from the observable view model) and the
+     landing and on-screen flag (an observable `SummaryGate`, written where each changes) through
+     `Observations`, and restarts the database observation (`observeSummaries`) each time they
+     change. SwiftUI drops a `.task(id:)` or `onChange` value that changes more than once in a frame,
+     as the emails and the landing do when the thread read lands the chat; the dropped change left
+     the watch on its value before the landing for good, and the chat never asked. Remaining limit:
+     a change of the navigation slot reaches the gate through `onChange(of: isOnScreen)`, so a slot
+     that goes off and back on within one frame can leave the gate off until the next change.
+     Test: `aChatWhoseEmailsAndLandingChangeInOneFrameAsksForItsSummaries`. The scope is the newest `summaryWindow` emails plus every email that
      came on screen during this presentation (`shownIds`), newest first.
      - The first value, at the open and each time the chat is shown again after another screen
        covered it, asks for every email in scope.
