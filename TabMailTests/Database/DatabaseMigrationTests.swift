@@ -1808,8 +1808,8 @@ struct FolderIsFollowedMigrationTests {
 }
 
 /// A released app's schema, for `FolderIsFollowedMigrationTests`: the migrations registered
-/// after v112 that the release did NOT have yet, each with the column it adds. v112 and v118 are
-/// in neither release.
+/// after v112 that the release did NOT have yet, each with the column it adds. v112, v118 and
+/// v119 are in neither release.
 enum ReleasedMigrationState: String, CaseIterable, Sendable {
     case v1_11_7
     case v1_11_6
@@ -1828,9 +1828,10 @@ enum ReleasedMigrationState: String, CaseIterable, Sendable {
             Step(migration: "v118_addUserTextMessage", table: "messageHeader", column: "userTextMessage"),
             Step(migration: "v118_addUserTextMessage", table: "messageAICache", column: "userTextMessage"),
         ]
+        let v119 = Step(migration: "v119_addMessageHeaderChatExtras", table: "messageHeader", column: "chatExtrasJSON")
         switch self {
-        case .v1_11_7: return [v112] + v118
-        case .v1_11_6: return [v112, v117] + v118
+        case .v1_11_7: return [v112] + v118 + [v119]
+        case .v1_11_6: return [v112, v117] + v118 + [v119]
         }
     }
 }

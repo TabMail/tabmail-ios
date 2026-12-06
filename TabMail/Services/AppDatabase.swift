@@ -4809,6 +4809,24 @@ final class AppDatabase: Sendable {
                 t.add(column: "userTextMessage", .text)
             }
         }
+
+        // Chat view: what a chat bubble shows beyond its words, its attachment chips, "+N" and
+        // invite card (`ChatExtras`), on the header so it lives as long as the header. It was read
+        // from the cached body, which the stale-body evict, the storage prune, the attachment
+        // budget and "Delete All Email Attachments" delete whole, so the chips and card vanished
+        // with it. Only what the bubble shows, never the calendar file or the HTML. Written in the
+        // body write's transaction (`BodyFetchProcessor`, `NSEDataBridge`), carried by a re-key
+        // (`MessageHeaderRekey.apply`); not part of the `MessageHeader` record, as `htmlCachedAt`
+        // is not, so no whole-record write can clear it. NULLABLE and NO BACKFILL: NULL means
+        // "not computed yet", and the chat then reads the cached body as before; `{}` is a
+        // computed value with nothing to show. No index: read only by primary key.
+        migrator.registerTimedMigration(
+            "v119_addMessageHeaderChatExtras", foreignKeyChecks: .immediate
+        ) { db in
+            try db.alter(table: "messageHeader") { t in
+                t.add(column: "chatExtrasJSON", .text)
+            }
+        }
     }
 
     /// Move per-email chat turns to their thread's key (v107). Shared by the migration and its

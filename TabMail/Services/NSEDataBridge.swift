@@ -3194,6 +3194,15 @@ enum NSEDataBridge {
             // merge critical path (header surfaces instantly, body lands async).
             let bodyInsT0 = CFAbsoluteTimeGetCurrent()
             try body.insert(db, onConflict: .ignore)
+            // What a chat bubble shows for this email (chips, invite card), on its header
+            // (`ChatExtras`), only when this body was stored: an insert the app's kept body
+            // ignores leaves the app's value, and a body dropped for unresolved images writes
+            // nothing, as the value describes the stored body.
+            if db.changesCount > 0 {
+                try ChatExtras.write(
+                    db, headerId: headerId,
+                    extras: ChatExtras.make(attachmentsJSON: attachmentsJSON, icsText: icsText))
+            }
             BootProfiler.mark("merge: MessageBody insert htmlLen=\(htmlContent?.count ?? 0) in \(Int((CFAbsoluteTimeGetCurrent() - bodyInsT0) * 1000))ms")
         }
 

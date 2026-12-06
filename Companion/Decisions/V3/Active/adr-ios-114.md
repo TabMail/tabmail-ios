@@ -283,6 +283,62 @@ same AI result, kept as long as the email itself is shown.
    dimmed chat above it closes it, as a swipe down does. Test:
    `ChatSwipeUITests.testCardLeavesAGapAboveIt` (the gap, the bottom bar reachable, and the height
    kept after a drag up on the grabber).
+   *Amended 2026-12-05 (ios#1765): the chips and the invite card live on the header.* They were read
+   from the cached body (`messageBody.attachmentsJSON`, `icsText`), so every cleanup of the body (the
+   stale-body evict, the storage prune, the attachment budget's drop, "Delete All Email Attachments",
+   ADR-IOS-050) took them off the bubble while its text message stayed. Now what the bubble shows is
+   kept on the header row next to the text message: `messageHeader.chatExtrasJSON`
+   (`v119_addMessageHeaderChatExtras`, ADD COLUMN, no index, no backfill), compact JSON
+   (`ChatExtras`: `a` the first `attachmentChipCount` chips, each its name, type, section, size and
+   encoding so its tap downloads the right file; `m` the "+N" count; `i` the invite's title, its
+   times, the first `ChatViewLayout.inviteNameCount` people and how many more). Never the raw calendar
+   file or HTML. A timed invite keeps its start and end as instants; an all-day invite keeps its first
+   and end day as calendar dates (`yyyy-MM-dd`, `ChatInvite.startDay`/`endDay`), which the card reads
+   at the device zone's midnight, so it shows the same days in every time zone (an instant read at one
+   zone's midnight shows the day before further west). The people line ends "and N more" for the
+   names past the cap (`ChatInvite.morePeople`, `peopleLine`).
+   - *The value describes the STORED body.* A writer writes it only when its own body write lands: a
+     replace, or an insert that changed a row (`db.changesCount > 0` after the insert-or-ignore). An
+     insert that a kept body ignores writes nothing, so the kept body's value stays; the extension
+     never overwrites the app's value, and writes nothing when it drops its body for unresolved inline
+     images.
+   - *Writers:* the body writers only, in the body's own write: the body fetch
+     (`BodyFetchProcessor.process`, also on a confirmed-empty body) and the notification extension's
+     merge (`persistRenderedBodyFromStaging`); one UPDATE by primary key, skipped when the row already
+     holds the value. Compose, outbox and drafts write nothing. The evictors are unchanged: they delete
+     only `messageBody`, and the column lives as long as the header.
+   - *Carries:* every site that carries a body across a header's drop and re-insert under another id
+     carries the value with it through ONE helper, `BodyCarry` (beside `MessageHeaderRekey`): a
+     primary-key read of the body and the value before the drop, a body insert and a primary-key
+     update of the value after the re-insert. Its sites: `MessageHeaderRekey.apply`, the change
+     apply's placeholder replacement (`insertChangeRecord`), the listing's placeholder replacement and
+     its pre-sync inbox reclaim (`runSyncMessages`), and the duplicate merge, which gives the survivor
+     the value of the body it keeps (`canonicalizeLocalRows`). The value travels even when a cleanup
+     already took the body. A placeholder whose body is dropped, not carried, carries no value: its
+     next fetch computes it.
+   - *Outside the record:* the column is not in the `MessageHeader` record, as `htmlCachedAt` is not
+     (ADR-IOS-119), so a whole-record `save`/`update` of a copy read before the body arrived never
+     writes it back to NULL. No header trigger reads it (each is column-scoped).
+   - *NULL and `{}`:* NULL means not computed: every body cached before v119. For those members only,
+     `ChatThreadContext.load` runs the earlier read of the cached body's attachment list and calendar
+     file (by primary key, never the HTML), and writes nothing: no self-heal, no backfill job, no
+     marker. Such a member's chips go with its body as before, and come back on its next body fetch.
+     A stored value that does not decode (written by another build, or damaged) is read the same way,
+     with a debug-gated log. `{}` means computed with nothing to show: the chat never reads the body
+     for it.
+   - *Observer:* the inbox notification observer skips a write of this column alone
+     (`InboxNotificationObserver.ignoredUpdateColumns`, as for `htmlCachedAt`): it never changes inbox
+     membership.
+   - *Add to Calendar:* the card keeps no calendar file. Its tap reads `icsText` from the cached body,
+     or, when a cleanup took it, fetches the body again through the email view's own fetch
+     (`AccountManager.fetchBody`) and reads it then (`ChatInvite.calendarText`); a failed fetch shows
+     "Couldn't load the invitation". The tap's task belongs to the card: leaving the chat cancels it,
+     and a cancelled task opens nothing.
+   Tests: `ChatExtrasTests` (each cleanup, both writers, the confirmed-empty write, the stored-body
+   rule for a replace, an ignored insert and the extension, NULL and `{}`, the re-key and the
+   duplicate merge, a stale-record write, Add to Calendar, all-day days across zones, "and N more"),
+   and each carry beside its fixture (`ChangeApplyTests`, `PlaceholderCopyRekeyTests`,
+   `RFC822IdentityMergeGuardTests`).
    The inbox row shows the text message when the chat view is on (`MessageSnapshot.preview`).
    A bubble with no text message yet reads "Summarizing"; an email with nothing to summarize is
    done without one (`MessageHeader.noContentSummary`, which `summaryDone` counts as done), so its

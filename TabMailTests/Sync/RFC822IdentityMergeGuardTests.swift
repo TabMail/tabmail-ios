@@ -739,4 +739,28 @@ struct RFC822IdentityMergeGuardTests {
         #expect(synced.replyTextMessage == "Will do")
         #expect(synced.replyChangeCommand == "Say no", "the change command travels with its reply")
     }
+
+    /// The chat's chips and invite (`ChatExtras`) travel with the reclaimed row's body
+    /// (`BodyCarry`), also when a cleanup took the body before the sync.
+    @Test("The pre-sync inbox reclaim carries the chat extras with the body", arguments: [false, true])
+    func preSyncInboxReclaimCarriesChatExtras(bodyTakenFirst: Bool) async throws {
+        let (pool, dir, previous) = try makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+        try seedAccountAndFolders(pool)
+        let oldId = try insertDriftedInboxRow(pool, messageId: "601", rfc822: "chips@example.com")
+        try await pool.write { db in
+            try ChatExtrasTests.insertBodyAndExtras(db, headerId: oldId)
+            if bodyTakenFirst {
+                try db.execute(sql: "DELETE FROM messageBody WHERE id = ?", arguments: [oldId])
+            }
+        }
+
+        let provider = await mock([headerInfo(messageId: "601", rfc822: "chips@example.com")])
+        _ = try await sync(pool, folderId: "acc1:INBOX", provider: provider)
+
+        #expect(try header(pool, id: oldId) == nil, "precondition: the reclaimed row is gone")
+        let synced = try #require(try header(pool, id: "acc1:INBOX:601"))
+        let after = try await ChatExtrasTests.extrasAfterCleanup(pool, synced)
+        ChatExtrasTests.expectFixtureExtras(after, "the reclaimed row, after a cleanup")
+    }
 }

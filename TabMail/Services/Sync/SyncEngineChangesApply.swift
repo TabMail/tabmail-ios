@@ -716,7 +716,7 @@ extension SyncEngine {
         // incoming label set can be empty before the label catalog loads or miss
         // a label whose op has not drained. The body carry rests on the same
         // `(folderId, rfc822MessageId, messageId <> …)` match.
-        var deferredBody: MessageBody?
+        var deferredCarry: BodyCarry?
         var carriedUserLabelIds: [String] = []
         if folder.role == .drafts || folder.role == .sent,
            let rfc822 = header.rfc822MessageId, !rfc822.isEmpty,
@@ -728,14 +728,12 @@ extension SyncEngine {
             // the copy lists attachments (`carriesPlaceholderBody`).
             let carriesBody = carriesPlaceholderBody(
                 from: optimistic, to: &header, copyListsAttachments: info.hasAttachments)
-            if let body = try MessageBody.fetchOne(db, key: ContentKey(rawValue: oldId)) {
+            // The body and the chat's value for it travel together (`BodyCarry`).
+            let carried = try BodyCarry.read(db, headerId: oldId)
+            if carried.body != nil {
                 try MessageBody.deleteOne(db, key: ContentKey(rawValue: oldId))
-                if carriesBody {
-                    var newBody = body
-                    newBody.id = ContentKey(rawValue: header.id)
-                    deferredBody = newBody
-                }
             }
+            if carriesBody { deferredCarry = carried }
             result.removedIds.append(oldId)
             if let rekey = placeholderReplacement(of: optimistic, by: header) {
                 result.headerRekeys.append(rekey)
@@ -751,7 +749,7 @@ extension SyncEngine {
         // this folder's transaction; the bookmark is written later, so the next
         // pass reads the same changes again.
         try header.insert(db)
-        if let deferredBody { try deferredBody.insert(db) }
+        try deferredCarry?.write(db, to: header.id)
         try ThreadUtils.insertMessageReferences(for: header, db: db)
 
         for labelId in record.userLabelIds ?? info.userLabelIds {

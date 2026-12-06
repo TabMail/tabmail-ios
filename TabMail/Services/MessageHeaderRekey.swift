@@ -548,7 +548,9 @@ enum MessageHeaderRekey {
         // Everything the delete destroys is read FIRST — see "ORDERING IS
         // LOAD-BEARING" above. Both deletes then run unconditionally, so the
         // collision return below cannot leave a duplicate plus a leak.
-        let oldBody = try MessageBody.fetchOne(db, key: ContentKey(rawValue: oldId))
+        // The body and the chat's value for it (`BodyCarry`): the value is not in the record, and
+        // is carried even when a cleanup already took the body.
+        let carried = try BodyCarry.read(db, headerId: oldId)
         let carriedLabels = try MessageUserLabel
             .filter(Column("messageId") == oldId)
             .fetchAll(db)
@@ -558,9 +560,8 @@ enum MessageHeaderRekey {
         // instead of throwing UNIQUE.
         guard try MessageHeader.fetchOne(db, key: newId) == nil else { return false }
         try migrated.insert(db)
-        if carryingBody, var body = oldBody {
-            body.id = ContentKey(rawValue: newId)
-            try body.insert(db)
+        if carryingBody {
+            try carried.write(db, to: newId)
         }
         for label in carriedLabels {
             var carried = label
@@ -1108,5 +1109,34 @@ enum MessageHeaderRekey {
             readdressed.append(follower.id)
         }
         return readdressed
+    }
+}
+
+/// A header's cached body and the chat's value for it (`ChatExtras`), carried together across the
+/// header's drop and re-insert under another id. Every site that carries a body that way uses it
+/// (`MessageHeaderRekey.apply`, the sync's placeholder and reclaim carries, the duplicate merge),
+/// so the value always describes the stored body and never stays behind with the dropped row, even
+/// when a cleanup already took the body (ADR-IOS-114 decision 9).
+struct BodyCarry {
+    var body: MessageBody?
+    /// The stored value as it is: NULL when it was never computed.
+    var chatExtras: String?
+
+    /// Reads (does not delete) `headerId`'s body and value, before its header is deleted.
+    static func read(_ db: Database, headerId: String) throws -> BodyCarry {
+        BodyCarry(
+            body: try MessageBody.fetchOne(db, key: ContentKey(rawValue: headerId)),
+            chatExtras: try ChatExtras.storedValue(db, headerId: headerId))
+    }
+
+    /// Stores them under `headerId`, whose header is already inserted: the body keyed to it, then
+    /// the value. Nothing when there is neither.
+    func write(_ db: Database, to headerId: String) throws {
+        guard body != nil || chatExtras != nil else { return }
+        if var body {
+            body.id = ContentKey(rawValue: headerId)
+            try body.insert(db)
+        }
+        try ChatExtras.setStoredValue(db, chatExtras, headerId: headerId)
     }
 }

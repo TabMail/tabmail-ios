@@ -394,11 +394,14 @@ struct ChatBubbleActionTests {
                 #expect(shown.filter { $0 == "Add to Calendar" }.count == 1, "one invite, one button: \(shown)")
             }
         }
-        // The button hands the card's own calendar file to the import, and the card is the one the
-        // bubble's email carries (the hosted harness cannot follow the import into Safari).
+        // The button hands the calendar file of the card's own email to the import (read from its
+        // body, fetched again when a cleanup took it), and the card is the one the bubble's email
+        // carries (the hosted harness cannot follow the import into Safari).
         let bubble = try Self.source("TabMail/Views/Chat/ChatBubbleView.swift")
-        #expect(bubble.components(separatedBy: "ICSCalendarImporter.presentCalendarImport(icsText: invite.icsText)").count == 2)
-        #expect(bubble.components(separatedBy: "if let invite = extras?.invite { ChatInviteCard(invite: invite) }").count == 2)
+        #expect(bubble.components(separatedBy: "if let invite = extras?.invite { ChatInviteCard(invite: invite, message: item.header) }").count == 2)
+        #expect(bubble.components(separatedBy: "ChatInvite.calendarText( for: message,").count == 2)
+        #expect(bubble.components(separatedBy: "guard !Task.isCancelled else { return } guard let text else { loadFailed = true return } ICSCalendarImporter.presentCalendarImport(icsText: text)").count == 2)
+        #expect(bubble.components(separatedBy: ".onDisappear { addTask?.cancel() }").count == 2, "a late import never opens after the card went away")
         let thread = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
         #expect(thread.components(separatedBy: "extras: context.extras[item.id],").count == 2, "each bubble gets its own email's extras")
     }
