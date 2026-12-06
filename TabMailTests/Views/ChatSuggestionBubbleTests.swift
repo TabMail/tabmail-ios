@@ -345,7 +345,7 @@ struct ChatSuggestionBubbleTests {
     /// ADR-IOS-114 decision 10, amended 2026-11-26: the closed field's words are the user's own
     /// message. Before, Send was an edit request about the AI Suggestion, which stayed in its place
     /// while the edit was written and was then replaced in the database by the edit.
-    @Test("A field Send: the words go up at once, verbatim, as the user's bubble in the AI Suggestion's place, pulsing while the email is written; still once written; then its card opens with the bubble held behind it; closed unsent, the AI Suggestion is back unchanged and so are the words")
+    @Test("A field Send: the words go up at once, verbatim, as the user's bubble in the AI Suggestion's place, pulsing while the email is written and until its card opens, with the bubble held behind it, still; closed unsent, the AI Suggestion is back unchanged and so are the words")
     func fieldSendShowsTheUsersMessage() async throws {
         let backend = HeldComposeText()
         ChatPillState.shared.aiService = backend.service
@@ -378,11 +378,17 @@ struct ChatSuggestionBubbleTests {
             #expect(!labels.contains(ChatReplyField.writingStatus), "no status line above the field: \(labels)")
             let writingFrame = bubble?.accessibilityFrame ?? .null
 
-            // Written: the same words, still, there to be read before the card opens.
+            // Written: the same words stay to be read before the card opens, still pulsing until
+            // the card opens (2026-12-06; before, the pulse stopped as the email was written).
+            // The first still bubble is the one held behind the card, with no line under it; the
+            // written hold (`ChatSuggestionConfig.writtenHold`, the line still under the bubble) is
+            // long enough for the wait's reads to see it.
             backend.release.signal()
             try await Self.waitUntil { Self.messageBubble(in: chat.view)?.accessibilityLabel == written }
-            #expect(Self.messageBubble(in: chat.view)?.accessibilityLabel == written, "written: the same words, still")
-            #expect(chat.controller.presentedViewController == nil, "its card waits while the message is there to read")
+            let firstStill = Self.messageBubble(in: chat.view)?.accessibilityFrame ?? .null
+            #expect(!writingFrame.isNull && !firstStill.isNull, "control: both frames read")
+            #expect(writingFrame.height > firstStill.height + 8,
+                    "pulsing until the card opens, never still with its line under it: \(writingFrame) vs \(firstStill)")
             try await Self.openCard(chat)
             #expect(Self.messageBubble(in: chat.view)?.accessibilityLabel == written, "the message stays in its place behind its card")
             // Held behind its card the bubble has no line: while written it was the same bubble with

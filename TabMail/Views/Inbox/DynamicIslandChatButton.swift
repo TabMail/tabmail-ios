@@ -64,7 +64,7 @@ struct DynamicIslandChat: View {
     /// The closed field's Send: the user's own words, verbatim, go up as their bubble in the host's
     /// chat (`ChatFieldMessage`) while the email that says them is written.
     var onFieldSend: ((String) -> Void)?
-    /// The closed field's Send wrote its email: the host's bubble stops pulsing, and this returns
+    /// The closed field's Send wrote its email: the host's bubble keeps pulsing, and this returns
     /// once it has stayed up long enough to read, before the compose card opens
     /// (`ToolInvocation.fieldWritten`). Nil: the card opens at once.
     var onFieldWritten: (@MainActor @Sendable () async -> Void)?

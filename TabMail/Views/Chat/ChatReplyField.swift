@@ -658,9 +658,10 @@ struct ChatHeldGhost: Equatable {
 
 /// The user's own message while the closed field's Send writes its email (ADR-IOS-114 decision 10,
 /// amended 2026-11-26): the words, verbatim, go up at once as the user's bubble in the AI
-/// Suggestion's place (a ghost showing gives way to it), and the bubble pulses while the email is
-/// written; written, it stops, stays to be read (`ChatSuggestionConfig.writtenHold`), then the
-/// compose card opens and the bubble is held behind it (`ChatHeldGhost`). Stop, or nothing
+/// Suggestion's place (a ghost showing gives way to it), and the bubble pulses from Send until its
+/// card opens: while the email is written and while it stays to be read
+/// (`ChatSuggestionConfig.writtenHold`); then the compose card opens and the bubble is held behind
+/// it, still (`ChatHeldGhost`). Stop, or nothing
 /// written, takes it away and the words are back in the field. UI only, from Send until the card is
 /// taken or the send ends.
 struct ChatFieldMessage: Equatable {
@@ -668,9 +669,6 @@ struct ChatFieldMessage: Equatable {
     let text: String
     /// The email that says them is written.
     var written = false
-
-    /// The bubble pulses while the email is written.
-    var pulses: Bool { !written }
 }
 
 /// A reply or forward in the outbox the chat does not show as an email yet, shown as the user's

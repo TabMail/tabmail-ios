@@ -769,6 +769,11 @@ same AI result, kept as long as the email itself is shown.
      shows in the chat as exactly what the user said. While the card is up the bubble is held
      (`ChatHeldGhost.isMessage`) and turns into the sent reply as before. The reply card saves to a
      draft of its own (`Draft.separateReplyKey`), as the ghost's card does.
+     *Amended 2026-12-06:* the bubble keeps pulsing through the hold, from Send until its card
+     opens; it is still only once held behind the card (`ChatOutgoingRows` passes `pulses: true`;
+     `ChatFieldMessage.pulses` is deleted). The pulse stopping as the email was written, a moment
+     before the card opened, read as a jerk. Test:
+     `ChatSuggestionBubbleTests.fieldSendShowsTheUsersMessage` (the first still bubble is the held one).
    - **Nothing written.** Stop while the bubble pulses or during the hold, a failed request (no
      JSON, a missing field, an empty body, an HTTP error), or an email that changed since the Send
      (the row bound to the email the field showed, `ComposeEditContext.relatedBodyText(of:db:)`):
