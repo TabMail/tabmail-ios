@@ -117,10 +117,19 @@ struct PendingSendToast: View {
     }
 }
 
+/// Where the app's bottom toasts sit: the inbox undo chip, the undo-send toast, the agent and
+/// refusal notices, and the tutorial's locked-action toast.
+enum ToastPlacementConfig {
+    /// Padding below a toast that ignores the bottom safe area. About one toast height above the
+    /// screen's bottom edge, so the toast sits midway between that edge and the chat pill and
+    /// bottom bar, where it is easy to tap (it was -12, flush with the edge).
+    static let bottomPadding: CGFloat = 18
+}
+
 /// RootView's presenter of the undo-send toast, for the send whose Undo is on the toast
 /// (`PendingSendService.visibleToast`); a send whose Undo is on its chat bubble shows none.
-/// Positioning matches the inbox undo chip (InboxView.swift:283-284): ignore the bottom safe
-/// area and use negative padding to sit where other app toasts sit.
+/// Positioning matches the inbox undo chip: ignore the bottom safe area and pad by
+/// `ToastPlacementConfig.bottomPadding`.
 struct PendingSendToastPresenter: ViewModifier {
     private var service: PendingSendService { PendingSendService.shared }
 
@@ -134,7 +143,7 @@ struct PendingSendToastPresenter: ViewModifier {
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .ignoresSafeArea(.container, edges: .bottom)
-                .padding(.bottom, -12)
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
             }
         }
     }

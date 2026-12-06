@@ -406,7 +406,7 @@ struct RootView: View {
         .overlay(alignment: .bottom) {
             TutorialLockedToast()
                 .ignoresSafeArea(.container, edges: .bottom)
-                .padding(.bottom, -12)
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: pendingSendService.visibleToast?.id)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: demoStore.isActive)
