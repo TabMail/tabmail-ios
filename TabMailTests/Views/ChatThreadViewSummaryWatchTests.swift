@@ -477,6 +477,26 @@ extension ChatThreadViewLifecycleTests {
         #expect(runs.running == 0, "a chat that leaves the screen has no watch running")
     }
 
+    /// MECHANISM PIN, not the property: the property is pinned by the hosted tests above (the
+    /// 35-open one-frame test and the watch's lifetime) and by the gate tests. This guards the
+    /// reintroduction of the cause: SwiftUI drops a `.task(id:)` or `onChange` value that changes
+    /// more than once in a frame, so the summary watch must never be keyed by the emails or the
+    /// landing that way. It follows them by observation (`followSummaries`), started once.
+    @Test("The summary watch is not keyed by a task id or a change of the emails or the landing")
+    func theSummaryWatchIsNotKeyedByATaskIdOrChange() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let raw = try String(contentsOf: root.appendingPathComponent("TabMail/Views/Chat/ChatThreadView.swift"), encoding: .utf8)
+        let text = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let keyed = try NSRegularExpression(
+            pattern: #"(?:task\(id:|onChange\(of:)[^{]*?(?:didInitialScroll|SummaryWatch|summaryGate\.landed)"#)
+        let keyedCount = keyed.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+        #expect(keyedCount == 0, "no .task(id:) or onChange key holds the summary watch's emails or landing")
+        let observed = text.contains("Observations({ @MainActor in SummaryWatch(")
+        #expect(observed, "the watch follows the emails and the landing by observation")
+        let starts = text.components(separatedBy: "await Self.followSummaries(").count - 1
+        #expect(starts == 1, "one place starts the watch (the gate's task)")
+    }
+
     @Test("A summary gate that goes ends its watch")
     func aGoneSummaryGateEndsItsWatch() async throws {
         let runs = WatchRuns()
