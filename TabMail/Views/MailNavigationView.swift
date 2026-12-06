@@ -129,6 +129,14 @@ struct MailNavigationView: View {
     /// fetch and stranding its full-screen spinner. A real push cannot be
     /// revoked by the List. Popping writes `false` back automatically.
     @State private var pushedShowsAccount = false
+
+    /// Where this navigation shows an opened email's screen, read live from the state above
+    /// (`ChatNavigationSlot`, ADR-IOS-054): the screen's on-screen state follows the selection and
+    /// the pushes, never its own appearance callbacks.
+    private func navigationSlot(_ kind: ChatNavigationSlot.Kind) -> ChatNavigationSlot {
+        ChatNavigationSlot(kind: kind, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
+                           pushedShowsAccount: $pushedShowsAccount)
+    }
     /// One-shot guard for `onChange(of: selection)` to suppress the default
     /// "clear detail pane" behavior during programmatic notification-tap
     /// navigation. The handler sets selection + selectedMessageId together
@@ -595,6 +603,7 @@ struct MailNavigationView: View {
                     // On iPad an email pill's email opens in the detail column, beside the list.
                     PushedMessageDestination(messageId: id)
                         .environment(\.listPresentationBesideDetail, listPresentation)
+                        .environment(\.chatNavigationSlot, navigationSlot(.pushed))
                 }
                 .navigationDestination(isPresented: $pushedShowsAccount) {
                     // Mirrors SettingsContentColumn's `.account` case.
@@ -612,6 +621,7 @@ struct MailNavigationView: View {
             MessageDetailContainer(selectedMessageId: selectedMessageId, notificationOpenedId: notificationOpenedId,
                                    replyStartId: $replyStartId)
                 .environment(\.listPresentationBesideDetail, listPresentation)
+                .environment(\.chatNavigationSlot, navigationSlot(.detail))
         }
         .background(Palette.previewPaneBg)
         .onChange(of: selection) { oldValue, newValue in
@@ -1325,6 +1335,7 @@ private struct MessageDetailResolvedContent: View {
     var startsReply = false
     var replyStartEnded: (() -> Void)? = nil
     @State private var openedMessage = OpenedMessage()
+    @Environment(\.chatNavigationSlot) private var navigationSlot
 
     var body: some View {
         MessageOpenView(
@@ -1333,6 +1344,9 @@ private struct MessageDetailResolvedContent: View {
             highlightsMessage: highlightsMessage,
             startsReply: startsReply, replyStartEnded: replyStartEnded)
             .id(openedMessage.identity(for: messageId))
+            // The navigation's slot shows this open alone, by the id it opened on or the one its
+            // email moved to (`ChatNavigationSlot.opens`).
+            .environment(\.chatNavigationSlot, navigationSlot?.opening(openedMessage.ids(for: messageId)))
             .onReceive(NotificationCenter.default.publisher(for: .mailPointersMoved)) { notification in
                 guard let moves = MailPointerMoves.posted(in: notification) else { return }
                 openedMessage.follow(moves, input: messageId)
@@ -1371,6 +1385,12 @@ struct OpenedMessage: Equatable {
     /// The row to read and show for `input`.
     func currentId(for input: String) -> String {
         names(input) ? (current ?? input) : input
+    }
+
+    /// Every id the open shown for `input` goes by: `input`, and, for the same open, the id it opened
+    /// on and the one its email moved to.
+    func ids(for input: String) -> Set<String> {
+        names(input) ? Set([input, opened, current].compactMap { $0 }) : [input]
     }
 
     /// Follows the moves of one post, for the detail open on `input`.

@@ -89,6 +89,20 @@ struct MessageDetailView: View {
         (!optOutAllAI || DeviceSyncService.shared.isAutoEnabled) && AISubscriptionGate.shared.isActive
     }
 
+    /// The app navigation's slot this screen fills (`ChatNavigationSlot`), nil for any other host
+    /// (search, reminders, the chat's card): whether it is on screen follows it, read live. Cleared
+    /// for what it presents, which decides by its own appearance.
+    @Environment(\.chatNavigationSlot) private var navigationSlot
+    /// Its own `onAppear` to `onDisappear`, which decides whether it is on screen only with no
+    /// navigation slot, where those calls are exact.
+    @State private var appeared = false
+    /// Whether this screen is on screen: as the app's navigation shows it, else from its own
+    /// appearance. Never from its own appearance in the app's navigation: on iPhone the collapsed
+    /// split view sends a screen opened by the selection a disappear right after it appears, and
+    /// nothing after (ADR-IOS-054). The pill's compose cards, the view model's visibility and the
+    /// open panel follow it.
+    private var isOnScreen: Bool { navigationSlot?.shows ?? appeared }
+
     /// True while ANY of this view's sheets/fullScreenCovers is presented.
     /// Combines ALL SEVEN presentation states in one computed value so a
     /// single `.onChange` (see body) keeps `viewModel.hasActivePresentation`
@@ -105,6 +119,15 @@ struct MessageDetailView: View {
             || agentCompose != nil
             || moveMessage != nil
             || labelMenuMessage != nil
+    }
+
+    /// This screen left the screen (`isOnScreen` turned false, or it went while off screen): a
+    /// hidden VM must not pop a newer same-sentinel view when its abandoned ladder exhausts late
+    /// (see `isViewVisible`'s doc). Safe to run twice.
+    private func leftScreen() {
+        viewModel.isViewVisible = false
+        chatExpanded = false
+        ICSCalendarImporter.dismiss()
     }
 
     /// A new email from this screen: the compose button (`request` nil) or a contact pill or
@@ -270,7 +293,8 @@ struct MessageDetailView: View {
                 // Visibility flag for the VM's unresolved-tap pop suppression:
                 // a disappeared VM's late ladder exhaustion must not pop a
                 // newer same-sentinel view (see isViewVisible's doc).
-                viewModel.isViewVisible = true
+                appeared = true
+                viewModel.isViewVisible = navigationSlot?.shows ?? true
                 chatContextMessage = viewModel.message
                 // Redundant loadBody trigger — covers edge cases where SwiftUI's .task
                 // doesn't fire for programmatically pushed NavigationSplitView detail views
@@ -288,15 +312,24 @@ struct MessageDetailView: View {
                 }
             }
             .onDisappear {
-                // See .onAppear — a hidden VM must not pop a newer
-                // same-sentinel view when its abandoned ladder exhausts late.
-                viewModel.isViewVisible = false
-                chatExpanded = false
-                ICSCalendarImporter.dismiss()
+                appeared = false
+                // A disappear the navigation does not confirm is not the user leaving: the screen
+                // stays on screen (ADR-IOS-054). Leaving, the slot already reads that it no longer
+                // shows (its bindings are live).
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[DetailRender] disappear slot=\(navigationSlot.map { "\($0.kind)" } ?? "none") onScreen=\(isOnScreen)")
+                }
+                if !isOnScreen { leftScreen() }
                 // Never leave the gate stuck frozen if the view goes away
                 // mid-scroll — it would freeze height application for every
                 // HTMLWebView process-wide.
                 ScrollFreezeGate.shared.end()
+            }
+            .onChange(of: isOnScreen) { _, shown in
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[DetailRender] onScreen=\(shown) slot=\(navigationSlot.map { "\($0.kind)" } ?? "none")")
+                }
+                if shown { viewModel.isViewVisible = true } else { leftScreen() }
             }
             .onChange(of: isAnyCoverPresented) { _, active in
                 // Sheets/covers do NOT fire onDisappear on this view — this
@@ -307,6 +340,7 @@ struct MessageDetailView: View {
                 // isAnyCoverPresented.
                 viewModel.hasActivePresentation = active
             }
+            .environment(\.chatNavigationSlot, nil)
     }
 
     @ViewBuilder
@@ -643,7 +677,8 @@ struct MessageDetailView: View {
                 DynamicIslandChat(message: chatContextMessage ?? message, isExpanded: $chatExpanded, isInputFocused: $chatInputFocused, isWorking: $chatWorking, onAgentReply: { text in
                     showAgentToast(text)
                 }, onAgentCompose: openAgentCompose,
-                composeFromAccountId: (chatContextMessage ?? message).accountId, composeHostCovered: isAnyCoverPresented)
+                composeFromAccountId: (chatContextMessage ?? message).accountId, composeHostCovered: isAnyCoverPresented,
+                composeHostShown: isOnScreen)
 
                 Menu {
                     RestrictedMailActionButton(

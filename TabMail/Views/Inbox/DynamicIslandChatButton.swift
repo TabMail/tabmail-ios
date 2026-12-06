@@ -219,6 +219,9 @@ struct DynamicIslandChat: View {
     }
     /// Takes the oldest compose request this screen's chat asked for and hands it to the host.
     private func takeAgentCompose(for host: AgentToolRouter.ComposeHost?) {
+        if host == nil, onAgentCompose != nil, AgentToolRouter.shared.hasQueuedCompose {
+            BackgroundSyncLogger.logDebug("[AgentCompose] pill takes nothing: shown=\(composeHostShown.map { "\($0)" } ?? "unset") appeared=\(composeHostAppeared) covered=\(composeHostCovered) screen=\(composeScreen.map { "\($0)" } ?? "none")")
+        }
         guard let host, let onAgentCompose,
               let request = AgentToolRouter.shared.takeCompose(for: host) else { return }
         onAgentCompose(request)
