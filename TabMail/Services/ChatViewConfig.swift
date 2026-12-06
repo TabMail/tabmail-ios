@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Foundation
+import SwiftUI
 
 /// Whether the chat view, and the AI work only it needs, is on.
 ///
@@ -66,7 +67,16 @@ enum ChatViewLayout {
     /// How long an email opened from search or a notification glows.
     static let highlightDuration: Duration = .seconds(1.2)
     static let avatarSize: CGFloat = 28
-    static let headerAvatarSize: CGFloat = 32
+    /// The navigation bar's header: its avatars, and its names tucked under them
+    /// (`subjectLineSpacing`), with the names' text size capped (`headerNamesMaxTypeSize`), so the
+    /// whole header fits the bar (`headerMaxHeight`) at every text size. A taller header hung past
+    /// the bar, and the push clipped its top to the bar's edge until the push ended.
+    static let headerAvatarSize: CGFloat = 30
+    /// The navigation bar's height, which the header must fit.
+    static let headerMaxHeight: CGFloat = 44
+    /// The largest text size of the header's names line: past it the line stays this size, so the
+    /// header stays within `headerMaxHeight`.
+    static let headerNamesMaxTypeSize: DynamicTypeSize = .large
     /// A Contacts photo is decoded once at this many pixels a side (`ContactPhotoStore`) and serves
     /// every avatar: the largest, the group name line's at the biggest accessibility text size
     /// (about 68 pt), at 3x.
@@ -108,8 +118,9 @@ enum ChatViewLayout {
     static let fieldBottomGap: CGFloat = 8
     /// The reply field's distance from each side of the screen, as in Messages.
     static let fieldSideInset: CGFloat = 16
-    /// Room between the header's names and the subject line under the navigation bar.
-    static let subjectLineSpacing: CGFloat = 2
+    /// Room between the header's avatars and its names: negative, so the names sit tucked up under
+    /// the avatars and the header fits the bar (`headerMaxHeight`).
+    static let subjectLineSpacing: CGFloat = -2
     /// Room under the subject line, inside the header's bar, so its letters clear the bar's edge.
     static let subjectLineBottomGap: CGFloat = 6
     /// Room between the subject and each label chip after it on the subject line.

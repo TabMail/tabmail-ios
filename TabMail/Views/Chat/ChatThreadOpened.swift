@@ -91,10 +91,14 @@ final class ChatOpenPreparation {
     /// The finished read, while its open is the selection, until a later open replaces it.
     @ObservationIgnored private var prepared: (id: String, opened: ChatThreadOpened)?
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// How many opens have started, so a test can tell that one tap starts one open: a second open
+    /// for the same tap drops the first one's read and starts it again.
+    @ObservationIgnored private(set) var opensStarted = 0
 
     /// Reads the chat of `messageId`, then runs `open` (which sets the selection that pushes it),
     /// unless a later open or `cancel` came first.
     func open(_ messageId: String, then open: @escaping @MainActor () -> Void) {
+        opensStarted += 1
         task?.cancel()
         pendingId = messageId
         task = Task {

@@ -1285,15 +1285,11 @@ struct InboxView: View {
 
                 // Thread header row
                 ZStack {
-                    // Skip the invisible NavigationLink for drafts rows —
-                    // `listSelectionBinding` redirects drafts taps to a
-                    // fullScreenCover. Leaving the NavigationLink in place
-                    // would still push the detail column in parallel,
-                    // stranding the user there when the cover dismisses.
-                    if !isDraftsContext {
-                        NavigationLink(value: snapshot.id) { EmptyView() }
-                            .opacity(0)
-                    }
+                    // No NavigationLink in the row: the list's selection (the row's tag, through
+                    // `listSelectionBinding`) is the row's only open. A hidden link wrote the same
+                    // selection a second time on each tap, which restarted the chat's read, and on
+                    // iPhone it began the push before the read had ended, so the chat's header came
+                    // into the bar only as the push ended (ADR-IOS-114).
                     MessageRowView(
                         message: snapshot, threadInfo: isExpanded ? nil : group.displayInfo,
                         onTagAction: { executeTaggedAction(snapshot, group: isExpanded ? nil : group, expandedGroup: isExpanded && group.isThread ? group : nil) },
@@ -1429,10 +1425,6 @@ struct InboxView: View {
                 if group.isThread && isExpanded {
                     ForEach(group.members.filter { $0.id != snapshot.id && !dismissedMessages.contains($0.id) }) { child in
                         ZStack {
-                            if !isDraftsContext {
-                                NavigationLink(value: child.id) { EmptyView() }
-                                    .opacity(0)
-                            }
                             VStack(spacing: 0) {
                                 Color(.secondarySystemFill)
                                     .frame(height: 0.5)
@@ -1569,10 +1561,6 @@ struct InboxView: View {
                 let fadeTop = effectiveTag != nil && prevTag != effectiveTag
                 let fadeBottom = effectiveTag != nil && nextTag != effectiveTag
                 ZStack {
-                    if !isDraftsContext {
-                        NavigationLink(value: snapshot.id) { EmptyView() }
-                            .opacity(0)
-                    }
                     TriageRowView(message: snapshot, isSelected: showsSelected(snapshot.id),
                                   isDraftsFolder: isDraftsContext,
                                   fadeTop: fadeTop, fadeBottom: fadeBottom,
