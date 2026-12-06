@@ -139,8 +139,9 @@ extension ActiveAIQueue {
     ///
     /// Each thread is looked up once: an Inbox row that an earlier lookup reached through the
     /// thread's reference links, started from a row with the same `threadId`, has the same thread
-    /// (`ThreadDetection.related`), so it is skipped. A row reached only through a native thread id,
-    /// or started under another one, is looked up itself, so no email of its thread is lost.
+    /// (`ThreadDetection.related`), so it is skipped. A row reached only through a native thread id
+    /// or the thread's `computedThreadId`, or started under another one, is looked up itself, so no
+    /// email of its thread is lost.
     ///
     /// It runs at the end of `repopulateFromDatabase` with the chat view on: every `syncStartup`
     /// (launch, each foreground return and foreground poll, every push wake, BGAppRefresh and
