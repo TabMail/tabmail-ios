@@ -414,7 +414,7 @@ same AI result, kept as long as the email itself is shown.
      (`ChatSummaryState`: one GRDB `ValueObservation` per shown chat, run by
      `ChatThreadView.followSummaries` in a `.task` keyed on the member ids, the landing and whether
      the chat is on screen). *Amended 2026-12-06 (ios#1782):* the watch is no
-     `.task`. `followSummaries` runs on a task of its own, held by the view's `SummaryGate` while the
+     `.task`. `followSummaries` runs on a task of its own, held by the view's `SummaryGate` (renamed `ScreenGate` by ios#1790, which also runs the chat's outbox replies and context read there) while the
      chat is on screen (started and stopped where `isOnScreen` is read: the appearance, the
      disappear, `onChange(of: isOnScreen)`; replaced by `adoptReopened`; ended by the gate's
      `isolated deinit` when the view goes), so nothing SwiftUI cancels ends it: the iPhone's spurious disappear
