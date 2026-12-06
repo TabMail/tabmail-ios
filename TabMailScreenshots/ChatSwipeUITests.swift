@@ -524,7 +524,7 @@ final class ChatSwipeUITests: XCTestCase {
     }
 
     /// The closed field writes the reply and never asks TabMail; the open panel asks (ADR-IOS-114
-    /// decision 10, amended 2026-11-25). Each says so: the closed field "Write your reply", the
+    /// decision 10, amended 2026-11-25). Each says so: the closed field "Write your message", the
     /// panel "Ask TabMail". Send in the closed field keeps the panel closed. The fixture has no
     /// TabMail token, so the reply cannot be written: the toast says so and the words stay in the
     /// field. A screenshot of each step is kept for a look.
@@ -596,7 +596,7 @@ final class ChatSwipeUITests: XCTestCase {
 
     /// The signed-in field's hint (`ChatReplyField.writePlaceholder`), the open panel's input's hint
     /// (`ChatReplyField.panelPlaceholder`), and the open panel's sign-in bar.
-    private static let signedInPlaceholder = "Write your reply"
+    private static let signedInPlaceholder = "Write your message"
     private static let panelPlaceholder = "Ask TabMail"
     private static let signInBarText = "Sign in to TabMail for AI features and push notifications"
 
