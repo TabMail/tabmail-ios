@@ -203,7 +203,7 @@ struct ChatThreadView: View {
         // first frame has the email, the thread's other emails and their context (ios#1757).
         self._viewModel = State(initialValue: prepared?.viewModel ?? MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
-            expectedObservedUidValidity: expectedObservedUidValidity))
+            expectedObservedUidValidity: expectedObservedUidValidity, loadsBody: false))
         if let prepared { self._context = State(initialValue: prepared.context) }
         self.highlightsOpenedMessage = highlightsOpenedMessage
         self.startsReply = startsReply

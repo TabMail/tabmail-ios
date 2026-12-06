@@ -120,14 +120,13 @@ struct ChatOpenBodyTimingProofTests {
             await load.value
         }
 
+        // A chat loads no body (ios#1764): its slide is its whole open.
         var chatSlide: [Double] = []
-        var chatBody: [Double] = []
         for id in ids[(Self.opens + 1)...] {
             let start = ContinuousClock.now
             let opened = await ChatThreadOpened.read(messageId: id)
             chatSlide.append(Self.ms(since: start))
-            await Self.until { opened.viewModel.messageBody != nil }
-            chatBody.append(Self.ms(since: start))
+            #expect(opened.viewModel.messageBody == nil, "a chat loads no body")
         }
 
         let report = [
@@ -136,7 +135,6 @@ struct ChatOpenBodyTimingProofTests {
             Self.line("email screen: body", screenBody),
             Self.line("email screen: thread's emails", screenThread),
             Self.line("chat: read before the slide ends", chatSlide),
-            Self.line("chat: body in (shown once the read has ended too)", chatBody),
         ].joined(separator: "\n")
         try report.write(to: root.appendingPathComponent("chat-open-body-timing.txt"), atomically: true, encoding: .utf8)
         print(report)

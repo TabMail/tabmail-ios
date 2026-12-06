@@ -239,7 +239,8 @@ same AI result, kept as long as the email itself is shown.
    (`ChatViewConfig.followingTutorial`, decision 13); the first sentence's "and during the tutorial"
    no longer holds. Tests: `ChatSummaryQueueTests.chatViewWaitsForTheAIChoice`, `ChatViewToggleRowTests`
    (`switchFollowsAI`, its `noChoice` case; `rowFollowsTheOptOut`).
-   `ChatThreadView` reuses `MessageDetailViewModel` (body, thread load, mark-read; at first also
+   `ChatThreadView` reuses `MessageDetailViewModel` (thread load, mark-read; the body too until the
+   2026-12-05 #1764 amendment of decision 15, which stops a chat's load before it; at first also
    archive, delete and move from today's pill menus, which the reply field drops, decision 10); `ChatThread` is the pure model: drafts left out, one copy per `stableId` (the opened copy,
    else one with a text message), oldest first by (date, id), own = from one of the account addresses
    or in a Sent folder, reply people = the newest email's `buildReplyAllRecipients` minus the user,
@@ -1780,6 +1781,40 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    read, the selected look, the drops, the release and the witness check), and the Reply tag
    fences in `InboxReplyTagTests` and `TutorialChatViewTests`.
 
+   **Amendment 2026-12-05 (#1764): a chat loads no body.** Nothing a chat shows reads the opened
+   email's body: its bubbles show the emails' text messages (`ChatSummaryState`), a missing summary
+   is made from the search index's text (`ActiveAIQueue`), its attachment and invite extras are read
+   from the store by the context (`ChatThreadContext`), and its card is the email's own screen,
+   which loads the body when it opens (decision 9). The open used the email screen's load
+   (`loadBody`), so it read the stored body, and when the body cache had let it go (bodies outside
+   every inbox, 72 hours after caching, past each folder's newest 50; or the attachment budget,
+   the index limit or "Delete All Email Attachments") it fetched it from the server, and after a failed fetch
+   polled for it every 2 seconds, for a body no one saw. A chat's view model now loads no body
+   (`MessageDetailViewModel(loadsBody: false)`, made so by `ChatThreadOpened.read` and
+   `ChatThreadView`): it resolves the email, reads its thread and marks it read, and never reads,
+   fetches or polls for the body, at its open, at a merge refresh or a preview's end
+   (`refreshAfterMergeCommit`), or at a notification's staged seed. A load whose resolve was
+   cancelled is not handed to the body poll: it runs once more on a task of its own, which the
+   cancelled view task cannot cancel, and ends after the thread read (`deferAfterCancel`); going to
+   the background brings no new appearance, and one that comes before the cancelled read ends finds
+   the load already started, so nothing else would load the chat. The open-time AI pass that came
+   with a stored body (`processOpenedMessage`) no longer runs at a chat's open: the chat asks for its
+   summaries and suggestion itself, and the opened email's action tag is asked from the local search
+   text (`ActiveAIQueue.openedActionJob`, to the front of the queue, window-exempt as every open,
+   Inbox only). It is asked for an Inbox email with its body downloaded, a summary and no action
+   tag; one without a summary gets its tag from the summary job's chain (window-exempt after a chat
+   summary); one whose search text is not there yet waits for the background queue, as before. No
+   body read and no server fetch. The email screen is unchanged. Tests:
+   `ChatOpenReadFirstTests.aChatOpenLoadsNoBody` (no stored body: no fetch, no poll, the thread
+   shown and the email marked read), `aChatLeavesAStoredBodyUnread` (a stored body is read neither
+   at the open nor at the preview's end), `aChatsViewModelsLoadNoBody` (both places a chat makes
+   its view model, in source), `aCancelledChatOpenLoadsAgain` and `aChatOpenCancelledAfterAMissLoadsAgain` (a
+   resolve cancelled while it waits, or after its reads found no email: the email and its thread
+   arrive by themselves, no poll), `aChatOpenAsksForTheActionTag` and
+   `theOpenedActionJobNeedsAnInboxEmailWithASummaryAndNoTag` (the open's action job, at the queue's
+   front, and when it is asked), and `MessageDetailStagedPublishTests.chatSeedAdoptsNoBody` (a notification's staged seed:
+   the header and the thread read, no staged body, no poll).
+
 16. **The AI Suggestion as a ghost bubble (amendment 2026-11-18; supersedes the parts of decisions
    10 and 13 that put the ready reply in the field).** The ready reply no longer sits in the reply
    field. It shows as a ghost of the user's next message, where the reply lands once sent (after the
@@ -2692,7 +2727,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        thread: its header, its field and the email on the user's side. It reads with the reads the
        thread makes anyway, in its order: its view model resolves the email
        (`MessageDetailViewModel.loadBody`, waited for only until `message` or `messageNotFound` is
-       set, never for the body, which may come from the server; the load goes on as for any open),
+       set, never for the body; since #1764 a chat's load reads no body at all),
        then its context (`ChatThreadContext.load`) tells the user's own emails apart. No new query.
        The header is the chat's own principal toolbar item, one for the screen's whole life: the
        new email's header, then the thread's (`ChatThreadHeader`, its people from the read, then

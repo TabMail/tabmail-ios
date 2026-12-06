@@ -150,6 +150,12 @@ final class MessageDetailViewModel {
     /// a test's own pool.
     private let accessesFolder: Bool
 
+    /// Whether this screen loads the opened email's body. A chat shows no body: its bubbles show
+    /// the emails' text messages, and its card has its own screen that loads the body when it
+    /// opens. So a chat's view model (`loadsBody: false`) resolves the email, reads its thread and
+    /// marks it read, and never reads, fetches or polls for the body (ios#1764).
+    let loadsBody: Bool
+
     // Test seams — internal so @testable import can inject them
     @ObservationIgnored var _dbPoolOverride: PrioritizedDatabase?
     @ObservationIgnored var _fetchBodyOverride: ((MessageHeader) async throws -> Void)?
@@ -499,10 +505,12 @@ final class MessageDetailViewModel {
     init(
         messageId: String,
         expectedRfc822MessageId: String? = nil,
-        expectedObservedUidValidity: Int? = nil
+        expectedObservedUidValidity: Int? = nil,
+        loadsBody: Bool = true
     ) {
         self.messageId = messageId
         self.accessesFolder = true
+        self.loadsBody = loadsBody
         self.openIdentity = ExpectedMessageIdentity(
             capturedRfc822MessageId: expectedRfc822MessageId,
             capturedObservedUidValidity: expectedObservedUidValidity)
@@ -554,11 +562,13 @@ final class MessageDetailViewModel {
         observeNotifications: Bool = false,
         accessesFolder: Bool = false,
         expectedRfc822MessageId: String? = nil,
-        expectedObservedUidValidity: Int? = nil
+        expectedObservedUidValidity: Int? = nil,
+        loadsBody: Bool = true
     ) {
         self._dbPoolOverride = PrioritizedDatabase(pool: dbPool)
         self._fetchBodyOverride = fetchBodyOverride
         self.accessesFolder = accessesFolder
+        self.loadsBody = loadsBody
         self.messageId = messageId
         self.openIdentity = ExpectedMessageIdentity(
             capturedRfc822MessageId: expectedRfc822MessageId,
@@ -856,7 +866,7 @@ final class MessageDetailViewModel {
         // still-running persisting poll on a body that isn't durable yet (no
         // hasBody/FTS/AI if phase-2 then fails). Adopt only once the body is
         // durable; the end-of-merge post (or the poll) covers it.
-        if messageBody == nil {
+        if loadsBody, messageBody == nil {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 await self.adoptReadyBody(source: "merge-commit catch-up", allowStagedFallback: false)
@@ -1027,7 +1037,10 @@ final class MessageDetailViewModel {
         // merge's phase-2 persists the same bytes). On a miss (body not staged,
         // e.g. CID-excluded) the poll's server fetch owns it — and it NEEDS the
         // header we just seeded (its fetch step guards on `self.message`).
-        if await adoptReadyBody(source: "staged-publish seed") {
+        if !loadsBody {
+            // A chat: its thread, never the body.
+            loadThreadMessagesAsync()
+        } else if await adoptReadyBody(source: "staged-publish seed") {
             loadThreadMessagesAsync()
         } else if messageBody == nil {
             startBodyPoll()
@@ -1326,8 +1339,10 @@ final class MessageDetailViewModel {
     }
 
     /// Header recovery for the poll (the designated un-cancelled recovery
-    /// task): a cancelled `loadBody` (`CANCELLED (initial read) → poll`)
-    /// latches `loadBodyCalled` and never runs the header-resolve ladder, and
+    /// task): a cancelled `loadBody` on a screen that loads a body
+    /// (`CANCELLED (initial read) → poll`; a chat reloads instead,
+    /// `deferAfterCancel`) latches `loadBodyCalled` and never runs the
+    /// header-resolve ladder, and
     /// for a NON-staged open (e.g. chat email pill → composite id of an older
     /// message) `seedAtInit`/`seedFromStagedPublish` can't seed either — so
     /// nothing sets `message`, and the detail view's skeleton (gated on the
@@ -1687,6 +1702,36 @@ final class MessageDetailViewModel {
         await markReadOnOpenIfNeeded()
     }
 
+    /// A load whose resolve was cancelled (a `.task` cancelled as the app goes to the background)
+    /// hands the rest to the body poll, which runs on a task of its own. A chat has no body to
+    /// poll for: it runs the same load again on a task of its own, which the cancelled view task
+    /// cannot cancel, and that load ends at the chat's stop (`guard loadsBody`). Nothing else would
+    /// load it: going to the background brings no new appearance, and an appearance that comes
+    /// before the cancelled read ends finds the load already started (ios#1764).
+    private func deferAfterCancel() {
+        if loadsBody {
+            startBodyPoll()
+        } else {
+            loadBodyCalled = false
+            Task { [weak self] in await self?.loadBody() }
+        }
+    }
+
+    /// Test seam: the AI queue a chat's open asks for the action tag on (`askOpenedAction`), in
+    /// place of the shared one; a test gives a queue of its own with its dispatch held. No input
+    /// reaches the network, no production caller sets it.
+    @ObservationIgnored var _aiQueueOverride: ActiveAIQueue?
+
+    /// A chat's open asks for the opened email's action tag, as an open with a body does
+    /// (`AccountManager.processOpenedMessage`), from the local search text: no body read and no
+    /// server fetch (ios#1764). Decided from the header the open resolved; the queue's executor
+    /// reads the row again before any model call.
+    private func askOpenedAction(_ msg: MessageHeader) {
+        guard let job = ActiveAIQueue.openedActionJob(msg) else { return }
+        let queue = _aiQueueOverride ?? .shared
+        Task { await queue.enqueueChatJobs([job], origin: "open action", first: true) }
+    }
+
     func loadBody() async {
         guard !loadBodyCalled else { return }
         loadBodyCalled = true
@@ -1793,9 +1838,9 @@ final class MessageDetailViewModel {
             if !cancelledInitialRead, let msg { publishOpened(msg) }
         }
         if cancelledInitialRead {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled during initial DB read, deferring to body poll") }
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled during initial DB read, deferring (body poll, or a chat's own reload)") }
             BootProfiler.mark("detail loadBody CANCELLED (initial read) → poll")
-            startBodyPoll()
+            deferAfterCancel()
             return
         }
 
@@ -1821,10 +1866,11 @@ final class MessageDetailViewModel {
             if Task.isCancelled {
                 // Task cancelled (e.g., SwiftUI .task during bg→fg transition).
                 // Don't mark as "not found" — defer to bodyPoll which runs in an
-                // independent Task immune to parent cancellation.
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled, deferring to body poll") }
+                // independent Task immune to parent cancellation (a chat runs its
+                // load again instead: `deferAfterCancel`).
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled, deferring (body poll, or a chat's own reload)") }
                 BootProfiler.mark("detail loadBody CANCELLED (resolve) → poll")
-                startBodyPoll()
+                deferAfterCancel()
                 return
             }
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — message not found after server fallback: \(messageId)") }
@@ -1869,6 +1915,14 @@ final class MessageDetailViewModel {
                     await manager.syncEngine.folderAccessed(accountId: accessedAccountId, folderIds: [accessedFolderId])
                 }
             }
+        }
+
+        // A chat stops here: the email is resolved and its thread read, and it shows no body. It
+        // still asks for the opened email's action tag, from the local search text.
+        guard loadsBody else {
+            isLoading = false
+            askOpenedAction(msg)
+            return
         }
 
         // Mark-as-read on open lives in `markReadOnOpenIfNeeded()` — called

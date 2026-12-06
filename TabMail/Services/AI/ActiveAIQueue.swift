@@ -77,8 +77,9 @@ actor ActiveAIQueue {
         /// ADR-IOS-078 pathway regating (owner directive 2026-08-19): the
         /// newest-`SyncConfig.maxRecentEmails` window bounds SYNC-ORIGIN
         /// admission only. Arrival/user-intent origins — push/NSE merge,
-        /// moved-into-inbox, and the user-open body fetch (`fetchBody` →
-        /// `fetchAndProcess(aiWindowExempt: true)` → `flushBatch`) — enqueue with
+        /// moved-into-inbox, the user-open body fetch (`fetchBody` →
+        /// `fetchAndProcess(aiWindowExempt: true)` → `flushBatch`), and a chat
+        /// open's action job (`openedActionJob`) — enqueue with
         /// `windowExempt: true`, and the execution-time re-checks
         /// (`windowRetires`) honor it end-to-end.
         /// Context, not identity: excluded from `==`/`hash(into:)` below, so an

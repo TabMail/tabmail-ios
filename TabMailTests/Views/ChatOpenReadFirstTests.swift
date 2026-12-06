@@ -22,6 +22,13 @@ import UIKit
 ///   the thread (`aReadDuringAPreviewStillOpens`).
 /// - An open reads the thread once, at the tap, also when its body comes from the server: the body
 ///   fetch writes no other email (`aServerBodyOpenReadsTheThreadOnce`).
+/// - A chat loads no body: it asks the server for none, starts no body poll and reads no stored
+///   body, and still shows its thread and marks the email read (`aChatOpenLoadsNoBody`,
+///   `aChatLeavesAStoredBodyUnread`); its two view models are made so (`aChatsViewModelsLoadNoBody`).
+///   A chat open whose resolve is cancelled loads again by itself, whether its read was cancelled
+///   (`aCancelledChatOpenLoadsAgain`) or it found no email first (`aChatOpenCancelledAfterAMissLoadsAgain`).
+///   Its open still asks for the opened email's action tag, from the queue, which reads the search
+///   text (`aChatOpenAsksForTheActionTag`, `theOpenedActionJobNeedsAnInboxEmailWithASummaryAndNoTag`).
 /// - The last tap wins: an earlier tap's open, and the Reply tag's request with it, never happens;
 ///   the read is held while its open is the selection and let go once it is not
 ///   (`theLastTapWins`, `theListGoingAwayDropsTheOpen`).
@@ -65,6 +72,7 @@ struct ChatOpenReadFirstTests {
         var replyStart: String?
         var read: ChatThreadOpened?
         var scansRead = 0
+        var fetches = 0
     }
 
     /// Bounded: a condition that never holds fails the test rather than hanging it.
@@ -260,6 +268,231 @@ struct ChatOpenReadFirstTests {
         let scansRead = opens.scansRead
         #expect(asked == 1, "one thread scan is asked for per open: \(asked)")
         #expect(scansRead == 1, "the thread is read once per open, not again after the body: \(scansRead) reads")
+    }
+
+    @Test("A chat open on an email with no stored body fetches nothing and starts no poll, and still marks it read and shows its thread")
+    func aChatOpenLoadsNoBody() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: false, pool: pool)
+        let openedId = opened.id
+        try await pool.write { db in
+            try db.execute(sql: "UPDATE messageHeader SET isRead = 0 WHERE id = ?", arguments: [openedId])
+        }
+        let opens = Opens()
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool,
+            fetchBodyOverride: { _ in await MainActor.run { opens.fetches += 1 } }, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        viewModel._threadScanRequestHook = { _ in }
+
+        let read = await ChatThreadOpened.read(viewModel: viewModel)
+        await viewModel.markReadOnOpenIfNeeded()
+        let settled = await Self.waitUntil {
+            viewModel.threadScansEndedForTesting == viewModel.threadScansAskedForTesting
+                && viewModel.displayTurnIsIdleForTesting
+        }
+        try #require(settled, "control: every thread scan asked for ended")
+
+        let members = Set(ChatThreadView.members(of: read.viewModel).map(\.id))
+        #expect(members == [opened.id, earlier.id], "the chat shows the thread: \(members)")
+        let fetches = opens.fetches
+        #expect(fetches == 0, "a chat open asks the server for no body: \(fetches) fetches")
+        let polling = viewModel.hasStartedBodyPollForTesting
+        #expect(!polling, "a chat open starts no body poll")
+        #expect(viewModel.messageBody == nil, "a chat open loads no body")
+        #expect(viewModel.message?.isRead == true, "the chat open still marks the email read")
+    }
+
+    @Test("A chat never reads a stored body, at its open or when a preview's end refreshes it")
+    func aChatLeavesAStoredBodyUnread() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            PreviewFreezeGate.shared.end()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: true, pool: pool)
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in },
+            observeNotifications: true, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        // The open's thread read is put off by a preview, so its end runs the screen's refresh,
+        // which takes a body that landed meanwhile on a screen that loads one.
+        PreviewFreezeGate.shared.begin()
+        _ = await ChatThreadOpened.read(viewModel: viewModel)
+        #expect(viewModel.messageBody == nil, "the open reads no stored body")
+
+        PreviewFreezeGate.shared.end()
+        let refreshed = await Self.waitUntil { viewModel.hasLoadedThread }
+        #expect(refreshed, "control: the preview's end refreshed the chat")
+        #expect(viewModel.threadMessages.map(\.id) == [earlier.id], "control: the refresh read the thread")
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(viewModel.messageBody == nil, "the refresh reads no stored body either")
+    }
+
+    @Test("A chat open whose resolve is cancelled loads again by itself: the email and its thread arrive, with no body poll")
+    func aCancelledChatOpenLoadsAgain() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: false, pool: pool)
+        let opens = Opens()
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool,
+            fetchBodyOverride: { _ in await MainActor.run { opens.fetches += 1 } }, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        viewModel._threadScanRequestHook = { _ in }
+        // The mark-read's own resolve holds the display turn, so the open's resolve waits behind it.
+        let gate = Gate()
+        viewModel._displayReadHook = { point in
+            if point == .markReadResolve { await gate.hold() }
+        }
+        let markRead = Task { await viewModel.markReadOnOpenIfNeeded() }
+        let held = await Self.waitUntil { gate.reached }
+        try #require(held, "control: the mark-read's resolve holds the turn")
+        let load = Task { await viewModel.loadBody() }
+        let waiting = await Self.waitUntil { viewModel.displayTurnWaitersForTesting == 1 }
+        try #require(waiting, "control: the open's resolve waits for the turn")
+
+        // The open's view task is cancelled while it waits, as when the app goes to the background:
+        // no new appearance comes to load the chat again.
+        load.cancel()
+        gate.open()
+        await load.value
+        await markRead.value
+
+        let loaded = await Self.waitUntil { viewModel.threadReadEnded }
+        #expect(loaded, "the cancelled open loads again by itself and reads the thread")
+        let settled = await Self.waitUntil {
+            viewModel.threadScansEndedForTesting == viewModel.threadScansAskedForTesting
+                && viewModel.displayTurnIsIdleForTesting
+        }
+        try #require(settled, "control: every thread scan asked for ended")
+        let members = Set(ChatThreadView.members(of: viewModel).map(\.id))
+        #expect(members == [opened.id, earlier.id], "the chat shows the thread: \(members)")
+        let fetches = opens.fetches
+        #expect(fetches == 0, "the reload asks the server for no body: \(fetches) fetches")
+        let polling = viewModel.hasStartedBodyPollForTesting
+        #expect(!polling, "a chat's cancelled open starts no body poll")
+        #expect(viewModel.messageBody == nil, "the reload loads no body")
+    }
+
+    @Test("A chat open cancelled after its email was not found locally loads again by itself once the email is there, with no body poll")
+    func aChatOpenCancelledAfterAMissLoadsAgain() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let (opened, earlier) = try Self.insertThread(openedHasBody: false, pool: pool)
+        let openedId = opened.id
+        // The opened email is not on the device yet when the open starts.
+        try await pool.write { db in
+            try db.execute(sql: "DELETE FROM messageHeader WHERE id = ?", arguments: [openedId])
+        }
+        let opens = Opens()
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool,
+            fetchBodyOverride: { _ in await MainActor.run { opens.fetches += 1 } }, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        viewModel._threadScanRequestHook = { _ in }
+        // Held after both of the open's local reads missed: the cancel lands after reads that did
+        // not throw, so the load leaves by its "not found while cancelled" exit.
+        let gate = Gate()
+        var heldWithoutEmail = false
+        viewModel._displayReadHook = { [weak viewModel] point in
+            guard point == .openResolve, !gate.reached else { return }
+            heldWithoutEmail = viewModel?.message == nil
+            await gate.hold()
+        }
+        let load = Task { await viewModel.loadBody() }
+        let held = await Self.waitUntil { gate.reached }
+        try #require(held, "control: the open's resolve reached its hold")
+        #expect(heldWithoutEmail, "control: the open's reads found no email")
+
+        // The open's view task is cancelled, and the email lands meanwhile.
+        load.cancel()
+        try await pool.write { db in try opened.insert(db) }
+        gate.open()
+        await load.value
+
+        let loaded = await Self.waitUntil { viewModel.threadReadEnded }
+        #expect(loaded, "the cancelled open loads again by itself and reads the thread")
+        let settled = await Self.waitUntil {
+            viewModel.threadScansEndedForTesting == viewModel.threadScansAskedForTesting
+                && viewModel.displayTurnIsIdleForTesting
+        }
+        try #require(settled, "control: every thread scan asked for ended")
+        let members = Set(ChatThreadView.members(of: viewModel).map(\.id))
+        #expect(members == [opened.id, earlier.id], "the chat shows the thread: \(members)")
+        let fetches = opens.fetches
+        #expect(fetches == 0, "the reload asks the server for no body: \(fetches) fetches")
+        let polling = viewModel.hasStartedBodyPollForTesting
+        #expect(!polling, "a chat's cancelled open starts no body poll")
+        #expect(viewModel.messageBody == nil, "the reload loads no body")
+    }
+
+    @Test("A chat open asks the queue for the opened email's action tag, at its front, window-exempt and Inbox-scoped")
+    func aChatOpenAsksForTheActionTag() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        // The opened email has its body downloaded and a summary, and no action tag yet.
+        let (opened, earlier) = try Self.insertThread(openedHasBody: true, pool: pool)
+        let queue = ActiveAIQueue()
+        await queue.setDispatchSuppressedForTesting(true)
+        // Background work already waits in the queue: the open's job goes in front of it.
+        await queue.enqueueBatch([(headerId: earlier.id, accountId: Self.account)])
+        let background = await queue.queuedJobsForTesting.count
+        try #require(background > 0, "control: background jobs wait in the queue")
+        let viewModel = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in }, loadsBody: false)
+        defer { viewModel.cancelBodyPollForTesting() }
+        viewModel._aiQueueOverride = queue
+
+        _ = await ChatThreadOpened.read(viewModel: viewModel)
+        var asked: [ActiveAIQueue.AIJob] = []
+        var queued: [ActiveAIQueue.AIJob] = []
+        for _ in 0..<150 where asked.isEmpty {
+            queued = await queue.queuedJobsForTesting
+            asked = queued.filter { $0.headerId == opened.id }
+            if asked.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        #expect(asked.count == 1, "the open asks for one job: \(asked.map(\.jobType))")
+        guard asked.count == 1, let first = queued.first else { return }
+        let job = asked[0]
+        #expect(first.headerId == opened.id, "the open's job goes to the front, ahead of the background work")
+        #expect(job.headerId == opened.id, "for the opened email")
+        #expect(job.jobType == .action, "its action tag")
+        #expect(job.windowExempt, "window-exempt, as every open")
+        #expect(!job.forChat, "Inbox-scoped, not a chat job")
+        #expect(viewModel.messageBody == nil, "control: the open read no body")
+    }
+
+    @Test("The open's action job is asked only for an Inbox email with its body, a summary and no action tag")
+    func theOpenedActionJobNeedsAnInboxEmailWithASummaryAndNoTag() {
+        var email = MessageHeader(
+            messageId: "tag1", subject: "Lunch", from: "Alex Example", fromAddress: "alex@example.com",
+            to: Self.ownAddress, date: Date(), snippet: "Noon?",
+            folderId: MessageIdentity.folderId(accountId: Self.account, folderPath: "INBOX"),
+            accountId: Self.account, folderPath: "INBOX", isInInbox: true)
+        email.bodyComplete = true
+        email.summaryBlurb = "Noon?"
+        let job = ActiveAIQueue.openedActionJob(email)
+        let askedId = job?.headerId
+        let askedType = job?.jobType
+        #expect(askedId == email.id, "asked for the opened email")
+        #expect(askedType == .action, "its action tag")
+        #expect(job?.windowExempt == true, "window-exempt")
+        #expect(job?.forChat == false, "not a chat job")
+
+        var tagged = email
+        tagged.setActionTag(.delete)
+        #expect(ActiveAIQueue.openedActionJob(tagged) == nil, "an email with its tag is not asked again")
+        var unsummarized = email
+        unsummarized.summaryBlurb = nil
+        #expect(ActiveAIQueue.openedActionJob(unsummarized) == nil, "without a summary the summary job's chain asks for it")
+        var noBody = email
+        noBody.bodyComplete = false
+        #expect(ActiveAIQueue.openedActionJob(noBody) == nil, "without its body it waits for the body queue")
+        var archived = email
+        archived.isInInbox = false
+        #expect(ActiveAIQueue.openedActionJob(archived) == nil, "outside the Inbox no action tag is asked")
     }
 
     @Test("The last tap wins: an earlier tap's open, and its Reply request, never happen")
@@ -474,5 +707,19 @@ struct ChatOpenReadFirstTests {
                 "an open with a witness is told apart")
         #expect(open.contains("prepared: carriesWitness ? nil : ChatOpenPreparation.shared.read(for: messageId))"),
                 "only an open without a witness takes the held read; one with a witness checks its own")
+    }
+
+    /// Both places a chat makes its view model make it load no body (ios#1764); the tests above
+    /// drive a view model made that way directly.
+    @Test("A chat's view models are made to load no body")
+    func aChatsViewModelsLoadNoBody() throws {
+        let opened = try Self.source("TabMail/Views/Chat/ChatThreadOpened.swift")
+        #expect(opened.contains("await read(viewModel: MessageDetailViewModel(messageId: messageId, loadsBody: false))"),
+                "the read before the slide makes a chat's view model")
+        let view = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
+        #expect(view.contains("prepared?.viewModel ?? MessageDetailViewModel( messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId, expectedObservedUidValidity: expectedObservedUidValidity, loadsBody: false))"),
+                "a chat opened without that read makes a chat's view model too")
+        let made = view.components(separatedBy: "MessageDetailViewModel(").count - 1
+        #expect(made == 1, "the chat makes its view model in one place: \(made)")
     }
 }

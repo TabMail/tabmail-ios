@@ -92,8 +92,23 @@ extension ActiveAIQueue {
         !replyDone(newest, forChat: true) && !EmailFilter.isSelfSent(newest.fromAddress)
     }
 
-    /// Admit chat jobs (`chatJob`: summaries and replies, window-exempt, any folder). `first`: they
-    /// go to the front of the queue in the given order, pending ones already queued included.
+    /// The opened email's action tag, asked at a chat's open (ios#1764): the chat loads no body, so
+    /// the open-time pass that came with one (`AccountManager.processOpenedMessage`) is asked here
+    /// instead, read from the local search text like every queue job. Only for an Inbox email with
+    /// its body downloaded and a summary but no action tag: an email without a summary gets its
+    /// action from the summary job's chain (`chainedActionJob`, window-exempt after a chat summary),
+    /// and one without its body waits for the body queue, as before. Window-exempt, as every open
+    /// is (ADR-IOS-078); Inbox-scoped, never `forChat`. Decided from the header the caller holds,
+    /// with no read: the executor reads the row again.
+    nonisolated static func openedActionJob(_ message: MessageHeader) -> AIJob? {
+        guard message.isInInbox, message.actionTag == nil, message.bodyComplete,
+              summaryDone(message, forChat: false) else { return nil }
+        return AIJob(headerId: message.id, accountId: message.accountId, jobType: .action, windowExempt: true)
+    }
+
+    /// Admit chat jobs (`chatJob`: summaries and replies, window-exempt, any folder), and the chat
+    /// open's action job (`openedActionJob`). `first`: they go to the front of the queue in the
+    /// given order, pending ones already queued included.
     func enqueueChatJobs(_ offered: [AIJob], origin: String, first: Bool = false) {
         var admitted = 0
         var jobs: [AIJob] = []
