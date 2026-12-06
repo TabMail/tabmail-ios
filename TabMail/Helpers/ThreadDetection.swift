@@ -61,9 +61,10 @@ enum ThreadDetection {
     /// `threadId` members and the rows of its `computedThreadId` are added, less the emails across
     /// a forward (`threadsAcrossForwards`).
     /// The links are direction-agnostic, so the search reaches this same set from any of its ids: a
-    /// lookup started at one of them, with the same `threadId`, returns the same thread. The chat
-    /// walk uses it to look each thread up once; an email across a forward is not in it, so the
-    /// walk looks its thread up from that email.
+    /// lookup started at one of them, with the same `threadId`, reaches the same linked emails (the
+    /// rows its `computedThreadId` adds can differ, when a linked email sits in another local
+    /// thread). The chat walk uses it to look each thread up once; an email across a forward is not
+    /// in it, so the walk looks its thread up from that email.
     ///
     /// `copies` are the rows the search found that `excludeCopies` left out of `messages`: other
     /// copies of an email already shown (the opened one's included), in another folder or account.
@@ -290,9 +291,9 @@ enum ThreadDetection {
     // MARK: - Signal: Local thread (the list's grouping key)
 
     /// One seek on `messageHeader_computedThreadId`; the few Trash and Spam folders are left out of
-    /// the thread's rows afterwards, and the rows sorted here. A complete literal, so the query
-    /// fence checks its plan, and no `ORDER BY date`, so the planner has no date index to prefer
-    /// over the seek (a walk of the whole table, as #1563 found for In-Reply-To).
+    /// the thread's rows afterwards, and the rows sorted here. No `ORDER BY date`, so the planner
+    /// has no date index to prefer over the seek (a walk of the whole table, as #1563 found for
+    /// In-Reply-To).
     private static func findByComputedThreadId(_ computedThreadId: String, excluding msg: MessageHeader, in dbPool: DatabasePool, excludedFolderIds: Set<String>) throws -> [MessageHeader] {
         let rows = try dbPool.read { db in
             try MessageHeader.fetchAll(db, sql: """

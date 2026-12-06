@@ -1264,11 +1264,12 @@ struct ThreadDetectionTests {
         let opened = try insertHeader(pool, messageId: "1", rfc822MessageId: "<group-a@example.com>",
                                       computedThreadId: "group-root@example.com",
                                       date: now.addingTimeInterval(-3600))
-        let shown = try insertHeader(pool, messageId: "2", rfc822MessageId: "<group-b@example.com>",
-                                     computedThreadId: "group-root@example.com", date: now)
+        // The older copy is stored first, so only the date order makes the newer one the shown one.
         let copy = try insertHeader(pool, messageId: "2", rfc822MessageId: "<group-b@example.com>",
                                     computedThreadId: "group-root@example.com", date: now.addingTimeInterval(-1),
                                     folderId: "acc2:INBOX", accountId: "acc2")
+        let shown = try insertHeader(pool, messageId: "2", rfc822MessageId: "<group-b@example.com>",
+                                     computedThreadId: "group-root@example.com", date: now)
 
         let related = try ThreadDetection.related(to: opened, in: pool)
         #expect(related.messages.map(\.id) == [shown.id])
