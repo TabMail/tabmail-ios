@@ -575,9 +575,11 @@ struct MessageDetailView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .refreshable {
+                // Pull to refresh in the inbox detail only: in the chat's card a pull-down at the
+                // email's top pulls the sheet down and closes it (ios#1797).
+                .modifier(RefreshOutsideChatCard(isChatCard: isChatCard) {
                     await viewModel.refetchBody()
-                }
+                })
                 // Drive ScrollFreezeGate: while the user pans/decelerates,
                 // AutoSizingHTMLView defers APPLYING changed WKWebView height
                 // measurements (a row resizing mid-gesture makes List
@@ -907,6 +909,21 @@ struct MessageDetailView: View {
             viewModel.toggleRead()
         } else {
             viewModel.toggleReadForThread(msg)
+        }
+    }
+}
+
+/// The detail's pull to refresh, left off in the chat's card (`isChatCard`), where the same
+/// pull-down at the email's top belongs to the sheet and closes it (ios#1797).
+private struct RefreshOutsideChatCard: ViewModifier {
+    let isChatCard: Bool
+    let refresh: @Sendable () async -> Void
+
+    func body(content: Content) -> some View {
+        if isChatCard {
+            content
+        } else {
+            content.refreshable { await refresh() }
         }
     }
 }
