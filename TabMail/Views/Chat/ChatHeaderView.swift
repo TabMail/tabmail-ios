@@ -52,6 +52,7 @@ struct ChatHeaderView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .dynamicTypeSize(...ChatViewLayout.headerNamesMaxTypeSize)
                 .disabled(onTapNames == nil)
                 .accessibilityHint(hint)
                 .accessibilityIdentifier(Self.namesId)

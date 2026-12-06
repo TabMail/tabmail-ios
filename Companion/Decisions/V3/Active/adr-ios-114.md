@@ -1855,6 +1855,35 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    read, the selected look, the drops, the release and the witness check), and the Reply tag
    fences in `InboxReplyTagTests` and `TutorialChatViewTests`.
 
+   *Amendment 2026-12-06 (cv-title-delayed-again), a row's open is its list's selection alone, and
+   the header fits the bar:* after #1757 the header of a chat opened from an inbox row reached the
+   bar only as the push ended (phone log: the toolbar item built 21-80 ms after the tap, the header
+   in the window at 493-564 ms on all 15 row opens), while a Reply-tag open had it with the push
+   (72-104 ms). Each row held a hidden `NavigationLink(value:)` beside its `.tag` in the list's
+   `List(selection:)`, so a tap wrote the selection twice: the second write started the open again
+   (`ChatOpenPreparation.open` dropped the first read), and the link began the list's push on its
+   own, before the read had ended and the selection was set, so the chat's toolbar item came in as
+   an update applied at the push end. The inbox, folder, expanded-thread and triage rows hold no
+   link now: the list's selection (`listSelectionBinding`) is the row's only open, as the Reply tag's
+   always was. The link had no other use: no destination is registered for its value, its own
+   chevron was hidden with it (`.opacity(0)`), the selected look comes from the list's selection
+   (and `pendingId` while the read runs), and VoiceOver selects the row as it selects any row of
+   a selecting list. On the phone with the link removed (diagnostic build), every row open had one write and no dropped
+   read, and the header came into the window 10-15 ms after the content (60-145 ms after the tap).
+   The header itself (`ChatHeaderView`: a 32 pt avatar row, 2 pt, the names in footnote, about
+   50 pt) was taller than the 44 pt navigation bar, which clips its content to its bounds while the
+   push animates and not at rest: for the whole push the avatars' top 3 pt was cut flat at the
+   bar's edge, and came back at the push's end (simulator recording, the same with an initials
+   avatar and with a same-colour photo, so neither avatar branch causes it). The owner picked a
+   header that fits (mock D3): `ChatViewLayout.headerAvatarSize` 30 pt, the names tucked 2 pt up
+   under the avatars (`subjectLineSpacing` -2), and the names' text size capped at
+   `headerNamesMaxTypeSize` (`.large`, the default), so the header is at most `headerMaxHeight`
+   (44 pt) at every text size. Accepted limit: the names in the bar no longer grow past the default
+   text size; the subject line under the bar and the chat's text still do. Tests:
+   `ChatHeaderFitAndRowOpenTests` (the header's fitted height at the smallest, default, largest and
+   largest accessibility text sizes, red at 32 pt and 2 pt; a row tap through the list starting one
+   open, hosted; and the inbox's source holding no row link).
+
    **Amendment 2026-12-05 (#1764): a chat loads no body.** Nothing a chat shows reads the opened
    email's body: its bubbles show the emails' text messages (`ChatSummaryState`), a missing summary
    is made from the search index's text (`ActiveAIQueue`), its attachment and invite extras are read
