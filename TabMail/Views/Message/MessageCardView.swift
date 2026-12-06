@@ -713,9 +713,17 @@ struct MessageCardView: View {
                     .padding(.top, 40)
                     .padding(.bottom, 80)
             } else if viewModel.error != nil {
-                Text(DebugModeManager.isLoggingEnabled() ? viewModel.error! : "Unable to load message. Pull to retry.")
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal)
+                VStack(spacing: 8) {
+                    Text(DebugModeManager.isLoggingEnabled() ? viewModel.error! : "Unable to load message.")
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal)
+                    // The user's retry, in both hosts: the chat's card has no pull to refresh
+                    // (ios#1797), and this is the call the pull makes in the inbox detail.
+                    Button("Retry") {
+                        Task { await viewModel.refetchBody() }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
             } else {
                 // Body not yet loaded (loadBody task pending or cancelled).
                 // Show spinner as a safety net so the user never sees a blank body.
