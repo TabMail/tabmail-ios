@@ -13,6 +13,18 @@ struct CardVisibility: Equatable {
     let maxY: CGFloat
 }
 
+/// The bottom of the focused card's subject in the window (global space), so the chat's card can
+/// show its collapsed header once the subject has scrolled above the list's visible top
+/// (`ChatCardCollapsedHeader`). Global, not the list's named space: a `List` row does not see a
+/// coordinate space named on the `List`, and reads the window's. `nil` when no focused card
+/// reports it.
+struct FocusedCardSubjectBottomKey: PreferenceKey {
+    nonisolated(unsafe) static var defaultValue: CGFloat?
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct CardVisibilityKey: PreferenceKey {
     nonisolated(unsafe) static var defaultValue: [CardVisibility] = []
     static func reduce(value: inout [CardVisibility], nextValue: () -> [CardVisibility]) {
@@ -359,6 +371,14 @@ struct MessageCardView: View {
             .padding(.leading, 17)
             .padding(.trailing)
             .padding(.top, 6)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: FocusedCardSubjectBottomKey.self,
+                        value: isFocused ? geo.frame(in: .global).maxY : nil
+                    )
+                }
+            )
             .popoverTip(UserLabelCardManageTip(), arrowEdge: .bottom)
 
             // User label chips (below subject, above separator — expanded: wrapping)

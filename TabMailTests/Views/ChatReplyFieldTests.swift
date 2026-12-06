@@ -1491,11 +1491,14 @@ struct ChatReplyFieldTests {
         #expect(Self.count(".background(.bar)", in: header) == 0)
         #expect(Self.count("Text(subject)", in: header) == 1, "the subject only in the thin line")
         // The bar holds who the chat is with: the chat never hides it, not even while the opened
-        // pill has focus. The inbox and the email screen keep their rule.
+        // pill has focus. The inbox keeps its rule; the email screen keeps it and also hides the
+        // bar on the chat's card, which has no subject bar (ADR-IOS-114 decision 9).
         let hide = ".toolbarVisibility(chatExpanded && chatInputFocused ? .hidden : .automatic, for: .navigationBar)"
         #expect(Self.count(".toolbarVisibility(", in: chat) == 0)
         #expect(Self.count(hide, in: try Self.source("TabMail/Views/Inbox/InboxView.swift")) == 1)
-        #expect(Self.count(hide, in: try Self.source("TabMail/Views/Message/MessageDetailView.swift")) == 1)
+        let detail = try Self.source("TabMail/Views/Message/MessageDetailView.swift")
+        #expect(Self.count(".toolbarVisibility(isChatCard || (chatExpanded && chatInputFocused) ? .hidden : .automatic, for: .navigationBar)", in: detail) == 1)
+        #expect(Self.count(".toolbarVisibility(", in: detail) == 1)
     }
 
     @Test("Every open field bar draws the one row, and the collapsed Chat pill keeps its size")
