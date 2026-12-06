@@ -283,6 +283,24 @@ same AI result, kept as long as the email itself is shown.
    dimmed chat above it closes it, as a swipe down does. Test:
    `ChatSwipeUITests.testCardLeavesAGapAboveIt` (the gap, the bottom bar reachable, and the height
    kept after a drag up on the grabber).
+   *Amended 2026-12-06 (ios#1778, owner nitpick after the ba386201 phone smoke; owner picked the
+   collapsing header from the HTML mocks):* the card shows no subject bar at its top. In chat-card
+   mode `MessageDetailView` adds no principal subject item and hides its navigation bar
+   (`toolbarVisibility(.hidden)`): the chat already names the conversation. At rest the card shows
+   the email's full header (sender, To, tag, subject); once the email's subject scrolls up out of
+   the list (`FocusedCardSubjectBottomKey`, the focused card's subject bottom read in window space,
+   compared with the list's visible top `cardListTop`, the list's window minY plus its top safe
+   area), a one-line sender and time bar (`ChatCardCollapsedHeader`) pins at the card's top and the body
+   scrolls under it. The grabber, the swipe down and sideways close and the bottom bar are kept;
+   the detail with the chat view off keeps its subject bar and never collapses.
+   The card keeps its one 0.85 fraction detent. Lesson (the first build collapsed the header only when the subject reached the
+   window's top, under the sheet's top edge): a `List` row does not see a coordinate space named
+   on the `List`, so `frame(in: .named(...))` inside a row silently falls back to window
+   coordinates; read both sides in `.global` instead. Tests: `ChatCardCollapsingHeaderTests`
+   (the card presented in a real sheet at the chat's card detent: no bar, the subject once at rest, a
+   5 pt finger-step sweep pinning that the collapse starts when the subject's bottom crosses the
+   list's visible top and not before, the collapsed line after a scroll naming the sender and not
+   the subject; the chat-off control never collapsing).
    *Amended 2026-12-05 (ios#1765): the chips and the invite card live on the header.* They were read
    from the cached body (`messageBody.attachmentsJSON`, `icsText`), so every cleanup of the body (the
    stale-body evict, the storage prune, the attachment budget's drop, "Delete All Email Attachments",
