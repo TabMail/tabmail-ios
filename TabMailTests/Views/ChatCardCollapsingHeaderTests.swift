@@ -16,8 +16,8 @@ import UIKit
 ///  1. The card has no bar of its own: no navigation bar with the subject above the email.
 ///  2. At rest the card shows the email's full header (sender, To, tag, subject) and no collapsed
 ///     header.
-///  3. Once the email's subject has scrolled up out of the list, the header collapses to one line
-///     of sender and time (`ChatCardCollapsedHeader`), pinned at the list's top, above the scrolling
+///  3. Once the email's subject has scrolled up out of the list, the header collapses to one line,
+///     the subject (`ChatCardCollapsedHeader`), pinned at the list's top, above the scrolling
 ///     body: not while the subject's bottom is still in the list, and no longer once the list is
 ///     scrolled back to its top.
 /// The detail opened with the chat view off (no `asChatCard`) is the control: it keeps its subject
@@ -74,8 +74,6 @@ struct ChatCardCollapsingHeaderTests {
         var collapsedJustAbove: Bool
         /// Scrolled back to the list's top: whether the collapsed header shows.
         var collapsedBackAtTop: Bool
-        /// The email's date.
-        var date: Date
         /// The subject's bottom at rest, and the list's visible top (both in the window).
         var restSubjectBottom: CGFloat
         var visibleTop: CGFloat
@@ -209,7 +207,7 @@ struct ChatCardCollapsingHeaderTests {
                      scrolledCollapsed: scrolledCollapsed, scrolledBy: target,
                      subjectAwayAfterScroll: subjectAwayAfterScroll, collapsedTopOffset: collapsedTopOffset,
                      collapsedJustInside: collapsedJustInside, collapsedJustAbove: collapsedJustAbove,
-                     collapsedBackAtTop: collapsedBackAtTop, date: email.date,
+                     collapsedBackAtTop: collapsedBackAtTop,
                      restSubjectBottom: restSubjectBottom, visibleTop: visibleTop, collapseStartsAt: collapseStartsAt)
     }
 
@@ -304,7 +302,7 @@ struct ChatCardCollapsingHeaderTests {
         return try await condition()
     }
 
-    @Test("The card has no subject bar, its full header at rest, and one line of sender and time once scrolled; the chat-off detail keeps its bar")
+    @Test("The card has no subject bar, its full header at rest, and one line of its subject once scrolled; the chat-off detail keeps its bar")
     func cardHeaderCollapses() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted detail")
         try await HostedAccessibility.withAutomation {
@@ -327,10 +325,7 @@ struct ChatCardCollapsingHeaderTests {
             #expect(!card.restCollapsed, "at rest the card shows no collapsed header")
             #expect(card.scrolledCollapsed.count == 1, "scrolled, the card shows its collapsed header (scrolled by \(card.scrolledBy))")
             guard card.scrolledCollapsed.count == 1 else { return }
-            #expect(card.scrolledCollapsed[0].contains(Self.sender), "the collapsed header names the sender: \(card.scrolledCollapsed)")
-            #expect(!card.scrolledCollapsed[0].contains(Self.subject), "the collapsed header is sender and time, not the subject")
-            let time = MessageViewHelpers.formatShortDate(card.date)
-            #expect(card.scrolledCollapsed[0].contains(time), "the collapsed header shows the time \(time): \(card.scrolledCollapsed)")
+            #expect(card.scrolledCollapsed[0] == Self.subject, "the collapsed header is the subject alone: \(card.scrolledCollapsed)")
             #expect(card.subjectAwayAfterScroll, "control: the scroll took the card's subject out of the list")
             let pinned = card.collapsedTopOffset.map { abs($0) <= Self.pinTolerance } ?? false
             #expect(pinned, "the collapsed header is pinned at the list's top: offset \(String(describing: card.collapsedTopOffset))")

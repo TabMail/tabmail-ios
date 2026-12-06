@@ -229,8 +229,8 @@ struct MessageDetailView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            // The chat's card has no bar: the chat already names the conversation, so its card
-            // shows the email alone, with no subject above it (ADR-IOS-114 decision 9).
+            // The chat's card has no navigation bar: once its subject scrolls away, the card's own
+            // one-line subject bar shows instead (ADR-IOS-114 decision 9).
             .toolbarVisibility(isChatCard || (chatExpanded && chatInputFocused) ? .hidden : .automatic, for: .navigationBar)
             .toolbar {
                 if !isChatCard {
@@ -528,6 +528,12 @@ struct MessageDetailView: View {
         }
     }
 
+    /// The page behind the email's card. In the chat's card it is the card's own colour, so the
+    /// card fills its sheet up to the grabber with no darker band above it (ios#1787).
+    private var pageBackground: Color {
+        isChatCard ? Theme.cardBackground : Palette.previewPaneBg
+    }
+
     @ViewBuilder
     private func messageContent(_ message: MessageHeader) -> some View {
         ZStack(alignment: .bottom) {
@@ -646,7 +652,7 @@ struct MessageDetailView: View {
                 // The chat's card only: a sideways swipe either way closes it.
                 .modifier(ChatCardSwipeToClose(isOn: isChatCard, stableId: message.stableId))
                 // The chat's card only: once its email's subject has scrolled up out of the list,
-                // the header collapses to one line of sender and time above the scrolling body.
+                // the header collapses to one line, its subject, above the scrolling body.
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY + $0.safeAreaInsets.top } action: { cardListTop = $0 }
                 .onPreferenceChange(FocusedCardSubjectBottomKey.self) { bottom in
                     let away = isChatCard && (bottom.map { $0 <= cardListTop } ?? false)
@@ -654,11 +660,11 @@ struct MessageDetailView: View {
                 }
                 .overlay(alignment: .top) {
                     if cardSubjectScrolledAway {
-                        ChatCardCollapsedHeader(sender: message.from, date: message.date)
+                        ChatCardCollapsedHeader(subject: message.subject)
                     }
                 }
             }
-            .background(Palette.previewPaneBg)
+            .background(pageBackground)
             .overlay {
                 // Dimming scrim — blocks all touches behind the expanded chat pill.
                 // Tapping the scrim closes the pill. The pill itself is in a higher
@@ -771,7 +777,7 @@ struct MessageDetailView: View {
                 .padding(.bottom, -12)
             }
         }
-        .background(Palette.previewPaneBg)
+        .background(pageBackground)
     }
 
     // MARK: - Agent Toast
