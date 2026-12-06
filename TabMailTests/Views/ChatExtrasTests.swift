@@ -447,6 +447,37 @@ struct ChatExtrasTests {
         Self.expectFixtureExtras(try await Self.extrasAfterCleanup(pool, email), "after the replacing fetch and a cleanup")
     }
 
+    @Test("A confirmed-empty fetch whose insert a kept body ignores leaves that body's value")
+    func theConfirmedEmptyFetchKeepsAKeptBodysValue() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        let emailId = email.id
+        try await pool.write { db in
+            try email.insert(db)
+            // A body and its value are already cached; two misses already, so this fetch
+            // confirms the email empty, and its insert is ignored.
+            try Self.insertBodyAndExtras(db, headerId: emailId)
+            try db.execute(sql: "UPDATE messageHeader SET emptyFetchCount = 2 WHERE id = ?", arguments: [emailId])
+        }
+        let result = await Self.fetch(
+            email, html: "", attachments: [], icsText: nil, plainText: nil, hasAttachments: false)
+        guard case .confirmedEmpty = result else {
+            Issue.record("setup: the fetch did not confirm the email empty: \(result)")
+            return
+        }
+
+        let keptHTML = try Self.bodyHTML(pool, emailId)
+        #expect(keptHTML == "<p>Plans</p>", "precondition: the kept body is unchanged")
+        let value = try Self.storedValue(pool, emailId)
+        let stored = try #require(value)
+        let expected = ChatExtras.make(attachments: Self.attachments, icsText: Self.ics)
+        #expect(ChatExtras.decoded(stored) == expected, "the value still describes the kept body")
+    }
+
     @Test("The extension writes no value for a body it drops for unresolved images, and never over the app's")
     func theExtensionNeverOverwritesTheAppsValue() throws {
         let db = try TestDatabase.make()
