@@ -502,7 +502,7 @@ struct ChatReplyRecoveryTests {
                             == ["alex@example.com", "david@example.com", "sam@example.com"] && request.isReplyAll,
                         "to everyone on the email: \(request.to) cc \(request.cc)")
                 #expect(backend.bodies.isEmpty, "the closed field asks the agent nothing: \(backend.bodies.count) requests")
-                #expect(Self.messages(in: chat.view) == ["You said: \(words)"], "written: still, the same words")
+                #expect(Self.messages(in: chat.view) == [pulsing], "written, its card waiting: still pulsing, the same words")
                 let stored = try await AppDatabase.dbPool.read { try MessageHeader.fetchOne($0, key: chat.email.id) }
                 #expect(stored?.suggestion == Self.shownSuggestion, "nothing is stored over the AI Suggestion")
 

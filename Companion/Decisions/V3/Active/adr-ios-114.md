@@ -283,7 +283,29 @@ same AI result, kept as long as the email itself is shown.
    dimmed chat above it closes it, as a swipe down does. Test:
    `ChatSwipeUITests.testCardLeavesAGapAboveIt` (the gap, the bottom bar reachable, and the height
    kept after a drag up on the grabber).
-   *Amended 2026-12-06 (ios#1778, owner nitpick after the ba386201 phone smoke; owner picked the
+   *Amended 2026-12-06 (ios#1787, owner: "all you gotta do is just make the card larger and cover
+   enough of the screen size. Doesn't have to be exact."):* the fraction is 0.97, so the card's top
+   covers the chat's subject line and the chat's header (avatars, names) shows above it. Chosen by
+   arithmetic, not measured per device: a floating sheet is drawn at scale `(W - 16) / W` with its
+   bottom about `8 + scale * bottomInset` above the window's bottom, and `.fraction` is a share of the
+   full sheet's height (778 pt on the iPhone 17 Pro simulator), so the top sits about 109 pt down on
+   the 17 Pro (navigation bar ends at 106, subject text at about 116) and about 94 pt on a 390 x 844
+   phone (navigation bar ends at 91). Rejected the same day as over-sophisticated: a height computed
+   from where the card is drawn, read back from the sheet (the readings model, and its variants with
+   a snapshot detent, a settle wait or a presentation-finished gate). Never merged.
+   *Amended again 2026-12-06 (ios#1787, owner on the phone build with the 0.97 card: "when scrolled
+   down, it turns into sender and date, but i wanted subject?"):* the collapsed one-line bar shown
+   once the email's subject scrolls away (`ChatCardCollapsedHeader`, the ios#1778 amendment below)
+   shows the email's subject, not the sender and time. The 0.97 card height stays (a full-height
+   `.large` card was tried and dropped the same day: the owner kept 0.97). Test:
+   `ChatCardCollapsingHeaderTests` (the bar is the subject alone). Owner, same build: "The black
+   strip on the top is what I'm annoyed by ... Dimming behind the card looks fine": in the chat's card
+   the page behind the email's card (`MessageDetailView.pageBackground`) is the card's own colour, not
+   the darker detail page, so the card fills its sheet up to the grabber with no band above it. The
+   sheet, its 0.97 height and its dimming over the chat are unchanged. Checked by simulator
+   screenshots, dark and light; no test pins a colour.
+   *Amended 2026-12-06 (ios#1778; its 0.85 detent and sender-and-time bar are superseded by the ios#1787
+   amendments above; owner nitpick after the ba386201 phone smoke; owner picked the
    collapsing header from the HTML mocks):* the card shows no subject bar at its top. In chat-card
    mode `MessageDetailView` adds no principal subject item and hides its navigation bar
    (`toolbarVisibility(.hidden)`): the chat already names the conversation. At rest the card shows
@@ -416,7 +438,7 @@ same AI result, kept as long as the email itself is shown.
      (`ChatSummaryState`: one GRDB `ValueObservation` per shown chat, run by
      `ChatThreadView.followSummaries` in a `.task` keyed on the member ids, the landing and whether
      the chat is on screen). *Amended 2026-12-06 (ios#1782):* the watch is no
-     `.task`. `followSummaries` runs on a task of its own, held by the view's `SummaryGate` while the
+     `.task`. `followSummaries` runs on a task of its own, held by the view's `SummaryGate` (renamed `ScreenGate` by ios#1790, which also runs the chat's outbox replies and context read there) while the
      chat is on screen (started and stopped where `isOnScreen` is read: the appearance, the
      disappear, `onChange(of: isOnScreen)`; replaced by `adoptReopened`; ended by the gate's
      `isolated deinit` when the view goes), so nothing SwiftUI cancels ends it: the iPhone's spurious disappear
@@ -771,6 +793,11 @@ same AI result, kept as long as the email itself is shown.
      shows in the chat as exactly what the user said. While the card is up the bubble is held
      (`ChatHeldGhost.isMessage`) and turns into the sent reply as before. The reply card saves to a
      draft of its own (`Draft.separateReplyKey`), as the ghost's card does.
+     *Amended 2026-12-06:* the bubble keeps pulsing through the hold, from Send until its card
+     opens; it is still only once held behind the card (`ChatOutgoingRows` passes `pulses: true`;
+     `ChatFieldMessage.pulses` is deleted). The pulse stopping as the email was written, a moment
+     before the card opened, read as a jerk. Test:
+     `ChatSuggestionBubbleTests.fieldSendShowsTheUsersMessage` (the first still bubble is the held one).
    - **Nothing written.** Stop while the bubble pulses or during the hold, a failed request (no
      JSON, a missing field, an empty body, an HTTP error), or an email that changed since the Send
      (the row bound to the email the field showed, `ComposeEditContext.relatedBodyText(of:db:)`):

@@ -447,7 +447,7 @@ extension ChatThreadViewLifecycleTests {
     // the queue, so the asks stay right while a watch is doubled or outlives its chat. Both leave
     // a database observation running for nothing, so the gate is checked directly.
 
-    /// Counts the watches `SummaryGate` starts and how many still run.
+    /// Counts the watches `ScreenGate` starts and how many still run.
     @MainActor
     private final class WatchRuns {
         var started = 0
@@ -465,14 +465,16 @@ extension ChatThreadViewLifecycleTests {
     @Test("The summary gate runs one watch however often the chat is shown, and leaving ends it")
     func theSummaryGateRunsOneWatch() async throws {
         let runs = WatchRuns()
-        let gate = ChatThreadView.SummaryGate()
-        gate.show(true, follow: runs.follow)
-        gate.show(true, follow: runs.follow)
-        try await Self.pollWatch { runs.started >= 1 }
+        let gate = ChatThreadView.ScreenGate()
+        // Three pieces of work, as the chat's (summaries, outbox replies, context): each runs once.
+        let work: [@MainActor () async -> Void] = [runs.follow, runs.follow, runs.follow]
+        gate.show(true, work: work)
+        gate.show(true, work: work)
+        try await Self.pollWatch { runs.started >= 3 }
         try await Task.sleep(for: .milliseconds(200))
-        #expect(runs.started == 1, "a chat shown again keeps its one watch")
-        #expect(runs.running == 1, "the watch runs while the chat is shown")
-        gate.show(false, follow: runs.follow)
+        #expect(runs.started == 3, "a chat shown again keeps its one run of each")
+        #expect(runs.running == 3, "all of it runs while the chat is shown")
+        gate.show(false, work: work)
         try await Self.pollWatch { runs.running == 0 }
         #expect(runs.running == 0, "a chat that leaves the screen has no watch running")
     }
@@ -488,10 +490,10 @@ extension ChatThreadViewLifecycleTests {
         let raw = try String(contentsOf: root.appendingPathComponent("TabMail/Views/Chat/ChatThreadView.swift"), encoding: .utf8)
         let text = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let keyed = try NSRegularExpression(
-            pattern: #"(?:task\(id:|onChange\(of:)[^{]*?(?:didInitialScroll|SummaryWatch|summaryGate\.landed)"#)
+            pattern: #"(?:task\(id:|onChange\(of:)[^{]*?(?:didInitialScroll|SummaryWatch|screenGate\.landed)"#)
         let keyedCount = keyed.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
         #expect(keyedCount == 0, "no .task(id:) or onChange key holds the summary watch's emails or landing")
-        let observed = text.contains("Observations({ @MainActor in SummaryWatch(")
+        let observed = text.contains("follow({ SummaryWatch(")
         #expect(observed, "the watch follows the emails and the landing by observation")
         let starts = text.components(separatedBy: "await Self.followSummaries(").count - 1
         #expect(starts == 1, "one place starts the watch (the gate's task)")
@@ -500,10 +502,10 @@ extension ChatThreadViewLifecycleTests {
     @Test("A summary gate that goes ends its watch")
     func aGoneSummaryGateEndsItsWatch() async throws {
         let runs = WatchRuns()
-        var gate: ChatThreadView.SummaryGate? = ChatThreadView.SummaryGate()
-        gate?.show(true, follow: runs.follow)
-        try await Self.pollWatch { runs.running == 1 }
-        #expect(runs.running == 1, "control: the watch runs while the chat is shown")
+        var gate: ChatThreadView.ScreenGate? = ChatThreadView.ScreenGate()
+        gate?.show(true, work: [runs.follow, runs.follow, runs.follow])
+        try await Self.pollWatch { runs.running == 3 }
+        #expect(runs.running == 3, "control: all of it runs while the chat is shown")
         gate = nil
         try await Self.pollWatch { runs.running == 0 }
         #expect(runs.running == 0, "the chat's going ends its watch")

@@ -834,17 +834,20 @@ struct ChatReplyFieldTests {
                 "the view never completes the field: the request does, on its own key (ChatFieldWordsRuntimeTests)")
         // The bubbles are the database's rows (one observation keyed by the chat's Message-IDs) and
         // the moves of their emails (`ChatSendBubbles`).
-        #expect(Self.count("for try await found in ChatUnsentReply.changes(answering: messageIds) {", in: text) == 1)
+        #expect(Self.count("for try await found in ChatUnsentReply.changes(answering: ids) {", in: text) == 1)
         // A row gone, or a send filed, reloads the chat's emails, so a sent reply's copy takes its place.
-        #expect(Self.count("if sends.read(found) { viewModel.reloadThread() }", in: text) == 1)
+        #expect(Self.count("if sends.wrappedValue.read(found) { viewModel.reloadThread() }", in: text) == 1)
         #expect(Self.count("if sends.follow(moves) { viewModel.reloadThread() } sends.end(shownIn: chatRowIds)", in: text) == 1)
         #expect(Self.count(".onChange(of: chatRowIds) { _, shown in endSends(shownIn: shown) }", in: text) == 1)
         #expect(Self.count("private func endSends(shownIn rowIds: Set<String>) { sends.end(shownIn: rowIds) }", in: text) == 1)
         // Each handler is wired from the body in one line (the body's chain is at the type checker's limit),
         // and the moves' name with its type spelled out: the implicit `.mailPointersMoved` failed the build.
-        #expect(Self.count(".task(id: messageIds) { await observeSends() }", in: text) == 1)
+        // The observation is on-screen work (`ScreenGate`), never a `.task`: the spurious disappear
+        // (ADR-IOS-054) cancels a `.task` for good while the chat stays on screen.
+        #expect(Self.count("{ await Self.followSends(of: viewModel, sends: sends) }", in: text) == 1)
+        #expect(Self.count(".task(id: messageIds)", in: text) == 0)
         #expect(Self.count(".onReceive(NotificationCenter.default.publisher(for: Notification.Name.mailPointersMoved)) { followMoves($0) }", in: text) == 1)
-        #expect(Self.count("sends.read(", in: text) == 1 && Self.count("sends.follow(", in: text) == 1, "nothing else feeds them")
+        #expect(Self.count("sends.wrappedValue.read(", in: text) == 1 && Self.count("sends.follow(", in: text) == 1, "nothing else feeds them")
         // The bubbles show through the chat's outgoing rows, as on every chat, with this screen's Undo.
         #expect(Self.count("ChatOutgoingRows(unsentReplies: unsentReplies, heldGhost: heldGhost, fieldMessage: fieldMessage, morph: sentMorph, undoScreen: .chat) {", in: text) == 1)
         #expect(Self.count("ChatUnsentReplyBubble(", in: text) == 0, "no outbox bubble of its own")
@@ -899,12 +902,12 @@ struct ChatReplyFieldTests {
         #expect(held.morphs == waitsForReply, "only that reply's bubble takes the ghost's place in motion")
     }
 
-    @Test("The field's Send: the user's own words show at once as their bubble, pulsing until the email is written, then still and unchanged")
+    @Test("The field's Send: the user's own words show at once as their bubble, unchanged once the email is written")
     func fieldMessageBubble() {
         var message = ChatFieldMessage(text: "Tuesday works for me")
-        #expect(message.text == "Tuesday works for me" && message.pulses, "the words as sent, pulsing")
+        #expect(message.text == "Tuesday works for me", "the words as sent")
         message.written = true
-        #expect(message.text == "Tuesday works for me" && !message.pulses, "written: the same words, still")
+        #expect(message.text == "Tuesday works for me", "written: the same words")
         #expect(ChatSuggestionConfig.writtenHold > 0, "the message stays a moment before the card opens")
         #expect(ChatFieldMessageBubble.writingId == "chat.fieldMessage.writing" && ChatFieldMessageBubble.bubbleId == "chat.fieldMessage")
         #expect(ChatFieldMessageBubble.bubbleId != ChatSuggestionBubble.bubbleId
@@ -1757,7 +1760,7 @@ struct ChatReplyFieldTests {
         }
         // Both chats show the user's bubble through the one set of rows (`ChatOutgoingRows`).
         let rows = try Self.code("TabMail/Views/Chat/ChatOutgoingRows.swift")
-        #expect(Self.count("ChatFieldMessageBubble(text: message.text, pulses: message.pulses, status: ChatReplyField.writingStatus)", in: rows) == 1,
+        #expect(Self.count("ChatFieldMessageBubble(text: message.text, pulses: true, status: ChatReplyField.writingStatus)", in: rows) == 1,
                 "the line under the user's bubble while its email is written")
         #expect(Self.count("ChatFieldMessageBubble(text: held.text, pulses: false)", in: rows) == 1,
                 "none under it while it is held behind its card")
