@@ -15,11 +15,13 @@ import UIKit
 /// THE SYSTEM PROPERTY pinned here: a chat on screen whose open has landed asks for the summary of
 /// every email in it that has its body and no summary.
 ///
-/// The open is arranged so that the thread's emails and the landing change in ONE frame, every
-/// run: the chat's context is read before it shows, and its thread is not, so the thread read's
-/// result (its emails and `hasLoadedThread`, set together) lands the chat in the same update that
-/// changes its emails. SwiftUI drops a `.task(id:)` value that changes more than once in a frame;
-/// a watch keyed by those values was left on the value before the landing and never asked.
+/// The open is arranged so that the thread's emails and the landing change in ONE update: the
+/// chat's context is read before it shows, and its thread is not, so the thread read's result (its
+/// emails and `hasLoadedThread`, set together) lands the chat in the same update that changes its
+/// emails. SwiftUI drops a `.task(id:)` value that changes more than once in a frame; a watch keyed
+/// by those values was left on the value before the landing and never asked. Whether the landing
+/// counts as a second change depends on the order SwiftUI runs that frame's handlers in, so the
+/// chat is opened several times and every open must ask.
 ///
 /// Also pinned: the watch follows the chat's emails after the landing, survives the iPhone's
 /// spurious disappear, stops while another screen covers the chat and resumes after, follows the
@@ -28,6 +30,9 @@ import UIKit
 ///
 /// The thread is in Archive, so the background walk (the newest Inbox rows' threads) never reaches
 /// it and cannot ask for it in the chat's place.
+/// How many times the one-frame test opens the chat (`openAndWatch`).
+private let oneFrameOpens = 6
+
 extension ChatThreadViewLifecycleTests {
     private static let watchAccount = "acc-chat-watch"
 
@@ -100,7 +105,21 @@ extension ChatThreadViewLifecycleTests {
         await queue.setDispatchSuppressedForTesting(false)
     }
 
+    /// Opens the chat `oneFrameOpens` times, each a fresh view on a fresh view model, and requires
+    /// every open to ask. Whether SwiftUI drops the second change of a frame depends on the order it
+    /// runs that frame's change handlers in, which a host cannot fix: a watch keyed by the changes
+    /// asked on some opens and not on others (red-first: one run green, one red). Each open is
+    /// another draw, so a watch that can miss the landing misses it on at least one of them.
     private func openAndWatch(headers: [MessageHeader], queue: ActiveAIQueue) async throws {
+        for open in 1...oneFrameOpens {
+            // The chat before is gone; nothing it asked for stays in the queue.
+            try await Task.sleep(for: .milliseconds(300))
+            await queue.clearForTesting()
+            try await openOnceAndWatch(headers: headers, queue: queue, open: open)
+        }
+    }
+
+    private func openOnceAndWatch(headers: [MessageHeader], queue: ActiveAIQueue, open: Int) async throws {
         let opened = headers[0]
         let newest = headers[1]
         // The context is read before the chat shows (its first frame is landable); the thread is
@@ -139,7 +158,7 @@ extension ChatThreadViewLifecycleTests {
         // The newer email has its body and no summary: the landed chat asks for it.
         try await Self.pollWatch { await Self.chatSummaryQueued(newest, queue: queue) }
         let asked = await Self.chatSummaryQueued(newest, queue: queue)
-        #expect(asked, "the landed chat asks for the summary of its email with a body and no summary")
+        #expect(asked, "open \(open) of \(oneFrameOpens): the landed chat asks for the summary of its email with a body and no summary")
     }
 
     // MARK: - The watch's lifetime
