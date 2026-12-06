@@ -479,25 +479,30 @@ struct ChatSwipeTests {
         let earlier = Self.inboxRow("earlier", rfc: "<earlier@example.com>", isRead: true)
         let unreadCopy = Self.inboxRow("unread-copy", rfc: alias, isRead: false)
         let unread = ChatSwipe.inboxToggleIds(row: readRow, members: [readRow, readCopy, earlier, unreadCopy])
-        #expect(unread == ["newest", "copy"],
+        let unreadWanted = [readRow.id, readCopy.id]
+        #expect(unread == unreadWanted,
                 "Unread takes the read copy; the other email and an already unread copy are left")
 
         let unreadRow = Self.inboxRow("newest", rfc: alias, isRead: false)
         let otherUnread = Self.inboxRow("copy", rfc: alias, isRead: false)
         let readOne = Self.inboxRow("read-copy", rfc: alias, isRead: true)
         let read = ChatSwipe.inboxToggleIds(row: unreadRow, members: [otherUnread, unreadRow, earlier, readOne])
-        #expect(read == ["newest", "copy"], "Read takes the unread copy, wherever it sits in the group")
+        let readWanted = [unreadRow.id, otherUnread.id]
+        #expect(read == readWanted, "Read takes the unread copy, wherever it sits in the group")
 
         let lone = ChatSwipe.inboxToggleIds(row: readRow, members: [readRow])
-        #expect(lone == ["newest"], "a single email toggles alone")
+        let loneWanted = [readRow.id]
+        #expect(lone == loneWanted, "a single email toggles alone")
+        let bareRow = Self.inboxRow("bare", rfc: nil, isRead: true)
         let bare = ChatSwipe.inboxToggleIds(
-            row: Self.inboxRow("bare", rfc: nil, isRead: true),
-            members: [Self.inboxRow("bare", rfc: nil, isRead: true), Self.inboxRow("other", rfc: nil, isRead: true)])
-        #expect(bare == ["bare"], "rows without a Message-ID are never each other's copies")
+            row: bareRow, members: [bareRow, Self.inboxRow("other", rfc: nil, isRead: true)])
+        let bareWanted = [bareRow.id]
+        #expect(bare == bareWanted, "rows without a Message-ID are never each other's copies")
+        let blankRow = Self.inboxRow("blank", rfc: "", isRead: true)
         let blank = ChatSwipe.inboxToggleIds(
-            row: Self.inboxRow("blank", rfc: "", isRead: true),
-            members: [Self.inboxRow("blank", rfc: "", isRead: true), Self.inboxRow("other", rfc: "", isRead: true)])
-        #expect(blank == ["blank"])
+            row: blankRow, members: [blankRow, Self.inboxRow("other", rfc: "", isRead: true)])
+        let blankWanted = [blankRow.id]
+        #expect(blank == blankWanted)
     }
 
     @Test("The inbox's Read on a collapsed chat goes through the chat rule")
