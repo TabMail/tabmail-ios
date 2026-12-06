@@ -256,6 +256,8 @@ struct MessageDetailView: View {
                 Task { await viewModel.markReadOnOpenIfNeeded() }
                 await viewModel.loadBody()
             }
+            // The open reads the opened email's copies as the thread loads them (ios#1772).
+            .onChange(of: viewModel.threadCopies.map(\.id), initial: true) { _, _ in viewModel.noteOpenedCopies() }
             .onReceive(NotificationCenter.default.publisher(for: .agentSessionDidFinish).receive(on: DispatchQueue.main)) { notification in
                 guard let sessionKey = notification.userInfo?["sessionKey"] as? String else { return }
                 if let myKey = messageSessionKey, sessionKey == myKey {

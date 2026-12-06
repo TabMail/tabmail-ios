@@ -49,17 +49,18 @@ enum ChatSwipe {
         return memberIds
     }
 
-    /// Unread on a collapsed chat in the inbox marks its newest email unread together with that
-    /// email's copies the chat holds (one email delivered twice, to two of the user's addresses), as
-    /// Unread in the chat does (`MessageDetailViewModel.setRead`): each copy by its own row. A copy is
-    /// a read member carrying the row's Message-ID; the Message-ID picks only among the rows already
-    /// in the chat (ADR-IOS-068 D4). Nil means today's single-email toggle (Read, a single email, the
-    /// chat view off, or a row without a Message-ID).
-    static func inboxUnreadIds(row: MessageSnapshot, members: [MessageSnapshot], collapsedThread: Bool,
-                               chatActive: Bool) -> [String]? {
-        guard chatActive, collapsedThread, row.isRead,
-              let messageId = row.rfc822MessageId, !messageId.isEmpty else { return nil }
-        return [row.id] + members.filter { $0.id != row.id && $0.isRead && $0.rfc822MessageId == messageId }.map(\.id)
+    /// A read or unread swipe on an inbox row, collapsed or one row of an expanded thread, acts on
+    /// the row's email and its copies in the row's group (one email delivered twice, to two of the
+    /// user's addresses, is shown once): each in the row's state goes to the other, each by its own
+    /// row, as the email screen's and the chat's read actions do (`MessageDetailViewModel.setRead`).
+    /// A copy is a member carrying the row's Message-ID; the Message-ID picks only among the rows
+    /// already in the group (ADR-IOS-068 D4), and a row without one has no copies. Read on a
+    /// collapsed chat with the chat view on reads all of it first (`inboxReadIds`).
+    static func inboxToggleIds(row: MessageSnapshot, members: [MessageSnapshot]) -> [String] {
+        guard let messageId = row.rfc822MessageId, !messageId.isEmpty else { return [row.id] }
+        return [row.id] + members.filter {
+            $0.id != row.id && $0.isRead == row.isRead && $0.rfc822MessageId == messageId
+        }.map(\.id)
     }
 
     /// Where a let-go swipe goes.
