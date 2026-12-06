@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import SwiftUI
+import UIKit
 @testable import TabMail
 
 /// What a `SelectionOpenSplitHost` shows: the email selected in its list, which opens it.
@@ -20,9 +21,10 @@ final class SelectionOpenModel {
 /// An email opened as the iPhone's list opens it (ADR-IOS-054): a three-column
 /// `NavigationSplitView`, collapsed in a phone-sized window, whose content column's
 /// `List(selection:)` is the open's only write, and whose detail column shows `MessageOpenView`
-/// with the navigation's slot narrowed to that open, as `MailNavigationView` builds them. The collapsed split view sends
-/// a screen opened this way a disappear right after it appears and nothing after, while it stays
-/// on screen.
+/// with the navigation's slot narrowed to that open, as `MailNavigationView` builds them. On the
+/// phone the collapsed split view sends a screen opened this way a disappear right after it
+/// appears and nothing after, while it stays on screen (ADR-IOS-054). Hosted here it does not send
+/// it by itself, so a case drives it (`sendSpuriousDisappear`).
 struct SelectionOpenSplitHost: View {
     @Bindable var model: SelectionOpenModel
     /// The list's rows, by email id.
@@ -33,6 +35,8 @@ struct SelectionOpenSplitHost: View {
     static let inbox = "inbox"
     /// What the screen pushed over the open shows.
     static let accountPage = "Account page"
+    /// What a shown email screen holds: the chat's field Send, the email screen's pill.
+    static let screenMarkers: Set<String> = ["chatSend", "chatPill"]
 
     var body: some View {
         NavigationSplitView {
@@ -54,5 +58,29 @@ struct SelectionOpenSplitHost: View {
                 Text("Select a Message")
             }
         }
+    }
+}
+
+extension SelectionOpenSplitHost {
+    /// Sends the open on top of the collapsed split view's navigation stack a disappear while it
+    /// stays selected and on screen, as the phone's collapsed split view does right after the open
+    /// (ADR-IOS-054): UIKit's appearance transition on the screen's view controller, with no
+    /// transition back. Returns false when no navigation stack shows a screen holding one of
+    /// `markers` (accessibility identifiers).
+    @MainActor
+    static func sendSpuriousDisappear(under root: UIViewController, showing markers: Set<String>) -> Bool {
+        var stacks: [UINavigationController] = []
+        var pending: [UIViewController] = [root]
+        while let next = pending.popLast() {
+            if let stack = next as? UINavigationController { stacks.append(stack) }
+            pending.append(contentsOf: next.children)
+            if let presented = next.presentedViewController { pending.append(presented) }
+        }
+        guard let screen = stacks.compactMap(\.topViewController).first(where: {
+            $0.isViewLoaded && !markers.isDisjoint(with: HostedAccessibility.identifiers(in: $0.view))
+        }) else { return false }
+        screen.beginAppearanceTransition(false, animated: false)
+        screen.endAppearanceTransition()
+        return true
     }
 }

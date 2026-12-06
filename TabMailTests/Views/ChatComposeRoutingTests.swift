@@ -418,7 +418,13 @@ struct ChatComposeRoutingTests {
                     try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatPill") }
                     try await Task.sleep(for: .milliseconds(300))
                 }
-                // The case's premise: the split view sent the open its disappear while it stayed selected.
+                // The phone's collapsed split view sends the open a disappear right after it appears,
+                // and nothing after; hosted, it sends none by itself, so it is sent here.
+                let sent = SelectionOpenSplitHost.sendSpuriousDisappear(under: controller, showing: SelectionOpenSplitHost.screenMarkers)
+                #expect(sent, "control: the split view's stack shows the open: \(HostedAccessibility.identifiers(in: screens.view))")
+                try await Self.waitUntil { selectionOpen.disappeared >= 1 }
+                try await Task.sleep(for: .milliseconds(300))
+                // The case's premise: the open got its disappear while it stayed selected.
                 #expect(selectionOpen.disappeared >= 1 && selectionOpen.selected == chatId,
                         "control: the collapsed split view sent the open its disappear (appeared \(selectionOpen.appeared), disappeared \(selectionOpen.disappeared))")
             } else if waiting == nil {
