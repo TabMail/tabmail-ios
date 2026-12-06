@@ -1381,14 +1381,16 @@ struct InboxView: View {
                     } else {
                         Button {
                             // With the chat view on, Read reads the whole collapsed chat,
-                            // as opening it does; Unread stays on the newest email.
+                            // as opening it does; otherwise the email and its copies toggle.
                             if let ids = ChatSwipe.inboxReadIds(
                                 rowIsRead: snapshot.isRead, memberIds: group.members.map(\.id),
                                 collapsedThread: group.isThread && !isExpanded,
                                 chatActive: ChatViewConfig.isActive) {
                                 viewModel.markRead(ids)
                             } else {
-                                viewModel.toggleRead(snapshot.id)
+                                for id in ChatSwipe.inboxToggleIds(row: snapshot, members: group.members) {
+                                    viewModel.toggleRead(id)
+                                }
                             }
                         } label: {
                             Label(
@@ -1492,7 +1494,9 @@ struct InboxView: View {
                                 TutorialLockedSwipeButton()
                             } else {
                                 Button {
-                                    viewModel.toggleRead(child.id)
+                                    for id in ChatSwipe.inboxToggleIds(row: child, members: group.members) {
+                                        viewModel.toggleRead(id)
+                                    }
                                 } label: {
                                     Label(
                                         child.isRead ? "Unread" : "Read",

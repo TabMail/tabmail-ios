@@ -15,7 +15,8 @@ import UIKit
 /// The chat shows each email once, but an email can sit on the device more than once: the Sent
 /// copy of the user's own post and the copy a mailing list echoed into the Inbox, or one email
 /// delivered to two of the user's accounts. THE SYSTEM PROPERTIES pinned here:
-///  1. Once the chat has opened, no email of the thread is unread, in any folder or account.
+///  1. Once the chat has opened, no email of the thread is unread, in any folder or account; also
+///     when the chat was read before it showed, as the inbox opens it (ios#1757).
 ///  2. After a whole-chat Archive or Delete, no email of the thread is left in any Inbox; the
 ///     user's Sent copy stays in Sent. A whole-chat Archive takes the chat out of the Inbox only: a
 ///     labeled or filed copy (a Gmail label, a folder of the user's) stays where it is, and a chat
@@ -145,6 +146,7 @@ struct ChatCopiesTests {
     /// loaded and the read flips have been written, runs `then`, and tears everything down.
     private func withOpenChat(
         filedOnly: Bool = false,
+        readFirst: Bool = false,
         opening: @MainActor (Thread) -> MessageHeader = { $0.newest },
         _ then: @MainActor (Thread, UIView) async throws -> Void
     ) async throws {
@@ -164,8 +166,10 @@ struct ChatCopiesTests {
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            // `readFirst`: the inbox's open, which reads the chat before it shows (ios#1757).
+            let read: ChatThreadOpened? = readFirst ? await ChatThreadOpened.read(messageId: opened.id) : nil
             let controller = UIHostingController(rootView: NavigationStack {
-                ChatThreadView(messageId: opened.id)
+                if let read { ChatThreadView(opened: read) } else { ChatThreadView(messageId: opened.id) }
             }.environment(NavigationStore()))
             window.rootViewController = controller
             window.makeKeyAndVisible()
@@ -185,9 +189,10 @@ struct ChatCopiesTests {
         }
     }
 
-    @Test("Opening a chat reads every copy of its emails, in any folder or account, and only the copies its thread holds")
-    func openReadsEveryCopy() async throws {
-        try await withOpenChat { thread, _ in
+    @Test("Opening a chat reads every copy of its emails, in any folder or account, and only the copies its thread holds",
+          arguments: [false, true])
+    func openReadsEveryCopy(readFirst: Bool) async throws {
+        try await withOpenChat(readFirst: readFirst) { thread, _ in
             let found = try await Self.rows((thread.loaded + [thread.replySpam]).map(\.id))
             for row in thread.loaded {
                 #expect(found[row.id]?.isRead == true, "\(row.messageId) in \(row.accountId)/\(row.folderPath) is read")

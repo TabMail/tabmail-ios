@@ -383,7 +383,9 @@ struct ChatThreadView: View {
         .task(id: SummaryWatch(memberIds: members.map(\.id), landed: didInitialScroll, onScreen: isOnScreen)) {
             await followSummaries()
         }
-        .onChange(of: viewModel.threadCopies.map(\.id)) { _, _ in noteCopies() }
+        // `initial`: a chat read before it shows (`ChatThreadOpened`) has its copies already, and
+        // no change follows for them.
+        .onChange(of: viewModel.threadCopies.map(\.id), initial: true) { _, _ in noteCopies() }
         .onChange(of: memberKey) { _, _ in noteMembers() }
         // A send's email the chat now shows ends its bubble, also if the email leaves it later.
         .onChange(of: chatRowIds) { _, shown in endSends(shownIn: shown) }
