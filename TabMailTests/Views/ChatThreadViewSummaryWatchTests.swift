@@ -30,8 +30,9 @@ import UIKit
 ///
 /// The thread is in Archive, so the background walk (the newest Inbox rows' threads) never reaches
 /// it and cannot ask for it in the chat's place.
-/// How many times the one-frame test opens the chat (`openAndWatch`).
-private let oneFrameOpens = 6
+/// How many times the one-frame test opens the chat (`openAndWatch`). On the pre-fix code about 6
+/// opens in 45 dropped the landing (13%), so all 35 pass with a chance of 0.87^35, under 1%.
+private let oneFrameOpens = 35
 
 extension ChatThreadViewLifecycleTests {
     private static let watchAccount = "acc-chat-watch"
@@ -109,7 +110,8 @@ extension ChatThreadViewLifecycleTests {
     /// every open to ask. Whether SwiftUI drops the second change of a frame depends on the order it
     /// runs that frame's change handlers in, which a host cannot fix: a watch keyed by the changes
     /// asked on some opens and not on others (red-first: one run green, one red). Each open is
-    /// another draw, so a watch that can miss the landing misses it on at least one of them.
+    /// another draw, so a watch that can miss the landing misses it on at least one of them, short
+    /// of a chance under 1% (`oneFrameOpens`).
     private func openAndWatch(headers: [MessageHeader], queue: ActiveAIQueue) async throws {
         for open in 1...oneFrameOpens {
             // The chat before is gone; nothing it asked for stays in the queue.
