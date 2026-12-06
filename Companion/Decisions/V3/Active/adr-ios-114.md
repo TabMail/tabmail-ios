@@ -293,7 +293,14 @@ same AI result, kept as long as the email itself is shown.
    phone (navigation bar ends at 91). Rejected the same day as over-sophisticated: a height computed
    from where the card is drawn, read back from the sheet (the readings model, and its variants with
    a snapshot detent, a settle wait or a presentation-finished gate). Never merged.
-   *Amended 2026-12-06 (ios#1778, owner nitpick after the ba386201 phone smoke; owner picked the
+   *Amended again 2026-12-06 (ios#1787, owner on the phone build with the 0.97 card: "when scrolled
+   down, it turns into sender and date, but i wanted subject?"):* the collapsed one-line bar shown
+   once the email's subject scrolls away (`ChatCardCollapsedHeader`, the ios#1778 amendment below)
+   shows the email's subject, not the sender and time. The 0.97 card height stays (a full-height
+   `.large` card was tried and dropped the same day: the owner kept 0.97). Test:
+   `ChatCardCollapsingHeaderTests` (the bar is the subject alone).
+   *Amended 2026-12-06 (ios#1778; its 0.85 detent and sender-and-time bar are superseded by the ios#1787
+   amendments above; owner nitpick after the ba386201 phone smoke; owner picked the
    collapsing header from the HTML mocks):* the card shows no subject bar at its top. In chat-card
    mode `MessageDetailView` adds no principal subject item and hides its navigation bar
    (`toolbarVisibility(.hidden)`): the chat already names the conversation. At rest the card shows

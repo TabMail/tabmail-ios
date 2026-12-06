@@ -4,35 +4,27 @@
 
 import SwiftUI
 
-/// The chat's card of one email, scrolled: its header collapsed to one line, the sender and the
-/// time, above the body scrolling under it (ADR-IOS-114 decision 9). At rest the card shows the
-/// email's full header (sender, To, tag, subject) and no bar.
+/// The chat's card of one email, scrolled: its header collapsed to one line, the email's subject,
+/// above the body scrolling under it (ADR-IOS-114 decision 9). At rest the card shows the email's
+/// full header (sender, To, tag, subject) and no bar.
 struct ChatCardCollapsedHeader: View {
-    let sender: String
-    let date: Date
+    let subject: String
 
     static let accessibilityIdentifier = "chatCard.collapsedHeader"
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(sender)
-                .font(.subheadline)
-                .fontWeight(.semibold)
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(1)
-            Spacer()
-            Text(MessageViewHelpers.formatShortDate(date))
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal)
-        .padding(.top, ChatViewLayout.cardCollapsedHeaderTopPadding)
-        .padding(.bottom, ChatViewLayout.cardCollapsedHeaderBottomPadding)
-        .frame(maxWidth: .infinity)
-        .background(Theme.cardBackground)
-        .overlay(alignment: .bottom) { Divider() }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(Self.accessibilityIdentifier)
+        Text(subject)
+            .font(.subheadline)
+            .fontWeight(.semibold)
+            .foregroundStyle(Theme.textPrimary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.top, ChatViewLayout.cardCollapsedHeaderTopPadding)
+            .padding(.bottom, ChatViewLayout.cardCollapsedHeaderBottomPadding)
+            .background(Theme.cardBackground)
+            .overlay(alignment: .bottom) { Divider() }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(Self.accessibilityIdentifier)
     }
 }
