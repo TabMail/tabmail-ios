@@ -40,6 +40,12 @@ struct MessageDetailView: View {
     @State var flashedCardId: String?
     @State private var listHeight: CGFloat = 900
     @State private var focusedCardHeight: CGFloat = 0
+    /// The chat's card only: whether its email's subject has scrolled away, so the card shows its
+    /// collapsed header (`ChatCardCollapsedHeader`).
+    @State private var cardSubjectScrolledAway = false
+    /// The email list's visible top in the window (its top edge below its top safe area), which
+    /// the chat's card compares its subject's bottom with (`FocusedCardSubjectBottomKey`).
+    @State private var cardListTop: CGFloat = 0
     @State private var agentToast: AgentToastPayload?
     @State private var agentToastDismiss: Task<Void, Never>?
     @State private var openAnchorGate = MessageDetailOpenAnchorGate()
@@ -223,20 +229,24 @@ struct MessageDetailView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarVisibility(chatExpanded && chatInputFocused ? .hidden : .automatic, for: .navigationBar)
+            // The chat's card has no bar: the chat already names the conversation, so its card
+            // shows the email alone, with no subject above it (ADR-IOS-114 decision 9).
+            .toolbarVisibility(isChatCard || (chatExpanded && chatInputFocused) ? .hidden : .automatic, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text(activeSubject)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if chatExpanded {
-                                withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-                                    chatExpanded = false
+                if !isChatCard {
+                    ToolbarItem(placement: .principal) {
+                        Text(activeSubject)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if chatExpanded {
+                                    withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+                                        chatExpanded = false
+                                    }
                                 }
                             }
-                        }
+                    }
                 }
                 if !opensInChat {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -633,6 +643,18 @@ struct MessageDetailView: View {
                 }
                 // The chat's card only: a sideways swipe either way closes it.
                 .modifier(ChatCardSwipeToClose(isOn: isChatCard, stableId: message.stableId))
+                // The chat's card only: once its email's subject has scrolled up out of the list,
+                // the header collapses to one line of sender and time above the scrolling body.
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY + $0.safeAreaInsets.top } action: { cardListTop = $0 }
+                .onPreferenceChange(FocusedCardSubjectBottomKey.self) { bottom in
+                    let away = isChatCard && (bottom.map { $0 <= cardListTop } ?? false)
+                    if away != cardSubjectScrolledAway { cardSubjectScrolledAway = away }
+                }
+                .overlay(alignment: .top) {
+                    if cardSubjectScrolledAway {
+                        ChatCardCollapsedHeader(sender: message.from, date: message.date)
+                    }
+                }
             }
             .background(Palette.previewPaneBg)
             .overlay {
