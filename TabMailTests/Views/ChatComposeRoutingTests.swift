@@ -47,7 +47,8 @@ import UIKit
 ///     bound account, also when the resume is cut off again.
 /// 12. A chat opened by the iPhone list's selection alone (the collapsed split view, which sends it
 ///     a disappear right after it appears) is on screen: its field's card opens, and it takes a
-///     contact pill's new email (ADR-IOS-054).
+///     contact pill's new email (ADR-IOS-054). So does the email screen with the chat view off, and
+///     a chat under a screen pushed over it takes nothing until the push pops.
 ///
 /// Each case mounts the real screens in a window: a NavigationStack with the inbox (or the email
 /// screen) at its root and the chat pushed over it, both mounted as in the app (case 5 mounts the
@@ -261,6 +262,8 @@ struct ChatComposeRoutingTests {
         let earlier: MessageHeader?
         /// The store the screens and their cards read the app's accounts from.
         let navigationStore: NavigationStore
+        /// The collapsed split view's state, for screens mounted `bySelection`.
+        let selectionOpen: SelectionOpenModel
         var view: UIView { controller.view }
 
         /// Every view controller presented over the screens, bottom first.
@@ -284,11 +287,12 @@ struct ChatComposeRoutingTests {
     /// the email already selected and pushed, so no take the inbox's pill works out, the one as it
     /// first appears included, ever sees the inbox shown while that holds. `bySelection` mounts
     /// the collapsed split view instead (`SelectionOpenSplitHost`, `root` unused) and opens the
-    /// chat by its list's selection alone, as the iPhone's inbox does.
+    /// chat by its list's selection alone, as the iPhone's inbox does; with `chatView` false the
+    /// selection opens the email screen instead.
     private func withScreens(
         _ root: Root, _ backend: Backend, tag: String, chat: Bool = true, earlier: Bool = false,
         waiting: AgentToolRouter.ComposeRequest? = nil, emailsOpenBeside: Bool = false, inboxOpened: Bool = false,
-        bySelection: Bool = false,
+        bySelection: Bool = false, chatView: Bool = true,
         _ body: @MainActor (Screens) async throws -> Void
     ) async throws {
         let saved = ChatSummaryQueueTests.SavedChatViewState()
@@ -308,7 +312,7 @@ struct ChatComposeRoutingTests {
             saved.restore()
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
-        saved.setChatView(on: true)
+        saved.setChatView(on: chatView)
         var account = Account(emailAddress: Self.me, displayName: "Me", provider: .gmail)
         account.id = Self.account
         let accountRow = account
@@ -402,13 +406,21 @@ struct ChatComposeRoutingTests {
             if let registeredCompose { await registry.register(registeredCompose) }
         }
         let screens = Screens(controller: controller, route: route, email: email, threadKey: threadKey, earlier: earlierEmail,
-                              navigationStore: navigationStore)
+                              navigationStore: navigationStore, selectionOpen: selectionOpen)
         do {
             // The root screen shows first, with its pill, then the chat is pushed over it.
             if bySelection {
                 try await Task.sleep(for: .milliseconds(300))
                 selectionOpen.selected = chatId
-                try await Self.waitForChat(in: screens)
+                if chatView {
+                    try await Self.waitForChat(in: screens)
+                } else {
+                    try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatPill") }
+                    try await Task.sleep(for: .milliseconds(300))
+                }
+                // The case's premise: the split view sent the open its disappear while it stayed selected.
+                #expect(selectionOpen.disappeared >= 1 && selectionOpen.selected == chatId,
+                        "control: the collapsed split view sent the open its disappear (appeared \(selectionOpen.appeared), disappeared \(selectionOpen.disappeared))")
             } else if waiting == nil {
                 try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatPill") }
                 // The pill's take as it first appears can run after the pill is in the accessibility
@@ -1572,6 +1584,46 @@ struct ChatComposeRoutingTests {
                 #expect(!screens.presented.isEmpty, "the chat is on screen: it takes a contact pill's new email")
                 screens.controller.dismiss(animated: false)
                 try await Self.waitUntil { screens.presented.isEmpty }
+            }
+        }
+    }
+
+    @Test("An email screen opened by the iPhone list's selection alone, with the chat view off, opens its own card: it is on screen")
+    func selectionOpenedEmailScreenIsOnScreen() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted screen")
+        let backend = Backend()
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.email, backend, tag: "selection-open-email", bySelection: true, chatView: false) { screens in
+                let card = try await Self.openOwnCard(Self.rootOrigin(.email, screens), in: screens)
+                #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "the email screen's card opens: \(card)")
+                try await Self.closeCard(in: screens)
+            }
+        }
+    }
+
+    @Test("A chat opened by the list's selection takes no card while a screen is pushed over it, and opens it once the push pops")
+    func selectionOpenedChatWaitsUnderAPush() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
+        let backend = Backend()
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "selection-open-pushed", bySelection: true) { screens in
+                let router = AgentToolRouter.shared
+                screens.selectionOpen.showsAccount = true
+                try await Self.waitUntil { HostedAccessibility.labels(in: screens.view).contains(SelectionOpenSplitHost.accountPage) }
+                #expect(HostedAccessibility.labels(in: screens.view).contains(SelectionOpenSplitHost.accountPage),
+                        "control: a screen is pushed over the chat")
+                router.enqueueCompose(AgentToolRouter.ComposeRequest(
+                    mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
+                    subject: "Lunch", body: "Lunch on Friday?",
+                    origin: ComposeOrigin(sessionKey: screens.threadKey, screen: .chat, fromAccountId: Self.account)))
+                try await Task.sleep(for: .seconds(1))
+                #expect(router.composeQueueDepth == 1 && screens.presented.isEmpty && !router.composeAwaitingAppear,
+                        "the covered chat takes nothing")
+
+                screens.selectionOpen.showsAccount = false
+                let card = try await Self.openedCard(in: screens)
+                #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "back on the chat, its card opens: \(card)")
+                try await Self.closeCard(in: screens)
             }
         }
     }

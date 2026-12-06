@@ -1949,7 +1949,23 @@ struct ChatReplyFieldTests {
                 "every sheet and cover of the email screen holds a compose card")
         #expect(Self.count("onAgentCompose: openAgentCompose, composeFromAccountId: (chatContextMessage ?? message).accountId, composeHostCovered: isAnyCoverPresented, composeHostShown: isOnScreen)", in: detail) == 1,
                 "the email screen binds the account of the email its chat is about (ComposeEditSenderAccountTests) and shows as the navigation's slot says (ADR-IOS-054)")
-        #expect(Self.count("private var isOnScreen: Bool { navigationSlot?.shows ?? appeared }", in: detail) == 1)
+        // ADR-IOS-054 (#1780): the app's navigation hands each email screen its slot, narrowed to the
+        // screen's own open; both screens read on screen from it, run the leaving work when it says the
+        // screen left, and clear it for what they present. The hosted cases mount their own slot
+        // (`SelectionOpenSplitHost`), so the app's wiring is pinned here.
+        let chatScreen = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
+        #expect(Self.count(".environment(\\.chatNavigationSlot, navigationSlot(.detail))", in: navigation) == 1, "the detail column's slot")
+        #expect(Self.count(".environment(\\.chatNavigationSlot, navigationSlot(.pushed))", in: navigation) == 1, "an email pill's push's slot")
+        #expect(Self.count(".environment(\\.chatNavigationSlot, navigationSlot?.opening(openedMessage.ids(for: messageId)))", in: navigation) == 1,
+                "narrowed to the open the content shows")
+        for (name, text) in [("chat", chatScreen), ("email screen", detail)] {
+            #expect(Self.count("@Environment(\\.chatNavigationSlot) private var navigationSlot", in: text) == 1, "\(name) reads the slot")
+            #expect(Self.count("private var isOnScreen: Bool { navigationSlot?.shows ?? appeared }", in: text) == 1, "\(name): on screen as the slot says")
+            #expect(Self.count(".onChange(of: isOnScreen) { _, shown in", in: text) == 1, "\(name) follows the slot")
+            #expect(Self.count("if shown { viewModel.isViewVisible = true } else { leftScreen() }", in: text) == 1, "\(name) leaves when the slot says so")
+            #expect(Self.count("if !isOnScreen { leftScreen() }", in: text) == 1, "\(name): a disappear leaves only when the slot agrees")
+            #expect(Self.count(".environment(\\.chatNavigationSlot, nil)", in: text) == 1, "\(name) clears the slot for what it presents")
+        }
         #expect(Self.count(".fullScreenCover(item: $agentCompose) { req in req.composeView(account: fromAccount(of: req), onOutcome: req.onOutcome) }", in: detail) == 1,
                 "the email screen's new message opens from its bound account, through the one presenter")
         let detailActions = try Self.source("TabMail/Views/Message/MessageDetailView+Actions.swift")

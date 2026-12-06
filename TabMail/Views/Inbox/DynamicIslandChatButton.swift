@@ -83,8 +83,10 @@ struct DynamicIslandChat: View {
     /// Whether the host is on screen, as the host's own navigation state says. The inbox supplies
     /// it: in the collapsed split view its page gets a disappear right after it appears while it
     /// stays visible, and no disappear when an email is pushed over it (ADR-IOS-054), so its
-    /// appearance callbacks cannot say whether it shows. Nil: the pill's own appearance says
-    /// (`composeHostAppeared`), as for a pushed screen (the chat view, the email screen).
+    /// appearance callbacks cannot say whether it shows. The chat view and the email screen supply
+    /// it from the navigation's slot they fill (`ChatNavigationSlot`, their own appearance where
+    /// they have none). Nil: the pill's own appearance says (`composeHostAppeared`), as for a new
+    /// email's chat.
     let composeHostShown: Bool?
     /// The pill has appeared and not disappeared since.
     @State private var composeHostAppeared = false

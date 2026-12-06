@@ -237,23 +237,26 @@ struct OpenedMessageTests {
         var fading: Set<String> = []
         HeaderRekeyReceiver.apply(moves, dismissedMessages: &dismissed, swipeFadingMessages: &fading,
                                   selectedMessageId: &navigation.selected)
-        #expect(detail.shows, "read live, the slot made before the move still shows its open")
         let input = try #require(navigation.selected)
-        #expect(navigation.slot(.detail).opening(opened.ids(for: input)).shows, "and so does the slot made after it")
+        // The open's content narrows the slot again as it renders after the move.
+        let followed = navigation.slot(.detail).opening(opened.ids(for: input))
+        #expect(followed.shows, "the moved email's screen is the same open, and shows")
+        #expect(followed.opens.contains(Self.placeholder), "by the id it opened on too")
 
         // An email pill's email is pushed over it, then the account page; then another email is selected.
         navigation.pushed = "a:INBOX:3"
-        #expect(!detail.shows, "a push over the selection covers it")
+        #expect(!followed.shows, "a push over the selection covers it")
         let pushed = navigation.slot(.pushed).opening(OpenedMessage().ids(for: "a:INBOX:3"))
         #expect(pushed.shows)
         navigation.showsAccount = true
         #expect(!pushed.shows, "the account page covers the pushed email")
         navigation.showsAccount = false
         navigation.pushed = nil
-        #expect(detail.shows && !pushed.shows, "back: the selection shows again, the pushed email is gone")
+        #expect(followed.shows && !pushed.shows, "back: the selection shows again, the pushed email is gone")
         navigation.selected = "a:INBOX:4"
-        #expect(!detail.shows, "another email's open replaced it: its screen does not show, though the slot is filled")
+        #expect(!followed.shows, "another email's open replaced it: its screen does not show, though the slot is filled")
+        #expect(navigation.slot(.detail).opening(OpenedMessage().ids(for: "a:INBOX:4")).shows, "the new open's screen shows")
         navigation.selected = nil
-        #expect(!detail.shows)
+        #expect(!followed.shows)
     }
 }

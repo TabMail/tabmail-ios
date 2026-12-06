@@ -9,6 +9,12 @@ import SwiftUI
 @MainActor @Observable
 final class SelectionOpenModel {
     var selected: String?
+    /// A screen pushed over the open, as the account page is (`pushedShowsAccount`).
+    var showsAccount = false
+    /// How often the open got `onAppear` and `onDisappear`: a case reads that the split view sent
+    /// its disappear while the open stayed selected, which is the case's premise.
+    var appeared = 0
+    var disappeared = 0
 }
 
 /// An email opened as the iPhone's list opens it (ADR-IOS-054): a three-column
@@ -23,9 +29,10 @@ struct SelectionOpenSplitHost: View {
     let rows: [String]
     @State private var folder: String? = SelectionOpenSplitHost.inbox
     @State private var pushedMessageId: String?
-    @State private var pushedShowsAccount = false
 
     static let inbox = "inbox"
+    /// What the screen pushed over the open shows.
+    static let accountPage = "Account page"
 
     var body: some View {
         NavigationSplitView {
@@ -34,12 +41,15 @@ struct SelectionOpenSplitHost: View {
             List(selection: $model.selected) {
                 ForEach(rows, id: \.self) { Text($0).tag($0) }
             }
+            .navigationDestination(isPresented: $model.showsAccount) { Text(Self.accountPage) }
         } detail: {
             if let messageId = model.selected {
                 MessageOpenView(messageId: messageId)
                     .environment(\.chatNavigationSlot, ChatNavigationSlot(
                         kind: .detail, selectedMessageId: $model.selected, pushedMessageId: $pushedMessageId,
-                        pushedShowsAccount: $pushedShowsAccount).opening([messageId]))
+                        pushedShowsAccount: $model.showsAccount).opening([messageId]))
+                    .onAppear { model.appeared += 1 }
+                    .onDisappear { model.disappeared += 1 }
             } else {
                 Text("Select a Message")
             }

@@ -181,6 +181,11 @@ extension ChatThreadViewLifecycleTests {
         // The chat opens and lands; the newest email shows as still summarizing.
         try await Self.waitUntil { labels().contains { $0.hasSuffix("said: Older note 1.") } }
         #expect(labels().contains { $0.hasSuffix("said: Older note 1.") }, "control: the chat shows: \(labels().prefix(12))")
+        if arrival == .openedBySelection {
+            // The case's premise: the split view sent the open its disappear while it stayed selected.
+            #expect(selectionOpen.disappeared >= 1 && selectionOpen.selected == headers[0].id,
+                    "control: the collapsed split view sent the open its disappear (appeared \(selectionOpen.appeared), disappeared \(selectionOpen.disappeared))")
+        }
         try await Task.sleep(for: .seconds(2))
         #expect(labels().contains { $0.hasSuffix("said: Lunch 2, summarizing") },
                 "control: the newest email has no summary yet: \(labels().prefix(12))")
