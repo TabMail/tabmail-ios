@@ -29,6 +29,8 @@ struct ChatCardCollapsingHeaderTests {
     private static let subject = "Quarterly garden plan"
     private static let sender = "Ann Example"
     private static let collapsed = ChatCardCollapsedHeader.accessibilityIdentifier
+    /// What the detail shows while its body loads (the skeleton and the body's placeholder).
+    private static let loading = "Loading message"
 
     private static func insertEmail(pool: DatabasePool) throws -> MessageHeader {
         _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .imap, pool: pool)
@@ -154,6 +156,14 @@ struct ChatCardCollapsingHeaderTests {
             list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom >= list.bounds.height * 0.6
         }
         #expect(tall, "control: the detail's list can scroll its header out: content \(list.contentSize.height), list \(list.bounds.height)")
+        // Until the body has loaded, its layout re-pins the email to the list's top (the open
+        // anchor: a scroll set from code is not the user taking control), which would undo the
+        // scroll below. So the scroll waits for the body, as a finger would.
+        let loaded = try await Self.waitUntil(within: .seconds(15)) {
+            !HostedAccessibility.labels(in: view).contains { $0.contains(Self.loading) }
+        }
+        #expect(loaded, "control: the detail's body has loaded: \(HostedAccessibility.labels(in: view).prefix(30))")
+        try await Task.sleep(for: .milliseconds(500))
         // The subject's bottom at rest, read once while the list has not moved: every later place
         // follows from the list's offset (accessibility frames read right after a jump can be stale).
         let subjectNow = try #require(Self.subjectBottom(in: view), "control: the header shows its subject")
