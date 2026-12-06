@@ -298,7 +298,12 @@ same AI result, kept as long as the email itself is shown.
    once the email's subject scrolls away (`ChatCardCollapsedHeader`, the ios#1778 amendment below)
    shows the email's subject, not the sender and time. The 0.97 card height stays (a full-height
    `.large` card was tried and dropped the same day: the owner kept 0.97). Test:
-   `ChatCardCollapsingHeaderTests` (the bar is the subject alone).
+   `ChatCardCollapsingHeaderTests` (the bar is the subject alone). Owner, same build: "The black
+   strip on the top is what I'm annoyed by ... Dimming behind the card looks fine": in the chat's card
+   the page behind the email's card (`MessageDetailView.pageBackground`) is the card's own colour, not
+   the darker detail page, so the card fills its sheet up to the grabber with no band above it. The
+   sheet, its 0.97 height and its dimming over the chat are unchanged. Checked by simulator
+   screenshots, dark and light; no test pins a colour.
    *Amended 2026-12-06 (ios#1778; its 0.85 detent and sender-and-time bar are superseded by the ios#1787
    amendments above; owner nitpick after the ba386201 phone smoke; owner picked the
    collapsing header from the HTML mocks):* the card shows no subject bar at its top. In chat-card

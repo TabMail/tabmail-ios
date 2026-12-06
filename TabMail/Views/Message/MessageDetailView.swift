@@ -528,6 +528,12 @@ struct MessageDetailView: View {
         }
     }
 
+    /// The page behind the email's card. In the chat's card it is the card's own colour, so the
+    /// card fills its sheet up to the grabber with no darker band above it (ios#1787).
+    private var pageBackground: Color {
+        isChatCard ? Theme.cardBackground : Palette.previewPaneBg
+    }
+
     @ViewBuilder
     private func messageContent(_ message: MessageHeader) -> some View {
         ZStack(alignment: .bottom) {
@@ -656,7 +662,7 @@ struct MessageDetailView: View {
                     }
                 }
             }
-            .background(Palette.previewPaneBg)
+            .background(pageBackground)
             .overlay {
                 // Dimming scrim — blocks all touches behind the expanded chat pill.
                 // Tapping the scrim closes the pill. The pill itself is in a higher
@@ -769,7 +775,7 @@ struct MessageDetailView: View {
                 .padding(.bottom, -12)
             }
         }
-        .background(Palette.previewPaneBg)
+        .background(pageBackground)
     }
 
     // MARK: - Agent Toast
