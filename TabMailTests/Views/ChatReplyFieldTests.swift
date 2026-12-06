@@ -1964,6 +1964,10 @@ struct ChatReplyFieldTests {
             #expect(Self.count(".onChange(of: isOnScreen) { _, shown in", in: text) == 1, "\(name) follows the slot")
             #expect(Self.count("if shown { viewModel.isViewVisible = true } else { leftScreen() }", in: text) == 1, "\(name) leaves when the slot says so")
             #expect(Self.count("if !isOnScreen { leftScreen() }", in: text) == 1, "\(name): a disappear leaves only when the slot agrees")
+            #expect(Self.count(".onDisappear { disappeared() }", in: text) == 1, "\(name): its disappear runs the handler")
+            // The hosted cases send the phone's spurious disappear through this seam (debug builds only).
+            #expect(Self.count(".onReceive(NotificationCenter.default.publisher(for: .chatScreenSpuriousDisappear)) { _ in disappeared() }", in: text) == 1,
+                    "\(name): the tests' disappear runs the same handler")
             #expect(Self.count(".environment(\\.chatNavigationSlot, nil)", in: text) == 1, "\(name) clears the slot for what it presents")
         }
         #expect(Self.count(".fullScreenCover(item: $agentCompose) { req in req.composeView(account: fromAccount(of: req), onOutcome: req.onOutcome) }", in: detail) == 1,
