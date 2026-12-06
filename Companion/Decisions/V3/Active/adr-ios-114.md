@@ -318,7 +318,9 @@ same AI result, kept as long as the email itself is shown.
    The card keeps its one 0.85 fraction detent. Lesson (the first build collapsed the header only when the subject reached the
    window's top, under the sheet's top edge): a `List` row does not see a coordinate space named
    on the `List`, so `frame(in: .named(...))` inside a row silently falls back to window
-   coordinates; read both sides in `.global` instead. Tests: `ChatCardCollapsingHeaderTests`
+   coordinates; read both sides in `.global` instead. (ios#1785, 2026-12-06: the detail's current-card
+   pick, `CardVisibilityKey`, had the same defect; the cards' frames and the list's visible band,
+   `MessageDetailView.ListBand`, which replaced `cardListTop`, are now both read in window space.) Tests: `ChatCardCollapsingHeaderTests`
    (the card presented in a real sheet at the chat's card detent: no bar, the subject once at rest, a
    5 pt finger-step sweep pinning that the collapse starts when the subject's bottom crosses the
    list's visible top and not before, the collapsed line after a scroll naming the sender and not
