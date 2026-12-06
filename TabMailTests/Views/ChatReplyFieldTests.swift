@@ -899,12 +899,12 @@ struct ChatReplyFieldTests {
         #expect(held.morphs == waitsForReply, "only that reply's bubble takes the ghost's place in motion")
     }
 
-    @Test("The field's Send: the user's own words show at once as their bubble, pulsing until the email is written, then still and unchanged")
+    @Test("The field's Send: the user's own words show at once as their bubble, unchanged once the email is written")
     func fieldMessageBubble() {
         var message = ChatFieldMessage(text: "Tuesday works for me")
-        #expect(message.text == "Tuesday works for me" && message.pulses, "the words as sent, pulsing")
+        #expect(message.text == "Tuesday works for me", "the words as sent")
         message.written = true
-        #expect(message.text == "Tuesday works for me" && !message.pulses, "written: the same words, still")
+        #expect(message.text == "Tuesday works for me", "written: the same words")
         #expect(ChatSuggestionConfig.writtenHold > 0, "the message stays a moment before the card opens")
         #expect(ChatFieldMessageBubble.writingId == "chat.fieldMessage.writing" && ChatFieldMessageBubble.bubbleId == "chat.fieldMessage")
         #expect(ChatFieldMessageBubble.bubbleId != ChatSuggestionBubble.bubbleId
@@ -1757,7 +1757,7 @@ struct ChatReplyFieldTests {
         }
         // Both chats show the user's bubble through the one set of rows (`ChatOutgoingRows`).
         let rows = try Self.code("TabMail/Views/Chat/ChatOutgoingRows.swift")
-        #expect(Self.count("ChatFieldMessageBubble(text: message.text, pulses: message.pulses, status: ChatReplyField.writingStatus)", in: rows) == 1,
+        #expect(Self.count("ChatFieldMessageBubble(text: message.text, pulses: true, status: ChatReplyField.writingStatus)", in: rows) == 1,
                 "the line under the user's bubble while its email is written")
         #expect(Self.count("ChatFieldMessageBubble(text: held.text, pulses: false)", in: rows) == 1,
                 "none under it while it is held behind its card")

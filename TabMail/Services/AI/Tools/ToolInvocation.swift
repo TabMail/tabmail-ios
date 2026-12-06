@@ -35,7 +35,7 @@ struct ToolInvocation: Sendable {
     /// `ChatFieldWords`, never on whichever chat a pill shows by then (ADR-IOS-117).
     let fieldWordsKey: String?
     /// Set when the chat view's closed field sent the request: its email is written, so the user's
-    /// own bubble stops pulsing, and the call returns once it has stayed up long enough to read
+    /// own bubble keeps pulsing, and the call returns once it has stayed up long enough to read
     /// (`ChatThreadView.fieldMessageWritten`). The field's compose calls it just before it opens the
     /// compose card (ADR-IOS-114 decision 10, amended 2026-11-26).
     let fieldWritten: (@MainActor @Sendable () async -> Void)?

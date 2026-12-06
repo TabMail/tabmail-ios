@@ -265,8 +265,8 @@ struct ChatAlternativeLink: View {
 /// The user's own message from the closed field (`ChatFieldMessage`): their words, verbatim, in
 /// their own blue bubble where the reply lands once sent. While the field's Send runs, the line
 /// under it, where "Sent" goes on a sent email, says what is happening ("Writing your email",
-/// `status`). It pulses softly while the email that says them is written, after a short wait
-/// (`pulseOpacity`); still once it is written and while its compose card is up. Nothing to tap: its
+/// `status`). It pulses softly from a short wait after Send until its compose card opens
+/// (`pulseOpacity`), the written hold included; still while held behind the card. Nothing to tap: its
 /// Details pin is there, inactive, so the bubble keeps its look as it turns into the Sending bubble
 /// and the email's own (`ChatDetailsPin`).
 struct ChatFieldMessageBubble: View {

@@ -1721,7 +1721,7 @@ struct ChatThreadView: View {
         fieldMessage = ChatFieldMessage(text: text)
     }
 
-    /// The email the closed field's Send wrote is ready: the user's bubble stops pulsing and stays
+    /// The email the closed field's Send wrote is ready: the user's bubble stays, still pulsing,
     /// `ChatSuggestionConfig.writtenHold` to be read; the field's compose awaits this before its
     /// card opens (`ToolInvocation.fieldWritten`). Stop ends the hold early, and no card opens.
     private func fieldMessageWritten() async {
