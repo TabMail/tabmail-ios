@@ -11,6 +11,9 @@ final class SelectionOpenModel {
     var selected: String?
     /// A screen pushed over the open, as the account page is (`pushedShowsAccount`).
     var showsAccount = false
+    /// The email the slot's push names (`pushedMessageId`): another id than the open turns the
+    /// open's slot off with no change to the view tree, so no appearance callback runs.
+    var pushedMessageId: String?
 }
 
 /// An email opened as the iPhone's list opens it (ADR-IOS-054): a three-column
@@ -27,7 +30,6 @@ struct SelectionOpenSplitHost: View {
     /// The list's rows, by email id.
     let rows: [String]
     @State private var folder: String? = SelectionOpenSplitHost.inbox
-    @State private var pushedMessageId: String?
 
     static let inbox = "inbox"
     /// What the screen pushed over the open shows.
@@ -45,7 +47,7 @@ struct SelectionOpenSplitHost: View {
             if let messageId = model.selected {
                 MessageOpenView(messageId: messageId)
                     .environment(\.chatNavigationSlot, ChatNavigationSlot(
-                        kind: .detail, selectedMessageId: $model.selected, pushedMessageId: $pushedMessageId,
+                        kind: .detail, selectedMessageId: $model.selected, pushedMessageId: $model.pushedMessageId,
                         pushedShowsAccount: $model.showsAccount).opening([messageId]))
             } else {
                 Text("Select a Message")

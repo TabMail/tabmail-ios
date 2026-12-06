@@ -288,8 +288,18 @@ extension ChatThreadViewLifecycleTests {
         }
     }
 
-    @Test("A chat the account page covers asks for nothing while covered, and asks once uncovered")
-    func aCoveredChatAsksOnceUncovered() async throws {
+    enum WatchCover: String, CaseIterable, CustomTestStringConvertible {
+        /// The account page is pushed over the chat.
+        case accountPage
+        /// The slot's push names another email: the slot stops showing the chat with no change to
+        /// the view tree, so only the chat's on-screen change, not an appearance callback, says so.
+        case slotNamesAnotherEmail
+
+        var testDescription: String { rawValue }
+    }
+
+    @Test("A covered chat asks for nothing while covered, and asks once uncovered", arguments: WatchCover.allCases)
+    func aCoveredChatAsksOnceUncovered(cover: WatchCover) async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
         try await HostedAccessibility.withAutomation {
             try await withWatchDatabase { pool, queue in
@@ -307,17 +317,25 @@ extension ChatThreadViewLifecycleTests {
                 #expect(labels().contains { $0.hasSuffix("said: Plans note 0.") }, "control: the chat lands: \(labels().prefix(12))")
                 try await Task.sleep(for: .seconds(1))
 
-                // The account page covers the chat (the slot no longer shows it); the body lands.
-                selectionOpen.showsAccount = true
-                try await Self.pollWatch { labels().contains(SelectionOpenSplitHost.accountPage) }
-                #expect(labels().contains(SelectionOpenSplitHost.accountPage), "control: the account page covers the chat")
+                // The chat is covered (the slot no longer shows it); the body lands.
+                switch cover {
+                case .accountPage:
+                    selectionOpen.showsAccount = true
+                    try await Self.pollWatch { labels().contains(SelectionOpenSplitHost.accountPage) }
+                    #expect(labels().contains(SelectionOpenSplitHost.accountPage), "control: the account page covers the chat")
+                case .slotNamesAnotherEmail:
+                    selectionOpen.pushedMessageId = "watch-elsewhere"
+                }
                 try await Task.sleep(for: .seconds(1))
                 await Self.landBody(of: waiting)
                 try await Task.sleep(for: .seconds(2))
                 let askedCovered = await Self.chatSummaryQueued(waiting, queue: queue)
                 #expect(!askedCovered, "a covered chat asks for nothing")
 
-                selectionOpen.showsAccount = false
+                switch cover {
+                case .accountPage: selectionOpen.showsAccount = false
+                case .slotNamesAnotherEmail: selectionOpen.pushedMessageId = nil
+                }
                 try await Self.pollWatch { await Self.chatSummaryQueued(waiting, queue: queue) }
                 let askedShown = await Self.chatSummaryQueued(waiting, queue: queue)
                 #expect(askedShown, "uncovered, the chat asks for the summary of the body that landed")
