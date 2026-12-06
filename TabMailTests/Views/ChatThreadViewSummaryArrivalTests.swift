@@ -19,6 +19,9 @@ import UIKit
 ///
 /// The thread is in Archive, so the background walk (the newest Inbox rows' threads) never reaches
 /// it and cannot ask for it in the chat's place.
+///
+/// `openedBySelection` pins that a chat the collapsed split view opened by its list's selection is
+/// on screen to its summaries, though that split view sends it a disappear right after it appears.
 extension ChatThreadViewLifecycleTests {
     enum Arrival: String, CaseIterable, CustomTestStringConvertible {
         /// The chat is on screen; the body lands by the backfill writer, which asks for no AI.
@@ -30,6 +33,10 @@ extension ChatThreadViewLifecycleTests {
         case coveredThenShown
         /// Regression: the app is killed and relaunched, and the chat is opened again.
         case relaunch
+        /// The chat is opened by the iPhone list's selection alone (`SelectionOpenSplitHost`): the
+        /// collapsed split view sends it a disappear right after it appears, and it stays on
+        /// screen (ADR-IOS-054). The body lands by the backfill writer, as for `shown`.
+        case openedBySelection
 
         var testDescription: String { rawValue }
     }
@@ -146,10 +153,14 @@ extension ChatThreadViewLifecycleTests {
         let model = CoverModel()
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         var window = UIWindow(windowScene: scene)
-        func show() -> UIHostingController<CoverHost> {
+        let selectionOpen = SelectionOpenModel()
+        func show() -> UIHostingController<AnyView> {
             window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
-            let controller = UIHostingController(rootView: CoverHost(model: model, messageId: headers[0].id))
+            let host = arrival == .openedBySelection
+                ? AnyView(SelectionOpenSplitHost(model: selectionOpen, rows: [headers[0].id]).environment(NavigationStore()))
+                : AnyView(CoverHost(model: model, messageId: headers[0].id))
+            let controller = UIHostingController(rootView: host)
             window.rootViewController = controller
             window.makeKeyAndVisible()
             return controller
@@ -161,10 +172,23 @@ extension ChatThreadViewLifecycleTests {
         defer { close() }
         var controller = show()
         func labels() -> [String] { HostedAccessibility.labels(in: controller.view) }
+        if arrival == .openedBySelection {
+            // The list shows, then its selection alone opens the chat.
+            try await Task.sleep(for: .milliseconds(300))
+            selectionOpen.selected = headers[0].id
+        }
 
         // The chat opens and lands; the newest email shows as still summarizing.
         try await Self.waitUntil { labels().contains { $0.hasSuffix("said: Older note 1.") } }
         #expect(labels().contains { $0.hasSuffix("said: Older note 1.") }, "control: the chat shows: \(labels().prefix(12))")
+        if arrival == .openedBySelection {
+            // The phone's collapsed split view sends the open a disappear right after it appears, and
+            // nothing after; hosted, it sends none by itself, so the screen's own handler runs it here.
+            SelectionOpenSplitHost.sendSpuriousDisappear()
+            try await Task.sleep(for: .milliseconds(300))
+            // The case's premise: the open stays selected after its disappear.
+            #expect(selectionOpen.selected == headers[0].id, "control: the open is still the selected one")
+        }
         try await Task.sleep(for: .seconds(2))
         #expect(labels().contains { $0.hasSuffix("said: Lunch 2, summarizing") },
                 "control: the newest email has no summary yet: \(labels().prefix(12))")
@@ -174,7 +198,7 @@ extension ChatThreadViewLifecycleTests {
             contentKey: ContentKey(rawValue: newest.id), headerId: newest.id, accountId: newest.accountId,
             isInInbox: false, body: "Can we meet for lunch on Tuesday?", snippet: "Can we meet for lunch on Tuesday?")
         switch arrival {
-        case .shown:
+        case .shown, .openedBySelection:
             await BodyFetchProcessor.flushBatch([item], enableAI: false)
         case .backFromTheBackground:
             await BodyFetchProcessor.flushBatch([item], enableAI: true)

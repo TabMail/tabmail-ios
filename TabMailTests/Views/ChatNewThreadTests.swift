@@ -244,7 +244,7 @@ struct ChatNewThreadTests {
         let triage = try Self.source("TabMail/Views/Inbox/TriageCardView.swift")
         #expect(Self.count("Text(MessageRowView.subjectLine(message.subject, isDraftsFolder: isDraftsFolder))", in: triage) == 1)
         #expect(Self.count("Text(message.subject)", in: triage) == 0, "the triage row's subject goes through the fallback")
-        #expect(Self.count("TriageRowView(message: snapshot, isSelected: selectedMessageId == snapshot.id, isDraftsFolder: isDraftsContext,", in: inbox) == 1)
+        #expect(Self.count("TriageRowView(message: snapshot, isSelected: showsSelected(snapshot.id), isDraftsFolder: isDraftsContext,", in: inbox) == 1)
     }
 
     @Test("A saved To becomes the people, by name or the address's own; text that is no address is kept apart")

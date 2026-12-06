@@ -188,10 +188,20 @@ final class AgentToolRouter {
     /// (`endComposeRequestsOfRemovedAccounts`), so none is handed out between the fence and
     /// its scheduled drain.
     func takeCompose(for host: ComposeHost) -> ComposeRequest? {
-        guard !awaitingAppear, presentationCount == 0 else { return nil }
+        guard !awaitingAppear, presentationCount == 0 else {
+            if !composeQueue.isEmpty {
+                BackgroundSyncLogger.logDebug("[AgentCompose] take refused screen=\(host.screen) awaitingAppear=\(awaitingAppear) presented=\(presentationCount) queued=\(composeQueue.count)")
+            }
+            return nil
+        }
         composeQueue.removeAll { $0.outcomeState.resolved }
         endComposeRequestsOfRemovedAccounts()
-        guard let index = composeQueue.firstIndex(where: { host.asked($0.origin) }) else { return nil }
+        guard let index = composeQueue.firstIndex(where: { host.asked($0.origin) }) else {
+            if !composeQueue.isEmpty {
+                BackgroundSyncLogger.logDebug("[AgentCompose] take found no request this screen asked for screen=\(host.screen) queued=\(composeQueue.count)")
+            }
+            return nil
+        }
         awaitingAppear = true
         return composeQueue.remove(at: index)
     }
@@ -204,6 +214,7 @@ final class AgentToolRouter {
     func canOpen(_ request: ComposeRequest, accounts: [Account]) -> Bool {
         guard let accountId = request.fromAccountId,
               !accounts.contains(where: { $0.id == accountId }) else { return true }
+        BackgroundSyncLogger.logDebug("[AgentCompose] cannot open: its account is gone")
         awaitingAppear = false
         composeOffer += 1
         request.onOutcome(.failed(Self.fromAccountMissingReason))
@@ -231,6 +242,8 @@ final class AgentToolRouter {
     /// Whether a compose UI is presented anywhere: a `ComposeView`, a `DraftComposePresenter`, or
     /// a new email's chat cover (`ChatNewEmailCoverView`). Read as a new-email request arrives.
     var isComposeUp: Bool { presentationCount > 0 }
+    /// Whether any compose request waits to be taken (read for diagnostics only).
+    var hasQueuedCompose: Bool { !composeQueue.isEmpty }
 
     /// Test-only: number of requests currently waiting in the FIFO queue.
     var composeQueueDepth: Int { composeQueue.count }

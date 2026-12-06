@@ -79,14 +79,27 @@ struct ChatThreadView: View {
     /// nil when none matched or for a hosted thread: the header's people on the first frames,
     /// before this view's own reads come in.
     let openedHeader: MessageHeader?
+    /// The app navigation's slot this chat fills (`ChatNavigationSlot`), nil for any other host:
+    /// whether the chat is on screen follows it, read live (`isOnScreen`). Cleared for what the
+    /// chat presents (its card, its covers), which decide by their own appearance.
+    @Environment(\.chatNavigationSlot) private var navigationSlot
 
     @State private var context = ChatThreadContext()
     /// Emails that were unread when they first showed here; marked read as they show.
     @State private var unreadAtOpen: Set<String> = []
     @State private var seenIds: Set<String> = []
     @State private var didInitialScroll = false
-    /// Whether the chat is on screen (`onAppear` to `onDisappear`): a pushed screen covers it.
-    @State private var isOnScreen = false
+    /// The chat's own `onAppear` to `onDisappear`, which decides whether it is on screen only for a
+    /// host with no navigation slot (search, reminders, a plain stack), where those calls are
+    /// exact.
+    @State private var appeared = false
+    /// Whether the chat is on screen: as the app's navigation shows it (`ChatNavigationSlot`), a
+    /// pushed screen covering it, else from its own appearance. Never from its own appearance in
+    /// the app's navigation: on iPhone the collapsed split view sends a chat opened by the
+    /// selection a disappear right after it appears, and nothing after, while it stays on screen
+    /// (ADR-IOS-054). The summary watch, the pill's compose cards, the contact pill's opens, the
+    /// view model's visibility and the open panel all follow this one value.
+    private var isOnScreen: Bool { navigationSlot?.shows ?? appeared }
     /// Emails whose bubble has come on screen during this presentation. With the newest
     /// `ChatViewConfig.summaryWindow`, the emails the chat checks for their summary. Only which rows
     /// are checked: whether a row still needs its summary is read from the database at each check.
@@ -338,6 +351,7 @@ struct ChatThreadView: View {
 
     var body: some View {
         presentations(on: container)
+            .environment(\.chatNavigationSlot, nil)
     }
 
     /// The chat with its lifecycle modifiers. Its sheets and covers go on after them, in
@@ -454,22 +468,19 @@ struct ChatThreadView: View {
             #if DEBUG
             NSLog("[cv9diag] onAppear didInitialScroll=%d", didInitialScroll ? 1 : 0)
             #endif
-            viewModel.isViewVisible = true
-            isOnScreen = true
+            appeared = true
+            viewModel.isViewVisible = navigationSlot?.shows ?? true
             Task { await viewModel.loadBody() }
         }
-        .onDisappear {
-            viewModel.isViewVisible = false
-            // Off screen, a Reply tag's request cannot land, so it never fires here. The inbox tag's
-            // request is the open's: on iPhone the collapsed split view sends a disappear to a chat
-            // it then builds again for the same open (ADR-IOS-054), so a disappear is not the user
-            // leaving, and the open ends it when the user does (`startsReply` turns false). The
-            // email card's tag asks from a chat already on screen, so leaving ends its request.
-            isOnScreen = false
-            if !startsReply { endReplyStart() }
-            chatExpanded = false
-            ChatSwipeHold.shared.releaseNow(Self.fieldDragHoldId)
-            ICSCalendarImporter.dismiss()
+        .onDisappear { disappeared() }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: .chatScreenSpuriousDisappear)) { _ in disappeared() }
+        #endif
+        .onChange(of: isOnScreen) { _, shown in
+            if DebugModeManager.isLoggingEnabled() {
+                BackgroundSyncLogger.logDebug("[ChatView] onScreen=\(shown) slot=\(navigationSlot.map { "\($0.kind)" } ?? "none")")
+            }
+            if shown { viewModel.isViewVisible = true } else { leftScreen() }
         }
         .onChange(of: isAnyPresentation) { _, active in viewModel.hasActivePresentation = active }
         // However the panel closes, its opening's mark goes with it (`ChatReplyField.listensOnOpen`),
@@ -1424,7 +1435,7 @@ struct ChatThreadView: View {
                 onFieldWritten: { await fieldMessageWritten() },
                 onAgentCompose: openAgentCompose,
                 composeFromAccountId: viewModel.message?.accountId,
-                composeHostCovered: isAnyPresentation)
+                composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)
             // Debug UI tests only: the glass's top, swell included (`ChatFieldDragMarker`).
             .modifier(ChatFieldDragMarker.Glass(model: fieldDrag))
             // The swell is not the field's room: its glass grows upward, and the same swell is taken
@@ -1589,6 +1600,30 @@ struct ChatThreadView: View {
             fieldMessage = nil
         }
         agentCompose = req
+    }
+
+    /// The chat's disappear. One the navigation does not confirm is not the user leaving
+    /// (ADR-IOS-054): the chat stays on screen. Leaving, the slot already reads that it no longer
+    /// shows: the bindings are live, so this reads the navigation as it is now, as the chat goes.
+    private func disappeared() {
+        appeared = false
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[ChatView] disappear slot=\(navigationSlot.map { "\($0.kind)" } ?? "none") onScreen=\(isOnScreen)")
+        }
+        if !isOnScreen { leftScreen() }
+    }
+
+    /// The chat left the screen (`isOnScreen` turned false, or it went while off screen). Off
+    /// screen, a Reply tag's request cannot land, so it never fires here. The inbox tag's request
+    /// is the open's, which ends it when the user leaves (`startsReply` turns false). The email
+    /// card's tag asks from a chat already on screen, so leaving ends its request. Safe to run
+    /// twice: a chat leaving with no slot gets its disappear and its change of `isOnScreen`.
+    private func leftScreen() {
+        viewModel.isViewVisible = false
+        if !startsReply { endReplyStart() }
+        chatExpanded = false
+        ChatSwipeHold.shared.releaseNow(Self.fieldDragHoldId)
+        ICSCalendarImporter.dismiss()
     }
 
     /// The closed field's Send: the words go up at once, verbatim, as the user's own bubble in the
