@@ -21,13 +21,16 @@ run was expiry, not dismissal).
 
 ## The trap
 
-A bottom notice that uses `.ignoresSafeArea(.container, edges: .bottom)` + negative bottom padding
-(the agent-toast capsule pattern, shared by `InboxNoticeCapsule`) sits INSIDE the bottom safe
-area. Any fixture `.safeAreaInset(edge: .bottom)` control bar therefore renders **on top of it** and
-swallows `XCUIElement.tap()` — the element still `exists`, so existence assertions pass while the
-tap does nothing. `ServerDraftCloseTestScene` keeps its bar at the **top** in `--draft-delete-refused`
-mode for exactly this reason. In production nothing occupies that region, so this is a
-harness-only hazard.
+A bottom notice pads by `ToastPlacementConfig.bottomPadding` and then ignores the bottom safe area
+(`.padding(.bottom, …).ignoresSafeArea(.container, edges: .bottom)`, the agent-toast capsule
+pattern, shared by `InboxNoticeCapsule`), so it is laid out from the screen edge and sits INSIDE the
+bottom safe area. Until ios#1805 the padding was negative, flush with the edge and hard to tap; it
+is now +12 pt, about one toast height up. Any fixture `.safeAreaInset(edge: .bottom)` control bar
+still renders **on top of it** and swallows `XCUIElement.tap()` — the element still `exists`, so
+existence assertions pass while the tap does nothing. `ServerDraftCloseTestScene` keeps its bar at
+the **top** in `--draft-delete-refused` mode for exactly this reason. In production nothing occupies
+that region, so this is a harness-only hazard. Padding placed AFTER `ignoresSafeArea` counts from
+the safe area's top instead and puts the notice over the inbox bottom bar.
 
 ## The reverse trap: content drawn out of a `.safeAreaBar` cannot be touched (2026-11-25)
 

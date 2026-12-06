@@ -405,8 +405,8 @@ struct RootView: View {
         // toasts sit (below the inbox's bottom bar).
         .overlay(alignment: .bottom) {
             TutorialLockedToast()
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .padding(.bottom, -12)
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: pendingSendService.visibleToast?.id)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: demoStore.isActive)

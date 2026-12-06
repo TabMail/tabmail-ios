@@ -785,7 +785,8 @@ struct MessageDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .padding(.bottom, -12)
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
+                .ignoresSafeArea(.container, edges: .bottom)
             }
         }
         .background(pageBackground)
