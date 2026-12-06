@@ -246,7 +246,7 @@ extension ChatThreadViewLifecycleTests {
                 let window = try Self.showWindow(
                     SelectionOpenSplitHost(model: selectionOpen, rows: [first.id]).environment(NavigationStore()))
                 defer { Self.closeWindow(window) }
-                func labels() -> [String] { window.rootViewController.map { HostedAccessibility.labels(in: $0.view) } ?? [] }
+                @MainActor func labels() -> [String] { window.rootViewController.map { HostedAccessibility.labels(in: $0.view) } ?? [] }
                 try await Task.sleep(for: .milliseconds(300))
                 selectionOpen.selected = first.id
                 try await Self.pollWatch { labels().contains { $0.hasSuffix("said: Plans note 0.") } }
@@ -306,16 +306,25 @@ extension ChatThreadViewLifecycleTests {
                 let first = try Self.insertWatchRow(0, hasBody: true, summarized: true, pool: pool)
                 let waiting = try Self.insertWatchRow(1, hasBody: false, summarized: false, pool: pool)
                 try await ChatSummaryExecutionTests.index(waiting, body: nil)
+                let early = try Self.insertWatchRow(2, hasBody: false, summarized: false, pool: pool)
+                try await ChatSummaryExecutionTests.index(early, body: nil)
                 let selectionOpen = SelectionOpenModel()
                 let window = try Self.showWindow(
                     SelectionOpenSplitHost(model: selectionOpen, rows: [first.id]).environment(NavigationStore()))
                 defer { Self.closeWindow(window) }
-                func labels() -> [String] { window.rootViewController.map { HostedAccessibility.labels(in: $0.view) } ?? [] }
+                @MainActor func labels() -> [String] { window.rootViewController.map { HostedAccessibility.labels(in: $0.view) } ?? [] }
                 try await Task.sleep(for: .milliseconds(300))
                 selectionOpen.selected = first.id
                 try await Self.pollWatch { labels().contains { $0.hasSuffix("said: Plans note 0.") } }
                 #expect(labels().contains { $0.hasSuffix("said: Plans note 0.") }, "control: the chat lands: \(labels().prefix(12))")
                 try await Task.sleep(for: .seconds(1))
+
+                // Shown by its slot from its first appearance, with no disappear and no cover, the
+                // chat asks for a body that lands: its appearance started the watch.
+                await Self.landBody(of: early)
+                try await Self.pollWatch { await Self.chatSummaryQueued(early, queue: queue) }
+                let askedAtFirst = await Self.chatSummaryQueued(early, queue: queue)
+                #expect(askedAtFirst, "the chat its slot shows from the start asks for a landed body's summary")
 
                 // The chat is covered (the slot no longer shows it); the body lands.
                 switch cover {
@@ -373,7 +382,7 @@ extension ChatThreadViewLifecycleTests {
                 let model = ReopenModel(opened: await ChatThreadOpened.read(messageId: first.id))
                 let window = try Self.showWindow(ReopenHost(model: model))
                 defer { Self.closeWindow(window) }
-                func labels() -> [String] { window.rootViewController.map { HostedAccessibility.labels(in: $0.view) } ?? [] }
+                @MainActor func labels() -> [String] { window.rootViewController.map { HostedAccessibility.labels(in: $0.view) } ?? [] }
                 try await Self.pollWatch { labels().contains { $0.hasSuffix("said: Plans note 1.") } }
                 #expect(labels().contains { $0.hasSuffix("said: Plans note 1.") }, "control: the chat lands: \(labels().prefix(12))")
 
