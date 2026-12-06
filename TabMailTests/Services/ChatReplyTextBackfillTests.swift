@@ -505,19 +505,98 @@ struct ChatReplyTextBackfillTests {
         func add(_ more: [String]) { ids += more }
     }
 
+    /// The invariant is one way to pick the email a summaries ask asks a reply for: the shown chat binds it
+    /// once, from `newestForReply`, and every ask in the app that names a newest passes that binding, never
+    /// another expression (`thread.newest` would ask a reply for the user's own email). A `newestId:` label
+    /// outside a summaries ask is not one: the Reply tag's `ChatReplyStart.Input` names the chat's newest
+    /// email, the user's own included, only to end its request when that email changes.
     @Test("Source fence: the shown chat names its newest email for a reply only through newestForReply")
     func openNamesTheNewestThroughNewestForReply() throws {
         let source = try String(contentsOf: Self.chatViewSource, encoding: .utf8)
-        #expect(source.contains("let newestId = thread.newestForReply?.id"))
-        #expect(source.contains("enqueueChatSummaries(scope, newestId: newestId)"))
-        #expect(!source.contains("newestId: thread.newest"), "never the newest the user wrote")
+        let others = try Self.otherAppSources()
+        let found = Self.replyEmailViolations(chatView: source, otherSources: others)
+        #expect(found.isEmpty, "\(found)")
     }
 
-    private static var chatViewSource: URL {
+    @Test("Source fence self-test: the reply email fence refuses the reply's email picked any other way")
+    func replyEmailFenceRefusesOtherPicks() throws {
+        let source = try String(contentsOf: Self.chatViewSource, encoding: .utf8)
+        let others = try Self.otherAppSources()
+        let breaks = [
+            ("let newestId = thread.newestForReply?.id", "let newestId = thread.newest?.id"),
+            ("enqueueChatSummaries(scope, newestId: newestId)", "enqueueChatSummaries(scope, newestId: thread.newest?.id)"),
+            ("enqueueChatSummaries([header])", "enqueueChatSummaries([header], newestId: thread.newest?.id)"),
+        ]
+        for (from, to) in breaks {
+            let present = source.contains(from)
+            #expect(present, "the source still holds \(from)")
+            guard present else { continue }
+            let broken = source.replacingOccurrences(of: from, with: to)
+            let found = Self.replyEmailViolations(chatView: broken, otherSources: others)
+            #expect(!found.isEmpty, "the fence refuses \(to)")
+        }
+    }
+
+    /// Why the shown chat's source (`chatView`) and the app's other sources break the reply email
+    /// invariant, empty when it holds.
+    private static func replyEmailViolations(chatView source: String, otherSources: [String]) -> [String] {
+        var why: [String] = []
+        if !source.contains("let newestId = thread.newestForReply?.id") {
+            why.append("the reply's email is not bound from newestForReply")
+        }
+        if source.components(separatedBy: "let newestId =").count - 1 != 1 {
+            why.append("not exactly one binding of the reply's email")
+        }
+        let asks = ([source] + otherSources).flatMap { summariesAsks(in: $0) }
+        let naming = asks.filter { $0.contains("newestId:") }
+        if naming != ["scope, newestId: newestId"] {
+            why.append("summaries asks naming a newest: \(naming)")
+        }
+        if !asks.contains(where: { !$0.contains("newestId:") }) {
+            why.append("the census found no ask that names no newest")
+        }
+        return why
+    }
+
+    private static var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Services
             .deletingLastPathComponent() // TabMailTests
             .deletingLastPathComponent() // repo root
-            .appendingPathComponent("TabMail/Views/Chat/ChatThreadView.swift")
+    }
+
+    private static var chatViewSource: URL {
+        repoRoot.appendingPathComponent("TabMail/Views/Chat/ChatThreadView.swift")
+    }
+
+    /// The text of every Swift file of the app target but the shown chat's.
+    private static func otherAppSources() throws -> [String] {
+        let app = repoRoot.appendingPathComponent("TabMail")
+        guard let files = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil) else { return [] }
+        let chatView = chatViewSource.standardizedFileURL.path
+        return try files.compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" && $0.standardizedFileURL.path != chatView }
+            .map { try String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    /// The argument text of each `enqueueChatSummaries(...)` call in one file's text, its declaration left out.
+    private static func summariesAsks(in source: String) -> [String] {
+        let name = "enqueueChatSummaries("
+        var asks: [String] = []
+        var rest = source[...]
+        while let found = rest.range(of: name) {
+            let before = rest[..<found.lowerBound].suffix(5)
+            var depth = 1
+            var end = found.upperBound
+            while end < rest.endIndex, depth > 0 {
+                if rest[end] == "(" { depth += 1 } else if rest[end] == ")" { depth -= 1 }
+                end = rest.index(after: end)
+            }
+            if before != "func " {
+                asks.append(String(rest[found.upperBound..<rest.index(before: end)]))
+            }
+            rest = rest[end...]
+        }
+        return asks
     }
 }
