@@ -301,6 +301,13 @@ same AI result, kept as long as the email itself is shown.
    5 pt finger-step sweep pinning that the collapse starts when the subject's bottom crosses the
    list's visible top and not before, the collapsed line after a scroll naming the sender and not
    the subject; the chat-off control never collapsing).
+   *Amended 2026-12-06 (ios#1797, owner request): the card has no pull to refresh.* `MessageDetailView`
+   attaches `.refreshable` only outside the chat's card (`RefreshOutsideChatCard`, keyed on
+   `isChatCard`), so a pull down at the email's top goes to the sheet and closes the card; the inbox
+   detail keeps its refresh. The body-error line in both hosts is "Unable to load message." with a
+   Retry button (`refetchBody`, the call the pull made), so a quarantined body keeps its manual retry
+   in the card. Tests: `ChatCardSingleMessageTests` (the inbox detail's list has a refresh control,
+   the card's has none) and `ChatSwipeUITests.testPullingTheCardDownAtItsTopClosesIt`.
    *Amended 2026-12-05 (ios#1765): the chips and the invite card live on the header.* They were read
    from the cached body (`messageBody.attachmentsJSON`, `icsText`), so every cleanup of the body (the
    stale-body evict, the storage prune, the attachment budget's drop, "Delete All Email Attachments",

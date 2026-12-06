@@ -62,7 +62,7 @@ enum BodyFetchRefusal {
     ///    not cover it. (Found by audit.)
     /// 2. `MessageCardView` renders `viewModel.error` only under
     ///    `DebugModeManager.isLoggingEnabled()`; a Release user sees its generic
-    ///    "Unable to load message. Pull to retry." instead — which names the one path
+    ///    "Unable to load message." and a Retry button instead — the one path
     ///    that is exempt at the funnel. These constants are therefore the DEBUG-surface
     ///    text on that screen. Do not reword them expecting a user-visible change.
     static let quarantinedMessage = "Unable to load this message's content."

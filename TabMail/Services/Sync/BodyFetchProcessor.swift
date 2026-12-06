@@ -121,10 +121,11 @@ enum BodyFetchProcessor {
     ///      doomed attempt that costs a connection teardown buys the user nothing. The
     ///      body poll that
     ///      view model leaves behind stops itself the same way rather than retrying
-    ///      every 2s forever. The user's retry is pull-to-refresh, which still performs
-    ///      a genuine fetch — and whose own trailing poll then stops itself too.
-    ///      The sentence a RELEASE user reads is `MessageCardView`'s generic "Unable to
-    ///      load message. Pull to retry.", not `BodyFetchRefusal`'s specific text —
+    ///      every 2s forever. The user's retry is `refetchBody` (pull-to-refresh in the
+    ///      inbox detail, the error's Retry button in the detail and the chat's card),
+    ///      which still performs a genuine fetch — and whose own trailing poll then stops
+    ///      itself too. The sentence a RELEASE user reads is `MessageCardView`'s generic
+    ///      "Unable to load message." with its Retry button, not `BodyFetchRefusal`'s specific text —
     ///      that view renders `viewModel.error` only under `DebugModeManager
     ///      .isLoggingEnabled()`. Convenient here, since the shipped string names the one
     ///      path that is exempt at the funnel. (Found by audit.)
