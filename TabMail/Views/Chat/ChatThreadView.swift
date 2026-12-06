@@ -93,14 +93,16 @@ struct ChatThreadView: View {
     /// host with no navigation slot (search, reminders, a plain stack), where those calls are
     /// exact.
     @State private var appeared = false
-    /// The summary watch (`followSummaries`), which runs while the chat is on screen, and the
-    /// landing it waits for, written where it changes.
-    @State private var summaryGate = SummaryGate()
+    /// The chat's work while it is on screen (`screenWork`): the summary watch, the outbox replies
+    /// and the context read, and the landing the summary watch waits for, written where it changes.
+    @State private var screenGate = ScreenGate()
+    /// How many context reads have finished (`followContext`): the first scroll waits for one.
+    @State private var contextReads = 0
     /// Whether the chat is on screen: as the app's navigation shows it (`ChatNavigationSlot`), a
     /// pushed screen covering it, else from its own appearance. Never from its own appearance in
     /// the app's navigation: on iPhone the collapsed split view sends a chat opened by the
     /// selection a disappear right after it appears, and nothing after, while it stays on screen
-    /// (ADR-IOS-054). The summary watch (`summaryGate`, written from it), the pill's compose cards,
+    /// (ADR-IOS-054). The on-screen work (`screenGate`, written from it), the pill's compose cards,
     /// the contact pill's opens, the view model's visibility and the open panel all follow this one
     /// value.
     private var isOnScreen: Bool { navigationSlot?.shows ?? appeared }
@@ -319,7 +321,9 @@ struct ChatThreadView: View {
 
     /// Changes whenever a bubble's content can change: a member arrives or leaves, its text
     /// message lands, or its body does (attachments, invite).
-    private var memberKey: [String] {
+    private var memberKey: [String] { Self.memberKey(of: members) }
+
+    static func memberKey(of members: [MessageHeader]) -> [String] {
         members.map { "\($0.id)|\($0.summaryTextMessage != nil)|\($0.bodyComplete)" }
     }
 
@@ -341,7 +345,9 @@ struct ChatThreadView: View {
     }
 
     /// The Message-IDs of the chat's emails, normalized.
-    private var messageIds: Set<String> {
+    private var messageIds: Set<String> { Self.messageIds(of: members) }
+
+    static func messageIds(of members: [MessageHeader]) -> Set<String> {
         Set(members.compactMap { $0.rfc822MessageId.map(EmailFilter.normalizeMessageId) })
     }
 
@@ -389,15 +395,9 @@ struct ChatThreadView: View {
             noteMembers()
             await viewModel.loadBody()
         }
-        .task(id: memberKey) {
-            guard !members.isEmpty else { return }
-            let loaded = await ChatThreadContext.load(members: members, pool: AppDatabase.dbPool)
-            // A member change cancels this load and starts the next. A cancelled read comes back
-            // empty, maybe after the next load has shown its context: never show it.
-            guard !Task.isCancelled else { return }
-            context = loaded
-            scrollOnceLoaded()
-        }
+        // A context read (`followContext`, in the on-screen work) lands the chat once the thread
+        // is in too.
+        .onChange(of: contextReads) { _, _ in scrollOnceLoaded() }
         // `initial`: a chat read before it shows (`ChatThreadOpened`) has its copies already, and
         // no change follows for them.
         .onChange(of: viewModel.threadCopies.map(\.id), initial: true) { _, _ in noteCopies() }
@@ -411,8 +411,6 @@ struct ChatThreadView: View {
         // took this chain past the type checker's limit (memory 163).
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name.mailPointersMoved)) { followMoves($0) }
         .onChange(of: reopenedKey) { _, _ in adoptReopened() }
-        // One observation per open chat of its outbox replies, keyed by its Message-IDs.
-        .task(id: messageIds) { await observeSends() }
         // A new newest email has its own people: the next reply is a Reply All to them.
         .onChange(of: thread.newest.map(ChatThread.copyKey)) { _, _ in replyTarget = .replyAll }
         // A held ghost whose card sent waits for the reply to show, then turns into its bubble.
@@ -470,7 +468,7 @@ struct ChatThreadView: View {
             NSLog("[cv9diag] onAppear didInitialScroll=%d", didInitialScroll ? 1 : 0)
             #endif
             appeared = true
-            showSummaries(isOnScreen)
+            showScreenWork(isOnScreen)
             viewModel.isViewVisible = navigationSlot?.shows ?? true
             Task { await viewModel.loadBody() }
         }
@@ -482,7 +480,7 @@ struct ChatThreadView: View {
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ChatView] onScreen=\(shown) slot=\(navigationSlot.map { "\($0.kind)" } ?? "none")")
             }
-            showSummaries(shown)
+            showScreenWork(shown)
             if shown { viewModel.isViewVisible = true } else { leftScreen() }
         }
         .onChange(of: isAnyPresentation) { _, active in viewModel.hasActivePresentation = active }
@@ -936,17 +934,39 @@ struct ChatThreadView: View {
         sends.end(shownIn: rowIds)
     }
 
-    /// The chat's outbox replies, observed by its Message-IDs while the chat is open.
-    private func observeSends() async {
-        do {
-            for try await found in ChatUnsentReply.changes(answering: messageIds) {
-                // A row left the outbox (Undo, a discard, or the send's cleanup): the chat
-                // reloads its emails. A sent reply's bubble stays, "Sent", until its copy is one
-                // of them (`ChatSendBubbles`).
-                if sends.read(found) { viewModel.reloadThread() }
+    /// The chat's outbox replies, observed by the Message-IDs of `viewModel`'s emails while the
+    /// chat is on screen, into `sends`. A change of the Message-IDs starts the observation again.
+    private static func followSends(of viewModel: MessageDetailViewModel, sends: Binding<ChatSendBubbles>) async {
+        await follow({ messageIds(of: members(of: viewModel)) }) { ids in
+            do {
+                for try await found in ChatUnsentReply.changes(answering: ids) {
+                    guard !Task.isCancelled else { return }
+                    // A row left the outbox (Undo, a discard, or the send's cleanup): the chat
+                    // reloads its emails. A sent reply's bubble stays, "Sent", until its copy is one
+                    // of them (`ChatSendBubbles`).
+                    if sends.wrappedValue.read(found) { viewModel.reloadThread() }
+                }
+            } catch {
+                BackgroundSyncLogger.logDebug("[Chat] unsent reply observation ended: \(error)")
             }
-        } catch {
-            BackgroundSyncLogger.logDebug("[Chat] unsent reply observation ended: \(error)")
+        }
+    }
+
+    /// The chat's context (`ChatThreadContext`), read for `viewModel`'s emails while the chat is on
+    /// screen, into `context`, again whenever a bubble's content can change (`memberKey`). Each
+    /// finished read counts in `reads`, which lands the chat (`scrollOnceLoaded`).
+    private static func followContext(
+        of viewModel: MessageDetailViewModel, context: Binding<ChatThreadContext>, reads: Binding<Int>
+    ) async {
+        await follow({ memberKey(of: members(of: viewModel)) }) { _ in
+            let emails = members(of: viewModel)
+            guard !emails.isEmpty else { return }
+            let loaded = await ChatThreadContext.load(members: emails, pool: AppDatabase.dbPool)
+            // A member change cancels this load and starts the next. A cancelled read comes back
+            // empty, maybe after the next load has shown its context: never show it.
+            guard !Task.isCancelled else { return }
+            context.wrappedValue = loaded
+            reads.wrappedValue += 1
         }
     }
 
@@ -962,7 +982,7 @@ struct ChatThreadView: View {
         reopened.viewModel.isViewVisible = isOnScreen
         viewModel = reopened.viewModel
         context = reopened.context
-        summaryGate.restart(summaryWatch(of: reopened.viewModel))
+        screenGate.restart(screenWork(of: reopened.viewModel))
     }
 
     /// Records each email the first time it shows, then marks it read. Its unread state at
@@ -1003,7 +1023,7 @@ struct ChatThreadView: View {
         // be missing and the chat opens at the bottom.
         noteMembers()
         didInitialScroll = true
-        summaryGate.landed = true
+        screenGate.landed = true
         #if DEBUG
         NSLog("[cv9diag] scrollOnceLoaded landing")
         #endif
@@ -1032,83 +1052,107 @@ struct ChatThreadView: View {
         let landed: Bool
     }
 
-    /// The summary watch (`followSummaries`) and the landing it waits for. The watch runs on a task
-    /// of its own while the chat is on screen, so nothing SwiftUI cancels ends it: on iPhone the
-    /// collapsed split view sends a chat opened by the selection a disappear right after it
-    /// appears and nothing after (ADR-IOS-054), and a disappear cancels the view's `.task`s. The
-    /// landing is observable so the watch sees every change of it: SwiftUI drops a `.task(id:)` or
-    /// `onChange` value that changes more than once in a frame, as the emails and the landing do
-    /// when the thread read lands the chat; a watch keyed by them was left on its value before the
-    /// landing for good, and the chat never asked for its summaries (ios#1782).
+    /// The chat's work while it is on screen (`screenWork`) and the landing the summary watch waits
+    /// for. The work runs on tasks of its own while the chat is on screen, so nothing SwiftUI
+    /// cancels ends it: on iPhone the collapsed split view sends a chat opened by the selection a
+    /// disappear right after it appears and nothing after (ADR-IOS-054), and a disappear cancels
+    /// the view's `.task`s for good. A `.task` there left the chat without its outbox replies (a
+    /// sent card's held reply never became its bubble, ios#1790) and without its context. The
+    /// landing is observable so the summary watch sees every change of it: SwiftUI drops a
+    /// `.task(id:)` or `onChange` value that changes more than once in a frame, as the emails and
+    /// the landing do when the thread read lands the chat; a watch keyed by them was left on its
+    /// value before the landing for good, and the chat never asked for its summaries (ios#1782).
     @MainActor @Observable
-    final class SummaryGate {
+    final class ScreenGate {
         var landed = false
-        @ObservationIgnored private var watch: Task<Void, Never>?
+        @ObservationIgnored private var running: [Task<Void, Never>] = []
 
-        /// On screen, starts `follow` unless it runs; off screen, stops it.
-        func show(_ shown: Bool, follow: @escaping @MainActor () async -> Void) {
+        /// On screen, starts `work`, one task each, unless it runs; off screen, stops it.
+        func show(_ shown: Bool, work: [@MainActor () async -> Void]) {
             if !shown {
-                watch?.cancel()
-                watch = nil
-            } else if watch == nil {
-                watch = Task { await follow() }
+                stop()
+            } else if running.isEmpty {
+                start(work)
             }
         }
 
-        /// Replaces a running watch with `follow` (the chat took another view model).
-        func restart(_ follow: @escaping @MainActor () async -> Void) {
-            guard let running = watch else { return }
-            running.cancel()
-            watch = Task { await follow() }
+        /// Replaces running work with `work` (the chat took another view model).
+        func restart(_ work: [@MainActor () async -> Void]) {
+            guard !running.isEmpty else { return }
+            stop()
+            start(work)
         }
 
-        /// The view went (its state with it): its watch ends, wherever it was.
+        private func start(_ work: [@MainActor () async -> Void]) {
+            running = work.map { follow in Task { await follow() } }
+        }
+
+        private func stop() {
+            running.forEach { $0.cancel() }
+            running = []
+        }
+
+        /// The view went (its state with it): its work ends, wherever it was.
         isolated deinit {
-            watch?.cancel()
+            running.forEach { $0.cancel() }
         }
     }
 
-    /// Runs the summary watch while the chat is on screen (`SummaryGate.show`).
-    private func showSummaries(_ shown: Bool) {
-        summaryGate.show(shown, follow: summaryWatch(of: viewModel))
+    /// Runs the chat's on-screen work while it is on screen (`ScreenGate.show`).
+    private func showScreenWork(_ shown: Bool) {
+        screenGate.show(shown, work: screenWork(of: viewModel))
     }
 
-    /// The summary watch on `viewModel`'s emails. It reads the chat's state through its bindings at
-    /// each ask, and the landing through a weak reference to the gate: it holds nothing that holds
-    /// `summaryGate`, so the gate goes with the view and ends it (`SummaryGate.deinit`).
-    private func summaryWatch(of viewModel: MessageDetailViewModel) -> @MainActor () async -> Void {
+    /// The chat's on-screen work on `viewModel`'s emails: the summary watch, the outbox replies and
+    /// the context read. It reads and writes the chat's state through its bindings, and the
+    /// landing through a weak reference to the gate: it holds nothing that holds `screenGate`, so
+    /// the gate goes with the view and ends it (`ScreenGate.deinit`).
+    private func screenWork(of viewModel: MessageDetailViewModel) -> [@MainActor () async -> Void] {
         let context = $context
         let unreadAtOpen = $unreadAtOpen
         let shownIds = $shownIds
+        let sends = $sends
+        let contextReads = $contextReads
         let ask: @MainActor (Set<String>?) -> Void = { changed in
             let thread = Self.thread(
                 members: Self.members(of: viewModel), context: context.wrappedValue,
                 unreadAtOpen: unreadAtOpen.wrappedValue, preferredId: viewModel.message?.id)
             Self.askForSummaries(thread: thread, shownIds: shownIds.wrappedValue, only: changed)
         }
-        let landed: @MainActor @Sendable () -> Bool = { [weak gate = summaryGate] in gate?.landed ?? false }
-        return { await Self.followSummaries(of: viewModel, landed: landed, ask: ask) }
+        let landed: @MainActor @Sendable () -> Bool = { [weak gate = screenGate] in gate?.landed ?? false }
+        return [
+            { await Self.followSummaries(of: viewModel, landed: landed, ask: ask) },
+            { await Self.followSends(of: viewModel, sends: sends) },
+            { await Self.followContext(of: viewModel, context: context, reads: contextReads) },
+        ]
     }
 
-    /// Follows the chat's emails (from `viewModel`) and the landing (`landed`, observable) by
-    /// observing them, so no change is lost, and restarts the observation of the emails' summaries
-    /// (`observeSummaries`) each time they change.
+    /// Runs `work` on each new value of `key`, followed by observation so no change is lost
+    /// (SwiftUI drops a `.task(id:)` value that changes more than once in a frame). A new value
+    /// cancels the work on the one before.
+    private static func follow<Key: Equatable & Sendable>(
+        _ key: @escaping @MainActor @Sendable () -> Key, work: @escaping @MainActor (Key) async -> Void
+    ) async {
+        var current: Key?
+        var running: Task<Void, Never>?
+        defer { running?.cancel() }
+        for await next in Observations({ @MainActor in key() }) {
+            guard next != current else { continue }
+            current = next
+            running?.cancel()
+            running = Task { await work(next) }
+        }
+    }
+
+    /// Follows the chat's emails (from `viewModel`) and the landing (`landed`, observable), and
+    /// restarts the observation of the emails' summaries (`observeSummaries`) each time they change.
     private static func followSummaries(
         of viewModel: MessageDetailViewModel, landed: @escaping @MainActor @Sendable () -> Bool,
         ask: @escaping @MainActor (Set<String>?) -> Void
     ) async {
-        var watch: SummaryWatch?
-        var observation: Task<Void, Never>?
-        defer { observation?.cancel() }
-        for await next in Observations({ @MainActor in
-            SummaryWatch(memberIds: members(of: viewModel).map(\.id), landed: landed())
-        }) {
-            guard next != watch else { continue }
-            watch = next
-            observation?.cancel()
-            observation = nil
-            guard next.landed else { continue }
-            observation = Task { await observeSummaries(of: next.memberIds, ask: ask) }
+        await follow({ SummaryWatch(memberIds: members(of: viewModel).map(\.id), landed: landed()) }) { watch in
+            guard watch.landed else { return }
+            await observeSummaries(of: watch.memberIds, ask: ask)
         }
     }
 
@@ -1689,7 +1733,7 @@ struct ChatThreadView: View {
     /// shows: the bindings are live, so this reads the navigation as it is now, as the chat goes.
     private func disappeared() {
         appeared = false
-        showSummaries(isOnScreen)
+        showScreenWork(isOnScreen)
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ChatView] disappear slot=\(navigationSlot.map { "\($0.kind)" } ?? "none") onScreen=\(isOnScreen)")
         }
