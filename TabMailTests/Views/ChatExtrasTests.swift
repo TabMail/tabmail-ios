@@ -508,6 +508,31 @@ struct ChatExtrasTests {
         #expect(try Self.storedValue(pool, email.id) == nil, "the read writes nothing")
     }
 
+    @Test("A stored value that does not decode is read from the cached body, as a value not computed is")
+    func undecodableReadsTheBody() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        let emailId = email.id
+        try await pool.write { db in
+            try email.insert(db)
+            try db.execute(
+                sql: "INSERT INTO messageBody (id, htmlContent, attachmentsJSON, fetchedAt, icsText) VALUES (?, ?, ?, ?, ?)",
+                arguments: [emailId, "<p>Plans</p>", Self.attachmentsJSON(), Date(), Self.ics])
+            // Written by another build, or damaged.
+            try ChatExtras.setStoredValue(db, "{\"a\": 7}", headerId: emailId)
+        }
+        #expect(ChatExtras.decoded("{\"a\": 7}") == nil, "setup: the value does not decode")
+
+        let context = await ChatThreadContext.load(members: [email], pool: PrioritizedDatabase(pool: pool))
+
+        Self.expectFixtureExtras(context.extras[emailId], "from the cached body")
+        #expect(try Self.storedValue(pool, emailId) == "{\"a\": 7}", "the read writes nothing")
+    }
+
     @Test("A computed value never reads the body, {} included; a not-computed member does")
     func computedNeverReadsTheBody() async throws {
         let statements = Mutex<[String]>([])
@@ -632,6 +657,61 @@ struct ChatExtrasTests {
         #expect(kept == survivor.id, "precondition: the canonical row survives")
         #expect(try Self.bodyExists(pool, survivor.id), "precondition: the duplicate's body moved to it")
         Self.expectFixtureExtras(try await Self.extrasAfterCleanup(pool, survivor), "after the merge and a cleanup")
+    }
+
+    /// The merge's re-key arm: no row sits under the canonical key, so the survivor is re-keyed
+    /// (`MessageHeaderRekey.apply`, its body deleted first) and the richest body is reattached
+    /// under the canonical key with its value.
+    enum RekeyMerge: String, CaseIterable, Sendable {
+        /// One row, its body already taken by a cleanup: its own value travels with the re-key.
+        case noBodyAnywhere
+        /// The survivor's body is empty and a duplicate's is not: the duplicate's body and value win.
+        case duplicateHasTheBetterBody
+    }
+
+    @Test("A duplicate merge that re-keys the survivor leaves the canonical row the value of the body it ends with",
+          arguments: RekeyMerge.allCases)
+    func aRekeyingMergeCarriesTheValue(_ merge: RekeyMerge) async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let canonical = Self.header("8", folder: "Archive")
+        var first = Self.header("8", folder: "Archive")
+        first.id = MessageIdentity.headerId(accountId: Self.accountId, folderPath: "INBOX", messageId: "8")
+        var second = Self.header("8", folder: "Archive")
+        second.id = MessageIdentity.headerId(accountId: Self.accountId, folderPath: "Other", messageId: "8")
+        let firstRow = first, secondRow = second
+        try await pool.write { db in
+            try firstRow.insert(db)
+            switch merge {
+            case .noBodyAnywhere:
+                try Self.insertBodyAndExtras(db, headerId: firstRow.id)
+                try db.execute(sql: "DELETE FROM messageBody WHERE id = ?", arguments: [firstRow.id])
+            case .duplicateHasTheBetterBody:
+                // The survivor (inserted first): an empty body computed as nothing to show.
+                try db.execute(
+                    sql: "INSERT INTO messageBody (id, htmlContent, fetchedAt) VALUES (?, ?, ?)",
+                    arguments: [firstRow.id, "", Date()])
+                try ChatExtras.write(db, headerId: firstRow.id, extras: ChatExtras.make(attachments: [], icsText: nil))
+                try secondRow.insert(db)
+                try Self.insertBodyAndExtras(db, headerId: secondRow.id)
+            }
+        }
+
+        let kept = try await pool.write { db in
+            try SyncEngine.canonicalizeLocalRows(
+                accountId: Self.accountId, folderPath: "Archive", folderId: canonical.folderId,
+                messageId: "8", isInInbox: false, windowMode: .date, sourceBoundEpoch: nil,
+                incomingRfc822Identity: nil, db: db
+            ).row?.id
+        }
+        #expect(kept == canonical.id, "precondition: the survivor is re-keyed to the canonical key")
+        if merge == .duplicateHasTheBetterBody {
+            #expect(try Self.bodyHTML(pool, canonical.id) == "<p>Plans</p>", "precondition: the better body is kept")
+        }
+        Self.expectFixtureExtras(try await Self.extrasAfterCleanup(pool, canonical), "\(merge), after a cleanup")
     }
 
     // MARK: - 5. Whole-record writes

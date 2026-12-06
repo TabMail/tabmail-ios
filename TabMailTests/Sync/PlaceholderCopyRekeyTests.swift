@@ -84,12 +84,12 @@ struct PlaceholderCopyRekeyTests {
     }
 
     /// The server's copy as a listing returns it.
-    static func listed(_ messageId: String, rfc822: String, date: Date = Date()) -> MessageHeaderInfo {
+    static func listed(_ messageId: String, rfc822: String, date: Date = Date(), hasAttachments: Bool = false) -> MessageHeaderInfo {
         MessageHeaderInfo(
             messageId: messageId, rfc822MessageId: rfc822, inReplyTo: nil, references: [],
             threadId: nil, subject: "Stored copy", from: "Fixture", fromAddress: "sender@example.com",
             to: "recipient@example.com", cc: "", bcc: "", replyTo: nil, date: date, snippet: "copy",
-            isRead: true, isFlagged: false, hasAttachments: false, isReplied: false,
+            isRead: true, isFlagged: false, hasAttachments: hasAttachments, isReplied: false,
             isForwarded: false, actionTag: nil)
     }
 
@@ -243,9 +243,11 @@ struct PlaceholderCopyRekeyTests {
     }
 
     /// The chat's chips and invite (`ChatExtras`) travel with the placeholder's body to the
-    /// copy (`BodyCarry`), also when a cleanup took the body before the listing.
-    @Test("The server's copy takes the placeholder's chat extras with its body", arguments: [false, true])
-    func copyTakesThePlaceholdersChatExtras(bodyTakenFirst: Bool) async throws {
+    /// copy (`BodyCarry`), also when a cleanup took the body before the listing; a copy that lists
+    /// attachments drops the placeholder's body (`carriesPlaceholderBody`) and its value with it.
+    @Test("The server's copy takes the placeholder's chat extras with its body, and drops them with it",
+          arguments: [(false, false), (true, false), (false, true)])
+    func copyTakesThePlaceholdersChatExtras(bodyTakenFirst: Bool, copyListsAttachments: Bool) async throws {
         let f = try Fixture.make(provider: .imap, role: .sent, path: "Sent")
         defer { f.tearDown() }
         let rfc822 = "copy-\(UUID().uuidString.prefix(8))@example.com"
@@ -258,7 +260,7 @@ struct PlaceholderCopyRekeyTests {
             }
         }
         let provider = MockEmailProvider(staleWindowMode: .uid)
-        await provider.setFetchMessagesResult([Self.listed("500", rfc822: rfc822)])
+        await provider.setFetchMessagesResult([Self.listed("500", rfc822: rfc822, hasAttachments: copyListsAttachments)])
 
         _ = try await SyncEngine.runListing(
             for: f.folder, provider: provider, limit: 1,
@@ -267,6 +269,11 @@ struct PlaceholderCopyRekeyTests {
         let copyId = f.headerId("500")
         let stored = try f.storedIds()
         #expect(stored == [copyId], "precondition: the copy replaced the placeholder")
+        if copyListsAttachments {
+            let value = try await f.pool.read { db in try ChatExtras.storedValue(db, headerId: copyId) }
+            #expect(value == nil, "the dropped body's value is not carried: \(value ?? "nil")")
+            return
+        }
         let storedCopy = try await f.pool.read { try MessageHeader.fetchOne($0, key: copyId) }
         let copy = try #require(storedCopy)
         let after = try await ChatExtrasTests.extrasAfterCleanup(f.pool, copy)
