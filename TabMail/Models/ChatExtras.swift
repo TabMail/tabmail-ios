@@ -92,7 +92,7 @@ struct ChatExtras: Codable, Equatable, Sendable {
         return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
 
-    /// A stored value; nil when it does not decode, which the chat shows as nothing.
+    /// A stored value; nil when it does not decode, which the chat reads as not computed.
     static func decoded(_ json: String) -> ChatExtras? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
@@ -101,7 +101,10 @@ struct ChatExtras: Codable, Equatable, Sendable {
 
     /// Writes a body's value onto its header, in the body write's transaction. Every writer of a
     /// body that came from the server calls it: the body fetch (`BodyFetchProcessor`) and the
-    /// notification extension's merge (`NSEDataBridge`). One update of one column by primary key,
+    /// notification extension's merge (`NSEDataBridge`). The value always describes the STORED
+    /// body, so a writer calls it only when its own body write lands (a replace, or an insert that
+    /// changed a row); an insert a kept body ignores writes nothing, and a carry moves body and
+    /// value together (`BodyCarry`). One update of one column by primary key,
     /// skipped when the row already holds the value (a re-merge of a kept row writes nothing); no
     /// index or trigger reads the column.
     static func write(_ db: Database, headerId: String, extras: ChatExtras) throws {

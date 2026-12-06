@@ -242,6 +242,37 @@ struct PlaceholderCopyRekeyTests {
         #expect(result.headerRekeys == [move])
     }
 
+    /// The chat's chips and invite (`ChatExtras`) travel with the placeholder's body to the
+    /// copy (`BodyCarry`), also when a cleanup took the body before the listing.
+    @Test("The server's copy takes the placeholder's chat extras with its body", arguments: [false, true])
+    func copyTakesThePlaceholdersChatExtras(bodyTakenFirst: Bool) async throws {
+        let f = try Fixture.make(provider: .imap, role: .sent, path: "Sent")
+        defer { f.tearDown() }
+        let rfc822 = "copy-\(UUID().uuidString.prefix(8))@example.com"
+        let placeholder = try f.insertRow("sent-\(UUID().uuidString)", rfc822: rfc822)
+        let placeholderId = placeholder.id
+        try await f.pool.write { db in
+            try ChatExtrasTests.insertBodyAndExtras(db, headerId: placeholderId)
+            if bodyTakenFirst {
+                try db.execute(sql: "DELETE FROM messageBody WHERE id = ?", arguments: [placeholderId])
+            }
+        }
+        let provider = MockEmailProvider(staleWindowMode: .uid)
+        await provider.setFetchMessagesResult([Self.listed("500", rfc822: rfc822)])
+
+        _ = try await SyncEngine.runListing(
+            for: f.folder, provider: provider, limit: 1,
+            dbPool: PrioritizedDatabase(pool: f.pool)).requireResult()
+
+        let copyId = f.headerId("500")
+        let stored = try f.storedIds()
+        #expect(stored == [copyId], "precondition: the copy replaced the placeholder")
+        let storedCopy = try await f.pool.read { try MessageHeader.fetchOne($0, key: copyId) }
+        let copy = try #require(storedCopy)
+        let after = try await ChatExtrasTests.extrasAfterCleanup(f.pool, copy)
+        ChatExtrasTests.expectFixtureExtras(after, "the copy, after a cleanup")
+    }
+
     /// What the user attached to the placeholder belongs to the email, so it
     /// moves to the copy in the listing's own write: the saved chat to the
     /// copy's session (the placeholder's id was its stable id; the copy's is its

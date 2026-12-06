@@ -473,6 +473,9 @@ struct ChatInviteCard: View {
 
     @State private var isLoading = false
     @State private var loadFailed = false
+    /// The tap's read (and fetch), ended when the card goes away so a late import never opens
+    /// over another screen.
+    @State private var addTask: Task<Void, Never>?
 
     var body: some View {
         // One read of the device's zone. The invite's times are shown in it, so the card names no
@@ -490,11 +493,13 @@ struct ChatInviteCard: View {
                         .fontWeight(.medium)
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(2)
-                    Text(CalendarEventFormat.time(
-                        start: invite.start, end: invite.end ?? invite.start,
-                        isAllDay: invite.isAllDay, timeZone: deviceZone))
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
+                    if let times = invite.shownTimes(in: deviceZone) {
+                        Text(CalendarEventFormat.time(
+                            start: times.start, end: times.end,
+                            isAllDay: invite.isAllDay, timeZone: deviceZone))
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
                     if !people.isEmpty {
                         Label {
                             Text(people).lineLimit(2)
@@ -507,7 +512,8 @@ struct ChatInviteCard: View {
                 }
             }
             Button {
-                Task { await addToCalendar() }
+                addTask?.cancel()
+                addTask = Task { await addToCalendar() }
             } label: {
                 Group {
                     if isLoading {
@@ -527,6 +533,7 @@ struct ChatInviteCard: View {
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 12).fill(Palette.boxBg))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.separator, lineWidth: 0.5))
+        .onDisappear { addTask?.cancel() }
         .alert("Couldn't load the invitation", isPresented: $loadFailed) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -534,14 +541,17 @@ struct ChatInviteCard: View {
         }
     }
 
-    private var people: String { invite.people.joined(separator: ", ") }
+    private var people: String { invite.peopleLine }
 
     private func addToCalendar() async {
         isLoading = true
         defer { isLoading = false }
-        guard let text = try? await ChatInvite.calendarText(
+        let text = try? await ChatInvite.calendarText(
             for: message, pool: AppDatabase.dbPool,
-            fetchBody: { try await AccountManager.shared.fetchBody(for: $0) }) else {
+            fetchBody: { try await AccountManager.shared.fetchBody(for: $0) })
+        // The card went away while the body was read or fetched: nothing opens.
+        guard !Task.isCancelled else { return }
+        guard let text else {
             loadFailed = true
             return
         }

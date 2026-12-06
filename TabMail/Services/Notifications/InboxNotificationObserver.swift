@@ -68,6 +68,9 @@ final class InboxNotificationObserver: TransactionObserver, @unchecked Sendable 
     /// update statement writes, a trigger's included, so this is decided per
     /// statement: a statement that also writes another `messageHeader` column
     /// is still observed.
+    ///
+    /// An update that writes only `chatExtrasJSON` is skipped for the same reason: the body
+    /// writers write it in the body's own write (`ChatExtras`), and it never changes `isInInbox`.
     func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool {
         guard eventKind.tableName == MessageHeader.databaseTableName else { return false }
         if case .update(_, let columnNames) = eventKind,
@@ -78,7 +81,7 @@ final class InboxNotificationObserver: TransactionObserver, @unchecked Sendable 
     }
 
     /// `messageHeader` columns whose updates alone cannot change inbox membership.
-    static let ignoredUpdateColumns: Set<String> = [HTMLCachePair.column]
+    static let ignoredUpdateColumns: Set<String> = [HTMLCachePair.column, ChatExtras.columnName]
 
     /// Called once per affected row, INSIDE the in-flight transaction.
     /// Cheap by design — just record the rowid. No SQL.

@@ -16,13 +16,22 @@ import Testing
 ///  1. After each cleanup that deletes a cached body (the stale-body evict, the storage prune, the
 ///     attachment budget's drop, "Delete All Email Attachments"), the chat still shows the email's
 ///     chips, "+N" and invite card, and a chip still names the section its tap downloads.
-///  2. The body writers store the value: the body fetch and the notification extension's merge.
+///  2. The body writers store the value, and it always describes the STORED body: a writer
+///     writes it only when its own body write lands (a replace, or an insert that changed a row),
+///     so an insert a kept body ignores, and the extension's body dropped for unresolved images,
+///     leave the stored value as it is.
 ///  3. A header whose value is not computed (NULL: a body cached before v119) is shown from its
 ///     cached body as before; a computed value with nothing to show (`{}`) never reads the body.
-///  4. A re-key carries the value to the new id, also after a cleanup took the body.
+///  4. Every carry of a body across a header's drop and re-insert carries the value with it
+///     (`BodyCarry`), also after a cleanup took the body: the re-key here and the duplicate merge;
+///     the change apply's, the listing's placeholder and the pre-sync reclaim's carries are pinned
+///     beside their own fixtures (`ChangeApplyTests`, `PlaceholderCopyRekeyTests`,
+///     `RFC822IdentityMergeGuardTests`).
 ///  5. A whole-record write of a header copy read before the value was stored never clears it.
 ///  6. Add to Calendar reads the calendar file from the cached body, and fetches the body again
 ///     only when a cleanup took it.
+///  7. An all-day invite shows its own calendar days in every time zone; the people line says how
+///     many names it leaves out.
 ///
 /// `.processGlobalState`: the tests swap `AppDatabase.shared` and the asset store's environment.
 @Suite("Chat extras on the header", .serialized, .processGlobalState)
@@ -85,6 +94,54 @@ struct ChatExtrasTests {
         try ChatExtras.write(db, headerId: headerId, extras: ChatExtras.make(attachments: attachments, icsText: ics))
     }
 
+    /// The body fetch of `email` as the body queues run it.
+    static func fetch(
+        _ email: MessageHeader, html: String, attachments: [AttachmentInfo] = attachments, icsText: String? = ics,
+        plainText: String? = "Plans", hasAttachments: Bool = true, hasUnresolvedICS: Bool = false,
+        replace: Bool = false
+    ) async -> BodyFetchProcessor.Result {
+        var body = MessageBody.create(contentKey: ContentKey(rawValue: email.id), htmlBody: html)
+        body.attachmentsJSON = attachmentsJSON(attachments)
+        body.icsText = icsText
+        let (result, _) = await BodyFetchProcessor.process(fetchResult: .init(
+            item: .init(headerId: email.id, accountId: email.accountId, folderPath: email.folderPath,
+                        messageId: email.messageId, isInInbox: email.isInInbox),
+            renderedBody: body, plainText: plainText, hasAttachments: hasAttachments,
+            hasUnresolvedICS: hasUnresolvedICS, fetchedRfc822MessageId: nil),
+            enableAI: false, replaceExistingBody: replace)
+        return result
+    }
+
+    static func bodyHTML(_ pool: DatabasePool, _ id: String) throws -> String? {
+        try pool.read { db in try MessageBody.fetchOne(db, key: ContentKey(rawValue: id))?.htmlContent }
+    }
+
+    /// The extension's staged copy of the email "m-1" in the INBOX of `accountId`.
+    static func staged(attachments: [AttachmentInfo], icsText: String?, hasUnresolvedCIDs: Bool) -> NSEDataBridge.StagedMessage {
+        NSEDataBridge.StagedMessage(
+            id: "acc1:m-1", accountId: accountId, accountEmail: "acc1@example.com", provider: "imap",
+            messageId: "m-1", rfc822MessageId: "staged@example.com", threadId: nil, folderPath: "INBOX",
+            subject: "Plans", senderName: "Alex", senderEmail: "alex@example.com", snippet: "snippet",
+            date: Date().addingTimeInterval(-3600).timeIntervalSince1970,
+            to: "acc1@example.com", cc: "", bcc: "", replyTo: nil, inReplyTo: nil, references: [],
+            isRead: false, isFlagged: false, hasAttachments: true, isReplied: false, isForwarded: false,
+            providerLabels: [],
+            summaryBlurb: nil, summaryTodos: nil, actionTag: nil,
+            reminderDate: nil, reminderTime: nil, reminderContent: nil,
+            processedAt: Date().timeIntervalSince1970, aiCompleted: false, notified: false,
+            htmlContent: "<p>Plans</p>", textContent: "Plans", attachmentsJSON: attachmentsJSON(attachments),
+            icsText: icsText, hasUnresolvedCIDs: hasUnresolvedCIDs)
+    }
+
+    /// The chat of `header` after a cleanup takes its cached body: what it shows comes from the
+    /// stored value alone.
+    static func extrasAfterCleanup(_ pool: DatabasePool, _ header: MessageHeader) async throws -> ChatMemberExtras? {
+        let id = header.id
+        try await pool.write { db in try db.execute(sql: "DELETE FROM messageBody WHERE id = ?", arguments: [id]) }
+        let context = await ChatThreadContext.load(members: [header], pool: PrioritizedDatabase(pool: pool))
+        return context.extras[id]
+    }
+
     static func bodyExists(_ pool: DatabasePool, _ id: String) throws -> Bool {
         try pool.read { db in try MessageBody.filter(Column("id") == id).fetchCount(db) > 0 }
     }
@@ -144,6 +201,47 @@ struct ChatExtrasTests {
         #expect(invite.people.count == ChatViewLayout.inviteNameCount)
         #expect(invite.people.first == "Alex Doe")
         #expect(invite.people.filter { $0 == "Alex Doe" }.count == 1, "the organizer listed again as an attendee shows once")
+        // Alex Doe, Person 1 to Person inviteNameCount+3, cy@example.com: five past the cap.
+        #expect(invite.morePeople == 5, "the names left out are counted")
+        #expect(invite.peopleLine.hasSuffix(" and 5 more"), "and said: \(invite.peopleLine)")
+        let decoded = ChatExtras.decoded(ChatExtras.make(attachments: [], icsText: ics).encoded)?.invite
+        #expect(decoded == invite, "the count is stored")
+
+        let short = try #require(ChatInvite.from(icsText: Self.ics))
+        #expect(short.morePeople == nil)
+        #expect(short.peopleLine == "Alex Doe, Bo Lee, cy@example.com")
+    }
+
+    @Test("An all-day invite shows its own calendar days in every time zone; a timed one its instants")
+    func allDayInviteKeepsItsDays() throws {
+        let allDay = Self.ics
+            .replacingOccurrences(of: "DTSTART:20990105T170000Z", with: "DTSTART;VALUE=DATE:20991210")
+            .replacingOccurrences(of: "DTEND:20990105T180000Z", with: "DTEND;VALUE=DATE:20991211")
+        let parsed = try #require(ChatInvite.from(icsText: allDay))
+        #expect(parsed.isAllDay)
+        #expect(parsed.startDay == "2099-12-10")
+        #expect(parsed.endDay == "2099-12-11")
+        #expect(parsed.start == nil && parsed.end == nil, "no instant read at one zone's midnight")
+        // As stored and read back on a later day, wherever the phone then is.
+        let invite = try #require(ChatExtras.decoded(ChatExtras.make(attachments: [], icsText: allDay).encoded)?.invite)
+        #expect(invite == parsed)
+        for identifier in ["Asia/Tokyo", "America/New_York", "Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+            let zone = try #require(TimeZone(identifier: identifier))
+            let times = try #require(invite.shownTimes(in: zone))
+            let day = FixedDateFormat.formatter(ChatInvite.dayFormat, timeZone: zone)
+            #expect(day.string(from: times.start) == "2099-12-10", "\(identifier): the first day")
+            #expect(day.string(from: times.end) == "2099-12-11", "\(identifier): the end day")
+        }
+
+        let timed = try #require(ChatExtras.decoded(ChatExtras.make(attachments: [], icsText: Self.ics).encoded)?.invite)
+        #expect(!timed.isAllDay)
+        let expectedStart = try #require(ISO8601DateFormatter().date(from: "2099-01-05T17:00:00Z"))
+        let expectedEnd = try #require(ISO8601DateFormatter().date(from: "2099-01-05T18:00:00Z"))
+        for identifier in ["Asia/Tokyo", "America/New_York"] {
+            let zone = try #require(TimeZone(identifier: identifier))
+            let times = try #require(timed.shownTimes(in: zone))
+            #expect(times.start == expectedStart && times.end == expectedEnd, "\(identifier): the same instants")
+        }
     }
 
     // MARK: - 1. Every cleanup of the body
@@ -265,24 +363,119 @@ struct ChatExtrasTests {
         let db = try TestDatabase.make()
         try TestDatabase.insertAccount(db, id: Self.accountId, email: "acc1@example.com")
         try TestDatabase.insertFolder(db, name: "INBOX", path: "INBOX", role: .inbox, accountId: Self.accountId)
-        let staged = NSEDataBridge.StagedMessage(
-            id: "acc1:m-1", accountId: Self.accountId, accountEmail: "acc1@example.com", provider: "imap",
-            messageId: "m-1", rfc822MessageId: "staged@example.com", threadId: nil, folderPath: "INBOX",
-            subject: "Plans", senderName: "Alex", senderEmail: "alex@example.com", snippet: "snippet",
-            date: Date().addingTimeInterval(-3600).timeIntervalSince1970,
-            to: "acc1@example.com", cc: "", bcc: "", replyTo: nil, inReplyTo: nil, references: [],
-            isRead: false, isFlagged: false, hasAttachments: true, isReplied: false, isForwarded: false,
-            providerLabels: [],
-            summaryBlurb: nil, summaryTodos: nil, actionTag: nil,
-            reminderDate: nil, reminderTime: nil, reminderContent: nil,
-            processedAt: Date().timeIntervalSince1970, aiCompleted: false, notified: false,
-            htmlContent: "<p>Plans</p>", textContent: "Plans", attachmentsJSON: Self.attachmentsJSON(),
-            icsText: Self.ics, hasUnresolvedCIDs: false)
+        let staged = Self.staged(attachments: Self.attachments, icsText: Self.ics, hasUnresolvedCIDs: false)
         var fts: [NSEDataBridge.NSEFTSBodyItem] = []
         try db.write { conn in _ = try NSEDataBridge.insertNewHeaderFromStaging(staged, db: conn, ftsBatch: &fts) }
         let id = MessageIdentity.headerId(accountId: Self.accountId, folderPath: "INBOX", messageId: "m-1")
         let stored = try #require(try db.read { try ChatExtras.storedValue($0, headerId: id) })
         #expect(ChatExtras.decoded(stored) == ChatExtras.make(attachments: Self.attachments, icsText: Self.ics))
+    }
+
+    @Test("A body fetch confirmed empty stores the value of the body it writes: its attachment list, or {}",
+          arguments: [true, false])
+    func theConfirmedEmptyFetchStoresTheValue(withAttachments: Bool) async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        let emailId = email.id
+        try await pool.write { db in
+            try email.insert(db)
+            // Two misses already: this fetch confirms the email empty.
+            try db.execute(sql: "UPDATE messageHeader SET emptyFetchCount = 2 WHERE id = ?", arguments: [emailId])
+        }
+        // An invite whose calendar part never resolved keeps its attachment list; an empty
+        // email has none.
+        let listed = withAttachments ? Self.attachments : []
+        let result = await Self.fetch(
+            email, html: "", attachments: listed, icsText: nil, plainText: nil,
+            hasAttachments: withAttachments, hasUnresolvedICS: withAttachments)
+        guard case .confirmedEmpty = result else {
+            Issue.record("setup: the fetch did not confirm the email empty: \(result)")
+            return
+        }
+
+        let expected = ChatExtras.make(attachments: listed, icsText: nil)
+        let stored = try #require(try Self.storedValue(pool, emailId))
+        #expect(ChatExtras.decoded(stored) == expected)
+        if withAttachments {
+            let after = try await Self.extrasAfterCleanup(pool, email)
+            #expect(after?.attachmentNames == expected.chips?.map(\.filename), "the chips after a cleanup")
+            #expect(after?.moreAttachments == expected.moreAttachments)
+        } else {
+            #expect(stored == "{}", "computed, nothing to show")
+        }
+    }
+
+    @Test("A refetch that replaces the body replaces the value; a fetch whose insert a kept body ignores leaves it")
+    func theValueFollowsTheStoredBody() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let email = Self.header("1")
+        let emailId = email.id
+        try await pool.write { try email.insert($0) }
+        let first = await Self.fetch(email, html: "<p>Hi</p>", attachments: [], icsText: nil, plainText: "Hi", hasAttachments: false)
+        guard case .success = first else {
+            Issue.record("setup: the first fetch did not store the body: \(first)")
+            return
+        }
+        #expect(try Self.storedValue(pool, emailId) == "{}", "setup: the first body has nothing to show")
+
+        // A second fetch that does not replace: its insert is ignored and the kept body's value stays.
+        let ignored = await Self.fetch(email, html: "<p>Plans</p>")
+        guard case .success = ignored else {
+            Issue.record("setup: the second fetch failed: \(ignored)")
+            return
+        }
+        #expect(try Self.bodyHTML(pool, emailId) == "<p>Hi</p>", "precondition: the kept body is unchanged")
+        #expect(try Self.storedValue(pool, emailId) == "{}", "the value still describes the kept body")
+
+        // A refetch that replaces the body (pull to refresh) replaces the value with it.
+        let replaced = await Self.fetch(email, html: "<p>Plans</p>", replace: true)
+        guard case .success = replaced else {
+            Issue.record("setup: the replacing fetch failed: \(replaced)")
+            return
+        }
+        #expect(try Self.bodyHTML(pool, emailId) == "<p>Plans</p>", "precondition: the body was replaced")
+        let stored = try #require(try Self.storedValue(pool, emailId))
+        #expect(ChatExtras.decoded(stored) == ChatExtras.make(attachments: Self.attachments, icsText: Self.ics))
+        Self.expectFixtureExtras(try await Self.extrasAfterCleanup(pool, email), "after the replacing fetch and a cleanup")
+    }
+
+    @Test("The extension writes no value for a body it drops for unresolved images, and never over the app's")
+    func theExtensionNeverOverwritesTheAppsValue() throws {
+        let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db, id: Self.accountId, email: "acc1@example.com")
+        try TestDatabase.insertFolder(db, name: "INBOX", path: "INBOX", role: .inbox, accountId: Self.accountId)
+        let id = MessageIdentity.headerId(accountId: Self.accountId, folderPath: "INBOX", messageId: "m-1")
+        let other = [AttachmentInfo(filename: "other.pdf", contentType: "application/pdf", section: "2", size: 10, encoding: "base64")]
+        var fts: [NSEDataBridge.NSEFTSBodyItem] = []
+
+        // 1. The extension's body has unresolved images: dropped, and so is its value.
+        let unresolved = Self.staged(attachments: other, icsText: nil, hasUnresolvedCIDs: true)
+        try db.write { conn in _ = try NSEDataBridge.insertNewHeaderFromStaging(unresolved, db: conn, ftsBatch: &fts) }
+        let headerStored = try db.read { conn in try MessageHeader.fetchOne(conn, key: id) != nil }
+        #expect(headerStored, "precondition: the header is stored")
+        let bodyAfterDrop = try db.read { conn in try MessageBody.fetchOne(conn, key: ContentKey(rawValue: id)) }
+        #expect(bodyAfterDrop == nil, "precondition: the body is dropped")
+        let valueAfterDrop = try db.read { conn in try ChatExtras.storedValue(conn, headerId: id) }
+        #expect(valueAfterDrop == nil, "no value without its body")
+
+        // 2. The app's fetch stores its body and value.
+        let appValue = ChatExtras.make(attachments: Self.attachments, icsText: Self.ics)
+        try db.write { conn in try Self.insertBodyAndExtras(conn, headerId: id) }
+
+        // 3. The extension merges a resolved copy: its body insert is ignored, so is its value.
+        let resolved = Self.staged(attachments: other, icsText: nil, hasUnresolvedCIDs: false)
+        try db.write { conn in _ = try NSEDataBridge.insertNewHeaderFromStaging(resolved, db: conn, ftsBatch: &fts) }
+        let valueAfterMerge = try db.read { conn in try ChatExtras.storedValue(conn, headerId: id) }
+        let stored = try #require(valueAfterMerge)
+        #expect(ChatExtras.decoded(stored) == appValue, "the app's card stays")
     }
 
     // MARK: - 3. Not computed, and nothing to show
@@ -408,6 +601,37 @@ struct ChatExtrasTests {
         #expect(try Self.storedValue(pool, droppedMigrated.id) == nil, "not carried with a dropped body")
         let context = await ChatThreadContext.load(members: [migrated], pool: PrioritizedDatabase(pool: pool))
         Self.expectFixtureExtras(context.extras[migrated.id], "after the re-key")
+    }
+
+    @Test("A duplicate merge gives the survivor the value of the body it keeps")
+    func aDuplicateMergeCarriesTheValue() async throws {
+        let (pool, dir, previous) = try Self.makeDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        // Two rows of one Archive message: the survivor under the canonical key with no body and
+        // no value, a duplicate under another key with the body and its value.
+        let survivor = Self.header("7", folder: "Archive")
+        var duplicate = Self.header("7", folder: "Archive")
+        duplicate.id = MessageIdentity.headerId(accountId: Self.accountId, folderPath: "INBOX", messageId: "7")
+        let duplicateRow = duplicate
+        try await pool.write { db in
+            try survivor.insert(db)
+            try duplicateRow.insert(db)
+            try Self.insertBodyAndExtras(db, headerId: duplicateRow.id)
+        }
+
+        let kept = try await pool.write { db in
+            try SyncEngine.canonicalizeLocalRows(
+                accountId: Self.accountId, folderPath: "Archive", folderId: survivor.folderId,
+                messageId: "7", isInInbox: false, windowMode: .date, sourceBoundEpoch: nil,
+                incomingRfc822Identity: nil, db: db
+            ).row?.id
+        }
+        #expect(kept == survivor.id, "precondition: the canonical row survives")
+        #expect(try Self.bodyExists(pool, survivor.id), "precondition: the duplicate's body moved to it")
+        Self.expectFixtureExtras(try await Self.extrasAfterCleanup(pool, survivor), "after the merge and a cleanup")
     }
 
     // MARK: - 5. Whole-record writes

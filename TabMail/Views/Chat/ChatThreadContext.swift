@@ -27,15 +27,46 @@ struct ChatMemberExtras {
 /// it from the body (`calendarText`).
 struct ChatInvite: Codable, Equatable, Sendable {
     let title: String
-    let start: Date
+    /// A timed event's start and end, as instants, shown in the device's zone as the card is drawn.
+    let start: Date?
     let end: Date?
-    let isAllDay: Bool
+    /// An all-day event's first day and end day (the calendar file's own end, the day after the
+    /// last), as calendar dates in `dayFormat`: the same days in every time zone, where an instant
+    /// read at one zone's midnight would show the day before in a zone further west.
+    let startDay: String?
+    let endDay: String?
     /// The organizer, then each attendee once, by name or else address: the first
-    /// `ChatViewLayout.inviteNameCount`, more than the card's two lines hold.
+    /// `ChatViewLayout.inviteNameCount`.
     let people: [String]
+    /// How many people past `people`, shown as "and N more"; nil when none.
+    let morePeople: Int?
 
     enum CodingKeys: String, CodingKey {
-        case title = "t", start = "s", end = "e", isAllDay = "d", people = "p"
+        case title = "t", start = "s", end = "e", startDay = "sd", endDay = "ed", people = "p", morePeople = "m"
+    }
+
+    /// The calendar-date text of `startDay` and `endDay`.
+    static let dayFormat = "yyyy-MM-dd"
+
+    var isAllDay: Bool { startDay != nil }
+
+    /// The card's start and end to format in `zone`: an all-day event's days at that zone's
+    /// midnight, a timed event's instants as they are. Nil when neither is stored.
+    func shownTimes(in zone: TimeZone) -> (start: Date, end: Date)? {
+        if let startDay {
+            let format = FixedDateFormat.formatter(Self.dayFormat, timeZone: zone)
+            guard let first = format.date(from: startDay) else { return nil }
+            return (first, endDay.flatMap { format.date(from: $0) } ?? first)
+        }
+        guard let start else { return nil }
+        return (start, end ?? start)
+    }
+
+    /// The people line: the names, then "and N more" for the rest.
+    var peopleLine: String {
+        let names = people.joined(separator: ", ")
+        guard let morePeople, morePeople > 0 else { return names }
+        return "\(names) and \(morePeople) more"
     }
 
     /// The calendar file holds an event the user can add: a request with a start time. Replies,
@@ -52,9 +83,20 @@ struct ChatInvite: Codable, Equatable, Sendable {
             let name = attendee.name.isEmpty ? attendee.email : attendee.name
             if !names.contains(name) { names.append(name) }
         }
+        let shown = Array(names.prefix(ChatViewLayout.inviteNameCount))
+        let more = names.count - shown.count
+        if parsed.isAllDay {
+            // The parser reads a date-only value at the device zone's midnight; the same zone,
+            // now, gives back its calendar date.
+            let format = FixedDateFormat.formatter(dayFormat, timeZone: .current)
+            return ChatInvite(
+                title: parsed.title, start: nil, end: nil,
+                startDay: format.string(from: start), endDay: parsed.endDate.map { format.string(from: $0) },
+                people: shown, morePeople: more > 0 ? more : nil)
+        }
         return ChatInvite(
-            title: parsed.title, start: start, end: parsed.endDate, isAllDay: parsed.isAllDay,
-            people: Array(names.prefix(ChatViewLayout.inviteNameCount)))
+            title: parsed.title, start: start, end: parsed.endDate, startDay: nil, endDay: nil,
+            people: shown, morePeople: more > 0 ? more : nil)
     }
 
     /// The email's calendar file, for Add to Calendar: from its cached body, or, when a cleanup
@@ -131,9 +173,15 @@ struct ChatThreadContext {
                 var notComputed: [String] = []
                 for row in stored {
                     let id: String = row["id"]
-                    if let json: String = row[ChatExtras.columnName] {
-                        if let extras = ChatExtras.decoded(json) { context.show(extras, for: id) }
+                    let json: String? = row[ChatExtras.columnName]
+                    if let json, let extras = ChatExtras.decoded(json) {
+                        context.show(extras, for: id)
                     } else {
+                        // A value that does not decode (written by another build, or damaged)
+                        // counts as not computed: read from the cached body, as NULL is.
+                        if json != nil, DebugModeManager.isLoggingEnabled() {
+                            BackgroundSyncLogger.logDebug("[ChatView] chat extras of \(id.prefix(12))… do not decode; reading the body")
+                        }
                         notComputed.append(id)
                     }
                 }

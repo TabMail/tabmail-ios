@@ -333,4 +333,34 @@ struct InboxNotificationObserverTests {
         guard rec.calls.count == 1 else { return }
         #expect(rec.calls[0].1 == "1")
     }
+
+    /// The chat's extras (`ChatExtras`) are written on the header in each body write; such a
+    /// statement never changes inbox membership, so it never reaches the observer.
+    @Test func chatExtrasWrites_areSkipped() async throws {
+        let (q, rec, observer) = try Self.makeWired()
+        let inboxId = try TestDatabase.insertMessageHeader(q, messageId: "1", isInInbox: true).id
+        let skipping = EventSpy(filter: { observer.observes(eventsOfKind: $0) })
+        let everything = EventSpy(filter: { $0.tableName == MessageHeader.databaseTableName })
+        try await q.write { db in
+            db.add(transactionObserver: skipping)
+            db.add(transactionObserver: everything)
+        }
+        let extras = ChatExtras.make(
+            attachments: [AttachmentInfo(filename: "a.pdf", contentType: "application/pdf", section: "2", size: 1, encoding: nil)],
+            icsText: nil)
+        try await q.write { db in try ChatExtras.write(db, headerId: inboxId, extras: extras) }
+        try await q.write { db in try ChatExtras.setStoredValue(db, nil, headerId: inboxId) }
+        let skippedDelivered = skipping.delivered
+        let allDelivered = everything.delivered
+
+        try await q.write { db in
+            try db.execute(sql: "UPDATE messageHeader SET isInInbox = 0, chatExtrasJSON = NULL WHERE id = ?",
+                           arguments: [inboxId])
+        }
+        let afterExit = skipping.delivered
+        #expect(skippedDelivered.isEmpty, "the extras writes reached the observer: rowids \(skippedDelivered)")
+        #expect(allDelivered.count >= 2, "setup: the extras writes are messageHeader events: \(allDelivered.count)")
+        #expect(afterExit.count == 1, "a statement that also writes isInInbox is delivered: \(afterExit)")
+        #expect(rec.calls.count == 1, "and the exit clears its notification")
+    }
 }

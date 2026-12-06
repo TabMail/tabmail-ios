@@ -627,6 +627,34 @@ struct ChangeApplyTests {
         }
     }
 
+    /// The chat's chips and invite (`ChatExtras`) travel with the body they describe (`BodyCarry`),
+    /// also when a cleanup took the body before the copy arrived.
+    @Test("A Drafts insert that replaces the placeholder carries its chat extras with its body",
+          arguments: [false, true])
+    func draftsPlaceholderCarriesChatExtras(bodyTakenFirst: Bool) async throws {
+        try await Self.withWorld { w in
+            try w.insertRow("local-draft", in: w.draftsId, path: "Drafts")
+            let oldId = MessageIdentity.headerId(accountId: w.accountId, folderPath: "Drafts", messageId: "local-draft")
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE messageHeader SET rfc822MessageId = ? WHERE id = ?", arguments: [Self.rfc("srv-draft"), oldId])
+                try ChatExtrasTests.insertBodyAndExtras(db, headerId: oldId)
+                if bodyTakenFirst {
+                    try db.execute(sql: "DELETE FROM messageBody WHERE id = ?", arguments: [oldId])
+                }
+            }
+            let draftsId = w.draftsId
+            await w.script([{ _, request in
+                Self.tracked(request, records: [draftsId: [ChangeRecord(header: Self.info("srv-draft"))]])
+            }])
+            try await w.pass()
+            let rows = try await w.pool.read { db in try MessageHeader.filter(Column("folderId") == w.draftsId).fetchAll(db) }
+            guard rows.count == 1 else { Issue.record("expected one Drafts row, got \(rows.count)"); return }
+            #expect(rows[0].id != oldId, "precondition: the copy replaced the placeholder")
+            let after = try await ChatExtrasTests.extrasAfterCleanup(w.pool, rows[0])
+            ChatExtrasTests.expectFixtureExtras(after, "the copy, after a cleanup")
+        }
+    }
+
     // MARK: - Failure, refusal, candidate
 
     @Test("A failed read applies the removals it has, keeps the cursor and throws")

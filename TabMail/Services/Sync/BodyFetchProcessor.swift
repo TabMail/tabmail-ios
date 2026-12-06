@@ -644,12 +644,19 @@ enum BodyFetchProcessor {
                 // Third+ empty fetch — confirmed empty. Write empty body for UI and set flags.
                 do {
                     try await dbPool.write { db in
+                        // The chat's value describes the stored body: written only when this
+                        // body write lands (`ChatExtras.write`).
+                        let bodyStored: Bool
                         if replaceExistingBody {
                             try bodyToInsert.save(db)
+                            bodyStored = true
                         } else {
                             try bodyToInsert.insert(db, onConflict: .ignore)
+                            bodyStored = db.changesCount > 0
                         }
-                        try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
+                        if bodyStored {
+                            try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
+                        }
                         try db.execute(
                             sql: """
                                 UPDATE messageHeader
@@ -705,13 +712,18 @@ enum BodyFetchProcessor {
         replaceExistingBody: Bool,
         db: Database
     ) throws {
-        try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
+        // The chat's value describes the stored body: written only when this body write lands
+        // (`ChatExtras.write`); an insert a kept body ignores leaves that body's value.
         guard replaceExistingBody else {
             try body.insert(db, onConflict: .ignore)
+            if db.changesCount > 0 {
+                try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
+            }
             return
         }
 
         try body.save(db)
+        try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
         // Keep the old body visible until the complete replacement is durable.
         // The existing FTS tail reconfirms bodyComplete after indexing succeeds.
         try db.execute(

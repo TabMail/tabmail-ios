@@ -4824,7 +4824,7 @@ final class AppDatabase: Sendable {
             "v119_addMessageHeaderChatExtras", foreignKeyChecks: .immediate
         ) { db in
             try db.alter(table: "messageHeader") { t in
-                t.add(column: ChatExtras.columnName, .text)
+                t.add(column: "chatExtrasJSON", .text)
             }
         }
     }
