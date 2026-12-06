@@ -466,13 +466,15 @@ extension ChatThreadViewLifecycleTests {
     func theSummaryGateRunsOneWatch() async throws {
         let runs = WatchRuns()
         let gate = ChatThreadView.ScreenGate()
-        gate.show(true, work: [runs.follow])
-        gate.show(true, work: [runs.follow])
-        try await Self.pollWatch { runs.started >= 1 }
+        // Three pieces of work, as the chat's (summaries, outbox replies, context): each runs once.
+        let work: [@MainActor () async -> Void] = [runs.follow, runs.follow, runs.follow]
+        gate.show(true, work: work)
+        gate.show(true, work: work)
+        try await Self.pollWatch { runs.started >= 3 }
         try await Task.sleep(for: .milliseconds(200))
-        #expect(runs.started == 1, "a chat shown again keeps its one watch")
-        #expect(runs.running == 1, "the watch runs while the chat is shown")
-        gate.show(false, work: [runs.follow])
+        #expect(runs.started == 3, "a chat shown again keeps its one run of each")
+        #expect(runs.running == 3, "all of it runs while the chat is shown")
+        gate.show(false, work: work)
         try await Self.pollWatch { runs.running == 0 }
         #expect(runs.running == 0, "a chat that leaves the screen has no watch running")
     }
@@ -501,9 +503,9 @@ extension ChatThreadViewLifecycleTests {
     func aGoneSummaryGateEndsItsWatch() async throws {
         let runs = WatchRuns()
         var gate: ChatThreadView.ScreenGate? = ChatThreadView.ScreenGate()
-        gate?.show(true, work: [runs.follow])
-        try await Self.pollWatch { runs.running == 1 }
-        #expect(runs.running == 1, "control: the watch runs while the chat is shown")
+        gate?.show(true, work: [runs.follow, runs.follow, runs.follow])
+        try await Self.pollWatch { runs.running == 3 }
+        #expect(runs.running == 3, "control: all of it runs while the chat is shown")
         gate = nil
         try await Self.pollWatch { runs.running == 0 }
         #expect(runs.running == 0, "the chat's going ends its watch")
