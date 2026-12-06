@@ -32,9 +32,12 @@ struct ComposeForwardThreadingWiringTests {
         text.components(separatedBy: needle).count - 1
     }
 
-    /// `send()`'s body, from its declaration to the next `private func`.
+    /// `send`'s body, from its declaration to the next `private func`. Found by
+    /// name, not by its parameter list, so a new parameter does not break the
+    /// fence; there is exactly one declaration.
     private static func sendBody(_ text: String) throws -> String {
-        let start = try #require(text.range(of: "private func send() async {"))
+        try #require(count("private func send(", in: text) == 1, "ComposeView declares one send")
+        let start = try #require(text.range(of: "private func send("))
         let end = try #require(text[start.upperBound...].range(of: "private func "))
         return String(text[start.lowerBound..<end.lowerBound])
     }
