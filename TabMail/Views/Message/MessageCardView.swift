@@ -185,7 +185,10 @@ struct MessageCardView: View {
         .opacity(isSelected ? 1.0 : 0.4)
         .background(
             GeometryReader { geo in
-                let frame = geo.frame(in: .named("messageList"))
+                // Window space, compared with the list's visible band in the window
+                // (`MessageDetailView.ListBand`): a `List` row does not see a coordinate space
+                // named on the `List`, so a named space read the window's anyway.
+                let frame = geo.frame(in: .global)
                 Color.clear.preference(
                     key: CardVisibilityKey.self,
                     value: expanded ? [CardVisibility(id: message.id, minY: frame.minY, maxY: frame.maxY)] : []

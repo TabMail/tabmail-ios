@@ -43,9 +43,18 @@ struct MessageDetailView: View {
     /// The chat's card only: whether its email's subject has scrolled away, so the card shows its
     /// collapsed header (`ChatCardCollapsedHeader`).
     @State private var cardSubjectScrolledAway = false
-    /// The email list's visible top in the window (its top edge below its top safe area), which
-    /// the chat's card compares its subject's bottom with (`FocusedCardSubjectBottomKey`).
-    @State private var cardListTop: CGFloat = 0
+    /// The email list's visible band in the window (`ListBand`). The chat's card compares its
+    /// subject's bottom with its top (`FocusedCardSubjectBottomKey`), and the current card is the
+    /// expanded card with the most of its frame inside it (`CardVisibilityKey`); both keys report
+    /// window coordinates, as a `List` row reads them.
+    @State private var listBand = ListBand(top: 0, bottom: 900)
+
+    /// The email list's visible band in the window: from its top edge below its top safe area to
+    /// its bottom edge above its bottom safe area.
+    struct ListBand: Equatable {
+        let top: CGFloat
+        let bottom: CGFloat
+    }
     @State private var agentToast: AgentToastPayload?
     @State private var agentToastDismiss: Task<Void, Never>?
     @State private var openAnchorGate = MessageDetailOpenAnchorGate()
@@ -563,7 +572,6 @@ struct MessageDetailView: View {
                 .refreshable {
                     await viewModel.refetchBody()
                 }
-                .coordinateSpace(name: "messageList")
                 // Drive ScrollFreezeGate: while the user pans/decelerates,
                 // AutoSizingHTMLView defers APPLYING changed WKWebView height
                 // measurements (a row resizing mid-gesture makes List
@@ -585,11 +593,11 @@ struct MessageDetailView: View {
                 }
                 .background(GeometryReader { geo in Color.clear.onAppear { listHeight = geo.size.height }.onChange(of: geo.size.height) { _, h in listHeight = h } })
                 .onPreferenceChange(CardVisibilityKey.self) { cards in
-                    // Pick the card with the most visible area in the viewport.
-                    let viewportMax = listHeight
+                    // Pick the card with the most visible area in the list's visible band.
+                    let band = listBand
                     guard let best = cards.max(by: {
-                        let i1 = max(0, min($0.maxY, viewportMax) - max($0.minY, 0))
-                        let i2 = max(0, min($1.maxY, viewportMax) - max($1.minY, 0))
+                        let i1 = max(0, min($0.maxY, band.bottom) - max($0.minY, band.top))
+                        let i2 = max(0, min($1.maxY, band.bottom) - max($1.minY, band.top))
                         return i1 < i2
                     }) else { return }
                     guard best.id != chatContextMessage?.id else { return }
@@ -645,9 +653,12 @@ struct MessageDetailView: View {
                 .modifier(ChatCardSwipeToClose(isOn: isChatCard, stableId: message.stableId))
                 // The chat's card only: once its email's subject has scrolled up out of the list,
                 // the header collapses to one line of sender and time above the scrolling body.
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY + $0.safeAreaInsets.top } action: { cardListTop = $0 }
+                .onGeometryChange(for: ListBand.self) { proxy in
+                    let frame = proxy.frame(in: .global)
+                    return ListBand(top: frame.minY + proxy.safeAreaInsets.top, bottom: frame.maxY - proxy.safeAreaInsets.bottom)
+                } action: { listBand = $0 }
                 .onPreferenceChange(FocusedCardSubjectBottomKey.self) { bottom in
-                    let away = isChatCard && (bottom.map { $0 <= cardListTop } ?? false)
+                    let away = isChatCard && (bottom.map { $0 <= listBand.top } ?? false)
                     if away != cardSubjectScrolledAway { cardSubjectScrolledAway = away }
                 }
                 .overlay(alignment: .top) {
