@@ -49,6 +49,20 @@ enum ChatSwipe {
         return memberIds
     }
 
+    /// A read or unread swipe on an inbox row, collapsed or one row of an expanded thread, acts on
+    /// the row's email and its copies in the row's group (one email delivered twice, to two of the
+    /// user's addresses, is shown once): each in the row's state goes to the other, each by its own
+    /// row, as the email screen's and the chat's read actions do (`MessageDetailViewModel.setRead`).
+    /// A copy is a member carrying the row's Message-ID; the Message-ID picks only among the rows
+    /// already in the group (ADR-IOS-068 D4), and a row without one has no copies. Read on a
+    /// collapsed chat with the chat view on reads all of it first (`inboxReadIds`).
+    static func inboxToggleIds(row: MessageSnapshot, members: [MessageSnapshot]) -> [String] {
+        guard let messageId = row.rfc822MessageId, !messageId.isEmpty else { return [row.id] }
+        return [row.id] + members.filter {
+            $0.id != row.id && $0.isRead == row.isRead && $0.rfc822MessageId == messageId
+        }.map(\.id)
+    }
+
     /// Where a let-go swipe goes.
     enum Settle: Equatable { case closed, open, full }
 

@@ -55,6 +55,8 @@ final class MessageDetailViewModel {
     /// (`ThreadDetection.related`), from the same load: another folder's or account's copy, the
     /// opened email's included. Shown nowhere; the chat acts on them with the email it shows.
     private(set) var threadCopies: [MessageHeader] = []
+    /// The copies of the opened email the email screen's open has read (`noteOpenedCopies`).
+    @ObservationIgnored private var notedOpenedCopyIds = Set<String>()
 
     /// Every row the chat loaded: the opened email, the thread's emails and their copies. A
     /// whole-chat action acts on exactly these, each by its own id, never on whatever else shares
@@ -2271,6 +2273,7 @@ final class MessageDetailViewModel {
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `InboxViewModel.toggleRead`'s doc comment.
         manager.registerGestureIntent(id: message.id, .isRead(target: newIsRead, baseline: wasRead))
+        setCopiesRead(of: message, isRead: newIsRead)
     }
 
     /// Returns false when the archive was a no-op (no archive folder, or the
@@ -2873,6 +2876,37 @@ final class MessageDetailViewModel {
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `InboxViewModel.toggleRead`'s doc comment.
         manager.registerGestureIntent(id: msg.id, .isRead(target: newIsRead, baseline: wasRead))
+        setCopiesRead(of: msg, isRead: newIsRead)
+    }
+
+    /// The copies of `msg` the thread loaded (`threadCopies`): one email delivered twice, to two of
+    /// the user's addresses, is shown once and read or unread together. A copy carries `msg`'s
+    /// Message-ID, which picks only among the rows the thread already loaded (ADR-IOS-068 D4); an
+    /// email without one has no copies.
+    private func copies(of msg: MessageHeader) -> [MessageHeader] {
+        guard let messageId = msg.rfc822MessageId, !messageId.isEmpty else { return [] }
+        return threadCopies.filter { $0.id != msg.id && $0.rfc822MessageId == messageId }
+    }
+
+    /// Sets the copies of `msg` to `isRead`, each by its own row, on screen and through the same
+    /// gesture intent as `msg` (a copy already in that state records nothing).
+    private func setCopiesRead(of msg: MessageHeader, isRead: Bool) {
+        for copy in copies(of: msg) where copy.isRead != isRead {
+            if let idx = threadCopies.firstIndex(where: { $0.id == copy.id }) {
+                threadCopies[idx].isRead = isRead
+            }
+            manager.registerGestureIntent(id: copy.id, .isRead(target: isRead, baseline: copy.isRead))
+        }
+    }
+
+    /// The email screen's open reads the opened email's copies too, once each, as the thread loads
+    /// them (it loads after the open): `MessageDetailView` calls this whenever `threadCopies`
+    /// changes, and on its first frame. A copy the user read or unread since keeps that state.
+    func noteOpenedCopies() {
+        guard let message else { return }
+        for copy in copies(of: message) where notedOpenedCopyIds.insert(copy.id).inserted {
+            markReadIfNeeded(copy)
+        }
     }
 
     /// Sets each email's read state (the chat's "Unread from here" / "Read up to here"), on
