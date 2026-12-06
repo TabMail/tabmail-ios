@@ -69,9 +69,9 @@ struct IMAPCredPayload: Codable {
 
 enum IMAPCredCrypto {
     /// The IMAP push proxy's public key: raw X-Wing (1216 bytes), base64. Not a secret.
-    /// Empty until the key run prints the production key: no build may seal before
-    /// then, and `shippedProxyKeySeals` fails until it is set.
-    static let proxyPublicKey = ""
+    /// The production key, key id `8df8270fdcb94a99` (first 8 bytes of its SHA-256);
+    /// `shippedProxyKeySeals` pins both its length and that id.
+    static let proxyPublicKey = "e2EWPsvIx5wWnlV597KBtAxQkDKa3QSOERqx49uppcrAblKY+iqKiJpUzxWsueonpkDBlDCW42t9n7PFLUhXAVUbOcZ+CoNx1/mahAbLsNeLGBgXhviG8wpQ09JzJBq/yPsjNZdJZZF991uavwAaxRhJp2CqL6siZvoInmoNBatjhBGvYIlLNbCTqzMUPodBIsSsX2WAn6FycbZ5aGR86Nix3SsTlJcCyQpGc1YDAusP/XwUm6l29pZPbFLK7IQxEhqogfJ5pVSJjdrDqHxi/gVLhmKvi1DFzTqTP1nM6gqncZKAJRpg4+hB7iU5n2PM0oUO1fiGXjM7xTQSOpgEynpyjSOOKSQS1UAbUXt3cDsV8FwI3OyrkXeECSKoYBkNYBkulkZfs9h5KySRaGs+IWK5J5goIFdr4mwx+yum41Gvn2gBYJhsoqCWhgFsSARacVKY2qowHYJjrXweSKa+Iaw5SbBLOfxHa3I3H7u8EWi8ynXLfKdfFFwCirQyCLpdNeYuWpnA1vTBnqeQxCClLEVqgpKz+OA1YcgNRDp6slpnLySjIHBcG0oo4PuYK+gv3/tCFJyoS7BVOyB/qAd+5wieM0SeY7RapeQUjxGTyZEmQlrHp6tYXRBRBVeYeWGRi8Bme+h6EbEKnrhHFllWSChSphCl2beQzLhHBgW53lAHOIM4P2oYBfk+6iqbT+JYHhwGWGZp63oIEiM6HJo9ZXh2zTiNYatQ1qoV1slb/LlmKFoj2ZTLBLABI2NUJgcwuRVeqwqeL7M8HsUQ15Q2HEhkuEpnXXHKVxuWZ2MMakqWcMsvDodGZsh/Q4oMsUar+ikYCwysyrdx6Re938TGNeCQtqJTUeGThFQhMaY5IjRbfmkaGfM2nEcuYzWcw0nD2ABD5Kc/m8a8R+zGnJhd6iMbSCFf/MoEifSqW9NPqfqnU1PFKQtyFWJ4dPqH4kNiGkrFVEZZ/3ticykDw6rNP5UJs2bOcsWYqIewmVyytgoU2WkAbvRMRik8dvAvsexNHvs+9BaF+WmoPvmkgLisFvFFyiysVlJsCjFmBlkZ8LVTCxRQJVoWYhOfkktHnKPGdPEJqWhS0hUvSMyMLul87ECeeusqbJWaN0LOGqOEbxVgITdI7yWwMig6LEBxfth5aLpB4tLL0vfPoodsaMEOv3IZIWVJDnJxEccZFRe94ea2NSQnVVd4OyltfonNiXdsPIqvpYsAzayFguw9yVcvdDJdLvgRgBUI4IOrSrq1wgnH2Ks3kTefxWdB5waC6Ddfx2kTf3QuwHBc61HAzkR5IpQYWJXNQzeBdssomAtWD5Bl5pDIj3XH4fw1mJNn9gmRFtu1nmgU8Oc9+UbFVbOX2qYclfIXWoIWhXQB3xeKQVlruviJhbFH15d2eDkQXEIQCsilF5kMU4Fpx5V281ipjdduxrs6i+BF8acm3XEiJtx0xaJismur33BAfMGAQhcFJSmP+OmZZuKeliRfsyLCDRawcTBHPqZJlOfDWJsxxhSSQbx9O+K97JYn5grJbUHCfd4ePHc7DcyAuaUNkmcvQkuTiUTHzzMZMVlrnrA9DDVKySQeCIAQCSSxIxlQPtLeJ60g2CrFK68QysA5m1wHcg=="
 
     /// The key `encrypt` seals to: the shipped proxy key. Only tests bind another,
     /// so both callers' real wiring can be opened with a synthetic key.

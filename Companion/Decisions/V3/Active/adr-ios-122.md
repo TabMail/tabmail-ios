@@ -51,7 +51,7 @@ the envelope moved to the hybrid X-Wing suite, because these are long-lived IMAP
 through the push worker, and an envelope recorded now could otherwise be opened later by a quantum
 computer. The proxy's key pair is a 32-byte X-Wing seed. One key type at a time:
 the app seals only `v4:`, and nothing seals `v3:` any more. The layout above is the one the proxy's
-opener reads, byte for byte. Until the production key pair exists, `proxyPublicKey` is empty and `shippedProxyKeySeals` fails, so no build can seal before then. A
+opener reads, byte for byte. `proxyPublicKey` holds the production key (key id `8df8270fdcb94a99`); until that key pair existed it was empty and `shippedProxyKeySeals` failed, so no build could seal before then. The test pins the key's decoded length (1216 bytes) and its key id. A
 hand-built ML-KEM-1024 + P-384 construction was rejected for the reason the first design rejected a
 hand-built ECDH + AES: HPKE is the standard and the platform ships X-Wing as its post-quantum suite.
 
