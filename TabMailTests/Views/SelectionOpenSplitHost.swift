@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import SwiftUI
-import UIKit
 @testable import TabMail
 
 /// What a `SelectionOpenSplitHost` shows: the email selected in its list, which opens it.
@@ -12,10 +11,6 @@ final class SelectionOpenModel {
     var selected: String?
     /// A screen pushed over the open, as the account page is (`pushedShowsAccount`).
     var showsAccount = false
-    /// How often the open got `onAppear` and `onDisappear`: a case reads that the split view sent
-    /// its disappear while the open stayed selected, which is the case's premise.
-    var appeared = 0
-    var disappeared = 0
 }
 
 /// An email opened as the iPhone's list opens it (ADR-IOS-054): a three-column
@@ -24,7 +19,9 @@ final class SelectionOpenModel {
 /// with the navigation's slot narrowed to that open, as `MailNavigationView` builds them. On the
 /// phone the collapsed split view sends a screen opened this way a disappear right after it
 /// appears and nothing after, while it stays on screen (ADR-IOS-054). Hosted here it does not send
-/// it by itself, so a case drives it (`sendSpuriousDisappear`).
+/// it by itself, and no UIKit appearance transition on any of the host's view controllers delivers
+/// it to SwiftUI, so a case sends it to the screen's own disappear handler
+/// (`sendSpuriousDisappear`).
 struct SelectionOpenSplitHost: View {
     @Bindable var model: SelectionOpenModel
     /// The list's rows, by email id.
@@ -35,8 +32,6 @@ struct SelectionOpenSplitHost: View {
     static let inbox = "inbox"
     /// What the screen pushed over the open shows.
     static let accountPage = "Account page"
-    /// What a shown email screen holds: the chat's field Send, the email screen's pill.
-    static let screenMarkers: Set<String> = ["chatSend", "chatPill"]
 
     var body: some View {
         NavigationSplitView {
@@ -52,8 +47,6 @@ struct SelectionOpenSplitHost: View {
                     .environment(\.chatNavigationSlot, ChatNavigationSlot(
                         kind: .detail, selectedMessageId: $model.selected, pushedMessageId: $pushedMessageId,
                         pushedShowsAccount: $model.showsAccount).opening([messageId]))
-                    .onAppear { model.appeared += 1 }
-                    .onDisappear { model.disappeared += 1 }
             } else {
                 Text("Select a Message")
             }
@@ -62,36 +55,11 @@ struct SelectionOpenSplitHost: View {
 }
 
 extension SelectionOpenSplitHost {
-    /// Sends the open a disappear while it stays selected and on screen, as the phone's collapsed
-    /// split view does right after the open (ADR-IOS-054): UIKit's appearance transition, with no
-    /// transition back, on the view controllers whose view holds one of `markers` (accessibility
-    /// identifiers), deepest first, until `fired` reads that the open got its disappear. Returns
-    /// the view controller that sent it, or nil with every one tried.
+    /// Sends the open the disappear the phone's collapsed split view sends right after the open,
+    /// while it stays selected and on screen (ADR-IOS-054): the screen runs its own disappear
+    /// handler (`chatScreenSpuriousDisappear`).
     @MainActor
-    static func sendSpuriousDisappear(
-        under root: UIViewController, showing markers: Set<String>, fired: @MainActor () -> Bool
-    ) async throws -> (sentBy: String?, tried: [String]) {
-        var holding: [(depth: Int, controller: UIViewController)] = []
-        var pending: [(depth: Int, controller: UIViewController)] = [(0, root)]
-        while let next = pending.popLast() {
-            let controller = next.controller
-            if controller.isViewLoaded, !markers.isDisjoint(with: HostedAccessibility.identifiers(in: controller.view)) {
-                holding.append(next)
-            }
-            pending.append(contentsOf: controller.children.map { (next.depth + 1, $0) })
-            if let presented = controller.presentedViewController { pending.append((next.depth + 1, presented)) }
-        }
-        var tried: [String] = []
-        for candidate in holding.sorted(by: { $0.depth > $1.depth }) {
-            let name = "\(type(of: candidate.controller))@\(candidate.depth)"
-            tried.append(name)
-            candidate.controller.beginAppearanceTransition(false, animated: false)
-            candidate.controller.endAppearanceTransition()
-            for _ in 0..<5 {
-                if fired() { return (name, tried) }
-                try await Task.sleep(for: .milliseconds(100))
-            }
-        }
-        return (nil, tried)
+    static func sendSpuriousDisappear() {
+        NotificationCenter.default.post(name: .chatScreenSpuriousDisappear, object: nil)
     }
 }

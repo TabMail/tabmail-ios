@@ -472,16 +472,10 @@ struct ChatThreadView: View {
             viewModel.isViewVisible = navigationSlot?.shows ?? true
             Task { await viewModel.loadBody() }
         }
-        .onDisappear {
-            appeared = false
-            // A disappear the navigation does not confirm is not the user leaving (ADR-IOS-054): the
-            // chat stays on screen. Leaving, the slot already reads that it no longer shows: the
-            // bindings are live, so this reads the navigation as it is now, as the chat goes.
-            if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ChatView] disappear slot=\(navigationSlot.map { "\($0.kind)" } ?? "none") onScreen=\(isOnScreen)")
-            }
-            if !isOnScreen { leftScreen() }
-        }
+        .onDisappear { disappeared() }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: .chatScreenSpuriousDisappear)) { _ in disappeared() }
+        #endif
         .onChange(of: isOnScreen) { _, shown in
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ChatView] onScreen=\(shown) slot=\(navigationSlot.map { "\($0.kind)" } ?? "none")")
@@ -1606,6 +1600,17 @@ struct ChatThreadView: View {
             fieldMessage = nil
         }
         agentCompose = req
+    }
+
+    /// The chat's disappear. One the navigation does not confirm is not the user leaving
+    /// (ADR-IOS-054): the chat stays on screen. Leaving, the slot already reads that it no longer
+    /// shows: the bindings are live, so this reads the navigation as it is now, as the chat goes.
+    private func disappeared() {
+        appeared = false
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[ChatView] disappear slot=\(navigationSlot.map { "\($0.kind)" } ?? "none") onScreen=\(isOnScreen)")
+        }
+        if !isOnScreen { leftScreen() }
     }
 
     /// The chat left the screen (`isOnScreen` turned false, or it went while off screen). Off

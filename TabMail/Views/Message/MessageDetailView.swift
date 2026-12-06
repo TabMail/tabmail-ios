@@ -121,6 +121,21 @@ struct MessageDetailView: View {
             || labelMenuMessage != nil
     }
 
+    /// The screen's disappear. One the navigation does not confirm is not the user leaving: the
+    /// screen stays on screen (ADR-IOS-054). Leaving, the slot already reads that it no longer
+    /// shows (its bindings are live).
+    private func disappeared() {
+        appeared = false
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[DetailRender] disappear slot=\(navigationSlot.map { "\($0.kind)" } ?? "none") onScreen=\(isOnScreen)")
+        }
+        if !isOnScreen { leftScreen() }
+        // Never leave the gate stuck frozen if the view goes away
+        // mid-scroll — it would freeze height application for every
+        // HTMLWebView process-wide.
+        ScrollFreezeGate.shared.end()
+    }
+
     /// This screen left the screen (`isOnScreen` turned false, or it went while off screen): a
     /// hidden VM must not pop a newer same-sentinel view when its abandoned ladder exhausts late
     /// (see `isViewVisible`'s doc). Safe to run twice.
@@ -311,20 +326,10 @@ struct MessageDetailView: View {
                     showAgentToast(response)
                 }
             }
-            .onDisappear {
-                appeared = false
-                // A disappear the navigation does not confirm is not the user leaving: the screen
-                // stays on screen (ADR-IOS-054). Leaving, the slot already reads that it no longer
-                // shows (its bindings are live).
-                if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[DetailRender] disappear slot=\(navigationSlot.map { "\($0.kind)" } ?? "none") onScreen=\(isOnScreen)")
-                }
-                if !isOnScreen { leftScreen() }
-                // Never leave the gate stuck frozen if the view goes away
-                // mid-scroll — it would freeze height application for every
-                // HTMLWebView process-wide.
-                ScrollFreezeGate.shared.end()
-            }
+            .onDisappear { disappeared() }
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: .chatScreenSpuriousDisappear)) { _ in disappeared() }
+            #endif
             .onChange(of: isOnScreen) { _, shown in
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[DetailRender] onScreen=\(shown) slot=\(navigationSlot.map { "\($0.kind)" } ?? "none")")

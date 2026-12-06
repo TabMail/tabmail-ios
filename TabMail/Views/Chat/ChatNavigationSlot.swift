@@ -73,3 +73,14 @@ extension EnvironmentValues {
         set { self[ChatNavigationSlotKey.self] = newValue }
     }
 }
+
+#if DEBUG
+extension Notification.Name {
+    /// Test seam, debug builds only: every `ChatThreadView` and `MessageDetailView` on screen runs
+    /// its own disappear handler, as for the disappear the iPhone's collapsed split view sends a
+    /// screen opened by the selection right after it appears (ADR-IOS-054). A hosted split view
+    /// does not send that disappear, and no UIKit appearance transition a test can run delivers it
+    /// to SwiftUI, so the tests send it here.
+    static let chatScreenSpuriousDisappear = Notification.Name("chatScreenSpuriousDisappear")
+}
+#endif

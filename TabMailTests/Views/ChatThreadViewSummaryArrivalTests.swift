@@ -183,13 +183,11 @@ extension ChatThreadViewLifecycleTests {
         #expect(labels().contains { $0.hasSuffix("said: Older note 1.") }, "control: the chat shows: \(labels().prefix(12))")
         if arrival == .openedBySelection {
             // The phone's collapsed split view sends the open a disappear right after it appears, and
-            // nothing after; hosted, it sends none by itself, so it is sent here.
-            let sent = try await SelectionOpenSplitHost.sendSpuriousDisappear(
-                under: controller, showing: SelectionOpenSplitHost.screenMarkers, fired: { selectionOpen.disappeared >= 1 })
+            // nothing after; hosted, it sends none by itself, so the screen's own handler runs it here.
+            SelectionOpenSplitHost.sendSpuriousDisappear()
             try await Task.sleep(for: .milliseconds(300))
-            // The case's premise: the open got its disappear while it stayed selected.
-            #expect(selectionOpen.disappeared >= 1 && selectionOpen.selected == headers[0].id,
-                    "control: the open got its disappear (appeared \(selectionOpen.appeared), disappeared \(selectionOpen.disappeared); sent by \(sent.sentBy ?? "none"), tried \(sent.tried))")
+            // The case's premise: the open stays selected after its disappear.
+            #expect(selectionOpen.selected == headers[0].id, "control: the open is still the selected one")
         }
         try await Task.sleep(for: .seconds(2))
         #expect(labels().contains { $0.hasSuffix("said: Lunch 2, summarizing") },
