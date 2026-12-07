@@ -1400,6 +1400,13 @@ struct ChatThreadViewLifecycleTests {
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(300))
+        // A row moves to another folder, as a local move does: what the chat offers is read again,
+        // and the chat renders again, still with nothing read on the main thread.
+        viewModel.threadMessages[0].folderId = MessageIdentity.folderId(accountId: Self.account, folderPath: "Drafts")
+        viewModel.threadMessages[0].folderPath = "Drafts"
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
         let rendered = ContinuousClock.now - start
         await gate.release()
         #expect(!gate.timedOut, "the test released the reader, not the hold's limit: no render waited on it")

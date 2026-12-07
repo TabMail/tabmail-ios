@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -661,6 +662,12 @@ struct MessageDetailThreadActionTests {
         notOffered.threadMessages = [sent]
         await notOffered.chatInboxCopyRead?.value
         #expect(!notOffered.chatHasInboxCopy, "once it leaves, no Archive is offered")
+        // A row moved in place, as a local move does: the answer follows its new folder.
+        guard offered.threadMessages.count == 2 else { Issue.record("control: two thread rows"); return }
+        offered.threadMessages[1].folderId = "acc1:\(Self.archivePath)"
+        offered.threadMessages[1].folderPath = Self.archivePath
+        await offered.chatInboxCopyRead?.value
+        #expect(!offered.chatHasInboxCopy, "the Inbox email moved to Archive: no Archive is offered")
 
         // Every folder read fails, as it does on a database error: no Archive is offered.
         try await pool.write { try $0.execute(sql: "ALTER TABLE folder RENAME TO folderUnreadable") }
@@ -671,6 +678,116 @@ struct MessageDetailThreadActionTests {
         let readable = openChat(pool, focused: filed, others: [sent, inbox])
         await readable.chatInboxCopyRead?.value
         #expect(readable.chatHasInboxCopy, "control: readable roles offer it again")
+    }
+
+    @Test("A one-email chat offers Archive by its opened email alone, and follows the opened email when another replaces it")
+    @MainActor
+    func openedEmailAloneDecidesArchive() async throws {
+        let (pool, dir, previous) = try makeEnv()
+        defer { teardown(previous: previous, pool: pool, dir: dir) }
+
+        let inbox = try insertHeader(pool, messageId: "alone-inbox")
+        let filed = try insertHeader(pool, messageId: "alone-filed", folderPath: Self.projectsPath, isRead: true)
+        // The thread load finds no other email, so only the opened email is set.
+        let vm = MessageDetailViewModel(messageId: inbox.id, dbPool: pool, fetchBodyOverride: { _ in })
+        vm._testSeedMessage(inbox)
+        await vm.chatInboxCopyRead?.value
+        #expect(vm.chatRows.map(\.id) == [inbox.id], "control: the chat is the opened email alone")
+        #expect(vm.chatHasInboxCopy, "an opened Inbox email alone offers Archive")
+
+        vm._testSeedMessage(filed)
+        await vm.chatInboxCopyRead?.value
+        #expect(vm.chatRows.map(\.id) == [filed.id], "control: the chat is the new opened email alone")
+        #expect(!vm.chatHasInboxCopy, "an opened email filed elsewhere offers no Archive")
+    }
+
+    @Test("A chat opened on a label offers Archive when its Inbox copy is only a hidden copy")
+    @MainActor
+    func hiddenInboxCopyDecidesArchive() async throws {
+        let (pool, dir, previous) = try makeEnv()
+        defer { teardown(previous: previous, pool: pool, dir: dir) }
+
+        let (vm, copy, _) = try await openChatWithHiddenInboxCopy(pool, tag: nil)
+        await vm.chatInboxCopyRead?.value
+        #expect(vm.threadMessages.isEmpty && vm.threadCopies.map(\.id) == [copy.id],
+                "control: the Inbox email is only a hidden copy: \(vm.threadMessages.map(\.id)) \(vm.threadCopies.map(\.id))")
+        #expect(vm.message?.folderPath == Self.projectsPath, "control: the chat opened on the label's copy")
+        #expect(vm.chatHasInboxCopy, "the hidden Inbox copy offers Archive")
+    }
+
+    /// Holds, on its reader thread, the first folder-roles read of the opened label email alone
+    /// (the read made for the chat's rows before the thread's Inbox email joined), until released
+    /// (bounded).
+    final class EarlierRolesReadHold: Sendable {
+        struct State { var armed = false; var held = false; var timedOut = false }
+        let state = Mutex(State())
+        let release = DispatchSemaphore(value: 0)
+        let heldFolder: String
+        let laterFolder: String
+        init(heldFolder: String, laterFolder: String) {
+            self.heldFolder = heldFolder
+            self.laterFolder = laterFolder
+        }
+        /// Holds nothing until armed, so the migrations and the fixture's writes run free.
+        func arm() { state.withLock { $0.armed = true } }
+        func statement(_ sql: String) {
+            guard sql.contains("\"folder\""), sql.contains(heldFolder), !sql.contains(laterFolder) else { return }
+            let first = state.withLock { value in
+                if !value.armed || value.held { return false }
+                value.held = true
+                return true
+            }
+            if first, release.wait(timeout: .now() + 30) == .timedOut {
+                state.withLock { $0.timedOut = true }
+            }
+        }
+    }
+
+    @Test("A read for the chat's earlier rows that ends after the read for its current rows never replaces that answer")
+    @MainActor
+    func lateEarlierReadNeverWins() async throws {
+        let projects = "acc1:\(Self.projectsPath)"
+        let hold = EarlierRolesReadHold(heldFolder: projects, laterFolder: "acc1:\(Self.inboxPath)")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        config.prepareDatabase { db in db.trace { hold.statement($0.expandedDescription) } }
+        let pool = try DatabasePool(path: dir.appendingPathComponent("test.sqlite").path, configuration: config)
+        let appDb = try AppDatabase(dbPool: pool)
+        let previous = AppDatabase.shared.withLock { current -> AppDatabase? in
+            let prev = current; current = appDb; return prev
+        }
+        defer {
+            hold.release.signal()
+            teardown(previous: previous, pool: pool, dir: dir)
+        }
+        try await pool.writeWithoutTransaction { db in
+            var acc = Account(emailAddress: "test@example.com", displayName: "Test", provider: .gmail)
+            acc.id = "acc1"
+            try acc.insert(db)
+            try Folder(name: "INBOX", path: Self.inboxPath, role: .inbox, accountId: "acc1").insert(db)
+            try Folder(name: "Projects", path: Self.projectsPath, role: .custom, accountId: "acc1").insert(db)
+        }
+        let filed = try insertHeader(pool, messageId: "late-filed", folderPath: Self.projectsPath, isRead: true)
+        let inbox = try insertHeader(pool, messageId: "late-inbox")
+
+        let vm = MessageDetailViewModel(messageId: filed.id, dbPool: pool, fetchBodyOverride: { _ in })
+        hold.arm()
+        // The chat's first rows: the label email alone. Its read is held on its reader.
+        vm._testSeedMessage(filed)
+        let earlier = vm.chatInboxCopyRead
+        await waitUntil { hold.state.withLock { $0.held } }
+        #expect(hold.state.withLock { $0.held }, "control: the read for the earlier rows is held")
+        // The thread's Inbox email joins: the read for the current rows ends first.
+        vm.threadMessages = [inbox]
+        await vm.chatInboxCopyRead?.value
+        #expect(vm.chatHasInboxCopy, "control: the current rows offer Archive")
+
+        hold.release.signal()
+        await earlier?.value
+        #expect(!hold.state.withLock { $0.timedOut }, "control: the held read was released, not timed out")
+        #expect(vm.chatHasInboxCopy, "the earlier rows' late answer did not replace the current one")
     }
 
     @Test("A chat of only sent copies and drafts, or already all in Trash, records nothing")
@@ -1584,7 +1701,7 @@ struct MessageDetailThreadActionTests {
 
         // Every email read fails, as it does on a database error, while the folder roles read.
         try await pool.write { try $0.execute(sql: "ALTER TABLE messageHeader RENAME TO messageHeaderUnreadable") }
-        #expect(vm.chatHasInboxCopy, "control: the folder roles still read")
+        #expect(vm.chatHasInboxCopy, "control: the folder roles read when the chat opened")
         #expect(vm.archiveChat(shown).isEmpty)
         #expect(vm.deleteChat(shown).isEmpty)
         #expect(vm.moveChat(shown, toFolderPath: Self.clientsPath).isEmpty)
