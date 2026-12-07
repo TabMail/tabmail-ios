@@ -1213,6 +1213,9 @@ struct TutorialLifecycleTests {
         let memPool = try DatabasePool(path: memDir.appendingPathComponent("memory.db").path, configuration: memConfig)
         try await MemoryIndex.shared._testInstallPool(memPool)
         defer {
+            // The failure's alert text would otherwise reach every later
+            // RootView (its "Could not start demo" alert reads it).
+            coordinator.startError = nil
             store._resetForTests()
             Task {
                 await MemoryIndex.shared._testReset()
@@ -1391,12 +1394,15 @@ struct TutorialLifecycleTests {
         }
         store._resetForTests()
         try #require(!coordinator.isRunning)
-        // A fresh app root view in place of the test host's (two would both
-        // set the demo up): it sets the demo up behind its splash, nothing
-        // here calls the setup. The swap comes before the reader is held: the
-        // host's root may still show what an earlier test left there (a chat
-        // reads the database while it renders), and it must not render
-        // against the held reader.
+        // An earlier failed start's alert text is not this run's.
+        coordinator.startError = nil
+        // Only the code under test may run while the pool's one reader is
+        // held: RootView's demo splash and its setup. In the full suite,
+        // anything else that reads the database during the hold (the
+        // tutorial's own start, with what earlier tests left to wipe, or a
+        // view the host still shows) parked this test until the hold limit.
+        // So the order is: no app view in the window, the start with no hold,
+        // the hold, and only then RootView.
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         // SwiftUI does not start the splash's setup task in an inactive scene
         // (a system alert over the test host). The host never requests
@@ -1406,10 +1412,17 @@ struct TutorialLifecycleTests {
         try #require(sceneActive, "the test host's scene is active")
         let window = try #require(scene.windows.first)
         let hostRoot = window.rootViewController
-        window.rootViewController = UIHostingController(rootView: RootView().environment(NavigationStore()))
+        // No app view while the demo starts: the host's root may still show
+        // what an earlier test left there (a chat reads the database while it
+        // renders), and no RootView may start the setup before the hold.
+        window.rootViewController = UIViewController()
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         defer { window.rootViewController = hostRoot }
+
+        await coordinator.start(.actOnEmail, hasTabMailSession: true)
+        try #require(store.isActive)
+
         // Park the setup at its first read: the pool's one reader is held.
         let gate = DatabaseReaderGate(pool)
         try #require(await gate.waitUntilHeld(), "the test holds the pool's one reader")
@@ -1418,9 +1431,10 @@ struct TutorialLifecycleTests {
             if gate.timedOut { logConnectedWindows("notificationDuringSplashEndsTheRun: hold limit reached") }
             #expect(!gate.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)")
         }
-
-        await coordinator.start(.actOnEmail, hasTabMailSession: true)
-        try #require(store.isActive)
+        // A fresh app root view (one only: two would both set the demo up). It
+        // sets the demo up behind its splash; nothing here calls the setup.
+        window.rootViewController = UIHostingController(rootView: RootView().environment(NavigationStore()))
+        window.layoutIfNeeded()
         let seeded = try await eventually {
             try await pool.write { try Account.fetchOne($0, key: DemoSeed.demoAccountId) } != nil
         }
