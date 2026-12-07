@@ -41,13 +41,40 @@ private func logConnectedWindows(_ label: String) {
         for (index, window) in windowScene.windows.enumerated() {
             let root = window.rootViewController.map { String(reflecting: type(of: $0)) } ?? "nil"
             print("[HoldWindows]     window[\(index)] \(type(of: window)) hidden=\(window.isHidden) key=\(window.isKeyWindow) level=\(window.windowLevel.rawValue) root=\(root)")
+            if let rootController = window.rootViewController { logChildren(of: rootController, depth: 1) }
             var presented = window.rootViewController?.presentedViewController
             while let controller = presented {
-                print("[HoldWindows]       presents \(String(reflecting: type(of: controller)))")
+                let presenter = controller.presentingViewController
+                let presenterName = presenter.map { String(reflecting: type(of: $0)) } ?? "nil"
+                let byRoot = presenter === window.rootViewController
+                print("[HoldWindows]       presents \(String(reflecting: type(of: controller))) view=\(viewType(of: controller)) presenter=\(presenterName) presenterIsRoot=\(byRoot)")
+                if let alert = controller as? UIAlertController {
+                    print("[HoldWindows]         alert title=\(String(describing: alert.title)) message=\(String(describing: alert.message)) actions=\(alert.actions.map { $0.title ?? "nil" })")
+                }
+                logChildren(of: controller, depth: 4)
                 presented = controller.presentedViewController
             }
         }
     }
+}
+
+/// One `[HoldWindows]` line per descendant child view controller, indented
+/// by depth, with its view's type: the view tree `logConnectedWindows`
+/// cannot see from the window's root alone.
+@MainActor
+private func logChildren(of controller: UIViewController, depth: Int) {
+    for child in controller.children {
+        let indent = String(repeating: "  ", count: depth + 2)
+        print("[HoldWindows] \(indent)child \(String(reflecting: type(of: child))) view=\(viewType(of: child))")
+        logChildren(of: child, depth: depth + 1)
+    }
+}
+
+/// A controller's view type, read only when the view is already loaded:
+/// loading it here could render a view that reads the held database.
+@MainActor
+private func viewType(of controller: UIViewController) -> String {
+    controller.viewIfLoaded.map { String(reflecting: type(of: $0)) } ?? "not loaded"
 }
 
 @Suite("Tutorial progress — parts done, welcome, sidebar row")
