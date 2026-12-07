@@ -22,6 +22,34 @@ private func isolatedDefaults() -> UserDefaults {
 
 // MARK: - Progress and the sidebar row
 
+/// Prints every connected scene's windows: class, hidden, key, level, root
+/// view controller type and its presented chain. Diagnostic for the tests
+/// that hold the pool's one reader (kept, debug rule 2): a view that reads
+/// the database while it renders, in any visible window, parks the main
+/// thread on the held reader until the hold limit, so the window list at the
+/// hold names the candidates.
+@MainActor
+private func logConnectedWindows(_ label: String) {
+    let scenes = UIApplication.shared.connectedScenes
+    print("[HoldWindows] \(label): \(scenes.count) scene(s)")
+    for scene in scenes {
+        guard let windowScene = scene as? UIWindowScene else {
+            print("[HoldWindows]   scene \(type(of: scene)) state=\(scene.activationState.rawValue)")
+            continue
+        }
+        print("[HoldWindows]   scene state=\(windowScene.activationState.rawValue) windows=\(windowScene.windows.count)")
+        for (index, window) in windowScene.windows.enumerated() {
+            let root = window.rootViewController.map { String(reflecting: type(of: $0)) } ?? "nil"
+            print("[HoldWindows]     window[\(index)] \(type(of: window)) hidden=\(window.isHidden) key=\(window.isKeyWindow) level=\(window.windowLevel.rawValue) root=\(root)")
+            var presented = window.rootViewController?.presentedViewController
+            while let controller = presented {
+                print("[HoldWindows]       presents \(String(reflecting: type(of: controller)))")
+                presented = controller.presentedViewController
+            }
+        }
+    }
+}
+
 @Suite("Tutorial progress — parts done, welcome, sidebar row")
 struct TutorialProgressTests {
     @Test("Completed parts persist and a tutorial version bump forgets them")
@@ -1224,7 +1252,11 @@ struct TutorialLifecycleTests {
         // Park the setup at its first read: the pool's one reader is held.
         let gate = DatabaseReaderGate(pool)
         try #require(await gate.waitUntilHeld(), "the test holds the pool's one reader")
-        defer { #expect(!gate.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)") }
+        logConnectedWindows("exitDuringSetupKeepsRealPrompts: reader held")
+        defer {
+            if gate.timedOut { logConnectedWindows("exitDuringSetupKeepsRealPrompts: hold limit reached") }
+            #expect(!gate.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)")
+        }
         let setup = Task { try await DemoModeService.shared.completeSetup() }
         let seeded = try await eventually {
             try await pool.write { try Account.fetchOne($0, key: DemoSeed.demoAccountId) } != nil
@@ -1354,7 +1386,11 @@ struct TutorialLifecycleTests {
         // Park the setup at its first read: the pool's one reader is held.
         let gate = DatabaseReaderGate(pool)
         try #require(await gate.waitUntilHeld(), "the test holds the pool's one reader")
-        defer { #expect(!gate.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)") }
+        logConnectedWindows("notificationDuringSplashEndsTheRun: reader held")
+        defer {
+            if gate.timedOut { logConnectedWindows("notificationDuringSplashEndsTheRun: hold limit reached") }
+            #expect(!gate.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)")
+        }
 
         await coordinator.start(.actOnEmail, hasTabMailSession: true)
         try #require(store.isActive)
