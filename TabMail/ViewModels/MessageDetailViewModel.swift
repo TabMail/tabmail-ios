@@ -28,6 +28,7 @@ final class MessageDetailViewModel {
                 dropOpenedFromThreadRows()
                 if oldValue != nil, message != nil { reloadThread() }
             }
+            refreshChatInboxCopy()
             #if DEBUG
             recordPublicationForTesting(.message)
             #endif
@@ -46,6 +47,7 @@ final class MessageDetailViewModel {
     var messageNotFound = false
     var threadMessages: [MessageHeader] = [] {
         didSet {
+            refreshChatInboxCopy()
             #if DEBUG
             recordPublicationForTesting(.threadMessages)
             #endif
@@ -54,7 +56,9 @@ final class MessageDetailViewModel {
     /// The rows of the thread's emails that `threadMessages` leaves out as copies of one it shows
     /// (`ThreadDetection.related`), from the same load: another folder's or account's copy, the
     /// opened email's included. Shown nowhere; the chat acts on them with the email it shows.
-    private(set) var threadCopies: [MessageHeader] = []
+    private(set) var threadCopies: [MessageHeader] = [] {
+        didSet { refreshChatInboxCopy() }
+    }
     /// The copies of the opened email the email screen's open has read (`noteOpenedCopies`).
     @ObservationIgnored private var notedOpenedCopyIds = Set<String>()
 
@@ -2562,10 +2566,30 @@ final class MessageDetailViewModel {
     }
 
     /// Whether any row the chat loaded is in an Inbox: the chat offers Archive only then, since a
-    /// whole-chat Archive takes only the Inbox copies. One read for every row's folder, since the
-    /// chat view asks on each evaluation; a failed read offers no Archive.
-    var chatHasInboxCopy: Bool {
-        lookupFolderRoles(Set(chatRows.map(\.folderId)))?.values.contains(.inbox) ?? false
+    /// whole-chat Archive takes only the Inbox copies. The chat view reads it on every body
+    /// evaluation, so it is stored, never read from the database there: a body that read it
+    /// waited on the main thread for a free reader (ios#1815). `refreshChatInboxCopy` reads the
+    /// roles of the rows' folders off the main thread whenever that set of folders changes; until
+    /// a read lands the value from the rows before stays, and a failed read offers no Archive.
+    private(set) var chatHasInboxCopy = false
+    /// The folders of `chatRows` the last read of `chatHasInboxCopy` was for: only a read for the
+    /// current folders sets it.
+    @ObservationIgnored private var chatInboxCopyFolderIds: Set<String>?
+    /// The last read of `chatHasInboxCopy`, so a test can wait for it.
+    @ObservationIgnored private(set) var chatInboxCopyRead: Task<Void, Never>?
+
+    /// Reads `chatHasInboxCopy` again when the folders of `chatRows` changed: the same roles
+    /// fetch, on a reader, never on the main thread. Called by the setters of the rows.
+    private func refreshChatInboxCopy() {
+        let folderIds = Set(chatRows.map(\.folderId))
+        guard folderIds != chatInboxCopyFolderIds else { return }
+        chatInboxCopyFolderIds = folderIds
+        chatInboxCopyRead = Task { [weak self] in
+            guard let self else { return }
+            let roles = await self.lookupFolderRoles(folderIds)
+            guard self.chatInboxCopyFolderIds == folderIds else { return }
+            self.chatHasInboxCopy = roles?.values.contains(.inbox) ?? false
+        }
     }
 
     /// A whole-chat Archive, Delete or Move over the rows the chat loaded (`chatRows`), each by its
@@ -2701,10 +2725,10 @@ final class MessageDetailViewModel {
         try? dbPool.read { db in try Folder.fetchOne(db, key: folderId)?.role }
     }
 
-    /// The roles of the folders `folderIds` name, in one read: a folder with no Folder row has
-    /// none. Nil when the read fails.
-    private func lookupFolderRoles(_ folderIds: Set<String>) -> [String: FolderRole]? {
-        try? dbPool.read { db in
+    /// The roles of the folders `folderIds` name, in one read on a reader, off the main thread: a
+    /// folder with no Folder row has none. Nil when the read fails.
+    private func lookupFolderRoles(_ folderIds: Set<String>) async -> [String: FolderRole]? {
+        try? await dbPool.read { db in
             Dictionary(try Folder.fetchAll(db, keys: Array(folderIds)).map { ($0.id, $0.role) }) { first, _ in first }
         }
     }
