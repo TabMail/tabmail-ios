@@ -11,7 +11,23 @@ private func hex(_ data: Data) -> String {
     data.map { String(format: "%02x", $0) }.joined()
 }
 
-private func openEnvelope(_ wire: String, with key: Curve25519.KeyAgreement.PrivateKey, aad: Data) throws -> Data {
+/// Lowercase or uppercase hex to bytes; nil on an odd length or a non-hex character.
+private func unhex(_ text: String) -> Data? {
+    guard text.count % 2 == 0 else { return nil }
+    var bytes = Data(capacity: text.count / 2)
+    var index = text.startIndex
+    while index < text.endIndex {
+        let next = text.index(index, offsetBy: 2)
+        guard let byte = UInt8(text[index..<next], radix: 16) else { return nil }
+        bytes.append(byte)
+        index = next
+    }
+    return bytes
+}
+
+private final class XWingVectorsBundleToken {}
+
+private func openEnvelope(_ wire: String, with key: XWingMLKEM768X25519.PrivateKey, aad: Data) throws -> Data {
     try SyntheticProxyKey.open(wire, with: key, aad: aad)
 }
 
@@ -51,8 +67,8 @@ private func scanForMarker(_ marker: String, under root: URL) throws -> (scanned
 }
 
 struct IMAPAuthorityCredentialTests {
-    private let keyA: Curve25519.KeyAgreement.PrivateKey
-    private let keyB: Curve25519.KeyAgreement.PrivateKey
+    private let keyA: XWingMLKEM768X25519.PrivateKey
+    private let keyB: XWingMLKEM768X25519.PrivateKey
     private let payload = IMAPCredPayload(host: "imap.example.test", port: 993,
         username: "synthetic", password: "synthetic-password", security: "tls")
 
@@ -96,20 +112,20 @@ struct IMAPAuthorityCredentialTests {
 
     /// A sealed frame builds a request; the same frame under another version, an empty
     /// frame, and one byte over the 65,536-byte cap do not. The cap itself is allowed.
-    @Test func requestTakesOnlyV3WithinTheCap() throws {
+    @Test func requestTakesOnlyV4WithinTheCap() throws {
         let frame = try IMAPCredCrypto.sealAuthorityPayload(payload, context: context(), to: keyA.publicKey)
         let sealed = String(frame.dropFirst(3))
         let built = try context().requestBody(credentialEnvelope: frame)
         let object = try #require(JSONSerialization.jsonObject(with: built) as? [String: Any])
         #expect(object["credsCiphertext"] as? String == frame)
-        for version in ["v1:", "v2:", "v4:", "V3:", "v3", ""] {
+        for version in ["v1:", "v2:", "v3:", "V4:", "v4", ""] {
             #expect(throws: IMAPCredCryptoError.invalidContext, "\(version)") {
                 try context().requestBody(credentialEnvelope: version + sealed)
             }
         }
-        #expect(throws: IMAPCredCryptoError.invalidContext) { try context().requestBody(credentialEnvelope: "v3:") }
+        #expect(throws: IMAPCredCryptoError.invalidContext) { try context().requestBody(credentialEnvelope: "v4:") }
         #expect(throws: IMAPCredCryptoError.invalidContext) { try context().requestBody(credentialEnvelope: "") }
-        let atCap = "v3:" + String(repeating: "A", count: 65_533)
+        let atCap = "v4:" + String(repeating: "A", count: 65_533)
         #expect(atCap.utf8.count == 65_536)
         let capBody = try context().requestBody(credentialEnvelope: atCap)
         let capObject = try #require(JSONSerialization.jsonObject(with: capBody) as? [String: Any])
@@ -128,9 +144,9 @@ struct IMAPAuthorityCredentialTests {
                 password: password, security: payload.security)
         }
         let unpadded = try JSONEncoder().encode(credentials(password: "")).count
-        // 49,149 framed bytes (key id 8, encapsulated key 32, plaintext, tag 16)
+        // 49,149 framed bytes (key id 8, encapsulated key 1120, plaintext, tag 16)
         // encode to 65,532 base64 characters, 65,535 bytes with the prefix.
-        let longestPassword = 49_149 - 8 - 32 - 16 - unpadded
+        let longestPassword = 49_149 - 8 - SyntheticProxyKey.encapsulatedKeyBytes - 16 - unpadded
         let within = try IMAPCredCrypto.sealAuthorityPayload(
             credentials(password: String(repeating: "a", count: longestPassword)), context: context(), to: keyA.publicKey)
         let withinBytes = within.utf8.count
@@ -163,11 +179,13 @@ struct IMAPAuthorityCredentialTests {
     @Test func onlyTheRecipientKeyOpensAFreshlyEncapsulatedEnvelope() throws {
         let a = try IMAPCredCrypto.sealAuthorityPayload(payload, context: context(), to: keyA.publicKey)
         let b = try IMAPCredCrypto.sealAuthorityPayload(payload, context: context(), to: keyA.publicKey)
-        #expect(a.hasPrefix("v3:"))
+        #expect(a.hasPrefix("v4:"))
         let packed = try #require(Data(base64Encoded: String(a.dropFirst(3))))
         let other = try #require(Data(base64Encoded: String(b.dropFirst(3))))
         #expect(packed.prefix(8) == IMAPCredCrypto.keyId(of: keyA.publicKey))
-        #expect(packed.dropFirst(8).prefix(32) != other.dropFirst(8).prefix(32))
+        #expect(packed.count > 8 + SyntheticProxyKey.encapsulatedKeyBytes + 16)
+        #expect(packed.dropFirst(8).prefix(SyntheticProxyKey.encapsulatedKeyBytes)
+            != other.dropFirst(8).prefix(SyntheticProxyKey.encapsulatedKeyBytes))
         let aad = try context().credentialContext()
         let opened = try openEnvelope(a, with: keyA, aad: aad)
         let decoded = try JSONDecoder().decode(IMAPCredPayload.self, from: opened)
@@ -196,8 +214,8 @@ struct IMAPAuthorityCredentialTests {
         #expect(throws: (any Error).self) { try openEnvelope(toB, with: keyA, aad: aad) }
     }
 
-    @Test(arguments: ["", "not base64!", Data(repeating: 7, count: 31).base64EncodedString(),
-        Data(repeating: 7, count: 33).base64EncodedString()])
+    @Test(arguments: ["", "not base64!", Data(repeating: 7, count: 32).base64EncodedString(),
+        Data(repeating: 7, count: 1215).base64EncodedString(), Data(repeating: 7, count: 1217).base64EncodedString()])
     func malformedProxyKeyRefuses(encoded: String) throws {
         #expect(throws: IMAPCredCryptoError.invalidProxyKey) { try IMAPCredCrypto.proxyKey(encoded) }
         IMAPCredCrypto.$sealingKey.withValue(encoded) {
@@ -244,16 +262,53 @@ struct IMAPAuthorityCredentialTests {
         #expect(throws: (any Error).self) { try context(device: String(repeating: "😀", count: 257)).credentialContext() }
     }
 
-    /// The same CryptoKit-made envelope the proxy's tests open: the layout, key id and info
-    /// built here match what the proxy reads.
+    /// A fixed CryptoKit-made envelope, shared with the proxy's opener test: the layout, key id
+    /// and info built here are the ones the proxy reads.
     @Test func proxyFixtureEnvelopeOpens() throws {
-        #expect(keyA.publicKey.rawRepresentation.base64EncodedString() == "Fmj00eYI8/sxlTCc5D0z46qjfgE4BpLazwkQ5s+JRWo=")
-        #expect(hex(IMAPCredCrypto.keyId(of: keyA.publicKey)) == "bc90ba81f8f68cce")
-        #expect(hex(IMAPCredCrypto.keyId(of: keyB.publicKey)) == "781b54822b025097")
-        let wire = "v3:vJC6gfj2jM7gQM6KxMfIr/AKooyS+e/nYgyIVfeIeNgWvAQIVe4DAcfWAal/37OsB7+w64SVCMq9yh2Qac1okxFnrbJXjvHZWW215fufwgImjlcdxLEAOg+q/g//XMzdP79aLVFEoCNRSM4+G2QqeVfbF8R/T7NhD/orin007PJwKVLANpd0gkVUhJaaUDw7qpj/CNBHqhdwvpaJ+tb/Q3SKK0Q="
+        // The synthetic public keys are 1216 bytes; their SHA-256 pins them (the key id is its prefix).
+        #expect(hex(Data(SHA256.hash(data: keyA.publicKey.rawRepresentation)))
+            == "9c2546581b84ec00920ac0e266f94fe3f1d3b8115d7042842b53b782b003cb0f")
+        #expect(hex(Data(SHA256.hash(data: keyB.publicKey.rawRepresentation)))
+            == "4ad4f35cd6d582730b3f7552a080e82c3ca0e33ca988e2ec83533292ac95b8bb")
+        #expect(hex(IMAPCredCrypto.keyId(of: keyA.publicKey)) == "9c2546581b84ec00")
+        #expect(hex(IMAPCredCrypto.keyId(of: keyB.publicKey)) == "4ad4f35cd6d58273")
+        var expectedInfo = Data("tabmail-imap-subscribe-v4".utf8)
+        expectedInfo.append(contentsOf: [0, 0x9c, 0x25, 0x46, 0x58, 0x1b, 0x84, 0xec, 0x00])
+        let info = IMAPCredCrypto.envelopeInfo(keyId: IMAPCredCrypto.keyId(of: keyA.publicKey))
+        #expect(info == expectedInfo)
+        let wire = "v4:nCVGWBuE7ADm37zJa7Cg0siQ91r9UXxhyACo3mBKkvUrgeLDTiPxN2OEnPozDQyfkmdOq1XM47tTpL1/XNDNfVyNhRDnNyHfbCT6iXmOK5bU+1O88TVYTXA914TncgNhHa9MUQ6bsNmke3Di6ge6r316U7ia/tXm2dlvGi9ZtoPv2kdOAIioj3X9D6FxvHr2LexRSma6BHbR31bzkHKRes4Jhxv6us0n+rG/Mc3e+0YVp8lOs4mZ9HEH2Gw6w6Yu9T0CgGDycsQ1REwbyQGfGGQiuKduvILUeHaotcxBT0I4DSLMDLEm6I4DaJGvMlMvntk3JuejDF5sQfZOSZOGVd50AV9luQ9rpbLGaOqoG4gO+kYlUTCd6vf9wBjTsCc4+OHF8bK4UwAdANasGa8TfHM8EuxMP+IPKsu6NbX/sgsIJWXIkByS2L/JCjDW7a0YFaGvQkdhlEKnMcKqDQnwJdRMYMamvtrsPSnm7xcvnf1EB7ok04cD8CGciFHNyocNvtvhzak8CZHOwhQuYzQbyLpy6hw+4fvcQR0cW1Q6jbV4FbWIaWSMINmDBR/sYDMWRpfX5fvDon6oPqoT8lAUa35ALrERDrkDFtxcumdD+1t3q3w88J44kEs4J+XfchV70mKh8FZL1em9tIG9A7hkX19ef5ugFJFW59Ydcot3443FqWe/yyMcVagBGq0eKsR4VxFdJBvOs8OxTxTI1Kq+1Fm8wM1H2WEcc6w5akTy1afsU9D+iqC/oUCl6a4r4ji8oe03HokPb1+b2jv+8MvtJbBMW/BelidJ1WiTPiqN7q3vYCNPO4AG3YHObgir8Uo7yvbGJ/gkkh51u6R2TBBGCYaTTxOwWH0GJtyYraSDpvtINL6vE5RIBeNbnB1zAm+CCfTK5ZHvgA+C3lHvuIy+4MnCJEWJDs1FsHlcNqzURb3nWDuES/PMDRz8XOw9t84ihjVzUj+ahd7zWaX9ubWEjGos7d1TOE+Mcr7rdXd7NKLGm7k+pDYH4d6uI9nheAdUxUl1Ott8g39tNtNDSjmBuWqRRWDh2CL7yvtszGAF/n9mh6y1dAvZrcFptYSQmshljPNDGWYz3Jho3UmMfZHNpGY+6NO7AySUqTqJgPOoazezY2OyaNCTm9CueqlUsNWupNc5d+YDsTVr686kx6C/5iRqR9pc9UtJmEleuJmENsWw2yp1NToiHJ/CShFD5DP4i3WjIWi3TaezcRAmJgXTlKnmZAJ8OWJp2yDVtIFnmFOSV/fbfvotdgB12Lpsi103ZjOX6CMb0UejmFlntKar0Lfv1y55XF1ZU3j1FSMiKygkSA5dvvnPz5RdRuyIkW05D0xhafQnqS4cccVgwqaamIaz5KiYiC7rr1/TgmhERhLuFnR6iKgD6uQm+3TummbHkA4ed8/IK2eNG9d6jUfJcIhdFFW2ZREK0FCUnC1NF36oIhkm2MjJMLxGF0T3p59DE9x48HBO2QeC+V1/WR7A857RabBrelYaQTMIPBMBFXlo+MD3ma4N5IZZSWG9Yy7m5+yryqWHjaCbGxQsDU262JH0eA5XWanK1rRhUN/R40fX9shISD4l1iKFSZx8NusXCvL8upTUXaqtVAerPa/D45luUCY2ZfAQ1hIU0yT7uUArmxgQ4WqnVX9uS5Potkm/JCJ8sw=="
         let plaintext = try openEnvelope(wire, with: keyA, aad: context().credentialContext())
         #expect(String(decoding: plaintext, as: UTF8.self)
             == #"{"host":"imap.synthetic.invalid","username":"synthetic-user","password":"synthetic-secret","security":"tls"}"#)
+        let aad = try context().credentialContext()
+        #expect(throws: (any Error).self) { try openEnvelope(wire, with: keyB, aad: aad) }
+    }
+
+    /// CryptoKit's X-Wing is the draft-06 X-Wing the proxy implements: each of the draft's
+    /// vectors (the same file the proxy's tests read) gives the vector's public key from its
+    /// seed and the vector's shared secret from its ciphertext.
+    @Test func xwingMatchesTheDraftVectors() throws {
+        let url = try #require(Bundle(for: XWingVectorsBundleToken.self).url(forResource: "xwing-draft06-vectors", withExtension: "json"))
+        let data = try Data(contentsOf: url)
+        // The bytes of the proxy's copy of the same file.
+        #expect(hex(Data(SHA256.hash(data: data))) == "2803aa73b7ac862636dfa5ac0389b8d7d4224d2422dc507dd4c5909e8338f839")
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let vectors = try #require(object["vectors"] as? [[String: String]])
+        #expect(vectors.count == 3)
+        for vector in vectors {
+            let seedBytes = unhex(vector["seed"] ?? ""), publicKeyBytes = unhex(vector["pk"] ?? "")
+            let ciphertextBytes = unhex(vector["ct"] ?? ""), sharedSecretBytes = unhex(vector["ss"] ?? "")
+            let seed = try #require(seedBytes)
+            let publicKey = try #require(publicKeyBytes)
+            let ciphertext = try #require(ciphertextBytes)
+            let sharedSecret = try #require(sharedSecretBytes)
+            let key = try XWingMLKEM768X25519.PrivateKey(seedRepresentation: seed, publicKey: nil)
+            #expect(key.publicKey.rawRepresentation == publicKey)
+            let parsed = try IMAPCredCrypto.proxyKey(publicKey.base64EncodedString())
+            #expect(parsed.rawRepresentation == publicKey)
+            let derived = try key.decapsulate(ciphertext).withUnsafeBytes { Data($0) }
+            #expect(derived == sharedSecret)
+        }
     }
 
     @Test func escapingDoesNotNormalizeIdentity() throws {
@@ -262,18 +317,22 @@ struct IMAPAuthorityCredentialTests {
         #expect(try context(device: device).credentialContext() == Data(expected.utf8))
     }
 
-    /// The app seals to the shipped proxy key: a real X25519 public key, not a test key.
+    /// The app seals to the shipped proxy key: a real X-Wing public key, not a test key.
     /// The one test that reads the shipped constant; every other test binds a synthetic key.
+    /// It pins the production key's decoded length and its key id, so a changed or
+    /// truncated constant fails here.
     @Test func shippedProxyKeySeals() throws {
+        let decoded = try #require(Data(base64Encoded: IMAPCredCrypto.proxyPublicKey))
+        #expect(decoded.count == 1216, "a raw X-Wing public key is 1216 bytes")
         let key = try IMAPCredCrypto.proxyKey(IMAPCredCrypto.proxyPublicKey)
         // The production pair's key id, as the key run printed it (first 8 bytes of SHA-256).
-        #expect(hex(IMAPCredCrypto.keyId(of: key)) == "a605db1b0439c3bd")
+        #expect(hex(IMAPCredCrypto.keyId(of: key)) == "8df8270fdcb94a99")
         #expect(key.rawRepresentation.base64EncodedString() == IMAPCredCrypto.proxyPublicKey)
         #expect(key.rawRepresentation != keyA.publicKey.rawRepresentation)
         #expect(key.rawRepresentation != keyB.publicKey.rawRepresentation)
         let wire = try IMAPCredCrypto.encrypt(payload, context: context())
         let packed = try #require(Data(base64Encoded: String(wire.dropFirst(3))))
-        #expect(wire.hasPrefix("v3:"))
+        #expect(wire.hasPrefix("v4:"))
         #expect(packed.prefix(8) == IMAPCredCrypto.keyId(of: key))
     }
 
