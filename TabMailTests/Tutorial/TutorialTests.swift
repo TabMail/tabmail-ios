@@ -1224,15 +1224,7 @@ struct TutorialLifecycleTests {
         // Park the setup at its first read: the pool's one reader is held.
         let release = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
-        await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                _ = try? pool.read { _ in
-                    held.resume()
-                    release.wait()
-                }
-                finished.signal()
-            }
-        }
+        let hold = await holdReader(of: pool, release: release, finished: finished)
         let setup = Task { try await DemoModeService.shared.completeSetup() }
         let seeded = try await eventually {
             try await pool.write { try Account.fetchOne($0, key: DemoSeed.demoAccountId) } != nil
@@ -1243,12 +1235,8 @@ struct TutorialLifecycleTests {
         await DemoModeService.shared.exit()
         try #require(!store.isActive)
         release.signal()
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                finished.wait()
-                done.resume()
-            }
-        }
+        await wait(for: finished)
+        #expect(!hold.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)")
         try await setup.value
 
         #expect(prompts.rawKB == realKB, "the real KB is not replaced")
@@ -1264,6 +1252,35 @@ struct TutorialLifecycleTests {
             let removed = await prompts.edit("tutorial test cleanup") { try $0.deleteShown(shown, from: .knowledgeBase) }
             #expect(removed == .saved)
         }
+    }
+
+    /// How long a test may hold the pool's one reader. A hold normally lasts a
+    /// fraction of a second; without a limit, any synchronous read on the main
+    /// thread while it is held (a view body's lookup) waits for the reader, the
+    /// test waits for the main thread, and the whole run hangs.
+    private static let readerHoldLimit: DispatchTimeInterval = .seconds(30)
+
+    /// Whether a held reader was let go by `readerHoldLimit` instead of the test.
+    /// Written before the hold's `finished` signal, read after waiting for it.
+    private final class ReaderHold: @unchecked Sendable {
+        var timedOut = false
+    }
+
+    /// Holds `pool`'s one reader on a background thread until `release` is
+    /// signalled or `readerHoldLimit` passes, then signals `finished`. Returns
+    /// once the reader is held.
+    private func holdReader(of pool: DatabasePool, release: DispatchSemaphore, finished: DispatchSemaphore) async -> ReaderHold {
+        let hold = ReaderHold()
+        await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async {
+                _ = try? pool.read { _ in
+                    held.resume()
+                    hold.timedOut = release.wait(timeout: .now() + Self.readerHoldLimit) == .timedOut
+                }
+                finished.signal()
+            }
+        }
+        return hold
     }
 
     /// Waits on a background thread until `semaphore` is signalled.
@@ -1349,19 +1366,12 @@ struct TutorialLifecycleTests {
         }
         store._resetForTests()
         try #require(!coordinator.isRunning)
-        // Park the setup at its first read: the pool's one reader is held.
-        await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                _ = try? pool.read { _ in
-                    held.resume()
-                    release.wait()
-                }
-                finished.signal()
-            }
-        }
         // A fresh app root view in place of the test host's (two would both
         // set the demo up): it sets the demo up behind its splash, nothing
-        // here calls the setup.
+        // here calls the setup. The swap comes before the reader is held: the
+        // host's root may still show what an earlier test left there (a chat
+        // reads the database while it renders), and it must not render
+        // against the held reader.
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         // SwiftUI does not start the splash's setup task in an inactive scene
         // (a system alert over the test host). The host never requests
@@ -1375,6 +1385,8 @@ struct TutorialLifecycleTests {
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         defer { window.rootViewController = hostRoot }
+        // Park the setup at its first read: the pool's one reader is held.
+        let hold = await holdReader(of: pool, release: release, finished: finished)
 
         await coordinator.start(.actOnEmail, hasTabMailSession: true)
         try #require(store.isActive)
@@ -1394,6 +1406,7 @@ struct TutorialLifecycleTests {
         // The ended run's setup gets its read and stops.
         release.signal()
         await wait(for: finished)
+        #expect(!hold.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)")
 
         // Start again at once, while the ended run's splash is still
         // animating out: SwiftUI brings that splash back for the new run, and
