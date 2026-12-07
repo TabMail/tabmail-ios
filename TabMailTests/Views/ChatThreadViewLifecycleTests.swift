@@ -867,14 +867,23 @@ struct ChatThreadViewLifecycleTests {
         var landed: Bool { top(of: ChatThreadViewLifecycleTests.length - 1) != nil && (scroll?.contentSize.height ?? 0) > (scroll?.bounds.height ?? .infinity) }
         /// The screen top of email `index`'s bubble.
         func top(of index: Int) -> CGFloat? { ChatThreadViewLifecycleTests.bubbleFrame(index, in: controller.view)?.minY }
-        /// How far the newest email's bubble ends above the reply pill's top, the whole field bar
-        /// rather than its text (negative if under it).
-        var newestAboveField: CGFloat? {
-            guard let pill = HostedAccessibility.elements(under: controller.view)
-                    .first(where: { HostedAccessibility.identifier(of: $0) == ChatThreadView.replyPillId })?.accessibilityFrame,
+        /// How far the chat's last row ends above the reply pill's top, the whole field bar rather
+        /// than its text (negative if under it). The last row is the newest email's bubble, or the
+        /// AI Suggestion under it (the ghost, or its working bubble while it is written).
+        var lastRowAboveField: CGFloat? {
+            let elements = HostedAccessibility.elements(under: controller.view)
+            guard let pill = elements.first(where: { HostedAccessibility.identifier(of: $0) == ChatThreadView.replyPillId })?.accessibilityFrame,
                   let newest = ChatThreadViewLifecycleTests.bubbleFrame(ChatThreadViewLifecycleTests.length - 1, in: controller.view) else { return nil }
-            return pill.minY - newest.maxY
+            let suggestionIds: Set<String> = [ChatSuggestionBubble.bubbleId, ChatSuggestionWorkingBubble.bubbleId]
+            let suggestionBottom = elements
+                .filter { HostedAccessibility.identifier(of: $0).map(suggestionIds.contains) ?? false }
+                .map(\.accessibilityFrame.maxY).max()
+            return pill.minY - max(newest.maxY, suggestionBottom ?? newest.maxY)
         }
+        /// The first pass's top fill is gone: the first pass lays out the opened email alone, and
+        /// the platform fills the screen above it with top inset, which goes a pass or more after
+        /// the thread lands (memory 036). Without it the top inset is the safe area's alone.
+        var topFillGone: Bool { scroll.map { abs($0.adjustedContentInset.top - $0.safeAreaInsets.top) < 1 } ?? false }
         /// Whether any part of email `index`'s bubble is in the scroll view's visible area.
         func shows(_ index: Int) -> Bool {
             guard let scroll, let frame = ChatThreadViewLifecycleTests.bubbleFrame(index, in: controller.view) else { return false }
@@ -921,6 +930,26 @@ struct ChatThreadViewLifecycleTests {
     /// How long a held condition is watched once it holds: half a second of frames, past the
     /// platform's own adjustments after an inset change.
     private static let holdFrames = 30
+
+    /// Where the chat's last row ends above the field once the landing has settled: the top fill
+    /// gone, and the same place on every frame for `holdFrames` frames. Nil if that does not happen
+    /// within `layoutWaitFrames` frames.
+    private static func settledLastRow(_ chat: Pinned) async throws -> CGFloat? {
+        var held = 0
+        var place: CGFloat?
+        for _ in 0..<Self.layoutWaitFrames {
+            let now = chat.topFillGone ? chat.lastRowAboveField : nil
+            if let now, let place, abs(now - place) < 0.5 {
+                held += 1
+                if held >= Self.holdFrames { return place }
+            } else {
+                place = now
+                held = 0
+            }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        return nil
+    }
 
     /// Whether `condition` holds on every frame for `holdFrames` frames.
     private static func stays(_ condition: @MainActor () -> Bool) async throws -> Bool {
@@ -1046,23 +1075,28 @@ struct ChatThreadViewLifecycleTests {
             let opened = try await Self.until { chat.field != nil && chat.landed && abs(chat.belowScreen) < 2 }
             #expect(opened, "control: the open lands at the bottom")
             chat.phases(.animating, .decelerating, .idle)
+            // The landing settles over passes after the first one at the bottom: the top fill goes,
+            // and the AI Suggestion's working bubble joins under the newest bubble. A place read
+            // before either is not the one the chat keeps (ios#1335), so it is read once the fill is
+            // gone and the last row has held its place for `holdFrames` frames.
+            let settled = try await Self.settledLastRow(chat)
+            #expect(settled != nil, "control: the landing settles: top inset \(String(describing: chat.scroll?.adjustedContentInset.top)) over the safe area's \(String(describing: chat.scroll?.safeAreaInsets.top)), last row above the field \(String(describing: chat.lastRowAboveField))")
+            let gap = try #require(settled)
+            #expect(gap > 0, "control: at the landing the last row ends above the field: \(gap)")
             let height = try #require(chat.scroll?.bounds.height)
             let fieldTop = try #require(chat.fieldTop)
-            // Where the newest bubble ends above the field at the landing: the place it keeps.
-            let gap = try #require(chat.newestAboveField)
-            #expect(gap > 0, "control: at the landing the newest bubble ends above the field: \(gap)")
             chat.bottomInsetGrows(by: Self.keyboardLikeInset)
             let rose = try await Self.until { (chat.fieldTop ?? fieldTop) < fieldTop - Self.keyboardLikeInset / 2 }
             #expect(rose, "control: the bottom inset grew, and the field rose with it")
             let sameSize = abs((chat.scroll?.bounds.height ?? 0) - height) < 1
             #expect(sameSize, "control: only the inset changed, not the scroll view's size")
-            // At the bottom, neither short of it nor pulled past it, with the newest bubble the same
+            // At the bottom, neither short of it nor pulled past it, with the last row the same
             // distance above the risen field as it was above the field at the landing.
-            let atTheBar: @MainActor () -> Bool = { abs(chat.belowScreen) < 2 && abs((chat.newestAboveField ?? -.infinity) - gap) < 2 }
+            let atTheBar: @MainActor () -> Bool = { abs(chat.belowScreen) < 2 && abs((chat.lastRowAboveField ?? -.infinity) - gap) < 2 }
             let atTheBottom = try await Self.until(atTheBar)
-            #expect(atTheBottom, "the chat ends at the bottom, the newest bubble just above the risen field: below \(chat.belowScreen), above the field \(String(describing: chat.newestAboveField)) vs \(gap)")
+            #expect(atTheBottom, "the chat ends at the bottom, the last row just above the risen field: below \(chat.belowScreen), above the field \(String(describing: chat.lastRowAboveField)) vs \(gap)")
             let stays = try await Self.stays(atTheBar)
-            #expect(stays, "and stays there: below \(chat.belowScreen), above the field \(String(describing: chat.newestAboveField)) vs \(gap)")
+            #expect(stays, "and stays there: below \(chat.belowScreen), above the field \(String(describing: chat.lastRowAboveField)) vs \(gap)")
         }
     }
 
