@@ -647,17 +647,30 @@ struct MessageDetailThreadActionTests {
         let inbox = try insertHeader(pool, messageId: "offer-inbox")
         // The Inbox email is the chat's last row, after two that are not in an Inbox.
         let offered = openChat(pool, focused: filed, others: [sent, inbox])
+        await offered.chatInboxCopyRead?.value
         #expect(offered.chatRows.map(\.id) == [filed.id, sent.id, inbox.id], "control: the chat loaded all three")
         #expect(offered.chatHasInboxCopy, "an Inbox email anywhere in the chat offers Archive")
 
         let notOffered = openChat(pool, focused: filed, others: [sent])
+        await notOffered.chatInboxCopyRead?.value
         #expect(!notOffered.chatHasInboxCopy, "a chat with no Inbox email offers no Archive")
+        // The rows change: the answer follows them.
+        notOffered.threadMessages = [sent, inbox]
+        await notOffered.chatInboxCopyRead?.value
+        #expect(notOffered.chatHasInboxCopy, "an Inbox email that joins the chat offers Archive")
+        notOffered.threadMessages = [sent]
+        await notOffered.chatInboxCopyRead?.value
+        #expect(!notOffered.chatHasInboxCopy, "once it leaves, no Archive is offered")
 
         // Every folder read fails, as it does on a database error: no Archive is offered.
         try await pool.write { try $0.execute(sql: "ALTER TABLE folder RENAME TO folderUnreadable") }
-        #expect(!offered.chatHasInboxCopy, "unreadable roles offer no Archive")
+        let unreadable = openChat(pool, focused: filed, others: [sent, inbox])
+        await unreadable.chatInboxCopyRead?.value
+        #expect(!unreadable.chatHasInboxCopy, "unreadable roles offer no Archive")
         try await pool.write { try $0.execute(sql: "ALTER TABLE folderUnreadable RENAME TO folder") }
-        #expect(offered.chatHasInboxCopy, "control: readable roles offer it again")
+        let readable = openChat(pool, focused: filed, others: [sent, inbox])
+        await readable.chatInboxCopyRead?.value
+        #expect(readable.chatHasInboxCopy, "control: readable roles offer it again")
     }
 
     @Test("A chat of only sent copies and drafts, or already all in Trash, records nothing")
@@ -1567,6 +1580,7 @@ struct MessageDetailThreadActionTests {
         let stagedRow = staged.toMessageHeader()
         let shown = chat + [stagedRow]
         let vm = openChat(pool, focused: inbox, others: [filed, stagedRow])
+        await vm.chatInboxCopyRead?.value
 
         // Every email read fails, as it does on a database error, while the folder roles read.
         try await pool.write { try $0.execute(sql: "ALTER TABLE messageHeader RENAME TO messageHeaderUnreadable") }

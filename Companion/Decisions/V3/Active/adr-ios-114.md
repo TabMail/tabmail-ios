@@ -1494,7 +1494,10 @@ same AI result, kept as long as the email itself is shown.
    checks the provider. A chat with no Inbox copy (opened from a label, Archive or search) offers
    no Archive: no swipe button, no "Archive chat" VoiceOver action, and no full swipe
    (`MessageDetailViewModel.chatHasInboxCopy`, `ChatSwipeReveal(allowsFullSwipe:)`), so the gesture
-   that archives elsewhere never trashes there. The actions return the ids they moved, and the
+   that archives elsewhere never trashes there. *Amended 2026-12-07 (ios#1815):* the chat's body
+   reads that answer on every render, so it is stored: the folder roles are read off the main
+   thread whenever the folders of the chat's rows change, and the Archive offer can follow the rows
+   by a moment (pinned by `ChatThreadViewLifecycleTests.renderReadsNoDatabase`). The actions return the ids they moved, and the
    list behind is told to hide the opened row only if it moved (`ChatThreadView.dismissChat`):
    archiving a chat opened on a label leaves that row in the label's list. Tests:
    `ChatCopiesTests.wholeChatArchiveLeavesFiledCopies`, `chatWithNoInboxCopyOffersNoArchive`,

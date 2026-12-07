@@ -1343,4 +1343,68 @@ struct ChatThreadViewLifecycleTests {
         await queue.clearForTesting()
         await queue.setDispatchSuppressedForTesting(false)
     }
+
+    // MARK: - 8. Nothing read while the chat renders
+
+    /// The chat's body runs on the main thread on every render, so it reads nothing from the
+    /// database (ios#1815): with the pool's only reader held, a render after the chat's rows
+    /// change still ends at once. A body that read the database waited for that reader on the main
+    /// thread, until the hold's limit let it go.
+    @Test("A render of the chat reads nothing from the database: with the pool's only reader held, it ends at once")
+    func renderReadsNoDatabase() async throws {
+        let saved = ChatSummaryQueueTests.SavedChatViewState()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        config.maximumReaderCount = 1
+        let pool = try DatabasePool(path: directory.appendingPathComponent("t.sqlite").path, configuration: config)
+        let appDb = try AppDatabase(dbPool: pool)
+        let previous = AppDatabase.shared.withLock { current -> AppDatabase? in
+            let prev = current; current = appDb; return prev
+        }
+        let queue = ActiveAIQueue.shared
+        await queue.setDispatchSuppressedForTesting(true)
+        await queue.clearForTesting()
+        defer {
+            saved.restore()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        saved.setChatView(on: true)
+        let headers = try Self.insertThread(unreadFrom: nil, pool: pool)
+        let newest = try #require(headers.last)
+        let viewModel = MessageDetailViewModel(messageId: newest.id, loadsBody: false)
+        let opened = await ChatThreadOpened.read(viewModel: viewModel)
+        try #require(viewModel.message != nil && !viewModel.threadMessages.isEmpty, "control: the chat read its emails")
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let controller = UIHostingController(rootView: NavigationStack { ChatThreadView(opened: opened) }
+            .environment(NavigationStore()))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        // The chat's own reads after it appears (its context, the summaries it follows) settle.
+        try await Task.sleep(for: .seconds(1))
+
+        let gate = DatabaseReaderGate(pool)
+        try #require(await gate.waitUntilHeld(), "control: the test holds the pool's only reader")
+        // The rows change as a read mark does: the chat renders again.
+        let start = ContinuousClock.now
+        viewModel.threadMessages[0].isRead.toggle()
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        let rendered = ContinuousClock.now - start
+        await gate.release()
+        #expect(!gate.timedOut, "the test released the reader, not the hold's limit: no render waited on it")
+        #expect(rendered < .seconds(5), "the render ended at once with the reader held: \(rendered)")
+        await queue.clearForTesting()
+        await queue.setDispatchSuppressedForTesting(false)
+    }
 }
