@@ -1222,17 +1222,9 @@ struct TutorialLifecycleTests {
         try await DemoModeService.shared.start(mintToken: false)
         try #require(store.isActive)
         // Park the setup at its first read: the pool's one reader is held.
-        let release = DispatchSemaphore(value: 0)
-        let finished = DispatchSemaphore(value: 0)
-        await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                _ = try? pool.read { _ in
-                    held.resume()
-                    release.wait()
-                }
-                finished.signal()
-            }
-        }
+        let gate = DatabaseReaderGate(pool)
+        try #require(await gate.waitUntilHeld(), "the test holds the pool's one reader")
+        defer { #expect(!gate.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)") }
         let setup = Task { try await DemoModeService.shared.completeSetup() }
         let seeded = try await eventually {
             try await pool.write { try Account.fetchOne($0, key: DemoSeed.demoAccountId) } != nil
@@ -1242,13 +1234,7 @@ struct TutorialLifecycleTests {
         // The demo ends while the setup waits.
         await DemoModeService.shared.exit()
         try #require(!store.isActive)
-        release.signal()
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                finished.wait()
-                done.resume()
-            }
-        }
+        await gate.release()
         try await setup.value
 
         #expect(prompts.rawKB == realKB, "the real KB is not replaced")
@@ -1338,10 +1324,7 @@ struct TutorialLifecycleTests {
         let pool = fixture.0
         let store = DemoModeStore.shared
         let coordinator = TutorialCoordinator.shared
-        let release = DispatchSemaphore(value: 0)
-        let finished = DispatchSemaphore(value: 0)
         defer {
-            release.signal()
             _ = PendingDeepLinkStore.consume()
             store._resetForTests()
             coordinator.demoDidExit()
@@ -1349,19 +1332,12 @@ struct TutorialLifecycleTests {
         }
         store._resetForTests()
         try #require(!coordinator.isRunning)
-        // Park the setup at its first read: the pool's one reader is held.
-        await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                _ = try? pool.read { _ in
-                    held.resume()
-                    release.wait()
-                }
-                finished.signal()
-            }
-        }
         // A fresh app root view in place of the test host's (two would both
         // set the demo up): it sets the demo up behind its splash, nothing
-        // here calls the setup.
+        // here calls the setup. The swap comes before the reader is held: the
+        // host's root may still show what an earlier test left there (a chat
+        // reads the database while it renders), and it must not render
+        // against the held reader.
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         // SwiftUI does not start the splash's setup task in an inactive scene
         // (a system alert over the test host). The host never requests
@@ -1375,6 +1351,10 @@ struct TutorialLifecycleTests {
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         defer { window.rootViewController = hostRoot }
+        // Park the setup at its first read: the pool's one reader is held.
+        let gate = DatabaseReaderGate(pool)
+        try #require(await gate.waitUntilHeld(), "the test holds the pool's one reader")
+        defer { #expect(!gate.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)") }
 
         await coordinator.start(.actOnEmail, hasTabMailSession: true)
         try #require(store.isActive)
@@ -1392,8 +1372,7 @@ struct TutorialLifecycleTests {
         #expect(ended, "the tap ends the tutorial during the splash")
 
         // The ended run's setup gets its read and stops.
-        release.signal()
-        await wait(for: finished)
+        await gate.release()
 
         // Start again at once, while the ended run's splash is still
         // animating out: SwiftUI brings that splash back for the new run, and

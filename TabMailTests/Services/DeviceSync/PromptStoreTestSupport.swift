@@ -81,7 +81,7 @@ enum ForeignBulletMessage {
 /// `maximumReaderCount = 1`. The wait is not under the reminder map's lock, which a switch takes.
 final class DatabaseReaderGate: Sendable {
     private final class Progress: Sendable {
-        let value = Mutex((held: false, finished: false))
+        let value = Mutex((held: false, finished: false, timedOut: false))
     }
 
     private let progress = Progress()
@@ -91,7 +91,8 @@ final class DatabaseReaderGate: Sendable {
         DispatchQueue.global().async { [progress, gate] in
             try? pool.read { _ in
                 progress.value.withLock { $0.held = true }
-                _ = gate.wait(timeout: .now() + 30)
+                let timedOut = gate.wait(timeout: .now() + 30) == .timedOut
+                progress.value.withLock { $0.timedOut = timedOut }
             }
             progress.value.withLock { $0.finished = true }
         }
@@ -100,12 +101,16 @@ final class DatabaseReaderGate: Sendable {
     /// True once the reader is taken.
     func waitUntilHeld() async -> Bool { await poll { $0.held } }
 
+    /// True when the 30 s limit, not `release()`, let the reader go: something
+    /// waited on the held reader that long (a main-thread read, for one).
+    var timedOut: Bool { progress.value.withLock { $0.timedOut } }
+
     func release() async {
         gate.signal()
         _ = await poll { $0.finished }
     }
 
-    private func poll(_ done: ((held: Bool, finished: Bool)) -> Bool) async -> Bool {
+    private func poll(_ done: ((held: Bool, finished: Bool, timedOut: Bool)) -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             if progress.value.withLock({ done($0) }) { return true }

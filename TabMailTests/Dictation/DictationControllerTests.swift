@@ -1963,7 +1963,7 @@ struct DictationOptOutFlagTests {
         #expect(overlay.contains("if dictation.isActive { DictationPillView(controller: dictation)"))
         #expect(source.components(separatedBy: "DictationPillView(").count == 2)
         #expect(source.components(separatedBy: "TextField(").count == 2)
-        #expect(source.contains("inputField(placeholder: PillDictationMode.placeholder(\n                isCompose: isComposeMode, isChatPanel: replyField != nil, offNote: dictationOffNote))"))
+        #expect(source.contains("inputField(placeholder: PillDictationMode.placeholder( isCompose: isComposeMode, isChatPanel: replyField != nil, offNote: dictationOffNote))"))
         #expect(DictationConfig.dimmedInputOpacity > 0 && DictationConfig.dimmedInputOpacity < 0.5)
     }
 
@@ -2102,12 +2102,14 @@ struct DictationOptOutFlagTests {
         #expect(pill.components(separatedBy: "hasHeardSpeech").count == 2)
         #expect(!pill.contains("return DictationConfig.meterMinBarHeight"))
         #expect(pill.contains(".fill(colour)"))
-        #expect(pill.contains(".accessibilityElement(children: .ignore)\n        .accessibilityLabel(accessibilityLabel)"))
+        // Multi-line checks read the source with whitespace collapsed, so indentation does not matter.
+        let flatPill = pill.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(flatPill.contains(".accessibilityElement(children: .ignore) .accessibilityLabel(accessibilityLabel)"))
         // Every colour change eases over the one `colourTransition`: the waveform's, and the
         // spinner's two layers of colour, fading into and out of the retry's.
         #expect(pill.contains(".animation(.easeInOut(duration: DictationConfig.colourTransition), value: colour)"))
-        #expect(pill.contains("Self.layer(Self.colours(isRetrying: false), turns: turns)\n                    .animation(.easeInOut(duration: DictationConfig.colourTransition)) { $0.opacity(isRetrying ? 0 : 1) }"))
-        #expect(pill.contains("Self.layer(Self.colours(isRetrying: true), turns: turns)\n                    .animation(.easeInOut(duration: DictationConfig.colourTransition)) { $0.opacity(isRetrying ? 1 : 0) }"))
+        #expect(flatPill.contains("Self.layer(Self.colours(isRetrying: false), turns: turns) .animation(.easeInOut(duration: DictationConfig.colourTransition)) { $0.opacity(isRetrying ? 0 : 1) }"))
+        #expect(flatPill.contains("Self.layer(Self.colours(isRetrying: true), turns: turns) .animation(.easeInOut(duration: DictationConfig.colourTransition)) { $0.opacity(isRetrying ? 1 : 0) }"))
         // Once a transcription has been tried again for a while, the note takes the waveform's place.
         #expect(pill.contains("if controller.showsRetryNote {\n                Text(Self.retryingMessage)"))
         #expect(!pill.contains("controller.isRetrying"))
