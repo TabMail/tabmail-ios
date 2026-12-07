@@ -10,16 +10,23 @@ import Foundation
 /// flight one cites Jordan's seeded email so its pill opens the original.
 @MainActor
 enum TutorialChatScript {
-    static let templateName = "Polite decline"
+    /// The template made from the practice reply, which said yes.
+    static let templateName = "Event RSVP: yes"
     static let templateInstructions = [
-        "Thank them for the invitation.",
-        "Say you can’t make it.",
-        "Keep it to one or two sentences.",
+        "Thank them for the invite.",
+        "Say you’re in.",
+        "Offer to help on the day.",
     ]
 
-    /// The practice reply after its draft-chat edit ("Say I can’t make it").
-    static let declinedReply = "Thanks for organizing, Priya. I can’t make the offsite this time. "
-        + "Could you share the agenda notes afterward?"
+    /// The practice reply after its draft-chat edit ("Make it shorter"): still a yes, as its
+    /// Sent bubble says.
+    static let shorterReply = "Thanks, Priya. I’m in, and happy to say a few words on day one."
+    /// The edited reply's text version. Every compose edit returns its email with its text
+    /// version, and the scripted edit stands in for one: the chat's AI Suggestion shows this
+    /// text, so the edited reply stays tappable in the chat after the card closes.
+    static let shorterTextMessage = "I’m in, happy to say a few words on day one."
+
+    static let editedReply = ReplyResult(body: shorterReply, textMessage: shorterTextMessage)
     /// How long the draft pulses before the edit lands: long enough to see
     /// that something is happening, short enough not to feel slow.
     static let editDuration: Duration = .milliseconds(1400)
@@ -45,7 +52,10 @@ enum TutorialChatScript {
         _ prompt: TutorialCoordinator.ChatPrompt, practiceReply: String?, invocation: ToolInvocation
     ) async -> String {
         switch prompt {
-        case .makeTemplate: return await makeTemplate(example: practiceReply ?? "", invocation: invocation)
+        case .saveReplyAsTemplate:
+            // A moment of "Saving template" above the panel's input before the card.
+            try? await Task.sleep(for: editDuration)
+            return await makeTemplate(example: practiceReply ?? "", invocation: invocation)
         case .flights: return await flights()
         case .whatCanYouDo: return capabilities
         }
@@ -61,7 +71,7 @@ enum TutorialChatScript {
                 ],
                 invocation: invocation)
             return "Saved. The template \"\(templateName)\" follows the reply you just sent, "
-                + "so it can be used when you turn down similar invitations."
+                + "so it can be used when you accept similar invitations."
         } catch {
             return "No template made. Tap Send to try again."
         }

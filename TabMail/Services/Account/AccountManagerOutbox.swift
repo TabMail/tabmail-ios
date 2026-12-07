@@ -104,6 +104,14 @@ extension AccountManager {
     /// during the now-suspended dismiss window — NO second row is created; the
     /// existing id is returned. (This is the persistence-layer guarantee; the UI
     /// `isSending` guard in ComposeView is the first line of defense.)
+    ///
+    /// `summaryService` makes the Send-time summary (`SentEmailSummary`): production uses
+    /// `AIService.shared`; tests pass one built on a `FakeHTTP` session (AIService's own seam).
+    ///
+    /// `textVersion`: the email's text version already in hand (written with its body, sent
+    /// unchanged; ADR-IOS-114 decision 10). Where the Send-time summary would run, it is kept as the
+    /// user's words with the queue write (`SentEmailSummary.writeTextVersion`), apart from the
+    /// summary, which is made all the same.
     @discardableResult
     nonisolated func queueSend(
         draft: DraftMessage,
@@ -117,8 +125,20 @@ extension AccountManager {
         serverDraftGmailMessageId: String? = nil,
         draftId: String,
         instanceEpoch: String,
-        holdsForUndo: Bool = true
+        holdsForUndo: Bool = true,
+        textVersion: String? = nil,
+        summaryService: AIService = .shared
     ) async throws -> (outboxId: String, holdUntil: Date?) {
+        let isDemo = account.id == DemoSeed.demoAccountId
+        // Whether this send summarizes its email now, read once: the words and the summary follow
+        // the one answer, and a setting changed meanwhile applies to the next send.
+        let summarizes: Bool
+        if isDemo {
+            summarizes = true
+        } else {
+            summarizes = await SentEmailSummary.mayRun()
+        }
+        let writtenTextVersion = SentEmailSummary.textVersionToWrite(textVersion, summarizes: summarizes)
         let result = try await Self.persistQueuedSend(
             draft: draft,
             accountId: account.id,
@@ -131,7 +151,8 @@ extension AccountManager {
             serverDraftGmailMessageId: serverDraftGmailMessageId,
             draftId: draftId,
             instanceEpoch: instanceEpoch,
-            holdsForUndo: holdsForUndo
+            holdsForUndo: holdsForUndo,
+            textVersion: writtenTextVersion
         )
         if DebugModeManager.isLoggingEnabled() {
             if result.deduped {
@@ -154,6 +175,19 @@ extension AccountManager {
         // is the outbox's cardinal sin. Skip on dedup (no new row was written).
         if !result.deduped {
             Task { await AppDatabase.checkpointForDurability() }
+            // The chat view summarizes the email now, for its Sending bubble and its Sent copy,
+            // its user's words or not (those stay apart and the bubbles show them first). The demo
+            // account's sends (the tutorial's practice reply) are summarized on the device.
+            let outboxId = result.outboxId
+            if summarizes {
+                Task {
+                    if isDemo {
+                        await SentEmailSummary.summarizeLocally(outboxId: outboxId)
+                    } else {
+                        await SentEmailSummary.summarize(outboxId: outboxId, aiService: summaryService)
+                    }
+                }
+            }
         }
         Task { await self.drainOutbox() }
         return (result.outboxId, result.holdUntil)
@@ -228,7 +262,8 @@ extension AccountManager {
         serverDraftGmailMessageId: String? = nil,
         draftId: String,
         instanceEpoch: String,
-        holdsForUndo: Bool = true
+        holdsForUndo: Bool = true,
+        textVersion: String? = nil
     ) async throws -> (outboxId: String, deduped: Bool, holdUntil: Date?, changedOriginalHeaderId: String?) {
         guard !instanceEpoch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw OutboxAdmissionError.invalidInstanceEpoch
@@ -316,9 +351,19 @@ extension AccountManager {
                 // cleared Reply tag are written in this transaction, and the row
                 // records exactly what they changed, so an unsent removal undoes
                 // only that (`revertQueuedOriginalChanges`).
+                // The email's own Message-ID from the queue write, so a summary made at Send is
+                // keyed to it (`SentEmailSummary`); the claim keeps it, and the send uses it.
                 var row = outboxToInsert
+                let senderEmail = try Account.fetchOne(db, key: accountId)?.emailAddress
+                row.sentMessageId = AccountManager.generateMessageId(senderEmail: senderEmail ?? "user@tabmail.local")
                 let changedOriginalHeaderId = try Self.markOriginalAtQueue(&row, db: db)
                 try row.insert(db)
+                // The text version already in hand goes in with the row as the user's words, so
+                // the chat's Sending bubble never reads "Summarizing" for it
+                // (`SentEmailSummary.writeTextVersion`).
+                if let textVersion {
+                    try SentEmailSummary.writeTextVersion(textVersion, outboxId: row.id, db: db)
+                }
                 return (row.id, false, row.holdUntil, changedOriginalHeaderId)
             }
             // Deduped → the attachments dir we just wrote (named by the discarded
@@ -952,6 +997,14 @@ extension AccountManager {
     private func insertOptimisticSentHeader(
         outboxMessage msg: OutboxMessage, messageId: String, draft: DraftMessage, sentCopy: ListedSentCopy?
     ) async -> String? {
+        // The Message-ID the send wrote, which the outbox row and the summary made at Send carry.
+        let sentMessageId = EmailFilter.normalizeMessageId(messageId)
+        // A copy under a Message-ID of the provider's own (Gmail): the reads that look for this
+        // email's Sent copy by the send's Message-ID find it from the row's commit on.
+        if let sentCopy {
+            SentCopyLink.record(
+                accountId: msg.accountId, sentMessageId: sentMessageId, copyMessageId: sentCopy.rfc822MessageId)
+        }
         do {
             // Write transaction returns the copy's header id, and the FTS data
             // for post-transaction indexing when this write stored the row.
@@ -969,13 +1022,20 @@ extension AccountManager {
                 let folderId = sentFolder.id
                 // The provider's own Message-ID when its copy was read (Gmail
                 // replaces the one the send wrote), as the sync stores it.
-                let rfc822 = sentCopy?.rfc822MessageId ?? EmailFilter.normalizeMessageId(messageId)
+                let rfc822 = sentCopy?.rfc822MessageId ?? sentMessageId
 
                 // Don't insert if a header with this rfc822MessageId already exists (idempotent).
-                // This is also a provider copy a sync stored before this write: it
-                // stays as the sync wrote it, and nothing more is written here.
-                if let stored = try MessageHeader.fetchOne(
+                // This is also a provider copy a sync stored before this write: that row is
+                // kept, and takes the AI cache entry the send wrote under its own Message-ID, as
+                // a row written here does. The sync's restore looked under the copy's Message-ID
+                // (the provider's own, when it gave one) and found nothing there yet.
+                if var stored = try MessageHeader.fetchOne(
                     db, sql: Self.optimisticSentDedupSQL, arguments: [folderId, rfc822]) {
+                    let original = stored
+                    try MessageAICache.restoreIfCached(
+                        into: &stored, from: sentMessageId, accountId: msg.accountId, folderPath: sentFolder.path, db: db)
+                    // Only the fields the restore set, by the row's key.
+                    _ = try stored.updateChanges(db, from: original)
                     return (stored.id, nil)
                 }
 
@@ -1017,6 +1077,10 @@ extension AccountManager {
                 // row sends (`ThreadUtils.outgoingThreadHeaders`). The sync never
                 // sets it on a row it already holds.
                 header.threadId = sentCopy?.identity.threadId
+                // The summary made at Send, under the Message-ID the send wrote; from here on it
+                // is kept under the row's (the provider's own, when it gave the copy one).
+                try MessageAICache.restoreIfCached(
+                    into: &header, from: sentMessageId, accountId: msg.accountId, folderPath: sentFolder.path, db: db)
                 // Thread grouping so the sent message appears in the conversation
                 // A forward starts its own thread, even with its subject rewritten
                 // (the send records it); the sync's copy then joins this row.
@@ -2098,13 +2162,13 @@ extension AccountManager {
             // design decision from the IOS-PERF-010 audit (Member 5, Proofs A/B/C; memory 104), NOT an
             // oversight and NOT a perf smell to "fix". A future perf pass or linter that re-flags this
             // synchronous @MainActor GRDB write must stop here: converting it re-introduces the
-            // IOS-OUTBOX-006 Undo-Send bug. PendingSendService.undo() reads authority and applies this
+            // IOS-OUTBOX-006 Undo-Send bug. PendingSendService.undoAndReopen() reads authority and applies this
             // discard in ONE @MainActor run before the durable hold's buffered
             // cancellation deadline. Adding an
             // `await` on this write does two irreversible things:
             //   1. It admits a second Undo tap between decision and apply (Proof B, reentrancy).
             //   2. It can overrun the outboxClaimBufferSeconds budget, so the drain's atomicClaim flips
-            //      this row to `.sending` first; the discard then refuses on `.sending`, undo() raises
+            //      this row to `.sending` first; the discard then refuses on `.sending`, the Undo raises
             //      a truthful "cancellation wasn't confirmed" alert after the Undo button is gone — and
             //      the mail is delivered anyway (Proof A, the deadline). That is the IOS-OUTBOX-006 end
             //      state (Outbox Reliability Rules 3 and 10), which nothing recovers.

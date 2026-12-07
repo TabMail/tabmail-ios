@@ -15,7 +15,13 @@ extension MessageDetailView {
         let result = tag.resolveAction(isMainMessage: message.id == viewModel.message?.id)
         switch result {
         case .reply:
-            replyAllMessage = message
+            // The chat's card: the chat takes the reply (its AI Suggestion's card, after this
+            // card closes). Elsewhere, today's Reply All compose.
+            if let onChatReplyTag {
+                onChatReplyTag()
+            } else {
+                replyAllMessage = message
+            }
         case .archiveAndDismiss:
             // archive() returns false for a no-op (already in the archive
             // folder) — don't dismiss the row/detail then.
@@ -66,6 +72,21 @@ extension MessageDetailView {
 
     // MARK: - Agent Tool Compose
 
+    /// Takes a compose card this screen's pill took: a new email opens from the account bound
+    /// when its turn started, looked up in the app's accounts as the card is taken; when it is not
+    /// there the request ends and nothing opens (`AgentToolRouter.canOpen`).
+    func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {
+        guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return }
+        agentCompose = req
+    }
+
+    /// The account a new email the agent asked for is sent from: the one bound when its turn
+    /// started (`ComposeRequest.fromAccountId`), never whichever email this screen shows now,
+    /// read from the same accounts `openAgentCompose` checked.
+    func fromAccount(of req: AgentToolRouter.ComposeRequest) -> Account? {
+        navigationStore.accounts.first { $0.id == req.fromAccountId }
+    }
+
     func replyAllComposeView(for msg: MessageHeader) -> some View {
         let allAccounts = (try? AppDatabase.dbPool.read { db in try Account.fetchAll(db) }) ?? []
         let recipients = buildReplyAllRecipients(for: msg, allAccounts: allAccounts)
@@ -75,42 +96,5 @@ extension MessageDetailView {
             prefillTo: recipients.to.isEmpty ? nil : recipients.to,
             prefillCc: recipients.cc.isEmpty ? nil : recipients.cc
         )
-    }
-
-    @ViewBuilder
-    func composeViewForAgentRequest(_ req: AgentToolRouter.ComposeRequest) -> some View {
-        switch req.mode {
-        case .compose:
-            // The account the tool signed the AI-written body as.
-            ComposeView(
-                suggestedBody: req.body,
-                account: req.account,
-                prefillTo: req.to,
-                prefillCc: req.cc,
-                prefillBcc: req.bcc,
-                prefillSubject: req.subject,
-                onAgentOutcome: req.onOutcome
-            )
-        case .reply:
-            ComposeView(
-                replyTo: req.replyTo,
-                suggestedBody: req.body,
-                isReplyAll: req.isReplyAll,
-                prefillTo: req.to.isEmpty ? nil : req.to,
-                prefillCc: req.cc.isEmpty ? nil : req.cc,
-                prefillBcc: req.bcc.isEmpty ? nil : req.bcc,
-                onAgentOutcome: req.onOutcome
-            )
-        case .forward:
-            ComposeView(
-                replyTo: req.replyTo,
-                suggestedBody: req.body,
-                isForward: true,
-                prefillTo: req.to,
-                prefillCc: req.cc,
-                prefillBcc: req.bcc,
-                onAgentOutcome: req.onOutcome
-            )
-        }
     }
 }

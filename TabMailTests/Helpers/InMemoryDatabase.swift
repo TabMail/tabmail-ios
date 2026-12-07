@@ -60,7 +60,26 @@ enum TestDatabase {
         return folder
     }
 
+    /// Insert `record` with only the columns the table has at this (older) schema, so a
+    /// migration test can seed a database stopped before a later migration added columns.
+    /// A caller inserting many rows passes the table's `columns`, read once.
+    static func insertAtOldSchema<R: EncodableRecord & TableRecord>(
+        _ record: R, _ db: Database, columns known: Set<String>? = nil
+    ) throws {
+        let table = R.databaseTableName
+        let columns = try known ?? Set(Row.fetchAll(db, sql: "PRAGMA table_info(\(table))").map { $0["name"] as String })
+        let values = try record.databaseDictionary.filter { columns.contains($0.key) }
+        let names = values.keys.sorted()
+        try db.execute(
+            sql: "INSERT INTO \(table) (\(names.map { "\"\($0)\"" }.joined(separator: ", "))) VALUES (\(names.map { _ in "?" }.joined(separator: ", ")))",
+            arguments: StatementArguments(names.map { values[$0]! }))
+    }
+
     /// Insert a test message header and return it.
+    ///
+    /// Writes only the columns the live schema has, as `insertFolder` does, so a migration
+    /// test can seed a header on a database stopped before a later migration added a
+    /// `messageHeader` column. On a fully migrated database this is exactly `header.insert`.
     @discardableResult
     static func insertMessageHeader(
         _ db: DatabaseQueue,
@@ -98,7 +117,7 @@ enum TestDatabase {
         if let tag = actionTag {
             header.tagSortOrder = tag.sortOrder
         }
-        try db.write { try header.insert($0) }
+        try db.write { try insertAtOldSchema(header, $0) }
         return header
     }
 
@@ -112,5 +131,15 @@ enum TestDatabase {
         let body = MessageBody( contentKey: ContentKey(rawValue: headerId), htmlContent: htmlContent)
         try db.write { try body.insert($0) }
         return body
+    }
+}
+
+extension ComposeView {
+    /// Tests: stores `value` through the one writer over whatever `reply`'s row holds now, the
+    /// expectation of a card that just showed that suggestion.
+    @discardableResult
+    static func writeOverCurrent(_ value: ReplyResult, replyTo reply: MessageHeader, db: any DatabaseWriter) async -> AIWriteOutcome {
+        let current = try? await db.read { try MessageHeader.fetchOne($0, key: reply.id)?.suggestion }
+        return await writeCachedReplyToDB(value, replacing: current ?? nil, replyTo: reply, db: db)
     }
 }

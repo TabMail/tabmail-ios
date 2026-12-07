@@ -14,7 +14,7 @@ enum TutorialLesson: Int, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .actOnEmail: return "Act on email"
-        case .reuseReply: return "Reuse a reply"
+        case .reuseReply: return "Reply like a message"
         case .askAnything: return "Ask anything"
         }
     }

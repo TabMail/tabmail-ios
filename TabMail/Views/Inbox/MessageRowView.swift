@@ -17,16 +17,35 @@ struct MessageRowView: View {
     /// instead of the sender — the sender is always the user, so showing it
     /// adds no information.
     var showsRecipientInsteadOfSender: Bool = false
+    /// In Drafts, a draft kept before it has a subject (a new email left from the chat view's
+    /// new thread, or compose left with the subject empty) reads `draftWithoutSubject` instead
+    /// of a blank line. Display only: the stored and uploaded subject stays empty.
+    var isDraftsFolder: Bool = false
     @AppStorage(AIService.optOutAllAIKey, store: AIService.optOutStore) private var optOutAllAI = false
+    /// The AI choice, observed with the opt-out for the row's own chat-style decision (`chatViewActive`, as `AIService.isAIOff` reads them).
+    @AppStorage(AIService.aiChoiceMadeKey, store: AIService.optOutStore) private var aiChoiceMade = false
+    @AppStorage(ChatViewConfig.enabledKey) private var chatViewEnabled = true
     @State private var tagTapTick = 0
     @State private var tagMenuOpenTick = 0
     /// Whether at least one AI source is enabled (LLM or Device Sync).
     /// When in demo with AI declined, treat all AI
     /// surfaces as off regardless of pre-baked content.
     private var anyAISourceEnabled: Bool {
-        let demoStore = DemoModeStore.shared
-        if demoStore.hidesAIContent { return false }
-        return (!optOutAllAI || DeviceSyncService.shared.isAutoEnabled) && AISubscriptionGate.shared.isActive
+        AIWorkingRule.anyAISourceEnabled(
+            demoHidesAI: DemoModeStore.shared.hidesAIContent, optedOutAllAI: optOutAllAI,
+            deviceSyncAuto: DeviceSyncService.shared.isAutoEnabled, subscribed: AISubscriptionGate.shared.isActive)
+    }
+
+    /// The chat view's switch, as the row can observe it: the Settings toggle, the AI choice and the
+    /// opt-out are observed, so the row repaints when any of them changes. AI is off as
+    /// `AIService.isAIOff` reads it: no AI choice yet, or opted out. A tutorial run shows the chat
+    /// view, as its opens do (`ChatViewConfig.followingTutorial`, which observes the run).
+    private var chatViewActive: Bool {
+        ChatViewConfig.followingTutorial(ChatViewConfig.isActive(
+            enabledByUser: chatViewEnabled,
+            aiOn: !DemoModeStore.shared.hidesAIContent
+                && ChatViewConfig.isAIOn(aiOff: AIConsentPolicy.isDisabled(choiceMade: aiChoiceMade, optedOut: optOutAllAI),
+                                         subscribed: AISubscriptionGate.shared.isActive)))
     }
 
     /// Effective sender (or recipient) display:
@@ -41,6 +60,15 @@ struct MessageRowView: View {
             return "To: \(to)"
         }
         return message.from
+    }
+
+    static let draftWithoutSubject = "Draft (no subject yet)"
+
+    /// The subject line: a subjectless draft in Drafts reads `draftWithoutSubject`; everything
+    /// else shows its subject as stored.
+    static func subjectLine(_ subject: String, isDraftsFolder: Bool) -> String {
+        guard isDraftsFolder, subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return subject }
+        return draftWithoutSubject
     }
 
     /// Effective tag: thread aggregate tag overrides individual message tag.
@@ -125,7 +153,7 @@ struct MessageRowView: View {
                 }
 
                 // Subject
-                Text(message.subject)
+                Text(Self.subjectLine(message.subject, isDraftsFolder: isDraftsFolder))
                     .font(.subheadline)
                     .fontWeight(.regular)
                     .foregroundStyle(Theme.textUnread)
@@ -135,7 +163,8 @@ struct MessageRowView: View {
                 HStack(alignment: .bottom) {
                     // Reserve 2 lines of height even when snippet is empty,
                     // so row height is consistent and scroll length stays stable.
-                    Text(message.snippet.isEmpty ? " \n " : message.snippet)
+                    let preview = message.preview(chatViewActive: chatViewActive)
+                    Text(preview.isEmpty ? " \n " : preview)
                         .font(.subheadline)
                         .fontWeight(.light)
                         .foregroundStyle(Theme.textSecondary)
@@ -186,7 +215,8 @@ struct MessageRowView: View {
                                     .controlSize(.mini)
                             }
                         }
-                    } else if message.isInInbox && anyAISourceEnabled {
+                    } else if AIWorkingRule.classifies(tagged: effectiveTag != nil, inInbox: message.isInInbox,
+                                                       aiSourceEnabled: anyAISourceEnabled) {
                         Spacer(minLength: 4)
                         ProgressView()
                             .controlSize(.mini)
@@ -239,18 +269,47 @@ struct MessageRowView: View {
     }
 
     private var showShimmer: Bool {
-        guard effectiveTag != nil, AISubscriptionGate.shared.isActive else { return false }
         // For threads: shimmer if ANY member with a tag is still awaiting reply processing
-        if let threadInfo {
-            return threadInfo.anyMemberStillProcessingReply
-        }
-        return !message.isReplyProcessed
+        let replyProcessed = threadInfo.map { !$0.anyMemberStillProcessingReply } ?? message.isReplyProcessed
+        return AIWorkingRule.writesReply(tagged: effectiveTag != nil, replyProcessed: replyProcessed,
+                                         subscribed: AISubscriptionGate.shared.isActive)
     }
 
     /// For thread rows: true when the thread has a tag but not all inbox members are tagged yet.
     private var threadMembersStillProcessing: Bool {
         guard let threadInfo else { return false }
-        return !threadInfo.allMembersTagged && anyAISourceEnabled
+        return AIWorkingRule.classifies(tagged: threadInfo.allMembersTagged, inInbox: message.isInInbox,
+                                        aiSourceEnabled: anyAISourceEnabled)
     }
 
+}
+
+/// "AI is working" on an email (or a thread, through its aggregates), the inbox row's rule. The
+/// inbox row draws case 1 as the tag chip's shimmer and case 2 as its spinner; the chat's AI
+/// Suggestion row shows "Writing" only when the newest email meets either (`AIWorkingRule`'s `isWorking`).
+/// One rule, so the two never disagree on whether the AI still works on an email.
+enum AIWorkingRule {
+    /// Any AI source on: AI not hidden by demo, AI not opted out (or Device Sync adopts the
+    /// desktop's results automatically), and subscribed.
+    static func anyAISourceEnabled(demoHidesAI: Bool, optedOutAllAI: Bool, deviceSyncAuto: Bool, subscribed: Bool) -> Bool {
+        !demoHidesAI && (!optedOutAllAI || deviceSyncAuto) && subscribed
+    }
+
+    /// Case 1: tagged, and its reply not processed yet. A filtered email's empty-reply sentinel
+    /// counts as processed. Thread form: any tagged member still awaits its reply.
+    static func writesReply(tagged: Bool, replyProcessed: Bool, subscribed: Bool) -> Bool {
+        tagged && !replyProcessed && subscribed
+    }
+
+    /// Case 2: not tagged yet, in the Inbox, with an AI source on. Thread form: not every Inbox
+    /// member is tagged.
+    static func classifies(tagged: Bool, inInbox: Bool, aiSourceEnabled: Bool) -> Bool {
+        !tagged && inInbox && aiSourceEnabled
+    }
+
+    /// Case 1 or case 2.
+    static func isWorking(tagged: Bool, replyProcessed: Bool, inInbox: Bool, aiSourceEnabled: Bool, subscribed: Bool) -> Bool {
+        writesReply(tagged: tagged, replyProcessed: replyProcessed, subscribed: subscribed)
+            || classifies(tagged: tagged, inInbox: inInbox, aiSourceEnabled: aiSourceEnabled)
+    }
 }

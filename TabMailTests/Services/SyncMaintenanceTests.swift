@@ -478,6 +478,291 @@ struct BodyCacheEvictionTests {
     }
 }
 
+// MARK: - AI Cache Purge Tests
+
+/// `SyncEngine.runPurgeOrphanedAICache`, driven for real: an AI result lives as long as its email
+/// is on the device (a header of its own account with its Message-ID in ANY folder), with no age
+/// limit; an entry whose
+/// email is gone is purged once it has been untouched for `SyncConfig.aiCacheOrphanGraceDays`.
+@Suite("AI Cache Orphan Purge")
+struct AICachePurgeTests {
+
+    private struct Fixture {
+        let pool: DatabasePool
+        let directory: URL
+        var db: PrioritizedDatabase { PrioritizedDatabase(pool: pool, priority: .background) }
+    }
+
+    private func makeFixture() throws -> Fixture {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_aicache_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        let pool = try DatabasePool(path: directory.appendingPathComponent("test.sqlite").path, configuration: config)
+        try AppDatabase.runMigrations(on: pool)
+        try pool.write { db in
+            var account = Account(emailAddress: "test@example.com", displayName: "Test", provider: .gmail)
+            account.id = "acc1"
+            try account.insert(db)
+            try Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc1").insert(db)
+            try Folder(name: "Sent", path: "Sent", role: .sent, accountId: "acc1").insert(db)
+            try Folder(name: "Archive", path: "Archive", role: .archive, accountId: "acc1").insert(db)
+        }
+        return Fixture(pool: pool, directory: directory)
+    }
+
+    private func insertHeader(_ f: Fixture, uid: String, folderPath: String, rfc: String) throws {
+        try f.pool.write { db in
+            var header = MessageHeader(
+                messageId: uid, subject: "S", from: "sender@example.com", fromAddress: "sender@example.com",
+                to: "recipient@example.com", date: Date(), snippet: "", folderId: "acc1:\(folderPath)",
+                accountId: "acc1", folderPath: folderPath, isInInbox: folderPath == "INBOX"
+            )
+            header.rfc822MessageId = rfc
+            try header.insert(db)
+        }
+    }
+
+    private func insertCache(_ f: Fixture, key: String, rfc: String?, daysAgo: Int) throws {
+        try f.pool.write { db in
+            var cache = MessageAICache(key: key, rfc822MessageId: rfc)
+            cache.summaryBlurb = "Summary for \(key)"
+            cache.summaryTextMessage = "Text for \(key)"
+            cache.updatedAt = Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date())!
+            try cache.insert(db)
+        }
+    }
+
+    private func cache(_ f: Fixture, _ key: String) throws -> MessageAICache? {
+        try f.pool.read { db in try MessageAICache.fetchOne(db, key: key) }
+    }
+
+    private var pastGrace: Int { SyncConfig.aiCacheOrphanGraceDays + 1 }
+
+    @Test("An entry past the grace whose email is gone is purged")
+    func orphanPastGracePurged() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        try insertCache(f, key: "acc1:INBOX:gone@example.com", rfc: "gone@example.com", daysAgo: pastGrace)
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        #expect(try cache(f, "acc1:INBOX:gone@example.com") == nil)
+    }
+
+    @Test("An old entry whose email is in Sent (not the inbox) is kept and re-stamped")
+    func oldEntryWithSentEmailKept() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        try insertHeader(f, uid: "1", folderPath: "Sent", rfc: "sent@example.com")
+        try insertCache(f, key: "acc1:Sent:sent@example.com", rfc: "sent@example.com", daysAgo: pastGrace + 30)
+        let before = Date()
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        let kept = try cache(f, "acc1:Sent:sent@example.com")
+        #expect(kept?.summaryBlurb == "Summary for acc1:Sent:sent@example.com")
+        #expect(kept?.summaryTextMessage == "Text for acc1:Sent:sent@example.com")
+        #expect((kept?.updatedAt ?? .distantPast) >= before.addingTimeInterval(-1))
+    }
+
+    @Test("An old entry whose email moved to Archive is kept under its old key")
+    func entryForMovedEmailKept() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        try insertHeader(f, uid: "9", folderPath: "Archive", rfc: "moved@example.com")
+        try insertCache(f, key: "acc1:INBOX:moved@example.com", rfc: "moved@example.com", daysAgo: pastGrace)
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        #expect(try cache(f, "acc1:INBOX:moved@example.com") != nil)
+    }
+
+    @Test("An old entry whose email is in the inbox is kept")
+    func oldEntryWithInboxEmailKept() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        try insertHeader(f, uid: "2", folderPath: "INBOX", rfc: "inbox@example.com")
+        try insertCache(f, key: "acc1:INBOX:inbox@example.com", rfc: "inbox@example.com", daysAgo: pastGrace)
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        #expect(try cache(f, "acc1:INBOX:inbox@example.com") != nil)
+    }
+
+    @Test("An orphan within the grace survives (a header that left may come back)")
+    func orphanWithinGraceKept() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        try insertCache(f, key: "acc1:INBOX:resync@example.com", rfc: "resync@example.com",
+                        daysAgo: SyncConfig.aiCacheOrphanGraceDays - 1)
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        #expect(try cache(f, "acc1:INBOX:resync@example.com") != nil)
+    }
+
+    @Test("A bracketed cache Message-ID matches its stored header")
+    func bracketedMessageIdMatches() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        try insertHeader(f, uid: "3", folderPath: "INBOX", rfc: "bracket@example.com")
+        try insertCache(f, key: "acc1:INBOX:bracket@example.com", rfc: "<bracket@example.com>", daysAgo: pastGrace)
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        #expect(try cache(f, "acc1:INBOX:bracket@example.com") != nil)
+    }
+
+    @Test("Entries past the grace with no or an empty Message-ID are purged")
+    func noMessageIdPurged() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        try insertCache(f, key: "acc1:INBOX:none", rfc: nil, daysAgo: pastGrace)
+        try insertCache(f, key: "acc1:INBOX:empty", rfc: "", daysAgo: pastGrace)
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        #expect(try cache(f, "acc1:INBOX:none") == nil)
+        #expect(try cache(f, "acc1:INBOX:empty") == nil)
+    }
+
+    @Test("An old entry without a Message-ID is purged, even while its key's email is on the device")
+    func legacyEntryWithoutMessageIdPurged() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        // Written by an older extension build without the Message-ID; the email moved to Archive.
+        try insertHeader(f, uid: "7", folderPath: "Archive", rfc: "legacy@example.com")
+        try insertCache(f, key: "acc1:INBOX:legacy@example.com", rfc: nil, daysAgo: pastGrace)
+        // Control: the same email's entry with its Message-ID is kept.
+        try insertCache(f, key: "acc1:Archive:legacy@example.com", rfc: "legacy@example.com", daysAgo: pastGrace)
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        #expect(try cache(f, "acc1:INBOX:legacy@example.com") == nil)
+        #expect(try cache(f, "acc1:Archive:legacy@example.com") != nil)
+    }
+
+    @Test("An entry is kept only by an email of its own account: another account's copy keeps nothing")
+    func entryKeptOnlyByItsOwnAccount() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        try await f.pool.write { db in
+            var other = Account(emailAddress: "other@example.com", displayName: "Other", provider: .gmail)
+            other.id = "acc2"
+            try other.insert(db)
+            try Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc2").insert(db)
+            var header = MessageHeader(
+                messageId: "1", subject: "S", from: "sender@example.com", fromAddress: "sender@example.com",
+                to: "other@example.com", date: Date(), snippet: "", folderId: "acc2:INBOX",
+                accountId: "acc2", folderPath: "INBOX", isInInbox: true
+            )
+            header.rfc822MessageId = "shared@example.com"
+            try header.insert(db)
+        }
+        // The account the entry was written for no longer has the email (or is gone).
+        try insertCache(f, key: "acc1:INBOX:shared@example.com", rfc: "shared@example.com", daysAgo: pastGrace)
+        // Control: the account that has it keeps its own entry, also under a folder path with a colon.
+        try insertCache(f, key: "acc2:INBOX:shared@example.com", rfc: "shared@example.com", daysAgo: pastGrace)
+        try insertCache(f, key: "acc2:Work:Projects:shared@example.com", rfc: "shared@example.com", daysAgo: pastGrace)
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        #expect(try cache(f, "acc1:INBOX:shared@example.com") == nil)
+        #expect(try cache(f, "acc2:INBOX:shared@example.com") != nil)
+        #expect(try cache(f, "acc2:Work:Projects:shared@example.com") != nil)
+    }
+
+    /// `.processGlobalState`: the pass's steps give up while `DatabaseSuspension.isSuspended`,
+    /// and its statistics refresh holds a process-wide latch and marker.
+    @Test("Storage maintenance runs the purge: an aged orphan goes, an entry whose email is here stays; the same for a chat's unsent words",
+          .processGlobalState)
+    func maintenanceRunsThePurge() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        try insertHeader(f, uid: "3", folderPath: "Archive", rfc: "live@example.com")
+        try insertCache(f, key: "acc1:Archive:live@example.com", rfc: "live@example.com", daysAgo: pastGrace)
+        try insertCache(f, key: "acc1:INBOX:gone@example.com", rfc: "gone@example.com", daysAgo: pastGrace)
+        // A chat's unsent words (ADR-IOS-117): one of the live email's thread (it has no thread
+        // id, so its chat is its own header id) and one of a thread with no email; both past the grace.
+        let liveWords = ChatThreadKey.key(accountId: "acc1", threadId: MessageIdentity.headerId(accountId: "acc1", folderPath: "Archive", messageId: "3"))
+        let goneWords = ChatThreadKey.key(accountId: "acc1", threadId: "gone-thread")
+        let aged = try #require(Calendar.current.date(byAdding: .day, value: -pastGrace, to: Date()))
+        try await f.pool.write { db in
+            for key in [liveWords, goneWords] {
+                try ChatFieldWordsRecord(sessionId: key, words: "Unsent words", updatedAt: aged).insert(db)
+            }
+        }
+
+        await SyncEngine.runWALMaintenance(dbPool: f.db, prune: nil, undoProtectedBodyIds: [], pruneOrder: [:])
+
+        #expect(try cache(f, "acc1:INBOX:gone@example.com") == nil)
+        #expect(try cache(f, "acc1:Archive:live@example.com") != nil)
+        let words = try await f.pool.read { try String.fetchAll($0, sql: "SELECT sessionId FROM chatFieldWords") }
+        #expect(words == [liveWords], "the live email's chat keeps its words; the gone thread's go")
+    }
+
+    @Test("More entries than one chunk: every kept entry kept, every orphan purged, the pass ends")
+    func acrossChunks() async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        let n = SyncConfig.pruneChunkSize + 7
+        for i in 0..<n {
+            try insertHeader(f, uid: "\(i)", folderPath: i.isMultiple(of: 2) ? "Sent" : "Archive", rfc: "kept\(i)@example.com")
+            try insertCache(f, key: "acc1:Sent:kept\(i)@example.com", rfc: "kept\(i)@example.com", daysAgo: pastGrace)
+            try insertCache(f, key: "acc1:Sent:orphan\(i)@example.com", rfc: "orphan\(i)@example.com", daysAgo: pastGrace)
+        }
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, checkpointWAL: {})
+
+        let keys = try await f.pool.read { db in try MessageAICache.fetchAll(db).map(\.key) }
+        #expect(keys.count == n)
+        #expect(keys.allSatisfy { $0.contains(":kept") })
+    }
+
+    /// The clock this pass reads is a month off the wall clock: behind it (the clock was set back
+    /// before the pass), or ahead of it (the clock is set back while the pass runs). Both entries
+    /// are past the grace by the pass's clock.
+    @Test("A pass whose clock is off the wall clock keeps each entry once and ends",
+          arguments: [-30, 30])
+    func clockOffWallClockEnds(daysOff: Int) async throws {
+        let f = try makeFixture()
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(pool: f.pool, directory: f.directory) }
+        let now = try #require(Calendar.current.date(byAdding: .day, value: daysOff, to: Date()))
+        let old = try #require(Calendar.current.date(byAdding: .day, value: -pastGrace, to: now))
+        try insertHeader(f, uid: "1", folderPath: "Archive", rfc: "live@example.com")
+        try await f.pool.write { db in
+            for rfc in ["live@example.com", "gone@example.com"] {
+                var cache = MessageAICache(key: "acc1:INBOX:\(rfc)", rfc822MessageId: rfc)
+                cache.summaryTextMessage = "Text for \(rfc)"
+                cache.updatedAt = old
+                try cache.insert(db)
+            }
+        }
+        // Safety bound: a second re-stamp throws, which ends the pass through its error path,
+        // so a pass that keeps selecting the same entry stops instead of hanging the test.
+        let restamps = Mutex(0)
+        try await f.pool.write { db in
+            db.add(function: DatabaseFunction("countRestamp", argumentCount: 0, pure: false) { _ in
+                let n = restamps.withLock { value in value += 1; return value }
+                if n > 1 { throw NSError(domain: "AICachePurgeTests", code: 1) }
+                return n
+            })
+            try db.execute(sql: """
+                CREATE TRIGGER countRestamp BEFORE UPDATE OF updatedAt ON messageAICache
+                BEGIN SELECT countRestamp(); END;
+                """)
+        }
+
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: f.db, now: now, checkpointWAL: {})
+
+        #expect(restamps.withLock { $0 } == 1, "the kept entry is re-stamped once and leaves the selection")
+        #expect(try cache(f, "acc1:INBOX:live@example.com")?.summaryTextMessage == "Text for live@example.com")
+        #expect(try cache(f, "acc1:INBOX:gone@example.com") == nil)
+    }
+}
+
 // MARK: - Stale Tag Sweep Tests
 
 @Suite("Stale Action Tag Sweep Logic")
@@ -947,7 +1232,7 @@ struct SyncMaintenanceEdgeCaseTests {
             try cache.insert(dbConn)
         }
 
-        let cutoff = Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheTTLDays, to: Date())!
+        let cutoff = Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheOrphanGraceDays, to: Date())!
         let count = try db.read { dbConn in
             try MessageAICache.filter(Column("updatedAt") < cutoff).fetchCount(dbConn)
         }

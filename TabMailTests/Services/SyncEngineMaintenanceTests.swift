@@ -79,7 +79,7 @@ struct SyncEngineMaintenanceTests {
         try TestDatabase.insertAccount(db)
         try TestDatabase.insertFolder(db)
 
-        let expiredDate = Calendar.current.date(byAdding: .day, value: -(SyncConfig.aiCacheTTLDays + 1), to: Date())!
+        let expiredDate = Calendar.current.date(byAdding: .day, value: -(SyncConfig.aiCacheOrphanGraceDays + 1), to: Date())!
 
         try db.write { dbConn in
             var cache = MessageAICache(key: "acc1:INBOX:<msg1@example.com>", rfc822MessageId: "<msg1@example.com>")
@@ -88,7 +88,7 @@ struct SyncEngineMaintenanceTests {
             try cache.insert(dbConn)
         }
 
-        let cutoff = Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheTTLDays, to: Date())!
+        let cutoff = Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheOrphanGraceDays, to: Date())!
         let expiredCount = try db.read { dbConn in
             try MessageAICache.filter(Column("updatedAt") < cutoff).fetchCount(dbConn)
         }
@@ -108,7 +108,7 @@ struct SyncEngineMaintenanceTests {
             try cache.insert(dbConn)
         }
 
-        let cutoff = Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheTTLDays, to: Date())!
+        let cutoff = Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheOrphanGraceDays, to: Date())!
         let expiredCount = try db.read { dbConn in
             try MessageAICache.filter(Column("updatedAt") < cutoff).fetchCount(dbConn)
         }

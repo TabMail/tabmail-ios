@@ -4,6 +4,7 @@
 
 import Foundation
 import Synchronization
+import SwiftUI
 import Testing
 @testable import TabMail
 
@@ -203,5 +204,59 @@ struct OpenedMessageTests {
         opened.follow(replaced, input: Self.placeholder)
         #expect(opened.identity(for: "a:INBOX:3") == "a:INBOX:3")
         #expect(opened.currentId(for: "a:INBOX:3") == "a:INBOX:3")
+    }
+
+    /// A navigation slot over plain values, as `MailNavigationView`'s `@State` holds them.
+    @MainActor
+    final class Navigation {
+        var selected: String?
+        var pushed: String?
+        var showsAccount = false
+
+        func slot(_ kind: ChatNavigationSlot.Kind) -> ChatNavigationSlot {
+            ChatNavigationSlot(
+                kind: kind,
+                selectedMessageId: Binding(get: { self.selected }, set: { self.selected = $0 }),
+                pushedMessageId: Binding(get: { self.pushed }, set: { self.pushed = $0 }),
+                pushedShowsAccount: Binding(get: { self.showsAccount }, set: { self.showsAccount = $0 }))
+        }
+    }
+
+    @Test("A navigation slot shows its own open, across a move of its email, and not another email's open (ADR-IOS-054)")
+    @MainActor func slotShowsItsOwnOpenOnly() throws {
+        let navigation = Navigation()
+        var opened = OpenedMessage()
+        navigation.selected = Self.placeholder
+        let detail = navigation.slot(.detail).opening(opened.ids(for: Self.placeholder))
+        #expect(detail.shows, "the selected email's screen shows")
+
+        // The email moves: the selection follows it, the screen stays the same open.
+        let moves = try Self.replaced()
+        opened.follow(moves, input: Self.placeholder)
+        var dismissed: Set<String> = []
+        var fading: Set<String> = []
+        HeaderRekeyReceiver.apply(moves, dismissedMessages: &dismissed, swipeFadingMessages: &fading,
+                                  selectedMessageId: &navigation.selected)
+        let input = try #require(navigation.selected)
+        // The open's content narrows the slot again as it renders after the move.
+        let followed = navigation.slot(.detail).opening(opened.ids(for: input))
+        #expect(followed.shows, "the moved email's screen is the same open, and shows")
+        #expect(followed.opens.contains(Self.placeholder), "by the id it opened on too")
+
+        // An email pill's email is pushed over it, then the account page; then another email is selected.
+        navigation.pushed = "a:INBOX:3"
+        #expect(!followed.shows, "a push over the selection covers it")
+        let pushed = navigation.slot(.pushed).opening(OpenedMessage().ids(for: "a:INBOX:3"))
+        #expect(pushed.shows)
+        navigation.showsAccount = true
+        #expect(!pushed.shows, "the account page covers the pushed email")
+        navigation.showsAccount = false
+        navigation.pushed = nil
+        #expect(followed.shows && !pushed.shows, "back: the selection shows again, the pushed email is gone")
+        navigation.selected = "a:INBOX:4"
+        #expect(!followed.shows, "another email's open replaced it: its screen does not show, though the slot is filled")
+        #expect(navigation.slot(.detail).opening(OpenedMessage().ids(for: "a:INBOX:4")).shows, "the new open's screen shows")
+        navigation.selected = nil
+        #expect(!followed.shows)
     }
 }

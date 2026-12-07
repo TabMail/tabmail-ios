@@ -58,10 +58,10 @@ struct ComposeToolRerunTests {
         }
     }
 
-    /// Runs the tool, then plays the compose window's life as the app does: the
-    /// hosting view takes the request (`InboxView` / `MessageDetailView` clear
-    /// `pendingCompose`), `ComposeView` appears, the user sends (or closes it, as
-    /// `outcome` says), and the window closes. The tool must answer `outcome`.
+    /// Runs the tool from the inbox chat, then plays the compose window's life as
+    /// the app does: the inbox's pill takes the request (`takeCompose(for:)`),
+    /// `ComposeView` appears, the user sends (or closes it, as `outcome` says), and
+    /// the window closes. The tool must answer `outcome`.
     /// Returns the compose request it opened, or nil when it opened none.
     private func runAndClose(
         _ tool: any AgentTool,
@@ -72,18 +72,21 @@ struct ComposeToolRerunTests {
         let answer = ToolAnswer()
         let task = Task { @MainActor in
             do {
-                answer.text = try await tool.execute(arguments: arguments)
+                answer.text = try await tool.execute(arguments: arguments, invocation: ComposeTestOrigin.invocation)
             } catch {
                 answer.error = error
             }
         }
-        let settled = await waitUntil { router.pendingCompose != nil || answer.isDone }
-        guard settled, let request = router.pendingCompose else {
+        var taken: AgentToolRouter.ComposeRequest?
+        let settled = await waitUntil {
+            taken = taken ?? router.takeCompose(for: ComposeTestOrigin.inboxHost)
+            return taken != nil || answer.isDone
+        }
+        guard settled, let request = taken else {
             task.cancel()
             Issue.record("No compose opened; the tool answered: \(answer.text ?? "nothing")")
             return nil
         }
-        router.pendingCompose = nil
         router.composePresentationDidBegin()
         request.onOutcome(outcome)
         router.composePresentationDidEnd()

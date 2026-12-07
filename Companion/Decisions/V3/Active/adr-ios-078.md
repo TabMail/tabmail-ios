@@ -225,6 +225,10 @@ within that directive's intent and are explicitly surfaced for owner veto.
   `runPurgeExpiredAICache` evict by inbox MEMBERSHIP (an expired cache entry is rescued whenever
   its `rfc822MessageId` still matches an `isInInbox == true` header), never by window. The
   owner's preferred behavior already held.
+  *Superseded by ADR-IOS-114 (2026-11-05):* the TTL sweep is deleted. `runPurgeOrphanedAICache`
+  keeps an entry while a header of the entry's own account (the key's first part), in any folder,
+  has its Message-ID (`SyncEngine.aiCacheEntryHasEmail`; own account since 2026-11-09), and purges
+  it only after `SyncConfig.aiCacheOrphanGraceDays` untouched with no such header.
   - *Correction 2026-11-24 (iOS #1374).* The bullet above held for `runPurgeExpiredAICache`
     alone. `refreshAICacheTTLAndPurge`, which the AI queue ran each time it drained, first
     restarted the clock of every entry whose key began with an inbox folder's id. The key names
@@ -243,6 +247,20 @@ within that directive's intent and are explicitly surfaced for owner veto.
     message still in an inbox, has no Message-ID and expires once; the header keeps the result on
     screen, and a later rebuild of that header runs the AI again. Pinned by `AICacheExpiryTests`
     and `NSEAICacheUpdatedAtEncodingTests.expiredEntryOfAnInboxMessageIsKept`.
+  - *Both lines joined 2026-11-25.* The two changes above met when the 2026-11-24 correction
+    reached the branch that already held ADR-IOS-114. The rule is ADR-IOS-114's; the mechanism is the
+    correction's. `runPurgeOrphanedAICache(dbPool:now:checkpointWAL:)` is `async`. It reads the
+    entries past `SyncConfig.aiCacheOrphanGraceDays` through `messageAICache_expiry`
+    (`aiCacheExpiredCountSQL`, `aiCacheExpiredBatchSQL`, from the start each batch, one entry more
+    than it handles), checkpoints the WAL between batches, and keeps an entry while a header of its
+    own account, in any folder, has its Message-ID. That check is `aiCacheHasEmailSQL`
+    (`INDEXED BY messageHeader_rfc822MessageId`, through `SyncEngine.aiCacheEntryHasEmail`); it
+    replaces the correction's any-account inbox check (`aiCacheInInboxSQL`). The AI queue's drain
+    runs no purge: maintenance runs it, then `runPurgeOrphanedChatFieldWords`. Pinned by
+    `AICacheExpiryTests` (`theAIQueueRunsNoCacheUpkeep` replaces `theDrainRunsTheExpiry`), the
+    `AI Cache Orphan Purge` suite, and
+    `NSEAICacheUpdatedAtEncodingTests.entryPastTheGraceOfAnEmailOnTheDeviceIsKept` (was
+    `expiredEntryOfAnInboxMessageIsKept`).
 - **No durable exception state.** Exempt processing is direct and ephemeral — no marker columns,
   no triggers, no redrive. IOS-AI-004's retirement of PR #39's durable machinery stands.
 

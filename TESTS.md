@@ -1319,23 +1319,28 @@ host's zone, and compares the write on the fake with the card.
 
 ## Assistant-written emails — signed as the account they are sent from
 
-`TabMailTests/Tools/ComposeEditSenderAccountTests.swift` pins #1521. Each case has a home and a
-work account and captures the edit context the tool builds through
-`EmailComposeTool.inlineEditOverride`; the assertions read that context and the compose request
-the tool queues (the card itself is not presented).
+`TabMailTests/Tools/ComposeEditSenderAccountTests.swift` pins #1521, on the chat view branch's
+carrier (`ComposeOrigin.fromAccountId`, ADR-IOS-030 and ADR-IOS-053 merge notes). Each case has a
+home and a work account, asks from a classic screen with the chat view setting off (the inbox's
+chat, `ComposeTestOrigin.invocation`, or an email screen's chat, a compose origin of screen
+`.email` bound to the open email's account), and captures the edit context the tool builds through
+the tool's `composeEdit:` init; the assertions read that context and the compose request the
+screen's pill takes (`takeCompose(for:)`; the card itself is not presented). The card's account is
+the request's `fromAccountId`.
 
-- `ComposeEditSenderAccountTests` (`.processGlobalState`, demo mode pinned per case):
+- `ComposeEditSenderAccountTests` (`.processGlobalState`, demo mode pinned and the chat view
+  setting off per case, with a control that `ChatViewConfig.isActive` is false):
   - A reply and a forward of an email in the work account (sent to a team alias, not the
     account's address), with either account as the primary, build an edit context with the work
-    account's name and address, and the request's parent email is the work account's.
+    account's name and address; the request's parent email is the work account's and the request
+    carries no account of its own.
   - The edit of a reply, a forward and a new email (asked on the work email's screen), each sent
     through a real `AIService` request with home as the primary, reaches the backend with the work
-    account's name as `user_name`.
+    account's name as `user_name` (the fake backend answers with a JSON-protocol compose edit).
   - A new email asked in the inbox (no open email), with either account as the primary, carries
     the primary account on its compose request, and the edit context has that same account's name
-    and address. Without a writing
-    request, the request still carries the account. A primary change while the edit runs leaves
-    the request on the account the body was signed as.
+    and address. Without a writing request, the request still carries the account. A primary
+    change while the edit runs leaves the request on the account the body was signed as.
   - Demo boundary: with the demo row and a real primary both primary, a new email is the demo
     account's in demo and the real primary's out of demo. With no active real primary (none, or
     an inactive one), it is the active real account (not the demo row, not an inactive account).
@@ -1343,30 +1348,36 @@ the tool queues (the card itself is not presented).
     without that filter picks the wrong one.
   - A calendar-only primary is never the new email's account: the mail account is. With no
     primary, the oldest account is, though another comes first by insertion and by id. In demo
-    with no demo account, neither the context nor the request has a real account.
-  - Asked on an email's screen (run through a `ToolRegistry` with a `ToolInvocation` that names
-    the open email's account, as a chat turn runs it): a new email is the open email's account,
+    with no demo account, neither the context nor the request has a real account (control: the
+    card opens).
+  - Asked on an email's screen (run through a `ToolRegistry` with that screen's invocation, as a
+    chat turn runs it, and taken by that screen's pill): a new email is the open email's account,
     with the other account as the primary, for either account, with or without a writing
     request. In demo it is still the demo account when the open email is a real account's; out
     of demo an email of the demo row gives the real primary. An open email whose account is not
     active gives the primary. A reply and a forward asked on another account's screen are signed
     as, and sent from, the email's own account (the work account's; in demo the demo account's,
-    with a real primary coexisting).
+    with a real primary coexisting), and never take the screen's account.
 - `AssistantChatOpenEmailAccountWiringTests`: a source fence over the app target, comments and
-  strings masked. Exactly one `ToolInvocation` is built with a chat session's `SessionUISink`
-  (the chat view's `toolInvocation`, used by every chat turn), and it passes
-  `openEmailAccountId: message?.accountId`. In the chat view, the fresh turn
-  (`TutorialChatScript.response` and `AIService.sendChatMessage`), the resumed turn
-  (`resumeChatMessage`) and the compose edit (`performInlineEdit`) each pass it (`toolInvocation`,
-  or the one local `let invocation = toolInvocation`), since a call without it runs the tools as
-  `.noninteractive`. The chat gets its email from the email screen: `MessageDetailView` builds its
-  pill with `message: chatContextMessage ?? message`, and `InboxView` and `ComposeView` with no
-  `message` (the first initializer argument), and no other view builds one.
-- `AssistantComposeCardAccountWiringTests`: a source fence over every app-target
-  `composeViewForAgentRequest` (exactly two: `InboxView`, `MessageDetailView`), comments masked.
-  The `.compose` case passes `account: req.account` and no other account argument; the `.reply`
-  and `.forward` cases pass `replyTo: req.replyTo` and no account argument, so the card sends
-  from the email's own account.
+  strings masked. Exactly two `ComposeOrigin(` constructions: the pill's one builder, which binds
+  `fromAccountId: composeFromAccountId`, and `email_compose`'s request, which stamps the account it
+  read with `sendingAccount(openEmailAccountId: origin.fromAccountId, …)` and signed the body as.
+  The chat pill hosts are exactly `MessageDetailView`, `InboxView`, `ComposeView`,
+  `ChatThreadView`, `ChatNewThreadView` and `KeyboardFocusTestScene`: `MessageDetailView` builds
+  its pill with `message: chatContextMessage ?? message` and binds
+  `composeFromAccountId: (chatContextMessage ?? message).accountId`; `InboxView`, `ComposeView` and
+  the test scene give neither (the chat view's hosts are pinned by `ChatReplyFieldTests`). The two
+  local invocations (the fresh turn's and the field compose's) carry `composeOrigin: origin`, and
+  `sendChatMessage`, `resumeChatMessage` and `TutorialChatScript.response` each pass an invocation
+  with the turn's origin; the compose editor's `performInlineEdit` passes the session's sink only
+  (its pill opens no card).
+- `AssistantComposeCardAccountWiringTests`: a source fence, comments masked. The one presenter
+  (`ComposeRequest.composeView(account:)`) passes `account: account` in its `.compose` case and no
+  other account argument, and `replyTo: replyTo` with no account argument in `.reply` and
+  `.forward`, so a reply or forward sends from the email's own account. `InboxView` and
+  `MessageDetailView` each call it once, with the account looked up by `req.fromAccountId` in the
+  app's accounts (`MessageDetailView` through `fromAccount(of:)`), and each takes the card only
+  after `AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts)`.
 
 ## CalDAV organizer — every event with guests names its organizer
 
@@ -1463,6 +1474,80 @@ left it, with a diagnostic line, and is then dismissed so the next test starts c
 account (the forward move never happened, the row is gone, the account is gone) and expects the same
 notice for each.
 
+## Chat view — the AI summaries notice
+
+`ChatAISummariesNoticeTests` pins the notice's rules without a view: the first-open flag
+(`AISummariesNotice.FirstOpen.claim`) is used once per install, only after the chat has landed and
+while tips may show (not on sample mail or in the tutorial, which never use it up); the report
+content is every summary in the chat, newest first, without bubbles still being summarized or emails
+with no content; the report sheet's extra line appears only for this report; and the exact wording.
+
+`ChatAISummariesNoticeHostedTests` hosts the real `AISummariesNoticeButton` and `ChatSubjectLine` in a
+window and reads them through their accessibility elements (`HostedAccessibility`): the popover is
+presented by itself on the first landed open, also when the same mounted view goes from not landed to
+landed, and not on a later open; the default tip gate holds it back while onboarding is incomplete;
+"Report a concern" opens the sheet over the popover, whose Report submits a `.summary` report with the chat's
+content, including replies still sending or not sent (captured through the sheet's `send`
+parameter); once a report is done no popover remains and the notice never opens by itself again; a
+cancelled report never reopens the sheet, and an accepted one closes it and shows "Report
+Submitted"; two chats landing in one frame open it at most once, and if neither showed it a later
+open does; the glyph has its label, hint and a full 44-point target at the trailing edge,
+and the subject stays centred. A control pins that the long-press sheet still sends its own type and
+content with no extra line. TipKit is not used for the flag, because its store cannot be reset inside
+the test process (ADR-IOS-085), so a tip's show-once rule could not be tested.
+
+The same suite pins that a report the backend took says "Report Submitted" exactly once, whatever
+happens to the view that asked for it, and a report it did not take says nothing (#1113):
+- `aScrolledRowKeepsItsReport`: a lazy list's reporting row scrolls away and back while the report
+  sends; the sheet stays, and the answer shows the confirmation once, alone.
+- `aRemovedRowsTakenReportConfirmsOnce`: a sync removes the reporting row while the report sends;
+  the sheet goes with the row, and the answer still shows the confirmation once, alone, with
+  nothing after OK. The rows sit in a `VStack`, not a `List`: a row removed from a `List` kept its
+  sheet up, so the test never reached its case.
+- `aSystemClosedPopoversReportConfirmsOnlyWhenTaken`: the system closes the notice's popover and its
+  sheet while the report sends; a taken report shows the confirmation once, a refused one nothing.
+- `reportSubmittedWaitsForTheSheetToLeave`: drives `ReportConcernSubmission` directly in a key
+  window. A taken answer shows nothing while the sheet is up; the sheet's departure shows the
+  confirmation exactly once, a second departure adds none, and OK finishes the report exactly once.
+  A refused answer finishes nothing until the sheet has left, then exactly once.
+- `submittedReportClosesTheSheet`: the notice's popover stays, with the confirmation on it, until OK,
+  and goes only after OK (a sent report's sheet leaving does not finish it).
+- `aClosedSheetsAnswerBeforeTheNextReport` also pins, as absolute counts, that a sent report's sheet
+  leaving finishes nothing: no finish after the close has settled, one on OK.
+- An old answer (a sheet its caller closed, an owner or notice removed and recreated, a popover the
+  system closed and the notice reopened, at four timings) shows the confirmation once over whatever
+  is up, and neither it nor its OK closes, changes or finishes the next report:
+  `aClosedSheetsAnswerBeforeTheNextReport`, `aClosedSheetsAnswerDuringTheNextReport`,
+  `aRemovedOwnersTakenAnswerConfirmsOnce`, `aRemovedNoticesTakenAnswerConfirmsOnce`,
+  `anOldAnswerLeavesTheNextSendAlone`, `aSystemClosedPopoversAnswerNeverChangesTheNext`.
+- A sheet that leaves with nothing sent finishes its caller only for the presentation that was
+  current when it reached its window (round 4):
+  - `aSystemClosedPopoversAnswerNeverChangesTheNext` and
+    `aClosedPopoversSheetNeverClosesTheReopenedNotice`: at the system close SwiftUI presents the
+    closed popover's sheet again, which is in a window for a moment before the reopen, so it counts
+    for the presentation the reopen retires and does not close the reopened notice when it leaves.
+    These rely on that order: a reopen before the stray sheet reaches its window would count it for
+    the reopened presentation.
+  - `aClosedPopoverDoesNotReopenTheSheet`, `aRemovedNoticesTakenAnswerConfirmsOnce` (final Cancel):
+    a sheet on screen for the current presentation still closes the notice on Cancel.
+- Superseded (round 3, flag deleted in round 4): only a sheet that was on screen leaves; a sheet
+  UIKit refused reports no departure:
+  - `aWindowlessProbeReportsNothing` (removed in round 4, with the probe's `attached` flag; it stayed
+    green with the flag removed): a `WindowProbe.Probe` added to and removed from a superview
+    with no window reports neither a window nor a detach; one that gets a window and leaves it
+    reports exactly one of each.
+  - `aClosedPopoversSheetNeverClosesTheReopenedNotice`: as below; the refused sheet never closes
+    the reopened notice.
+- Superseded (round 2, gate deleted in round 3): a sheet that leaves with nothing sent finishes its
+  caller only for a report the caller asked for and still shows:
+  - `aRetiredPresentationsSheetFinishesNothing` (removed in round 3, it pinned the deleted gate): with a presentation the test owns, a sheet up for
+    a presentation retired before it showed, or retired while it is up, finishes nothing on
+    Cancel; the next sheet the caller asks for finishes once on Cancel.
+  - `aClosedPopoversSheetNeverClosesTheReopenedNotice`: the system closes the notice's popover
+    with its sheet up, before or after Report, and the notice is reopened. SwiftUI then presents
+    the old sheet again from the closed popover, which UIKit refuses; the reopened notice stays
+    open with nothing on it (and after an old refusal), and its own report's Cancel closes it.
+
 ## A stale move never redirects a deferred Undo after a folder reset
 
 `FolderResetGenerationTests.staleMoveNeverRedirectsADeferredUndoOfTheReplacement` runs the real
@@ -1481,6 +1566,40 @@ archive and Undo of the replacement are legitimate. `replyDraftShapedIdIsJudgedB
 `generationScopeAndReDrive` pin `FolderResetGeneration.refuses(headerId:accountId:)`: an id is judged
 by the folder it names through `MessageIdentity.headerIdBelongsToFolder`, never a hand split, so a
 reply-draft id with extra colons is refused only when its own folder was reset.
+
+## Copy Address — a long press on a person copies the bare address
+
+`CopyAddressTests` pins `AddressCopy`: `AddressCopy.entries(in:)` offers the bare address for a plain
+address, a `Name <name@example.com>` form, a quoted name holding a comma, a quoted name that looks like
+an address (the angle brackets' address is copied) and a person with white space around them; text
+naming no mailbox (junk, an empty group) offers nobody; a group offers its members; a person in two
+fields is offered once. One person's menu is one "Copy Address" item; several people get one item each,
+by name with the address under it, below a "Copy Address" heading. `copyWritesTheAddress` copies a
+one-person item and an item of several to a named pasteboard and reads back the address, not the title.
+`accessibilityAction` gives one person VoiceOver's "Copy <name>'s Address" with their item, and nobody
+or several people none. Each place offers the right person: the email view's sender lines
+(`MessageCardView.copyEntries(.sender)`, by address when unnamed, nothing without an address), its To,
+Cc and Bcc lines (a named To address copies the address alone) and the short recipient line, a compose
+chip (`AddressCopy.recipient`, under the chip's shown name), a chat person (`AddressCopy.person`, also
+one kept as written, `support team <support@localhost>`) and a contact the sheet's search finds
+(`AddressCopy.named`). `everyPlaceAttachesIt` reads the views' source: every `Text(message.from)`,
+`Text(message.fromAddress)`, To, Cc, Bcc and short recipient line of the card sits in a `CopyAddressMenu`
+with its own line's entries, every chat avatar in the header and in a bubble's name line, every person row of
+the "Reply to" / "Add recipient" sheet and each contact its search finds carries `.copyAddressMenu` with
+that person, and the bubble gives VoiceOver the avatar's action when it shows the sender.
+`composeChipAttachesIt` finds it once in each recipient chip and never on a rejected entry.
+`menuViewsWireTheCopy` reads `CopyAddressMenu.swift` with white space collapsed: the context menu only
+for someone, the row menu as the label alone for nobody and with its tap, and every item copying its own
+item. `emailViewLinesKeepTheirTap` pins each card line's tap: the closed card's sender and recipient
+line open the card, the open card's lines show more or fewer details.
+`emailViewSenderAsStored`: a stored sender address holding a comment (`ann@example.com (Ann Lee)`, how a
+Gmail From without `<...>` is stored) copies `ann@example.com`, and one naming no address
+(`Mailer Daemon`) offers nothing; `emptyName`: `"" <a@example.com>` is offered by its address.
+`everyPlaceAttachesIt` also pins that the menu's preview keeps the avatars' circle and the compose chip's
+capsule, and `menuViewsWireTheCopy` the several-person item's title and address lines.
+`ChatBubbleActionTests.bubbleCopiesItsSendersAddress` opens a group chat in a window: each sender's
+bubble offers VoiceOver "Copy <name>'s Address", and performing it puts that sender's address on the
+general clipboard (the default pasteboard the menu writes).
 
 ## An Undo cancels a waiting move only for its own email
 

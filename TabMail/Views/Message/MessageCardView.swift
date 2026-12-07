@@ -13,6 +13,18 @@ struct CardVisibility: Equatable {
     let maxY: CGFloat
 }
 
+/// The bottom of the focused card's subject in the window (global space), so the chat's card can
+/// show its collapsed header once the subject has scrolled above the list's visible top
+/// (`ChatCardCollapsedHeader`). Global, not the list's named space: a `List` row does not see a
+/// coordinate space named on the `List`, and reads the window's. `nil` when no focused card
+/// reports it.
+struct FocusedCardSubjectBottomKey: PreferenceKey {
+    nonisolated(unsafe) static var defaultValue: CGFloat?
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct CardVisibilityKey: PreferenceKey {
     nonisolated(unsafe) static var defaultValue: [CardVisibility] = []
     static func reduce(value: inout [CardVisibility], nextValue: () -> [CardVisibility]) {
@@ -173,7 +185,10 @@ struct MessageCardView: View {
         .opacity(isSelected ? 1.0 : 0.4)
         .background(
             GeometryReader { geo in
-                let frame = geo.frame(in: .named("messageList"))
+                // Window space, compared with the list's visible band in the window
+                // (`MessageDetailView.ListBand`): a `List` row does not see a coordinate space
+                // named on the `List`, so a named space read the window's anyway.
+                let frame = geo.frame(in: .global)
                 Color.clear.preference(
                     key: CardVisibilityKey.self,
                     value: expanded ? [CardVisibility(id: message.id, minY: frame.minY, maxY: frame.maxY)] : []
@@ -228,11 +243,13 @@ struct MessageCardView: View {
             VStack(alignment: .leading, spacing: 4) {
                 // Sender + date + chevron
                 HStack(alignment: .top) {
-                    Text(message.from)
-                        .font(.subheadline)
-                        .fontWeight(message.isRead ? .regular : .semibold)
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
+                    CopyAddressMenu(entries: Self.copyEntries(.sender, of: message), primaryAction: { toggleExpanded() }) {
+                        Text(message.from)
+                            .font(.subheadline)
+                            .fontWeight(message.isRead ? .regular : .semibold)
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                    }
                     Spacer()
                     Text(MessageViewHelpers.formatShortDate(message.date))
                         .font(.caption)
@@ -250,7 +267,7 @@ struct MessageCardView: View {
                 }
 
                 // To + tag
-                tagRow
+                tagRow(onTap: { toggleExpanded() })
 
                 // Snippet preview
                 Text(message.snippet.isEmpty ? message.subject : message.snippet)
@@ -335,7 +352,7 @@ struct MessageCardView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                headerExpanded.toggle()
+                toggleHeader()
             }
             .padding(.leading, 3)
 
@@ -357,6 +374,14 @@ struct MessageCardView: View {
             .padding(.leading, 17)
             .padding(.trailing)
             .padding(.top, 6)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: FocusedCardSubjectBottomKey.self,
+                        value: isFocused ? geo.frame(in: .global).maxY : nil
+                    )
+                }
+            )
             .popoverTip(UserLabelCardManageTip(), arrowEdge: .bottom)
 
             // User label chips (below subject, above separator — expanded: wrapping)
@@ -407,11 +432,13 @@ struct MessageCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             // Sender + date
             HStack(alignment: .top) {
-                Text(message.from)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
+                CopyAddressMenu(entries: Self.copyEntries(.sender, of: message), primaryAction: { toggleHeader() }) {
+                    Text(message.from)
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                }
                 Spacer()
                 Text(MessageViewHelpers.formatShortDate(message.date))
                     .font(.caption)
@@ -425,7 +452,7 @@ struct MessageCardView: View {
             }
 
             // To + tag
-            tagRow
+            tagRow(onTap: { toggleHeader() })
         }
     }
 
@@ -435,10 +462,12 @@ struct MessageCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             // Sender + tag + flag (top row)
             HStack(alignment: .top) {
-                Text(message.from)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .foregroundStyle(Theme.textPrimary)
+                CopyAddressMenu(entries: Self.copyEntries(.sender, of: message), primaryAction: { toggleHeader() }) {
+                    Text(message.from)
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                        .foregroundStyle(Theme.textPrimary)
+                }
                 Spacer()
                 // Tag in top-right (inbox only)
                 if message.isInInbox {
@@ -458,32 +487,40 @@ struct MessageCardView: View {
                 }
             }
 
-            Text(message.fromAddress)
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(MessageViewHelpers.formatExpandedDate(message.date))
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-
-            Text("To: \(message.to)")
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if !message.cc.isEmpty {
-                Text("Cc: \(message.cc)")
+            CopyAddressMenu(entries: Self.copyEntries(.sender, of: message), primaryAction: { toggleHeader() }) {
+                Text(message.fromAddress)
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !message.bcc.isEmpty {
-                Text("Bcc: \(message.bcc)")
+            Text(MessageViewHelpers.formatExpandedDate(message.date))
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+
+            CopyAddressMenu(entries: Self.copyEntries(.to, of: message), primaryAction: { toggleHeader() }) {
+                Text("To: \(message.to)")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !message.cc.isEmpty {
+                CopyAddressMenu(entries: Self.copyEntries(.cc, of: message), primaryAction: { toggleHeader() }) {
+                    Text("Cc: \(message.cc)")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if !message.bcc.isEmpty {
+                CopyAddressMenu(entries: Self.copyEntries(.bcc, of: message), primaryAction: { toggleHeader() }) {
+                    Text("Bcc: \(message.bcc)")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             if let replyTo = message.replyTo,
@@ -532,12 +569,39 @@ struct MessageCardView: View {
         return "\(prefix) \(names)"
     }
 
-    private var tagRow: some View {
+    /// A header line whose long press offers "Copy Address" for its people.
+    enum HeaderLine {
+        case sender, to, cc, bcc
+        /// The short line's To, Cc and Bcc people (`compressedRecipientLabel`).
+        case recipients
+    }
+
+    /// The people a header line's "Copy Address" offers, each with the address it copies.
+    static func copyEntries(_ line: HeaderLine, of message: MessageHeader) -> [AddressCopy.Entry] {
+        switch line {
+        case .sender: AddressCopy.named(message.from, address: message.fromAddress)
+        case .to: AddressCopy.entries(in: [message.to])
+        case .cc: AddressCopy.entries(in: [message.cc])
+        case .bcc: AddressCopy.entries(in: [message.bcc])
+        case .recipients: AddressCopy.entries(in: [message.to, message.cc, message.bcc])
+        }
+    }
+
+    /// A tap on the header's details shows more or fewer of them.
+    private func toggleHeader() {
+        headerExpanded.toggle()
+    }
+
+    /// The short recipient line and the tag. `onTap` is what a tap on the recipients does: the
+    /// line opens a "Copy Address" menu on a long press, so it takes the tap from the view around it.
+    private func tagRow(onTap: @escaping @MainActor () -> Void) -> some View {
         HStack(alignment: .center) {
-            Text(compressedRecipientLabel)
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(1)
+            CopyAddressMenu(entries: Self.copyEntries(.recipients, of: message), primaryAction: onTap) {
+                Text(compressedRecipientLabel)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+            }
             // Only show action tags for inbox messages
             if message.isInInbox {
                 if let tag = message.actionTag {
@@ -652,9 +716,19 @@ struct MessageCardView: View {
                     .padding(.top, 40)
                     .padding(.bottom, 80)
             } else if viewModel.error != nil {
-                Text(DebugModeManager.isLoggingEnabled() ? viewModel.error! : "Unable to load message. Pull to retry.")
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal)
+                VStack(spacing: 8) {
+                    Text(DebugModeManager.isLoggingEnabled() ? viewModel.error! : "Unable to load message.")
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal)
+                    // The user's retry, in both hosts: the chat's card has no pull to refresh
+                    // (ios#1797), and this is the call the pull makes in the inbox detail.
+                    // Borderless, as every button in a List row: only the button takes the tap.
+                    Button("Retry") {
+                        Task { await viewModel.refetchBody() }
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
             } else {
                 // Body not yet loaded (loadBody task pending or cancelled).
                 // Show spinner as a safety net so the user never sees a blank body.

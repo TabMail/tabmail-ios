@@ -18,7 +18,14 @@ struct DynamicIslandChat: View {
     let message: MessageHeader?
     let draftSubject: String?
     let draftBody: String?
+    /// The AI Suggestion shown as the draft, as one value; nil when the draft is not it. Its text
+    /// version and change command are recorded with each edit, so a resend or rewind puts them back.
+    let draftSuggestion: ReplyResult?
     let composeContext: ComposeEditContext?
+    /// A compose edit request's own context, read after admission through the identity-checked
+    /// body read (`ComposeEditContext.relatedBodyText`); nil refuses the request. Absent: the
+    /// request uses `composeContext`.
+    let composeEditContext: (@MainActor () async -> ComposeEditContext?)?
     let draftId: String?
     let draftReplyToId: String?  // MessageHeader.id of the email being replied to (for draft eviction)
     /// The compose's reply-all kind (#915), stored on the row the agent's first
@@ -47,16 +54,66 @@ struct DynamicIslandChat: View {
     @Binding var isExpanded: Bool
     @Binding var isInputFocused: Bool
     @Binding var isWorking: Bool
-    var onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?) -> Void)?
+    /// Applies an edit's result, or a resend's or rewind's restore, to the draft; awaited under the
+    /// compose agent fence, so the draft and the suggestion's write are settled before the next step.
+    var onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?) async -> Void)?
     var onAgentReply: ((String) -> Void)?
-    @Environment(\.hasTabMailSession) private var hasTabMailSession
-    @State private var inputText = ""
+    /// The chat view's reply field (`ChatReplyField`): collapsed, this pill is [mic] [field] [Send]
+    /// on the thread's newest email instead of the Chat capsule.
+    let replyField: ChatReplyField?
+    /// The closed field's Send: the user's own words, verbatim, go up as their bubble in the host's
+    /// chat (`ChatFieldMessage`) while the email that says them is written.
+    var onFieldSend: ((String) -> Void)?
+    /// The closed field's Send wrote its email: the host's bubble keeps pulsing, and this returns
+    /// once it has stayed up long enough to read, before the compose card opens
+    /// (`ToolInvocation.fieldWritten`). Nil: the card opens at once.
+    var onFieldWritten: (@MainActor @Sendable () async -> Void)?
+    /// The host presents the agent's compose cards that this pill's chat asked for (ADR-IOS-053
+    /// Phase 2): the pill takes them from the router while it is on screen and hands each one
+    /// here. Nil: the host presents none, and this pill's turns can open no compose card.
+    var onAgentCompose: ((AgentToolRouter.ComposeRequest) -> Void)?
+    /// The account a new email this pill's turns ask for is sent from: the account of the email
+    /// the host's chat is about (the chat view: the email it was opened on; the email screen: the
+    /// highlighted email, else its own), bound to each turn as it starts
+    /// (`ComposeOrigin.fromAccountId`). Nil in the inbox.
+    let composeFromAccountId: String?
+    /// The host's own sheet or cover is up over the pill: it takes no compose card until that
+    /// closes, so a card never opens under it.
+    let composeHostCovered: Bool
+    /// Whether the host is on screen, as the host's own navigation state says. The inbox supplies
+    /// it: in the collapsed split view its page gets a disappear right after it appears while it
+    /// stays visible, and no disappear when an email is pushed over it (ADR-IOS-054), so its
+    /// appearance callbacks cannot say whether it shows. The chat view and the email screen supply
+    /// it from the navigation's slot they fill (`ChatNavigationSlot`, their own appearance where
+    /// they have none). Nil: the pill's own appearance says (`composeHostAppeared`), as for a new
+    /// email's chat.
+    let composeHostShown: Bool?
+    /// The pill has appeared and not disappeared since.
+    @State private var composeHostAppeared = false
+    @Environment(\.hasTabMailSession) var hasTabMailSession
+    /// Reply field: a Send's email is being written, its words up as the user's bubble in the chat.
+    @State var fieldSending = false
+    /// The input's words and the reply field's state. `ChatFieldFill.apply` is the only way the words
+    /// change; no AI text is ever written into them (`ChatFieldFill`). A pill about an email changes
+    /// its chat's one fill, which every pill on the chat shares (`ChatFieldWords`, ADR-IOS-117); the
+    /// inbox's chat and a compose's pill have their own.
+    private var fieldFill: ChatFieldWords.Field { ChatFieldWords.Field(key: wordsKey, own: $ownFill) }
+    @State private var ownFill = ChatFieldFill()
+    /// The user's own words in the input (`ChatFieldFill.words`), read-only here.
+    var inputText: String { fieldFill.words }
+    /// Where the field's unsent words are kept (`ChatFieldWords`, ADR-IOS-117): the thread chat key
+    /// of the pill's email. Nil for the inbox's chat and a compose's pill, which keep none.
+    private var wordsKey: String? {
+        guard composeContext == nil, let message else { return nil }
+        return ChatFieldWords.key(for: message)
+    }
+    /// The new email whose words the field took as it started (`ChatNewEmailField.startWords`), by
+    /// its session.
+    @State private var newEmailSession: String?
     @State private var inputSelection: TextSelection?
-    @State private var dictation = DictationController()
+    @State private var dictation = Self.makeDictation()
     /// Dictation for a user opted out of AI: Apple's recognition on this iPhone only (`PillDictationMode`).
     @State private var speech = OnDeviceSpeechRecognizer()
-    /// The input text the on-device transcript is appended to, captured when it starts.
-    @State private var speechBase = ""
     /// The speech and microphone permissions, read again when the app becomes active (the user may
     /// have changed them in Settings, or answered the system prompt) and when a start begins or ends.
     @State private var speechPermission = SFSpeechRecognizer.authorizationStatus()
@@ -65,9 +122,17 @@ struct DynamicIslandChat: View {
     private let networkMonitor = NetworkMonitor.shared
     @AppStorage(AIService.optOutAllAIKey, store: AIService.optOutStore) private var optOutAllAI = false
     @State private var autoStartTask: Task<Void, Never>?
+    /// In the chat view, this turn's end starts no dictation (ios#1746): its answer came with the
+    /// panel closed and raised it, or it was the closed field's compose, not an answer in the panel.
+    /// Set during the turn, read and cleared when the turn ends; a turn in the panel starts with it cleared.
+    @State private var turnEndStartsNothing = false
+    /// `composeHostCovered` as the pill's own state, so the after-answer restart's delayed start
+    /// reads the host's cover state when it fires: the task holds a copy of this view, whose `let`
+    /// keeps the value from when the task was made, while `@State` reads its live storage.
+    @State private var hostCoveredNow = false
     /// Send was tapped while dictating: the dictation's text is sent as soon as it lands.
     @State private var sendWhenDictated = false
-    @State private var workingStatus = ""
+    @State var workingStatus = ""
     @State private var statusQueue: [String] = []
     @State private var statusTickTask: Task<Void, Never>?
     @State private var lastStatusChangeTime: Date = .distantPast
@@ -83,43 +148,91 @@ struct DynamicIslandChat: View {
     }
     @State private var agentToast: String?
     @State private var agentToastDismiss: Task<Void, Never>?
-    @FocusState private var isTextFieldFocused: Bool
+    /// Which text field has the keyboard: the chat's reply field, or the open panel's input. Each is
+    /// its own text field, and one value each lets the keyboard move from the field to the panel's
+    /// input as the panel opens (`InputFocus`).
+    @FocusState private var focusedInput: InputFocus?
+    /// Whether a text field has the keyboard; set false, neither has it. Set true, the panel's input
+    /// takes it: only the open panel sets it so (a forked chat's words, put in its input).
+    private var isTextFieldFocused: Bool {
+        get { focusedInput != nil }
+        nonmutating set { focusedInput = newValue ? .panel : nil }
+    }
     @AppStorage(ChatPillState.autoDictationKey) private var autoDictation = false
     @AppStorage(ChatPillState.dictationPromptShownKey) private var dictationPromptShown = false
     @State private var showDictationPrompt = false
 
     private var isComposeMode: Bool { composeContext != nil }
-    /// The inbox's own chat: not about a message, not editing a draft.
-    private var isInboxChat: Bool { composeContext == nil && message == nil }
+    /// The inbox's own chat: not about a message, not editing a draft, not a new email's chat.
+    private var isInboxChat: Bool { composeContext == nil && message == nil && replyField?.newEmail == nil }
     private var isBackfillInProgress: Bool {
         AccountManagerState.shared.backfillProgressByAccount.values.contains { !$0.isFullyComplete }
     }
 
     // Session state lives in ChatPillState (survives SwiftUI view recreation).
     // Forwarding computed properties keep existing code unchanged.
-    /// Stable key for the message, using stableId pattern (rfc822MessageId for IMAP,
-    /// messageId for Gmail/Exchange). Falls back to message.id if stableId unavailable.
-    /// This survives IMAP MOVE operations where UIDs change.
-    private var stableMessageKey: String? {
-        guard let msg = message else { return nil }
-        return "\(msg.accountId):\(msg.stableId)"
-    }
-
+    /// About an email: its thread's chat (ADR-IOS-114), at the current thread key of the email the
+    /// pill is given (the chat view's newest email, the email screen's open one), where a send writes.
     private var sessionKey: String {
         if composeContext != nil, let cursor = composeGenerationCursor {
             return ActiveAgentTracker.composeSessionKey(
                 draftId: draftId ?? "default", epoch: cursor.newEpoch)
         }
-        if let key = stableMessageKey { return "msg:\(key)" }
+        if let message { return ChatThreadKey.key(for: message) }
+        if let newEmail = replyField?.newEmail { return newEmail.sessionKey }
         return "inbox"
     }
-    private var session: ChatPillState.Session { ChatPillState.shared.session(for: sessionKey) }
-    /// The tool channel for a turn of this session (ADR-IOS-053): confirmation cards go to this
-    /// session, and on an email's screen the tools get that email's account (a new email the
-    /// assistant writes is sent from it).
-    private var toolInvocation: ToolInvocation {
-        ToolInvocation(uiSink: SessionUISink(session: session), sessionKey: sessionKey, openEmailAccountId: message?.accountId)
+    /// The keys of the thread's chat (`ThreadChatReader.keys`), own key first.
+    @State private var threadKeys: [String] = []
+    /// The keys this pill's chat reads: about an email, the thread's; else its own session.
+    private var chatKeys: [String] {
+        guard message != nil else { return [sessionKey] }
+        return threadKeys.first == sessionKey ? threadKeys : [sessionKey] + threadKeys.filter { $0 != sessionKey }
     }
+    /// The kind of screen this pill's host is, for the compose cards its chat asks for
+    /// (ADR-IOS-053 Phase 2). Nil when the host presents none (the compose editor's chat, a host
+    /// without `onAgentCompose`).
+    private var composeScreen: ComposeOrigin.Screen? {
+        guard onAgentCompose != nil, composeContext == nil else { return nil }
+        if replyField != nil { return .chat }
+        return message != nil ? .email : .inbox
+    }
+    /// Where a compose card a turn asks for opens, and the account a new email it asks for is
+    /// sent from, read as the turn starts. A turn carrying the reply field's send belongs to the
+    /// chat view, where the field and the choice it carries live, even when it is retried from
+    /// another screen of the thread. A resume reuses the origin its turn started with
+    /// (`PendingResume.origin`).
+    private func composeOrigin(sessionKey: String, fieldReply: ChatFieldReply?) -> ComposeOrigin? {
+        guard let screen = composeScreen else { return nil }
+        return ComposeOrigin(sessionKey: sessionKey, screen: fieldReply != nil ? .chat : screen,
+                             fromAccountId: composeFromAccountId)
+    }
+    /// What the pill takes its compose requests on: the router's offer, and the screen it stands
+    /// for while it is on screen and uncovered (nil off screen, under its host's own sheet or
+    /// cover, or when its host presents none).
+    private struct ComposeTakeWatch: Equatable {
+        let offer: Int
+        let host: AgentToolRouter.ComposeHost?
+    }
+    private var composeTakeWatch: ComposeTakeWatch {
+        let host = (composeHostShown ?? composeHostAppeared) && !composeHostCovered
+            ? composeScreen.map { AgentToolRouter.ComposeHost(screen: $0, sessionKeys: chatKeys) } : nil
+        return ComposeTakeWatch(offer: AgentToolRouter.shared.composeOffer, host: host)
+    }
+    /// Takes the oldest compose request this screen's chat asked for and hands it to the host.
+    private func takeAgentCompose(for host: AgentToolRouter.ComposeHost?) {
+        if host == nil, onAgentCompose != nil, AgentToolRouter.shared.hasQueuedCompose {
+            BackgroundSyncLogger.logDebug("[AgentCompose] pill takes nothing: shown=\(composeHostShown.map { "\($0)" } ?? "unset") appeared=\(composeHostAppeared) covered=\(composeHostCovered) screen=\(composeScreen.map { "\($0)" } ?? "none")")
+        }
+        guard let host, let onAgentCompose,
+              let request = AgentToolRouter.shared.takeCompose(for: host) else { return }
+        onAgentCompose(request)
+    }
+    /// What the chat shows: about an email, the whole thread's chat (`ThreadChatReader`).
+    private var shownMessages: [ChatMessage] {
+        message != nil ? ThreadChatReader.messages(keys: chatKeys) : chatMessages
+    }
+    private var session: ChatPillState.Session { ChatPillState.shared.session(for: sessionKey) }
     private var chatMessages: [ChatMessage] {
         get { session.chatMessages }
         nonmutating set { session.chatMessages = newValue }
@@ -128,15 +241,16 @@ struct DynamicIslandChat: View {
         get { session.lastChatActivity }
         nonmutating set { session.lastChatActivity = newValue }
     }
-    private var lastFailedMessage: String? {
-        get { session.lastFailedMessage }
-        nonmutating set { session.lastFailedMessage = newValue }
+    private var lastFailedSend: ChatPillState.Session.FailedSend? {
+        get { session.lastFailedSend }
+        nonmutating set { session.lastFailedSend = newValue }
     }
-    /// Saved checkpoint for a turn cut off in transit — drives the "Connection
-    /// lost. Tap to retry." affordance. Separate from `lastFailedMessage`.
-    private var pendingResumeRequest: CompletionsRequest? {
-        get { session.pendingResumeRequest }
-        nonmutating set { session.pendingResumeRequest = newValue }
+    /// Saved checkpoint for a turn cut off in transit. Drives the "Connection
+    /// lost. Tap to retry." affordance and the input's Retry (`chatRetry`) on an
+    /// empty input. Separate from `lastFailedSend`.
+    private var pendingResume: ChatPillState.Session.PendingResume? {
+        get { session.pendingResume }
+        nonmutating set { session.pendingResume = newValue }
     }
     private var activeReminders: [Reminder] {
         get { session.activeReminders }
@@ -203,7 +317,7 @@ struct DynamicIslandChat: View {
 
     /// Whether swipeable session history is available (inbox context, >1 session loaded).
     private var hasSessionHistory: Bool {
-        !isComposeMode && message == nil && loadedSessions.count > 1
+        isInboxChat && loadedSessions.count > 1
     }
 
     /// Whether the active page is the live (current/newest) session or the "new session" page.
@@ -222,7 +336,9 @@ struct DynamicIslandChat: View {
         message: MessageHeader? = nil,
         draftSubject: String? = nil,
         draftBody: String? = nil,
+        draftSuggestion: ReplyResult? = nil,
         composeContext: ComposeEditContext? = nil,
+        composeEditContext: (@MainActor () async -> ComposeEditContext?)? = nil,
         draftId: String? = nil,
         draftReplyToId: String? = nil,
         draftIsReplyAll: Bool = false,
@@ -238,13 +354,22 @@ struct DynamicIslandChat: View {
         isExpanded: Binding<Bool>,
         isInputFocused: Binding<Bool> = .constant(false),
         isWorking: Binding<Bool> = .constant(false),
-        onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?) -> Void)? = nil,
-        onAgentReply: ((String) -> Void)? = nil
+        onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?) async -> Void)? = nil,
+        onAgentReply: ((String) -> Void)? = nil,
+        replyField: ChatReplyField? = nil,
+        onFieldSend: ((String) -> Void)? = nil,
+        onFieldWritten: (@MainActor @Sendable () async -> Void)? = nil,
+        onAgentCompose: ((AgentToolRouter.ComposeRequest) -> Void)? = nil,
+        composeFromAccountId: String? = nil,
+        composeHostCovered: Bool = false,
+        composeHostShown: Bool? = nil
     ) {
         self.message = message
         self.draftSubject = draftSubject
         self.draftBody = draftBody
+        self.draftSuggestion = draftSuggestion
         self.composeContext = composeContext
+        self.composeEditContext = composeEditContext
         self.draftId = draftId
         self.draftReplyToId = draftReplyToId
         self.draftIsReplyAll = draftIsReplyAll
@@ -262,6 +387,13 @@ struct DynamicIslandChat: View {
         self._isWorking = isWorking
         self.onDraftUpdate = onDraftUpdate
         self.onAgentReply = onAgentReply
+        self.replyField = replyField
+        self.onFieldSend = onFieldSend
+        self.onFieldWritten = onFieldWritten
+        self.onAgentCompose = onAgentCompose
+        self.composeFromAccountId = composeFromAccountId
+        self.composeHostCovered = composeHostCovered
+        self.composeHostShown = composeHostShown
     }
 
     /// Max expanded height as fraction of screen height.
@@ -318,6 +450,12 @@ struct DynamicIslandChat: View {
                 .onTapGesture {
                     withAnimation(expandSpring) { isExpanded = false }
                 }
+                // In the chat view a drag down on the header closes the panel like a sheet.
+                .gesture(DragGesture().onEnded { drag in
+                    if ChatPanelPull.headerCloses(translation: drag.translation.height, predictedEnd: drag.predictedEndTranslation.height) {
+                        withAnimation(expandSpring) { isExpanded = false }
+                    }
+                }, isEnabled: replyField != nil)
                 .modifier(ChatPillCollapseTipModifier(isComposeMode: isComposeMode, hasMessage: message != nil))
 
                 if let message {
@@ -338,6 +476,9 @@ struct DynamicIslandChat: View {
                     .padding(10)
                     .background(Palette.boxBg)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
+                    // One element for VoiceOver: the email the chat is about.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("chatEmailCard")
                     .padding(.horizontal, 14)
                 } else if let draftSubject, !draftSubject.isEmpty {
                     HStack {
@@ -355,6 +496,14 @@ struct DynamicIslandChat: View {
                     .padding(.horizontal, 14)
                 }
 
+                if TutorialCoordinator.shared.isRunning, let cardAction = replyField?.tutorialPanelCard {
+                    // Part 2 in Priya's chat: the open panel covers the chat's own card, so the
+                    // panel shows it at its top, under the email card, where it never covers the
+                    // conversation or the Create card's buttons.
+                    TutorialCoachView(host: .chatPanel, onAction: cardAction)
+                        .padding(.top, 6)
+                        .layoutPriority(1)
+                }
                 chatMessagesView
                     .transition(.opacity)
                     .layoutPriority(0)
@@ -382,11 +531,14 @@ struct DynamicIslandChat: View {
                     expandedInputBar
                         .layoutPriority(1)
                 }
+            } else if let replyField {
+                replyFieldBar(replyField)
             } else {
                 collapsedPill
             }
         }
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: isExpanded ? 24 : 100))
+        .glassEffect(.regular, in: RoundedRectangle(
+            cornerRadius: isExpanded ? 24 : (replyField != nil ? ChatViewLayout.fieldCornerRadius : 100)))
         .overlay {
             // Guided tutorial: the step's next move is opening this chat.
             if !isExpanded
@@ -414,6 +566,10 @@ struct DynamicIslandChat: View {
                             .font(.subheadline)
                             .foregroundStyle(.white)
                             .lineLimit(2)
+                            // The overlay offers the toast only the closed field's height, too
+                            // short for a second line: take the text's own height, up to its two
+                            // lines.
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Image(systemName: "xmark")
                             .font(.caption)
@@ -443,6 +599,9 @@ struct DynamicIslandChat: View {
                     .onTapGesture {
                         withAnimation(expandSpring) { isExpanded = false }
                     }
+                    // In the chat view a tap outside the panel goes to the page's own dim
+                    // (`ChatThreadView`), which closes the panel the same way.
+                    .allowsHitTesting(replyField == nil)
             }
         }
         // Keep the screen from auto-locking while the user is engaged with the
@@ -453,12 +612,19 @@ struct DynamicIslandChat: View {
             autoStartTask?.cancel()
             autoStartTask = nil
             if expanded {
+                // The chat's field becomes the panel's input with its words (mock v15 M2); typed
+                // in, it keeps the keyboard, which moves to the panel's input, its own text field,
+                // so the panel opens above the keyboard (mock v15 H2). This reads the focus the
+                // field holds as the panel opens and gives it to the panel's input. SwiftUI does not
+                // document the order of this action and the field's removal, so the swipe UI tests'
+                // drags from the typed-in field check on screen that the panel's input has it.
+                if focusedInput == .replyField { focusedInput = .panel }
                 dismissAgentToast()
                 // Opportunistic cleanup of idle in-memory sessions (5 min TTL).
                 ChatPillState.shared.evictIdleSessions()
                 // 30s idle clear: ONLY for inbox sessions. Message-detail and compose
                 // sessions persist across pill opens (tied to their email/draft).
-                if !isComposeMode && message == nil,
+                if isInboxChat,
                    let lastActivity = lastChatActivity,
                    Date().timeIntervalSince(lastActivity) > 30,
                    !chatMessages.isEmpty,
@@ -504,7 +670,7 @@ struct DynamicIslandChat: View {
                         sessionReminderSnapshots[sid] = activeReminders
                     }
                     chatMessages = []
-                    lastFailedMessage = nil
+                    lastFailedSend = nil
                     sessionTurns = []
                     currentSessionId = nil
                     // Clear stale email context from resumed message-detail sessions —
@@ -515,67 +681,17 @@ struct DynamicIslandChat: View {
                 }
 
                 // Load session history on expand (inbox context only, once per open cycle).
-                if !isComposeMode && message == nil {
+                if isInboxChat {
                     loadSessionHistory()
                 }
 
-                // Message-detail: load existing session from GRDB if in-memory is empty.
-                // This restores previous chat when reopening the same email.
-                // Uses stableMessageKey (rfc822MessageId for IMAP) so chat survives folder moves.
-                if let msg = message, chatMessages.isEmpty, let stableKey = stableMessageKey {
-                    let msgSessionId = DemoModeStore.scopedSessionId("msg:\(stableKey)")
+                // About an email: read the thread's stored chat (every key of the thread, once
+                // per session) and register the email for [Email](N) references. An email's
+                // number follows it across moves (`ChatIdTranslator.remapRealId` at the move),
+                // so a stored turn's pills resolve as they are.
+                if let msg = message {
                     Task {
-                        if let session = try? await ChatStore.shared.loadContextSession(sessionId: msgSessionId) {
-                            if chatMessages.isEmpty { // Double-check (avoid race)
-                                currentSessionId = msgSessionId
-                                sessionTurns = session.turns
-                                chatMessages = messagesForSession(session)
-                                if let emailCtx = session.emailContext {
-                                    sessionEmailContexts[msgSessionId] = emailCtx
-                                    // If the message moved (IMAP MOVE → new PK), remap the
-                                    // ChatIdTranslator entry so old pills point to the current PK.
-                                    // Without this, old [Email](N) pills in loaded turns would
-                                    // reference a dead PK, and new messages would get a different
-                                    // numeric ID — causing inconsistent email references for the LLM.
-                                    if emailCtx.messageHeaderId != msg.id {
-                                        // Remap ChatIdTranslator so old pills point to current PK
-                                        let remapped = await ChatIdTranslator.shared.remapRealId(
-                                            from: emailCtx.messageHeaderId, to: msg.id
-                                        )
-                                        // Update in-memory context with current PK for future eviction
-                                        let updatedCtx = EmailContextSnapshot(
-                                            messageHeaderId: msg.id,
-                                            subject: msg.subject,
-                                            from: msg.from
-                                        )
-                                        sessionEmailContexts[msgSessionId] = updatedCtx
-                                        // Update persisted emailContextJSON on first turn (best-effort)
-                                        if let json = ChatStore.encodeEmailContext(updatedCtx),
-                                           let firstTurnId = session.turns.first?.id {
-                                            try? await AppDatabase.dbPool.write { db in
-                                                try db.execute(
-                                                    sql: "UPDATE chatTurn SET emailContextJSON = ? WHERE id = ?",
-                                                    arguments: [json, firstTurnId]
-                                                )
-                                            }
-                                        }
-                                        if remapped > 0 {
-                                            BackgroundSyncLogger.logDebug("[DynamicIslandChat] Remapped email context: \(emailCtx.messageHeaderId) → \(msg.id)")
-                                        }
-                                    }
-                                }
-                                BackgroundSyncLogger.logDebug("[DynamicIslandChat] Loaded msg-detail session from GRDB (\(session.turns.count) turns)")
-                            }
-                        }
-                        // Register viewed email in ID mapping (MessageDetailView context).
-                        // This ensures the email has a stable numeric ID for [Email](N) references.
-                        // After remap above, toNumericId returns the SAME numeric ID as old turns.
-                        contextEmailNumericId = await ChatIdTranslator.shared.toNumericId(msg.id)
-                        BackgroundSyncLogger.logDebug("[DynamicIslandChat] Registered context email id=\(msg.id) → numeric=\(contextEmailNumericId!)")
-                    }
-                } else if let msg = message {
-                    // No session to load — just register the email ID for fresh sessions.
-                    Task {
+                        await loadThreadChat(about: msg)
                         contextEmailNumericId = await ChatIdTranslator.shared.toNumericId(msg.id)
                         BackgroundSyncLogger.logDebug("[DynamicIslandChat] Registered context email id=\(msg.id) → numeric=\(contextEmailNumericId!)")
                     }
@@ -607,7 +723,7 @@ struct DynamicIslandChat: View {
                 // Double buffer: swap Buffer 2 → Buffer 1 on expand (instant, no flicker).
                 // Then pre-fetch a new Buffer 2 in the background for the next swap.
                 // Once shown, Buffer 1 is stable until the next expand.
-                if !isComposeMode && message == nil {
+                if isInboxChat {
                     expandedReminderHash = nil
                     if let buffered = nextReminders {
                         activeReminders = buffered
@@ -619,15 +735,21 @@ struct DynamicIslandChat: View {
                     }
                 }
 
-                if autoDictation {
+                if Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil,
+                                    chatListens: replyField?.listensOnOpen == true) {
                     // Start dictation after the animation fully settles.
+                    // (In the chat view only when the user dragged the panel open: any other
+                    // opening there, such as an answer raising it, starts nothing on open.)
                     // Task is stored so collapse cancels it (prevents a double start).
                     autoStartTask = Task {
                         try? await Task.sleep(for: .milliseconds(800))
                         guard !Task.isCancelled, isExpanded, !isTextFieldFocused else { return }
+                        #if DEBUG
+                        if let hook = Self._autoStartHook { hook(); return }
+                        #endif
                         startDictation(auto: true)
                     }
-                } else if !dictationPromptShown && !TutorialCoordinator.shared.isRunning {
+                } else if !dictationPromptShown && !TutorialCoordinator.shared.isRunning && replyField == nil {
                     dictationPromptShown = true
                     showDictationPrompt = true
                 }
@@ -663,7 +785,54 @@ struct DynamicIslandChat: View {
                 speech.stop()
             }
         }
+        // Reply field (chat view): a confirmation card while collapsed opens the sheet, which takes
+        // the request. The field's words are not changed here: the request's own transitions
+        // (card, answer, sent compose) land on the chat key it was sent under, in `ChatFieldWords`
+        // (`SessionUISink`, `sendAgentChat`, `AgentToolRouter.enqueueComposeAndAwaitOutcome`).
+        // A new email's chat: a reopened draft's words are put in the field once, the field takes
+        // focus as the chat opens, and every change of the words goes to the draft.
+        .task(id: replyField?.newEmail?.sessionKey) { startNewEmail() }
+        .onChange(of: inputText) { _, words in replyField?.newEmail?.wordsChanged(words) }
+        // The thread's chat, read as the pill appears and whenever it is about a newer email, so a
+        // card raised in any key of the thread opens the sheet while collapsed (ADR-IOS-114).
+        .task(id: message?.id) {
+            guard let message else { return }
+            await loadThreadChat(about: message)
+        }
+        // The compose cards this screen's chat asked for (ADR-IOS-053 Phase 2), taken while the
+        // pill is on screen, whenever one may have become takeable or the chat's keys change.
+        // Another screen's request is never taken here, whichever screens are mounted.
+        // `initial`: a screen mounted with a request already waiting (the inbox entered again
+        // from the sidebar, whose on-screen value starts true) takes it without a later change.
+        .onChange(of: composeTakeWatch, initial: true) { _, watch in takeAgentCompose(for: watch.host) }
+        // The field's unsent words (ADR-IOS-117): the chat's kept words come back as the pill
+        // shows it; `ChatFieldWords.apply` keeps every change until it is sent.
+        .task(id: wordsKey) {
+            guard let key = wordsKey else { return }
+            await ChatFieldWords.shared.load(key)
+        }
+        // A tap on the line under the AI Suggestion, in the chat: its reply goes in the field.
+        // Here, not on the field's bar, so the tap lands whether or not the panel is open.
+        .onChange(of: replyField?.alternativeTap) { _, tap in
+            if let tap { putAlternative(tap.reply) }
+        }
+        // A dictation into the field starting or ending, told to the chat: it hides that line
+        // while dictated words are coming.
+        .onChange(of: isDictating, initial: true) { _, dictating in
+            replyField?.dictationChanged?(dictating)
+        }
+        .onChange(of: shownMessages.last?.actionConfirmation != nil) { _, hasCard in
+            guard hasCard, replyField != nil, !isExpanded else { return }
+            fieldSending = false
+            withAnimation(expandSpring) { isExpanded = true }
+        }
+        .onChange(of: composeHostCovered, initial: true) { _, covered in
+            hostCoveredNow = covered
+        }
         .onChange(of: isWorking) { wasWorking, nowWorking in
+            if wasWorking && !nowWorking {
+                fieldSending = false
+            }
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart onChange(isWorking) fired: wasWorking=\(wasWorking) nowWorking=\(nowWorking)")
             }
@@ -676,9 +845,14 @@ struct DynamicIslandChat: View {
                 }
                 return
             }
-            guard autoDictation, isExpanded, !isTextFieldFocused else {
+            let startsNothing = turnEndStartsNothing
+            turnEndStartsNothing = false
+            // In the chat view too, after an answer in the open panel (ios#1746), but not after an
+            // answer that raised the panel or the closed field's compose. (Never under a card or
+            // sheet: the cover checks below, #1747.)
+            guard Self.autoListens(autoDictation: autoDictation, inChat: replyField != nil, chatListens: !startsNothing), isExpanded, !isTextFieldFocused else {
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — autoDictation=\(autoDictation) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused)")
+                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — replyField=\(replyField != nil) autoDictation=\(autoDictation) startsNothing=\(startsNothing) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused)")
                 }
                 return
             }
@@ -688,36 +862,59 @@ struct DynamicIslandChat: View {
                 }
                 return
             }
+            // A covered view stays mounted: under its host's sheet or cover (the compose card an
+            // answer just opened, a Move sheet) the pill must not record (#1747).
+            guard !composeHostCovered else {
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: skip — the host's sheet or cover is up")
+                }
+                return
+            }
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: scheduling delayed start (800ms)")
             }
             autoStartTask?.cancel()
             autoStartTask = Task {
                 try? await Task.sleep(for: .milliseconds(800))
-                guard !Task.isCancelled, isExpanded, !isTextFieldFocused else {
+                // Read at fire time: `hostCoveredNow` is live state (see its declaration).
+                guard !Task.isCancelled, isExpanded, !isTextFieldFocused, !hostCoveredNow else {
                     if DebugModeManager.isLoggingEnabled() {
-                        BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: delayed task aborted — cancelled=\(Task.isCancelled) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused)")
+                        BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: delayed task aborted — cancelled=\(Task.isCancelled) isExpanded=\(isExpanded) isTextFieldFocused=\(isTextFieldFocused) hostCovered=\(hostCoveredNow)")
                     }
                     return
                 }
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[DynamicIslandChat] dictation-auto-restart: calling startDictation")
                 }
+                #if DEBUG
+                if let hook = Self._autoStartHook { hook(); return }
+                #endif
                 startDictation(auto: true)
             }
         }
+        .onChange(of: composeHostCovered) { _, covered in
+            // A card or sheet coming up over the host, in every pill (ios#1752): a waiting automatic
+            // start is cancelled (the start on open checks no cover when it fires; the after-answer
+            // one does), and a live dictation ends, as when the field takes focus: its words still
+            // land in the input.
+            guard covered else { return }
+            autoStartTask?.cancel()
+            autoStartTask = nil
+            dictation.finish()
+            speech.stop()
+        }
         .task {
-            guard !isComposeMode && message == nil else { return }
+            guard isInboxChat else { return }
             await session.observeMessageReminders()
         }
         .onChange(of: PromptStore.shared.rawKB) { _, _ in
             // KB changed (user edit, Device Sync, agent tool) — triggers reminder regeneration
-            guard !isComposeMode && message == nil else { return }
+            guard isInboxChat else { return }
             regenerateReminders()
         }
         .onReceive(NotificationCenter.default.publisher(for: .remindersDidChange).receive(on: DispatchQueue.main)) { _ in
             // Reminder data changed (message count, dismiss/enable) — regenerate Buffer 2
-            guard !isComposeMode && message == nil else { return }
+            guard isInboxChat else { return }
             regenerateReminders()
         }
         .onChange(of: ActiveAgentTracker.shared.workingSessions) { _, sessions in
@@ -734,6 +931,7 @@ struct DynamicIslandChat: View {
             }
         }
         .onAppear {
+            composeHostAppeared = true
             // Sync isWorking with ActiveAgentTracker on view (re)appearance.
             // .onChange only fires on CHANGES — if the agent started/finished while
             // this view was off-screen, isWorking would be stale.
@@ -746,6 +944,7 @@ struct DynamicIslandChat: View {
             }
         }
         .onDisappear {
+            composeHostAppeared = false
             // Recording must never outlive its UI: if this pill vanishes while
             // dictating (host view dismissed/torn down), stop the mic and cancel
             // any pending auto-restart so it can't re-arm after removal
@@ -806,123 +1005,171 @@ struct DynamicIslandChat: View {
     // MARK: - Expanded input bar
 
     private var expandedInputBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                // The newest gesture wins: a delayed auto-start still waiting must not start after this tap.
-                autoStartTask?.cancel()
-                autoStartTask = nil
-                if speech.isRecording || speech.isStarting {
-                    speech.stop()
-                    return
-                }
-                switch dictation.phase {
-                case .listening: dictation.finish()
-                case .idle: startDictation()
-                case .transcribing: break
-                }
-            } label: {
-                Image(systemName: micSymbol)
-                    .contentTransition(.symbolEffect(.replace))
-                    .font(.title3)
-                    .foregroundStyle(dictation.phase == .listening || speech.isRecording ? .red : Theme.accent)
-                    .frame(width: 28, height: 28)
-            }
-            // Dictation is transcribed on the AI backend (off without a connection), or on this iPhone
-            // when opted out of AI (off if the language has no on-device model).
-            .disabled(isWorking || dictation.phase == .transcribing
-                || (!dictation.isActive && !speech.isRecording && !speech.isStarting && !canDictate))
-            .accessibilityLabel(dictation.phase == .listening || speech.isRecording ? "Stop dictation" : "Dictate")
-            .popoverTip(DictationLanguageTip(), arrowEdge: .bottom)
-
-            // Dictating: the field's text dims behind the waveform. Tap it to stop listening; the
-            // text is appended when it comes back.
-            TextField(PillDictationMode.placeholder(isCompose: isComposeMode, offNote: dictationOffNote), text: $inputText, selection: $inputSelection, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...6)
-                .focused($isTextFieldFocused)
-                .frame(minHeight: dictation.isActive ? DictationConfig.meterMaxBarHeight : nil)
-                .opacity(dictation.isActive ? DictationConfig.dimmedInputOpacity : 1)
-                .allowsHitTesting(!dictation.isActive)
-                // VoiceOver reads the waveform instead of the dimmed field.
-                .accessibilityHidden(dictation.isActive)
-                .overlay {
-                    if dictation.isActive {
-                        DictationPillView(controller: dictation)
-                            .contentShape(Rectangle())
-                            .onTapGesture { dictation.finish() }
-                    }
-                }
-
-            if isWorking {
-                // Stop button — handle stop entirely here (not in Task catch)
-                // because URLSession throws URLError.cancelled, not CancellationError
-                Button {
-                    activeChatTask?.cancel()
-                    activeChatTask = nil
-                    isWorking = false
-                    ActiveAgentTracker.shared.clearWorking(sessionKey)
-                    resetStatusQueue()
-                    chatMessages.append(ChatMessage(
-                        role: .agent,
-                        content: "Stopped.",
-                        timestamp: Date()
-                    ))
-                } label: {
-                    Image(systemName: "stop.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(.red.opacity(0.8))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-            } else if dictation.phase == .transcribing {
-                DictationSpinner(isRetrying: dictation.isRetrying)
-                    .frame(width: 44, height: 44)
-                    .accessibilityLabel("Transcribing")
-            } else if !isWorking && !dictation.isActive && (pendingResumeRequest != nil || lastFailedMessage != nil) && isOnLiveSession && inputText.trimmingCharacters(in: .whitespaces).isEmpty {
-                // Retry button. Reverts to the send button as soon as the user types
-                // (the `inputText.isEmpty` gate above). Routes to the right path:
-                // a connection-lost RESUMES from saved state; a plain failure re-sends.
-                Button {
-                    if pendingResumeRequest != nil {
-                        // Connection-lost: resume the interrupted turn (no re-execution
-                        // of completed tools). Same action as the inline affordance.
-                        resumeAgentChat()
-                    } else if let msg = session.takeFailedSendForRetry() {
-                        // The failed send leaves the chat, then is sent again (matches TB retry).
-                        sendAgentChat(msg)
-                    }
-                } label: {
-                    Image(systemName: "arrow.clockwise.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-            } else {
-                // Normal send button
-                Button {
-                    if dictation.phase == .listening {
-                        // Send finishes the dictation first; its text, if any, is sent when it lands.
-                        sendWhenDictated = true
-                        dictation.finish()
-                    } else {
-                        sendMessage()
-                    }
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(canTapSend ? Theme.accent : .secondary.opacity(0.3))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .disabled(!canTapSend)
-                .accessibilityIdentifier("chatSend")
-            }
+        ChatFieldBarRow {
+            micButton
+        } text: {
+            inputField(placeholder: PillDictationMode.placeholder(
+                isCompose: isComposeMode, isChatPanel: replyField != nil, offNote: dictationOffNote))
+        } send: {
+            trailingButton
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
         .animation(nil, value: isTextFieldFocused)
         .animation(nil, value: isWorking)
+    }
+
+    /// The mic: dictation into the input (backend, or on this iPhone when opted out of AI).
+    var micButton: some View {
+        Button {
+            // The newest gesture wins: a delayed auto-start still waiting must not start after this tap.
+            autoStartTask?.cancel()
+            autoStartTask = nil
+            if speech.isRecording || speech.isStarting {
+                speech.stop()
+                return
+            }
+            switch dictation.phase {
+            case .listening: dictation.finish()
+            case .idle: startDictation()
+            case .transcribing: break
+            }
+        } label: {
+            ChatMicCircle(symbol: micSymbol, listening: micListening, transcribing: spinnerPlace == .mic)
+                .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
+                .contentShape(Rectangle())
+        }
+        // Dictation is transcribed on the AI backend (off without a connection), or on this iPhone
+        // when opted out of AI (off if the language has no on-device model).
+        .disabled(isWorking || dictation.phase == .transcribing
+            || (!dictation.isActive && !speech.isRecording && !speech.isStarting && !canDictate))
+        .accessibilityLabel(spinnerPlace == .mic ? "Transcribing" : micListening ? "Stop dictation" : "Dictate")
+        .popoverTip(DictationLanguageTip(), arrowEdge: .bottom)
+    }
+
+    /// The input as the user sees and edits it: what the user types becomes their words. The
+    /// app's own changes to the words do not pass through here.
+    private var typedText: Binding<String> {
+        Binding(get: { inputText }, set: { fieldFill.apply(.put($0)) })
+    }
+
+    /// The reply of the line under the AI Suggestion (`ChatAlternativeLink`, tapped in the chat and
+    /// carried here by `ChatReplyField.alternativeTap`), put in the field for the user to send or
+    /// edit, the cursor at its end; never sent here.
+    func putAlternative(_ alternative: String) {
+        fieldFill.apply(.put(alternative))
+        inputSelection = .init(insertionPoint: inputText.endIndex)
+    }
+
+    /// The two text fields that take the keyboard: the chat view's reply field, and the open
+    /// panel's input (also the only one of the inbox and compose pills, which have no reply field).
+    enum InputFocus: Hashable {
+        case replyField
+        case panel
+    }
+
+    /// The input field, with the dictation waveform over it while listening. `showChat`: the chat's
+    /// reply field's "Show TabMail chat" (`showChatAction`), on the field and, while dictation hides
+    /// the field from VoiceOver, on the waveform VoiceOver focuses instead. `focus`: which field
+    /// this is, for the keyboard (`InputFocus`).
+    func inputField(placeholder: String, showChat: (() -> Void)? = nil, focus: InputFocus = .panel) -> some View {
+        // Dictating: the field's text dims behind the waveform. Tap it to stop listening; the
+        // text is appended when it comes back.
+        TextField(placeholder, text: typedText, selection: $inputSelection, axis: .vertical)
+            .textFieldStyle(.plain)
+            .lineLimit(1...6)
+            .focused($focusedInput, equals: focus)
+            .modifier(ReplyFieldFocusMarker(focused: isTextFieldFocused))
+            // Debug UI tests only: counts this field being built while a drag's finger is down
+            // and after its let-go.
+            .modifier(ChatFieldDragMarker.InputFieldBuilt())
+            .frame(minHeight: dictation.isActive ? DictationConfig.meterMaxBarHeight : nil)
+            .opacity(dictation.isActive ? DictationConfig.dimmedInputOpacity : 1)
+            .allowsHitTesting(!dictation.isActive)
+            // VoiceOver reads the waveform instead of the dimmed field.
+            .accessibilityHidden(dictation.isActive)
+            .showChatAction(showChat, isExpanded: isExpanded)
+            .overlay {
+                if dictation.isActive {
+                    DictationPillView(controller: dictation)
+                        .contentShape(Rectangle())
+                        .onTapGesture { dictation.finish() }
+                        .showChatAction(showChat, isExpanded: isExpanded)
+                }
+            }
+    }
+
+    /// Send, or Stop while the agent works, Retry after a failure, the spinner while transcribing the
+    /// words Send stopped (the mic spins for the words it stopped, and Send keeps its look).
+    @ViewBuilder
+    var trailingButton: some View {
+        if isWorking {
+            // Stop button — handle stop entirely here (not in Task catch)
+            // because URLSession throws URLError.cancelled, not CancellationError
+            Button {
+                activeChatTask?.cancel()
+                activeChatTask = nil
+                isWorking = false
+                ActiveAgentTracker.shared.clearWorking(sessionKey)
+                resetStatusQueue()
+                chatMessages.append(ChatMessage(
+                    role: .agent,
+                    content: "Stopped.",
+                    timestamp: Date()
+                ))
+            } label: {
+                Image(systemName: "stop.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.red.opacity(0.8))
+                    .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
+                    .contentShape(Rectangle())
+            }
+        } else if spinnerPlace == .send {
+            DictationSpinner(isRetrying: dictation.isRetrying)
+                .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
+                .accessibilityLabel("Transcribing")
+        } else if !isWorking && !dictation.isActive && (pendingResume != nil || lastFailedSend != nil) && isOnLiveSession
+                    && inputText.trimmingCharacters(in: .whitespaces).isEmpty {
+            // Retry button. Shown on an empty input. Reverts to the send
+            // button as soon as the user types. Routes to the right path:
+            // a connection-lost RESUMES from saved state; a plain failure re-sends.
+            Button {
+                if pendingResume != nil {
+                    // Connection-lost: resume the interrupted turn (no re-execution
+                    // of completed tools). Same action as the inline affordance.
+                    resumeAgentChat()
+                } else if let failed = session.takeFailedSendForRetry() {
+                    // The failed send leaves the chat, then is sent again (matches TB retry).
+                    sendAgentChat(failed.text)
+                }
+            } label: {
+                Image(systemName: "arrow.clockwise.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Retry")
+            .accessibilityIdentifier("chatRetry")
+        } else {
+            // Normal send button
+            Button {
+                if dictation.phase == .listening {
+                    // Send finishes the dictation first; its text, if any, is sent when it lands.
+                    sendWhenDictated = true
+                    dictation.finish()
+                } else {
+                    sendMessage()
+                }
+            } label: {
+                Image(systemName: "arrow.up.circle.fill")
+                    .resizable()
+                    .frame(width: ChatViewLayout.fieldSendSize, height: ChatViewLayout.fieldSendSize)
+                    .foregroundStyle(canTapSend ? Theme.accent : .secondary.opacity(0.3))
+                    .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!canTapSend)
+            .accessibilityIdentifier("chatSend")
+        }
     }
 
     private var signInBar: some View {
@@ -956,6 +1203,9 @@ struct DynamicIslandChat: View {
     // MARK: - Chat messages
 
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    /// The history is pulled down past its top far enough to close the panel on let-go
+    /// (`ChatPanelPull`, the chat view only).
+    @State private var historyPulledToClose = false
 
     private var chatMessagesView: some View {
         let page = remindersForPage(isLive: true, sessionId: "")
@@ -964,7 +1214,7 @@ struct DynamicIslandChat: View {
                 sessionTabView
             } else {
                 singleSessionScrollView(
-                    messages: chatMessages,
+                    messages: shownMessages,
                     isLive: true,
                     showIndexingWarning: true,
                     reminders: page.reminders,
@@ -973,7 +1223,7 @@ struct DynamicIslandChat: View {
             }
         }
         .onChange(of: isExpanded) { _, expanded in
-            if expanded && !chatMessages.isEmpty {
+            if expanded && !shownMessages.isEmpty {
                 scrollPosition.scrollTo(edge: .bottom)
             }
         }
@@ -982,7 +1232,7 @@ struct DynamicIslandChat: View {
                 scrollPosition.scrollTo(edge: .bottom)
             }
         }
-        .onChange(of: chatMessages.count) {
+        .onChange(of: shownMessages.count) {
             scrollPosition.scrollTo(edge: .bottom)
         }
         .onChange(of: isWorking) {
@@ -1079,7 +1329,7 @@ struct DynamicIslandChat: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 // Indexing warning (agent search results may be incomplete)
-                if showIndexingWarning && isBackfillInProgress && !isComposeMode && message == nil {
+                if showIndexingWarning && isBackfillInProgress && isInboxChat {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.trianglehead.2.clockwise")
                             .font(.caption)
@@ -1095,7 +1345,7 @@ struct DynamicIslandChat: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 // Reminder cards (inbox context, live or past sessions with snapshots)
-                if !reminders.isEmpty && !isComposeMode && message == nil {
+                if !reminders.isEmpty && isInboxChat {
                     VStack(alignment: .leading, spacing: 6) {
                         // Warning if proactive notifications won't actually fire — either
                         // disabled in-app or blocked at the iOS permission level.
@@ -1111,8 +1361,11 @@ struct DynamicIslandChat: View {
                         .popoverTip(msg.role == .user && !messages[(index + 1)...].contains(where: { $0.role == .user }) ? ChatForkTip() : nil, arrowEdge: .trailing)
                         .contextMenu {
                             if !isWorking && msg.role == .user {
-                                if isLive {
-                                    let hasLaterUserMsg = messages[(index + 1)...].contains { $0.role == .user }
+                                // The live list can be a thread's merged chat (ADR-IOS-114); a turn is
+                                // rewound or re-sent in its own session, so the menu works on that
+                                // session's index and offers nothing for another session's turn.
+                                if isLive, let index = chatMessages.firstIndex(where: { $0.id == msg.id }) {
+                                    let hasLaterUserMsg = chatMessages[(index + 1)...].contains { $0.role == .user }
                                     if isComposeMode {
                                         // Compose: single-session; rewind in-place (mutates draft back to snapshot).
                                         if !hasLaterUserMsg {
@@ -1138,7 +1391,7 @@ struct DynamicIslandChat: View {
                                             forkFromMessage(text: msg.content, atIndex: index)
                                         }
                                     }
-                                } else {
+                                } else if !isLive {
                                     Button("Fork and re-send", systemImage: "arrow.uturn.right") {
                                         forkFromMessage(text: msg.content, atIndex: index, sourceMessages: messages, sourceTurns: sessionTurnsForFork, sourceReminders: reminders)
                                     }
@@ -1166,7 +1419,7 @@ struct DynamicIslandChat: View {
                 // Connection-lost resume affordance. Tapping continues the interrupted
                 // turn from saved conversation_state (completed tools/thinking preserved)
                 // — distinct from the fork/resend context-menu actions on user messages.
-                if isLive && !isWorking && pendingResumeRequest != nil {
+                if isLive && !isWorking && pendingResume != nil {
                     Button {
                         resumeAgentChat()
                     } label: {
@@ -1191,24 +1444,33 @@ struct DynamicIslandChat: View {
         .scrollDismissesKeyboard(.interactively)
         .scrollPosition($scrollPosition)
         .defaultScrollAnchor(.bottom)
-        .scrollBounceBehavior(.basedOnSize)
+        // In the chat view the history scrolls to its top and then a pull down closes the panel,
+        // as a sheet's does: so it bounces even when it fits, and a short history can be pulled too.
+        .scrollBounceBehavior(replyField != nil ? .always : .basedOnSize)
+        .onScrollGeometryChange(for: Bool.self) { geo in
+            ChatPanelPull.isPastClose(offsetY: geo.contentOffset.y, topInset: geo.contentInsets.top)
+        } action: { _, pulled in
+            historyPulledToClose = pulled
+        }
+        .onScrollPhaseChange { old, phase in
+            guard replyField != nil, ChatPanelPull.closesOnLetGo(from: old, to: phase, pulledPastClose: historyPulledToClose) else { return }
+            // The next panel's history starts unpulled.
+            historyPulledToClose = false
+            withAnimation(expandSpring) { isExpanded = false }
+        }
     }
 
     /// Convert a loaded ChatSession's turns into ChatMessage array for display.
     private func messagesForSession(_ session: ChatStore.ChatSession) -> [ChatMessage] {
-        session.turns.compactMap { turn -> ChatMessage? in
-            switch turn.role {
-            case "user":
-                let displayText = turn.renderedContent ?? turn.userMessage ?? turn.content
-                return ChatMessage(role: .user, content: displayText, timestamp: Date(timeIntervalSince1970: turn.timestamp / 1000))
-            case "assistant":
-                guard turn.type == "normal" else { return nil }
-                let displayText = turn.renderedContent ?? turn.content
-                return ChatMessage(role: .agent, content: displayText, timestamp: Date(timeIntervalSince1970: turn.timestamp / 1000))
-            default:
-                return nil
-            }
-        }
+        ThreadChatReader.chatMessages(for: session.turns)
+    }
+
+    /// Finds the keys of `email`'s thread chat and reads their stored turns (ADR-IOS-114).
+    private func loadThreadChat(about email: MessageHeader) async {
+        let keys = await ThreadChatReader.keys(about: email)
+        // The pill may be about another email by now; the next load is for that one.
+        if message?.id == email.id { threadKeys = keys }
+        await ThreadChatReader.load(keys: keys)
     }
 
     /// Load past sessions from GRDB for swipe navigation (inbox context only).
@@ -1292,8 +1554,20 @@ struct DynamicIslandChat: View {
             hasUnacknowledgedFailure: gate.hasUnacknowledgedFailure) == .ready
     }
 
+    /// The mic listens: a dictation on the backend, or on this iPhone when opted out of AI.
+    private var micListening: Bool {
+        dictation.phase == .listening || speech.isRecording
+    }
+
+    /// The button that spins while the words are transcribed: the one that stopped the dictation.
+    private var spinnerPlace: DictationSpinnerPlace? {
+        DictationSpinnerPlace.resolve(phase: dictation.phase, sendWhenDictated: sendWhenDictated)
+    }
+
+    /// The mic's glyph: the stop square while listening, else the outlined mic, struck through when
+    /// dictation is off.
     private var micSymbol: String {
-        if dictation.phase == .listening || speech.isRecording { return "mic.fill" }
+        if micListening { return "stop.fill" }
         return canDictate ? "mic" : "mic.slash"
     }
 
@@ -1350,6 +1624,36 @@ struct DynamicIslandChat: View {
     /// `auto`: started by the pill itself (it opened, the agent finished, Auto-Enable Dictation), not
     /// by a tap on the mic. The on-device recognizer asks for permission on a tap only: an auto-start
     /// runs when speech recognition and the microphone are both already granted, else it does nothing.
+    /// Whether dictation starts by itself, on open and after the agent's turn: only with the
+    /// auto-dictation preference on. In the chat view's reply field only where the chat listens
+    /// (`chatListens`, ios#1746): on open, when the user opened the panel by dragging the field up
+    /// or with its VoiceOver equivalent (`ChatReplyField.listensOnOpen`), never on another opening
+    /// (an answer raising the panel, a notification); after the agent's turn, when it answered in
+    /// the open panel, as in the inbox's pill, not when its answer raised the panel nor after the
+    /// closed field's compose (`turnEndStartsNothing`). The ONE decision both automatic starts ask.
+    nonisolated static func autoListens(autoDictation: Bool, inChat: Bool, chatListens: Bool) -> Bool {
+        autoDictation && (!inChat || chatListens)
+    }
+
+    #if DEBUG
+    /// Test seam: told in place of an automatic start (on open, after the agent's turn) once its
+    /// wait is over, so a hosted test sees the start without opening the microphone; nil starts
+    /// dictation.
+    @MainActor static var _autoStartHook: (@MainActor () -> Void)?
+
+    /// Test seam: makes the pill's dictation in place of the real one (the microphone), so a hosted
+    /// test can drive a dictation that listens; nil makes the real one.
+    @MainActor static var _makeDictation: (@MainActor () -> DictationController)?
+    #endif
+
+    /// The pill's dictation (`@State dictation`).
+    private static func makeDictation() -> DictationController {
+        #if DEBUG
+        if let make = _makeDictation { return make() }
+        #endif
+        return DictationController()
+    }
+
     private func startDictation(auto: Bool = false) {
         // Auto-start follows the mic button: while it is off, nothing starts.
         guard canDictate else { return }
@@ -1359,15 +1663,15 @@ struct DynamicIslandChat: View {
         if dictationMode == .onDevice {
             // Behind the sign-in or subscribe bar there is no mic or waveform: an auto-start records nothing there.
             guard canUseAI, !speech.isRecording, !speech.isStarting else { return }
-            speechBase = inputText
+            fieldFill.apply(.startHearing)
             speech.start(locale: speechLocale, auto: auto) { transcript in
-                inputText = DictationController.appending(transcript, to: speechBase)
+                fieldFill.apply(.heard(transcript))
                 inputSelection = .init(insertionPoint: inputText.endIndex)
             }
             return
         }
         dictation.start(context: dictationContext, canUseAI: canUseAI, input: { inputText }) { text in
-            inputText = DictationController.appending(text, to: inputText)
+            fieldFill.apply(.said(text))
             inputSelection = .init(insertionPoint: inputText.endIndex)
             Task { await DictationLanguageTip.dictationCompleted.donate() }
             if sendWhenDictated {
@@ -1407,15 +1711,23 @@ struct DynamicIslandChat: View {
         isComposeMode && draftReplyToProviderMessageId == DemoSeed.TutorialFixture.priyaOffsite
     }
 
+    /// The tutorial's request in this chat's panel now, if any: the inbox chat's, or part 2's in the
+    /// panel of Priya's chat.
+    private var tutorialChatPrompt: TutorialCoordinator.ChatPrompt? {
+        if isInboxChat { return TutorialCoordinator.shared.chatPrompt }
+        if replyField?.tutorialPanelCard != nil { return TutorialCoordinator.shared.panelPrompt(inPracticeChat: true) }
+        return nil
+    }
+
     /// The tutorial's filled-in input in this chat now, if any.
     private var tutorialPromptText: String? {
-        if isInboxChat { return TutorialCoordinator.shared.chatPrompt?.rawValue }
+        if let prompt = tutorialChatPrompt { return prompt.rawValue }
         if isTutorialPracticeDraft { return TutorialCoordinator.shared.composeEditPrompt }
         return nil
     }
 
     private func sendTutorialInput() {
-        if isInboxChat, let prompt = TutorialCoordinator.shared.chatPrompt {
+        if let prompt = tutorialChatPrompt {
             sendTutorialPrompt(prompt)
         } else if isTutorialPracticeDraft, TutorialCoordinator.shared.composeEditPrompt != nil {
             sendTutorialEdit()
@@ -1424,7 +1736,7 @@ struct DynamicIslandChat: View {
 
     /// The practice reply's scripted edit, through the real edit path: the
     /// chat closes, the draft pulses as during an AI edit, then fades to the
-    /// declined reply.
+    /// edited reply.
     private func sendTutorialEdit() {
         isTextFieldFocused = false
         withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
@@ -1433,7 +1745,7 @@ struct DynamicIslandChat: View {
         isWorking = true
         Task { @MainActor in
             await TutorialCoordinator.shared.runPracticeReplyEdit { reply in
-                onDraftUpdate?(nil, reply, nil, nil, nil)
+                await onDraftUpdate?(nil, reply.body, nil, nil, nil, reply.textMessage, nil)
             }
             isWorking = false
         }
@@ -1451,6 +1763,10 @@ struct DynamicIslandChat: View {
     private func sendMessage() {
         let text = inputText.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
+        if let replyField, !isExpanded {
+            sendFromReplyField(text, replyField)
+            return
+        }
         let composeAdmissionAcquired: Bool
         if isComposeMode {
             guard acquireComposeEditAdmission() else { return }
@@ -1467,7 +1783,8 @@ struct DynamicIslandChat: View {
         isTextFieldFocused = false
         // The input as sent is the last word on a correction of a dictation in it (ADR-IOS-086).
         dictation.inputSent(inputText)
-        inputText = ""
+        // From the open sheet the input empties as it goes; a newer draft is what is typed next.
+        fieldFill.apply(.sentFromSheet)
         inputSelection = .init(insertionPoint: "".startIndex)
 
         Task { @MainActor in
@@ -1486,6 +1803,153 @@ struct DynamicIslandChat: View {
                 sendAgentChat(text)
             }
         }
+    }
+
+    /// Send in the chat's reply field with the TabMail panel closed (ADR-IOS-114 decision 10,
+    /// amended 2026-11-25 and 2026-11-26): the words are the user's own message. They go up at
+    /// once, verbatim, as the user's bubble in the chat (`onFieldSend`, `ChatFieldMessage`), and the
+    /// email that says them is written to the people of this chat, never a message to the agent
+    /// (`composeFromField`). The field shows only its hint meanwhile. The field empties when the
+    /// email goes out; a compose card closed unsent, nothing written, or Stop puts the words back.
+    private func sendFromReplyField(_ text: String, _ field: ChatReplyField) {
+        // A new email's chat decides what its Send does: with nobody to send to it asks, and the
+        // words stay as they are; with people picked, the words are the message of the email
+        // written to them. A new email's chat has no email to reply to; every other Send writes the
+        // reply to the chat's email.
+        var newEmailWrite: ChatNewEmailField.Write?
+        if let newEmail = field.newEmail {
+            guard let write = newEmail.send(text) else { return }
+            newEmailWrite = write
+        } else if message == nil {
+            return
+        }
+        isTextFieldFocused = false
+        fieldFill.apply(.sentFromField)
+        dictation.inputSent(inputText)
+        fieldSending = true
+        onFieldSend?(text)
+        if let newEmailWrite {
+            composeNewEmailFromField(text, newEmailWrite)
+        } else if let message {
+            // Who the reply goes to, as it is now, travels with the send, whatever the chat shows
+            // when its compose card arrives.
+            composeFromField(text, ChatFieldSend(message: message, onlyTo: field.onlyTo))
+        }
+    }
+
+    /// The closed field's Send in a thread's chat: the reply that says the user's words
+    /// (`ChatFieldCompose.reply`), and the compose card opens with the email written,
+    /// the words as its text version. Written: the send completes on its chat key as an answer does
+    /// (`ChatFieldFill.answered`). Nothing written: the words are the user's again (`notWritten`),
+    /// and a note says so. Stop cancels it as it cancels the agent, and the words are the user's
+    /// again too.
+    private func composeFromField(_ text: String, _ send: ChatFieldSend) {
+        let fieldWordsKey = ChatFieldWords.key(for: send.message)
+        runFieldCompose(fieldReply: send.fieldReply, fieldWordsKey: fieldWordsKey) { invocation in
+            await ChatFieldCompose().reply(text, invocation: invocation)
+        } ended: { written in
+            switch written {
+            case .done?, .sent?:
+                ChatFieldWords.shared.apply(.answered, to: fieldWordsKey)
+            case .nothing?:
+                ChatFieldWords.shared.apply(.notWritten, to: fieldWordsKey)
+                showAgentToast(Self.notWrittenNote)
+            case nil:
+                ChatFieldWords.shared.apply(.notWritten, to: fieldWordsKey)
+            }
+        }
+    }
+
+    /// A new email's chat's closed field's Send (ADR-IOS-114 decision 10, amended 2026-11-25 and
+    /// 2026-11-26): the new email to the people picked that says the user's words
+    /// (`ChatFieldCompose.newEmail`), and the new email's compose card opens with the
+    /// email written, the words as its text version. The chat keeps its words itself (no `ChatFieldWords`
+    /// key): its card decides what becomes of them. Sent, they empty as the card reports the send
+    /// (`ChatFieldFill.completed`), and the chat goes on as the next new email with that email's
+    /// own words (`startNewEmail`); closed unsent, nothing written, or Stop,
+    /// the send ends and they are the user's again, and nothing written shows a note.
+    private func composeNewEmailFromField(_ text: String, _ write: ChatNewEmailField.Write) {
+        // As mailboxes with their names, so the email written can greet them by name.
+        let to = ChatNewDraft.toEntries(people: write.people, authored: [], leftovers: [])
+        runFieldCompose(fieldReply: nil, fieldWordsKey: nil) { invocation in
+            await ChatFieldCompose().newEmail(text, to: to, subject: write.subject, invocation: invocation)
+        } ended: { written in
+            // Sent: the card reports it before it closes, so the words go now, as the card
+            // closes, never back into the field under it first.
+            if case .sent? = written {
+                fieldFill.apply(.completed)
+            } else {
+                fieldFill.apply(.notWritten)
+            }
+            if case .nothing? = written { showAgentToast(Self.newEmailNotWrittenNote) }
+        }
+    }
+
+    /// The closed field's compose run, for a reply and a new email alike: "Writing your email" as
+    /// the pill's working status while `compose` writes (the host shows the same line under the
+    /// user's bubble, `ChatFieldMessageBubble`), with nothing sent to the agent and no chat turn
+    /// added; once written, the host's bubble stays up to be read before the card opens
+    /// (`ToolInvocation.fieldWritten`). `ended` gets what it wrote, or nil when Stop cancelled it
+    /// (Stop has already cleaned up the pill).
+    private func runFieldCompose(
+        fieldReply: ChatFieldReply?, fieldWordsKey: String?,
+        compose: @escaping @MainActor (ToolInvocation) async -> ChatFieldCompose.Written,
+        ended: @escaping @MainActor (ChatFieldCompose.Written?) -> Void
+    ) {
+        // The closed field writes the user's email: not an answer in the panel, so its end starts
+        // no dictation, even with the panel opened meanwhile.
+        turnEndStartsNothing = true
+        isWorking = true
+        ActiveAgentTracker.shared.setWorking(sessionKey)
+        resetStatusQueue()
+        enqueueStatus(ChatReplyField.writingStatus)
+        lastChatActivity = Date()
+        let capturedSessionKey = sessionKey
+        let origin = composeOrigin(sessionKey: capturedSessionKey, fieldReply: fieldReply)
+        let invocation = ToolInvocation(
+            uiSink: SessionUISink(session: session, fieldWordsKey: fieldWordsKey), sessionKey: capturedSessionKey,
+            fieldReply: fieldReply, composeOrigin: origin, fieldWordsKey: fieldWordsKey, fieldWritten: onFieldWritten)
+        activeChatTask = Task {
+            let written = await compose(invocation)
+            if Task.isCancelled {
+                ended(nil)
+                return
+            }
+            ended(written)
+            fieldSending = false
+            activeChatTask = nil
+            isWorking = false
+            ActiveAgentTracker.shared.clearWorking(capturedSessionKey)
+            resetStatusQueue()
+            lastChatActivity = Date()
+        }
+    }
+
+    /// The note when the closed field's Send wrote nothing.
+    static let notWrittenNote = "Couldn't write your reply. Your words are still in the field."
+    /// The same note in a new email's chat.
+    static let newEmailNotWrittenNote = "Couldn't write your email. Your words are still in the field."
+
+    /// A new email's chat opening: its draft's words, once, then its reply field takes the
+    /// keyboard (`InputFocus.replyField`: the panel, which `isTextFieldFocused` focuses, is closed
+    /// as a new email's chat opens). The next new email after a send (a new session, the chat
+    /// already open) starts with its own words, none, in place of the sent email's; the keyboard
+    /// is left as it is.
+    private func startNewEmail() {
+        guard let newEmail = replyField?.newEmail, newEmail.sessionKey != newEmailSession else { return }
+        let opening = newEmailSession == nil
+        newEmailSession = newEmail.sessionKey
+        if opening {
+            if !newEmail.startWords.isEmpty { fieldFill.apply(.put(newEmail.startWords)) }
+            focusedInput = .replyField
+        } else {
+            fieldFill.apply(.put(newEmail.startWords))
+        }
+    }
+
+    /// A dictation is recording, transcribing, or starting: its words are coming to the field.
+    var isDictating: Bool {
+        dictation.isActive || speech.isRecording || speech.isStarting
     }
 
     // MARK: - Compose inline edit
@@ -1520,7 +1984,69 @@ struct DynamicIslandChat: View {
         return true
     }
 
-    private func sendComposeEdit(_ instruction: String, agentAdmissionAcquired: Bool = false) {
+    /// `anchor`: a resend or rewind's restored turn. The request edits that turn's draft, as it
+    /// was when first asked, never the view's current one, and puts that draft back (awaited)
+    /// before its own result is applied.
+    /// The draft a compose edit reads: the restored turn's (`anchor`, a resend or rewind), else the
+    /// card's current one, with the suggestion's text version and change command when the draft is
+    /// the suggestion. A restore hands its turn here, so the edit never reads the card's draft from
+    /// before the restore reached it.
+    nonisolated static func editBase(
+        anchor: InlineEditTurn?, draftSubject: String?, draftBody: String?, draftSuggestion: ReplyResult?
+    ) -> (subject: String, body: String, atRequest: (textMessage: String?, changeCommand: String?)) {
+        if let anchor {
+            return (anchor.subjectAtRequest, anchor.bodyAtRequest,
+                    (anchor.textMessageAtRequest, anchor.changeCommandAtRequest))
+        }
+        return (draftSubject ?? "", draftBody ?? "",
+                (draftSuggestion?.textMessage, draftSuggestion?.changeCommand))
+    }
+
+    /// The history turn an accepted compose edit records: the request and the draft it edited
+    /// (`editBase`), with the suggestion's text version and change command when that draft was the
+    /// suggestion, so a resend or rewind puts the whole value back. Internal for testability.
+    nonisolated static func editTurn(
+        instruction: String, subject: String, body: String,
+        atRequest: (textMessage: String?, changeCommand: String?), assistantResponse: String
+    ) -> InlineEditTurn {
+        InlineEditTurn(
+            userRequest: instruction,
+            bodyAtRequest: body,
+            subjectAtRequest: subject,
+            assistantResponse: assistantResponse,
+            textMessageAtRequest: atRequest.textMessage,
+            changeCommandAtRequest: atRequest.changeCommand
+        )
+    }
+
+    /// Resend: the last turn is restored and leaves the history. Internal for testability.
+    nonisolated static func resendAnchor(_ history: [InlineEditTurn]) -> (anchor: InlineEditTurn?, history: [InlineEditTurn]) {
+        guard let last = history.last else { return (nil, history) }
+        return (last, Array(history.dropLast()))
+    }
+
+    /// Rewind to the user message after `userMessagesBefore` user messages: the turn at that index
+    /// (the draft as it was when that request was made) is restored, and it and every later turn
+    /// leave the history. Internal for testability.
+    nonisolated static func rewindAnchor(
+        _ history: [InlineEditTurn], userMessagesBefore: Int
+    ) -> (anchor: InlineEditTurn?, history: [InlineEditTurn]) {
+        let cutoff = min(userMessagesBefore, history.count)
+        guard cutoff < history.count else { return (nil, history) }
+        return (history[cutoff], Array(history.prefix(cutoff)))
+    }
+
+    /// Puts a resend's or rewind's turn's draft back, awaited, through the card's draft update.
+    /// Recipients are not tracked in editHistory: nil keeps the current values. Internal for testability.
+    static func restoreDraft(
+        _ anchor: InlineEditTurn,
+        through apply: (String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?) async -> Void
+    ) async {
+        await apply(anchor.subjectAtRequest, anchor.bodyAtRequest, nil, nil, nil,
+                    anchor.textMessageAtRequest, anchor.changeCommandAtRequest)
+    }
+
+    private func sendComposeEdit(_ instruction: String, agentAdmissionAcquired: Bool = false, from anchor: InlineEditTurn? = nil) {
         guard composeMutationAllowed else {
             if agentAdmissionAcquired { composeAgentSendFence?.finishAgent() }
             chatMessages.append(ChatMessage(
@@ -1546,9 +2072,13 @@ struct DynamicIslandChat: View {
             guard acquireComposeEditAdmission() else { return }
         }
 
-        // Capture current draft state from parent (values are up-to-date via SwiftUI re-render)
-        let currentSubject = draftSubject ?? ""
-        let currentBody = draftBody ?? ""
+        // The draft this request edits: the restored turn's, or the parent's current one (values
+        // are up-to-date via SwiftUI re-render), with the suggestion's text version and command.
+        let base = Self.editBase(anchor: anchor, draftSubject: draftSubject, draftBody: draftBody,
+                                 draftSuggestion: draftSuggestion)
+        let currentSubject = base.subject
+        let currentBody = base.body
+        let atRequest = base.atRequest
         // Snapshot — state may flip during the network round-trip.
         let skipSave = skipDraftAutoSave
 
@@ -1588,18 +2118,29 @@ struct DynamicIslandChat: View {
         sessionTurns.append(userTurn)
 
         // Unstructured timeout: cancel editTask if it takes >120s.
+        let contextSource = composeEditContext
         let editTask = Task {
-            try await AIService.shared.performInlineEdit(
+            // The request's context, read now that it is admitted, through the identity-checked
+            // body read: another email seated at the replied email's address refuses it.
+            var requestContext = ctx
+            if let contextSource {
+                guard let read = await contextSource() else {
+                    throw InlineEditFailure(message: "The email this draft answers changed. Close and reopen the draft before editing.")
+                }
+                requestContext = read
+            }
+            // The chat's one AI service, as the pills' agent requests use it (tests install theirs).
+            return try await ChatPillState.shared.aiService.performInlineEdit(
                 currentSubject: currentSubject,
                 currentBody: currentBody,
-                context: ctx,
+                context: requestContext,
                 instruction: instruction,
                 chatHistory: editHistory,
                 onSSEEvent: makeCompletionsSSEHandler(idleLabel: "Thinking..."),
                 // Owned UI delivery (ADR-IOS-053): compose inline edit enables
                 // calendar/contact tools, so route their confirmation cards to
                 // THIS compose session's pill rather than fast-failing.
-                invocation: toolInvocation
+                invocation: ToolInvocation(uiSink: SessionUISink(session: session), sessionKey: sessionKey)
             )
         }
         let timeoutTask = Task {
@@ -1609,6 +2150,11 @@ struct DynamicIslandChat: View {
 
         activeChatTask = Task {
             defer { composeAgentSendFence?.finishAgent() }
+            // A resend or rewind first puts its turn's draft back, awaited under this request's
+            // admission, so this request's result lands over the restored draft, never before it.
+            if let anchor, let onDraftUpdate {
+                await Self.restoreDraft(anchor, through: onDraftUpdate)
+            }
             _ = await userTurnPersistence.value
             do {
                 let result = try await editTask.value
@@ -1617,8 +2163,8 @@ struct DynamicIslandChat: View {
                 // Guard: if user pressed stop, don't append result
                 guard !Task.isCancelled else { return }
 
-                // Update draft via callback (with animation)
-                onDraftUpdate?(result.subject, result.body, result.toDelta, result.ccDelta, result.bccDelta)
+                // Update the draft, awaited: its suggestion write lands while this request is admitted.
+                await onDraftUpdate?(result.subject, result.body, result.toDelta, result.ccDelta, result.bccDelta, result.textMessage, result.changeCommand)
 
                 // Show conversational response as chat bubble
                 let responseText = result.response ?? "Done."
@@ -1652,12 +2198,9 @@ struct DynamicIslandChat: View {
                 }
 
                 // Record in edit history for continuous editing (with draft state)
-                editHistory.append(InlineEditTurn(
-                    userRequest: instruction,
-                    bodyAtRequest: currentBody,
-                    subjectAtRequest: currentSubject,
-                    assistantResponse: result.raw
-                ))
+                editHistory.append(Self.editTurn(
+                    instruction: instruction, subject: currentSubject, body: currentBody,
+                    atRequest: atRequest, assistantResponse: result.raw))
 
                 // Persist assistant turn to GRDB
                 let assistantTurn = ChatTurn(
@@ -1721,10 +2264,10 @@ struct DynamicIslandChat: View {
                 //
                 // There is exactly ONE caller that sets `skipDraftAutoSave`
                 // (`ComposeView`, `skipDraftAutoSave: showingSuggestion`) and it does
-                // NOT own the save. `applyInlineEdit`'s suggestion branch calls
-                // `persistCachedReply` only `if replyTo != nil && !isForward`, so
+                // NOT own the save. `applyInlineEdit`'s suggestion branch writes
+                // only `if replyTo != nil && !isForward`, so
                 // new-message and forward have no durable writer at all — and even in
-                // reply mode `persistCachedReply` writes `messageHeader.cachedReply`,
+                // reply mode that write stores the header's AI Suggestion,
                 // which is not the `Draft` row this toast's tap resolves. The other
                 // half of `!autoSaveAttempted` is `draftId == nil`, where no durable
                 // draft exists by construction. In every one of those states the
@@ -2114,6 +2657,7 @@ struct DynamicIslandChat: View {
     private func makeCompletionsSSEHandler(
         idleLabel: String
     ) -> BackendClient.SSEEventHandler {
+        let isReplyField = replyField != nil
         return { @Sendable event in
             Task { @MainActor in
                 switch event {
@@ -2123,7 +2667,7 @@ struct DynamicIslandChat: View {
                     isThrottled = false
                 default:
                     if let label = Self.statusLabel(for: event, idleLabel: idleLabel) {
-                        enqueueStatus(label)
+                        enqueueStatus(isReplyField ? ChatReplyField.statusLine(label) : label)
                     }
                 }
             }
@@ -2181,9 +2725,17 @@ struct DynamicIslandChat: View {
         lastStatusChangeTime = .distantPast
     }
 
-    /// `script`: a guided-tutorial prompt, answered by `TutorialChatScript`
-    /// on the device instead of the AI.
-    private func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil) {
+    /// The [Email](N) number a send names: the pill's email as the send starts, else the number
+    /// already known (a resumed session's email). Never a number found for another email.
+    static func contextNumber(sendingAbout message: MessageHeader?, known: Int?) async -> Int? {
+        guard let message else { return known }
+        return await ChatIdTranslator.shared.toNumericId(message.id)
+    }
+
+    /// A send to the agent, from the open panel (the chat view's closed field writes the email
+    /// instead, `composeFromField`). `script`: a guided-tutorial prompt, answered by
+    /// `TutorialChatScript` on the device instead of the AI.
+    func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil) {
         // If on the "new session" page in multi-session mode, start a fresh session
         if hasSessionHistory, activeSessionIndex < loadedSessions.count,
            loadedSessions[activeSessionIndex].id == "__new__" {
@@ -2199,7 +2751,7 @@ struct DynamicIslandChat: View {
             chatMessages = []
             sessionTurns = []
             currentSessionId = nil
-            lastFailedMessage = nil
+            lastFailedSend = nil
         }
         // If viewing a past session, adopt its context before sending
         else if !isOnLiveSession, activeSessionIndex < loadedSessions.count {
@@ -2223,14 +2775,14 @@ struct DynamicIslandChat: View {
         }
 
         // Generate a sessionId for this session if not yet created.
-        // Message-detail: deterministic "msg:{accountId}:{stableId}" (tied to email, survives IMAP MOVE).
+        // Message-detail: the thread's key, "thread:{accountId}:{threadId}" (ADR-IOS-114).
         // Inbox: random UUID (new session each time).
         // In demo mode every sessionId gets the "demo:" prefix (via
         // scopedSessionId) so demo turns are wiped on exit and never mix with
         // the user's session history.
         if currentSessionId == nil {
-            if let key = stableMessageKey {
-                currentSessionId = DemoModeStore.scopedSessionId("msg:\(key)")
+            if let msg = message {
+                currentSessionId = DemoModeStore.scopedSessionId(ChatThreadKey.key(for: msg))
             } else {
                 currentSessionId = DemoModeStore.scopedSessionId(UUID().uuidString)
             }
@@ -2250,7 +2802,7 @@ struct DynamicIslandChat: View {
         // After this, the session page shows the snapshot; Buffer 1 is free for the __new__ page.
         // Also encode for persistence so past sessions show their reminders after restart.
         var remindersSnapshotJSON: String?
-        if !isComposeMode && message == nil, let sid = currentSessionId,
+        if isInboxChat, let sid = currentSessionId,
            sessionReminderSnapshots[sid] == nil {
             sessionReminderSnapshots[sid] = activeReminders
             remindersSnapshotJSON = ChatStore.encodeRemindersSnapshot(activeReminders)
@@ -2278,17 +2830,24 @@ struct DynamicIslandChat: View {
 
         // Show only the user's raw text in chat bubble (not the enriched prefix)
         chatMessages.append(ChatMessage(role: .user, content: text, timestamp: Date()))
+        // A turn in the panel starts unmarked (ios#1746): only its own answer, if it comes with the
+        // panel closed, marks it.
+        turnEndStartsNothing = false
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
-        lastFailedMessage = nil
-        pendingResumeRequest = nil  // a fresh send abandons any interrupted turn
+        // A scripted tutorial request names its own work (it runs no tools that would).
+        if let status = script?.workingStatus { enqueueStatus(status) }
+        lastFailedSend = nil
+        pendingResume = nil  // a fresh send abandons any interrupted turn
         lastChatActivity = Date()
 
         let sid = currentSessionId
         // Captured with the session id: a demo turn is written only while its demo runs.
         let admission = DemoModeStore.shared.chatAdmission
         let capturedSessionKey = sessionKey
+        // The screen whose chat asked, where a compose card the turn asks for opens.
+        let origin = composeOrigin(sessionKey: capturedSessionKey, fieldReply: nil)
 
         activeChatTask = Task {
             // Ensure email context is registered before building enrichedText.
@@ -2298,9 +2857,14 @@ struct DynamicIslandChat: View {
             //    sessionEmailContexts has the snapshot, register from it (avoids race
             //    with fire-and-forget Task that was previously used)
             // 3. Inbox session — neither applies, enrichedText = raw text
-            if let msg = message, contextEmailNumericId == nil {
-                contextEmailNumericId = await ChatIdTranslator.shared.toNumericId(msg.id)
-            } else if contextEmailNumericId == nil, let sid = sid,
+            // The email this send is about is the pill's email as the send starts: the chat view's
+            // newest email changes while its pill stays mounted, so a number found for an earlier
+            // email is never reused, and the send reads its own copy, which a late registration
+            // from an earlier open cannot overwrite.
+            var contextNumericId = await Self.contextNumber(sendingAbout: message, known: contextEmailNumericId)
+            if message != nil {
+                contextEmailNumericId = contextNumericId
+            } else if contextNumericId == nil, let sid = sid,
                       let emailCtx = sessionEmailContexts[sid] {
                 // Resuming past msg-detail session from inbox. The messageHeaderId may be stale
                 // (IMAP MOVE changes PKs). Resolve to current PK before registering.
@@ -2315,17 +2879,30 @@ struct DynamicIslandChat: View {
                             from: emailCtx.messageHeaderId, to: resolvedId
                         )
                     }
-                    contextEmailNumericId = await ChatIdTranslator.shared.toNumericId(resolvedId)
+                    contextNumericId = await ChatIdTranslator.shared.toNumericId(resolvedId)
+                    contextEmailNumericId = contextNumericId
                     BackgroundSyncLogger.logDebug("[DynamicIslandChat] Restored email context for resumed session: \(emailCtx.subject)")
                 }
             }
 
             // Build enrichedText INSIDE Task block (after awaiting registration)
             let enrichedText: String
-            if let numericId = contextEmailNumericId {
+            if let numericId = contextNumericId {
                 enrichedText = "Regarding [Email](\(numericId)): \(text)"
             } else {
                 enrichedText = text
+            }
+
+            // The history this request sends. About an email: the thread's whole chat, every
+            // key's stored turns merged by time within the budget (ADR-IOS-114), read before
+            // this turn is added. Inbox: this session's turns.
+            let history: [ChatTurn]
+            if let msg = message {
+                let keys = await ThreadChatReader.keys(about: msg)
+                await ThreadChatReader.load(keys: keys)
+                history = ThreadChatReader.history(keys: keys)
+            } else {
+                history = sessionTurns
             }
 
             // Step 1: Persist user turn (crash resilience: persist BEFORE network call).
@@ -2353,9 +2930,8 @@ struct DynamicIslandChat: View {
                 }
             }
 
-            // Step 2: Send via completions API with current session turns as history.
-            // Only THIS session's turns — no expired/archived history from past sessions.
-            let history = sessionTurns
+            // Step 2: Send via completions API with the history read above.
+            // No expired/archived history from past inbox sessions.
             sessionTurns.append(userTurn)
 
             do {
@@ -2363,10 +2939,11 @@ struct DynamicIslandChat: View {
                 // THIS session so any FSM tool's card is delivered to (and rendered
                 // by) the session that launched the turn — never a global slot that
                 // other mounted pills race for.
-                let invocation = toolInvocation
+                let invocation = ToolInvocation(
+                    uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)
                 let response: ChatResponse?
                 response = try await TutorialChatScript.response(for: script, invocation: invocation) {
-                    try await AIService.shared.sendChatMessage(
+                    try await ChatPillState.shared.aiService.sendChatMessage(
                         userText: enrichedText,
                         history: history,
                         onSSEEvent: makeCompletionsSSEHandler(idleLabel: "Thinking..."),
@@ -2443,6 +3020,8 @@ struct DynamicIslandChat: View {
                 ))
                 BackgroundSyncLogger.logDebug("[AIChatRender] chatMessages appended (count=\(chatMessages.count)), about to set isWorking=false")
                 if !isExpanded {
+                    // In the chat, this answer raises the panel; the turn's end starts nothing.
+                    if replyField != nil { turnEndStartsNothing = true }
                     if let onAgentReply {
                         // Parent view handles the toast (InboxView, ComposeView)
                         onAgentReply(displayText)
@@ -2467,13 +3046,13 @@ struct DynamicIslandChat: View {
                     // Cut off mid-turn. Arm the dedicated "tap to retry" affordance
                     // with the saved checkpoint — completed tool calls + prior thinking
                     // are preserved in its conversation_state. No hard error bubble, and
-                    // no `lastFailedMessage` (that's the separate fork/resend pathway).
+                    // no `lastFailedSend` (that's the separate fork/resend pathway).
                     BackgroundSyncLogger.logChatError("Connection lost (resumable): \(error.localizedDescription)", userMessage: text)
-                    pendingResumeRequest = resumable.resumeRequest
+                    pendingResume = .init(request: resumable.resumeRequest, origin: origin)
                 } else {
                     // Connection/server error — enable retry
                     BackgroundSyncLogger.logChatError("Chat error: \(error.localizedDescription)", userMessage: text)
-                    lastFailedMessage = text
+                    lastFailedSend = .init(text: text)
                     chatMessages.append(ChatMessage(
                         role: .agent,
                         content: "Couldn't connect. (\(error.localizedDescription))",
@@ -2510,15 +3089,17 @@ struct DynamicIslandChat: View {
     // MARK: - Connection-lost Resume
 
     /// Resume a turn that was cut off in transit (the catch above armed
-    /// `pendingResumeRequest`). Re-enters the tool loop from the saved
+    /// `pendingResume`). Re-enters the tool loop from the saved
     /// `conversation_state`, so every already-completed tool call and prior round's
     /// thinking is reused — nothing is re-executed and the user's message is NOT
     /// re-sent. This is intentionally separate from the fork/resend pathways
     /// (`resendLastUserMessage` / `rewindToMessage` / `forkFromMessage`), which
     /// restart from a user message via `sendAgentChat`.
     private func resumeAgentChat() {
-        guard !isWorking, let request = pendingResumeRequest else { return }
-        pendingResumeRequest = nil  // hide the affordance; re-armed on failure
+        guard !isWorking, let resume = pendingResume else { return }
+        pendingResume = nil  // hide the affordance; re-armed on failure
+        // A new turn starts unmarked, as in `sendAgentChat`.
+        turnEndStartsNothing = false
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
@@ -2528,13 +3109,17 @@ struct DynamicIslandChat: View {
         // Captured with the session id: a demo turn is written only while its demo runs.
         let admission = DemoModeStore.shared.chatAdmission
         let capturedSessionKey = sessionKey
+        // The screen that asked when the turn was sent, and the account bound then: a resume
+        // continues that turn, from whichever screen of the thread resumes it.
+        let origin = resume.origin
 
         activeChatTask = Task {
             do {
-                let response = try await AIService.shared.resumeChatMessage(
-                    request: request,
+                let response = try await ChatPillState.shared.aiService.resumeChatMessage(
+                    request: resume.request,
                     onSSEEvent: makeCompletionsSSEHandler(idleLabel: "Thinking..."),
-                    invocation: toolInvocation
+                    invocation: ToolInvocation(
+                        uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)
                 )
 
                 let replyText = response?.text ?? "I couldn't generate a response. Please try again."
@@ -2579,6 +3164,8 @@ struct DynamicIslandChat: View {
                     animate: true
                 ))
                 if !isExpanded {
+                    // In the chat, this answer raises the panel; the turn's end starts nothing.
+                    if replyField != nil { turnEndStartsNothing = true }
                     if let onAgentReply {
                         onAgentReply(displayText)
                     } else {
@@ -2597,7 +3184,7 @@ struct DynamicIslandChat: View {
                 } else if let resumable = error as? ChatConnectionLostError {
                     // Cut off again — keep the affordance armed with the latest checkpoint.
                     BackgroundSyncLogger.logChatError("Connection lost again (resumable)", userMessage: "(resumed)")
-                    pendingResumeRequest = resumable.resumeRequest
+                    pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin)
                 } else {
                     // Non-transient failure — surface it; the user's message still has
                     // the fork/resend context menu for a fresh attempt.
@@ -2666,7 +3253,7 @@ struct DynamicIslandChat: View {
     /// Re-send the last user message (same session). Removes the agent response/error below it.
     private func resendLastUserMessage(text: String, afterIndex index: Int) {
         trimForResendLast(atIndex: index)
-        lastFailedMessage = nil
+        lastFailedSend = nil
         sendAgentChat(text)
     }
 
@@ -2675,7 +3262,7 @@ struct DynamicIslandChat: View {
     /// Unlike `forkFromMessage`, this stays in the same session — no new session is created.
     private func rewindToMessage(text: String, atIndex index: Int) {
         trimForRewind(atIndex: index)
-        lastFailedMessage = nil
+        lastFailedSend = nil
         sendAgentChat(text)
     }
 
@@ -2685,12 +3272,11 @@ struct DynamicIslandChat: View {
     private func resendLastUserComposeEdit(text: String, afterIndex index: Int) {
         guard acquireComposeEditAdmission() else { return }
         trimForResendLast(atIndex: index)
-        if let last = editHistory.last {
-            // Recipients are not tracked in editHistory — pass nil to keep current values.
-            onDraftUpdate?(last.subjectAtRequest, last.bodyAtRequest, nil, nil, nil)
-            editHistory.removeLast()
-        }
-        sendComposeEdit(text, agentAdmissionAcquired: true)
+        let replay = Self.resendAnchor(editHistory)
+        let anchor = replay.anchor
+        editHistory = replay.history
+        // The request restores the anchor's draft first (`sendComposeEdit(from:)`).
+        sendComposeEdit(text, agentAdmissionAcquired: true, from: anchor)
     }
 
     /// Rewind compose-edit chat to an earlier user message. In addition to the standard trim,
@@ -2700,14 +3286,11 @@ struct DynamicIslandChat: View {
         guard acquireComposeEditAdmission() else { return }
         let userMessagesBefore = trimForRewind(atIndex: index)
         // Snapshot on the earliest popped editHistory entry is the pre-edit draft for that turn.
-        let editCutoff = min(userMessagesBefore, editHistory.count)
-        if editCutoff < editHistory.count {
-            let anchor = editHistory[editCutoff]
-            // Recipients are not tracked in editHistory — pass nil to keep current values.
-            onDraftUpdate?(anchor.subjectAtRequest, anchor.bodyAtRequest, nil, nil, nil)
-            editHistory = Array(editHistory.prefix(editCutoff))
-        }
-        sendComposeEdit(text, agentAdmissionAcquired: true)
+        let replay = Self.rewindAnchor(editHistory, userMessagesBefore: userMessagesBefore)
+        let anchor = replay.anchor
+        editHistory = replay.history
+        // The request restores the anchor's draft first (`sendComposeEdit(from:)`).
+        sendComposeEdit(text, agentAdmissionAcquired: true, from: anchor)
     }
 
     /// Fork a new session from an earlier user message. Creates a new session on the __new__
@@ -2762,7 +3345,7 @@ struct DynamicIslandChat: View {
         // Start forked session with messages above preserved and old turns as API context
         chatMessages = messagesAbove
         currentSessionId = nil
-        lastFailedMessage = nil
+        lastFailedSend = nil
         sessionTurns = contextTurns
 
         // Transform __new__ into live session.
@@ -2785,7 +3368,7 @@ struct DynamicIslandChat: View {
             }
         }
 
-        inputText = text
+        fieldFill.apply(.put(text))
         isTextFieldFocused = true
     }
 
@@ -2820,4 +3403,46 @@ private struct ExpandablePillPressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
             .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
     }
+}
+
+/// The reply field's focus as an accessibility-only marker, for the chat swipe UI tests: XCUITest
+/// reads a text field's own focus as lost once a swipe re-renders the chat, while editing goes on.
+/// Active only in debug builds launched with the swipe UI test's argument (`--chat-swipe-ui-test`)
+/// or the keyboard focus UI test's (`--keyboard-focus-ui-test`); it draws nothing (clear
+/// text in the background, so no layout change) and is set as the field appears and when its focus
+/// changes, so a field that appears with the keyboard (the panel's input, opened from the typed-in
+/// reply field) reads focused at once.
+private struct ReplyFieldFocusMarker: ViewModifier {
+    let focused: Bool
+
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if Marker.isActive {
+            content.modifier(Marker(focused: focused))
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+
+    #if DEBUG
+    private struct Marker: ViewModifier {
+        static let isActive = ["--chat-swipe-ui-test", "--keyboard-focus-ui-test"]
+            .contains(where: ProcessInfo.processInfo.arguments.contains)
+        let focused: Bool
+        @State private var shown = false
+
+        func body(content: Content) -> some View {
+            content
+                .background(
+                    Text(shown ? "focused" : "unfocused")
+                        .foregroundStyle(.clear)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("chatReplyFieldFocus"))
+                .onChange(of: focused, initial: true) { _, now in shown = now }
+        }
+    }
+    #endif
 }

@@ -645,6 +645,8 @@ extension AccountManager {
             NSEDataBridge.mirrorAccountIdentity()
             throw error
         }
+        // The delete committed, the account's chat words with it: the store forgets them too (ADR-IOS-117).
+        await ChatFieldWords.shared.forgetAccount(acctId)
 
         // Converge the mirrors now that the delete has committed. This is NOT a
         // second attempt at the pre-commit clearing above — that clearing is
@@ -749,6 +751,8 @@ extension AccountManager {
         // Clean up non-cascaded tables first
         try PendingOperation.filter(Column("accountId") == accountId).deleteAll(db)
         try db.execute(sql: "DELETE FROM messageAICache WHERE key LIKE ? || ':%'", arguments: [accountId])
+        // The account's chats' unsent words go with its AI data (ADR-IOS-117).
+        try ChatFieldWords.deleteAccount(accountId, db: db)
         // Cascade: account → folders → messageHeaders → outboxMessages.
         // (messageBody is NO LONGER on this chain — see the explicit delete below.)
         try Account.deleteOne(db, key: accountId)

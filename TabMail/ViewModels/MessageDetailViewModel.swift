@@ -22,13 +22,78 @@ final class MessageDetailViewModel {
     nonisolated static let notificationTapIdPrefix = "notifTap::"
 
     private(set) var messageId: String
-    private(set) var message: MessageHeader?
-    private(set) var messageBody: MessageBody?
+    private(set) var message: MessageHeader? {
+        didSet {
+            if message?.id != oldValue?.id {
+                dropOpenedFromThreadRows()
+                if oldValue != nil, message != nil { reloadThread() }
+            }
+            refreshChatInboxCopy()
+            #if DEBUG
+            recordPublicationForTesting(.message)
+            #endif
+        }
+    }
+    private(set) var messageBody: MessageBody? {
+        didSet {
+            #if DEBUG
+            recordPublicationForTesting(.messageBody)
+            #endif
+        }
+    }
     private(set) var bodyReloadToken = 0
     var isLoading = true
     var error: String?
     var messageNotFound = false
-    var threadMessages: [MessageHeader] = []
+    var threadMessages: [MessageHeader] = [] {
+        didSet {
+            refreshChatInboxCopy()
+            #if DEBUG
+            recordPublicationForTesting(.threadMessages)
+            #endif
+        }
+    }
+    /// The rows of the thread's emails that `threadMessages` leaves out as copies of one it shows
+    /// (`ThreadDetection.related`), from the same load: another folder's or account's copy, the
+    /// opened email's included. Shown nowhere; the chat acts on them with the email it shows.
+    private(set) var threadCopies: [MessageHeader] = [] {
+        didSet { refreshChatInboxCopy() }
+    }
+    /// The copies of the opened email the email screen's open has read (`noteOpenedCopies`).
+    @ObservationIgnored private var notedOpenedCopyIds = Set<String>()
+
+    /// Every row the chat loaded: the opened email, the thread's emails and their copies. A
+    /// whole-chat action acts on exactly these, each by its own id, never on whatever else shares
+    /// a Message-ID (ADR-IOS-068 D4).
+    var chatRows: [MessageHeader] {
+        (message.map { [$0] } ?? []) + threadMessages + threadCopies
+    }
+
+    /// The opened email is never also a thread row or copy, and the rows are the thread of
+    /// the email that is opened now. Both hold through the `message` setter, whatever writes
+    /// it: when the opened id changes, the new id leaves `threadCopies` and `threadMessages`
+    /// at once (copies first, so every publication of `threadMessages` already sees rows
+    /// without it), and when one opened email is replaced by another the setter queues the
+    /// serialized thread reload (`reloadThread`), which rebuilds the rows from the new one in
+    /// its display turn. A thread load never returns the email it starts from
+    /// (`ThreadDetection.related`), so the email opened before comes back with that reload as a
+    /// row or a copy whenever the load still finds it in the thread. The earlier/later split
+    /// is relative to the opened email, so it is recomputed for every new one.
+    private func dropOpenedFromThreadRows() {
+        guard let openedId = message?.id else { return }
+        if threadCopies.contains(where: { $0.id == openedId }) {
+            threadCopies.removeAll { $0.id == openedId }
+        }
+        if threadMessages.contains(where: { $0.id == openedId }) {
+            if DebugModeManager.isLoggingEnabled() {
+                BackgroundSyncLogger.logDebug("[ThreadDebug] opened email \(openedId.prefix(40)) left the thread rows")
+            }
+            threadMessages.removeAll { $0.id == openedId }
+        }
+        // The split is relative to the opened email, so it follows every new one, also one that
+        // was a hidden copy or no row at all (a row on the same second moves to its other side).
+        recomputeThreadSplit()
+    }
 
     /// Guards against concurrent/duplicate `loadBody()` calls.
     /// `.task` and `.onAppear` both call `loadBody()` — the first caller wins.
@@ -91,6 +156,12 @@ final class MessageDetailViewModel {
     /// a test's own pool.
     private let accessesFolder: Bool
 
+    /// Whether this screen loads the opened email's body. A chat shows no body: its bubbles show
+    /// the emails' text messages, and its card has its own screen that loads the body when it
+    /// opens. So a chat's view model (`loadsBody: false`) resolves the email, reads its thread and
+    /// marks it read, and never reads, fetches or polls for the body (ios#1764).
+    let loadsBody: Bool
+
     // Test seams — internal so @testable import can inject them
     @ObservationIgnored var _dbPoolOverride: PrioritizedDatabase?
     @ObservationIgnored var _fetchBodyOverride: ((MessageHeader) async throws -> Void)?
@@ -100,6 +171,56 @@ final class MessageDetailViewModel {
     /// the full wait.
     @ObservationIgnored var _tapResolveWaitSecondsOverride: TimeInterval?
     @ObservationIgnored var _tapResolvePollMsOverride: Int?
+
+    #if DEBUG
+    /// Where a display reader has read the database and not yet published (#992).
+    enum DisplayReadPoint {
+        case threadScan, pollReread, markReadResolve
+        /// `loadBody`'s first header resolve, its resolve after `syncOriginalFolder`,
+        /// and its post-fetch header re-read.
+        case openResolve, openResolveAfterSync, openReread
+        /// `refetchBody`'s header resolve and its post-fetch body read.
+        case refetchResolve, refetchReread
+    }
+    /// Test seam: awaited at each `DisplayReadPoint`, so a test can hold a reader
+    /// between its read and its publish while a newer write and refresh land.
+    /// Same class as the ungated seams above: no input reaches the network, no
+    /// production caller sets it.
+    @ObservationIgnored var _displayReadHook: (@MainActor (DisplayReadPoint) async -> Void)?
+    /// Test seam: called synchronously each time a thread scan is asked for, with the id of
+    /// the opened email it starts from.
+    @ObservationIgnored var _threadScanRequestHook: (@MainActor (String) -> Void)?
+    /// Test seams: thread scans asked for while `_threadScanRequestHook` was set, and how many
+    /// of them have ended (read and published, or skipped for a newer one). A test waits, with
+    /// its own deadline, until the two match.
+    @ObservationIgnored private(set) var threadScansAskedForTesting = 0
+    @ObservationIgnored private(set) var threadScansEndedForTesting = 0
+
+    /// A screen field a display publication assigns.
+    enum DisplayField { case message, messageBody, threadMessages }
+    /// Test seam: called synchronously on every assignment of a `DisplayField`,
+    /// with the new value already in place, so a test sees every publication.
+    @ObservationIgnored var _publicationHook: (@MainActor (DisplayField) -> Void)?
+    /// Test seam: called synchronously INSIDE a whole-chat action's read of its rows
+    /// (`lookupChatRows`), between its folder fetch and its row fetch: the folder fetch has fixed
+    /// the read's database snapshot, so a test can land a write, an overlay retire or an unstage
+    /// within that read, before the rows are fetched. Called on the
+    /// read's thread, so it must not touch MainActor state. Debug builds only; no production
+    /// caller sets it.
+    @ObservationIgnored var _chatRowsReadHook: (@Sendable () -> Void)?
+    /// The row changes held back while the screen is frozen, waiting for the release to replay them.
+    var pendingRefreshIdsForTesting: Set<String> { pendingRefreshIds }
+    /// How many times each field was assigned since init.
+    @ObservationIgnored private(set) var publicationCountForTesting: [DisplayField: Int] = [:]
+    /// How many times a display reader read again because a local change or an
+    /// overlay change landed while it read.
+    @ObservationIgnored private(set) var displayRereadCountForTesting = 0
+
+    private func recordPublicationForTesting(_ field: DisplayField) {
+        publicationCountForTesting[field, default: 0] += 1
+        _publicationHook?(field)
+    }
+    #endif
 
     /// The resolved composite ID — may differ from `messageId` if the message was found
     /// via cross-folder fallback (e.g., after IMAP MOVE changed the UID).
@@ -176,19 +297,73 @@ final class MessageDetailViewModel {
     /// the last row (same contract as `pendingRefreshIds`).
     @ObservationIgnored private var pendingMovesOnRelease: [MailPointerMoves] = []
 
-    /// Monotonic token for `loadThreadMessagesAsync` runs. Each call bumps it;
-    /// a completion may apply only if it is newer than the last APPLIED run
-    /// (`lastAppliedThreadGeneration`). Needed because detached-query
-    /// completions are unordered and an empty result now CLEARS
-    /// `threadMessages` — a stale pre-merge empty completing after the
-    /// merge-triggered reload would wipe the bubbles it just populated.
-    /// Compared against last-APPLIED (not last-started) so that when the
-    /// newest run THROWS (transient read error), an older successful result
-    /// still applies instead of being discarded with nothing to replace it.
+    /// Number of the newest `loadThreadMessagesAsync` scan asked for. A scan
+    /// whose display turn starts after a newer one was queued is skipped: the
+    /// newer scan reads later, inside its own turn, so it can only be as new.
     @ObservationIgnored private var threadLoadGeneration = 0
-    /// Generation of the last `loadThreadMessagesAsync` result actually
-    /// assigned to `threadMessages`. See `threadLoadGeneration`.
-    @ObservationIgnored private var lastAppliedThreadGeneration = 0
+
+    /// One display read-and-publish at a time (tabmail-ios #992). Each reader
+    /// that reads stored data for this screen and then publishes it does both
+    /// inside one turn, so readers publish in the order they read and an older
+    /// read can never land over a newer one. Before this, a thread scan that read
+    /// a row before a save could finish after the per-row refresh that read it
+    /// after the save, and put the old summary or reply back on screen.
+    /// Server fetches stay outside the turns. First in, first out, the same
+    /// pattern as ADR-IOS-104's `SyncEngine.oneSyncAtATime`.
+    /// (`InboxViewModel.runReloadCoalesced` is not reused: it re-runs one
+    /// reload, while these turns are different readers and each must run.)
+    /// The work runs in the caller's task, so a cancelled caller's reads still
+    /// throw `CancellationError` as before. A turn that publishes nothing simply
+    /// ends. A turn must never wait for another turn inside `work` (deadlock);
+    /// queueing one (`loadThreadMessagesAsync`) is fine.
+    @ObservationIgnored private var displayTurnRunning = false
+    @ObservationIgnored private var displayTurnWaiters: [CheckedContinuation<Void, Never>] = []
+    #if DEBUG
+
+    /// Test seams: how many readers wait for a display turn, and whether none
+    /// runs or waits. Read-only, no input, no network, no production caller.
+    var displayTurnWaitersForTesting: Int { displayTurnWaiters.count }
+    var displayTurnIsIdleForTesting: Bool { !displayTurnRunning && displayTurnWaiters.isEmpty }
+    #endif
+
+    private func inDisplayTurn<T>(_ work: @MainActor () async -> T) async -> T {
+        if displayTurnRunning {
+            await withCheckedContinuation { displayTurnWaiters.append($0) }
+        } else {
+            displayTurnRunning = true
+        }
+        defer {
+            if displayTurnWaiters.isEmpty {
+                displayTurnRunning = false
+            } else {
+                displayTurnWaiters.removeFirst().resume()
+            }
+        }
+        return await work()
+    }
+
+    /// Raised by every local change this view model paints itself (read, tag,
+    /// in-place move, and a move's completion), so a display reader that took it
+    /// before its database read can tell the screen changed under it and read
+    /// again instead of publishing a snapshot older than the screen (#992).
+    @ObservationIgnored private var localChangeEpoch = 0
+
+    /// Runs a display reader's database read (and, in tests, its hold point) until
+    /// one pass sees no local change and no overlay change. Called inside the
+    /// reader's display turn, so the publish that follows is never older than a
+    /// local change or a retired overlay (its write landed). Waits on nothing but
+    /// the read itself.
+    private func readUntilSettled<T>(_ read: () async throws -> T) async rethrows -> T {
+        while true {
+            let epoch = localChangeEpoch
+            let overlay = manager.overlayGeneration
+            let value = try await read()
+            if epoch == localChangeEpoch && overlay == manager.overlayGeneration { return value }
+            #if DEBUG
+            displayRereadCountForTesting += 1
+            #endif
+        }
+    }
 
     /// Bubble ids the user moved IN PLACE via `updateThreadMessageFolder`
     /// (archive/delete/move keeps the card visible showing its new location
@@ -251,6 +426,14 @@ final class MessageDetailViewModel {
     nonisolated static func shouldPopForUnresolvedTap(postedId: String?, selectedId: String?) -> Bool {
         guard let postedId, let selectedId else { return false }
         return postedId == selectedId
+    }
+
+    /// Pure decision for MailNavigationView's selection change: an id held for one open (the
+    /// email a notification tap opened, highlighted; the email the inbox's Reply tag opened, its
+    /// request) stays only while that open is the selection. Any other selection ends it, so a
+    /// later inbox open of the same email lands as an ordinary open.
+    nonisolated static func keptAfterSelecting(_ selectedId: String?, held: String?) -> String? {
+        selectedId == held ? held : nil
     }
 
     /// Pure routing decision for a notification message deep-link tap: the id
@@ -328,10 +511,12 @@ final class MessageDetailViewModel {
     init(
         messageId: String,
         expectedRfc822MessageId: String? = nil,
-        expectedObservedUidValidity: Int? = nil
+        expectedObservedUidValidity: Int? = nil,
+        loadsBody: Bool = true
     ) {
         self.messageId = messageId
         self.accessesFolder = true
+        self.loadsBody = loadsBody
         self.openIdentity = ExpectedMessageIdentity(
             capturedRfc822MessageId: expectedRfc822MessageId,
             capturedObservedUidValidity: expectedObservedUidValidity)
@@ -383,11 +568,13 @@ final class MessageDetailViewModel {
         observeNotifications: Bool = false,
         accessesFolder: Bool = false,
         expectedRfc822MessageId: String? = nil,
-        expectedObservedUidValidity: Int? = nil
+        expectedObservedUidValidity: Int? = nil,
+        loadsBody: Bool = true
     ) {
         self._dbPoolOverride = PrioritizedDatabase(pool: dbPool)
         self._fetchBodyOverride = fetchBodyOverride
         self.accessesFolder = accessesFolder
+        self.loadsBody = loadsBody
         self.messageId = messageId
         self.openIdentity = ExpectedMessageIdentity(
             capturedRfc822MessageId: expectedRfc822MessageId,
@@ -616,6 +803,17 @@ final class MessageDetailViewModel {
         aiUpdateObserver = obs
     }
 
+    /// Re-reads the thread's emails, as a merge commit does. The chat calls it when a sent reply's
+    /// Sent copy is in the database, so the copy joins the chat (`ChatUnsentReply`); the chat does
+    /// not observe the database. Same preview-freeze buffering as the merge listener.
+    func reloadThread() {
+        if PreviewFreezeGate.shared.isFrozen {
+            pendingThreadRefreshOnRelease = true
+            return
+        }
+        loadThreadMessagesAsync()
+    }
+
     /// Listen for the NSE merge committing staged rows to GRDB. A quick-rendered
     /// open (ADR-IOS-049: header/body synthesized from the in-memory staged
     /// snapshot) ran thread detection BEFORE the merge wrote the header +
@@ -674,7 +872,7 @@ final class MessageDetailViewModel {
         // still-running persisting poll on a body that isn't durable yet (no
         // hasBody/FTS/AI if phase-2 then fails). Adopt only once the body is
         // durable; the end-of-merge post (or the poll) covers it.
-        if messageBody == nil {
+        if loadsBody, messageBody == nil {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 await self.adoptReadyBody(source: "merge-commit catch-up", allowStagedFallback: false)
@@ -747,6 +945,10 @@ final class MessageDetailViewModel {
             ?? message.flatMap { moves.row(movedFrom: $0.id) }
         let namesMember = threadMessages.contains { moves.row(movedFrom: $0.id) != nil }
         guard opened != nil || namesMember else { return }
+        // A display read taken before this follow may name a row this post
+        // moved: it reads again, under the ids followed here, before it
+        // publishes (`readUntilSettled`).
+        localChangeEpoch += 1
         if let record = moves.row(movedFrom: messageId) { messageId = record.newHeaderId }
         if var shown = message, let record = moves.row(movedFrom: shown.id) {
             Self.rekey(&shown, to: record)
@@ -841,7 +1043,10 @@ final class MessageDetailViewModel {
         // merge's phase-2 persists the same bytes). On a miss (body not staged,
         // e.g. CID-excluded) the poll's server fetch owns it — and it NEEDS the
         // header we just seeded (its fetch step guards on `self.message`).
-        if await adoptReadyBody(source: "staged-publish seed") {
+        if !loadsBody {
+            // A chat: its thread, never the body.
+            loadThreadMessagesAsync()
+        } else if await adoptReadyBody(source: "staged-publish seed") {
             loadThreadMessagesAsync()
         } else if messageBody == nil {
             startBodyPoll()
@@ -920,11 +1125,18 @@ final class MessageDetailViewModel {
     /// same logic can be replayed when preview-freeze is released.
     @MainActor
     private func applyRefresh(for updatedId: String) async {
+        await inDisplayTurn { await refreshInDisplayTurn(updatedId) }
+    }
+
+    /// `applyRefresh`'s read and publish. Runs inside a display turn, so the
+    /// on-screen check and the reads see what every earlier turn published: a
+    /// scan that read before the save publishes first, then this corrects it.
+    private func refreshInDisplayTurn(_ updatedId: String) async {
         let originalId = self.messageId
         // Update main message if it matches
         if updatedId == originalId || updatedId == self.message?.id {
             let rid = self.resolvedId
-            if var updated = try? await self.dbPool.read({ db in try MessageHeader.fetchOne(db, key: rid) }) {
+            if var updated = await readUntilSettled({ try? await self.dbPool.read({ db in try MessageHeader.fetchOne(db, key: rid) }) }) {
                 // Freeze re-check at the mutation site: a preview can begin
                 // during the awaited read above. Re-buffer instead of mutating
                 // @Observable state under the frozen gate.
@@ -932,15 +1144,17 @@ final class MessageDetailViewModel {
                     self.pendingRefreshIds.insert(updatedId)
                     return
                 }
-                applyOverlay(to: &updated)
-                self.message = updated
+                if storedRowIsShownMessage(held: self.message, stored: updated) {
+                    applyOverlay(to: &updated)
+                    self.message = updated
+                }
             }
         }
 
         // Update thread message if it matches (fixes "Analyzing..." stuck forever
         // when AI completes after thread detection snapshot was taken)
         if self.threadMessages.contains(where: { $0.id == updatedId }) {
-            if var updated = try? await self.dbPool.read({ db in try MessageHeader.fetchOne(db, key: updatedId) }) {
+            if var updated = await readUntilSettled({ try? await self.dbPool.read({ db in try MessageHeader.fetchOne(db, key: updatedId) }) }) {
                 if PreviewFreezeGate.shared.isFrozen {
                     self.pendingRefreshIds.insert(updatedId)
                     return
@@ -951,7 +1165,8 @@ final class MessageDetailViewModel {
                 // shrink `threadMessages` during the suspension — a stale
                 // index would subscript out of bounds or overwrite the wrong
                 // row.
-                if let idx = self.threadMessages.firstIndex(where: { $0.id == updatedId }) {
+                if let idx = self.threadMessages.firstIndex(where: { $0.id == updatedId }),
+                   storedRowIsShownMessage(held: self.threadMessages[idx], stored: updated) {
                     // Field-level move preserve: AI/display fields always flow
                     // from the fresh row; local folder fields survive only
                     // while the move op is in flight (see preservingLocalMove).
@@ -961,6 +1176,29 @@ final class MessageDetailViewModel {
                 }
             }
         }
+    }
+
+    /// Whether a per-row refresh may replace the row the screen holds with the row
+    /// stored under its id (tabmail-ios #1138). After a mailbox reset (a UIDVALIDITY
+    /// change) a different email can be stored under an id the screen still holds.
+    /// Swapping it in would show an email the screen never loaded, and an Undo
+    /// snapshot taken from the shown rows would record it. Keeping the held row keeps
+    /// the screen on the email it loaded, and Undo, which holds that email's witness,
+    /// refuses. An action on a shown row still resolves its target by id when it
+    /// runs: refusing that target after a reset is ADR-IOS-115 part 2 (#414).
+    /// `ExpectedMessageIdentity` only refuses: on a different Message-ID, or, when
+    /// the held row has none, a different proven epoch. A held row with no witness,
+    /// or no held row, never refuses. It never picks a row, so ADR-IOS-068 D4 holds.
+    /// A refused refresh leaves the held row as it is: the next thread load decides
+    /// which thread rows are shown, and a kept opened email stays until it is opened
+    /// again.
+    private func storedRowIsShownMessage(held: MessageHeader?, stored: MessageHeader) -> Bool {
+        guard let held, let identity = ExpectedMessageIdentity(header: held) else { return true }
+        if identity.matches(stored) { return true }
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[DetailRender] refresh KEPT the shown row \(stored.id.prefix(40)): the row stored under its id is a different message")
+        }
+        return false
     }
 
     /// Field-level preserve for a locally-moved thread bubble
@@ -1107,8 +1345,10 @@ final class MessageDetailViewModel {
     }
 
     /// Header recovery for the poll (the designated un-cancelled recovery
-    /// task): a cancelled `loadBody` (`CANCELLED (initial read) → poll`)
-    /// latches `loadBodyCalled` and never runs the header-resolve ladder, and
+    /// task): a cancelled `loadBody` on a screen that loads a body
+    /// (`CANCELLED (initial read) → poll`; a chat reloads instead,
+    /// `deferAfterCancel`) latches `loadBodyCalled` and never runs the
+    /// header-resolve ladder, and
     /// for a NON-staged open (e.g. chat email pill → composite id of an older
     /// message) `seedAtInit`/`seedFromStagedPublish` can't seed either — so
     /// nothing sets `message`, and the detail view's skeleton (gated on the
@@ -1302,8 +1542,9 @@ final class MessageDetailViewModel {
                 // Ends the poll (`return`, not `continue`): nothing is fetching this body
                 // in the background — the flag is what removed it from both queues — so
                 // there is no state change to wait for. The header-recovery half of the
-                // poll's job is complete too, since we just read the row. Pull-to-refresh
-                // remains the user's genuine retry, and it is exempt at the funnel.
+                // poll's job is complete too, since we just read the row. `refetchBody`
+                // (pull-to-refresh in the inbox detail, the error's Retry button in both
+                // hosts) remains the user's genuine retry, and it is exempt at the funnel.
                 let latestForQuarantine = try? await self.dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
                 if let latestForQuarantine, latestForQuarantine.isBodyQuarantined {
                     guard !self.isRefetchingBody else { continue }
@@ -1343,10 +1584,18 @@ final class MessageDetailViewModel {
                     // `dbPool.pool` (raw), NOT `dbPool.read`: read back what the
                     // server fetch just wrote durably; no reason to block behind
                     // an in-flight merge. Matches loadBody's post-fetch reads.
-                    let freshBody = try? await self.dbPool.pool.read({ db in try MessageBody.fetchOne(db, key: rid) })
-                    let freshHeader = try? await self.dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
-                    guard !self.isRefetchingBody else { continue }
-                    if let freshBody {
+                    // Reads and writes in one display turn (#992), so a refresh that
+                    // read newer data publishes after this, never before it.
+                    let published = await self.inDisplayTurn { () -> Bool in
+                        let (freshBody, freshHeader) = await self.readUntilSettled { () -> (MessageBody?, MessageHeader?) in
+                            let body = try? await self.dbPool.pool.read({ db in try MessageBody.fetchOne(db, key: rid) })
+                            let header = try? await self.dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
+                            #if DEBUG
+                            await self._displayReadHook?(.pollReread)
+                            #endif
+                            return (body, header)
+                        }
+                        guard !self.isRefetchingBody, let freshBody else { return false }
                         self.messageBody = freshBody
                         self.isLoading = false
                         self.error = nil
@@ -1360,8 +1609,11 @@ final class MessageDetailViewModel {
                         self.loadThreadMessagesAsync()
                         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Body fetched via poll for \(rid.prefix(40))") }
                         BootProfiler.mark("detail body via poll SERVER fetch \(rid.prefix(24))")
-                        return
+                        return true
                     }
+                    // Not published (a pull-to-refresh owns the body, or no body yet):
+                    // stay alive for the next tick.
+                    if published { return }
                 } catch {
                     if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Poll fetch failed (attempt \(fetchAttempt)): \(error)") }
                     // End the poll on a refusal nothing will retract, rather than repeating it
@@ -1370,7 +1622,8 @@ final class MessageDetailViewModel {
                     // structurally cannot see — a row with `bodyComplete = 1` whose `messageBody`
                     // was evicted and whose re-fetch overflows, which no writer will flag
                     // (`AND bodyComplete = 0`) and no reader will gate (`&& !bodyComplete`).
-                    // Show the failure, stop paying for it; pull-to-refresh is still the retry.
+                    // Show the failure, stop paying for it; `refetchBody` (pull-to-refresh, the
+                    // error's Retry button) is still the retry.
                     // (Found by audit.)
                     if BodyFetchRefusal.endsPolling(error) {
                         guard !self.isRefetchingBody else { continue }
@@ -1457,6 +1710,36 @@ final class MessageDetailViewModel {
         await markReadOnOpenIfNeeded()
     }
 
+    /// A load whose resolve was cancelled (a `.task` cancelled as the app goes to the background)
+    /// hands the rest to the body poll, which runs on a task of its own. A chat has no body to
+    /// poll for: it runs the same load again on a task of its own, which the cancelled view task
+    /// cannot cancel, and that load ends at the chat's stop (`guard loadsBody`). Nothing else would
+    /// load it: going to the background brings no new appearance, and an appearance that comes
+    /// before the cancelled read ends finds the load already started (ios#1764).
+    private func deferAfterCancel() {
+        if loadsBody {
+            startBodyPoll()
+        } else {
+            loadBodyCalled = false
+            Task { [weak self] in await self?.loadBody() }
+        }
+    }
+
+    /// Test seam: the AI queue a chat's open asks for the action tag on (`askOpenedAction`), in
+    /// place of the shared one; a test gives a queue of its own with its dispatch held. No input
+    /// reaches the network, no production caller sets it.
+    @ObservationIgnored var _aiQueueOverride: ActiveAIQueue?
+
+    /// A chat's open asks for the opened email's action tag, as an open with a body does
+    /// (`AccountManager.processOpenedMessage`), from the local search text: no body read and no
+    /// server fetch (ios#1764). Decided from the header the open resolved; the queue's executor
+    /// reads the row again before any model call.
+    private func askOpenedAction(_ msg: MessageHeader) {
+        guard let job = ActiveAIQueue.openedActionJob(msg) else { return }
+        let queue = _aiQueueOverride ?? .shared
+        Task { await queue.enqueueChatJobs([job], origin: "open action", first: true) }
+    }
+
     func loadBody() async {
         guard !loadBodyCalled else { return }
         loadBodyCalled = true
@@ -1521,35 +1804,52 @@ final class MessageDetailViewModel {
         // GRDB 7.x throws CancellationError on async reads when the Task is
         // cancelled (e.g., SwiftUI .task during bg→fg transitions). Using try?
         // would mask this as "not found", so we use do/catch to distinguish.
+        //
+        // The read and the publish share one display turn (#992), as does the
+        // re-resolve after the server sync below; the sync itself stays outside.
         var msg: MessageHeader?
-        do {
-            var mid = messageId
-            // `dbPool.pool` (raw), NOT `dbPool.read`: the async `dbPool.read` awaits
-            // `mergeIfStagingPending()` first (PriorityGate :203), so it BLOCKS this header
-            // resolve behind an in-flight merge — and it runs SEQUENTIALLY before the body
-            // read below, so it gates the entire open (the ~5s that preceded the body on a
-            // notif-tap, boot_logs 3). The header is already on screen from seedAtInit's
-            // staged snapshot; this is the durable refresh, so a nil-fast raw read →
-            // resolveMessageAsync (raw + staged fallback) keeps the open off the merge path.
-            // `.pool` honors a `_dbPoolOverride` test pool.
-            msg = try await dbPool.pool.read { [mid] db in try MessageHeader.fetchOne(db, key: mid) }
-            // The view followed a move of its row during that read
-            // (`applyPointerMoves`): what was read may be the row the move
-            // deleted, so read the row the view follows now.
-            while mid != messageId {
-                mid = messageId
+        var cancelledInitialRead = false
+        await inDisplayTurn {
+          (msg, cancelledInitialRead) = await readUntilSettled { () -> (MessageHeader?, Bool) in
+            var msg: MessageHeader?
+            do {
+                var mid = messageId
+                // `dbPool.pool` (raw), NOT `dbPool.read`: the async `dbPool.read` awaits
+                // `mergeIfStagingPending()` first (PriorityGate :203), so it BLOCKS this header
+                // resolve behind an in-flight merge — and it runs SEQUENTIALLY before the body
+                // read below, so it gates the entire open (the ~5s that preceded the body on a
+                // notif-tap, boot_logs 3). The header is already on screen from seedAtInit's
+                // staged snapshot; this is the durable refresh, so a nil-fast raw read →
+                // resolveMessageAsync (raw + staged fallback) keeps the open off the merge path.
+                // `.pool` honors a `_dbPoolOverride` test pool.
                 msg = try await dbPool.pool.read { [mid] db in try MessageHeader.fetchOne(db, key: mid) }
+                // The view followed a move of its row during that read
+                // (`applyPointerMoves`): what was read may be the row the move
+                // deleted, so read the row the view follows now.
+                while mid != messageId {
+                    mid = messageId
+                    msg = try await dbPool.pool.read { [mid] db in try MessageHeader.fetchOne(db, key: mid) }
+                }
+            } catch is CancellationError {
+                return (nil, true)
+            } catch {
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — DB read error: \(error)") }
             }
-        } catch is CancellationError {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled during initial DB read, deferring to body poll") }
-            BootProfiler.mark("detail loadBody CANCELLED (initial read) → poll")
-            startBodyPoll()
-            return
-        } catch {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — DB read error: \(error)") }
+            if msg == nil {
+                msg = await resolveMessageAsync(compositeId: messageId)
+            }
+            #if DEBUG
+            await _displayReadHook?(.openResolve)
+            #endif
+            return (msg, false)
+          }
+            if !cancelledInitialRead, let msg { publishOpened(msg) }
         }
-        if msg == nil {
-            msg = await resolveMessageAsync(compositeId: messageId)
+        if cancelledInitialRead {
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled during initial DB read, deferring (body poll, or a chat's own reload)") }
+            BootProfiler.mark("detail loadBody CANCELLED (initial read) → poll")
+            deferAfterCancel()
+            return
         }
 
         // Server fallback: if still not found locally, sync the original folder and retry.
@@ -1558,17 +1858,27 @@ final class MessageDetailViewModel {
         if msg == nil && !Task.isCancelled {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — local resolve failed for \(messageId), attempting server sync fallback") }
             await syncOriginalFolder()
-            msg = await resolveMessageAsync(compositeId: messageId)
+            await inDisplayTurn {
+                msg = await readUntilSettled {
+                    let resolved = await resolveMessageAsync(compositeId: messageId)
+                    #if DEBUG
+                    await _displayReadHook?(.openResolveAfterSync)
+                    #endif
+                    return resolved
+                }
+                if let msg { publishOpened(msg) }
+            }
         }
 
         guard let msg else {
             if Task.isCancelled {
                 // Task cancelled (e.g., SwiftUI .task during bg→fg transition).
                 // Don't mark as "not found" — defer to bodyPoll which runs in an
-                // independent Task immune to parent cancellation.
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled, deferring to body poll") }
+                // independent Task immune to parent cancellation (a chat runs its
+                // load again instead: `deferAfterCancel`).
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled, deferring (body poll, or a chat's own reload)") }
                 BootProfiler.mark("detail loadBody CANCELLED (resolve) → poll")
-                startBodyPoll()
+                deferAfterCancel()
                 return
             }
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — message not found after server fallback: \(messageId)") }
@@ -1576,18 +1886,18 @@ final class MessageDetailViewModel {
             messageNotFound = true
             return
         }
-        // Apply overlay to a separate copy for UI state — `msg` stays
-        // DB-faithful so downstream fetchBody/processOpenedMessage use the
-        // real (unmoved) folderPath, not an optimistic overlay value.
-        var displayMsg = msg
-        applyOverlay(to: &displayMsg)
-        if message == nil {
-            // Skeleton → content: dissolve (withAnimation at the mutation site,
-            // NEVER .animation(_:value:) on the List's ancestors — feedback-loop
-            // hang, see UX rules). Later refreshes assign without animation.
-            withAnimation(Theme.detailContentDissolve) { message = displayMsg }
+
+        // The thread's other emails are local rows, and none of what the scan reads comes with the
+        // body (the body fetch writes the snippet, the body flags and the AI fields), so their read
+        // starts now, not after the body, which may come from the server (ios#1757). A chat read
+        // before it slides in (`ChatThreadOpened.read`) then waits for local reads only. While a
+        // preview shows, the read waits for its end as any thread reload does (`reloadThread`), and
+        // that read before the slide ends without it, so the tap still opens its chat.
+        if PreviewFreezeGate.shared.isFrozen {
+            pendingThreadRefreshOnRelease = true
+            threadReadEnded = true
         } else {
-            message = displayMsg
+            loadThreadMessagesAsync()
         }
 
         // User tap on a message body counts as "accessed" — bump LRU on every
@@ -1615,6 +1925,14 @@ final class MessageDetailViewModel {
             }
         }
 
+        // A chat stops here: the email is resolved and its thread read, and it shows no body. It
+        // still asks for the opened email's action tag, from the local search text.
+        guard loadsBody else {
+            isLoading = false
+            askOpenedAction(msg)
+            return
+        }
+
         // Mark-as-read on open lives in `markReadOnOpenIfNeeded()` — called
         // from the view's `.task`/`.onAppear` on its own unstructured Task so
         // that cancellation of this body-load path (GRDB 7.x throws
@@ -1639,12 +1957,13 @@ final class MessageDetailViewModel {
                 // Matches TB's onMessagesDisplayed direct path: when user opens a message
                 // with a body but missing AI state, process immediately (bypasses queue).
                 BootProfiler.mark("detail body CACHE HIT \(rid.prefix(24))")
-                messageBody = existingBody
+                // Fills an empty slot only (ADR-IOS-049 #992): a body another
+                // reader already showed is never replaced by this late read.
+                if messageBody == nil { messageBody = existingBody }
                 isLoading = false
                 manager.enqueueWriteFromSynchronousContext { [manager] in
                     await manager.processOpenedMessage(msg)
                 }
-                loadThreadMessagesAsync()
                 return
             }
         } catch is CancellationError {
@@ -1665,12 +1984,12 @@ final class MessageDetailViewModel {
         // the existing `.messageDataDidChange` observers).
         if let stagedBody = NSEDataBridge.stagedBodyFallback(headerId: rid) {
             BootProfiler.mark("detail body from STAGED snapshot (phase-2 not durable yet) \(rid.prefix(24))")
-            messageBody = stagedBody
+            // Fills an empty slot only, as the cache hit above.
+            if messageBody == nil { messageBody = stagedBody }
             isLoading = false
             manager.enqueueWriteFromSynchronousContext { [manager] in
                 await manager.processOpenedMessage(msg)
             }
-            loadThreadMessagesAsync()
             return
         }
         // Oversized-metadata quarantine (`bodyMetadataOversized`, stop-gap for the
@@ -1697,8 +2016,8 @@ final class MessageDetailViewModel {
         //
         // Placed AFTER the durable-body and NSE-staged lookups above on purpose: if
         // bytes exist by any route, show them. The flag records one failed wire
-        // attempt, not a verdict that content is unobtainable, so pull-to-refresh
-        // (`refetchBody`) still performs a genuine retry — that is the user's escape
+        // attempt, not a verdict that content is unobtainable, so `refetchBody`
+        // (pull-to-refresh, the error's Retry button) still performs a genuine retry — that is the user's escape
         // hatch, and it is why this returns rather than latching anything.
         // `&& !msg.bodyComplete` is a FAIL-SAFE, not the primary defence. Every success
         // write clears the flag, so a row with a body should never reach here carrying
@@ -1715,7 +2034,6 @@ final class MessageDetailViewModel {
             BootProfiler.mark("detail body OVERSIZED-QUARANTINED → report failure \(rid.prefix(24))")
             error = BodyFetchRefusal.quarantinedMessage
             isLoading = false
-            loadThreadMessagesAsync()
             return
         }
         // Address-corroboration pre-gate (`BodyAddressGate`). `optimisticMoveToFolder`
@@ -1783,15 +2101,27 @@ final class MessageDetailViewModel {
         // fetch above just wrote durably — no reason to block behind an in-flight
         // merge (`PrioritizedDatabase.read` awaits `mergeIfStagingPending` first).
         // Matches the header/body-cache reads at the top of `loadBody`.
-        let postFetchId = resolvedId
-        if var refreshed = try? await dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: postFetchId) }) {
-            applyOverlay(to: &refreshed)
-            message = refreshed
-        } else {
-            message = nil
+        // Read and published in one display turn (#992).
+        await inDisplayTurn {
+            let postFetchId = resolvedId
+            let postFetchHeader = await readUntilSettled { () -> MessageHeader? in
+                let header = try? await dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: postFetchId) })
+                #if DEBUG
+                await _displayReadHook?(.openReread)
+                #endif
+                return header
+            }
+            if var refreshed = postFetchHeader {
+                applyOverlay(to: &refreshed)
+                message = refreshed
+            } else {
+                message = nil
+            }
+            messageBody = try? await dbPool.pool.read { db in try MessageBody.fetchOne(db, key: postFetchId) }
         }
-        messageBody = try? await dbPool.pool.read { db in try MessageBody.fetchOne(db, key: postFetchId) }
-        loadThreadMessagesAsync()
+        // No thread read here: the open read the thread at once (above), and the body fetch writes no
+        // other email and none of the thread's keys (ios#1757). New replies come in through sync's
+        // merge refresh (`refreshAfterMergeCommit`).
 
         // If body is still nil after all attempts, start polling as a safety net.
         // Covers: connection errors (where self.error stays nil), lock timeouts,
@@ -1808,6 +2138,23 @@ final class MessageDetailViewModel {
         // and `isBodyQuarantined`. See `BodyFetchRefusal.endsPolling`. (Found by audit.)
         if messageBody == nil, !(lastFetchError.map(BodyFetchRefusal.endsPolling) ?? false) {
             startBodyPoll()
+        }
+    }
+
+    /// Publishes `loadBody`'s resolved header. Overlay goes on a separate copy
+    /// for UI state — the caller's `msg` stays DB-faithful so downstream
+    /// fetchBody/processOpenedMessage use the real (unmoved) folderPath, not an
+    /// optimistic overlay value. Called inside a display turn.
+    private func publishOpened(_ msg: MessageHeader) {
+        var displayMsg = msg
+        applyOverlay(to: &displayMsg)
+        if message == nil {
+            // Skeleton → content: dissolve (withAnimation at the mutation site,
+            // NEVER .animation(_:value:) on the List's ancestors — feedback-loop
+            // hang, see UX rules). Later refreshes assign without animation.
+            withAnimation(Theme.detailContentDissolve) { message = displayMsg }
+        } else {
+            message = displayMsg
         }
     }
 
@@ -1831,19 +2178,29 @@ final class MessageDetailViewModel {
         }
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Refetch] Starting refetchBody for rid=\(rid.prefix(40))") }
 
-        // Refetch message (with fallback)
-        var msg = try? await dbPool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
-        if msg == nil {
-            msg = await resolveMessageAsync(compositeId: messageId)
+        // Refetch message (with fallback), read and published in one display turn (#992)
+        let resolved: MessageHeader? = await inDisplayTurn {
+            let read = await readUntilSettled { () -> MessageHeader? in
+                var msg = try? await dbPool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
+                if msg == nil {
+                    msg = await resolveMessageAsync(compositeId: messageId)
+                }
+                #if DEBUG
+                await _displayReadHook?(.refetchResolve)
+                #endif
+                return msg
+            }
+            guard var msg = read else { return nil }
+            applyOverlay(to: &msg)
+            message = msg
+            return msg
         }
-        guard var msg else {
+        guard let msg = resolved else {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Refetch] Message not found after resolve") }
             messageNotFound = true
             return
         }
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Refetch] Resolved message: id=\(msg.id.prefix(40)) folderPath=\(msg.folderPath) messageId=\(msg.messageId.prefix(30))") }
-        applyOverlay(to: &msg)
-        message = msg
 
         isLoading = messageBody == nil
         error = nil
@@ -1872,12 +2229,17 @@ final class MessageDetailViewModel {
                         self.error = error.localizedDescription
                     }
                 }
-                let postRefetchId = self.resolvedId
-                let refreshedBody = try? await self.dbPool.read { db in
-                    try MessageBody.fetchOne(db, key: postRefetchId)
+                await self.inDisplayTurn {
+                    let postRefetchId = self.resolvedId
+                    let refreshedBody = try? await self.dbPool.read { db in
+                        try MessageBody.fetchOne(db, key: postRefetchId)
+                    }
+                    #if DEBUG
+                    await self._displayReadHook?(.refetchReread)
+                    #endif
+                    self.messageBody = refreshedBody ?? previousBody
+                    if refreshedBody != nil { self.bodyReloadToken &+= 1 }
                 }
-                self.messageBody = refreshedBody ?? previousBody
-                if refreshedBody != nil { self.bodyReloadToken &+= 1 }
                 if DebugModeManager.isLoggingEnabled() {
                     let htmlLen = self.messageBody?.htmlContent?.count ?? 0
                     let htmlPreview = String(self.messageBody?.htmlContent?.prefix(200) ?? "nil")
@@ -1913,49 +2275,47 @@ final class MessageDetailViewModel {
         let wasRead = message.isRead
         let newIsRead = !wasRead
         self.message?.isRead = newIsRead
+        localChangeEpoch += 1
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `InboxViewModel.toggleRead`'s doc comment.
         manager.registerGestureIntent(id: message.id, .isRead(target: newIsRead, baseline: wasRead))
+        setCopiesRead(of: message, isRead: newIsRead)
     }
 
     /// Returns false when the archive was a no-op (no archive folder, or the
     /// message is already in it) — callers must not dismiss/flash in that case.
     @discardableResult
     func archiveMessage(_ msg: MessageHeader) -> Bool {
+        archiveMessages([msg])
+    }
+
+    /// Archives emails that share one folder (a chat's members, or one email) as ONE action: one
+    /// undo entry and one queued move, as `InboxViewModel.archiveThread` does for a collapsed row.
+    /// Returns false when nothing was recorded — callers must not dismiss/flash in that case.
+    @discardableResult
+    func archiveMessages(_ msgs: [MessageHeader]) -> Bool {
+        guard let first = msgs.first else { return false }
         // Archive-from-Archive is a no-op: no undo entry, no overlay, no queued
         // move. Role check first — accounts can carry more than one folder of
         // the same role (e.g. iCloud "Trash" + "Deleted Messages") and the
         // canonical lookup below is fetchOne-arbitrary among them.
-        guard lookupFolderRole(msg.folderId) != .archive,
-              lookupFolderRole(msg.folderId) != .drafts else {
-            BackgroundSyncLogger.logInbox("[NoOpGuard] detail archiveMessage suppressed — already archived: \(msg.id)")
+        guard lookupFolderRole(first.folderId) != .archive,
+              lookupFolderRole(first.folderId) != .drafts else {
+            BackgroundSyncLogger.logInbox("[NoOpGuard] detail archiveMessage suppressed — already archived: \(first.id)")
             return false
         }
-        guard let archiveFolder = lookupFolder(accountId: msg.accountId, role: .archive) else {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Queue] ERROR: no archive folder for account \(msg.accountId)") }
+        guard let archiveFolder = lookupFolder(accountId: first.accountId, role: .archive) else {
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Queue] ERROR: no archive folder for account \(first.accountId)") }
             return false
         }
-        guard msg.folderPath != archiveFolder.path else { return false }
-        UndoService.shared.push(UndoableAction(
-            type: .move(fromPath: msg.folderPath, toPath: archiveFolder.path), messages: [msg],
-            originalFolderId: msg.folderId,
-            originalFolderPath: msg.folderPath,
-            accountId: msg.accountId, timestamp: Date()
-        ))
-        manager.retainOverlayEntry(id: msg.id)
-        // Archive's destination is never the inbox (guarded above), so
-        // `msg.isInInbox` alone determines "leaving the inbox" (F6) — clears
+        guard first.folderPath != archiveFolder.path else { return false }
+        // Archive's destination is never the inbox (guarded above), so each
+        // member's `isInInbox` alone determines "leaving the inbox" (F6) — clears
         // the tag in the overlay so the mid-drain window doesn't flash it.
         // `isRead` rides the same coalesced entry (mark-as-read-on-archive/
-        // delete, default ON) — see `InboxViewModel.archive(_:)`. `nil` when
-        // the setting is off ⇒ the field is skipped entirely.
-        manager.registerMutation(id: msg.id, mutation: .init(
-            isRead: AccountManager.markReadOnArchiveDeleteEnabled ? true : nil,
-            folderId: archiveFolder.id,
-            actionTag: msg.isInInbox ? .some(nil) : nil))
-        markReadOnArchiveDeleteInMemory(msg)
-        enqueueMove(msg, to: archiveFolder.path, markReadFirst: true)
-        updateThreadMessageFolder(msg, newFolderPath: archiveFolder.path, newFolderId: archiveFolder.id)
+        // delete, default ON) — see `InboxViewModel.archive(_:)`.
+        recordMove([MoveGroup(msgs: msgs, toPath: archiveFolder.path, toFolderId: archiveFolder.id,
+                              destIsInbox: false)], roleMove: true)
         return true
     }
 
@@ -1965,8 +2325,10 @@ final class MessageDetailViewModel {
     /// primary `message` when it is the one being acted on, and the matching
     /// thread card, which `updateThreadMessageFolder` deliberately KEEPS
     /// VISIBLE after an archive/delete (it only relabels its location).
+    /// Called only when the action's own snapshot of the setting is on.
     private func markReadOnArchiveDeleteInMemory(_ msg: MessageHeader) {
-        guard AccountManager.markReadOnArchiveDeleteEnabled, !msg.isRead else { return }
+        guard !msg.isRead else { return }
+        localChangeEpoch += 1
         if msg.id == message?.id { message?.isRead = true }
         if let idx = threadMessages.firstIndex(where: { $0.id == msg.id }) {
             threadMessages[idx].isRead = true
@@ -1977,61 +2339,98 @@ final class MessageDetailViewModel {
     /// message is already in it) — callers must not dismiss/flash in that case.
     @discardableResult
     func deleteMessage(_ msg: MessageHeader) -> Bool {
+        deleteMessages([msg])
+    }
+
+    /// Deletes emails that share one folder as ONE action — see `archiveMessages(_:)`.
+    @discardableResult
+    func deleteMessages(_ msgs: [MessageHeader]) -> Bool {
+        guard let first = msgs.first else { return false }
         if DebugModeManager.isLoggingEnabled() {
-            var effective = msg
-            applyOverlay(to: &effective)
-            let rawRole = lookupFolderRole(msg.folderId)?.rawValue ?? "<unknown>"
-            let effectiveRole = lookupFolderRole(effective.folderId)?.rawValue
-                ?? "<unknown>"
-            BackgroundSyncLogger.logInbox(
-                "[RoleActionTrace] detail action=delete phase=received id=\(msg.id) "
-                    + "raw={folderId=\(msg.folderId) folderPath=\(msg.folderPath) role=\(rawRole)} "
-                    + "effective={folderId=\(effective.folderId) "
-                    + "folderPath=\(effective.folderPath) role=\(effectiveRole)} "
-                    + manager.roleActionOverlayDiagnostic(id: msg.id))
+            for msg in msgs {
+                var effective = msg
+                applyOverlay(to: &effective)
+                let rawRole = lookupFolderRole(msg.folderId)?.rawValue ?? "<unknown>"
+                let effectiveRole = lookupFolderRole(effective.folderId)?.rawValue
+                    ?? "<unknown>"
+                BackgroundSyncLogger.logInbox(
+                    "[RoleActionTrace] detail action=delete phase=received id=\(msg.id) "
+                        + "raw={folderId=\(msg.folderId) folderPath=\(msg.folderPath) role=\(rawRole)} "
+                        + "effective={folderId=\(effective.folderId) "
+                        + "folderPath=\(effective.folderPath) role=\(effectiveRole)} "
+                        + manager.roleActionOverlayDiagnostic(id: msg.id))
+            }
         }
-        AccountManager.logDeleteTrace(accountId: msg.accountId, messages: [msg], callSite: "MessageDetailViewModel.deleteMessage")
+        AccountManager.logDeleteTrace(accountId: first.accountId, messages: msgs, callSite: "MessageDetailViewModel.deleteMessage")
         // Delete-from-Trash is a no-op: no undo entry, no overlay, no queued
-        // move. Role check first — see archiveMessage for why.
-        guard lookupFolderRole(msg.folderId) != .trash else {
+        // move. Role check first — see archiveMessages for why.
+        guard lookupFolderRole(first.folderId) != .trash else {
             BackgroundSyncLogger.logInbox(
                 "[RoleActionTrace] detail action=delete phase=refused "
-                    + "id=\(msg.id) reason=rawRole "
-                    + manager.roleActionOverlayDiagnostic(id: msg.id))
-            BackgroundSyncLogger.logInbox("[NoOpGuard] detail deleteMessage suppressed — already in trash: \(msg.id)")
+                    + "id=\(first.id) reason=rawRole "
+                    + manager.roleActionOverlayDiagnostic(id: first.id))
+            BackgroundSyncLogger.logInbox("[NoOpGuard] detail deleteMessage suppressed — already in trash: \(first.id)")
             return false
         }
-        guard let trashFolder = lookupFolder(accountId: msg.accountId, role: .trash) else {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Queue] ERROR: no trash folder for account \(msg.accountId)") }
+        guard let trashFolder = lookupFolder(accountId: first.accountId, role: .trash) else {
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Queue] ERROR: no trash folder for account \(first.accountId)") }
             return false
         }
-        guard msg.folderPath != trashFolder.path else { return false }
-        BackgroundSyncLogger.logInbox(
-            "[RoleActionTrace] detail action=delete phase=record "
-                + "id=\(msg.id) source=\(msg.folderPath) "
-                + "destination=\(trashFolder.path)")
-        UndoService.shared.push(UndoableAction(
-            type: .move(fromPath: msg.folderPath, toPath: trashFolder.path), messages: [msg],
-            originalFolderId: msg.folderId,
-            originalFolderPath: msg.folderPath,
-            accountId: msg.accountId, timestamp: Date()
-        ))
-        manager.retainOverlayEntry(id: msg.id)
+        guard first.folderPath != trashFolder.path else { return false }
+        for msg in msgs {
+            BackgroundSyncLogger.logInbox(
+                "[RoleActionTrace] detail action=delete phase=record "
+                    + "id=\(msg.id) source=\(msg.folderPath) "
+                    + "destination=\(trashFolder.path)")
+        }
         // Delete's destination is never the inbox (guarded above), so
-        // `msg.isInInbox` alone determines "leaving the inbox" (F6).
-        // `isRead` rides the same coalesced entry — see `archiveMessage(_:)`.
-        manager.registerMutation(id: msg.id, mutation: .init(
-            isRead: AccountManager.markReadOnArchiveDeleteEnabled ? true : nil,
-            folderId: trashFolder.id,
-            actionTag: msg.isInInbox ? .some(nil) : nil))
-        BackgroundSyncLogger.logInbox(
-            "[RoleActionTrace] detail action=delete phase=overlayRecorded "
-                + "id=\(msg.id) "
-                + manager.roleActionOverlayDiagnostic(id: msg.id))
-        markReadOnArchiveDeleteInMemory(msg)
-        enqueueMove(msg, to: trashFolder.path, markReadFirst: true)
-        updateThreadMessageFolder(msg, newFolderPath: trashFolder.path, newFolderId: trashFolder.id)
+        // `isInInbox` alone determines "leaving the inbox" (F6).
+        // `isRead` rides the same coalesced entry — see `archiveMessages(_:)`.
+        recordMove([MoveGroup(msgs: msgs, toPath: trashFolder.path, toFolderId: trashFolder.id,
+                              destIsInbox: false)], roleMove: true)
+        for msg in msgs {
+            BackgroundSyncLogger.logInbox(
+                "[RoleActionTrace] detail action=delete phase=overlayRecorded "
+                    + "id=\(msg.id) "
+                    + manager.roleActionOverlayDiagnostic(id: msg.id))
+        }
         return true
+    }
+
+    /// One account's share of a move: its emails and the folder in that account they go to.
+    private struct MoveGroup {
+        let msgs: [MessageHeader]
+        let toPath: String
+        let toFolderId: String
+        let destIsInbox: Bool
+    }
+
+    /// The one recording shape shared by archive/delete/move: ONE undo entry for every email
+    /// (memory 061: a thread action is one grouped undo, never a loop of single actions), the
+    /// overlay, one queued move per group, then each card relabelled in place. One group per
+    /// account: a whole chat can span accounts, and each account's emails go to that account's
+    /// folder. `roleMove` selects mark-as-read-on-archive/delete (archive, delete); a move
+    /// to a user-CHOSEN folder is deliberately not in that scope — see
+    /// `AccountManager.markReadOnArchiveDeleteKey`.
+    private func recordMove(_ groups: [MoveGroup], roleMove: Bool) {
+        guard let undo = UndoableAction.move(groups.map { .init(messages: $0.msgs, toPath: $0.toPath) }) else { return }
+        UndoService.shared.push(undo)
+        let marksRead = roleMove && AccountManager.markReadOnArchiveDeleteEnabled
+        for group in groups {
+            for msg in group.msgs {
+                manager.retainOverlayEntry(id: msg.id)
+                manager.registerMutation(id: msg.id, mutation: .init(
+                    isRead: marksRead ? true : nil,
+                    folderId: group.toFolderId,
+                    actionTag: (msg.isInInbox && !group.destIsInbox) ? .some(nil) : nil))
+                if marksRead { markReadOnArchiveDeleteInMemory(msg) }
+            }
+            enqueueMove(group.msgs, to: group.toPath, markReadFirst: marksRead)
+            for msg in group.msgs {
+                updateThreadMessageFolder(msg, newFolderPath: group.toPath, newFolderId: group.toFolderId,
+                                          isInInbox: group.destIsInbox)
+            }
+        }
     }
 
     /// Update a thread message's folder info in-place after a move operation.
@@ -2058,6 +2457,7 @@ final class MessageDetailViewModel {
     /// a nil `actionTag`), which is exactly why this member is easy to miss.
     func updateThreadMessageFolder(_ msg: MessageHeader, newFolderPath: String, newFolderId: String, isInInbox newIsInInbox: Bool = false) {
         guard let idx = threadMessages.firstIndex(where: { $0.id == msg.id }) else { return }
+        localChangeEpoch += 1
         threadMessages[idx].folderPath = newFolderPath
         threadMessages[idx].folderId = newFolderId
         threadMessages[idx].isInInbox = newIsInInbox
@@ -2075,23 +2475,28 @@ final class MessageDetailViewModel {
     /// round-9 defect, which shipped in three hand-kept copies; one helper
     /// keeps the protocol in lockstep).
     /// `markReadFirst` has NO DEFAULT on purpose: it selects the
-    /// mark-as-read-on-archive/delete composition, which is ON for the two
-    /// role-move callers (archive, delete) and OFF for the user-chosen-folder
-    /// move. A default would let a future caller silently pick one without the
+    /// mark-as-read-on-archive/delete composition. It is the action's own
+    /// snapshot, taken in `recordMove` as the action starts: on for archive and
+    /// delete while the setting was on then, always off for a move to a chosen
+    /// folder. A default would let a future caller silently pick one without the
     /// call site saying so — the same seam the `expectedIdentities` parameter
     /// on `performCoordinatedRoleMove` had to give up.
-    private func enqueueMove(_ msg: MessageHeader, to folderPath: String, markReadFirst: Bool) {
+    private func enqueueMove(_ msgs: [MessageHeader], to folderPath: String, markReadFirst: Bool) {
         let manager = manager
+        let ids = msgs.map(\.id)
         manager.enqueueWriteFromSynchronousContext { [weak self, manager] in
             // Read intent BEFORE the move, in this one closure — a move
             // changes the address the read op would have to name. See
             // `AccountManager.markReadBeforeRoleMove`.
-            if markReadFirst { await manager.markReadBeforeRoleMove(ids: [msg.id]) }
-            await manager.move([msg], to: folderPath)
-            manager.releaseOverlayEntry(id: msg.id)
-            await self?.completeLocalMove(msg.id)
+            await manager.markReadBeforeRoleMove(ids: ids, enabled: markReadFirst)
+            await manager.move(msgs, to: folderPath)
+            for id in ids {
+                manager.releaseOverlayEntry(id: id)
+                await self?.completeLocalMove(id)
+            }
         }
     }
+
 
     /// Ends a bubble move's pin window — called INSIDE the archive/delete/move
     /// `enqueueWrite` closures once THIS move op has fully executed (the
@@ -2111,6 +2516,7 @@ final class MessageDetailViewModel {
     /// Internal (not `private`) so tests can simulate drain completion.
     func completeLocalMove(_ id: String) {
         guard let count = localMovePins[id] else { return }
+        localChangeEpoch += 1
         if count <= 1 {
             localMovePins.removeValue(forKey: id)
         } else {
@@ -2120,10 +2526,7 @@ final class MessageDetailViewModel {
 
     /// True when the given folder path is the account's Inbox (role-based, not name-based).
     private func isInboxFolder(accountId: String, path: String) -> Bool {
-        let role = try? dbPool.read { db in
-            try Folder.filter(Column("accountId") == accountId && Column("path") == path).fetchOne(db)?.role
-        }
-        return role == .inbox
+        lookupFolder(accountId: accountId, path: path)?.role == .inbox
     }
 
     /// Returns false when nothing was recorded (no focused message) — callers
@@ -2139,28 +2542,137 @@ final class MessageDetailViewModel {
     /// flash then. See `archiveMessage(_:)` for the full contract.
     @discardableResult
     func moveMessage(_ msg: MessageHeader, toFolderPath: String) -> Bool {
-        guard lookupFolderRole(msg.folderId) != .drafts else { return false }
-        let destFolderId = "\(msg.accountId):\(toFolderPath)"
-        // Generic move: destination CAN be the inbox — reuse the same
-        // dest-is-inbox lookup `updateThreadMessageFolder` below already
-        // needs, combined with the source's isInInbox (F6).
-        let destIsInbox = isInboxFolder(accountId: msg.accountId, path: toFolderPath)
-        manager.retainOverlayEntry(id: msg.id)
-        manager.registerMutation(id: msg.id, mutation: .init(folderId: destFolderId, actionTag: (msg.isInInbox && !destIsInbox) ? .some(nil) : nil))
-        UndoService.shared.push(UndoableAction(
-            type: .move(fromPath: msg.folderPath, toPath: toFolderPath), messages: [msg],
-            originalFolderId: msg.folderId,
-            originalFolderPath: msg.folderPath,
-            accountId: msg.accountId, timestamp: Date()
-        ))
-        // A move to a user-CHOSEN folder is deliberately NOT in the
-        // mark-as-read-on-archive/delete scope — see
-        // `AccountManager.markReadOnArchiveDeleteKey`.
-        enqueueMove(msg, to: toFolderPath, markReadFirst: false)
-        updateThreadMessageFolder(
-            msg, newFolderPath: toFolderPath, newFolderId: destFolderId,
-            isInInbox: destIsInbox
-        )
+        moveMessages([msg], toFolderPath: toFolderPath)
+    }
+
+    /// Which rows of a chat a whole-chat action takes, decided per row from the snapshot's own
+    /// folder (ADR-IOS-114 decision 12). A folder role only decides which rows qualify; each row is
+    /// still moved by its own id, never by a role or a Message-ID (ADR-IOS-068 D4 and clause 6).
+    enum ChatMoveSource: Equatable {
+        /// Rows in a folder with this role, in every account (Archive takes the Inbox copies).
+        case role(FolderRole)
+        /// Rows in this one folder (a Move from a user folder, a Gmail label included).
+        case folder(id: String)
+        /// Every row (Trash).
+        case everyRow
+
+        func takes(role: FolderRole, folderId: String) -> Bool {
+            switch self {
+            case .role(let wanted): return role == wanted
+            case .folder(let id): return folderId == id
+            case .everyRow: return true
+            }
+        }
+    }
+
+    /// Whether any row the chat loaded is in an Inbox: the chat offers Archive only then, since a
+    /// whole-chat Archive takes only the Inbox copies. The chat view reads it on every body
+    /// evaluation, so it is stored, never read from the database there: a body that read it
+    /// waited on the main thread for a free reader (ios#1815). `refreshChatInboxCopy` reads the
+    /// roles of the rows' folders off the main thread whenever that set of folders changes; until
+    /// a read lands the value from the rows before stays, and a failed read offers no Archive.
+    private(set) var chatHasInboxCopy = false
+    /// The folders of `chatRows` the last read of `chatHasInboxCopy` was for: only a read for the
+    /// current folders sets it.
+    @ObservationIgnored private var chatInboxCopyFolderIds: Set<String>?
+    /// The last read of `chatHasInboxCopy`, so a test can wait for it.
+    @ObservationIgnored private(set) var chatInboxCopyRead: Task<Void, Never>?
+
+    /// Reads `chatHasInboxCopy` again when the folders of `chatRows` changed: the same roles
+    /// fetch, on a reader, never on the main thread. Called by the setters of the rows.
+    private func refreshChatInboxCopy() {
+        let folderIds = Set(chatRows.map(\.folderId))
+        guard folderIds != chatInboxCopyFolderIds else { return }
+        chatInboxCopyFolderIds = folderIds
+        chatInboxCopyRead = Task { [weak self] in
+            guard let self else { return }
+            let roles = await self.lookupFolderRoles(folderIds)
+            guard self.chatInboxCopyFolderIds == folderIds else { return }
+            self.chatHasInboxCopy = roles?.values.contains(.inbox) ?? false
+        }
+    }
+
+    /// A whole-chat Archive, Delete or Move over the rows the chat loaded (`chatRows`), each by its
+    /// own id and never by Message-ID (ADR-IOS-068 D4), in whichever account: the rows `source`
+    /// takes, except sent copies and drafts, which stay where they are, and rows already in their
+    /// destination. A copy filed elsewhere (a Gmail label, an IMAP folder) stays where it is unless
+    /// `source` takes it. Each email goes to `destination` in its own account;
+    /// an account without one keeps its emails where they are. The move is one action with one
+    /// undo entry; Undo puts each email back in its own folder. Returns the ids it moved: empty
+    /// when nothing moved, so the chat stays open. A row whose folder role cannot be read (no
+    /// Folder row) may be a sent copy or a draft, so it stays; if the roles cannot be read at all,
+    /// nothing moves.
+    ///
+    /// The undo entry records each row's folder as shown (the visible location is the undo source)
+    /// and its action tag and sort order as stored (or staged, for an email not stored yet), with a
+    /// pending tag intent on top (`AccountManager.overlayAdjustedSnapshot`), read when the action
+    /// starts and before this action's own overlay writes in `recordMove`. The overlay is taken
+    /// before the rows are read, so a pending tag whose write lands and whose overlay entry retires
+    /// during that read is in the row or in the overlay. The chat's rows can hold an older tag (a
+    /// row change waits for its display turn or for a freeze to end, or its writer posts no per-row
+    /// change, and a hidden copy is not refreshed), and Undo writes the recorded tag back. A row
+    /// neither stored nor staged is not taken: there is no row to move or restore
+    /// (`AccountManager.move` drops it too).
+    private func recordChatMove(
+        _ members: [MessageHeader], source: ChatMoveSource, roleMove: Bool,
+        destination: (_ accountId: String) -> Folder?
+    ) -> Set<String> {
+        let overlay = manager.snapshotOverlay()
+        guard let stored = lookupChatRows(members) else { return [] }
+        let groups: [MoveGroup] = UndoableAction.byAccount(members).compactMap { share in
+            guard let accountId = share.first?.accountId, let folder = destination(accountId) else { return nil }
+            let movable: [MessageHeader] = share.compactMap { member in
+                guard let row = stored.rows[member.id], let role = stored.roles[member.folderId],
+                      role != .sent, role != .drafts, source.takes(role: role, folderId: member.folderId),
+                      member.folderPath != folder.path else { return nil }
+                let current = manager.overlayAdjustedSnapshot(row, in: overlay)
+                var recorded = member
+                recorded.actionTag = current.actionTag
+                recorded.tagSortOrder = current.tagSortOrder
+                return recorded
+            }
+            guard !movable.isEmpty else { return nil }
+            if roleMove, folder.role == .trash {
+                AccountManager.logDeleteTrace(accountId: accountId, messages: movable, callSite: "MessageDetailViewModel.deleteChat")
+            }
+            return MoveGroup(msgs: movable, toPath: folder.path, toFolderId: folder.id, destIsInbox: folder.role == .inbox)
+        }
+        guard !groups.isEmpty else { return [] }
+        recordMove(groups, roleMove: roleMove)
+        return Set(groups.flatMap { $0.msgs.map(\.id) })
+    }
+
+    /// Takes the chat out of every Inbox: only the Inbox copies move, so a labeled or filed copy
+    /// stays where it is (on Gmail, archiving the Inbox copy removes only the INBOX label).
+    func archiveChat(_ members: [MessageHeader]) -> Set<String> {
+        recordChatMove(members, source: .role(.inbox), roleMove: true) { lookupFolder(accountId: $0, role: .archive) }
+    }
+
+    func deleteChat(_ members: [MessageHeader]) -> Set<String> {
+        recordChatMove(members, source: .everyRow, roleMove: true) { lookupFolder(accountId: $0, role: .trash) }
+    }
+
+    /// Moves the copies in the folder the chat was opened from: a system folder by its role, in
+    /// every account; a user folder (a Gmail label included) by itself. The opened email's account
+    /// offers `path`; another account's emails go to its folder at the same path, if it has one.
+    /// An opened folder whose role cannot be read moves nothing: it is not known to be a user folder.
+    func moveChat(_ members: [MessageHeader], toFolderPath path: String) -> Set<String> {
+        guard let opened = message, let role = lookupFolderRole(opened.folderId) else { return [] }
+        let source: ChatMoveSource = role == .custom ? .folder(id: opened.folderId) : .role(role)
+        return recordChatMove(members, source: source, roleMove: false) { lookupFolder(accountId: $0, path: path) }
+    }
+
+    /// Moves emails that share one folder as ONE action — see `archiveMessages(_:)`.
+    @discardableResult
+    func moveMessages(_ msgs: [MessageHeader], toFolderPath: String) -> Bool {
+        guard let first = msgs.first, lookupFolderRole(first.folderId) != .drafts else { return false }
+        // Generic move: destination CAN be the inbox, which must re-enable
+        // inbox-only UI on the relabelled card, combined with each source's
+        // isInInbox for the tag clear (F6).
+        recordMove([MoveGroup(
+            msgs: msgs, toPath: toFolderPath, toFolderId: "\(first.accountId):\(toFolderPath)",
+            destIsInbox: isInboxFolder(accountId: first.accountId, path: toFolderPath))],
+            roleMove: false)
         return true
     }
 
@@ -2181,6 +2693,7 @@ final class MessageDetailViewModel {
         let baseline = msg.actionTag
         TutorialCoordinator.shared.discovered(.retag)
         // Optimistic UI update
+        localChangeEpoch += 1
         if msg.id == message?.id {
             message?.actionTag = tag
             message?.tagSortOrder = tag?.sortOrder ?? 99
@@ -2202,8 +2715,48 @@ final class MessageDetailViewModel {
         }
     }
 
+    private func lookupFolder(accountId: String, path: String) -> Folder? {
+        try? dbPool.read { db in
+            try Folder.filter(Column("accountId") == accountId && Column("path") == path).fetchOne(db)
+        }
+    }
+
     private func lookupFolderRole(_ folderId: String) -> FolderRole? {
         try? dbPool.read { db in try Folder.fetchOne(db, key: folderId)?.role }
+    }
+
+    /// The roles of the folders `folderIds` name, in one read on a reader, off the main thread: a
+    /// folder with no Folder row has none. Nil when the read fails.
+    private func lookupFolderRoles(_ folderIds: Set<String>) async -> [String: FolderRole]? {
+        try? await dbPool.read { db in
+            Dictionary(try Folder.fetchAll(db, keys: Array(folderIds)).map { ($0.id, $0.role) }) { first, _ in first }
+        }
+    }
+
+    /// For a whole-chat action, in one read: the roles of the rows' folders (a folder with no Folder
+    /// row has none) and the rows as stored. An id the store does not hold yet is taken from the
+    /// staged rows, with the projection the move's resolver uses (`AccountManager.stagedHeadersForAction`); an id neither
+    /// stored nor staged is absent. Nil when the read fails. The staged rows are read first: a merge
+    /// stores a row before a later merge drops it from the staged rows, so a row stored during the
+    /// read is in one of the two.
+    private func lookupChatRows(
+        _ members: [MessageHeader]
+    ) -> (roles: [String: FolderRole], rows: [String: MessageHeader])? {
+        let folderIds = Array(Set(members.map(\.folderId)))
+        let ids = members.map(\.id)
+        let staged = AccountManager.stagedHeadersForAction(ids: ids)
+        #if DEBUG
+        let readHook = _chatRowsReadHook
+        #endif
+        guard let read = try? dbPool.read({ db -> (roles: [String: FolderRole], rows: [String: MessageHeader]) in
+            let roles = Dictionary(try Folder.fetchAll(db, keys: folderIds).map { ($0.id, $0.role) }) { first, _ in first }
+            #if DEBUG
+            readHook?()
+            #endif
+            let rows = Dictionary(try MessageHeader.fetchAll(db, keys: ids).map { ($0.id, $0) }) { first, _ in first }
+            return (roles: roles, rows: rows)
+        }) else { return nil }
+        return (roles: read.roles, rows: read.rows.merging(staged) { stored, _ in stored })
     }
 
     /// Whether ordinary Archive/Move controls must be inert for this row.
@@ -2213,6 +2766,16 @@ final class MessageDetailViewModel {
     }
 
     // MARK: - Thread Messages
+
+    /// True once a thread lookup has been applied (even one that found nothing): the chat view
+    /// waits for it before its first scroll to the Unread line or a highlighted email.
+    private(set) var hasLoadedThread = false
+    /// True once a thread lookup has ended, applied or not (a thrown read, one a preview freeze
+    /// held back, or one an open put off until a preview ends): what an open read before its chat
+    /// slides in waits for (`ChatThreadOpened.read`, ios#1757), so a failed read never leaves its
+    /// tap without a chat. `hasLoadedThread` stays the
+    /// lookup that was applied.
+    private(set) var threadReadEnded = false
 
     /// Thread messages that are chronologically before the focused message (oldest first).
     private(set) var earlierMessages: [MessageHeader] = []
@@ -2262,6 +2825,7 @@ final class MessageDetailViewModel {
             // message unread; one more open fixes it.
             guard markReadPermitted(for: msg) else { return }
             self.message?.isRead = true
+            localChangeEpoch += 1
             // Guarded `!msg.isRead` above, so baseline `false` is exact — the
             // visualized state (ADR-IOS-057 coalescing).
             manager.registerGestureIntent(id: msg.id, .isRead(target: true, baseline: false))
@@ -2274,7 +2838,20 @@ final class MessageDetailViewModel {
         // body-load path's timing. A pending notification tap resolves its
         // provider id first (shares loadBody's single-flight ladder).
         guard await resolveTapIfNeeded() else { return }
-        guard let msg = await resolveMessageAsync(compositeId: messageId) else { return }
+        await inDisplayTurn { await markReadResolvedInDisplayTurn() }
+    }
+
+    /// `markReadOnOpenIfNeeded`'s fallback read and publish, inside a display
+    /// turn (#992): a refresh that read newer data publishes after this one.
+    private func markReadResolvedInDisplayTurn() async {
+        let resolved = await readUntilSettled { () -> MessageHeader? in
+            let msg = await resolveMessageAsync(compositeId: messageId)
+            #if DEBUG
+            await _displayReadHook?(.markReadResolve)
+            #endif
+            return msg
+        }
+        guard let msg = resolved else { return }
         guard !msg.isRead else { return }
         // C3 — this resolve is the one the opening gesture's proof was discarded
         // before. `resolveMessageAsync` walks PK → cross-folder, both of which
@@ -2315,12 +2892,71 @@ final class MessageDetailViewModel {
     func toggleReadForThread(_ msg: MessageHeader) {
         let wasRead = msg.isRead
         let newIsRead = !wasRead
+        localChangeEpoch += 1
         if let idx = threadMessages.firstIndex(where: { $0.id == msg.id }) {
             threadMessages[idx].isRead = newIsRead
+        }
+        if let idx = threadCopies.firstIndex(where: { $0.id == msg.id }) {
+            threadCopies[idx].isRead = newIsRead
         }
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `InboxViewModel.toggleRead`'s doc comment.
         manager.registerGestureIntent(id: msg.id, .isRead(target: newIsRead, baseline: wasRead))
+        setCopiesRead(of: msg, isRead: newIsRead)
+    }
+
+    /// The copies of `msg` the thread loaded (`threadCopies`): one email delivered twice, to two of
+    /// the user's addresses, is shown once and read or unread together. A copy carries `msg`'s
+    /// Message-ID, which picks only among the rows the thread already loaded (ADR-IOS-068 D4); an
+    /// email without one has no copies.
+    private func copies(of msg: MessageHeader) -> [MessageHeader] {
+        guard let messageId = msg.rfc822MessageId, !messageId.isEmpty else { return [] }
+        return threadCopies.filter { $0.id != msg.id && $0.rfc822MessageId == messageId }
+    }
+
+    /// Sets the copies of `msg` to `isRead`, each by its own row, on screen and through the same
+    /// gesture intent as `msg` (a copy already in that state records nothing).
+    private func setCopiesRead(of msg: MessageHeader, isRead: Bool) {
+        for copy in copies(of: msg) where copy.isRead != isRead {
+            if let idx = threadCopies.firstIndex(where: { $0.id == copy.id }) {
+                threadCopies[idx].isRead = isRead
+            }
+            manager.registerGestureIntent(id: copy.id, .isRead(target: isRead, baseline: copy.isRead))
+        }
+    }
+
+    /// The email screen's open reads the opened email's copies too, once each, as the thread loads
+    /// them (it loads after the open): `MessageDetailView` calls this whenever `threadCopies`
+    /// changes, and on its first frame. A copy the user read or unread since keeps that state.
+    func noteOpenedCopies() {
+        guard let message else { return }
+        for copy in copies(of: message) where notedOpenedCopyIds.insert(copy.id).inserted {
+            markReadIfNeeded(copy)
+        }
+    }
+
+    /// Sets each email's read state (the chat's "Unread from here" / "Read up to here"), on
+    /// screen and through the same gesture intent as the single-email toggles (an email already in
+    /// that state records nothing: the intent's target equals its baseline). Each email's copies
+    /// from the same load change with it (`threadCopies`: the rows `excludeCopies` left out under
+    /// its Message-ID), each by its own id, as opening the chat reads them. Nothing outside that
+    /// snapshot is looked up: a Message-ID never selects a row to change (ADR-IOS-068 D4).
+    func setRead(_ msgs: [MessageHeader], isRead: Bool) {
+        let messageIds = Set(msgs.compactMap(\.rfc822MessageId).filter { !$0.isEmpty })
+        let copies = threadCopies.filter { copy in copy.rfc822MessageId.map(messageIds.contains) ?? false }
+        localChangeEpoch += 1
+        for msg in msgs + copies {
+            if msg.id == message?.id { message?.isRead = isRead }
+            if let idx = threadMessages.firstIndex(where: { $0.id == msg.id }) {
+                threadMessages[idx].isRead = isRead
+            }
+            if let idx = threadCopies.firstIndex(where: { $0.id == msg.id }) {
+                threadCopies[idx].isRead = isRead
+            }
+            // Gesture intents on the same id coalesce to the NET target
+            // (ADR-IOS-057) — see `InboxViewModel.toggleRead`'s doc comment.
+            manager.registerGestureIntent(id: msg.id, .isRead(target: isRead, baseline: msg.isRead))
+        }
     }
 
     /// Fetch body for any message by ID (used by thread card expansion)
@@ -2467,6 +3103,8 @@ final class MessageDetailViewModel {
     }
 
     /// Fire-and-forget async thread detection — does not block message rendering.
+    /// The scan reads and publishes inside one display turn (#992); it reads
+    /// `message` when its turn starts, and is skipped if a newer scan is queued.
     private func loadThreadMessagesAsync() {
         guard let msg = message else { return }
         threadLoadGeneration += 1
@@ -2476,7 +3114,11 @@ final class MessageDetailViewModel {
             BackgroundSyncLogger.logDebug("[ThreadDebug] Finding related for: id=\(msg.id.prefix(40)) rfc822=\(msg.rfc822MessageId ?? "nil") inReplyTo=\(msg.inReplyTo ?? "nil") threadId=\(msg.threadId ?? "nil") computedThreadId=\(msg.computedThreadId) references=\(refsStr) folder=\(msg.folderPath)")
         }
         let pool = dbPool
-        Task {
+        let scan = Task { await self.inDisplayTurn {
+            // A newer scan is queued behind this one and reads later: skip.
+            guard generation == self.threadLoadGeneration, let msg = self.message else { return }
+            // Every way out of this scan ends a read, the applied ones and the failed ones alike.
+            defer { self.threadReadEnded = true }
             // Probe the DB for *any* messages that could plausibly be thread-related,
             // to distinguish "no candidates exist" from "candidates exist but chain
             // lookup missed them". Debug-gated: the probe exists ONLY to feed the
@@ -2515,31 +3157,28 @@ final class MessageDetailViewModel {
                 }
             }
             do {
-                let results = try await Task.detached {
-                    try ThreadDetection.findRelatedMessages(for: msg, in: pool.pool)
-                }.value
+                let (results, copies) = try await self.readUntilSettled {
+                    let read = try await Task.detached {
+                        let related = try ThreadDetection.related(to: msg, in: pool.pool)
+                        return (related.messages, related.copies)
+                    }.value
+                    #if DEBUG
+                    await self._displayReadHook?(.threadScan)
+                    #endif
+                    return read
+                }
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[ThreadDebug] Found \(results.count) related messages for \(msg.id.prefix(40))")
                     for r in results {
                         BackgroundSyncLogger.logDebug("[ThreadDebug]   related: id=\(r.id.prefix(40)) rfc822=\(r.rfc822MessageId ?? "nil") inReplyTo=\(r.inReplyTo ?? "nil") folder=\(r.folderPath)")
                     }
                 }
-                // Ordering guard: apply only if newer than the last APPLIED
-                // run. Detached completions are unordered, and clear-on-empty
-                // (below) made ordering destructive — a stale pre-merge empty
-                // result completing after the merge-triggered reload would
-                // wipe the bubbles it just populated, with no further signal
-                // to heal. Compared against last-APPLIED (not last-started):
-                // if the newest run throws, an older successful result still
-                // applies rather than being discarded for nothing.
-                guard generation > self.lastAppliedThreadGeneration else { return }
-                // Empty→empty is a no-op for DISPLAY — but still record the
-                // generation: this run successfully observed "no related
-                // messages", and a STALE older in-flight run with a
-                // pre-removal non-empty snapshot must not pass the guard
-                // afterwards and resurrect bubbles for deleted messages.
-                if results.isEmpty && self.threadMessages.isEmpty {
-                    self.lastAppliedThreadGeneration = generation
+                // No ordering guard here: the display turn orders this publish
+                // after every earlier read, so a stale result cannot land over a
+                // newer one (#992). Empty→empty is a no-op for display.
+                if results.isEmpty && self.threadMessages.isEmpty
+                    && copies.isEmpty && self.threadCopies.isEmpty {
+                    self.hasLoadedThread = true
                     return
                 }
                 // Freeze re-check at the MUTATION site: the detached thread
@@ -2551,6 +3190,12 @@ final class MessageDetailViewModel {
                     self.pendingThreadRefreshOnRelease = true
                     return
                 }
+                // The copies come from the same load, so the chat's rows are one snapshot.
+                // Assigned only when they changed: nothing renders them, but the chat observes
+                // them to read a copy that joins.
+                var overlayedCopies = copies
+                self.applyOverlay(to: &overlayedCopies)
+                if overlayedCopies != self.threadCopies { self.threadCopies = overlayedCopies }
                 // Remote state wins for CONTENT: an EMPTY result CLEARS stale
                 // bubbles (e.g. an end-of-merge `.nseMergeDidCommit` after
                 // inbox removals deleted every related member). In-flight
@@ -2593,20 +3238,34 @@ final class MessageDetailViewModel {
                 // the thread view for nothing (merges fire 2 posts on every
                 // push/foreground/boot). Full-value equality — never a field
                 // subset, which could silently drop a real thread update.
-                // Still record the generation so a later stale run can't apply
-                // over this confirmed-current set.
                 guard overlayed != self.threadMessages else {
-                    self.lastAppliedThreadGeneration = generation
+                    self.hasLoadedThread = true
                     return
                 }
                 self.threadMessages = overlayed
                 self.recomputeThreadSplit()
-                self.lastAppliedThreadGeneration = generation
+                self.hasLoadedThread = true
             } catch {
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[ThreadDebug] Failed to load thread messages: \(error)")
                 }
             }
+        } }
+        noteThreadScanRequestForTesting(scan, anchor: msg.id)
+    }
+
+    /// Test seam: counts each thread scan asked for and when it ends, so a test can see which
+    /// write asked for one and wait until every scan it asked for has ended. No-op outside DEBUG.
+    private func noteThreadScanRequestForTesting(_ scan: Task<Void, Never>, anchor: String) {
+        #if DEBUG
+        // Only while a test listens, so a debug build of the app starts no extra tasks.
+        guard let hook = _threadScanRequestHook else { return }
+        threadScansAskedForTesting += 1
+        Task { [weak self] in
+            await scan.value
+            self?.threadScansEndedForTesting += 1
         }
+        hook(anchor)
+        #endif
     }
 }

@@ -22,6 +22,61 @@ private func isolatedDefaults() -> UserDefaults {
 
 // MARK: - Progress and the sidebar row
 
+/// Prints every connected scene's windows: class, hidden, key, level, root
+/// view controller type and its presented chain. Diagnostic for the tests
+/// that hold the pool's one reader (kept, debug rule 2): a view that reads
+/// the database while it renders, in any visible window, parks the main
+/// thread on the held reader until the hold limit, so the window list at the
+/// hold names the candidates.
+@MainActor
+private func logConnectedWindows(_ label: String) {
+    let scenes = UIApplication.shared.connectedScenes
+    print("[HoldWindows] \(label): \(scenes.count) scene(s)")
+    for scene in scenes {
+        guard let windowScene = scene as? UIWindowScene else {
+            print("[HoldWindows]   scene \(type(of: scene)) state=\(scene.activationState.rawValue)")
+            continue
+        }
+        print("[HoldWindows]   scene state=\(windowScene.activationState.rawValue) windows=\(windowScene.windows.count)")
+        for (index, window) in windowScene.windows.enumerated() {
+            let root = window.rootViewController.map { String(reflecting: type(of: $0)) } ?? "nil"
+            print("[HoldWindows]     window[\(index)] \(type(of: window)) hidden=\(window.isHidden) key=\(window.isKeyWindow) level=\(window.windowLevel.rawValue) root=\(root)")
+            if let rootController = window.rootViewController { logChildren(of: rootController, depth: 1) }
+            var presented = window.rootViewController?.presentedViewController
+            while let controller = presented {
+                let presenter = controller.presentingViewController
+                let presenterName = presenter.map { String(reflecting: type(of: $0)) } ?? "nil"
+                let byRoot = presenter === window.rootViewController
+                print("[HoldWindows]       presents \(String(reflecting: type(of: controller))) view=\(viewType(of: controller)) presenter=\(presenterName) presenterIsRoot=\(byRoot)")
+                if let alert = controller as? UIAlertController {
+                    print("[HoldWindows]         alert title=\(String(describing: alert.title)) message=\(String(describing: alert.message)) actions=\(alert.actions.map { $0.title ?? "nil" })")
+                }
+                logChildren(of: controller, depth: 4)
+                presented = controller.presentedViewController
+            }
+        }
+    }
+}
+
+/// One `[HoldWindows]` line per descendant child view controller, indented
+/// by depth, with its view's type: the view tree `logConnectedWindows`
+/// cannot see from the window's root alone.
+@MainActor
+private func logChildren(of controller: UIViewController, depth: Int) {
+    for child in controller.children {
+        let indent = String(repeating: "  ", count: depth + 2)
+        print("[HoldWindows] \(indent)child \(String(reflecting: type(of: child))) view=\(viewType(of: child))")
+        logChildren(of: child, depth: depth + 1)
+    }
+}
+
+/// A controller's view type, read only when the view is already loaded:
+/// loading it here could render a view that reads the held database.
+@MainActor
+private func viewType(of controller: UIViewController) -> String {
+    controller.viewIfLoaded.map { String(reflecting: type(of: $0)) } ?? "not loaded"
+}
+
 @Suite("Tutorial progress — parts done, welcome, sidebar row")
 struct TutorialProgressTests {
     @Test("Completed parts persist and a tutorial version bump forgets them")
@@ -102,7 +157,7 @@ struct TutorialCoachContentTests {
     typealias Step = TutorialCoordinator.Step
 
     private static let hosts: [TutorialCoachHost] = [
-        .inbox, .compose(showingSuggestion: true), .compose(showingSuggestion: false), .message, .actionRules,
+        .inbox, .compose(showingSuggestion: true), .compose(showingSuggestion: false), .chat, .chatPanel, .actionRules,
     ]
 
     private static let allSteps: [Step] = [
@@ -156,28 +211,38 @@ struct TutorialCoachContentTests {
         #expect(!last.examples.isEmpty)
     }
 
-    @Test("Compose asks for the Edit first, then Use Suggestion, then Send")
+    @Test("Compose asks for the Edit first, then a Send that sends nothing, then Use Suggestion, then Send")
     func composeFollowsTheSuggestion() throws {
-        func compose(showingSuggestion: Bool, edited: Bool) throws -> TutorialCoachContent {
+        func compose(showingSuggestion: Bool, edited: Bool, sendTried: Bool = false) throws -> TutorialCoachContent {
             try #require(TutorialCoachContent.make(
                 step: .replyToPriya, lesson: .reuseReply, host: .compose(showingSuggestion: showingSuggestion),
-                flightsAsked: false, replyEdited: edited))
+                flightsAsked: false, replyEdited: edited, sendAsIsTapped: sendTried))
         }
-        #expect(try compose(showingSuggestion: true, edited: false).message.contains("Edit"))
-        #expect(try compose(showingSuggestion: true, edited: true).message.contains("Use Suggestion"))
-        #expect(try compose(showingSuggestion: false, edited: true).title.contains("Send"))
+        let edit = try compose(showingSuggestion: true, edited: false)
+        let sendAsIs = try compose(showingSuggestion: true, edited: true)
+        let useSuggestion = try compose(showingSuggestion: true, edited: true, sendTried: true)
+        let send = try compose(showingSuggestion: false, edited: true, sendTried: true)
+        #expect(edit.message.contains("Edit"))
+        #expect(sendAsIs.message.contains("tap Send") && sendAsIs.message.contains("won't go out"),
+                "after the edit: Send sends it as it is, and in the tutorial that tap sends nothing")
+        #expect(!sendAsIs.message.contains("Use Suggestion"), "Use Suggestion is the next stage, not this one")
+        #expect(useSuggestion.message.contains("Use Suggestion") && useSuggestion.message.contains("then Send"))
+        #expect(send.title.contains("Send"))
+        let stages = [edit, sendAsIs, useSuggestion, send]
+        #expect(Set(stages.map(\.title)).count == stages.count, "each stage turns the page")
+        #expect(stages.allSatisfy { $0.progressLine.hasPrefix("2 of 3") }, "the new stage is still part 2 of 3")
     }
 
 
     @Test("The chat input is filled in only at the chat steps, and the flight question only until it was asked")
     func chatPrompts() {
         typealias C = TutorialCoordinator
-        #expect(C.chatPrompt(for: .makeTemplate, flightsAsked: false) == .makeTemplate)
+        #expect(C.chatPrompt(for: .makeTemplate, flightsAsked: false) == nil, "part 2 asks in the panel of Priya's chat")
         #expect(C.chatPrompt(for: .askFlights, flightsAsked: false) == .flights)
         #expect(C.chatPrompt(for: .askFlights, flightsAsked: true) == nil)
         #expect(C.chatPrompt(for: .moreToAsk, flightsAsked: true) == .whatCanYouDo)
         #expect(C.chatPrompt(for: .moreToAsk, flightsAsked: true, whatCanYouDoAsked: true) == nil)
-        let withPrompt: Set<Step> = [.makeTemplate, .askFlights, .moreToAsk]
+        let withPrompt: Set<Step> = [.askFlights, .moreToAsk]
         for step in Self.allSteps where !withPrompt.contains(step) {
             #expect(C.chatPrompt(for: step, flightsAsked: false) == nil, "\(step) has nothing to send")
         }
@@ -201,7 +266,7 @@ struct TutorialCoachContentTests {
         for lesson in TutorialLesson.allCases {
             for step in Self.allSteps {
                 for flightsAsked in [false, true] {
-                    for host in [TutorialCoachHost.inbox, .message, .actionRules] {
+                    for host in [TutorialCoachHost.inbox, .chat, .actionRules] {
                         guard let card = TutorialCoachContent.make(
                             step: step, lesson: lesson, host: host, flightsAsked: flightsAsked) else { continue }
                         #expect(!(card.title + " " + card.message).contains("Tap Send"), "\(step) on \(host)")
@@ -255,10 +320,16 @@ struct TutorialCoachContentTests {
             }
         }
         #expect(admitted == allowed)
-        // Use Suggestion comes after the practice reply's edit, never before.
-        #expect(TutorialCoordinator.allows(.useSuggestion, messageId: fixture.priyaOffsite, step: .replyToPriya, replyEdited: true))
+        // Use Suggestion comes after the practice reply's edit and its Send that sends nothing, never before.
+        #expect(TutorialCoordinator.allows(.useSuggestion, messageId: fixture.priyaOffsite, step: .replyToPriya,
+                                           replyEdited: true, sendAsIsTapped: true))
+        #expect(!TutorialCoordinator.allows(.useSuggestion, messageId: fixture.priyaOffsite, step: .replyToPriya,
+                                            replyEdited: true), "not before the Send that sends nothing")
+        #expect(!TutorialCoordinator.allows(.useSuggestion, messageId: fixture.priyaOffsite, step: .replyToPriya,
+                                            sendAsIsTapped: true), "not before the edit")
         for step in Self.allSteps where step != .replyToPriya {
-            #expect(!TutorialCoordinator.allows(.useSuggestion, messageId: fixture.priyaOffsite, step: step, replyEdited: true))
+            #expect(!TutorialCoordinator.allows(.useSuggestion, messageId: fixture.priyaOffsite, step: step,
+                                                replyEdited: true, sendAsIsTapped: true))
         }
     }
 
@@ -300,7 +371,7 @@ struct TutorialPracticeTests {
         let sink = RecordingSink()
         let reply = "Count me in, see you at the offsite."
         let answer = await TutorialChatScript.answer(
-            .makeTemplate, practiceReply: reply, invocation: ToolInvocation(uiSink: sink))
+            .saveReplyAsTemplate, practiceReply: reply, invocation: ToolInvocation(uiSink: sink))
         try #require(sink.delivered.count == 1)
         let card = sink.delivered[0]
         #expect(card.action == .templateCreate)
@@ -698,14 +769,18 @@ struct TutorialLifecycleTests {
         let gateWasActive = gate.isActive
         let progressKeys = ["tutorial.version", "tutorial.completedLessons", "tutorial.discoveries"]
         let savedProgress = progressKeys.map { UserDefaults.standard.object(forKey: $0) }
+        // Today's run, with Chat View off: the chat-view run has its own suite.
+        let savedChatView = UserDefaults.standard.object(forKey: ChatViewConfig.enabledKey)
         defer {
             for (key, value) in zip(progressKeys, savedProgress) {
                 UserDefaults.standard.set(value, forKey: key)
             }
+            UserDefaults.standard.set(savedChatView, forKey: ChatViewConfig.enabledKey)
             if gateWasActive { gate.openGate() } else { gate.closeGate() }
             store._resetForTests()
             InstalledTestDatabaseLifetime.finish(previous: fixture.2, pool: fixture.0, directory: fixture.1)
         }
+        UserDefaults.standard.set(false, forKey: ChatViewConfig.enabledKey)
         store._resetForTests()
         gate.closeGate()
         // No part done yet. Each completion re-reads these, so every
@@ -772,11 +847,21 @@ struct TutorialLifecycleTests {
         // The draft chat holds the edit; Use Suggestion waits for it.
         #expect(coordinator.composeEditPrompt == TutorialCoordinator.editPrompt)
         #expect(!coordinator.admits(.useSuggestion, accountId: DemoSeed.demoAccountId, messageId: DemoSeed.TutorialFixture.priyaOffsite))
-        var edited: String?
+        #expect(!coordinator.practiceSendIsNoOp, "before the edit, Send is not the practice tap")
+        coordinator.practiceSendAsIsTapped()
+        #expect(!coordinator.sendAsIsTapped, "a tap before the edit does not skip a stage")
+        var edited: ReplyResult?
         await coordinator.runPracticeReplyEdit { edited = $0 }
-        #expect(edited == TutorialChatScript.declinedReply, "the draft receives the declined reply")
+        #expect(edited?.body == TutorialChatScript.shorterReply, "the draft receives the shorter reply")
         #expect(coordinator.replyEdited)
         #expect(coordinator.composeEditPrompt == nil, "the edit is not offered again")
+        // Then a Send that sends nothing; Use Suggestion waits for it.
+        #expect(coordinator.practiceSendIsNoOp)
+        #expect(!coordinator.admits(.useSuggestion, accountId: DemoSeed.demoAccountId, messageId: DemoSeed.TutorialFixture.priyaOffsite))
+        coordinator.practiceSendAsIsTapped()
+        #expect(coordinator.sendAsIsTapped)
+        #expect(!coordinator.practiceSendIsNoOp, "only the first Send after the edit sends nothing")
+        #expect(coordinator.step == .replyToPriya, "the step still waits for the reply")
         #expect(coordinator.admits(.useSuggestion, accountId: DemoSeed.demoAccountId, messageId: DemoSeed.TutorialFixture.priyaOffsite))
         let reply = "Count me in."
         coordinator.practiceReplyAuthored(reply)
@@ -803,7 +888,7 @@ struct TutorialLifecycleTests {
         try await waitFor(.makeTemplate)
         #expect(coordinator.highlightsTemplateCreate, "the proposal's Create is the next tap")
         _ = await TutorialChatScript.answer(
-            .makeTemplate, practiceReply: coordinator.practiceReplyText,
+            .saveReplyAsTemplate, practiceReply: coordinator.practiceReplyText,
             invocation: ToolInvocation(uiSink: AcceptingSink()))
         try await waitFor(.reuseReplyDone)
         #expect(!coordinator.highlightsTemplateCreate, "the template is saved")
@@ -813,7 +898,7 @@ struct TutorialLifecycleTests {
         #expect(template.exampleReply == reply, "the template is made from the reply just sent")
 
         // Part 3: ask about the flights, then open the cited email.
-        #expect(coordinator.highlightsChatClose, "the open chat covers the card with Next")
+        #expect(!coordinator.highlightsChatClose, "part 2's panel holds its own card, Next included")
         coordinator.messageOpened(accountId: DemoSeed.demoAccountId, messageId: DemoSeed.TutorialFixture.jordanFlights)
         #expect(coordinator.step == .reuseReplyDone, "opening Jordan's email counts only in part 3")
         coordinator.nextLesson()
@@ -842,6 +927,8 @@ struct TutorialLifecycleTests {
         #expect(coordinator.chatPrompt == nil, "the question is not offered again")
         #expect(coordinator.highlightsChatClose, "Finish is on the card under the chat")
         coordinator.showRecap()
+        #expect(coordinator.step == .chatViewSwitch, "the Chat View switch, then the recap")
+        coordinator.finishChatViewSwitch()
         #expect(coordinator.step == .finished)
 
         // End: the demo is gone and the backend is no longer refused.
@@ -909,7 +996,7 @@ struct TutorialLifecycleTests {
 
         try await startRun(.reuseReply)
         try #require(coordinator.step == .replyToPriya)
-        var edited: String?
+        var edited: ReplyResult?
         let edit = Task { await coordinator.runPracticeReplyEdit { edited = $0 } }
         await Task.yield()
         // Skip, then part 2 again, while the edit waits.
@@ -921,6 +1008,36 @@ struct TutorialLifecycleTests {
         #expect(edited == nil, "the ended run's edit must not reach a draft")
         #expect(!coordinator.replyEdited, "the new run's reply is not edited")
         #expect(coordinator.composeEditPrompt == TutorialCoordinator.editPrompt, "the new run still offers its edit")
+        #expect(!coordinator.admits(.useSuggestion, accountId: DemoSeed.demoAccountId, messageId: DemoSeed.TutorialFixture.priyaOffsite))
+        await coordinator.end()
+    }
+
+    /// Skip from the stage after the Send that sends nothing, then part 2 again: the new run starts
+    /// at the edit, so its compose goes through every stage again.
+    @Test("Skip after the Send that sends nothing; a new run asks for the edit and that Send again")
+    func skipFromTheSendAsIsStageResetsIt() async throws {
+        let fixture = try install()
+        let store = DemoModeStore.shared
+        let coordinator = TutorialCoordinator.shared
+        defer {
+            store._resetForTests()
+            InstalledTestDatabaseLifetime.finish(previous: fixture.2, pool: fixture.0, directory: fixture.1)
+        }
+        store._resetForTests()
+        try #require(!coordinator.isRunning)
+
+        try await startRun(.reuseReply)
+        try #require(coordinator.step == .replyToPriya)
+        await coordinator.runPracticeReplyEdit { _ in }
+        coordinator.practiceSendAsIsTapped()
+        try #require(coordinator.sendAsIsTapped, "control: the stage was reached")
+
+        await coordinator.end()
+        #expect(!coordinator.sendAsIsTapped, "Skip ends the stage with the run")
+        try await startRun(.reuseReply)
+        try #require(coordinator.step == .replyToPriya)
+        #expect(!coordinator.replyEdited && !coordinator.sendAsIsTapped, "the new run starts at the edit")
+        #expect(!coordinator.practiceSendIsNoOp, "Send before the edit is not the practice tap")
         #expect(!coordinator.admits(.useSuggestion, accountId: DemoSeed.demoAccountId, messageId: DemoSeed.TutorialFixture.priyaOffsite))
         await coordinator.end()
     }
@@ -1096,6 +1213,9 @@ struct TutorialLifecycleTests {
         let memPool = try DatabasePool(path: memDir.appendingPathComponent("memory.db").path, configuration: memConfig)
         try await MemoryIndex.shared._testInstallPool(memPool)
         defer {
+            // The failure's alert text would otherwise reach every later
+            // RootView (its "Could not start demo" alert reads it).
+            coordinator.startError = nil
             store._resetForTests()
             Task {
                 await MemoryIndex.shared._testReset()
@@ -1160,16 +1280,12 @@ struct TutorialLifecycleTests {
         try await DemoModeService.shared.start(mintToken: false)
         try #require(store.isActive)
         // Park the setup at its first read: the pool's one reader is held.
-        let release = DispatchSemaphore(value: 0)
-        let finished = DispatchSemaphore(value: 0)
-        await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                _ = try? pool.read { _ in
-                    held.resume()
-                    release.wait()
-                }
-                finished.signal()
-            }
+        let gate = DatabaseReaderGate(pool)
+        try #require(await gate.waitUntilHeld(), "the test holds the pool's one reader")
+        logConnectedWindows("exitDuringSetupKeepsRealPrompts: reader held")
+        defer {
+            if gate.timedOut { logConnectedWindows("exitDuringSetupKeepsRealPrompts: hold limit reached") }
+            #expect(!gate.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)")
         }
         let setup = Task { try await DemoModeService.shared.completeSetup() }
         let seeded = try await eventually {
@@ -1180,13 +1296,7 @@ struct TutorialLifecycleTests {
         // The demo ends while the setup waits.
         await DemoModeService.shared.exit()
         try #require(!store.isActive)
-        release.signal()
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                finished.wait()
-                done.resume()
-            }
-        }
+        await gate.release()
         try await setup.value
 
         #expect(prompts.rawKB == realKB, "the real KB is not replaced")
@@ -1276,10 +1386,7 @@ struct TutorialLifecycleTests {
         let pool = fixture.0
         let store = DemoModeStore.shared
         let coordinator = TutorialCoordinator.shared
-        let release = DispatchSemaphore(value: 0)
-        let finished = DispatchSemaphore(value: 0)
         defer {
-            release.signal()
             _ = PendingDeepLinkStore.consume()
             store._resetForTests()
             coordinator.demoDidExit()
@@ -1287,19 +1394,15 @@ struct TutorialLifecycleTests {
         }
         store._resetForTests()
         try #require(!coordinator.isRunning)
-        // Park the setup at its first read: the pool's one reader is held.
-        await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                _ = try? pool.read { _ in
-                    held.resume()
-                    release.wait()
-                }
-                finished.signal()
-            }
-        }
-        // A fresh app root view in place of the test host's (two would both
-        // set the demo up): it sets the demo up behind its splash, nothing
-        // here calls the setup.
+        // An earlier failed start's alert text is not this run's.
+        coordinator.startError = nil
+        // Only the code under test may run while the pool's one reader is
+        // held: RootView's demo splash and its setup. In the full suite,
+        // anything else that reads the database during the hold (the
+        // tutorial's own start, with what earlier tests left to wipe, or a
+        // view the host still shows) parked this test until the hold limit.
+        // So the order is: no app view in the window, the start with no hold,
+        // the hold, and only then RootView.
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         // SwiftUI does not start the splash's setup task in an inactive scene
         // (a system alert over the test host). The host never requests
@@ -1309,13 +1412,29 @@ struct TutorialLifecycleTests {
         try #require(sceneActive, "the test host's scene is active")
         let window = try #require(scene.windows.first)
         let hostRoot = window.rootViewController
-        window.rootViewController = UIHostingController(rootView: RootView().environment(NavigationStore()))
+        // No app view while the demo starts: the host's root may still show
+        // what an earlier test left there (a chat reads the database while it
+        // renders), and no RootView may start the setup before the hold.
+        window.rootViewController = UIViewController()
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         defer { window.rootViewController = hostRoot }
 
         await coordinator.start(.actOnEmail, hasTabMailSession: true)
         try #require(store.isActive)
+
+        // Park the setup at its first read: the pool's one reader is held.
+        let gate = DatabaseReaderGate(pool)
+        try #require(await gate.waitUntilHeld(), "the test holds the pool's one reader")
+        logConnectedWindows("notificationDuringSplashEndsTheRun: reader held")
+        defer {
+            if gate.timedOut { logConnectedWindows("notificationDuringSplashEndsTheRun: hold limit reached") }
+            #expect(!gate.timedOut, "the test released the reader, not the hold limit (a main-thread read waited on it)")
+        }
+        // A fresh app root view (one only: two would both set the demo up). It
+        // sets the demo up behind its splash; nothing here calls the setup.
+        window.rootViewController = UIHostingController(rootView: RootView().environment(NavigationStore()))
+        window.layoutIfNeeded()
         let seeded = try await eventually {
             try await pool.write { try Account.fetchOne($0, key: DemoSeed.demoAccountId) } != nil
         }
@@ -1330,8 +1449,7 @@ struct TutorialLifecycleTests {
         #expect(ended, "the tap ends the tutorial during the splash")
 
         // The ended run's setup gets its read and stops.
-        release.signal()
-        await wait(for: finished)
+        await gate.release()
 
         // Start again at once, while the ended run's splash is still
         // animating out: SwiftUI brings that splash back for the new run, and

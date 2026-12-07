@@ -80,6 +80,68 @@ enum ComposeDraftGuards {
             currentSuggestion: suggestion)
     }
 
+    /// The suggestion a freshly prepopulated compose offers, as one value. The
+    /// suggestion the caller hands the card (`given`, `ComposeView.givenSuggestion`:
+    /// the reply the user tapped, or an agent's text) always wins; only without one
+    /// does a reply read the email row's current suggestion, which protects against
+    /// caller-side staleness when background AI, P2P sync, or a prior in-place edit
+    /// updated the row after the caller's snapshot. `onlyToChosen`: a reply only to the people
+    /// chosen in the chat's Reply to never reads it: the stored suggestion was written for the
+    /// email's whole Reply All audience (ADR-IOS-114 decision 11).
+    static func suggestionToShow(
+        given: ReplyResult?, isReply: Bool, onlyToChosen: Bool, freshSuggestion: () -> ReplyResult?
+    ) -> ReplyResult? {
+        if let given { return given }
+        return isReply && !onlyToChosen ? freshSuggestion() : nil
+    }
+
+    /// The row explicit Save persists: the existing row with the authored fields
+    /// replaced, or, when the key holds no row yet, a new row stamped with the
+    /// reply target's address. `existing` must be the row read under `id`.
+    static func draftToSave(
+        existing: Draft?, id: String, accountId: String,
+        recipients: (to: [String], cc: [String], bcc: [String]),
+        subject: String, body: String, replyTo: MessageHeader?,
+        isForward: Bool, isReplyAll: Bool, attachmentsDirName: String?, now: Double
+    ) -> Draft {
+        if var e = existing {
+            e.isReplyAll = isReplyAll
+            e.toJSON = Draft.encodeStringArray(recipients.to)
+            e.ccJSON = Draft.encodeStringArray(recipients.cc)
+            e.bccJSON = Draft.encodeStringArray(recipients.bcc)
+            e.subject = subject
+            e.body = body
+            e.updatedAt = now
+            e.attachmentsDirName = attachmentsDirName
+            return e
+        }
+        var d = Draft(
+            id: id,
+            accountId: accountId,
+            toJSON: Draft.encodeStringArray(recipients.to),
+            ccJSON: Draft.encodeStringArray(recipients.cc),
+            bccJSON: Draft.encodeStringArray(recipients.bcc),
+            subject: subject,
+            body: body,
+            replyToId: replyTo?.id,
+            isForward: isForward,
+            editHistoryJSON: nil,
+            createdAt: now,
+            updatedAt: now
+        )
+        d.isReplyAll = isReplyAll
+        d.attachmentsDirName = attachmentsDirName
+        // T5.8 — stamp the reply target's ADDRESS beside its (mutable) PK, from
+        // the SAME header `replyToId` was taken from one line above. Written only
+        // on the INSERT branch: the `existing` branch above carries the original
+        // stamp forward untouched, which is correct — the address the user
+        // actually replied to is decided once, at creation, and never re-derived
+        // from whatever happens to sit at that PK later.
+        d.replyToProviderMessageId = replyTo?.messageId
+        d.replyToUidValidity = replyTo?.observedUidValidity
+        return d
+    }
+
     /// What a tap on Send does (#384, ADR-IOS-100). The suggestion bubble and the
     /// body editor are mutually exclusive, so a visible suggestion always sits
     /// over an empty body; sending then means sending that suggestion.
@@ -110,6 +172,15 @@ enum ComposeDraftGuards {
 
     private static func isBlank(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The text version a send carries (ADR-IOS-114 decision 10): the one written with the body a
+    /// writer put in the card (`written`), only while the body sent is still exactly that body. A
+    /// body edited by hand, or written with no text version, has none, and its email is summarized.
+    static func sentTextVersion(authoredBody: String, written: ReplyResult?) -> String? {
+        guard let written, written.body == authoredBody,
+              let text = written.textMessage, !isBlank(text) else { return nil }
+        return text
     }
 
     enum AttachmentSnapshotProducer: CaseIterable, Sendable {
@@ -839,9 +910,8 @@ enum ComposeDraftGuards {
     /// `skipDraftAutoSave` owns the save"*. There is exactly one such caller
     /// (`ComposeView`, `skipDraftAutoSave: showingSuggestion`) and it owns NO
     /// automatic save in any of its three modes for this purpose:
-    /// `applyInlineEdit` calls
-    /// `persistCachedReply` only `if replyTo != nil && !isForward`, so new-message
-    /// and forward have no durable writer at all, and `persistCachedReply` writes
+    /// `applyInlineEdit` writes the suggestion only `if replyTo != nil && !isForward`, so new-message
+    /// and forward have no durable writer at all, and that write stores
     /// `messageHeader.cachedReply` — not the `Draft` row the toast's tap resolves.
     /// The other half of `!autoSaveAttempted` is `draftId == nil`, where no
     /// durable draft exists by construction.
@@ -893,72 +963,11 @@ enum ComposeDraftGuards {
         confirmedBodyHTML
     }
 
-    /// The AI reply suggestion a reply compose shows when it opens with no caller suggestion.
-    ///
-    /// `confirmed` is the stored row of the replied-to email as compose resolved it at open
-    /// (`Draft.resolveReplyQuote`), which accepts the row at `held.id` only on positive proof that it
-    /// is still that email (`Draft.acceptsReplyTargetHit`). Its suggestion is preferred because the
-    /// cached reply may have changed since the caller captured `held` (background AI, sync from
-    /// another device, an earlier edit), and a cleared one stays cleared. `held.id` is an address,
-    /// not an identity: a mailbox reset can seat a different email there. When the row could not be
-    /// confirmed (gone, replaced, or with nothing to prove it), the suggestion the caller captured
-    /// is shown.
-    static func openingSuggestion(confirmed: MessageHeader?, held: MessageHeader) -> String? {
-        guard let confirmed else { return held.cachedReply }
-        return confirmed.cachedReply
-    }
-
-    /// A replied-to or forwarded email: its header, the body read with it, and whether compose
-    /// forwards it. Kept whole so nothing pairs one email's subject and sender with another email's
-    /// body, or writes an answer about one email to another.
-    struct RelatedEmail {
-        let header: MessageHeader
-        /// The body compose resolved with the header at open (`Draft.resolveReplyQuote`); nil when
-        /// it has none stored, and for a header compose could not confirm.
-        let bodyHTML: String?
-        let isForward: Bool
-
-        /// The text the reply model (Recompute) and the inline editor read.
-        var bodyText: String {
-            ComposeDraftGuards.replyContextText(confirmedBodyHTML: bodyHTML, heldSnippet: header.snippet)
-        }
-    }
-
-    /// The email this compose replies to or forwards, chosen once for the reply model, the inline
-    /// editor and the stores of their answers.
-    ///
-    /// The email compose confirmed at open (`Draft.resolveReplyQuote`), when there is one, is used
-    /// whole. It is also the only source when compose reopens a saved reply with no caller header
-    /// (Undo Send). Without it, the header compose was opened with is used with its own snippet; with
-    /// neither, the compose is a new message.
-    static func relatedEmail(
-        confirmed: RelatedEmail?, composeArgument: MessageHeader?, argumentIsForward: Bool
-    ) -> RelatedEmail? {
-        if let confirmed { return confirmed }
-        return composeArgument.map { RelatedEmail(header: $0, bodyHTML: nil, isForward: argumentIsForward) }
-    }
-
-    /// The inline editor's mode: the related email's own reply or forward, else a new message
-    /// (a forward with no email to forward keeps the forward mode, as before).
-    static func editorMode(_ related: RelatedEmail?, argumentIsForward: Bool) -> String {
-        if let related { return related.isForward ? "edit_forward" : "edit_reply" }
-        return argumentIsForward ? "edit_forward" : "edit_new"
-    }
-
-    /// The text of the replied-to email that the reply model (Recompute) and the inline editor read
-    /// (`RelatedEmail.bodyText`).
-    ///
-    /// `confirmedBodyHTML` is the body compose resolved for its reply at open, checked against the
-    /// email in the same read (`Draft.resolveReplyQuote`). Nothing here reads the body again by the
-    /// header's id, which is an address another email can take. With no confirmed body the email's
-    /// own snippet is used.
-    static func replyContextText(confirmedBodyHTML: String?, heldSnippet: String) -> String {
-        if let html = confirmedBodyHTML, !html.isEmpty {
-            // Strip embedded .eml sections so the context is only the primary message body,
-            // not forwarded-as-attachment emails.
-            return EmailFilter.htmlToPlainText(EmailFilter.stripEmbeddedEmlSections(html))
-        }
-        return heldSnippet
+    /// The inline editor's mode: a forward, a reply to the related email (`ComposeView.aiReplyEmail`), else a
+    /// new message (a forward with no email to forward keeps the forward mode).
+    static func editorMode(related: MessageHeader?, isForward: Bool) -> String {
+        if isForward { return "edit_forward" }
+        return related != nil ? "edit_reply" : "edit_new"
     }
 
     /// ⚑ NO REFERENCE — INVENTED. What the PERSISTED `Draft` row says about this
@@ -1096,6 +1105,7 @@ enum ComposeDraftGuards {
 }
 
 struct ComposeView: View {
+    static let sendButtonId = "composeSend"
     /// Immutable authored values captured in one MainActor turn immediately
     /// before the agent-vs-Send claim. No live compose field is read afterward.
     private struct AuthoredSendSnapshot {
@@ -1133,6 +1143,10 @@ struct ComposeView: View {
         let isReplyAll: Bool
         /// The guided tutorial's practice reply: sent with no undo hold.
         let isTutorialPracticeReply: Bool
+        /// Undo shows on the chat's "Sending" bubble, not the toast
+        /// (`PendingSendService.sendHasBubbleUndo`), from the setting read at the Send tap and the
+        /// screen this compose was opened on (`openedOn`).
+        let sendHasBubbleUndo: Bool
         let outbound: DraftMessage
     }
     @State private var recipients = ComposeDraftGuards.Recipients()
@@ -1187,11 +1201,20 @@ struct ComposeView: View {
     @State private var showFilePicker = false
     @State private var showCamera = false
     @State private var showingSuggestion = false
-    @State private var currentSuggestion: String?
+    /// The AI Suggestion the card shows, as one value (body, text version, change command) from
+    /// where it came: the stored suggestion, a recompute, an edit.
+    @State private var shownSuggestion: ReplyResult?
+    private var currentSuggestion: String? { shownSuggestion?.body }
+    /// The email a writer last put in this card, with the text version written with it: the
+    /// suggestion it opened with (the chat's field composition, the AI Suggestion), a recompute, an
+    /// edit; or, reopened by Undo, the undone send's. Sent with exactly that body, its text version
+    /// is kept as the user's words, which the chat's bubbles show; the summary is made all the same
+    /// (`ComposeDraftGuards.sentTextVersion`, `SentEmailSummary`).
+    @State private var writtenEmail: ReplyResult?
     @State private var isRecomputing = false
-    /// The replied-to or forwarded email as resolved and checked when compose opened
-    /// (`Draft.resolveReplyQuote`); read through `relatedEmail`.
-    @State private var confirmedReply: ComposeDraftGuards.RelatedEmail?
+    /// The card's running recompute: only the card closing cancels it (`cardClosed`); the compose
+    /// agent fence admits one Recompute or edit at a time.
+    @State private var recomputeTask: Task<Void, Never>?
     @State private var isApplyingEdit = false
     @State private var aiWorking = false
     @State private var agentToast: String?
@@ -1246,6 +1269,8 @@ struct ComposeView: View {
     /// While set, the fields and the attachment controls are disabled, and for #1684
     /// also the Edit pill.
     @State private var isHydratingPreparedDraft = false
+    /// Debug logging only: when this card's onAppear ran, for the bodyBranch log's timing.
+    @State private var debugAppearedAt: ContinuousClock.Instant?
     /// PORT — sticky initial-read state from v2final ComposeDraftGuards.
     /// `.error` is never reinterpreted as genuine absence later in this view.
     @State private var draftReadState: ComposeDraftGuards.ReadState = .notFound
@@ -1271,11 +1296,23 @@ struct ComposeView: View {
 
     var replyTo: MessageHeader?
     var suggestedBody: String?
+    /// The reply's stored AI Suggestion as it showed (the chat's ghost), as one value; it wins over
+    /// `suggestedBody`, a body alone (the agent's).
+    var suggestion: ReplyResult?
+    /// Whether a reply opened with no suggestion reads the email's stored AI Suggestion into its
+    /// box. The chat's cards pass false: they show the suggestion the chat showed, or none (the
+    /// chat hides it on the user's turn and while the reply goes only to some of the people).
+    var offersStoredSuggestion: Bool = true
     var account: Account?
     var isForward: Bool = false
     /// Opened as Reply All (#915). Persisted on the draft row and the outbox row
     /// so the original is marked reply-all on the providers that record it.
     var isReplyAll: Bool = false
+    /// A reply only to the people chosen in the chat's Reply to (the agent's reply carries the
+    /// field's choice, `ComposeRequest.fieldReply`). Its words are written for them: the card never
+    /// offers the email's stored AI Suggestion, written for the whole Reply All audience, and
+    /// Recompute writes for the card's people and stores nothing (ADR-IOS-114 decision 11).
+    var onlyToChosen: Bool = false
     var prefillTo: [String]?
     var prefillCc: [String]?
     var prefillBcc: [String]?
@@ -1285,6 +1322,9 @@ struct ComposeView: View {
     /// (PendingSendService.undo) to restore attachments the user had when
     /// they tapped Send.
     var prefillAttachments: [DraftAttachment]?
+    /// Picked before the card opened (the chat's paperclip): added once the draft has loaded,
+    /// after the fields' starting state is recorded, so Close asks before losing it.
+    var attachmentPick: ComposeAttachmentPick?
     /// When true, the initial-state snapshot is taken BEFORE prefill values
     /// are applied, so any prefilled content counts as "unsaved changes" in
     /// closeCompose. This makes the Undo-Send reopen flow naturally ask the
@@ -1305,6 +1345,12 @@ struct ComposeView: View {
     /// PORT — process-local Undo reopens only the retained exact Draft
     /// owner/generation reconstructed before confirmed Outbox cancellation.
     var retainedDraftAuthority: PendingSendService.RetainedDraftAuthority?
+    /// The screen this compose was opened on, given as it opens and kept for its whole presentation
+    /// (nil: a screen that names none, or a chat that does not show this compose's send). State, so
+    /// a screen that builds the compose again while it is open (a chat whose emails changed, a merge
+    /// bringing in or taking out the email it answers) never changes it: the first value stays. Read
+    /// at Send to decide who offers the send's Undo (`PendingSendService.sendHasBubbleUndo`).
+    @State private var openedOn: ComposeScreen?
     /// Fires when the user either sends, fails to persist, or dismisses —
     /// exactly once per compose session, via `ComposeOutcomeState.tryResolve`
     /// upstream. Non-agent compose entry points leave this `nil` and the
@@ -1320,38 +1366,50 @@ struct ComposeView: View {
     init(
         replyTo: MessageHeader? = nil,
         suggestedBody: String? = nil,
+        suggestion: ReplyResult? = nil,
+        offersStoredSuggestion: Bool = true,
         account: Account? = nil,
         isForward: Bool = false,
         isReplyAll: Bool = false,
+        onlyToChosen: Bool = false,
         prefillTo: [String]? = nil,
         prefillCc: [String]? = nil,
         prefillBcc: [String]? = nil,
         prefillSubject: String? = nil,
         prefillBody: String? = nil,
         prefillAttachments: [DraftAttachment]? = nil,
+        attachmentPick: ComposeAttachmentPick? = nil,
         prefillTreatAsUnsavedChanges: Bool = false,
         prefillDraftId: String? = nil,
         openAuthority: LocallyAuthoredDraftOpenAuthority? = nil,
         preparedDraft: Draft? = nil,
         retainedDraftAuthority: PendingSendService.RetainedDraftAuthority? = nil,
+        openedOn: ComposeScreen? = nil,
+        writtenEmail: ReplyResult? = nil,
         onAgentOutcome: (@MainActor (ComposeOutcome) -> Void)? = nil
     ) {
         self.replyTo = replyTo
         self.suggestedBody = suggestedBody
+        self.suggestion = suggestion
+        self.offersStoredSuggestion = offersStoredSuggestion
         self.account = account
         self.isForward = isForward
         self.isReplyAll = isReplyAll
+        self.onlyToChosen = onlyToChosen
         self.prefillTo = prefillTo
         self.prefillCc = prefillCc
         self.prefillBcc = prefillBcc
         self.prefillSubject = prefillSubject
         self.prefillBody = prefillBody
         self.prefillAttachments = prefillAttachments
+        self.attachmentPick = attachmentPick
         self.prefillTreatAsUnsavedChanges = prefillTreatAsUnsavedChanges
         self.prefillDraftId = prefillDraftId
         self.openAuthority = openAuthority
         self.preparedDraft = preparedDraft
         self.retainedDraftAuthority = retainedDraftAuthority
+        _openedOn = State(initialValue: openedOn)
+        _writtenEmail = State(initialValue: writtenEmail)
         self.onAgentOutcome = onAgentOutcome
         if let preparedDraft {
             var recipients = ComposeDraftGuards.Recipients()
@@ -1503,8 +1561,8 @@ struct ComposeView: View {
                         TutorialCoachView(host: .compose(showingSuggestion: showingSuggestion))
                             // The cover does not re-run this card when the edit
                             // lands (measured: only the inbox card did), while
-                            // compose itself redraws: a new card per edit state.
-                            .id(TutorialCoordinator.shared.replyEdited)
+                            // compose itself redraws: a new card per stage.
+                            .id([TutorialCoordinator.shared.replyEdited, TutorialCoordinator.shared.sendAsIsTapped])
                             .padding(.vertical, 8)
                     }
 
@@ -1586,6 +1644,8 @@ struct ComposeView: View {
                             if showingSuggestion, let suggested = currentSuggestion, !suggested.isEmpty {
                                 suggestionBubble(text: suggested)
                                     .transition(.scale(scale: 0.96).combined(with: .opacity))
+                                    .onAppear { logSuggestionBubble("appeared") }
+                                    .onDisappear { logSuggestionBubble("disappeared") }
                             } else {
                                 TextEditor(text: $messageBody)
                                     .scrollDisabled(true)
@@ -1718,6 +1778,7 @@ struct ComposeView: View {
                         ProgressView()
                     } else {
                         Button("Send") { trySend() }
+                            .accessibilityIdentifier(Self.sendButtonId)
                             .font(.subheadline)
                             .fontWeight(.semibold)
                             // B1: block Send while attachments failed to load —
@@ -1735,8 +1796,10 @@ struct ComposeView: View {
                                     hasUnacknowledgedFailure:
                                         attachmentCarryGate.hasUnacknowledgedFailure) != .ready)
                             .overlay {
-                                // Guided tutorial: Send is the practice reply's last step.
-                                if isTutorialPracticeReply && !showingSuggestion {
+                                // Guided tutorial: Send is the practice reply's last step, and
+                                // after the edit its Send that sends nothing.
+                                if isTutorialPracticeReply
+                                    && (!showingSuggestion || TutorialCoordinator.shared.practiceSendIsNoOp) {
                                     TutorialPulseRing(shape: Capsule(), outset: 8)
                                 }
                             }
@@ -1799,7 +1862,9 @@ struct ComposeView: View {
                         draftSubject: subject.isEmpty ? "New Message" : subject,
                         // Bubble visible → edit the suggestion; otherwise edit the body.
                         draftBody: showingSuggestion ? (currentSuggestion ?? "") : messageBody,
-                        composeContext: buildComposeEditContext(),
+                        draftSuggestion: showingSuggestion ? shownSuggestion : nil,
+                        composeContext: buildComposeEditContext(related: aiReplyEmail, relatedBodyText: nil),
+                        composeEditContext: { await composeEditContextForRequest() },
                         draftId: draftId,
                         draftReplyToId: replyTo?.id,
                         draftIsReplyAll: isReplyAll,
@@ -1822,8 +1887,10 @@ struct ComposeView: View {
                         skipDraftAutoSave: showingSuggestion,
                         isExpanded: $chatExpanded,
                         isWorking: $aiWorking,
-                        onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta in
-                            applyInlineEdit(subject: newSubject, body: newBody, toDelta: toDelta, ccDelta: ccDelta, bccDelta: bccDelta)
+                        onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta, textMessage, changeCommand in
+                            await applyInlineEdit(
+                                subject: newSubject, body: newBody, toDelta: toDelta, ccDelta: ccDelta, bccDelta: bccDelta,
+                                textMessage: textMessage, changeCommand: changeCommand)
                         },
                         onAgentReply: { reply in
                             showAgentToast(reply)
@@ -1959,7 +2026,7 @@ struct ComposeView: View {
                 onDiscard: { dismiss() }))
             .overlay { if isCheckingServerCopy { ServerCopyCheckCover() } }
             .alert("Empty Body", isPresented: $showEmptyBodyPrompt) {
-                Button("Send Anyway") { Task { await send() } }
+                Button("Send Anyway") { startSend() }
                 Button("Cancel", role: .cancel) { }
             } message: {
                 Text("The message body is empty. Send anyway?")
@@ -1970,6 +2037,8 @@ struct ComposeView: View {
             // (manual New, contact, reply, replyAll, forward, agent compose, agent draft).
             .onAppear { performLifecycleAppear() }
             .onDisappear { performDisappear() }
+            .onChange(of: showingSuggestion) { old, new in logShowingSuggestionChange(old, new) }
+            .onChange(of: DebugModeManager.isLoggingEnabled() ? bodyBranchKey : "", initial: true) { _, key in logBodyBranch(key) }
             .onChange(of: selectedAccount) {
                 currentSignature = selectedAccount?.signature ?? ""
             }
@@ -1979,18 +2048,7 @@ struct ComposeView: View {
                 handleFileImport(result)
             }
             .fullScreenCover(isPresented: $showCamera) {
-                CameraPickerView { image in
-                    guard let data = image.jpegData(compressionQuality: 0.85) else {
-                        recordAttachmentPreparationFailure("Camera photo")
-                        publishAttachmentPreparationFailuresIfSettled()
-                        return
-                    }
-                    attachments.append(DraftAttachment(
-                        filename: "photo_\(attachments.count + 1).jpg",
-                        mimeType: "image/jpeg",
-                        data: data
-                    ))
-                }
+                CameraPickerView { image in addCameraPhoto(image) }
             }
             .dismissKeyboardOnTap()
         }
@@ -2059,37 +2117,10 @@ struct ComposeView: View {
     }
 
     private func handlePhotoPickerItemsChange(_ items: [PhotosPickerItem]) {
-        guard !items.isEmpty else { return }
-        attachmentCarryGate.begin(items.count)
-        Task { @MainActor in
-            for (index, item) in items.enumerated() {
-                var succeeded = false
-                do {
-                    if let data = try await item.loadTransferable(type: Data.self) {
-                        let mimeType = item.supportedContentTypes.first?.preferredMIMEType
-                            ?? "application/octet-stream"
-                        let ext = item.supportedContentTypes.first?.preferredFilenameExtension
-                            ?? "dat"
-                        let filename = "photo_\(attachments.count + 1).\(ext)"
-                        attachments.append(DraftAttachment(
-                            filename: filename, mimeType: mimeType, data: data))
-                        succeeded = true
-                    } else {
-                        recordAttachmentPreparationFailure(
-                            "Selected photo or video \(index + 1)")
-                    }
-                } catch {
-                    recordAttachmentPreparationFailure(
-                        "Selected photo or video \(index + 1)")
-                    if DebugModeManager.isLoggingEnabled() {
-                        BackgroundSyncLogger.logDebug("[ComposeView] Photo picker import failed: \(error)")
-                    }
-                }
-                attachmentCarryGate.completeOne(succeeded: succeeded)
-                publishAttachmentPreparationFailuresIfSettled()
-            }
-            photoPickerItems = []
-        }
+        addPickedPhotos(
+            items,
+            load: { item in (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first) },
+            then: { photoPickerItems = [] })
     }
 
     /// ADR-IOS-030: Track ComposeView lifecycle so AgentToolRouter's FIFO queue
@@ -2111,7 +2142,35 @@ struct ComposeView: View {
         }
     }
 
+    /// Debug-gated: the suggestion bubble entering or leaving the card.
+    /// Debug-gated diagnostics: every input of the body's bubble-or-editor branch, in one value.
+    private var bodyBranchKey: String {
+        "showing=\(showingSuggestion) suggestionLen=\(currentSuggestion?.count ?? -1) read=\(draftReadState) "
+            + "hydrating=\(isHydratingPreparedDraft) checkingServer=\(isCheckingServerCopy) quoted=\(quotedHTML != nil)"
+    }
+
+    private func logBodyBranch(_ key: String) {
+        if DebugModeManager.isLoggingEnabled() {
+            let bubble = showingSuggestion && !(currentSuggestion ?? "").isEmpty
+            let sinceAppear = debugAppearedAt.map { "\(($0.duration(to: .now) / .milliseconds(1)).rounded())" } ?? "beforeAppear"
+            BackgroundSyncLogger.logDebug("[ComposeView] bodyBranch instance=\(instanceToken) branch=\(bubble ? "bubble" : "editor") msSinceAppear=\(sinceAppear) key=\(key)")
+        }
+    }
+
+    private func logShowingSuggestionChange(_ old: Bool, _ new: Bool) {
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[ComposeView] showingSuggestion \(old)->\(new) instance=\(instanceToken) suggestionLen=\(currentSuggestion?.count ?? -1)")
+        }
+    }
+
+    private func logSuggestionBubble(_ event: String) {
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[ComposeView] suggestion bubble \(event) instance=\(instanceToken) showing=\(showingSuggestion)")
+        }
+    }
+
     private func performDisappear() {
+        Self.cardClosed(recompute: recomputeTask)
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ComposeView] onDisappear instance=\(instanceToken) draftId=\(draftId)")
         }
@@ -2131,6 +2190,13 @@ struct ComposeView: View {
         // `.sent` or `.failed(...)` already fired inside `send()` —
         // `ComposeOutcomeState.tryResolve` guards against re-entry.
         onAgentOutcome?(.cancelled)
+    }
+
+    /// What closing the card does to its Recompute still waiting: it is cancelled, so it stores
+    /// nothing (`recomputedReply` checks before its write) and the closed card shows nothing.
+    /// Internal for testability.
+    static func cardClosed(recompute: Task<Void, Never>?) {
+        recompute?.cancel()
     }
 
     /// COMPILE REPAIR (build gate): this is the FIRST `.onAppear` closure body,
@@ -2164,6 +2230,7 @@ struct ComposeView: View {
         // always names the id this compose binds.
         DraftSessionRegistry.shared.register(draftId)
         if DebugModeManager.isLoggingEnabled() {
+            debugAppearedAt = ContinuousClock.now
             BackgroundSyncLogger.logDebug("[ComposeView] onAppear instance=\(instanceToken) draftId=\(draftId)")
         }
         contactSearch.requestAccess()
@@ -2226,6 +2293,8 @@ struct ComposeView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(isRecomputing)
+                    .accessibilityLabel("Recompute")
+                    .accessibilityIdentifier("composeRecompute")
                 }
 
                 Spacer()
@@ -2259,7 +2328,8 @@ struct ComposeView: View {
                         .background(Theme.accent)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .overlay {
-                            if isTutorialPracticeReply && TutorialCoordinator.shared.replyEdited {
+                            if isTutorialPracticeReply && TutorialCoordinator.shared.replyEdited
+                                && TutorialCoordinator.shared.sendAsIsTapped {
                                 TutorialPulseRing(shape: RoundedRectangle(cornerRadius: 8), lineWidth: 2, outset: 3)
                             }
                         }
@@ -2279,76 +2349,45 @@ struct ComposeView: View {
         .padding(.top, 4)
     }
 
-    // MARK: - The related email and Recompute reply
+    // MARK: - Recompute reply
 
-    /// The email this compose replies to or forwards (`ComposeDraftGuards.relatedEmail`): the reply
-    /// model, the inline editor and the stores of their answers all read this one.
-    private var relatedEmail: ComposeDraftGuards.RelatedEmail? {
-        ComposeDraftGuards.relatedEmail(
-            confirmed: confirmedReply, composeArgument: replyTo, argumentIsForward: isForward)
-    }
-
+    /// Admitted through the compose agent fence, as an inline edit is: one of the two runs at a
+    /// time, so the last gesture admitted lands last and neither replaces the other's newer value.
+    /// In a reply only to the people chosen (`onlyToChosen`) the new reply is written for the
+    /// card's people and stored nowhere (`recomputedReplyForChosen`).
     private func recomputeReply() {
-        guard let source = relatedEmail, let account = resolvedAccount else { return }
+        guard let reply = aiReplyEmail, let account = resolvedAccount, agentSendFence.beginAgent() else { return }
         isRecomputing = true
 
-        Task {
-            do {
-                let answered = try await Self.recompute(
-                    source,
-                    model: { reply, bodyText, bodyHTML in
-                        try await AIService.shared.processReply(
-                            messageId: reply.messageId,
-                            rfc822MessageId: reply.rfc822MessageId,
-                            accountEmail: account.emailAddress,
-                            subject: reply.subject,
-                            from: reply.from,
-                            fromAddress: reply.fromAddress,
-                            to: reply.to,
-                            date: reply.date,
-                            bodyText: bodyText,
-                            htmlContent: bodyHTML,
-                            userName: account.displayName,
-                            kbText: PromptStore.shared.kbText(),
-                            compositionPrompt: PromptStore.shared.compositionMarkdown()
-                        )
-                    },
-                    show: { currentSuggestion = $0 },
-                    store: { await Self.storeRecomputedReply($0, replyTo: $1, db: dbPool) })
-                if answered {
-                    BackgroundSyncLogger.logDebug("[Compose] Recomputed reply for \(source.header.messageId)")
+        let fence = agentSendFence
+        recomputeTask = Task {
+            defer { fence.finishAgent() }
+            let recomputed: ReplyResult?
+            if onlyToChosen {
+                // The card's people and From account as the recompute starts, with the email's body
+                // through the one identity-checked read; nil (another email at its address) asks nothing.
+                if let context = await composeEditContextForRequest() {
+                    recomputed = await Self.recomputedReplyForChosen(
+                        context: context, composeEdit: EmailReplyTool.chatComposeEdit)
                 } else {
-                    BackgroundSyncLogger.logDebug("[Compose] Recompute returned nil/empty for \(source.header.messageId)")
+                    recomputed = nil
                 }
-            } catch {
-                BackgroundSyncLogger.logDebug("[Compose] Recompute reply failed: \(error)")
+            } else {
+                recomputed = await Self.recomputedReply(
+                    for: reply, account: account,
+                    kbText: PromptStore.shared.kbText(),
+                    compositionPrompt: PromptStore.shared.compositionMarkdown(),
+                    aiService: ChatPillState.shared.aiService, dbPool: dbPool)
             }
+            if let result = recomputed {
+                // The card closed meanwhile.
+                guard !Task.isCancelled else { return }
+                shownSuggestion = result
+                writtenEmail = result
+            }
+            guard !Task.isCancelled else { return }
             isRecomputing = false
         }
-    }
-
-    /// Recompute's steps, with the model and the store passed in so tests drive them. The model is
-    /// told about one email, `source` (its header and `bodyText`), and a non-empty answer is shown,
-    /// then stored on that same email's header. Returns whether an answer came back.
-    static func recompute(
-        _ source: ComposeDraftGuards.RelatedEmail,
-        model: (_ header: MessageHeader, _ bodyText: String, _ bodyHTML: String?) async throws -> String?,
-        show: (String) -> Void,
-        store: (_ answer: String, _ header: MessageHeader) async -> Void
-    ) async throws -> Bool {
-        guard let answer = try await model(source.header, source.bodyText, source.bodyHTML),
-              !answer.isEmpty else {
-            return false
-        }
-        show(answer)
-        await store(answer, source.header)
-        return true
-    }
-
-    /// Recompute's store: the checked write (`storeCachedReply`) through the app's prioritized writer,
-    /// so it waits its turn behind earlier priority writes.
-    static func storeRecomputedReply(_ text: String, replyTo reply: MessageHeader, db: PrioritizedDatabase) async {
-        try? await db.write { db in try storeCachedReply(text, replyTo: reply, in: db) }
     }
 
     // MARK: - Agent Toast
@@ -2375,154 +2414,296 @@ struct ComposeView: View {
 
     // MARK: - Inline Edit
 
-    /// Build the compose edit context for the DynamicIslandChat inline editor.
-    private func buildComposeEditContext() -> ComposeEditContext {
-        let account = resolvedAccount
-        let related = relatedEmail
-        let mode = ComposeDraftGuards.editorMode(related, argumentIsForward: isForward)
-
-        // Build related email info for reply mode
-        let relatedDate: String
-        let relatedSubject: String
-        let relatedFrom: String
-        let relatedTo: String
-        let relatedCc: String
-        let bodyText: String
-
-        if let related {
-            let reply = related.header
-            relatedDate = AIService.formatTimestampForAgent(reply.date)
-            relatedSubject = reply.subject
-            let fromFormatted = reply.fromAddress.isEmpty ? reply.from : "\(reply.from) <\(reply.fromAddress)>"
-            relatedFrom = fromFormatted
-            relatedTo = reply.to
-            relatedCc = reply.cc
-
-            bodyText = related.bodyText
-        } else {
-            relatedDate = ""
-            relatedSubject = ""
-            relatedFrom = ""
-            relatedTo = ""
-            relatedCc = ""
-            bodyText = ""
-        }
-
-        return ComposeEditContext(
-            recipients: recipients.to.tokens,
-            toRecipients: recipients.to.tokens,
-            ccRecipients: recipients.cc.tokens,
-            bccRecipients: recipients.bcc.tokens,
-            toDisplayNames: recipients.to.displayNames,
-            ccDisplayNames: recipients.cc.displayNames,
-            bccDisplayNames: recipients.bcc.displayNames,
-            senderName: account?.displayName ?? "",
-            senderEmail: account?.emailAddress ?? "",
-            mode: mode,
-            compositionPrompt: PromptStore.shared.compositionMarkdown(),
-            kbText: PromptStore.shared.kbText(),
-            relatedDate: relatedDate,
-            relatedSubject: relatedSubject,
-            relatedFrom: relatedFrom,
-            relatedTo: relatedTo,
-            relatedCc: relatedCc,
-            bodyText: bodyText
-        )
+    /// The email this compose's AI work answers (the inline editor, Recompute and the stores of their
+    /// answers): `sendReplyTarget`'s, the one its Send threads against, so the AI and the Send never
+    /// work on two different emails. A saved draft's row wins: the email it resolved to at open
+    /// (`Draft.resolveReplyQuote`), also when compose reopens it with no caller email (Undo Send).
+    /// Without a row, the email compose was opened for. Nil: a new message, or a draft whose email no
+    /// longer resolves (`.blocked`: its Send is blocked and every AI request is refused).
+    private var aiReplyEmail: MessageHeader? {
+        if case .send(let email) = sendReplyTarget { return email }
+        return nil
     }
 
-    /// Apply an inline edit result: dissolve out old text, swap, dissolve in new text.
-    /// Recipient deltas (to/cc/bcc) are `nil` when the LLM did not emit any `+X:`/`-X:` line for
-    /// that field (keep current). Non-nil deltas are applied as: removes → adds (deduped).
-    /// A delta whose `clearsField` is true wipes the field before adding. See
-    /// email_edit_response_format-v1.5.16.md.
+    /// The compose edit context for the DynamicIslandChat inline editor, with `relatedBodyText` as
+    /// the email's body. Built at render without a read (it tells the pill it edits a draft, and
+    /// from which sender); a request's own context comes from `composeEditContextForRequest`.
+    private func buildComposeEditContext(related: MessageHeader?, relatedBodyText bodyText: String?) -> ComposeEditContext {
+        ComposeEditContext.make(
+            recipients: recipients, account: resolvedAccount,
+            mode: ComposeDraftGuards.editorMode(related: related, isForward: isForward), related: related,
+            relatedBodyText: bodyText, compositionPrompt: PromptStore.shared.compositionMarkdown(),
+            kbText: PromptStore.shared.kbText())
+    }
+
+    /// A compose edit request's context, read after the request is admitted: the email replied to
+    /// or forwarded (`sendReplyTarget`, taken once) with its body, through the one identity-checked
+    /// read (`ComposeEditContext.relatedBodyText`); that same email is the one the context names.
+    /// Nil refuses the request: the draft's email no longer resolves, another email is seated at
+    /// its address, or the read failed, so no other email's body is ever sent with this draft.
+    private func composeEditContextForRequest() async -> ComposeEditContext? {
+        guard case .send(let related) = sendReplyTarget else {
+            BackgroundSyncLogger.logDebug("[ComposeView] compose edit refused: the draft's email no longer resolves")
+            return nil
+        }
+        guard let reply = related else { return buildComposeEditContext(related: nil, relatedBodyText: nil) }
+        let read = try? await dbPool.read { db in try ComposeEditContext.relatedBodyText(of: reply, db: db) }
+        guard case .some(let bodyText) = read else {
+            BackgroundSyncLogger.logDebug("[ComposeView] compose edit refused: the row is no longer \(reply.messageId)")
+            return nil
+        }
+        return buildComposeEditContext(related: reply, relatedBodyText: bodyText)
+    }
+
+    /// Apply an inline edit result, or a resend's or rewind's restore, as one operation awaited by
+    /// its caller under the compose agent fence it holds: the draft (subject, body or shown
+    /// suggestion, recipients) changes at once, then the suggestion's write is awaited, so the next
+    /// request admitted reads this state and an edit's result never compares against a value the
+    /// restore was about to replace. The fade is presentation only: the new text is hidden at once
+    /// and dissolves in, and nothing in it changes the draft.
+    /// Recipient deltas (to/cc/bcc) are `nil` when the edit's `add_*`/`remove_*` lists for that
+    /// field are empty (keep current). Non-nil deltas are applied as: removes → adds (deduped).
+    /// A delta whose `clearsField` is true wipes the field before adding.
     private func applyInlineEdit(
         subject newSubject: String?,
         body newBody: String?,
         toDelta: RecipientDelta?,
         ccDelta: RecipientDelta?,
-        bccDelta: RecipientDelta?
-    ) {
+        bccDelta: RecipientDelta?,
+        textMessage: String?,
+        changeCommand: String?
+    ) async {
         func desc(_ d: RecipientDelta?) -> String {
             guard let d else { return "nil" }
             return "+\(d.adds.recipients.count)/-\(d.removes.count)\(d.clearsField ? "*" : "")"
         }
         BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: subject=\(newSubject?.prefix(40) ?? "nil") bodyLen=\(newBody?.count ?? 0) to=\(desc(toDelta)) cc=\(desc(ccDelta)) bcc=\(desc(bccDelta))")
-        // Phase 1: fade text out completely
-        withAnimation(.easeIn(duration: 0.25)) {
-            isApplyingEdit = true
+        // Hidden at once: the new text never shows before its dissolve.
+        isApplyingEdit = true
+        setRecipients(recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta))
+        // An edit of the suggestion is stored over the suggestion it edited: the one shown when it
+        // started. The stored AI Suggestion is the Reply All draft (the chat's ghost). Only an edit
+        // of a reply whose envelope is still that one replaces it; an edit for another audience or
+        // subject stays in this card and its draft. Compose has no source message, and forward
+        // would write to the email being forwarded.
+        let previous = shownSuggestion
+        let edit = Self.suggestionEdit(
+            body: newBody, textMessage: textMessage, changeCommand: changeCommand,
+            showingSuggestion: showingSuggestion, isForward: isForward, onlyToChosen: onlyToChosen, replyTo: aiReplyEmail,
+            recipients: recipients.pendingCommitted, subject: newSubject ?? subject,
+            accountId: selectedAccount?.id, accounts: navigationStore.accounts)
+        if let s = newSubject {
+            BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: updating subject to '\(s.prefix(40))'")
+            subject = s
+        }
+        if let b = newBody {
+            if showingSuggestion {
+                BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: updating suggestion (len=\(b.count))")
+                shownSuggestion = edit.edited
+            } else {
+                BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: updating body (len=\(b.count))")
+                messageBody = b
+            }
+            // The edit wrote this body, with the text version it returned (none: summarized at Send).
+            writtenEmail = edit.edited
+        }
+        if let value = edit.edited, let reply = edit.target {
+            await Self.writeCachedReplyToDB(value, replacing: previous, replyTo: reply, db: dbPool)
         }
         if DebugModeManager.isLoggingEnabled() {
-            BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: fade-out begin instance=\(instanceToken) draftId=\(draftId)")
+            BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: mutation applied instance=\(instanceToken) draftId=\(draftId)")
         }
-        // Recipients are not part of the text fade. They change now, so the
-        // agent's autosave, which runs right after this call, stores them.
-        setRecipients(recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta))
-        Task { @MainActor in
-            // Wait for fade-out to finish
-            try? await Task.sleep(for: .milliseconds(280))
-            // Phase 2: swap text while invisible
-            if let s = newSubject {
-                BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: updating subject to '\(s.prefix(40))'")
-                subject = s
-            }
-            if let b = newBody {
-                if showingSuggestion {
-                    BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: updating suggestion (len=\(b.count))")
-                    currentSuggestion = b
-                    // Only persist to messageHeader.cachedReply in reply mode.
-                    // Compose has no source message; forward would write to the
-                    // wrong target (the email being forwarded, not the draft).
-                    // Stored on the email the editor was told about.
-                    if replyTo != nil && !isForward, let source = relatedEmail {
-                        persistCachedReply(b, to: source.header)
-                    }
-                } else {
-                    BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: updating body (len=\(b.count))")
-                    messageBody = b
-                }
-            }
-            if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: mutation applied instance=\(instanceToken) draftId=\(draftId)")
-            }
-            // Phase 3: dissolve back in with new text
-            withAnimation(.easeOut(duration: 0.4)) {
-                isApplyingEdit = false
-            }
-            if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: fade-in begin instance=\(instanceToken) draftId=\(draftId)")
-            }
-            BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: done, isApplyingEdit=false")
+        // The new text dissolves in (presentation only).
+        withAnimation(.easeOut(duration: 0.4)) {
+            isApplyingEdit = false
         }
+        BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: done, isApplyingEdit=false")
     }
 
-    /// Write the edited suggestion to `messageHeader.cachedReply` of `reply` so reopens see it.
-    private func persistCachedReply(_ text: String, to reply: MessageHeader) {
-        Task { await Self.writeCachedReplyToDB(text, replyTo: reply, db: dbPool.pool) }
+    /// What a card's inline edit makes of its result: the edited suggestion, whole (body, text
+    /// message and change command, as the edit returned them), and the email whose stored AI
+    /// Suggestion it replaces (`suggestionEditTarget`), nil when the edit stays in the card.
+    /// `applyInlineEdit` shows `edited` and stores it over the suggestion shown before; internal
+    /// for testability.
+    struct SuggestionEdit {
+        let edited: ReplyResult?
+        let target: MessageHeader?
     }
 
-    /// Internal for testability — exact SQL used by `persistCachedReply`.
+    /// `onlyToChosen`: the card replies only to the people chosen in the chat's reply field. Its
+    /// words were written for them, never as the email's Reply All suggestion, so no edit of them
+    /// is stored as that suggestion for the card's whole life, even after its recipients are put
+    /// back to everyone and its shown value equals the stored one (ADR-IOS-114 decision 11).
+    static func suggestionEdit(
+        body newBody: String?, textMessage: String?, changeCommand: String?,
+        showingSuggestion: Bool, isForward: Bool, onlyToChosen: Bool, replyTo: MessageHeader?,
+        recipients: ComposeDraftGuards.Recipients, subject: String, accountId: String?, accounts: [Account]
+    ) -> SuggestionEdit {
+        let edited = newBody.map { ReplyResult(body: $0, textMessage: textMessage, changeCommand: changeCommand) }
+        guard edited != nil else { return SuggestionEdit(edited: nil, target: nil) }
+        guard !onlyToChosen else { return SuggestionEdit(edited: edited, target: nil) }
+        let target = suggestionEditTarget(
+            showingSuggestion: showingSuggestion, isForward: isForward, replyTo: replyTo,
+            recipients: recipients, subject: subject, accountId: accountId, accounts: accounts)
+        return SuggestionEdit(edited: edited, target: target)
+    }
+
+    /// The suggestion a caller hands the card, as the card shows it and later compares its edit
+    /// against (`shownSuggestion`): the stored value when given whole, else a bare body (the
+    /// agent's own draft, never stored). Nil when neither is given.
+    static func givenSuggestion(_ suggestion: ReplyResult?, suggestedBody: String?) -> ReplyResult? {
+        if let suggestion, !suggestion.body.isEmpty { return suggestion }
+        if let suggestedBody, !suggestedBody.isEmpty { return ReplyResult(body: suggestedBody, textMessage: nil) }
+        return nil
+    }
+
+    /// The email whose AI Suggestion a card's edit replaces, or nil when the edit stays in the card:
+    /// only an edit of the shown suggestion in a reply (not a forward) whose draft is still the AI
+    /// Suggestion's envelope for that email (`ChatReplyCompose.suggestionEnvelope`, the one builder):
+    /// same sender (`accountId`, nil: the email's own), subject and audience. Internal for testability.
+    static func suggestionEditTarget(
+        showingSuggestion: Bool, isForward: Bool, replyTo: MessageHeader?,
+        recipients: ComposeDraftGuards.Recipients, subject: String, accountId: String?, accounts: [Account]
+    ) -> MessageHeader? {
+        guard showingSuggestion, let reply = replyTo, !isForward else { return nil }
+        let envelope = ChatReplyCompose.suggestionEnvelope(for: reply, accounts: accounts)
+        let holds = envelope.holds(
+            recipients: recipients, subject: subject, accountId: accountId ?? reply.accountId, of: reply)
+        return holds ? reply : nil
+    }
+
+    /// Stores `value` as the AI Suggestion of `reply`, the email compose opened for, only over
+    /// `expected` (`AccountManager.storeSuggestion`, the one writer). Internal for testability.
     ///
-    /// `reply` is the email compose opened for. Its id is an address, not an identity: a UIDVALIDITY
-    /// reset can purge the email while compose is open and a resync can seat a different one at the
-    /// same address. The edit is stored only while the row at that address is still the email compose
-    /// opened for (`AIWriteTarget` captured from `reply`, one transaction); on any doubt nothing is
-    /// written. The edit stays in the open compose, and the cache is a convenience for reopening, so
-    /// a refused write costs that convenience, while the alternative stores it on another email.
-    static func writeCachedReplyToDB(_ text: String, replyTo reply: MessageHeader, db: any DatabaseWriter) async {
-        try? await db.write { db in try storeCachedReply(text, replyTo: reply, in: db) }
+    /// `reply`'s id is an address, not an identity: a UIDVALIDITY reset can purge the email while
+    /// compose is open and a resync can seat a different one at the same address. The value is
+    /// stored only while the row at that address is still the email compose opened for
+    /// (`AIWriteTarget` captured from `reply`, one transaction); on any doubt nothing is written.
+    /// `expected` is the suggestion the writer started from (the card's shown suggestion, the
+    /// field's, a recompute's read): a newer one stored meanwhile wins, even one that changed only
+    /// the text or command. Production goes through the prioritized writer (`PrioritizedDatabase`).
+    @discardableResult
+    static func writeCachedReplyToDB(
+        _ value: ReplyResult, replacing expected: ReplyResult?, replyTo reply: MessageHeader, db: PrioritizedDatabase
+    ) async -> AIWriteOutcome {
+        await storeSuggestion(value, replacing: expected, replyTo: reply) { body in try await db.write(body) }
     }
 
-    /// The checked write of a reply suggestion, inside the caller's transaction: stored only while the
-    /// row at `reply.id` is still that email (see `writeCachedReplyToDB`). Shared by the edit store
-    /// and Recompute's store.
-    nonisolated static func storeCachedReply(_ text: String, replyTo reply: MessageHeader, in db: Database) throws {
-        guard let target = try AIWriteTarget.capture(message: reply, db: db) else { return }
-        _ = try AccountManager.aiGuardedHeaderWrite(db, target: target) { _, db in
-            try db.execute(
-                sql: "UPDATE messageHeader SET cachedReply = ? WHERE id = ?",
-                arguments: [text, reply.id]
-            )
+    /// The same write into a plain writer, for tests' own databases.
+    @discardableResult
+    static func writeCachedReplyToDB(
+        _ value: ReplyResult, replacing expected: ReplyResult?, replyTo reply: MessageHeader, db: any DatabaseWriter
+    ) async -> AIWriteOutcome {
+        await storeSuggestion(value, replacing: expected, replyTo: reply) { body in try await db.write(body) }
+    }
+
+    private static func storeSuggestion(
+        _ value: ReplyResult, replacing expected: ReplyResult?, replyTo reply: MessageHeader,
+        write: (@escaping @Sendable (Database) throws -> AIWriteOutcome) async throws -> AIWriteOutcome
+    ) async -> AIWriteOutcome {
+        let outcome = (try? await write { db in
+            guard let target = try AIWriteTarget.capture(message: reply, db: db) else { return .dropped }
+            return try AccountManager.storeSuggestion(value, replacing: expected, target: target, db: db)
+        }) ?? .dropped
+        // An open chat shows the row's AI Suggestion: it reloads the row, as after the AI's own writes.
+        if outcome == .written { await postMessageDataDidChange(reply.id) }
+        return outcome
+    }
+
+    /// Tells open views the row at `id` changed, on the main actor as the AI queue's writers do.
+    private static func postMessageDataDidChange(_ id: MessageHeader.ID) async {
+        await MainActor.run { NotificationCenter.default.post(name: .messageDataDidChange, object: id) }
+    }
+
+    /// What `recomputeReply` does, without the view: ask for a new reply to `reply` and store
+    /// it with its text message and change command. Returns the reply for the suggestion, or nil
+    /// when there is none. Internal for testability.
+    ///
+    /// The email's identity is checked with the read, before the AI is asked: a row now holding
+    /// another email is never sent. A recompute from another sender than the email's own account
+    /// (the card's From changed) stays in this card: the stored suggestion is the email's own
+    /// account's Reply All draft.
+    nonisolated static func recomputedReply(
+        for reply: MessageHeader, account: Account, kbText: String, compositionPrompt: String,
+        aiService: AIService, dbPool: PrioritizedDatabase
+    ) async -> ReplyResult? {
+        // The email's body, and the suggestion this recompute replaces, read together as it starts.
+        let read = try? await dbPool.read { db -> (MessageBody?, ReplyResult?)? in
+            guard try AIWriteTarget.stillHolds(reply, db: db) else { return nil }
+            return (try MessageBody.fetchOne(db, key: reply.id), try MessageHeader.fetchOne(db, key: reply.id)?.suggestion)
         }
+        guard let read = read.flatMap({ $0 }) else {
+            BackgroundSyncLogger.logDebug("[Compose] Recompute skipped: the row is no longer \(reply.messageId)")
+            return nil
+        }
+        let body = read.0
+        let bodyText: String
+        if let html = body?.htmlContent, !html.isEmpty {
+            // Strip embedded .eml sections so the reply context is only the
+            // primary message body, not forwarded-as-attachment emails.
+            bodyText = EmailFilter.htmlToPlainText(EmailFilter.stripEmbeddedEmlSections(html))
+        } else {
+            bodyText = reply.snippet
+        }
+
+        do {
+            let result = try await aiService.processReply(
+                messageId: reply.messageId,
+                rfc822MessageId: reply.rfc822MessageId,
+                accountEmail: account.emailAddress,
+                subject: reply.subject,
+                from: reply.from,
+                fromAddress: reply.fromAddress,
+                to: reply.to,
+                date: reply.date,
+                bodyText: bodyText,
+                htmlContent: body?.htmlContent,
+                userName: account.displayName,
+                kbText: kbText,
+                compositionPrompt: compositionPrompt
+            )
+            if let result, !result.body.isEmpty {
+                // The row at `reply.id` can hold a different email by now (a UIDVALIDITY
+                // reset reuses the address), so the result is stored only while that row
+                // is still the email being replied to, and only over the suggestion this
+                // recompute started from: a newer one (a later recompute that finished first)
+                // wins. A recompute its card cancelled stores nothing. For the email's own account
+                // only a stored result is shown, so the card never shows a suggestion the chat
+                // does not hold; another sender's stays in this card alone.
+                guard account.id == reply.accountId else { return result }
+                var outcome = AIWriteOutcome.dropped
+                if !Task.isCancelled {
+                    outcome = await writeCachedReplyToDB(result, replacing: read.1, replyTo: reply, db: dbPool)
+                }
+                BackgroundSyncLogger.logDebug("[Compose] Recomputed reply for \(reply.messageId), stored: \(outcome == .written)")
+                return outcome == .written ? result : nil
+            }
+            BackgroundSyncLogger.logDebug("[Compose] Recompute returned nil/empty for \(reply.messageId)")
+        } catch {
+            BackgroundSyncLogger.logDebug("[Compose] Recompute reply failed: \(error)")
+        }
+        return nil
+    }
+
+    /// What `recomputeReply` does in a reply only to the people chosen in the chat's Reply to
+    /// (`onlyToChosen`): a new reply written as the agent's reply tool writes one asked for with
+    /// no request (`EmailReplyTool`): the compose edit with an empty draft and an empty request, in
+    /// `context`, the card's (its people, its From account, the email's body). It is never stored:
+    /// the email's AI Suggestion is the one written for its whole Reply All audience. Nil when
+    /// none was written. Internal for testability.
+    nonisolated static func recomputedReplyForChosen(
+        context: ComposeEditContext, composeEdit: EmailReplyTool.ComposeEdit
+    ) async -> ReplyResult? {
+        do {
+            let result = try await composeEdit(context, "", "", "")
+            if let body = result.body, !body.isEmpty {
+                return ReplyResult(body: body, textMessage: result.textMessage, changeCommand: result.changeCommand)
+            }
+            BackgroundSyncLogger.logDebug("[Compose] Recompute for the people chosen returned no body")
+        } catch {
+            BackgroundSyncLogger.logDebug("[Compose] Recompute for the people chosen failed: \(error)")
+        }
+        return nil
     }
 
     // MARK: - From picker
@@ -2695,6 +2876,10 @@ struct ComposeView: View {
             readResult = .failure(error)
         }
         draftReadState = ComposeDraftGuards.readState(readResult)
+        if DebugModeManager.isLoggingEnabled() {
+            let row = try? readResult.get()
+            BackgroundSyncLogger.logDebug("[ComposeView] draft read instance=\(instanceToken) draftId=\(draftId) state=\(draftReadState) bodyLen=\(row?.body.count ?? -1) suggestedBodyLen=\(suggestedBody?.count ?? -1)")
+        }
         guard case .success(let loaded) = readResult else {
             draftReadState = .error
             sendError = "This draft did not finish loading. Close and reopen it to try again."
@@ -2847,12 +3032,6 @@ struct ComposeView: View {
                 }
                 return
             }
-            // The inline editor reads the reply's header and body from here, never by the
-            // header's id; the forward flag is the one the quote attribution below uses.
-            let resolvedForward = replyTo != nil ? isForward : draft.isForward
-            confirmedReply = quote.map {
-                ComposeDraftGuards.RelatedEmail(header: $0.header, bodyHTML: $0.bodyHTML, isForward: resolvedForward)
-            }
             // D8: the From account is ALREADY bound above, to the exact owner of the
             // row this view read. The two `resolvedAccount ?? navigationStore
             // .accounts.first` assignments that stood here are deliberately gone —
@@ -2878,6 +3057,7 @@ struct ComposeView: View {
             // parent still threads the send (`persistedReplyTargetClaim` above).
             if let quote, !ExternalDraftAdoption.isAdoptedKey(draftId) {
                 let reply = quote.header
+                let resolvedForward = replyTo != nil ? isForward : draft.isForward
                 let dateStr = FixedDateFormat.localized(dateStyle: .medium, timeStyle: .short, timeZone: .current).string(from: reply.date)
                 if resolvedForward {
                     quotedAttribution = "---------- Forwarded message ----------\nFrom: \(reply.from)\nDate: \(dateStr)\nSubject: \(reply.subject)"
@@ -2899,6 +3079,7 @@ struct ComposeView: View {
 
             BackgroundSyncLogger.logDebug("[ComposeView] Loaded draft: id=\(draftId) subject=\(subject.prefix(40))")
             snapshotInitialState()
+            addAttachmentPick()
             return
         }
 
@@ -2910,6 +3091,7 @@ struct ComposeView: View {
         }
         BackgroundSyncLogger.logDebug("[ComposeView] No draft found for draftId=\(draftId), falling back to prepopulate")
         prepopulate()
+        addAttachmentPick()
     }
 
     /// Record the fields as loaded or prefilled, for Close to compare against
@@ -2965,7 +3147,6 @@ struct ComposeView: View {
             currentSuggestion: currentSuggestion))
         messageBody = accepted.messageBody
         showingSuggestion = accepted.showingSuggestion
-        currentSuggestion = accepted.currentSuggestion
     }
 
     /// PORT — v2final `ComposeView.closeCompose` + `applyCloseDecision`, routed
@@ -3075,6 +3256,9 @@ struct ComposeView: View {
     }
 
     private func saveDraftAndDismiss() async {
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[ComposeView] saveDraftAndDismiss instance=\(instanceToken) draftId=\(draftId) bodyLen=\(messageBody.count)")
+        }
         // B1: refuse to save-to-server while attachments failed to load. Saving
         // here would (a) queue a push of a partial set to the server draft and
         // (b) rewrite the on-disk attachments dir from the empty in-memory list
@@ -3137,156 +3321,35 @@ struct ComposeView: View {
         let capSubject = subject
         let capBody = messageBody
 
-        // PORT — v2final `saveDraftAndDismiss`'s "N2: ONE throwing draft read at
-        // the TOP, BEFORE any disk or DB mutation". This replaces the TWO separate
-        // `try?` reads this forward-port carried (one for `attachmentsDirName`, one
-        // for the merge base), each of which turned a THROWN read into "absent":
-        //   - the dir read fell through to the raw `draftId` path and DELETED the
-        //     live attachment directory it had merely failed to see;
-        //   - the merge read fell through to the INSERT branch, whose
-        //     `editHistoryJSON: nil` then clobbered the row's stored AI edit history
-        //     through `DraftStore.applySave`'s merge.
-        // A thrown read is NOT absence: FAIL CLOSED with nothing written, and let
-        // the user retry. A genuine nil still takes the normal first-save path.
-        let readResult: Result<Draft?, Error>
-        do {
-            readResult = .success(try await AppDatabase.dbPool.read { db in
-                try Draft.fetchOne(db, key: capDraftId)
-            })
-        } catch {
-            readResult = .failure(error)
-        }
-        guard ComposeDraftGuards.saveMayMutate(
-            readState: ComposeDraftGuards.readState(readResult)) else {
-            sendError = "Couldn't save this draft — the database was busy. Try again in a moment."
+        // The write itself, in compose's order (fail-closed read, staging, the save
+        // through this compose's generation, cleanup after commit), is
+        // `ComposeDraftSave.run`, shared with the chat view's new email.
+        let written = await ComposeDraftSave.run(
+            draftId: capDraftId, accountId: account.id, attachments: capAttachments, now: now,
+            fields: { _ in
+                ComposeDraftSave.Fields(
+                    to: capTo, cc: capCc, bcc: capBcc,
+                    subject: capSubject, body: capBody, replyTo: replyTo,
+                    isForward: isForward, isReplyAll: isReplyAll)
+            },
+            admit: { draft in try await saveThroughGeneration(draft) })
+        switch written {
+        case .committed(let previousPushStatus):
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ComposeView] ⚠ Save-path draft read THREW for draftId=\(capDraftId) — failing closed (no disk/DB write)")
+                BackgroundSyncLogger.logDebug("[ComposeView] Saved draft on cancel: id=\(draftId) prevStatus=\(previousPushStatus ?? "nil")")
             }
+        case .readFailed:
+            sendError = "Couldn't save this draft — the database was busy. Try again in a moment."
             return
-        }
-        let existing: Draft?
-        if case .success(let value) = readResult { existing = value } else { existing = nil }
-        let previousDirName = existing?.attachmentsDirName
-
-        // PORT — v2final `saveDraftAndDismiss`'s F0d COPY-ON-WRITE attachment
-        // staging. Persist attachments to disk BEFORE the DB write (file I/O
-        // outside GRDB transactions), but into a FRESH, opaque-UUID staging dir —
-        // NEVER the live dir. The superseded call site wrote into
-        // `existingDirName ?? capDraftId`, which (a) DELETED the live set before
-        // rewriting it, so a failed/rolled-back save left the row pointing at
-        // destroyed or half-written files, and (b) used the raw `draftId` as a path
-        // component — and a draftId may contain `/` (a `reply:<acct>:<Message-ID>`
-        // key, an Exchange base64 id), which `appendingPathComponent` treats as a
-        // SEPARATOR and silently nests outside the intended slot. See
-        // `DraftAttachmentStorage.newStagingDirName()`.
-        //
-        // ORPHAN-ON-CRASH: a kill after this staging write but before the row adopts
-        // it leaves an unreferenced opaque-UUID dir. That is a bounded disk leak —
-        // never data loss — and does not grow during crash-free operation.
-        let stagingDirName: String?
-        if capAttachments.isEmpty {
-            // N→0 (drop-all) or 0→0: the row will carry a nil dir; the OLD dir (if
-            // any) is destroyed ONLY post-commit. No staging dir here.
-            stagingDirName = nil
-        } else {
-            let staging = DraftAttachmentStorage.newStagingDirName()
-            do {
-                try DraftAttachmentStorage.saveAttachments(capAttachments, dirName: staging)
-            } catch {
-                // Staging write failed — nothing durable changed. Best-effort clean
-                // the partial staging dir; the live dir is UNTOUCHED.
-                DraftAttachmentStorage.deleteAttachments(dirName: staging)
-                sendError = "Failed to save attachments: \(error.localizedDescription)"
-                return
-            }
-            stagingDirName = staging
-        }
-
-        // Persist before dismiss — if save fails, show error and do NOT dismiss.
-        // This follows the "persist before acknowledge" principle (CLAUDE.md).
-        //
-        // Route through DraftStore.shared.save (NOT raw GRDB write): the store's
-        // save() marks serverPushStatus "pushed" → "dirty" so pushDraftToServer
-        // doesn't early-return. Without this, a 2nd-save-onwards draft never
-        // actually reaches the server — queueDraftSave drains but pushDraft
-        // sees `serverPushStatus == "pushed"` (from the previous push) and
-        // bails before sending the update. `existing` was read fail-closed above.
-        let draftToSave: Draft = {
-            if var e = existing {
-                e.isReplyAll = isReplyAll
-                e.toJSON = Draft.encodeStringArray(capTo)
-                e.ccJSON = Draft.encodeStringArray(capCc)
-                e.bccJSON = Draft.encodeStringArray(capBcc)
-                e.subject = capSubject
-                e.body = capBody
-                e.updatedAt = now
-                e.attachmentsDirName = stagingDirName
-                return e
-            }
-            var d = Draft(
-                id: capDraftId,
-                accountId: account.id,
-                toJSON: Draft.encodeStringArray(capTo),
-                ccJSON: Draft.encodeStringArray(capCc),
-                bccJSON: Draft.encodeStringArray(capBcc),
-                subject: capSubject,
-                body: capBody,
-                replyToId: replyTo?.id,
-                isForward: isForward,
-                editHistoryJSON: nil,
-                createdAt: now,
-                updatedAt: now
-            )
-            d.isReplyAll = isReplyAll
-            d.attachmentsDirName = stagingDirName
-            // T5.8 — stamp the reply target's ADDRESS beside its (mutable) PK, from
-            // the SAME header `replyToId` was taken from one line above. Written only
-            // on the INSERT branch: the `existing` branch above carries the original
-            // stamp forward untouched, which is correct — the address the user
-            // actually replied to is decided once, at creation, and never re-derived
-            // from whatever happens to sit at that PK later.
-            d.replyToProviderMessageId = replyTo?.messageId
-            d.replyToUidValidity = replyTo?.observedUidValidity
-            return d
-        }()
-
-        // The staging-cleanup catch covers ONLY the save. Once the save has
-        // COMMITTED (either result), the staging dir's fate is decided by the
-        // disposition below and NOTHING afterward (queueDraftSave, dismiss…) may
-        // delete it — deleting it post-commit would destroy the now-LIVE dir.
-        let saveResult: DraftStore.SaveResult
-        do {
-            saveResult = try await saveThroughGeneration(draftToSave)
-        } catch {
-            // The save threw / rolled back — nothing durable adopted our staging
-            // dir. Delete ONLY the staging dir; leave the live dir UNTOUCHED
-            // (persist-before-destroy).
-            if case .deleteStaging(let dir) = ComposeDraftGuards.attachmentDisposition(
-                saveApplied: false, stagingDir: stagingDirName, previousDir: previousDirName) {
-                DraftAttachmentStorage.deleteAttachments(dirName: dir)
-            }
-            sendError = "Failed to save draft: \(error.localizedDescription)"
+        case .attachmentsNotStaged(let reason):
+            sendError = "Failed to save attachments: \(reason)"
             return
-        }
-        // Disposition-driven attachment cleanup (persist-before-destroy). The DB
-        // has durably committed; only NOW is it safe to destroy files.
-        switch ComposeDraftGuards.attachmentDisposition(
-            saveApplied: saveResult == .applied,
-            stagingDir: stagingDirName, previousDir: previousDirName
-        ) {
-        case .deleteSuperseded(let dir), .deleteStaging(let dir):
-            DraftAttachmentStorage.deleteAttachments(dirName: dir)
-        case .noCleanup:
-            break
-        }
-        guard saveResult == .applied else {
-            // A newer snapshot already won on disk — our snapshot was NOT adopted.
-            // Its staging dir was destroyed above; the live dir is intact.
+        case .saveFailed(let reason):
+            sendError = "Failed to save draft: \(reason)"
+            return
+        case .superseded:
             sendError = "Failed to save draft: \(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)"
             return
-        }
-        if DebugModeManager.isLoggingEnabled() {
-            BackgroundSyncLogger.logDebug("[ComposeView] Saved draft on cancel: id=\(draftId) prevStatus=\(existing?.serverPushStatus ?? "nil")")
         }
         // POST-COMMIT (outside the staging-cleanup catch). A throw here must NOT
         // reach any attachment-dir delete. Queue server push via PendingOperation
@@ -3329,6 +3392,15 @@ struct ComposeView: View {
 
     // MARK: - Prepopulate
 
+    /// The AI Suggestion a reply card shows at open when the caller gave none (`prepopulate`'s
+    /// `freshSuggestion`): the row's own, read only while the row is still the email replied to.
+    /// Another email seated at its address (a UIDVALIDITY reset) never lends the card its
+    /// suggestion. Internal for testability.
+    nonisolated static func storedSuggestionAtOpen(for reply: MessageHeader, db: Database) throws -> ReplyResult? {
+        guard try AIWriteTarget.stillHolds(reply, db: db) else { return nil }
+        return try MessageHeader.fetchOne(db, key: reply.id)?.suggestion
+    }
+
     private func prepopulate() {
         // Set initial From account
         if selectedAccount == nil {
@@ -3346,9 +3418,6 @@ struct ComposeView: View {
             attachments = prefillAttachments
         }
 
-        // The replied-to email as resolved at open, when it could be confirmed; the opening
-        // suggestion below reads it.
-        var confirmedAtOpen: ComposeDraftGuards.RelatedEmail?
         if let reply = replyTo {
             if isForward {
                 // Forward mode: empty To (unless prefilled), "Fwd:" subject, quoted body
@@ -3388,10 +3457,6 @@ struct ComposeView: View {
                     expectedUidValidity: reply.observedUidValidity,
                     db: db)
             }
-            confirmedAtOpen = quote.map {
-                ComposeDraftGuards.RelatedEmail(header: $0.header, bodyHTML: $0.bodyHTML, isForward: isForward)
-            }
-            confirmedReply = confirmedAtOpen
             // ONLY a positively identity-confirmed body may populate the OUTBOUND
             // quote. The superseded `else` branch rendered `reply.snippet` — a cached
             // preview of whatever row the PK named — which bypasses the guard, so it
@@ -3429,23 +3494,25 @@ struct ComposeView: View {
             currentSignature = resolvedAccount?.signature ?? ""
         }
 
-        // Unified suggestion-bubble setup. Caller-supplied suggestedBody (agent
-        // paths) always wins. For reply mode, prefer the cachedReply of the row
-        // confirmed above — protects against caller-side staleness when background
-        // AI, P2P sync, or a prior in-place edit updated cachedReply after the
-        // caller's snapshot was captured. An unconfirmed row is never read for it
-        // (`openingSuggestion`).
-        let suggestionToShow: String?
-        if let suggestedBody, !suggestedBody.isEmpty {
-            suggestionToShow = suggestedBody
-        } else if let reply = replyTo, !isForward {
-            suggestionToShow = ComposeDraftGuards.openingSuggestion(
-                confirmed: confirmedAtOpen?.header, held: reply)
-        } else {
-            suggestionToShow = nil
+        // Unified suggestion-bubble setup. The caller's suggestion, else its suggestedBody (agent
+        // paths) always wins. For reply mode, fall back to fresh cachedReply
+        // from DB — protects against caller-side staleness when background AI,
+        // P2P sync, or a prior in-place edit updated cachedReply after the
+        // caller's snapshot was captured. A chat card reads nothing (`offersStoredSuggestion`).
+        let suggestionToShow = ComposeDraftGuards.suggestionToShow(
+            given: Self.givenSuggestion(suggestion, suggestedBody: suggestedBody), isReply: replyTo != nil && !isForward,
+            onlyToChosen: onlyToChosen,
+            freshSuggestion: {
+                guard offersStoredSuggestion, let reply = replyTo else { return nil }
+                return try? dbPool.read { db -> ReplyResult? in try Self.storedSuggestionAtOpen(for: reply, db: db) }
+            })
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[ComposeView] suggestion instance=\(instanceToken) draftId=\(draftId) suggestionLen=\(suggestionToShow?.body.count ?? -1)")
+            BackgroundSyncLogger.logDebug("[ComposeView] prepopulate: suggestion \(suggestionToShow.map { "shown, \($0.body.count) chars" } ?? "none") (given \(suggestion != nil), body given \(suggestedBody != nil), reply \(replyTo != nil), forward \(isForward))")
         }
-        if let suggested = suggestionToShow, !suggested.isEmpty {
-            currentSuggestion = suggested
+        if let suggested = suggestionToShow, !suggested.body.isEmpty {
+            shownSuggestion = suggested
+            writtenEmail = suggested
             withAnimation(.easeInOut(duration: 0.3)) {
                 showingSuggestion = true
             }
@@ -3623,27 +3690,69 @@ struct ComposeView: View {
         """, true)
     }
 
+    // MARK: - Camera, and what was picked before opening
+
+    /// The camera's photo, as the card's Camera button adds it.
+    private func addCameraPhoto(_ image: UIImage) {
+        guard let attachment = DraftAttachmentImport.cameraAttachment(
+            image, existingCount: attachments.count) else {
+            recordAttachmentPreparationFailure(DraftAttachmentImport.cameraFailureLabel)
+            publishAttachmentPreparationFailuresIfSettled()
+            return
+        }
+        attachments.append(attachment)
+    }
+
+    /// What was picked before the card opened (`attachmentPick`), added as the card's own
+    /// Photos, Camera or Files button adds it. Called once, after the draft loaded and the
+    /// fields' starting state was recorded.
+    private func addAttachmentPick() {
+        guard let attachmentPick else { return }
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[ComposeView] adding the pick made before opening instance=\(instanceToken) draftId=\(draftId)")
+        }
+        switch attachmentPick {
+        case .photos(let providers): addPickedPhotos(providers, load: { try await DraftAttachmentImport.providedItem($0) })
+        case .camera(let image): addCameraPhoto(image)
+        case .files(let urls): handleFileImport(.success(urls))
+        }
+    }
+
+    /// Photos and videos picked, with the card's own Photos button or with the chat's paperclip
+    /// before it opened: all counted into the carry gate at once, so Send waits for them, then
+    /// loaded one after another through the shared loader; each one settles the gate whether it
+    /// loaded or not, and one that did not is reported. `then` runs once every item has settled.
+    private func addPickedPhotos<Item>(
+        _ items: [Item],
+        load: @escaping @MainActor (Item) async throws -> (data: Data?, type: UTType?),
+        then done: @escaping @MainActor () -> Void = {}
+    ) {
+        guard !items.isEmpty else { return }
+        attachmentCarryGate.begin(items.count)
+        Task { @MainActor in
+            await DraftAttachmentImport.loadPicked(
+                items,
+                load: load,
+                existingCount: { attachments.count },
+                add: { attachments.append($0) },
+                fail: { recordAttachmentPreparationFailure($0) },
+                settled: { succeeded in
+                    attachmentCarryGate.completeOne(succeeded: succeeded)
+                    publishAttachmentPreparationFailuresIfSettled()
+                })
+            done()
+        }
+    }
+
     // MARK: - File Import
 
     private func handleFileImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            for url in urls {
-                guard url.startAccessingSecurityScopedResource() else {
-                    recordAttachmentPreparationFailure(url.lastPathComponent)
-                    continue
-                }
-                defer { url.stopAccessingSecurityScopedResource() }
-                do {
-                    let data = try Data(contentsOf: url)
-                    let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                    attachments.append(DraftAttachment(filename: url.lastPathComponent, mimeType: mimeType, data: data))
-                } catch {
-                    recordAttachmentPreparationFailure(url.lastPathComponent)
-                    if DebugModeManager.isLoggingEnabled() {
-                        BackgroundSyncLogger.logDebug("[ComposeView] File import failed for \(url.lastPathComponent): \(error)")
-                    }
-                }
+            let imported = DraftAttachmentImport.importFiles(urls)
+            attachments.append(contentsOf: imported.attachments)
+            for label in imported.failures {
+                recordAttachmentPreparationFailure(label)
             }
             publishAttachmentPreparationFailuresIfSettled()
         case .failure(let error):
@@ -3666,18 +3775,36 @@ struct ComposeView: View {
         case .promptEmptyBody:
             showEmptyBodyPrompt = true
         case .sendAcceptingSuggestion:
+            // Guided tutorial: after the scripted edit, the practice reply's first Send only shows
+            // that Send sends the suggestion as it is. Nothing is sent and no undo window opens;
+            // the card moves on to Use Suggestion.
+            if isTutorialPracticeReply && TutorialCoordinator.shared.practiceSendIsNoOp {
+                TutorialCoordinator.shared.practiceSendAsIsTapped()
+                return
+            }
             // Same gate as the card's Use Suggestion: the guided tutorial
-            // unlocks it only after the scripted edit.
+            // unlocks it only after the scripted edit and that Send.
             guard TutorialCoordinator.shared.admits(
                 .useSuggestion, accountId: replyTo?.accountId, messageId: replyTo?.messageId) else { return }
             acceptVisibleSuggestionIfOffered()
-            Task { await send() }
+            startSend()
         case .sendAsTyped:
-            Task { await send() }
+            startSend()
         }
     }
 
-    private func send() async {
+    /// Starts this compose's send, for every way the user sends it: Send, Send with the shown
+    /// suggestion, and the Empty Body alert's Send Anyway. The chat view setting is read here, at
+    /// the tap, before anything suspends (snapshot settings at operation start).
+    private func startSend() {
+        let chatViewActive = ChatViewConfig.isActive
+        Task { await send(chatViewActive: chatViewActive) }
+    }
+
+    /// `chatViewActive` is the chat view setting read at the Send tap, before anything suspends
+    /// (snapshot settings at operation start); with `openedOn`, given as this compose opened, it
+    /// decides who offers this send's Undo.
+    private func send(chatViewActive: Bool) async {
         // An explicit Save may be suspended while settling forwarded attachments.
         // Sending concurrently would race two durable dispositions of one compose.
         guard !isSavingDraft else { return }
@@ -3803,7 +3930,12 @@ struct ComposeView: View {
             isForward: isForward,
             isReplyAll: isReplyAll,
             isTutorialPracticeReply: isPracticeReply,
+            sendHasBubbleUndo: PendingSendService.sendHasBubbleUndo(
+                chatViewActive: chatViewActive, openedOn: openedOn,
+                parent: isForward ? outbound.references.last : outbound.inReplyTo),
             outbound: outbound)
+        // Read with the body above, in the same turn: the text version only of the body sent.
+        let textVersion = ComposeDraftGuards.sentTextVersion(authoredBody: snapshot.authoredBody, written: writtenEmail)
 
         // Capture existing draft (server-side metadata preserved through save-before-send).
         // Async read so the main actor isn't blocked behind a busy writer. `draftId`
@@ -3969,7 +4101,8 @@ struct ComposeView: View {
                 draftId: snapshot.draftId,
                 instanceEpoch: snapshot.instanceEpoch,
                 // The tutorial's practice reply goes out at once (owner 2026-10-21).
-                holdsForUndo: !snapshot.isTutorialPracticeReply
+                holdsForUndo: !snapshot.isTutorialPracticeReply,
+                textVersion: textVersion
             )
         } catch {
             // Persistence failed — the message is NOT queued. Re-enable Send so the
@@ -3995,7 +4128,8 @@ struct ComposeView: View {
             draftId: snapshot.draftId,
             instanceEpoch: snapshot.instanceEpoch,
             toSummary: toSummary,
-            holdUntil: queued.holdUntil
+            holdUntil: queued.holdUntil,
+            owner: snapshot.sendHasBubbleUndo ? .bubble : .toast
         )
         sendWasAdmitted = true
 
@@ -4271,6 +4405,10 @@ struct TokenField: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The chips, the input and the suggestion list are the field's own box: a chip's remove or a
+        // picked suggestion keeps the keyboard. Marked after the frame, whose height is the content's,
+        // so with the list hidden the box ends at the input line and claims no space below it.
+        .textInputBox()
     }
 
     /// The field's addresses in debug builds; in release the empty label the field had.
@@ -4299,6 +4437,7 @@ struct TokenField: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            .accessibilityLabel("Remove \(displayText)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -4309,6 +4448,8 @@ struct TokenField: View {
         .onTapGesture {
             revealedChipKey = isRevealed ? nil : key
         }
+        .contentShape(.contextMenuPreview, Capsule())
+        .copyAddressMenu(AddressCopy.recipient(token, displayNames: displayNames))
     }
 
     /// An entry that names no address TabMail can send to: red, removable, and

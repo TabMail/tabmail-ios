@@ -6,213 +6,78 @@ import Testing
 import Foundation
 @testable import TabMail
 
-@Suite("AIService.parseComposeResponse")
+@Suite("AIResponseParser.parseReplyResponse")
 struct AIReplyParseTests {
 
-    @Test("Extracts body after 'Body:' marker")
-    func extractsBodyAfterMarker() {
-        let input = "Subject: Hello\nBody: Thanks for your email."
-        let result = AIService.parseComposeResponse(input)
-        #expect(result == "Thanks for your email.")
+    @Test("Extracts the body and the text message")
+    func bodyAndTextMessage() {
+        let result = AIResponseParser.parseReplyResponse(
+            #"{"subject": "Re: Budget", "body": "Thanks for your email.", "text_message": "Thanks, got it."}"#
+        )
+        #expect(result?.body == "Thanks for your email.")
+        #expect(result?.textMessage == "Thanks, got it.")
     }
 
-    @Test("Handles multiline body after marker")
+    @Test("Extracts the change command; nil when absent or blank")
+    func changeCommand() {
+        let with = AIResponseParser.parseReplyResponse(
+            #"{"subject": "S", "body": "Thanks.", "text_message": "Thanks!", "change_command": " ask for Friday "}"#)
+        #expect(with?.changeCommand == "ask for Friday")
+        let without = AIResponseParser.parseReplyResponse(#"{"subject": "S", "body": "Thanks.", "text_message": "Thanks!"}"#)
+        #expect(without?.body == "Thanks.")
+        #expect(without?.changeCommand == nil)
+        let blank = AIResponseParser.parseReplyResponse(#"{"body": "Thanks.", "change_command": "  "}"#)
+        #expect(blank?.changeCommand == nil)
+    }
+
+    @Test("A multiline body keeps its line breaks")
     func multilineBody() {
-        let input = """
-        Subject: Re: Meeting
-        Body: Hi there,
-
-        I'll be available at 3pm.
-
-        Best regards,
-        Alice
-        """
-        let result = AIService.parseComposeResponse(input)
-        #expect(result.contains("Hi there,"))
-        #expect(result.contains("Best regards,"))
-        #expect(result.contains("Alice"))
+        let result = AIResponseParser.parseReplyResponse(
+            #"{"subject": "Re: Meeting", "body": "Hi there,\n\nI'll be available at 3pm.\n\nBest regards,\nAlice", "text_message": "3pm works."}"#
+        )
+        #expect(result?.body == "Hi there,\n\nI'll be available at 3pm.\n\nBest regards,\nAlice")
     }
 
-    @Test("Case-insensitive Body: marker")
-    func caseInsensitive() {
-        let result1 = AIService.parseComposeResponse("BODY: Upper case")
-        #expect(result1 == "Upper case")
-
-        let result2 = AIService.parseComposeResponse("body: Lower case")
-        #expect(result2 == "Lower case")
+    @Test("Body and text message are trimmed")
+    func trims() {
+        let result = AIResponseParser.parseReplyResponse(#"  {"subject": "S", "body": "  Hello world  \n", "text_message": "  Hi.  "}  "#)
+        #expect(result?.body == "Hello world")
+        #expect(result?.textMessage == "Hi.")
     }
 
-    @Test("Returns raw text when no Body: marker found")
-    func fallbackRawText() {
-        let input = "Just a plain response without markers."
-        let result = AIService.parseComposeResponse(input)
-        #expect(result == "Just a plain response without markers.")
+    @Test("No body, an empty or blank body, or a non-string body gives nil")
+    func noBody() {
+        for text in [
+            #"{"subject": "S", "text_message": "T"}"#,
+            #"{"subject": "S", "body": "", "text_message": "T"}"#,
+            #"{"subject": "S", "body": "   ", "text_message": "T"}"#,
+            #"{"subject": "S", "body": 7, "text_message": "T"}"#,
+        ] {
+            #expect(AIResponseParser.parseReplyResponse(text) == nil, "\(text)")
+        }
     }
 
-    @Test("Empty Body: marker falls back to raw text")
-    func emptyBodyMarkerFallback() {
-        // Body: with nothing after it — empty body, so fallback to full text
-        let input = "Subject: Test\nBody:"
-        let result = AIService.parseComposeResponse(input)
-        // Body is empty after trimming, so returns full text
-        #expect(result.contains("Subject: Test"))
+    @Test("A body or text message that is the word None is kept: the backend has no None word for them")
+    func noneIsData() {
+        let result = AIResponseParser.parseReplyResponse(#"{"subject": "S", "body": "None", "text_message": "None"}"#)
+        #expect(result?.body == "None")
+        #expect(result?.textMessage == "None")
     }
 
-    @Test("Strips leading/trailing whitespace")
-    func stripsWhitespace() {
-        let input = "   \n  Body:   Hello world   \n  "
-        let result = AIService.parseComposeResponse(input)
-        #expect(result == "Hello world")
+    @Test("A missing or empty text message keeps the body")
+    func missingTextMessage() {
+        let missing = AIResponseParser.parseReplyResponse(#"{"subject": "S", "body": "B"}"#)
+        #expect(missing?.body == "B")
+        #expect(missing?.textMessage == nil)
+        let empty = AIResponseParser.parseReplyResponse(#"{"subject": "S", "body": "B", "text_message": ""}"#)
+        #expect(empty?.body == "B")
+        #expect(empty?.textMessage == nil)
     }
 
-    @Test("Empty input returns empty string")
-    func emptyInput() {
-        let result = AIService.parseComposeResponse("")
-        #expect(result == "")
-    }
-
-    @Test("Body: on first line")
-    func bodyOnFirstLine() {
-        let result = AIService.parseComposeResponse("Body: Direct reply text here.")
-        #expect(result == "Direct reply text here.")
-    }
-
-    @Test("Ignores Body: in the middle of a line")
-    func bodyMidLine() {
-        let input = "The Body: field should not match here"
-        let result = AIService.parseComposeResponse(input)
-        // "Body:" must be at start of line; this should fall back
-        #expect(result == "The Body: field should not match here")
-    }
-
-    @Test("Subject and Response lines before Body are excluded")
-    func subjectBeforeBody() {
-        let input = """
-        Response: I've drafted a reply.
-        Subject: Re: Quarterly Review
-        Body: Thank you for the update. I'll review the numbers.
-        """
-        let result = AIService.parseComposeResponse(input)
-        #expect(result == "Thank you for the update. I'll review the numbers.")
-        #expect(!result.contains("Response:"))
-        #expect(!result.contains("Subject:"))
-    }
-}
-
-// ⚠️ DISPLAY NAME DISAMBIGUATED (R18d-G3). Retired: "AIService.parseInlineEditResponse" — it collided
-// with `ParseInlineEditResponseTests` in `AIInlineEditTests.swift`. The run log prints DISPLAY names, so
-// `MIS-013`'s per-suite executed-vs-expected reconciliation could not tell the
-// two apart, and a suite that silently ran zero tests would have been covered
-// by its twin's line. `-only-testing:` was never affected: it selects by Swift
-// TYPE name, and the two types were always distinct.
-@Suite("AIService.parseInlineEditResponse — marker-section extraction")
-struct AIInlineEditParseTests {
-
-    @Test("Extracts all three sections")
-    func allSections() {
-        let input = """
-        Response: I've updated the greeting.
-        Subject: New Subject Line
-        Body: Dear Team,
-
-        Please review the attached document.
-
-        Thanks
-        """
-        let result = AIService.parseInlineEditResponse(input)
-        #expect(result.response == "I've updated the greeting.")
-        #expect(result.subject == "New Subject Line")
-        #expect(result.body?.contains("Dear Team,") == true)
-        #expect(result.body?.contains("Thanks") == true)
-    }
-
-    @Test("Body only — no Response or Subject")
-    func bodyOnly() {
-        let input = """
-        Body: Just the body content here.
-        """
-        let result = AIService.parseInlineEditResponse(input)
-        #expect(result.response == nil)
-        #expect(result.subject == nil)
-        #expect(result.body == "Just the body content here.")
-    }
-
-    @Test("Fallback — no markers at all")
-    func noMarkers() {
-        let input = "Plain text response from LLM without any markers."
-        let result = AIService.parseInlineEditResponse(input)
-        // No Body: or Subject: → entire text becomes body
-        #expect(result.body == input)
-        #expect(result.response == nil)
-        #expect(result.subject == nil)
-    }
-
-    @Test("Subject only — no Body triggers fallback")
-    func subjectOnlyNoFallback() {
-        let input = "Subject: Updated Title"
-        let result = AIService.parseInlineEditResponse(input)
-        // Subject found, so no fallback
-        #expect(result.subject == "Updated Title")
-        #expect(result.body == nil)
-    }
-
-    @Test("Case-insensitive markers")
-    func caseInsensitive() {
-        let input = """
-        RESPONSE: Done.
-        SUBJECT: Test
-        BODY: Content here.
-        """
-        let result = AIService.parseInlineEditResponse(input)
-        #expect(result.response == "Done.")
-        #expect(result.subject == "Test")
-        #expect(result.body == "Content here.")
-    }
-
-    @Test("Empty Subject: line — regex may consume next line via \\s*")
-    func emptySubject() {
-        // When Subject: has no content on the same line, \s* in the regex
-        // can consume the newline and (.*)$ matches the next line.
-        // This is existing behavior — test documents it.
-        let input = """
-        Response: Edited.
-        Subject: Updated Title
-        Body: The body text.
-        """
-        let result = AIService.parseInlineEditResponse(input)
-        #expect(result.response == "Edited.")
-        #expect(result.subject == "Updated Title")
-        #expect(result.body == "The body text.")
-    }
-
-    @Test("Body is multiline to end of text")
-    func bodyMultilineToEnd() {
-        let input = """
-        Response: Here's the edit.
-        Body: Line 1
-        Line 2
-        Line 3
-        """
-        let result = AIService.parseInlineEditResponse(input)
-        #expect(result.body?.contains("Line 1") == true)
-        #expect(result.body?.contains("Line 2") == true)
-        #expect(result.body?.contains("Line 3") == true)
-    }
-
-    @Test("Raw text is preserved in result")
-    func rawPreserved() {
-        let input = "Response: Hi\nBody: World"
-        let result = AIService.parseInlineEditResponse(input)
-        #expect(result.raw == input)
-    }
-
-    @Test("Empty input returns empty body fallback")
-    func emptyInput() {
-        let result = AIService.parseInlineEditResponse("")
-        // empty text, no markers → body = "" (fallback), but trimmed empty = body stays nil?
-        // Let's check: text = "", no body/subject found → body = text = "" which is empty
-        #expect(result.body == "")
-        #expect(result.response == nil)
-        #expect(result.subject == nil)
+    @Test("Labelled text, empty input and non-object JSON give nil")
+    func notTheObject() {
+        for text in ["Subject: Hello\nBody: Thanks for your email.", "", "Just a plain reply.", "[]", "null", #""body""#] {
+            #expect(AIResponseParser.parseReplyResponse(text) == nil, "\(text)")
+        }
     }
 }

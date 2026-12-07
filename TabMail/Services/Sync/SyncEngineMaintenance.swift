@@ -557,23 +557,24 @@ extension SyncEngine {
         }
     }
 
-    /// Expire the AI cache (ADR-IOS-078): an entry no one has written for
-    /// `SyncConfig.aiCacheTTLDays` is deleted, unless its message is in an inbox
-    /// now, in which case it is kept and its clock restarts. Membership is read
-    /// from the message's own headers, never from the entry's key: the key names
-    /// the folder the AI ran in, which stays the inbox after the message is
-    /// archived. Runs after an AI queue drain and in maintenance, off the main
-    /// thread.
+    /// Purge AI cache entries whose email is no longer on the device (ADR-IOS-114). An entry
+    /// untouched for `SyncConfig.aiCacheOrphanGraceDays` is kept (and re-stamped, so it is not
+    /// re-checked for another grace period) while a header of its own account, in any folder,
+    /// has its Message-ID; otherwise it is deleted. A result therefore never expires while its
+    /// email exists. Runs in maintenance, off the main thread.
+    ///
+    /// `now` is read once and is both the cutoff's base and the re-stamp, so a kept entry always
+    /// leaves the selection and the pass ends, even if the clock moves back during it.
     ///
     /// Every read seeks an index (ADR-IOS-029), named with `INDEXED BY` so that
     /// statistics taken while a table was small cannot turn it into a scan: the
-    /// expired set through `messageAICache_expiry`, a message's copies through
-    /// `messageHeader_rfc822MessageId`. Each batch reads the expired set again
-    /// from its start, with no OFFSET: every entry a batch handles is deleted or
-    /// gets `updatedAt = now`, which is after the cutoff, so the expired set
-    /// shrinks with every batch and the loop ends. A batch reads each entry's key
-    /// and Message-ID only, so an entry whose stored results no longer decode is
-    /// expired like any other instead of failing the batch on every run.
+    /// entries past the grace through `messageAICache_expiry`, a message's copies through
+    /// `messageHeader_rfc822MessageId`. Each batch reads the entries past the grace again
+    /// from their start, with no OFFSET: every entry a batch handles is deleted or
+    /// gets `updatedAt = now`, which is after the cutoff, so the set shrinks with
+    /// every batch and the loop ends. A batch reads each entry's key and Message-ID
+    /// only, so an entry whose stored results no longer decode is handled like any
+    /// other instead of failing the batch on every run.
     ///
     /// SQLite's own checkpoint is off (`AppDatabase.makePool`), so the WAL grows
     /// until something checkpoints it: between two batches, once the earlier one's
@@ -583,13 +584,13 @@ extension SyncEngine {
     /// after the run, and the throttle would skip that TRUNCATE inside the window a
     /// checkpoint moments before had opened; so a run of one batch, the common case,
     /// adds no checkpoint at all. To know inside its own transaction whether another
-    /// batch follows, a batch reads one expired entry more than it handles.
-    nonisolated static func runPurgeExpiredAICache(
+    /// batch follows, a batch reads one entry more than it handles.
+    nonisolated static func runPurgeOrphanedAICache(
         dbPool: PrioritizedDatabase,
+        now: Date = Date(),
         checkpointWAL: @Sendable () async -> Void = { await SyncEngine.checkpointWALThrottled() }
     ) async {
-        let now = Date()
-        let cutoff = Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheTTLDays, to: now) ?? Date.distantPast
+        let cutoff = Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheOrphanGraceDays, to: now) ?? Date.distantPast
         let chunkSize = SyncConfig.pruneChunkSize
 
         let count = expiredAICacheCount(dbPool: dbPool, cutoff: cutoff)
@@ -610,8 +611,38 @@ extension SyncEngine {
             await checkpointWAL()
         }
         if purged > 0 || rescued > 0 {
-            BackgroundSyncLogger.logDebug("[AICache] Purged \(purged) expired entries, rescued \(rescued) still-in-inbox (TTL=\(SyncConfig.aiCacheTTLDays)d)")
+            BackgroundSyncLogger.logDebug("[AICache] Purged \(purged) orphaned entries, kept \(rescued) still on the device (grace=\(SyncConfig.aiCacheOrphanGraceDays)d)")
         }
+    }
+
+    /// Purge the unsent words of chats whose thread has no email left on the device (ADR-IOS-117):
+    /// the thread's AI data rule (`runPurgeOrphanedAICache`), with the same grace, in the same pass.
+    /// Nonisolated — runs entirely off the main thread.
+    nonisolated static func runPurgeOrphanedChatFieldWords(dbPool: PrioritizedDatabase, now: Date = Date()) {
+        do {
+            let purged = try dbPool.write { db in try ChatFieldWords.purgeOrphans(db: db, now: now) }
+            if purged > 0 {
+                BackgroundSyncLogger.logDebug("[ChatFieldWords] Purged \(purged) chats whose thread is gone")
+            }
+        } catch {
+            BackgroundSyncLogger.logDebug("[ChatFieldWords] Purge failed: \(type(of: error))")
+        }
+    }
+
+    /// Whether the email an AI cache entry belongs to is still on the device: a header of the
+    /// entry's own account, in any folder, carries the entry's `rfc822MessageId` (ADR-IOS-114).
+    /// The account is the key's first part (`MessageIdentity.aiCacheKey`: account, folder,
+    /// Message-ID), so another account's copy of the email never keeps it, and a removed
+    /// account's entries go once past the grace. An entry without a Message-ID (an older
+    /// extension build's whose email had moved before `v106_repairAICacheMessageIds` could fill
+    /// it, and that no write has filled since: `MessageAICache.writeThrough` and
+    /// `NSEDataBridge.upsertAICacheFromStaging` both fill a missing one) is an orphan; its
+    /// email's AI is asked for again if it is ever needed.
+    nonisolated static func aiCacheEntryHasEmail(key: String, rfc822MessageId: String?, db: Database) throws -> Bool {
+        guard let msgId = rfc822MessageId.map({ EmailFilter.normalizeMessageId($0) }), !msgId.isEmpty else {
+            return false
+        }
+        return try Bool.fetchOne(db, sql: aiCacheHasEmailSQL, arguments: [msgId, key]) ?? false
     }
 
     // The purge's database steps are synchronous functions on purpose. Called straight
@@ -628,9 +659,9 @@ extension SyncEngine {
     }
 
     /// One batch of the purge, read and handled in one write transaction: up to
-    /// `chunkSize` expired entries, each deleted or, when its message is in an inbox,
-    /// kept with `updatedAt = now`. It reads one entry more than it handles: `more`
-    /// when that entry exists, so another batch follows.
+    /// `chunkSize` entries past the grace, each deleted or, when its email is still on
+    /// the device (`aiCacheEntryHasEmail`), kept with `updatedAt = now`. It reads one
+    /// entry more than it handles: `more` when that entry exists, so another batch follows.
     private nonisolated static func expireAICacheBatch(
         dbPool: PrioritizedDatabase, now: Date, cutoff: Date, chunkSize: Int
     ) throws -> (purged: Int, rescued: Int, more: Bool) {
@@ -642,8 +673,7 @@ extension SyncEngine {
             for row in rows.prefix(chunkSize) {
                 let key: String = row["key"]
                 let rfc822MessageId: String? = row["rfc822MessageId"]
-                if let msgId = rfc822MessageId.map({ EmailFilter.normalizeMessageId($0) }), !msgId.isEmpty,
-                   try Bool.fetchOne(db, sql: aiCacheInInboxSQL, arguments: [msgId]) == true {
+                if try aiCacheEntryHasEmail(key: key, rfc822MessageId: rfc822MessageId, db: db) {
                     try db.execute(sql: "UPDATE messageAICache SET updatedAt = ? WHERE key = ?", arguments: [now, key])
                     batchRescued += 1
                     continue
@@ -661,19 +691,21 @@ extension SyncEngine {
         WHERE updatedAt < ?
         """
 
-    /// One batch of expired AI cache entries: their keys and Message-IDs only.
+    /// One batch of AI cache entries past the grace: their keys and Message-IDs only.
     nonisolated static let aiCacheExpiredBatchSQL = """
         SELECT key, rfc822MessageId FROM messageAICache INDEXED BY messageAICache_expiry
         WHERE updatedAt < ?
         LIMIT ?
         """
 
-    /// Whether any copy of a message, in any account, is in an inbox. It reads
-    /// that message's copies only and stops at the first one in an inbox.
-    nonisolated static let aiCacheInInboxSQL = """
+    /// Whether a header of the entry's own account, in any folder, has the Message-ID. The
+    /// arguments are the Message-ID and the entry's key, whose first part is its account
+    /// (`MessageIdentity.aiCacheKey`). It reads that message's copies only and stops at the
+    /// first one in the entry's account.
+    nonisolated static let aiCacheHasEmailSQL = """
         SELECT EXISTS (
             SELECT 1 FROM messageHeader INDEXED BY messageHeader_rfc822MessageId
-            WHERE rfc822MessageId = ? AND isInInbox = 1
+            WHERE rfc822MessageId = ? AND substr(?, 1, length(accountId) + 1) = accountId || ':'
         )
         """
 
@@ -682,7 +714,7 @@ extension SyncEngine {
     /// Reclaim TERMINALLY-RETIRED calendar operations once they are older than
     /// `SyncConfig.retiredCalendarOpRetentionDays`. Nonisolated, chunked at
     /// `SyncConfig.pruneChunkSize`, runs entirely off the main thread — the same
-    /// shape as `runPurgeExpiredAICache` beside it.
+    /// shape as `runPurgeOrphanedAICache` beside it.
     ///
     /// 🚨 **WHY THIS EXISTS (R17-3): R16-1 GAVE THE ROW A TERMINAL STATE AND NO
     /// EXIT.** The six terminal arms used to `PendingCalendarOperation.deleteOne`;
@@ -881,7 +913,7 @@ extension SyncEngine {
     /// Whether `accountId` has an inbox row with this Message-ID: the stale-tag
     /// sweep's Gmail duplicate guard, read once per candidate.
     ///
-    /// It names its index, as `aiCacheInInboxSQL` does, so it always seeks the
+    /// It names its index, as `aiCacheHasEmailSQL` does, so it always seeks the
     /// Message-ID (the few copies of one message) whatever the planner statistics
     /// hold. Left to the planner, the read walks `messageHeader_isInInbox_date`
     /// (every inbox row of every account) with no statistics, and scans the whole
@@ -1037,7 +1069,7 @@ extension SyncEngine {
     ///      BY\s+messageHeader_unreadSweep' TabMail/ Shared/
     ///      TabMailNotificationService/` → **no output, exit 1**.
     ///   2. **Non-vacuity, so a broken regex cannot pass as a clean result.**
-    ///      The same command without the index name returns exactly **12 hint
+    ///      The same command without the index name returns exactly **13 hint
     ///      occurrences** — `messageHeader_folderId_messageId`
     ///      (`MessageContentStore.ownersSQL`), `messageHeader_rfc822MessageId`
     ///      (`MessageContentStore.ownersSQL`, `ChatStore.findByStableIdSQL`,
@@ -1046,8 +1078,10 @@ extension SyncEngine {
     ///      `AccountManager.inboxEntryAITargetSQL`,
     ///      `SyncEngine.optimisticDedupSQL`,
     ///      `ReplyParentResolver.parentLookupSQL`, `Draft.replyTargetLookupSQL`,
-    ///      `InboxView.stableIdRfcLookupSQL`, and
-    ///      `AccountManager.optimisticSentDedupSQL`), and
+    ///      `AppDatabase.rekeyChatSessionsByThreadSQL`, and
+    ///      `AccountManager.optimisticSentDedupSQL`),
+    ///      `messageHeader_accountId_messageId`
+    ///      (`AppDatabase.rekeyChatSessionsByThreadSQL`), and
     ///      `messageHeader_triage_display` (`InboxListReader`). Every named index is
     ///      built by a SHIPPED migration (`v64`, `v1`, `v38`), none deferred. Check
     ///      1 is meaningful only when check 2 is non-empty. Re-count occurrences

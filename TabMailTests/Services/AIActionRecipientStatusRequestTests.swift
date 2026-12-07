@@ -56,7 +56,8 @@ struct AIActionRecipientStatusRequestTests {
             subject: "Quarterly planning", from: "Sender", fromAddress: "sender@company.com",
             bodyText: "Notes from the planning call.", htmlContent: nil,
             summary: SummaryResult(blurb: "Planning notes.", todos: nil,
-                                   reminderDate: nil, reminderTime: nil, reminderContent: nil),
+                                   reminderDate: nil, reminderTime: nil, reminderContent: nil,
+                                   textMessage: nil),
             userName: "Recipient", actionPrompt: "",
             recipientStatus: recipientStatus
         )
@@ -69,7 +70,7 @@ struct AIActionRecipientStatusRequestTests {
             subject: "Quarterly planning", from: "Sender", fromAddress: "sender@company.com",
             date: Date(), bodyText: "Notes from the planning call.", htmlContent: nil,
             hasExistingAction: false, userName: "Recipient", kbText: "", actionPrompt: "",
-            recipientStatus: recipientStatus
+            recipientStatus: recipientStatus, isSentByUser: false
         )
     }
 

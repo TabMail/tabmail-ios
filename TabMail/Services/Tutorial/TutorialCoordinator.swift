@@ -36,16 +36,33 @@ final class TutorialCoordinator {
         case askAnythingDone
         /// Back in Chat: what else to ask, and "What can you do?".
         case moreToAsk
+        /// In the chat view, a short last step: the Chat View switch in TabMail Settings.
+        case chatViewSwitch
         /// The closing recap; its button ends the tutorial.
         case finished
     }
 
-    /// What the inbox chat's read-only input holds at a step. Sending it runs
+    /// What a TabMail panel's read-only input holds at a step. Sending it runs
     /// the matching `TutorialChatScript` answer.
     enum ChatPrompt: String, CaseIterable {
-        case makeTemplate = "Make my most recent reply a template"
+        /// Part 2's request, in the panel opened from Priya's chat (`panelPrompt`).
+        case saveReplyAsTemplate = "Save this as my template."
         case flights = "What flight times did Jordan suggest?"
         case whatCanYouDo = "What can you do?"
+
+        /// The line above the panel's input while the script works.
+        var workingStatus: String? {
+            self == .saveReplyAsTemplate ? "Saving template" : nil
+        }
+    }
+
+    /// The tutorial's next move in the reply field of Priya's chat (part 2). The field holds
+    /// nothing in either: a closed field writes to the people, never to TabMail.
+    enum FieldMove: Equatable {
+        /// Tap the AI Suggestion waiting as a ghost in the chat: the compose card opens.
+        case tapSuggestion
+        /// Drag the field up: the TabMail panel opens with the step's request filled in.
+        case dragUp
     }
 
     private(set) var lesson: TutorialLesson?
@@ -56,8 +73,13 @@ final class TutorialCoordinator {
     private(set) var flightsAsked = false
     /// "What can you do?" was sent: nothing more to send, Finish is on the card.
     private(set) var whatCanYouDoAsked = false
-    /// The practice reply's scripted edit ran: compose moves on to Use Suggestion.
+    /// The practice reply's scripted edit ran: compose moves on to a Send that sends nothing.
     private(set) var replyEdited = false
+    /// After the edit, that Send was tapped: compose moves on to Use Suggestion, then the real
+    /// practice Send.
+    private(set) var sendAsIsTapped = false
+    /// Part 2's template request was sent from the panel: its card moves on to Create.
+    private(set) var templateAsked = false
     /// "See rule" opened the Action Classification sheet with the sample rule.
     var showsActionRule = false
     /// The template the practice reply became, for "See template".
@@ -163,6 +185,8 @@ final class TutorialCoordinator {
         flightsAsked = false
         whatCanYouDoAsked = false
         replyEdited = false
+        sendAsIsTapped = false
+        templateAsked = false
         showsActionRule = false
         savedTemplateId = nil
         practiceReplyText = nil
@@ -192,14 +216,22 @@ final class TutorialCoordinator {
         step = .moreToAsk
     }
 
-    /// "Finish" in Chat: the closing recap.
+    /// "Finish" in Chat: the Chat View switch step, then the closing recap.
     func showRecap() {
         guard step == .moreToAsk else { return }
+        step = .chatViewSwitch
+    }
+
+    /// "Finish" on the Chat View switch: the closing recap.
+    func finishChatViewSwitch() {
+        guard step == .chatViewSwitch else { return }
         step = .finished
     }
 
     private func begin(_ lesson: TutorialLesson) {
         replyEdited = false
+        sendAsIsTapped = false
+        templateAsked = false
         switch lesson {
         case .actOnEmail: step = .archiveReceipt
         case .reuseReply: step = .replyToPriya
@@ -234,7 +266,7 @@ final class TutorialCoordinator {
 
     // MARK: - Events
 
-    /// A message detail opened (part 3's source email).
+    /// A message detail, or in the chat view a chat at that email, opened (part 3's source email).
     func messageOpened(accountId: String, messageId: String) {
         guard step == .askFlights,
               accountId == DemoSeed.demoAccountId,
@@ -247,54 +279,107 @@ final class TutorialCoordinator {
         Self.chatPrompt(for: step, flightsAsked: flightsAsked, whatCanYouDoAsked: whatCanYouDoAsked)
     }
 
-    nonisolated static func chatPrompt(
-        for step: Step?, flightsAsked: Bool, whatCanYouDoAsked: Bool = false
-    ) -> ChatPrompt? {
+    /// Part 2's template is asked for in the panel of Priya's chat (`panelPrompt`), not the inbox chat.
+    nonisolated static func chatPrompt(for step: Step?, flightsAsked: Bool, whatCanYouDoAsked: Bool = false) -> ChatPrompt? {
         switch step {
-        case .makeTemplate: return .makeTemplate
         case .askFlights where !flightsAsked: return .flights
         case .moreToAsk where !whatCanYouDoAsked: return .whatCanYouDo
         default: return nil
         }
     }
 
-    /// The inbox chat sent `prompt` (its scripted answer follows).
+    /// The filled-in input now of the TabMail panel opened from a chat, if this step has one.
+    func panelPrompt(inPracticeChat: Bool) -> ChatPrompt? {
+        Self.panelPrompt(for: step, inPracticeChat: inPracticeChat, templateAsked: templateAsked)
+    }
+
+    /// Part 2's template request, in the panel opened from Priya's chat until it is sent.
+    nonisolated static func panelPrompt(for step: Step?, inPracticeChat: Bool, templateAsked: Bool) -> ChatPrompt? {
+        step == .makeTemplate && inPracticeChat && !templateAsked ? .saveReplyAsTemplate : nil
+    }
+
+    /// The reply field's move now in a chat that holds Priya's practice email, if any.
+    func fieldMove(inPracticeChat: Bool) -> FieldMove? {
+        Self.fieldMove(for: step, inPracticeChat: inPracticeChat)
+    }
+
+    nonisolated static func fieldMove(for step: Step?, inPracticeChat: Bool) -> FieldMove? {
+        guard inPracticeChat else { return nil }
+        switch step {
+        case .replyToPriya: return .tapSuggestion
+        case .makeTemplate: return .dragUp
+        default: return nil
+        }
+    }
+
+    /// Whether a chat shows the step's coach card: part 2's steps in Priya's chat, part 3's
+    /// answer in Jordan's. Any other chat shows none, so no card points at a control elsewhere.
+    nonisolated static func chatShowsCard(step: Step?, holdsPracticeEmail: Bool, holdsSourceEmail: Bool) -> Bool {
+        switch step {
+        case .replyToPriya, .makeTemplate, .reuseReplyDone: return holdsPracticeEmail
+        case .askAnythingDone: return holdsSourceEmail
+        default: return false
+        }
+    }
+
+    /// A chat sent `prompt` (its scripted answer follows).
     func chatPromptSent(_ prompt: ChatPrompt) {
         if prompt == .flights, step == .askFlights { flightsAsked = true }
         if prompt == .whatCanYouDo, step == .moreToAsk { whatCanYouDoAsked = true }
+        if prompt == .saveReplyAsTemplate, step == .makeTemplate { templateAsked = true }
     }
 
-    /// The open chat covers the coach card (owner 2026-10-25): when the step's
-    /// next move is a card button, closing the chat is the next tap.
+    /// The open inbox chat covers the coach card (owner 2026-10-25): when the step's
+    /// next move is a card button, closing the chat is the next tap. Part 2's panel holds its
+    /// own card, Next included.
     var highlightsChatClose: Bool {
-        step == .reuseReplyDone || (step == .moreToAsk && whatCanYouDoAsked)
+        step == .moreToAsk && whatCanYouDoAsked
     }
+
+    /// The chat view's switch is the next thing to see (the last step).
+    var highlightsChatViewSwitch: Bool { step == .chatViewSwitch }
 
     /// The template proposal's Create is the next tap in part 2.
     var highlightsTemplateCreate: Bool { step == .makeTemplate }
 
     /// The practice reply's scripted edit: after the edit's wait, hands the
-    /// declined reply to `apply` (the draft) and records the edit. Nothing
+    /// edited reply, with its text version, to `apply` (the draft) and records the edit. Nothing
     /// happens when the demo run it began in has ended meanwhile (Skip, then a
     /// new run, before the wait is over): the edit belongs to that run alone.
-    func runPracticeReplyEdit(apply: (String) -> Void) async {
+    func runPracticeReplyEdit(apply: (ReplyResult) async -> Void) async {
         let admission = DemoModeStore.shared.chatAdmission
+        let edited = TutorialChatScript.editedReply
         try? await Task.sleep(for: TutorialChatScript.editDuration)
         guard DemoModeStore.admits(admission) else { return }
-        apply(TutorialChatScript.declinedReply)
+        await apply(edited)
         practiceReplyEdited()
     }
 
-    /// What the practice reply's draft chat holds before its edit ran.
-    static let editPrompt = "Say I can’t make it"
+    /// What the practice reply's draft chat holds before its edit ran. The sent reply's bubble
+    /// shows the AI Suggestion ("I'm in"), so the edit keeps its meaning.
+    static let editPrompt = "Make it shorter"
 
     /// The practice reply's draft chat input now, if this step has one.
-    var composeEditPrompt: String? { step == .replyToPriya && !replyEdited ? Self.editPrompt : nil }
+    var composeEditPrompt: String? {
+        step == .replyToPriya && !replyEdited ? Self.editPrompt : nil
+    }
 
     /// The draft chat's scripted edit rewrote the practice reply.
     func practiceReplyEdited() {
         guard step == .replyToPriya else { return }
         replyEdited = true
+    }
+
+    /// Compose's Send on the practice reply only shows what Send does: after the edit, before Use
+    /// Suggestion, a tap sends nothing (no undo window) and the card moves on.
+    var practiceSendIsNoOp: Bool {
+        step == .replyToPriya && replyEdited && !sendAsIsTapped
+    }
+
+    /// The practice reply's Send that sends nothing was tapped.
+    func practiceSendAsIsTapped() {
+        guard practiceSendIsNoOp else { return }
+        sendAsIsTapped = true
     }
 
     /// The step's email reference in the chat answer (and its Open Email) is
@@ -427,7 +512,8 @@ final class TutorialCoordinator {
         case tagTap
         /// Choosing a tag from the tag menu (teaching the right action).
         case retag
-        /// Use Suggestion on the practice reply, once its edit ran.
+        /// Use Suggestion on the practice reply, once its edit ran and the Send that sends nothing
+        /// was tapped.
         case useSuggestion
         /// Swipes, triage and every other mail action.
         case other
@@ -435,13 +521,14 @@ final class TutorialCoordinator {
 
     /// Whether the step asks for `gesture` on `messageId` (nil: no message).
     nonisolated static func allows(
-        _ gesture: MailGesture, messageId: String?, step: Step?, replyEdited: Bool = false
+        _ gesture: MailGesture, messageId: String?, step: Step?, replyEdited: Bool = false,
+        sendAsIsTapped: Bool = false
     ) -> Bool {
         guard let messageId, messageId == tagTarget(for: step) else { return false }
         switch gesture {
         case .tagTap: return step == .archiveReceipt || step == .replyToPriya
         case .retag: return step == .retagDailyTech
-        case .useSuggestion: return step == .replyToPriya && replyEdited
+        case .useSuggestion: return step == .replyToPriya && replyEdited && sendAsIsTapped
         case .other: return false
         }
     }
@@ -451,7 +538,8 @@ final class TutorialCoordinator {
     func admits(_ gesture: MailGesture, accountId: String? = nil, messageId: String? = nil) -> Bool {
         guard isRunning else { return true }
         if accountId == DemoSeed.demoAccountId,
-           Self.allows(gesture, messageId: messageId, step: step, replyEdited: replyEdited) {
+           Self.allows(gesture, messageId: messageId, step: step, replyEdited: replyEdited,
+                       sendAsIsTapped: sendAsIsTapped) {
             return true
         }
         showLockedNotice()

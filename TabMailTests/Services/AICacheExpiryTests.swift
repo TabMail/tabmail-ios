@@ -19,21 +19,22 @@ enum AICacheExpiryStatistics: String, CaseIterable, Sendable {
     case fresh
 }
 
-/// The AI cache's expiry, `SyncEngine.runPurgeExpiredAICache`, run for real on a migrated
-/// on-disk database. The AI queue runs it each time it drains and maintenance runs it on
-/// its pass, so these are the properties both give the user (ADR-IOS-078):
-/// - an entry nobody has written for `SyncConfig.aiCacheTTLDays` is deleted, unless its
-///   message is in an inbox now, in any account, in which case it stays, results and all,
-///   and its clock restarts;
-/// - inbox membership comes from every copy of the message, never from the entry's key:
-///   the key names the folder the AI ran in, which is still the inbox after an archive;
-/// - one run handles every expired entry, however many batches that takes, and each
+/// The AI cache's purge, `SyncEngine.runPurgeOrphanedAICache`, run for real on a migrated
+/// on-disk database. Maintenance runs it on its pass, so these are the properties it gives
+/// the user (ADR-IOS-114's rule on ADR-IOS-078's batches):
+/// - an entry nobody has written for `SyncConfig.aiCacheOrphanGraceDays` is deleted, unless
+///   its email is still on the device in the entry's own account, in any folder, in which
+///   case it stays, results and all, and its clock restarts;
+/// - that check reads every copy of the email, never the entry's key: the key names the
+///   folder the AI ran in, which is still the inbox after an archive; another account's
+///   copy keeps nothing;
+/// - one run handles every entry past the grace, however many batches that takes, and each
 ///   write transaction handles at most one batch;
 /// - each batch decides on the entries as they are when it runs: an AI result written
 ///   between two batches is kept, and a batch that fails is undone whole and left to the
 ///   next run;
-/// - the AI queue runs it once its work is done, and no other cache upkeep;
-/// - an entry whose stored results no longer decode is expired like any other;
+/// - the AI queue runs no cache upkeep: the purge is maintenance's;
+/// - an entry whose stored results no longer decode is purged like any other;
 /// - it checkpoints the app's WAL between two batches, once the earlier one has
 ///   committed, and never after its last batch, so the TRUNCATE the maintenance pass
 ///   asks for right after a run of one batch still empties the WAL file;
@@ -192,6 +193,17 @@ struct AICacheExpiryTests {
         var date = Date()
         var accountId = AICacheExpiryTests.accountId
         var isInInbox: Bool { folderPath == "INBOX" }
+        /// Whether this copy keeps the entry `insertEntry` writes for its email: a copy in
+        /// the entry's own account, in any folder.
+        var keepsItsEntry: Bool { accountId == AICacheExpiryTests.accountId }
+    }
+
+    /// The i-th email of a run: the even ones are in the account's Archive, so their
+    /// entries stay; the odd ones are only in another account's inbox, so theirs go.
+    private static func alternating(_ i: Int, rfc: String) -> Copy {
+        i % 2 == 0
+            ? Copy(uid: "\(i + 1)", folderPath: "Archive", rfc: rfc)
+            : Copy(uid: "\(i + 1)", folderPath: "INBOX", rfc: rfc, accountId: otherAccountId)
     }
 
     private func insert(_ env: Env, copies: [Copy]) throws {
@@ -228,13 +240,13 @@ struct AICacheExpiryTests {
         PrioritizedDatabase(pool: env.pool, priority: .background)
     }
 
-    /// One run of the expiry. Its WAL checkpoint is a no-op here: the real one acts on
+    /// One run of the purge. Its WAL checkpoint is a no-op here: the real one acts on
     /// the app's own database, not on this test's (`checkpointsRunBetweenBatchesOnly`
-    /// checks where the run calls it; `expiryCheckpointsTheAppDatabase` and
-    /// `oneBatchExpiryLeavesTheTruncateItsTurn` run the real one with a test database
+    /// checks where the run calls it; `purgeCheckpointsTheAppDatabase` and
+    /// `oneBatchPurgeLeavesTheTruncateItsTurn` run the real one with a test database
     /// installed as the app's).
     private func purge(_ env: Env) async {
-        await SyncEngine.runPurgeExpiredAICache(dbPool: pool(env), checkpointWAL: {})
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: pool(env), checkpointWAL: {})
     }
 
     /// Every entry left, key to `updatedAt`.
@@ -244,72 +256,71 @@ struct AICacheExpiryTests {
     }
 
     private var expired: Date {
-        Date().addingTimeInterval(-Double(SyncConfig.aiCacheTTLDays + 1) * 86_400)
+        Date().addingTimeInterval(-Double(SyncConfig.aiCacheOrphanGraceDays + 1) * 86_400)
     }
 
     private var cutoff: Date {
-        Date().addingTimeInterval(-Double(SyncConfig.aiCacheTTLDays) * 86_400)
+        Date().addingTimeInterval(-Double(SyncConfig.aiCacheOrphanGraceDays) * 86_400)
     }
 
     // MARK: - What expires
 
-    @Test("An archived message's expired entry is deleted though its key names the inbox; an inbox message's stays")
-    func expiryFollowsTheMessageNotTheKey() async throws {
+    @Test("An entry past the grace stays while its email is in any folder of its account, though its key names the inbox; a gone email's is deleted")
+    func purgeFollowsTheEmailNotTheKey() async throws {
         let env = try makeEnv()
         defer { finish(env) }
         let fresh = Date().addingTimeInterval(-3_600)
         try insert(env, copies: [
             Copy(uid: "1", folderPath: "Archive", rfc: "archived@example.com"),
-            Copy(uid: "2", folderPath: "INBOX", rfc: "inbox@example.com"),
             Copy(uid: "3", folderPath: "Archive", rfc: "recent@example.com")
         ])
         let archivedKey = try insertEntry(env, rfc: "archived@example.com", updatedAt: expired)
-        let inboxKey = try insertEntry(env, rfc: "inbox@example.com", updatedAt: expired)
+        let goneKey = try insertEntry(env, rfc: "gone@example.com", updatedAt: expired)
         let recentKey = try insertEntry(env, rfc: "recent@example.com", updatedAt: fresh)
         let start = Date()
 
         await purge(env)
 
         let after = try entries(env)
-        #expect(after[archivedKey] == nil, "an archived message's entry outlived the TTL")
-        let inboxClock = try #require(after[inboxKey], "an inbox message's entry was deleted")
-        #expect(inboxClock >= start.addingTimeInterval(-1), "a kept inbox entry's clock did not restart")
-        let recentClock = try #require(after[recentKey], "an entry inside the TTL was deleted")
+        #expect(after[goneKey] == nil, "a gone email's entry outlived the grace")
+        let archivedClock = try #require(after[archivedKey], "an archived email's entry was deleted")
+        #expect(archivedClock >= start.addingTimeInterval(-1), "a kept entry's clock did not restart")
+        let recentClock = try #require(after[recentKey], "an entry inside the grace was deleted")
         let recentDrift = abs(recentClock.timeIntervalSince(fresh))
-        #expect(recentDrift < 0.002, "an entry inside the TTL was rewritten")
-        let kept = try await env.pool.read { try MessageAICache.fetchOne($0, key: inboxKey) }
+        #expect(recentDrift < 0.002, "an entry inside the grace was rewritten")
+        let kept = try await env.pool.read { try MessageAICache.fetchOne($0, key: archivedKey) }
         #expect(kept?.summaryBlurb == "summary", "a kept entry lost its summary")
         #expect(kept?.actionTag == .reply, "a kept entry lost its action")
     }
 
-    @Test("The inbox check reads every copy of the message, however many there are")
-    func inboxCheckReadsEveryCopy() async throws {
+    @Test("The check reads every copy of the email, however many there are")
+    func checkReadsEveryCopy() async throws {
         let env = try makeEnv()
         defer { finish(env) }
         let rfc = "many-copies@example.com"
-        // Five older copies outside the inbox (as labels give on Gmail), then the inbox
-        // copy, which sorts last in the message-id index.
+        // Five older copies in another account, then the account's own copy, which sorts
+        // last in the message-id index.
         let now = Date()
         var copies = (1...5).map {
-            Copy(uid: "\(10 + $0)", folderPath: "Archive", rfc: rfc, date: now.addingTimeInterval(-Double(100 - $0)))
+            Copy(uid: "\(10 + $0)", folderPath: "INBOX", rfc: rfc, date: now.addingTimeInterval(-Double(100 - $0)),
+                 accountId: Self.otherAccountId)
         }
-        copies.append(Copy(uid: "2", folderPath: "INBOX", rfc: rfc, date: now))
+        copies.append(Copy(uid: "2", folderPath: "Archive", rfc: rfc, date: now))
         try insert(env, copies: copies)
         let key = try insertEntry(env, rfc: rfc, updatedAt: expired)
 
         await purge(env)
 
         let after = try entries(env)
-        #expect(after[key] != nil, "the entry of a message that is in the inbox was deleted")
+        #expect(after[key] != nil, "the entry of an email still in its account was deleted")
     }
 
-    @Test("A copy in another account's inbox keeps the entry")
-    func inboxCopyInAnotherAccountKeepsTheEntry() async throws {
+    @Test("A copy in another account, even in its inbox, keeps nothing")
+    func copyInAnotherAccountKeepsNothing() async throws {
         let env = try makeEnv()
         defer { finish(env) }
         let rfc = "shared@example.com"
         try insert(env, copies: [
-            Copy(uid: "1", folderPath: "Archive", rfc: rfc),
             Copy(uid: "7", folderPath: "INBOX", rfc: rfc, accountId: Self.otherAccountId)
         ])
         let key = try insertEntry(env, rfc: rfc, updatedAt: expired)
@@ -317,7 +328,7 @@ struct AICacheExpiryTests {
         await purge(env)
 
         let after = try entries(env)
-        #expect(after[key] != nil, "the entry was deleted though another account's inbox holds the message")
+        #expect(after[key] == nil, "another account's copy kept the entry")
     }
 
     @Test("An expired entry with no Message-ID is deleted", arguments: [nil, ""] as [String?])
@@ -344,7 +355,7 @@ struct AICacheExpiryTests {
         try await env.pool.write { db in
             try MessageAICache.writeThrough(
                 accountId: Self.accountId, folderPath: "INBOX", rfc822MessageId: rfc,
-                cachedReply: "a reply", db: db)
+                reply: ReplyResult(body: "a reply", textMessage: nil), db: db)
             // Age it again, so only the Message-ID can keep it.
             try db.execute(sql: "UPDATE messageAICache SET updatedAt = ? WHERE key = ?", arguments: [expired, key])
         }
@@ -352,48 +363,45 @@ struct AICacheExpiryTests {
 
         let after = try await env.pool.read { try MessageAICache.fetchOne($0, key: key) }
         #expect(after?.rfc822MessageId == rfc, "the write-through left the entry without a Message-ID")
-        #expect(after?.cachedReply == "a reply", "the entry of a message in the inbox was deleted")
+        #expect(after?.cachedReply == "a reply", "the entry of an email on the device was deleted")
     }
 
-    @Test("The TTL ends exactly SyncConfig.aiCacheTTLDays calendar days back")
-    func ttlBoundary() async throws {
+    @Test("The grace ends exactly SyncConfig.aiCacheOrphanGraceDays calendar days back")
+    func graceBoundary() async throws {
         let env = try makeEnv()
         defer { finish(env) }
         let now = Date()
-        let edge = try #require(Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheTTLDays, to: now))
+        let edge = try #require(Calendar.current.date(byAdding: .day, value: -SyncConfig.aiCacheOrphanGraceDays, to: now))
         let inside = edge.addingTimeInterval(3_600)
         let outside = edge.addingTimeInterval(-3_600)
-        try insert(env, copies: [
-            Copy(uid: "1", folderPath: "Archive", rfc: "inside@example.com"),
-            Copy(uid: "2", folderPath: "Archive", rfc: "outside@example.com")
-        ])
+        // Neither email is on the device.
         let insideKey = try insertEntry(env, rfc: "inside@example.com", updatedAt: inside)
         let outsideKey = try insertEntry(env, rfc: "outside@example.com", updatedAt: outside)
 
         await purge(env)
 
         let after = try entries(env)
-        #expect(after[insideKey] != nil, "an entry an hour inside the TTL was deleted")
-        #expect(after[outsideKey] == nil, "an entry an hour past the TTL was kept")
+        #expect(after[insideKey] != nil, "an entry an hour inside the grace was deleted")
+        #expect(after[outsideKey] == nil, "an entry an hour past the grace was kept")
     }
 
-    @Test("One run handles every expired entry, across batches, with kept entries among them")
-    func oneRunHandlesEveryExpiredEntry() async throws {
+    @Test("One run handles every entry past the grace, across batches, with kept entries among them")
+    func oneRunHandlesEveryEntryPastTheGrace() async throws {
         let env = try makeEnv()
         defer { finish(env) }
         let total = SyncConfig.pruneChunkSize * 2 + 10
         let base = expired
         var copies: [Copy] = []
         for i in 0..<total {
-            copies.append(Copy(uid: "\(i + 1)", folderPath: i % 2 == 0 ? "INBOX" : "Archive", rfc: "m\(i)@example.com"))
+            copies.append(Self.alternating(i, rfc: "m\(i)@example.com"))
         }
         try insert(env, copies: copies)
-        var inboxKeys: [String] = []
-        var archivedKeys: [String] = []
+        var keptKeys: [String] = []
+        var goneKeys: [String] = []
         for (i, copy) in copies.enumerated() {
             // Distinct ages, so kept and deleted entries alternate in every read order.
             let key = try insertEntry(env, rfc: copy.rfc, updatedAt: base.addingTimeInterval(-Double(i)))
-            if copy.isInInbox { inboxKeys.append(key) } else { archivedKeys.append(key) }
+            if copy.keepsItsEntry { keptKeys.append(key) } else { goneKeys.append(key) }
         }
         let limit = cutoff
         let counter = CacheWritesPerCommit()
@@ -403,16 +411,16 @@ struct AICacheExpiryTests {
 
         let after = try entries(env)
         let stillExpired = after.values.filter { $0 < limit }.count
-        let archivedLeft = archivedKeys.filter { after[$0] != nil }.count
-        let inboxLeft = inboxKeys.filter { after[$0] != nil }.count
-        #expect(stillExpired == 0, "one run left expired entries behind")
-        #expect(archivedLeft == 0, "one run left archived messages' entries behind")
-        #expect(inboxLeft == inboxKeys.count, "an inbox message's entry was deleted")
+        let goneLeft = goneKeys.filter { after[$0] != nil }.count
+        let keptLeft = keptKeys.filter { after[$0] != nil }.count
+        #expect(stillExpired == 0, "one run left entries past the grace behind")
+        #expect(goneLeft == 0, "one run left gone emails' entries behind")
+        #expect(keptLeft == keptKeys.count, "the entry of an email still in its account was deleted")
         let commits = counter.commits
         let largest = commits.max() ?? 0
         let written = commits.reduce(0, +)
         #expect(largest <= SyncConfig.pruneChunkSize, "one write transaction changed \(largest) entries: \(commits)")
-        #expect(written == total, "the run did not change every expired entry once: \(commits)")
+        #expect(written == total, "the run did not change every entry past the grace once: \(commits)")
     }
 
     @Test("An AI result written between two batches of a run is kept")
@@ -423,28 +431,28 @@ struct AICacheExpiryTests {
         let base = expired
         var copies: [Copy] = []
         for i in 0..<total {
-            copies.append(Copy(uid: "\(i + 1)", folderPath: i % 2 == 0 ? "INBOX" : "Archive", rfc: "w\(i)@example.com"))
+            copies.append(Self.alternating(i, rfc: "w\(i)@example.com"))
         }
         try insert(env, copies: copies)
-        var archived: [(rfc: String, key: String)] = []
+        var gone: [(rfc: String, key: String)] = []
         for (i, copy) in copies.enumerated() {
             let key = try insertEntry(env, rfc: copy.rfc, updatedAt: base.addingTimeInterval(-Double(i)))
-            if !copy.isInInbox { archived.append((rfc: copy.rfc, key: key)) }
+            if !copy.keepsItsEntry { gone.append((rfc: copy.rfc, key: key)) }
         }
-        let writer = WriteAfterFirstBatch(pool: env.pool, candidates: archived, limit: cutoff)
+        let writer = WriteAfterFirstBatch(pool: env.pool, candidates: gone, limit: cutoff)
         try await env.pool.write { $0.add(transactionObserver: writer, extent: .databaseLifetime) }
 
         await purge(env)
 
         let outcome = writer.outcome
         #expect(outcome.failure == nil, "the write between batches failed: \(outcome.failure ?? "")")
-        let rewritten = try #require(outcome.rewritten, "no archived entry was left after the first batch")
+        let rewritten = try #require(outcome.rewritten, "no gone email's entry was left after the first batch")
         let after = try await env.pool.read { try MessageAICache.fetchAll($0) }
         let kept = after.first { $0.key == rewritten }
         #expect(kept?.summaryBlurb == "rewritten", "the run deleted an entry written after its first batch")
         let left = Set(after.map { $0.key })
-        let otherArchived = archived.map { $0.key }.filter { $0 != rewritten }
-        #expect(otherArchived.allSatisfy { !left.contains($0) }, "the run stopped after the write between batches")
+        let otherGone = gone.map { $0.key }.filter { $0 != rewritten }
+        #expect(otherGone.allSatisfy { !left.contains($0) }, "the run stopped after the write between batches")
     }
 
     /// The write between batches above lands before the next batch is read, so it cannot
@@ -458,7 +466,7 @@ struct AICacheExpiryTests {
         let total = SyncConfig.pruneChunkSize + 10
         var copies: [Copy] = []
         for i in 0..<total {
-            copies.append(Copy(uid: "\(i + 1)", folderPath: i % 2 == 0 ? "INBOX" : "Archive", rfc: "t\(i)@example.com"))
+            copies.append(Self.alternating(i, rfc: "t\(i)@example.com"))
         }
         try insert(env, copies: copies)
         for (i, copy) in copies.enumerated() {
@@ -514,7 +522,7 @@ struct AICacheExpiryTests {
         defer { finish(env) }
         var copies: [Copy] = []
         for i in 0..<total {
-            copies.append(Copy(uid: "\(i + 1)", folderPath: i % 2 == 0 ? "INBOX" : "Archive", rfc: "c\(i)@example.com"))
+            copies.append(Self.alternating(i, rfc: "c\(i)@example.com"))
         }
         try insert(env, copies: copies)
         for (i, copy) in copies.enumerated() {
@@ -524,7 +532,7 @@ struct AICacheExpiryTests {
         try await env.pool.write { $0.add(transactionObserver: counter, extent: .databaseLifetime) }
         let log = CheckpointLog()
 
-        await SyncEngine.runPurgeExpiredAICache(dbPool: pool(env), checkpointWAL: {
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: pool(env), checkpointWAL: {
             log.record(counter.commits.count)
         })
 
@@ -538,13 +546,11 @@ struct AICacheExpiryTests {
         #expect(seen == between, "[\(total) entries] cache-changing commits seen at each checkpoint: \(seen)")
     }
 
-    @Test("A batch that fails is undone whole, and the next run finishes the expiry")
+    @Test("A batch that fails is undone whole, and the next run finishes the purge")
     func failedBatchIsFinishedByTheNextRun() async throws {
         let env = try makeEnv()
         defer { finish(env) }
-        let copies = (0..<10).map { i in
-            Copy(uid: "\(i + 1)", folderPath: i % 2 == 0 ? "INBOX" : "Archive", rfc: "f\(i)@example.com")
-        }
+        let copies = (0..<10).map { i in Self.alternating(i, rfc: "f\(i)@example.com") }
         try insert(env, copies: copies)
         var keys: [String] = []
         for (i, copy) in copies.enumerated() {
@@ -553,7 +559,7 @@ struct AICacheExpiryTests {
         }
         let limit = cutoff
         // Fewer entries than one batch, so the run is one batch. Deleting the second
-        // archived entry fails, once.
+        // gone email's entry fails, once.
         let failing = keys[3]
         try await env.pool.write { db in
             try db.execute(sql: """
@@ -563,7 +569,7 @@ struct AICacheExpiryTests {
         }
 
         let checkpoints = CheckpointLog()
-        await SyncEngine.runPurgeExpiredAICache(dbPool: pool(env), checkpointWAL: { checkpoints.record(0) })
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: pool(env), checkpointWAL: { checkpoints.record(0) })
 
         let afterFailure = try entries(env)
         #expect(Set(afterFailure.keys) == Set(keys), "the failed batch deleted entries")
@@ -577,21 +583,18 @@ struct AICacheExpiryTests {
         for (i, key) in keys.enumerated() {
             if i % 2 == 0 {
                 let keptFresh = after[key].map { $0 >= limit } ?? false
-                #expect(keptFresh, "the next run did not keep inbox entry \(i)")
+                #expect(keptFresh, "the next run did not keep entry \(i), whose email is in its account")
             } else {
-                #expect(after[key] == nil, "the next run did not expire archived entry \(i)")
+                #expect(after[key] == nil, "the next run did not purge entry \(i), whose email is gone")
             }
         }
     }
 
-    @Test("An entry whose stored results no longer decode is expired, and so are the others")
-    func undecodableEntryDoesNotStopExpiry() async throws {
+    @Test("An entry whose stored results no longer decode is purged, and so are the others")
+    func undecodableEntryDoesNotStopThePurge() async throws {
         let env = try makeEnv()
         defer { finish(env) }
-        try insert(env, copies: [
-            Copy(uid: "1", folderPath: "Archive", rfc: "broken@example.com"),
-            Copy(uid: "2", folderPath: "Archive", rfc: "plain@example.com")
-        ])
+        // Neither email is on the device.
         let brokenKey = try #require(MessageAICache.cacheKey(
             accountId: Self.accountId, folderPath: "INBOX", rfc822MessageId: "broken@example.com"))
         let oldest = expired.addingTimeInterval(-60)
@@ -606,31 +609,28 @@ struct AICacheExpiryTests {
         await purge(env)
 
         let left = try await env.pool.read { try String.fetchAll($0, sql: "SELECT key FROM messageAICache") }
-        #expect(!left.contains(brokenKey), "the undecodable entry outlived the TTL")
-        #expect(!left.contains(plainKey), "an undecodable entry stopped the expiry of the others")
+        #expect(!left.contains(brokenKey), "the undecodable entry outlived the grace")
+        #expect(!left.contains(plainKey), "an undecodable entry stopped the purge of the others")
     }
 
-    /// The pass runs the expiry with its real WAL checkpoint, which acts on
+    /// The pass runs the purge with its real WAL checkpoint, which acts on
     /// `AppDatabase.backgroundPool`; `.processGlobalState` makes sure that database
     /// exists and that no other suite swaps it while the checkpoint runs.
-    @Test("A maintenance pass expires the cache", .processGlobalState)
-    func maintenancePassExpires() async throws {
+    @Test("A maintenance pass purges the cache", .processGlobalState)
+    func maintenancePassPurges() async throws {
         let env = try makeEnv()
         defer { finish(env) }
-        try insert(env, copies: [
-            Copy(uid: "1", folderPath: "Archive", rfc: "archived@example.com"),
-            Copy(uid: "2", folderPath: "INBOX", rfc: "inbox@example.com")
-        ])
+        try insert(env, copies: [Copy(uid: "1", folderPath: "Archive", rfc: "archived@example.com")])
+        let goneKey = try insertEntry(env, rfc: "gone@example.com", updatedAt: expired)
         let archivedKey = try insertEntry(env, rfc: "archived@example.com", updatedAt: expired)
-        let inboxKey = try insertEntry(env, rfc: "inbox@example.com", updatedAt: expired)
 
         await SyncEngine.runWALMaintenance(
             dbPool: pool(env), prune: nil, undoProtectedBodyIds: [], pruneOrder: [:])
 
         let after = try entries(env)
-        #expect(after[archivedKey] == nil, "maintenance left an archived message's expired entry")
-        let inboxClock = after[inboxKey] ?? .distantPast
-        #expect(inboxClock > cutoff, "maintenance deleted an inbox message's entry or left it expired")
+        #expect(after[goneKey] == nil, "maintenance left a gone email's entry past the grace")
+        let archivedClock = after[archivedKey] ?? .distantPast
+        #expect(archivedClock > cutoff, "maintenance deleted an archived email's entry or left it past the grace")
     }
 
     /// The size of the file at `path`, in bytes.
@@ -640,12 +640,12 @@ struct AICacheExpiryTests {
     }
 
     /// A test database configured as the app's (SQLite's own checkpoint off), with
-    /// `total` expired entries, half of them for inbox messages.
+    /// `total` entries past the grace, half of them for emails still in their account.
     private func makeAppConfiguredEnv(total: Int, rfcPrefix: String) throws -> Env {
         let env = try makeEnv(configuration: AppDatabase.makeConfiguration())
         var copies: [Copy] = []
         for i in 0..<total {
-            copies.append(Copy(uid: "\(i + 1)", folderPath: i % 2 == 0 ? "INBOX" : "Archive", rfc: "\(rfcPrefix)\(i)@example.com"))
+            copies.append(Self.alternating(i, rfc: "\(rfcPrefix)\(i)@example.com"))
         }
         try insert(env, copies: copies)
         for (i, copy) in copies.enumerated() {
@@ -669,11 +669,11 @@ struct AICacheExpiryTests {
         sql.hasPrefix("UPDATE messageAICache") || sql.hasPrefix("DELETE FROM messageAICache")
     }
 
-    /// The expiry's real WAL checkpoint, end to end, on a database configured as the
+    /// The purge's real WAL checkpoint, end to end, on a database configured as the
     /// app's and installed as the app's database: a run of several batches checkpoints
     /// that database after a batch it committed.
-    @Test("The expiry checkpoints the app's database between its batches", .processGlobalState)
-    func expiryCheckpointsTheAppDatabase() async throws {
+    @Test("The purge checkpoints the app's database between its batches", .processGlobalState)
+    func purgeCheckpointsTheAppDatabase() async throws {
         let env = try makeAppConfiguredEnv(total: SyncConfig.pruneChunkSize * 2 + 10, rfcPrefix: "k")
         defer { finish(env) }
         let previous = try installAsAppDatabase(env)
@@ -682,7 +682,7 @@ struct AICacheExpiryTests {
         try await Task.sleep(for: .seconds(SyncConfig.walCheckpointMinIntervalSeconds))
         _ = env.tape.drain()
 
-        await SyncEngine.runPurgeExpiredAICache(dbPool: AppDatabase.backgroundPool)
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: AppDatabase.backgroundPool)
 
         let writer = env.tape.drainWithConnection().filter { $0.onWriter }.map { $0.sql }
         let firstChange = writer.firstIndex(where: Self.changesAnEntry)
@@ -697,8 +697,8 @@ struct AICacheExpiryTests {
     /// through per window, so a checkpoint the run took a moment before would make it
     /// skip that TRUNCATE and leave the WAL file at its full size. A run of one batch
     /// takes none, and the TRUNCATE empties the file.
-    @Test("After an expiry of one batch, the maintenance pass's TRUNCATE empties the WAL file", .processGlobalState)
-    func oneBatchExpiryLeavesTheTruncateItsTurn() async throws {
+    @Test("After a purge of one batch, the maintenance pass's TRUNCATE empties the WAL file", .processGlobalState)
+    func oneBatchPurgeLeavesTheTruncateItsTurn() async throws {
         let env = try makeAppConfiguredEnv(total: 10, rfcPrefix: "o")
         defer { finish(env) }
         let previous = try installAsAppDatabase(env)
@@ -707,7 +707,7 @@ struct AICacheExpiryTests {
         try await Task.sleep(for: .seconds(SyncConfig.walCheckpointMinIntervalSeconds))
         _ = env.tape.drain()
 
-        await SyncEngine.runPurgeExpiredAICache(dbPool: AppDatabase.backgroundPool)
+        await SyncEngine.runPurgeOrphanedAICache(dbPool: AppDatabase.backgroundPool)
 
         let writer = env.tape.drainWithConnection().filter { $0.onWriter }.map { $0.sql }
         let changed = writer.contains(where: Self.changesAnEntry)
@@ -744,8 +744,8 @@ struct AICacheExpiryTests {
     func everyStatementReadsThroughAnIndex(statistics: AICacheExpiryStatistics) async throws {
         let env = try makeEnv()
         defer { finish(env) }
-        try insert(env, copies: [Copy(uid: "1", folderPath: "Archive", rfc: "archived@example.com")])
-        try insertEntry(env, rfc: "archived@example.com", updatedAt: expired)
+        try insert(env, copies: [Copy(uid: "1", folderPath: "Archive", rfc: "elsewhere@example.com", accountId: Self.otherAccountId)])
+        try insertEntry(env, rfc: "elsewhere@example.com", updatedAt: expired)
         if statistics == .staleSmall {
             try await env.pool.write { try $0.execute(sql: "ANALYZE") }
         }
@@ -780,22 +780,22 @@ struct AICacheExpiryTests {
         func reads(_ marker: String) -> [(sql: String, plan: String)] { planned.filter { $0.sql.contains(marker) } }
         let counts = reads("SELECT COUNT(*) FROM messageAICache")
         let batches = reads("SELECT key, rfc822MessageId FROM messageAICache")
-        let inboxChecks = reads("FROM messageHeader INDEXED BY")
+        let keepChecks = reads("FROM messageHeader INDEXED BY")
         let updates = planned.filter { $0.sql.hasPrefix("UPDATE messageAICache") }
         let deletes = planned.filter { $0.sql.hasPrefix("DELETE FROM messageAICache") }
-        // The gate, then one batch with both expired entries, which reads one entry more
-        // than it handles and so finds it is the last; one inbox check per expired entry;
-        // one entry kept, one deleted.
+        // The gate, then one batch with both entries past the grace, which reads one entry
+        // more than it handles and so finds it is the last; one keep check per entry past
+        // the grace; one entry kept, one deleted.
         #expect(counts.count == 1)
         #expect(batches.count == 1)
-        #expect(inboxChecks.count == 2)
+        #expect(keepChecks.count == 2)
         #expect(updates.count == 1)
         #expect(deletes.count == 1)
         #expect(planned.count == 6, "a statement on a mail table this test does not know: \(planned.map(\.sql))")
         for read in counts + batches {
             #expect(read.plan.contains("messageAICache_expiry (updatedAt<?)"), "\(read.sql): \(read.plan)")
         }
-        for read in inboxChecks {
+        for read in keepChecks {
             #expect(read.plan.contains("messageHeader_rfc822MessageId (rfc822MessageId=?)"), "\(read.sql): \(read.plan)")
         }
         for write in updates + deletes {
@@ -805,7 +805,7 @@ struct AICacheExpiryTests {
         // Instrument check: the same reads with their index hint taken away scan, so the
         // assertions above can fail.
         let unhinted = try await env.pool.read { db in
-            try (counts + batches + inboxChecks).map { read in
+            try (counts + batches + keepChecks).map { read in
                 try Self.plan(db, read.sql
                     .replacingOccurrences(of: "INDEXED BY messageAICache_expiry", with: "NOT INDEXED")
                     .replacingOccurrences(of: "INDEXED BY messageHeader_rfc822MessageId", with: "NOT INDEXED"))
@@ -817,35 +817,25 @@ struct AICacheExpiryTests {
         }
     }
 
-    /// The AI queue's drain is the expiry's other caller. It sits in a private actor method
-    /// that only the whole AI pipeline reaches, so its wiring is pinned on the source: once
-    /// no AI work is left (`repopulateOnDrain` found none) the drain runs the purge, and
-    /// runs no other cache upkeep. A touch by key there, as the drain once ran, would keep
-    /// every entry whose key names an inbox alive, archived messages included.
-    @Test("the AI queue runs the expiry once its work is done, and no other cache upkeep")
-    func theDrainRunsTheExpiry() throws {
+    /// The purge is maintenance's alone (ADR-IOS-114): the AI queue's drain runs no cache
+    /// upkeep. A touch by key there, as the drain once ran, would keep every entry whose key
+    /// names an inbox alive. The drain sits in a private actor method that only the whole AI
+    /// pipeline reaches, so this is pinned on the source.
+    @Test("the AI queue runs no AI cache upkeep")
+    func theAIQueueRunsNoCacheUpkeep() throws {
         let sources = try DiagnosticPrintGateTests.appTargetSources()
         let queueFile = sources.first { $0.relativePath == "TabMail/Services/AI/ActiveAIQueue.swift" }
         let queueText = try #require(queueFile?.source)
         let queue = queueText.components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-        let startIndex = queue.firstIndex { $0.contains("private func jobCompleted(job: AIJob, report: ExecutorReport)") }
-        let start = try #require(startIndex)
-        let endIndex = queue[start...].firstIndex { $0.contains("private enum JobOutcome") }
-        let end = try #require(endIndex)
-        let body = Array(queue[start..<end])
-        let idleIndex = body.firstIndex { $0.contains("if !repopulated {") }
-        let idle = try #require(idleIndex)
-        let purges = body.indices.filter {
-            body[$0].contains("SyncEngine.runPurgeExpiredAICache(dbPool: AppDatabase.backgroundPool)")
-        }
-        #expect(purges.count == 1, "the drain runs the expiry once: \(purges.map { body[$0] })")
-        #expect(purges.allSatisfy { $0 > idle }, "the expiry runs only once no AI work is left")
+        // The file this pins still holds the drain.
+        let drain = queue.contains { $0.contains("private func jobCompleted(job: AIJob, report: ExecutorReport)") }
+        #expect(drain, "the AI queue's drain moved; this test reads the wrong file")
 
         let upkeep = queue.filter {
             $0.contains("SyncEngine.") && $0.range(of: "AICache|aiCache", options: .regularExpression) != nil
         }
-        #expect(upkeep.count == 1, "cache upkeep in the AI queue besides the expiry: \(upkeep)")
+        #expect(upkeep.isEmpty, "AI cache upkeep in the AI queue: \(upkeep)")
         let cacheSQL = queue.filter { $0.contains("messageAICache") }
         #expect(cacheSQL.isEmpty, "SQL on the cache in the AI queue: \(cacheSQL)")
     }

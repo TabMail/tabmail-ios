@@ -1433,18 +1433,19 @@ extension AICacheUpdatedAtEncodingMigrationTests {
         AppDatabase.registerAllMigrations(on: &migrator)
         try migrator.migrate(db, upTo: "v94_addDraftServerCopyNamesParent")
         let stamp = Int64(Date().timeIntervalSince1970)
+        // Written as SQL with only the columns the table has at v94: the model also carries
+        // columns that later migrations add, so inserting it here would name missing columns.
         try db.write { conn in
-            var cache = MessageAICache(key: "acc:INBOX:message@example.com", rfc822MessageId: "message@example.com")
-            cache.summaryBlurb = "kept summary"
-            cache.summaryTodos = "kept todos"
-            cache.actionTag = .reply
-            cache.cachedReply = "kept reply"
-            cache.replyGeneratedAt = Date(timeIntervalSince1970: Double(stamp))
-            cache.reminderDate = "2099-01-01"
-            cache.reminderTime = "09:00"
-            cache.reminderContent = "kept reminder"
-            try cache.insert(conn)
-            try conn.execute(sql: "UPDATE messageAICache SET updatedAt = ?", arguments: [stamp])
+            try conn.execute(sql: """
+                INSERT INTO messageAICache
+                    (key, rfc822MessageId, summaryBlurb, summaryTodos, actionTag, cachedReply,
+                     replyGeneratedAt, reminderDate, reminderTime, reminderContent, updatedAt)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [
+                    "acc:INBOX:message@example.com", "message@example.com", "kept summary", "kept todos",
+                    ActionTag.reply.rawValue, "kept reply", Date(timeIntervalSince1970: Double(stamp)),
+                    "2099-01-01", "09:00", "kept reminder", stamp,
+                ])
         }
         func otherColumns(_ conn: Database) throws -> [Row] {
             try Row.fetchAll(conn, sql: """
@@ -1807,8 +1808,8 @@ struct FolderIsFollowedMigrationTests {
 }
 
 /// A released app's schema, for `FolderIsFollowedMigrationTests`: the migrations registered
-/// after v112 that the release did NOT have yet, each with the column it adds. v112 itself is
-/// in neither release.
+/// after v112 that the release did NOT have yet, each with the column it adds. v112, v118 and
+/// v119 are in neither release.
 enum ReleasedMigrationState: String, CaseIterable, Sendable {
     case v1_11_7
     case v1_11_6
@@ -1822,9 +1823,15 @@ enum ReleasedMigrationState: String, CaseIterable, Sendable {
     var notYetApplied: [Step] {
         let v112 = Step(migration: "v112_addFolderIsFollowed", table: "folder", column: "isFollowed")
         let v117 = Step(migration: "v117_addOutboxOriginalChangesAtQueue", table: "outboxMessage", column: "originalChangesAtQueue")
+        // v118 adds one column to each of two tables under one ledger row.
+        let v118 = [
+            Step(migration: "v118_addUserTextMessage", table: "messageHeader", column: "userTextMessage"),
+            Step(migration: "v118_addUserTextMessage", table: "messageAICache", column: "userTextMessage"),
+        ]
+        let v119 = Step(migration: "v119_addMessageHeaderChatExtras", table: "messageHeader", column: "chatExtrasJSON")
         switch self {
-        case .v1_11_7: return [v112]
-        case .v1_11_6: return [v112, v117]
+        case .v1_11_7: return [v112] + v118 + [v119]
+        case .v1_11_6: return [v112, v117] + v118 + [v119]
         }
     }
 }

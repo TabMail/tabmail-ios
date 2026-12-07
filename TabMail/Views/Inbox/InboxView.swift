@@ -196,6 +196,9 @@ struct InboxView: View {
     @State private var agentCompose: AgentToolRouter.ComposeRequest?
     @State private var sideButtonsReady = true
     @Binding var selectedMessageId: String?
+    /// The email the Reply tag opened in the chat, whose AI Suggestion's card opens once it is ready
+    /// (`ChatReplyStart`); held by `MailNavigationView` beside the selection.
+    @Binding var replyStartId: String?
     /// Real navigation-stack push target for PROGRAMMATIC opens (chat
     /// email-pill taps only). Decoupled from `selectedMessageId` / this
     /// view's `List(selection:)` binding — a pill-opened message id is often
@@ -207,6 +210,10 @@ struct InboxView: View {
     /// rationale + on-device evidence. Bound through from `MailNavigationView`
     /// via `MailContentColumn` → `InboxColumnResolver`.
     @Binding var pushedMessageId: String?
+    /// An email this inbox opens shows beside it, not over it: the split view is expanded (regular
+    /// width, such as a Plus or Pro Max iPhone in landscape). `MailNavigationView` sets it from
+    /// its own size class, read outside the split view's columns.
+    let emailsOpenBeside: Bool
     @Environment(NavigationStore.self) private var navigationStore
     @Environment(\.hasTabMailSession) private var hasTabMailSession
     /// Hides the trial-ended row's Feedback button once an answer was sent.
@@ -221,20 +228,52 @@ struct InboxView: View {
     @Environment(\.syncNow) private var syncNowEnv
 
     private var isInboxView: Bool { folders.contains { $0.role == .inbox } }
-    @State private var contactComposeRequest: MailtoRequest?
-    private var contactComposePresented: Binding<Bool> {
-        Binding(
-            get: { contactComposeRequest != nil },
-            set: { if !$0 { contactComposeRequest = nil } }
-        )
+    /// A new email asked for by a contact pill or a `mailto:` link while the list is on top: today's
+    /// compose or the new email's chat, decided as it arrives (`ChatNewEmailCover`).
+    @State private var newEmailCover: ChatNewEmailCover?
+    /// Where the list reports `isAnyListPresentation` for the detail column beside it (iPad).
+    @Environment(\.listPresentationWriter) private var listPresentationWriter
+
+    /// A sheet or cover the list itself has up (Search included). The list then takes no new-email
+    /// request: what is up is not replaced, and a second presentation from the list would not show.
+    private var isAnyListPresentation: Bool {
+        newEmailCover != nil
+            || showSearch
+            || viewModel.showCompose
+            || replyMessage != nil
+            || draftOpen != nil
+            || agentCompose != nil
+            || moveMessageId != nil
+            || moveThreadGroup != nil
+            || labelMenuMessage != nil
+            || showLabelFilterPicker
+    }
+    /// The inbox is on screen as its navigation says: no email is pushed over it. Its pill takes
+    /// the inbox chat's compose cards only then (ADR-IOS-053 Phase 2). Read from the pushed-email
+    /// bindings, not the page's appearance callbacks, which fire a disappear right after the page
+    /// appears in the collapsed split view and none when an email is pushed (ADR-IOS-054). In the
+    /// expanded split view an opened email shows beside the inbox, so the inbox stays on screen.
+    private var composeHostShown: Bool {
+        emailsOpenBeside || (selectedMessageId == nil && pushedMessageId == nil)
+    }
+    /// One of the inbox's own sheets, covers or alerts is up: its pill takes no compose card until
+    /// it closes, so a card never opens under it.
+    private var isAnyPresentation: Bool {
+        showSearch || labelMenuMessage != nil || showLabelFilterPicker
+            || moveMessageId != nil || moveThreadGroup != nil
+            || replyMessage != nil || draftOpen != nil || agentCompose != nil
+            || newEmailCover != nil || viewModel.showCompose || showUndoAlert
     }
 
-    init(title: String, folders: [Folder], selection: MailboxSelection, selectedMessageId: Binding<String?>, pushedMessageId: Binding<String?>) {
+    init(title: String, folders: [Folder], selection: MailboxSelection, selectedMessageId: Binding<String?>, pushedMessageId: Binding<String?>,
+         replyStartId: Binding<String?> = .constant(nil), emailsOpenBeside: Bool = false) {
         self.title = title
         self.folders = folders
         self.selection = selection
         self._selectedMessageId = selectedMessageId
         self._pushedMessageId = pushedMessageId
+        self._replyStartId = replyStartId
+        self.emailsOpenBeside = emailsOpenBeside
         // StateObject(wrappedValue:) is @autoclosure @escaping — the holder
         // (and its inner InboxViewModel) is constructed EXACTLY ONCE per
         // InboxView lifetime, even if the parent re-renders many times.
@@ -350,11 +389,22 @@ struct InboxView: View {
                     } else if DebugModeManager.isLoggingEnabled() {
                         BackgroundSyncLogger.logDebug("[DetailRender] drafts tap: header already gone, not presenting id=\(newId.prefix(40))")
                     }
+                } else if let newId = newValue, newId != selectedMessageId, ChatViewConfig.opensInChat {
+                    // The chat slides in once it is read (ios#1757): the row keeps its selected
+                    // look meanwhile, and a later tap drops this one.
+                    ChatOpenPreparation.shared.open(newId) { selectedMessageId = newId }
                 } else {
+                    if newValue == nil { ChatOpenPreparation.shared.cancel() }
                     selectedMessageId = newValue
                 }
             }
         )
+    }
+
+    /// The row shows as selected: its email is open, or its chat is being read to open
+    /// (`ChatOpenPreparation`).
+    private func showsSelected(_ id: String) -> Bool {
+        selectedMessageId == id || ChatOpenPreparation.shared.pendingId == id
     }
 
     @State private var showUndoAlert = false
@@ -386,6 +436,9 @@ struct InboxView: View {
     /// migration + Drafts sync while compose is open, so the presentation must
     /// never depend on re-fetching it.
     @State private var draftOpen: DraftOpenRequest?
+    /// A new email the compose button started as a chat (chat view on): pushed on the inbox's
+    /// navigation, with its own Back.
+    @State private var newEmail: ChatNewThreadModel?
     private var archiveOldEmailsTip = ArchiveOldEmailsTip()
     private var enableInboxPushTip = EnableInboxPushTip()
     private var undoService: UndoService { UndoService.shared }
@@ -630,7 +683,11 @@ struct InboxView: View {
                 if !DemoModeStore.shared.hidesAIContent {
                     DynamicIslandChat(isExpanded: $chatExpanded, isInputFocused: $chatInputFocused, isWorking: $chatWorking, onAgentReply: { text in
                         showAgentToast(text, sessionKey: "inbox")
-                    })
+                    }, onAgentCompose: { req in
+                        guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return }
+                        agentCompose = req
+                    },
+                    composeHostCovered: isAnyPresentation, composeHostShown: composeHostShown)
                 }
 
                 if !chatExpanded && sideButtonsReady {
@@ -692,8 +749,8 @@ struct InboxView: View {
                 // touch to the newly pushed action.
                 .id(action.id)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .padding(.bottom, -12)
             }
             // Agent reply toast — tapping deep-links to the relevant chat
             if let toast = agentToast {
@@ -706,8 +763,8 @@ struct InboxView: View {
                 }
                 .buttonStyle(.plain)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .padding(.bottom, -12)
             }
             // Refused Drafts deletion notice (#147) — same presentation as the
             // agent toast; tapping only dismisses.
@@ -720,8 +777,8 @@ struct InboxView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("draft-delete-refused-notice")
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .padding(.bottom, -12)
             }
         }
         .background(Color(.systemBackground))
@@ -756,28 +813,29 @@ struct InboxView: View {
         }
         .modifier(CollapseChatOnNavigateModifier(chatExpanded: $chatExpanded))
         .onReceive(NotificationCenter.default.publisher(for: .contactPillComposeTapped).receive(on: DispatchQueue.main)) { notification in
-            // When MessageDetailView is pushed (selectedMessageId != nil), let
-            // its listener handle the compose so we don't present two covers.
-            guard selectedMessageId == nil else { return }
+            // One screen takes each request, the one on top: an email opened over the list, by a
+            // row (`selectedMessageId`) or an email pill (`pushedMessageId`), takes it itself, its
+            // chat or its email screen, and so does an email opened in Search. While the new email its
+            // compose button pushed is open (`newEmail`), or with a sheet or cover of its own up
+            // (`isAnyListPresentation`), the list takes none: a new email being written is not covered.
+            // Nor while a compose, a draft or a preview is up anywhere (`composeOrPreviewIsUp`).
+            guard selectedMessageId == nil, pushedMessageId == nil, newEmail == nil, !isAnyListPresentation,
+                  !ChatNewEmailCover.composeOrPreviewIsUp else { return }
             guard let request = MailtoRequest.from(userInfo: notification.userInfo) else { return }
             withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
                 chatExpanded = false
             }
-            contactComposeRequest = request
-            BackgroundSyncLogger.logDebug("[DynamicIslandChat] Contact pill compose: \(request.to.first ?? "")")
+            newEmailCover = .make(
+                request: request, opensInChat: ChatViewConfig.opensInChat, signedIn: hasTabMailSession,
+                chatAccount: viewModel.primaryAccount, composeAccount: viewModel.primaryAccount)
+            // Without the request's recipients: the log is kept on the device and can be shared.
+            BackgroundSyncLogger.logDebug("[DynamicIslandChat] Contact pill compose")
         }
-        .fullScreenCover(isPresented: contactComposePresented) {
-            if let request = contactComposeRequest {
-                ComposeView(
-                    account: viewModel.primaryAccount,
-                    prefillTo: request.to,
-                    prefillCc: request.cc.isEmpty ? nil : request.cc,
-                    prefillBcc: request.bcc.isEmpty ? nil : request.bcc,
-                    prefillSubject: request.subject,
-                    prefillBody: request.body
-                )
-            }
-        }
+        .fullScreenCover(item: $newEmailCover) { ChatNewEmailCoverView(cover: $0) }
+        // The detail column beside the list is behind whatever the list has up. Written only as
+        // that changes, never on disappearing: a screen pushed over the list while Search is up
+        // (a notification tap, an email pill in Search's email) hides the list, not its Search.
+        .onChange(of: isAnyListPresentation, initial: true) { _, up in listPresentationWriter?.isUp = up }
         .toolbarVisibility(chatExpanded && chatInputFocused ? .hidden : .automatic, for: .navigationBar)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -842,7 +900,7 @@ struct InboxView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 ComposeToolbarButton(onNewCompose: {
                     collapseChat()
-                    viewModel.showCompose = true
+                    startNewEmail()
                 })
                 .tutorialLockedNavigation()
                 .transaction { $0.disablesAnimations = true }
@@ -850,6 +908,9 @@ struct InboxView: View {
         }
         .fullScreenCover(isPresented: $vm.showCompose) {
             ComposeView(account: viewModel.primaryAccount)
+        }
+        .navigationDestination(item: $newEmail) { model in
+            ChatNewThreadView(model: model)
         }
         .sheet(isPresented: Binding(
             get: { moveMessageId != nil || moveThreadGroup != nil },
@@ -863,14 +924,11 @@ struct InboxView: View {
         .fullScreenCover(item: $draftOpen) { open in
             DraftComposePresenter(source: open.source)
         }
+        // The inbox chat's own compose cards, taken by its pill (ADR-IOS-053 Phase 2).
         .fullScreenCover(item: $agentCompose) { req in
-            composeViewForAgentRequest(req)
-        }
-        .onChange(of: AgentToolRouter.shared.pendingCompose?.id) { _, newId in
-            if newId != nil {
-                agentCompose = AgentToolRouter.shared.pendingCompose
-                AgentToolRouter.shared.pendingCompose = nil
-            }
+            // A new email opens from the account the tool signed its body as
+            // (`ComposeRequest.fromAccountId`, checked by `canOpen` as the card was taken).
+            req.composeView(account: navigationStore.accounts.first { $0.id == req.fromAccountId }, onOutcome: req.onOutcome)
         }
         .onReceive(NotificationCenter.default.publisher(for: .agentSessionDidFinish).receive(on: DispatchQueue.main)) { notification in
             guard let sessionKey = notification.userInfo?["sessionKey"] as? String else { return }
@@ -878,7 +936,8 @@ struct InboxView: View {
                 showAgentToast(response, sessionKey: sessionKey)
             }
         }
-        .sheet(isPresented: $showSearch) {
+        // Search can open a chat, and so a bubble's Undo: its outcome is presented at the top level.
+        .chatModalSheet(isPresented: $showSearch) {
             SearchView(folders: folders, scopeTitle: title)
         }
         .sheet(item: $labelMenuMessage) { message in
@@ -974,6 +1033,8 @@ struct InboxView: View {
             dismissedMessages: $dismissedMessages,
             swipeFadingMessages: $swipeFadingMessages))
         .onDisappear {
+            // The list went away while a chat was read to open: that open is dropped (ios#1757).
+            ChatOpenPreparation.shared.cancel()
             let detailPushed: Bool = selectedMessageId != nil || pushedMessageId != nil
             BackgroundSyncLogger.logInbox("[\(viewModel.instanceTag)] InboxView.onDisappear sideButtonsReady=\(sideButtonsReady) chatExpanded=\(chatExpanded) selection=\(String(describing: selection)) detailPushed=\(detailPushed)")
             // Only hide the side buttons when a detail view is actually being
@@ -1086,6 +1147,17 @@ struct InboxView: View {
         }
     }
 
+    /// The compose button: with the chat view on and signed in to TabMail, a new email starts as
+    /// an empty chat; otherwise today's compose. The setting and the session are read once, at the tap.
+    private func startNewEmail() {
+        switch ChatNewThreadRoute.newEmail(opensInChat: ChatViewConfig.opensInChat, signedIn: hasTabMailSession) {
+        case .newThread:
+            newEmail = ChatNewThreadModel(account: viewModel.primaryAccount)
+        case .compose:
+            viewModel.showCompose = true
+        }
+    }
+
     private func collapseChat() {
         if chatExpanded {
             withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
@@ -1109,10 +1181,17 @@ struct InboxView: View {
     private func handleAgentToastTap(_ payload: AgentToastPayload) {
         let sessionKey = payload.sessionKey ?? "inbox"
         switch AgentToastPayload.destination(forSessionKey: sessionKey) {
-        case .message(let accountId, let stableId):
-            // Message-detail session — navigate to the message with chat open.
+        case .thread(let threadKey):
+            // An email's chat — open the thread's newest email with the chat open.
             Task {
-                guard let messageId = try? await lookupMessageId(accountId: accountId, stableId: stableId) else { return }
+                let messageId: String?
+                do {
+                    messageId = try await AppDatabase.dbPool.read { db in try ChatThreadKey.newestMessageId(of: threadKey, db: db) }
+                } catch {
+                    BackgroundSyncLogger.logDebug("[InboxView] Agent toast thread lookup failed: \(error)")
+                    return
+                }
+                guard let messageId else { return }
                 // If already viewing this message, just reload + open chat.
                 // If different, navigate first (view creation triggers .task { loadBody() }).
                 if selectedMessageId != messageId {
@@ -1144,40 +1223,6 @@ struct InboxView: View {
                 chatExpanded = true
             }
         }
-    }
-
-    /// Look up a message's current GRDB PK by accountId + stableId.
-    private func lookupMessageId(accountId: String, stableId: String) async throws -> String? {
-        try await AppDatabase.dbPool.read { db in
-            try Self.resolveMessageIdByStableId(accountId: accountId, stableId: stableId, db: db)
-        }
-    }
-
-    /// The RFC arm of the agent-toast lookup, named so plan coverage executes
-    /// production SQL. The provider-messageId fallback remains separately expressed.
-    nonisolated static let stableIdRfcLookupSQL = """
-        SELECT * FROM messageHeader INDEXED BY messageHeader_rfc822MessageId
-        WHERE accountId = ? AND rfc822MessageId = ?
-        ORDER BY id ASC
-        LIMIT 1
-        """
-
-    nonisolated static func resolveMessageIdByStableId(
-        accountId: String, stableId: String, db: Database
-    ) throws -> String? {
-        // Try rfc822MessageId first (IMAP stableId)
-        let normalized = EmailFilter.normalizeMessageId(stableId)
-        if let header = try MessageHeader.fetchOne(
-            db, sql: Self.stableIdRfcLookupSQL, arguments: [accountId, normalized]) {
-            return header.id
-        }
-        // Try messageId (Gmail/Exchange)
-        if let header = try MessageHeader
-            .filter(Column("accountId") == accountId && Column("messageId") == stableId)
-            .fetchOne(db) {
-            return header.id
-        }
-        return nil
     }
 
     private func dismissAgentToast() {
@@ -1240,15 +1285,11 @@ struct InboxView: View {
 
                 // Thread header row
                 ZStack {
-                    // Skip the invisible NavigationLink for drafts rows —
-                    // `listSelectionBinding` redirects drafts taps to a
-                    // fullScreenCover. Leaving the NavigationLink in place
-                    // would still push the detail column in parallel,
-                    // stranding the user there when the cover dismisses.
-                    if !isDraftsContext {
-                        NavigationLink(value: snapshot.id) { EmptyView() }
-                            .opacity(0)
-                    }
+                    // No NavigationLink in the row: the list's selection (the row's tag, through
+                    // `listSelectionBinding`) is the row's only open. A hidden link wrote the same
+                    // selection a second time on each tap, which restarted the chat's read, and on
+                    // iPhone it began the push before the read had ended, so the chat's header came
+                    // into the bar only as the push ended (ADR-IOS-114).
                     MessageRowView(
                         message: snapshot, threadInfo: isExpanded ? nil : group.displayInfo,
                         onTagAction: { executeTaggedAction(snapshot, group: isExpanded ? nil : group, expandedGroup: isExpanded && group.isThread ? group : nil) },
@@ -1259,7 +1300,8 @@ struct InboxView: View {
                                 viewModel.toggleThreadExpansion(group.id)
                             }
                         },
-                        showsRecipientInsteadOfSender: isUserAuthoredFolder
+                        showsRecipientInsteadOfSender: isUserAuthoredFolder,
+                        isDraftsFolder: isDraftsContext
                     )
                 }
                 .compositingGroup()
@@ -1334,7 +1376,18 @@ struct InboxView: View {
                         TutorialLockedSwipeButton()
                     } else {
                         Button {
-                            viewModel.toggleRead(snapshot.id)
+                            // With the chat view on, Read reads the whole collapsed chat,
+                            // as opening it does; otherwise the email and its copies toggle.
+                            if let ids = ChatSwipe.inboxReadIds(
+                                rowIsRead: snapshot.isRead, memberIds: group.members.map(\.id),
+                                collapsedThread: group.isThread && !isExpanded,
+                                chatActive: ChatViewConfig.isActive) {
+                                viewModel.markRead(ids)
+                            } else {
+                                for id in ChatSwipe.inboxToggleIds(row: snapshot, members: group.members) {
+                                    viewModel.toggleRead(id)
+                                }
+                            }
                         } label: {
                             Label(
                                 snapshot.isRead ? "Unread" : "Read",
@@ -1360,7 +1413,9 @@ struct InboxView: View {
                 }
                 .listRowInsets(EdgeInsets(top: 12, leading: 8, bottom: 12, trailing: 16))
                 .modifier(MessageRowBackgroundModifier(
-                    members: group.members.map { ($0.accountId, $0.stableId) },
+                    threadKeys: group.members.map {
+                        ChatThreadKey.key(accountId: $0.accountId, id: $0.id, computedThreadId: $0.computedThreadId)
+                    },
                     isThreadExpanded: isExpanded
                 ))
                 .listRowSeparator(isExpanded ? .hidden : .automatic, edges: .bottom)
@@ -1370,10 +1425,6 @@ struct InboxView: View {
                 if group.isThread && isExpanded {
                     ForEach(group.members.filter { $0.id != snapshot.id && !dismissedMessages.contains($0.id) }) { child in
                         ZStack {
-                            if !isDraftsContext {
-                                NavigationLink(value: child.id) { EmptyView() }
-                                    .opacity(0)
-                            }
                             VStack(spacing: 0) {
                                 Color(.secondarySystemFill)
                                     .frame(height: 0.5)
@@ -1435,7 +1486,9 @@ struct InboxView: View {
                                 TutorialLockedSwipeButton()
                             } else {
                                 Button {
-                                    viewModel.toggleRead(child.id)
+                                    for id in ChatSwipe.inboxToggleIds(row: child, members: group.members) {
+                                        viewModel.toggleRead(id)
+                                    }
                                 } label: {
                                     Label(
                                         child.isRead ? "Unread" : "Read",
@@ -1508,24 +1561,21 @@ struct InboxView: View {
                 let fadeTop = effectiveTag != nil && prevTag != effectiveTag
                 let fadeBottom = effectiveTag != nil && nextTag != effectiveTag
                 ZStack {
-                    if !isDraftsContext {
-                        NavigationLink(value: snapshot.id) { EmptyView() }
-                            .opacity(0)
-                    }
-                    TriageRowView(message: snapshot, isSelected: selectedMessageId == snapshot.id,
+                    TriageRowView(message: snapshot, isSelected: showsSelected(snapshot.id),
+                                  isDraftsFolder: isDraftsContext,
                                   fadeTop: fadeTop, fadeBottom: fadeBottom,
                                   prevTag: prevTag, nextTag: nextTag,
                                   onStripeAction: { executeTaggedAction(snapshot) },
                                   onRetag: { tag in viewModel.applyManualTag(snapshot.id, tag: tag) })
                 }
                 .compositingGroup()
-                .agentWorkingGlow(active: ActiveAgentTracker.shared.isMessageWorking(
-                    accountId: snapshot.accountId, stableId: snapshot.stableId
-                ))
+                .agentWorkingGlow(active: ActiveAgentTracker.shared.isThreadWorking(ChatThreadKey.key(
+                    accountId: snapshot.accountId, id: snapshot.id, computedThreadId: snapshot.computedThreadId
+                )))
                 .opacity(swipeFadingMessages.contains(snapshot.id) ? 0 : 1)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(
-                    triageRowBackground(tag: effectiveTag, isSelected: selectedMessageId == snapshot.id,
+                    triageRowBackground(tag: effectiveTag, isSelected: showsSelected(snapshot.id),
                                         fadeTop: fadeTop, fadeBottom: fadeBottom,
                                         prevTag: prevTag, nextTag: nextTag)
                 )
@@ -1693,6 +1743,25 @@ struct InboxView: View {
         TutorialCoordinator.shared.discovered(.tagTap)
         switch tag {
         case .reply:
+            // In the chat view the Reply tag opens the chat and its AI Suggestion's card, as a
+            // tap on the suggestion does, once it is ready (`ChatReplyStart`); the chat marks
+            // emails read as they show.
+            if ChatViewConfig.opensInChat {
+                // Read first, as a row's tap (ios#1757): both are set only by the open that wins,
+                // the request first, so a dropped tap leaves no request behind.
+                let id = snapshot.id
+                guard selectedMessageId != id else {
+                    // Its chat is already open: it asks again (`ChatReplyStart`), nothing to read.
+                    ChatOpenPreparation.shared.cancel()
+                    replyStartId = id
+                    break
+                }
+                ChatOpenPreparation.shared.open(id) {
+                    replyStartId = id
+                    selectedMessageId = id
+                }
+                break
+            }
             // Mark as read — user is actively dismissing (matches TB behavior).
             // Thread reply: set-read on every member so unread siblings don't linger.
             if let group, group.isThread {
@@ -2117,45 +2186,6 @@ struct InboxView: View {
             prefillCc: recipients.cc.isEmpty ? nil : recipients.cc
         )
     }
-
-    // MARK: - Agent Tool Compose
-
-    @ViewBuilder
-    private func composeViewForAgentRequest(_ req: AgentToolRouter.ComposeRequest) -> some View {
-        switch req.mode {
-        case .compose:
-            // The account the tool signed the AI-written body as.
-            ComposeView(
-                suggestedBody: req.body,
-                account: req.account,
-                prefillTo: req.to,
-                prefillCc: req.cc,
-                prefillBcc: req.bcc,
-                prefillSubject: req.subject,
-                onAgentOutcome: req.onOutcome
-            )
-        case .reply:
-            ComposeView(
-                replyTo: req.replyTo,
-                suggestedBody: req.body,
-                isReplyAll: req.isReplyAll,
-                prefillTo: req.to.isEmpty ? nil : req.to,
-                prefillCc: req.cc.isEmpty ? nil : req.cc,
-                prefillBcc: req.bcc.isEmpty ? nil : req.bcc,
-                onAgentOutcome: req.onOutcome
-            )
-        case .forward:
-            ComposeView(
-                replyTo: req.replyTo,
-                suggestedBody: req.body,
-                isForward: true,
-                prefillTo: req.to,
-                prefillCc: req.cc,
-                prefillBcc: req.bcc,
-                onAgentOutcome: req.onOutcome
-            )
-        }
-    }
 }
 
 // MARK: - Move Folder Picker
@@ -2331,7 +2361,8 @@ struct AgentToastPayload {
 
 /// Where a tapped agent completion toast sends the user.
 enum AgentToastDestination: Equatable {
-    case message(accountId: String, stableId: String)
+    /// An email's chat: the thread's key (`ChatThreadKey`).
+    case thread(key: String)
     case composeDraft(draftId: String)
     /// Inbox session, or a key no live decoder recognises.
     case chatPill
@@ -2354,12 +2385,10 @@ extension AgentToastPayload {
     /// the pre-existing safe landing spot for unknown keys: an undecodable key names
     /// no draft, and opening a presenter that instantly dismisses is worse than
     /// expanding the chat pill.
-    /// `@MainActor` only because `ActiveAgentTracker.messageStableId` inherits the
-    /// tracker's actor isolation; the decision itself touches no mutable state.
     @MainActor
     static func destination(forSessionKey sessionKey: String) -> AgentToastDestination {
-        if let parsed = ActiveAgentTracker.messageStableId(from: sessionKey) {
-            return .message(accountId: parsed.accountId, stableId: parsed.stableId)
+        if ChatThreadKey.parse(sessionKey) != nil {
+            return .thread(key: sessionKey)
         }
         if let parsed = ActiveAgentTracker.parseComposeSession(sessionKey) {
             return .composeDraft(draftId: parsed.draftId)
@@ -2371,12 +2400,13 @@ extension AgentToastPayload {
 /// Combined row background: agent glow (accent tint pulse) + thread expanded fill.
 /// Uses `.listRowBackground()` so the glow fills the entire row area including insets.
 private struct MessageRowBackgroundModifier: ViewModifier {
-    let members: [(accountId: String, stableId: String)]
+    /// The chat keys of the row's emails (ADR-IOS-114).
+    let threadKeys: [String]
     let isThreadExpanded: Bool
 
     func body(content: Content) -> some View {
         let sessions = ActiveAgentTracker.shared.workingSessions
-        let isAgentActive = members.contains { sessions.contains("msg:\($0.accountId):\($0.stableId)") }
+        let isAgentActive = threadKeys.contains { sessions.contains($0) }
 
         if isAgentActive {
             content.listRowBackground(AgentWorkingRowBackground(active: true))

@@ -6,12 +6,14 @@ import Foundation
 import GRDB
 
 /// Thread detection using union of ALL available signals:
-/// inReplyTo chain, References header, and native threadId.
+/// inReplyTo chain, References header, native threadId, and the local thread
+/// (`computedThreadId`, the key the list groups by).
 /// No subject-based fallback — messages without real thread links are standalone.
 enum ThreadDetection {
 
     /// Find related messages by collecting from ALL thread signals in parallel,
-    /// then deduplicating and sorting. No priority/fallback — pure union.
+    /// then deduplicating and sorting. No priority/fallback — pure union. Returns the whole
+    /// thread, with no length or depth limit.
     ///
     /// For a given message, any other message connected to it through one of the
     /// following is treated as related (direction-agnostic):
@@ -47,8 +49,29 @@ enum ThreadDetection {
     ///
     /// Messages whose `folderId` points at a Trash or Spam folder are excluded —
     /// deleted replies and junk should not reappear in thread bubbles. Applied as a
-    /// post-index row filter so the existing indexes still drive each lookup.
+    /// post-index row filter so the existing indexes still drive each lookup. The one exception:
+    /// the rows of the opened email's own `computedThreadId` in its own folder stay, so an email
+    /// opened from Trash or Spam shows what the list grouped with it there.
     static func findRelatedMessages(for msg: MessageHeader, in dbPool: DatabasePool) throws -> [MessageHeader] {
+        try related(to: msg, in: dbPool).messages
+    }
+
+    /// `findRelatedMessages`, and the ids its reference search reached: `msg` and every email,
+    /// copies included, linked to it through the five signals above, before the native
+    /// `threadId` members and the rows of its `computedThreadId` are added, less the emails across
+    /// a forward (`threadsAcrossForwards`).
+    /// The links are direction-agnostic, so the search reaches this same set from any of its ids: a
+    /// lookup started at one of them, with the same `threadId`, reaches the same linked emails (the
+    /// rows its `computedThreadId` adds can differ, when a linked email sits in another local
+    /// thread). The chat walk uses it to look each thread up once; an email across a forward is not
+    /// in it, so the walk looks its thread up from that email.
+    ///
+    /// `copies` are the rows the search found that `excludeCopies` left out of `messages`: other
+    /// copies of an email already shown (the opened one's included), in another folder or account.
+    /// Neither `messages` nor `copies` holds an email across a forward.
+    /// The chat shows each email once but acts on every row it loaded, each by its own id
+    /// (ADR-IOS-068 D4: a Message-ID is never mutation authority).
+    static func related(to msg: MessageHeader, in dbPool: DatabasePool) throws -> (messages: [MessageHeader], copies: [MessageHeader], linkedIds: Set<String>) {
         // Fetch trash + spam folder IDs once upfront. Typically one row each per
         // account, so this is a trivial read; the resulting set is closed over by
         // each sub-query below.
@@ -99,7 +122,6 @@ enum ThreadDetection {
                             && !seenIds.contains(Column("id"))
                             && !excludedFolderIds.contains(Column("folderId")))
                     .order(Column("date").desc)
-                    .limit(SyncConfig.threadQueryLimit)
                     .fetchAll(db)
 
                 // (2) + (4) Reverse + lateral via inReplyTo: messages whose inReplyTo is in L.
@@ -117,8 +139,7 @@ enum ThreadDetection {
                       AND id NOT IN (\(Self.placeholders(seen.count)))
                       AND folderId NOT IN (\(Self.placeholders(excluded.count)))
                     ORDER BY date DESC
-                    LIMIT ?
-                    """, arguments: StatementArguments(L + seen + excluded) + [SyncConfig.threadQueryLimit])
+                    """, arguments: StatementArguments(L + seen + excluded))
 
                 // (3) + (5) Reverse + lateral via References: messages whose References
                 // header contains any entry of L. The messageReference junction table is
@@ -130,7 +151,6 @@ enum ThreadDetection {
                     .filter(!seenIds.contains(Column("id"))
                             && !excludedFolderIds.contains(Column("folderId")))
                     .order(Column("date").desc)
-                    .limit(SyncConfig.threadQueryLimit)
                     .fetchAll(db)
 
                 return forward + inReplyToMatches + refMatches
@@ -146,10 +166,9 @@ enum ThreadDetection {
         // BFS: for each newly found message, expand their references too. This
         // rescues transitive connections — e.g., messages B and C both cite a
         // common ancestor A that does exist in the DB; B finds A directly, then
-        // expanding A finds C. Bounded by depth and result count.
-        var depth = 0
-        while !newlyFound.isEmpty, depth < 5, collected.count < SyncConfig.threadQueryLimit {
-            depth += 1
+        // expanding A finds C. It runs until the thread is complete: each round adds only emails
+        // not seen yet, so it ends after at most one round per email of the thread.
+        while !newlyFound.isEmpty {
             var nextRound: [MessageHeader] = []
             for found in newlyFound {
                 let expanded = try findConnected(rfc822MessageId: found.rfc822MessageId,
@@ -159,6 +178,7 @@ enum ThreadDetection {
             }
             newlyFound = nextRound
         }
+        let linkedIds = seenIds
 
         // Native threadId (Gmail/Exchange server-side threading). Synthetic "subj:"
         // ids (our IMAP fallback) are excluded — they would pull in every unrelated
@@ -167,14 +187,32 @@ enum ThreadDetection {
             let _ = add(try findByThreadId(threadId, excluding: msg, in: dbPool, excludedFolderIds: excludedFolderIds))
         }
 
-        if collected.isEmpty { return [] }
+        // The rows the list groups with `msg` (same `computedThreadId`, `ThreadGroupBuilder`): two
+        // emails of one conversation that name neither each other nor a common email still show
+        // together, as the list shows them (#1773). The thread id is the adopted chain thread, the
+        // native one or the email's own Message-ID, never a subject. The opened email's own folder
+        // stays in even when it is Trash or Spam, where the list grouped them; other Trash and Spam
+        // folders stay out. An email not stored yet has no thread and adds nothing.
+        if !msg.computedThreadId.isEmpty {
+            let _ = add(try findByComputedThreadId(msg.computedThreadId, excluding: msg, in: dbPool,
+                                                   excludedFolderIds: excludedFolderIds.subtracting([msg.folderId])))
+        }
 
-        // A forward's thread and its source's stay apart (ADR-IOS-043, forward split).
-        let kept = excludeAcrossForwards(collected, of: msg)
+        if collected.isEmpty { return ([], [], linkedIds) }
 
-        // Deduplicate cross-folder copies, sort by date, cap to limit.
+        // A forward's thread and its source's stay apart (ADR-IOS-043, forward split): the emails
+        // across a forward leave the shown emails, their copies and the reached ids alike, so the
+        // chat neither shows nor acts on them, and its walk looks their threads up on their own.
+        let acrossForwards = threadsAcrossForwards(collected, of: msg)
+        let kept = collected.filter { !acrossForwards.contains($0.computedThreadId) }
+        let leftOut = Set(collected.filter { acrossForwards.contains($0.computedThreadId) }.map(\.id))
+
+        // Deduplicate cross-folder copies, sort by date. The whole thread, however long: the chat
+        // shows every email of it, all the way back (ADR-IOS-114).
         let deduped = excludeCopies(kept, of: msg)
-        return Array(deduped.sorted { $0.date > $1.date }.prefix(SyncConfig.threadQueryLimit))
+        let shownIds = Set(deduped.map(\.id))
+        let copies = kept.filter { !shownIds.contains($0.id) }
+        return (deduped.sorted { $0.date > $1.date }, copies.sorted { $0.date > $1.date }, linkedIds.subtracting(leftOut))
     }
 
     /// The related emails on `msg`'s side of every forward among them.
@@ -191,8 +229,15 @@ enum ThreadDetection {
     /// its whole thread is left out (IOS-THREAD-002). An email not stored yet (opened
     /// from its notification before the merge) has no thread, so nothing is left out.
     static func excludeAcrossForwards(_ results: [MessageHeader], of msg: MessageHeader) -> [MessageHeader] {
+        let excluded = threadsAcrossForwards(results, of: msg)
+        guard !excluded.isEmpty else { return results }
+        return results.filter { !excluded.contains($0.computedThreadId) }
+    }
+
+    /// The `computedThreadId`s `excludeAcrossForwards` leaves out of `results`.
+    static func threadsAcrossForwards(_ results: [MessageHeader], of msg: MessageHeader) -> Set<String> {
         let own = msg.computedThreadId
-        guard !own.isEmpty else { return results }
+        guard !own.isEmpty else { return [] }
         let all = [msg] + results
         var threadByMessageId: [String: String] = [:]
         for header in all {
@@ -211,8 +256,7 @@ enum ThreadDetection {
                 }
             }
         }
-        guard !excluded.isEmpty else { return results }
-        return results.filter { !excluded.contains($0.computedThreadId) }
+        return excluded
     }
 
     /// Filter out copies of the same email that exist in different folders.
@@ -240,9 +284,24 @@ enum ThreadDetection {
                         && Column("id") != msg.id
                         && !excludedFolderIds.contains(Column("folderId")))
                 .order(Column("date").desc)
-                .limit(SyncConfig.threadQueryLimit)
                 .fetchAll(db)
         }
+    }
+
+    // MARK: - Signal: Local thread (the list's grouping key)
+
+    /// One seek on `messageHeader_computedThreadId`; the few Trash and Spam folders are left out of
+    /// the thread's rows afterwards, and the rows sorted here. No `ORDER BY date`, so the planner
+    /// has no date index to prefer over the seek (a walk of the whole table, as #1563 found for
+    /// In-Reply-To).
+    private static func findByComputedThreadId(_ computedThreadId: String, excluding msg: MessageHeader, in dbPool: DatabasePool, excludedFolderIds: Set<String>) throws -> [MessageHeader] {
+        let rows = try dbPool.read { db in
+            try MessageHeader.fetchAll(db, sql: """
+                SELECT * FROM messageHeader
+                WHERE computedThreadId = ? AND id != ?
+                """, arguments: [computedThreadId, msg.id])
+        }
+        return rows.filter { !excludedFolderIds.contains($0.folderId) }.sorted { $0.date > $1.date }
     }
 
     /// `count` comma-separated `?` placeholders for a SQL `IN` list.

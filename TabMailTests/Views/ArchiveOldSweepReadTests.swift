@@ -323,6 +323,7 @@ struct ArchiveOldSweepEntryPointReadTests {
         var readWindow: [String] = []
         let swept = await SettingsView.archiveOldMessages(
             inboxFolderIds: inboxFolderIds, archiveCutoff: now.addingTimeInterval(-14 * Self.day),
+            marksRead: AccountManager.markReadOnArchiveDeleteEnabled,
             beforeRead: { readStart = tape.count },
             afterRead: { readWindow = tape.since(readStart) })
 

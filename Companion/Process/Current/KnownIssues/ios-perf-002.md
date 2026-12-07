@@ -79,3 +79,16 @@ page as before, and the WAL checkpoint between pages is unchanged. The evict wai
 waited for `messageBody_staleEvict`. **Census:** this row's predicate is unchanged by the change (no `dbPool.write` site added
 or removed). Old against new, with write costs: `StaleBodyEvictPairProofTests`.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+## Amendment 2026-11-25: the AI cache purge after ADR-IOS-114 joined #1374
+
+`runPurgeExpiredAICache` is now `runPurgeOrphanedAICache` (ADR-IOS-078, note of 2026-11-25): the
+same synchronous batch helper `expireAICacheBatch`, bounded per batch by `SyncConfig.pruneChunkSize`,
+the same reads through `messageAICache_expiry`, and the same WAL checkpoint between batches. Its
+per-entry check is `aiCacheHasEmailSQL`, the same `messageHeader_rfc822MessageId` seek restricted to
+the entry's own account, and it runs in maintenance only, no longer after an AI queue drain. The
+maintenance pass then runs `runPurgeOrphanedChatFieldWords` (ADR-IOS-117): one synchronous
+pass-through write (`ChatFieldWords.purgeOrphans`) over the chats' unsent words, a table of one row
+per chat with unsent words. **Census:** this row's predicate gains that one `dbPool.write` site; no
+other site is added or removed.
+<!-- KNOWN-ISSUES-AMENDMENT-END -->

@@ -4,29 +4,14 @@
 
 import SwiftUI
 
-/// Part 3's source email: reports the open to the tutorial and shows the
-/// "There's your answer" card above it. One modifier entry, because the
+/// Part 3's source email: reports the open to the tutorial. Its card shows in the chat at
+/// Jordan's email; this detail opens from a bubble inside it. One modifier entry, because the
 /// message view's modifier chain is type-checker-budget-sensitive.
 struct TutorialMessageHost: ViewModifier {
     let message: MessageHeader?
-    let dismiss: DismissAction
-
-    private var isTutorialSource: Bool {
-        message?.accountId == DemoSeed.demoAccountId
-            && message?.messageId == DemoSeed.TutorialFixture.jordanFlights
-    }
 
     func body(content: Content) -> some View {
         content
-            .safeAreaInset(edge: .top) {
-                if TutorialCoordinator.shared.isRunning && isTutorialSource {
-                    TutorialCoachView(host: .message, onAction: { action in
-                        // "Next" continues in the inbox's chat.
-                        if action == .showMoreToAsk { dismiss() }
-                    })
-                    .padding(.vertical, 8)
-                }
-            }
             .task(id: message?.id) {
                 guard let message else { return }
                 TutorialCoordinator.shared.messageOpened(accountId: message.accountId, messageId: message.messageId)
@@ -79,6 +64,31 @@ struct TutorialInboxScroll: ViewModifier {
                 BackgroundSyncLogger.logDebug("[TutScroll] relayout container=\(Int(new.containerHeight)) content=\(Int(new.contentHeight)): rescroll")
                 proxy.scrollTo(id, anchor: .center)
             }
+    }
+}
+
+/// The chat view's last step: TabMail Settings' Chat View switch, ringed, under the step's
+/// card. Flipping it switches for real, so both views can be tried. Only the card's Finish
+/// (or Skip tutorial) closes it; the rest of Settings is not offered while the tutorial runs.
+struct TutorialChatViewSwitchSheet: View {
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("User Interface") {
+                    ChatViewToggleRow()
+                        .overlay {
+                            TutorialPulseRing(shape: RoundedRectangle(cornerRadius: 10), lineWidth: 2, outset: 4)
+                        }
+                }
+            }
+            .safeAreaInset(edge: .top) {
+                TutorialCoachView(host: .chatViewSwitch)
+                    .padding(.vertical, 8)
+            }
+            .navigationTitle("TabMail Settings")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .interactiveDismissDisabled()
     }
 }
 

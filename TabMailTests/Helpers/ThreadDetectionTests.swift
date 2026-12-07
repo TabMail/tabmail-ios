@@ -55,6 +55,7 @@ struct ThreadDetectionTests {
         inReplyTo: String? = nil,
         references: [String] = [],
         threadId: String? = nil,
+        computedThreadId: String = "",
         date: Date = Date(),
         folderId: String = "acc1:INBOX",
         folderPath: String = "INBOX",
@@ -70,6 +71,7 @@ struct ThreadDetectionTests {
         h.inReplyTo = inReplyTo.map { EmailFilter.normalizeMessageId($0) }
         h.referencesJSON = MessageHeader.encodeReferences(references.map { EmailFilter.normalizeMessageId($0) })
         h.threadId = threadId
+        h.computedThreadId = computedThreadId
         try pool.write { db in
             try h.insert(db)
             try ThreadUtils.insertMessageReferences(for: h, db: db)
@@ -263,6 +265,53 @@ struct ThreadDetectionTests {
         #expect(ids.contains("d@test.com"))
         #expect(ids.contains("e@test.com"))
         #expect(ids.contains("f@test.com"))
+    }
+
+    @Test("A long reply chain comes back whole, however many emails and rounds deep (the chat shows all of it)")
+    func longChainComesBackWhole() throws {
+        let (pool, directory) = try makePool()
+        defer { TestDatabaseTeardown.retire(pool: pool, directory: directory) }
+        try insertAccount(pool)
+        try insertFolder(pool)
+
+        // 120 emails, each replying to the one before: more than 100, and opened from the middle,
+        // 60 rounds from either end.
+        let now = Date()
+        let count = 120
+        var opened: MessageHeader?
+        for index in 0..<count {
+            let header = try insertHeader(
+                pool, messageId: "\(index)", rfc822MessageId: "<m\(index)@example.com>",
+                inReplyTo: index == 0 ? nil : "<m\(index - 1)@example.com>",
+                date: now.addingTimeInterval(Double(index - count) * 60))
+            if index == count / 2 { opened = header }
+        }
+        let related = try ThreadDetection.findRelatedMessages(for: try #require(opened), in: pool)
+
+        #expect(related.count == count - 1)
+        #expect(Set(related.map(\.messageId)) == Set((0..<count).map(String.init)).subtracting(["\(count / 2)"]))
+        #expect(related.map(\.date) == related.map(\.date).sorted(by: >), "newest first")
+    }
+
+    @Test("Every reply to one email comes back, however many")
+    func manyRepliesComeBack() throws {
+        let (pool, directory) = try makePool()
+        defer { TestDatabaseTeardown.retire(pool: pool, directory: directory) }
+        try insertAccount(pool)
+        try insertFolder(pool)
+
+        let now = Date()
+        let root = try insertHeader(pool, messageId: "root", rfc822MessageId: "<root@example.com>",
+                                    date: now.addingTimeInterval(-86_400))
+        let replies = 130
+        for index in 0..<replies {
+            _ = try insertHeader(pool, messageId: "r\(index)", rfc822MessageId: "<r\(index)@example.com>",
+                                 inReplyTo: "<root@example.com>", date: now.addingTimeInterval(Double(-index)))
+        }
+        let related = try ThreadDetection.findRelatedMessages(for: root, in: pool)
+
+        #expect(related.count == replies)
+        #expect(Set(related.map(\.messageId)) == Set((0..<replies).map { "r\($0)" }))
     }
 
     @Test("Forward chain from first message finds all replies")
@@ -1027,5 +1076,203 @@ struct ThreadDetectionTests {
         let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
         // B is trashed (excluded). C is discoverable only via B, so it stays hidden.
         #expect(related.isEmpty)
+    }
+
+    @Test("The rows left out as copies come back as copies: every row the search found is shown or a copy, none twice")
+    func copiesAreTheRowsLeftOut() throws {
+        let (pool, directory) = try makePool()
+        defer { TestDatabaseTeardown.retire(pool: pool, directory: directory) }
+        try insertAccount(pool)
+        try insertAccount(pool, id: "acc2")
+        try insertFolder(pool)
+        try insertFolder(pool, name: "Sent", path: "Sent", role: .sent)
+        try insertFolder(pool, accountId: "acc2")
+        try insertFolder(pool, name: "Spam", path: "Spam", role: .spam)
+
+        let now = Date()
+        let opened = try insertHeader(pool, messageId: "1", rfc822MessageId: "<root@test.com>",
+                                      date: now.addingTimeInterval(-7200))
+        // The opened email's own copy in the second account.
+        let openedCopy = try insertHeader(pool, messageId: "1", rfc822MessageId: "<root@test.com>",
+                                          date: now.addingTimeInterval(-7200),
+                                          folderId: "acc2:INBOX", accountId: "acc2")
+        // A reply filed twice: Sent, newest first so it is the one shown, and the Inbox.
+        let replySent = try insertHeader(pool, messageId: "2", rfc822MessageId: "<reply@test.com>",
+                                         inReplyTo: "<root@test.com>", date: now.addingTimeInterval(-3600),
+                                         folderId: "acc1:Sent", folderPath: "Sent")
+        let replyInbox = try insertHeader(pool, messageId: "3", rfc822MessageId: "<reply@test.com>",
+                                          inReplyTo: "<root@test.com>", date: now.addingTimeInterval(-3601))
+        // A copy in Spam is no row of the thread's.
+        let _ = try insertHeader(pool, messageId: "4", rfc822MessageId: "<reply@test.com>",
+                                 inReplyTo: "<root@test.com>", date: now.addingTimeInterval(-3600),
+                                 folderId: "acc1:Spam", folderPath: "Spam")
+
+        let related = try ThreadDetection.related(to: opened, in: pool)
+        #expect(related.messages.map(\.id) == [replySent.id])
+        #expect(Set(related.copies.map(\.id)) == [openedCopy.id, replyInbox.id])
+    }
+
+    @Test("A forward's thread and its source's stay apart in the chat's lookup: no email, copy or reached id across the forward, so no chat key of the other thread")
+    func relatedKeepsEachSideOfAForward() throws {
+        let (pool, directory) = try makePool()
+        defer { TestDatabaseTeardown.retire(pool: pool, directory: directory) }
+        try insertAccount(pool)
+        try insertAccount(pool, id: "acc2")
+        try insertFolder(pool)
+        try insertFolder(pool, accountId: "acc2")
+
+        let now = Date()
+        let source = try insertHeaderWithComputedThreadId(
+            pool, messageId: "1", subject: "Plans", rfc822MessageId: "<a-source@example.com>",
+            date: now.addingTimeInterval(-7200))
+        let sourceCopy = try insertHeaderWithComputedThreadId(
+            pool, messageId: "1", subject: "Plans", rfc822MessageId: "<a-source@example.com>",
+            date: now.addingTimeInterval(-7200), folderId: "acc2:INBOX", accountId: "acc2")
+        let reply = try insertHeaderWithComputedThreadId(
+            pool, messageId: "2", subject: "Re: Plans", rfc822MessageId: "<b-reply@example.com>",
+            inReplyTo: "<a-source@example.com>", references: ["<a-source@example.com>"],
+            date: now.addingTimeInterval(-5400))
+        let forward = try insertHeaderWithComputedThreadId(
+            pool, messageId: "3", subject: "Fwd: Plans", rfc822MessageId: "<f-forward@example.com>",
+            references: ["<a-source@example.com>"], date: now.addingTimeInterval(-3600))
+        let forwardCopy = try insertHeaderWithComputedThreadId(
+            pool, messageId: "3", subject: "Fwd: Plans", rfc822MessageId: "<f-forward@example.com>",
+            references: ["<a-source@example.com>"], date: now.addingTimeInterval(-3600),
+            folderId: "acc2:INBOX", accountId: "acc2")
+        let forwardReply = try insertHeaderWithComputedThreadId(
+            pool, messageId: "4", subject: "Re: Fwd: Plans", rfc822MessageId: "<r-forward-reply@example.com>",
+            inReplyTo: "<f-forward@example.com>", references: ["<a-source@example.com>", "<f-forward@example.com>"],
+            date: now.addingTimeInterval(-1800))
+        #expect(forward.computedThreadId != source.computedThreadId, "control: the forward starts its own thread")
+        #expect(Set([reply, sourceCopy].map(\.computedThreadId)) == [source.computedThreadId], "control: the source's side")
+        #expect(Set([forwardReply, forwardCopy].map(\.computedThreadId)) == [forward.computedThreadId], "control: the forward's side")
+
+        let sourceSide: Set<String> = [source.id, sourceCopy.id, reply.id]
+        let forwardSide: Set<String> = [forward.id, forwardCopy.id, forwardReply.id]
+
+        let fromSource = try ThreadDetection.related(to: source, in: pool)
+        #expect(fromSource.messages.map(\.id) == [reply.id])
+        #expect(fromSource.copies.map(\.id) == [sourceCopy.id])
+        #expect(fromSource.linkedIds.isDisjoint(with: forwardSide), "reached across the forward: \(fromSource.linkedIds.intersection(forwardSide))")
+        #expect(fromSource.linkedIds.isSuperset(of: sourceSide), "control: the source's side is reached")
+        let sourceKeys = Set([source, sourceCopy, reply].map { ChatThreadKey.key(for: $0) })
+        let forwardKeys = Set([forward, forwardCopy, forwardReply].map { ChatThreadKey.key(for: $0) })
+        let sourceChat = Set(ThreadChatReader.keys(about: source, members: fromSource.messages + fromSource.copies))
+        let crossedFromSource = sourceChat.intersection(forwardKeys)
+        #expect(crossedFromSource.isEmpty, "the source's chat merges no chat of the forward's thread: \(sourceChat)")
+
+        let fromForward = try ThreadDetection.related(to: forward, in: pool)
+        #expect(fromForward.messages.map(\.id) == [forwardReply.id])
+        #expect(fromForward.copies.map(\.id) == [forwardCopy.id])
+        #expect(fromForward.linkedIds.isDisjoint(with: sourceSide), "reached across the forward: \(fromForward.linkedIds.intersection(sourceSide))")
+        #expect(fromForward.linkedIds.isSuperset(of: forwardSide), "control: the forward's side is reached")
+        let forwardChat = Set(ThreadChatReader.keys(about: forward, members: fromForward.messages + fromForward.copies))
+        let crossedFromForward = forwardChat.intersection(sourceKeys)
+        #expect(crossedFromForward.isEmpty, "the forward's chat merges no chat of the source's thread: \(forwardChat)")
+    }
+
+    // MARK: - The list's grouping (computedThreadId)
+
+    @Test("An email the list groups with the opened one is in its thread though neither names the other, and is not a reached id")
+    func listGroupJoinsTheThread() throws {
+        let (pool, directory) = try makePool()
+        defer { TestDatabaseTeardown.retire(pool: pool, directory: directory) }
+        try insertAccount(pool)
+        try insertFolder(pool)
+
+        let now = Date()
+        // Two emails of one conversation: different Message-IDs, no In-Reply-To or References,
+        // no provider thread id, one local thread (as an email that linked them, since gone, left it).
+        let opened = try insertHeader(pool, messageId: "1", rfc822MessageId: "<group-a@example.com>",
+                                      computedThreadId: "group-root@example.com",
+                                      date: now.addingTimeInterval(-3600))
+        let other = try insertHeader(pool, messageId: "2", rfc822MessageId: "<group-b@example.com>",
+                                     computedThreadId: "group-root@example.com", date: now)
+        let _ = try insertHeader(pool, messageId: "3", rfc822MessageId: "<elsewhere@example.com>",
+                                 computedThreadId: "another-root@example.com", date: now)
+
+        let related = try ThreadDetection.related(to: opened, in: pool)
+        #expect(related.messages.map(\.id) == [other.id])
+        #expect(related.copies.isEmpty)
+        #expect(related.linkedIds == [opened.id], "a row reached only through the local thread is looked up itself by the chat walk")
+    }
+
+    @Test("Opened from Spam, the email the list grouped with it there shows; another account's Spam and the Trash stay out")
+    func listGroupInTheOpenedSpamFolder() throws {
+        let (pool, directory) = try makePool()
+        defer { TestDatabaseTeardown.retire(pool: pool, directory: directory) }
+        try insertAccount(pool)
+        try insertAccount(pool, id: "acc2")
+        try insertFolder(pool, name: "Spam", path: "Spam", role: .spam)
+        try insertFolder(pool, name: "Trash", path: "Trash", role: .trash)
+        try insertFolder(pool, name: "Spam", path: "Spam", role: .spam, accountId: "acc2")
+
+        let now = Date()
+        // Two different emails the provider put in one conversation (one per alias), both in Spam.
+        let opened = try insertHeader(pool, messageId: "1", rfc822MessageId: "<alias-one@example.com>",
+                                      threadId: "provider-thread-1", computedThreadId: "provider-thread-1",
+                                      date: now.addingTimeInterval(-60), folderId: "acc1:Spam", folderPath: "Spam")
+        let other = try insertHeader(pool, messageId: "2", rfc822MessageId: "<alias-two@example.com>",
+                                     threadId: "provider-thread-1", computedThreadId: "provider-thread-1",
+                                     date: now, folderId: "acc1:Spam", folderPath: "Spam")
+        let _ = try insertHeader(pool, messageId: "3", rfc822MessageId: "<trashed@example.com>",
+                                 threadId: "provider-thread-1", computedThreadId: "provider-thread-1",
+                                 date: now, folderId: "acc1:Trash", folderPath: "Trash")
+        let _ = try insertHeader(pool, messageId: "4", rfc822MessageId: "<other-account@example.com>",
+                                 computedThreadId: "provider-thread-1",
+                                 date: now, folderId: "acc2:Spam", folderPath: "Spam", accountId: "acc2")
+
+        let related = try ThreadDetection.related(to: opened, in: pool)
+        #expect(related.messages.map(\.id) == [other.id])
+        #expect(related.copies.isEmpty)
+    }
+
+    @Test("Opened from the Inbox, emails of its thread in Spam or Trash stay out")
+    func listGroupLeavesSpamAndTrashOutOfAnInboxOpen() throws {
+        let (pool, directory) = try makePool()
+        defer { TestDatabaseTeardown.retire(pool: pool, directory: directory) }
+        try insertAccount(pool)
+        try insertFolder(pool)
+        try insertFolder(pool, name: "Spam", path: "Spam", role: .spam)
+        try insertFolder(pool, name: "Trash", path: "Trash", role: .trash)
+
+        let now = Date()
+        let opened = try insertHeader(pool, messageId: "1", rfc822MessageId: "<inbox-one@example.com>",
+                                      computedThreadId: "group-root@example.com", date: now.addingTimeInterval(-60))
+        let _ = try insertHeader(pool, messageId: "2", rfc822MessageId: "<junk@example.com>",
+                                 computedThreadId: "group-root@example.com",
+                                 date: now, folderId: "acc1:Spam", folderPath: "Spam")
+        let _ = try insertHeader(pool, messageId: "3", rfc822MessageId: "<deleted@example.com>",
+                                 computedThreadId: "group-root@example.com",
+                                 date: now, folderId: "acc1:Trash", folderPath: "Trash")
+
+        let related = try ThreadDetection.related(to: opened, in: pool)
+        #expect(related.messages.isEmpty)
+        #expect(related.copies.isEmpty)
+    }
+
+    @Test("Two rows of one grouped email (another folder, another account) show once: the newest shown, the other a copy")
+    func listGroupCopiesStayCopies() throws {
+        let (pool, directory) = try makePool()
+        defer { TestDatabaseTeardown.retire(pool: pool, directory: directory) }
+        try insertAccount(pool)
+        try insertAccount(pool, id: "acc2")
+        try insertFolder(pool)
+        try insertFolder(pool, accountId: "acc2")
+
+        let now = Date()
+        let opened = try insertHeader(pool, messageId: "1", rfc822MessageId: "<group-a@example.com>",
+                                      computedThreadId: "group-root@example.com",
+                                      date: now.addingTimeInterval(-3600))
+        // The older copy is stored first, so only the date order makes the newer one the shown one.
+        let copy = try insertHeader(pool, messageId: "2", rfc822MessageId: "<group-b@example.com>",
+                                    computedThreadId: "group-root@example.com", date: now.addingTimeInterval(-1),
+                                    folderId: "acc2:INBOX", accountId: "acc2")
+        let shown = try insertHeader(pool, messageId: "2", rfc822MessageId: "<group-b@example.com>",
+                                     computedThreadId: "group-root@example.com", date: now)
+
+        let related = try ThreadDetection.related(to: opened, in: pool)
+        #expect(related.messages.map(\.id) == [shown.id])
+        #expect(related.copies.map(\.id) == [copy.id])
     }
 }

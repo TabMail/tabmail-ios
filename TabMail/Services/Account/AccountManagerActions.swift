@@ -369,15 +369,25 @@ extension AccountManager {
         }) ?? []
         var byId = Dictionary(uniqueKeysWithValues: durable.map { ($0.id, $0) })
         let missingIds = ids.filter { byId[$0] == nil }
-        if !missingIds.isEmpty {
-            let missingSet = Set(missingIds)
-            let staged = NSEDataBridge.latestStagedRows.withLock { rows in
-                rows.filter { missingSet.contains($0.headerId) }
-            }
-            for row in staged { byId[row.headerId] = row.toMessageHeader() }
-        }
+        byId.merge(Self.stagedHeadersForAction(ids: missingIds)) { stored, _ in stored }
         // Preserve caller's id order; ids that resolved to nothing are dropped.
         return ids.compactMap { byId[$0] }
+    }
+
+    /// The headers synthesized from `NSEDataBridge.latestStagedRows` for the given
+    /// ids, keyed by header id (the caller lets a stored row win over these). The one
+    /// staged-row projection for an action: `resolveHeadersForAction` takes it for
+    /// the ids the store lacks, and `MessageDetailViewModel.lookupChatRows` (a
+    /// synchronous MainActor reader that reads the store itself) for every id.
+    nonisolated static func stagedHeadersForAction(ids: [String]) -> [String: MessageHeader] {
+        guard !ids.isEmpty else { return [:] }
+        let idSet = Set(ids)
+        let staged = NSEDataBridge.latestStagedRows.withLock { rows in
+            rows.filter { idSet.contains($0.headerId) }
+        }
+        var byId: [String: MessageHeader] = [:]
+        for row in staged { byId[row.headerId] = row.toMessageHeader() }
+        return byId
     }
 
     /// Singular convenience over `resolveHeadersForAction(ids:)` for single-message actions.
@@ -921,8 +931,14 @@ extension AccountManager {
     /// `countCurrentlyUnread`, and `optimisticMoveToFolder` re-reads `isRead`
     /// from the DB (never a caller snapshot) for its own source/dest delta, so
     /// it sees zero unread moving and adjusts nothing.
-    func markReadBeforeRoleMove(_ messages: [MessageHeader]) async {
-        guard Self.markReadOnArchiveDeleteEnabled else { return }
+    ///
+    /// `enabled` is the CALLER's snapshot of `markReadOnArchiveDeleteEnabled`,
+    /// taken when the user's action started. This queued closure may run long
+    /// after the gesture, and a setting changed in between applies to the next
+    /// action, never to one already under way (snapshot settings at operation
+    /// start). So this function never reads the setting itself.
+    func markReadBeforeRoleMove(_ messages: [MessageHeader], enabled: Bool) async {
+        guard enabled else { return }
         let unread = messages.filter { !$0.isRead }
         guard !unread.isEmpty else { return }
         await markRead(unread)
@@ -937,12 +953,12 @@ extension AccountManager {
     /// longer resolve are dropped by `resolveHeadersForAction`'s documented
     /// contract, exactly as they are for the move.
     ///
-    /// The setting is checked BEFORE the resolve so an OFF toggle costs no
-    /// extra read — pre-feature parity, byte for byte.
-    func markReadBeforeRoleMove(ids: [String]) async {
-        guard Self.markReadOnArchiveDeleteEnabled else { return }
+    /// The caller's snapshot is checked BEFORE the resolve so an OFF toggle
+    /// costs no extra read — pre-feature parity, byte for byte.
+    func markReadBeforeRoleMove(ids: [String], enabled: Bool) async {
+        guard enabled else { return }
         let fresh = await resolveHeadersForAction(ids: ids)
-        await markReadBeforeRoleMove(fresh)
+        await markReadBeforeRoleMove(fresh, enabled: true)
     }
 
     func markRead(_ messages: [MessageHeader]) async {
@@ -1888,6 +1904,9 @@ extension AccountManager {
         expectedIdentities: [String: ExpectedMessageIdentity]
     ) async -> RoleMoveAdmission {
         guard !ids.isEmpty else { return .empty }
+        // The setting as it stands when the action starts; the queued closure
+        // below uses this snapshot, never a later read.
+        let marksRead = Self.markReadOnArchiveDeleteEnabled
         var outcome = RoleMoveAdmission()
         guard role == .archive || role == .trash else {
             BackgroundSyncLogger.logInbox("[AccountManager] performCoordinatedRoleMove — unsupported role \(role.rawValue), no-op")
@@ -2070,7 +2089,7 @@ extension AccountManager {
                 // immediately before the move inside this one closure; see
                 // `markReadBeforeRoleMove` for why that ordering is the C3
                 // guard and not a stylistic choice.
-                await self.markReadBeforeRoleMove(freshMovable)
+                await self.markReadBeforeRoleMove(freshMovable, enabled: marksRead)
 
                 switch role {
                 case .archive:

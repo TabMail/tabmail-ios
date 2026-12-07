@@ -77,8 +77,9 @@ actor ActiveAIQueue {
         /// ADR-IOS-078 pathway regating (owner directive 2026-08-19): the
         /// newest-`SyncConfig.maxRecentEmails` window bounds SYNC-ORIGIN
         /// admission only. Arrival/user-intent origins — push/NSE merge,
-        /// moved-into-inbox, and the user-open body fetch (`fetchBody` →
-        /// `fetchAndProcess(aiWindowExempt: true)` → `flushBatch`) — enqueue with
+        /// moved-into-inbox, the user-open body fetch (`fetchBody` →
+        /// `fetchAndProcess(aiWindowExempt: true)` → `flushBatch`), and a chat
+        /// open's action job (`openedActionJob`) — enqueue with
         /// `windowExempt: true`, and the execution-time re-checks
         /// (`windowRetires`) honor it end-to-end.
         /// Context, not identity: excluded from `==`/`hash(into:)` below, so an
@@ -89,12 +90,20 @@ actor ActiveAIQueue {
         /// (the queue repopulates from GRDB on launch), so no persistence
         /// migration.
         let windowExempt: Bool
+        /// A chat-view job (opening a thread, or the background walk through the threads of
+        /// recent inbox mail): a summary of a thread member, or the AI Suggestion of a thread's newest
+        /// email. Never an action. Any folder, not just the Inbox (a thread holds Sent and archived
+        /// mail too), and done only when the result has its text message (`summaryDone`,
+        /// `replyDone`). Context, not identity, exactly like `windowExempt`: on dedupe the flags
+        /// only widen (`admitOrUpgrade`). Always created window-exempt.
+        let forChat: Bool
 
-        init(headerId: String, accountId: String, jobType: JobType, windowExempt: Bool = false) {
+        init(headerId: String, accountId: String, jobType: JobType, windowExempt: Bool = false, forChat: Bool = false) {
             self.headerId = headerId
             self.accountId = accountId
             self.jobType = jobType
             self.windowExempt = windowExempt
+            self.forChat = forChat
         }
 
         enum JobType: String, Hashable {
@@ -125,17 +134,66 @@ actor ActiveAIQueue {
         !inRecentWindow && !job.windowExempt
     }
 
+    /// Whether `message` already has the summary a job asks for: a non-empty summary, and for a chat
+    /// job (`forChat`) also its text message, unless the summary is the local no-content one, which
+    /// never has one (asking again would find no body text and retry forever). The ONE summary-done
+    /// check: the job sites ask it through `jobDone`, and the chat requests (`enqueueChatSummaries`,
+    /// `chatWalkCandidates`) ask it directly, so they cannot disagree and re-drive a job forever.
+    nonisolated static func summaryDone(_ message: MessageHeader, forChat: Bool) -> Bool {
+        guard let blurb = message.summaryBlurb, !blurb.isEmpty else { return false }
+        return !forChat || message.summaryTextMessage != nil || blurb == MessageHeader.noContentSummary
+    }
+
+    /// Whether `message` already has the AI Suggestion a reply job asks for: any stored one, the
+    /// filtered sentinel (an empty body) included, and for a chat job (`forChat`) one with its text
+    /// message, which the chat's ghost shows (`ChatReplyField.shown`). A suggestion stored before the
+    /// text message existed, or adopted from a Device Sync peer, has none (ADR-IOS-114 decision 4),
+    /// so the chat asks for it again. Never for a no-reply sender, whose sentinel or peer reply
+    /// stands: `processReply` filters such a sender, and the chat shows none for it, so asking
+    /// would retry forever. Never for an email confirmed to have no content (the local no-content
+    /// summary, `MessageHeader.noContentSummary`): it has no body text to reply to, so asking would
+    /// find none and retry forever, as `summaryDone` says. The ONE reply-done check, asked through
+    /// `jobDone` and directly by the chat requests (`enqueueChatSummaries`, `chatWalkCandidates`),
+    /// which also leave out the user's own email (`chatReplyWanted`).
+    nonisolated static func replyDone(_ message: MessageHeader, forChat: Bool) -> Bool {
+        if forChat && (EmailFilter.isNoReply(message.fromAddress)
+            || message.summaryBlurb == MessageHeader.noContentSummary) { return true }
+        guard let suggestion = message.suggestion else { return false }
+        return !forChat || suggestion.textMessage != nil || suggestion.body.isEmpty
+    }
+
+    /// Whether `message` already has what `job` asks for. The ONE job-done check: the executor's
+    /// first check, its Device Sync and NSE re-checks, the summary and reply executors' cache hits
+    /// and `readJobOutcome` all ask this, so a chat job (`forChat`) is never finished by one site
+    /// and re-driven by another.
+    nonisolated static func jobDone(_ message: MessageHeader, for job: AIJob) -> Bool {
+        switch job.jobType {
+        case .summary: return summaryDone(message, forChat: job.forChat)
+        case .action: return message.actionTag != nil
+        case .reply: return replyDone(message, forChat: job.forChat)
+        }
+    }
+
+    /// The folder scope of every job, checked by `readJobOutcome` and `executeJob`: the Inbox, for
+    /// every origin; for a chat job (summary or reply) also any other folder a chat may ask for
+    /// (`chatSummaryAllowed`: a thread holds Sent and archived mail too, but never a draft).
+    nonisolated static func inScope(_ message: MessageHeader, chatAllowed: Bool, for job: AIJob) -> Bool {
+        message.isInInbox || (job.forChat && chatAllowed)
+    }
+
     /// The action job chained after a summary job (both the LLM-completion and
     /// the cache-hit chain sites). Inherits the parent's `windowExempt` — an
     /// exempt summary's action must not be killed by the window the summary was
-    /// exempted from.
+    /// exempted from. It keeps its Inbox scope (`forChat` is never inherited): a chat summary of a
+    /// Sent or archived email chains an action job that retires at the executor's Inbox check
+    /// without a model call.
     nonisolated static func chainedActionJob(after job: AIJob) -> AIJob {
         AIJob(headerId: job.headerId, accountId: job.accountId,
               jobType: .action, windowExempt: job.windowExempt)
     }
 
     /// Shared queue bookkeeping (FIFO, dedup, retry, concurrency).
-    private var storage = QueueStorage<AIJob>()
+    var storage = QueueStorage<AIJob>()
 
     /// Per-job backoff tracking. Jobs with nextAttemptAt > now are skipped by the drainer.
     /// On failure: nextAttemptAt = now + exponential backoff (1s, 2s, 4s, 8s, cap 30s).
@@ -159,10 +217,32 @@ actor ActiveAIQueue {
     /// Why it is process-lifetime and NOT durable: an AI summary is recomputable
     /// derived content, so a row that later gains an epoch or an RFC 822 Message-ID
     /// must become eligible again rather than be poisoned. `rearmUnattributableJobs()`
-    /// clears it on every launch, foreground return and AI re-enable — the exact
-    /// moments a sync may have stamped the folder or the row. Nothing about the
-    /// refusal is ever written to the database.
-    private var unattributableJobs: Set<AIJob> = []
+    /// clears it at every `repopulateFromDatabase` (each sync start: launch, foreground
+    /// return, push wake, background refresh; AI re-enable; the AI redrives) and on
+    /// suspension recovery (`cancelAllInFlight`) — the moments a sync may have stamped
+    /// the folder or the row. Nothing about the refusal is ever written to the database.
+    /// A refusal costs no model call, so that cadence is free. A chat summary answered
+    /// without a text message costs one, and is held apart in `textlessChatJobs`.
+    var unattributableJobs: Set<AIJob> = []
+
+    /// Chat jobs (`forChat`) whose model call completed and wrote a summary or a reply but no
+    /// text message (`.answeredWithoutTextMessage`: an image-only email, an invite, a backend
+    /// without the 2.0 contract).
+    /// GRDB still shows the chat job undone, so without this set every chat open, re-show,
+    /// queue-rebuild re-check, walk and drain would ask again, and each ask is a model call. A sync cannot change
+    /// the model's answer, so `rearmUnattributableJobs()` leaves this set alone: no
+    /// launch-time, foreground, push-wake or suspension-recovery pass clears it. It
+    /// starts empty in a new process, and AI re-enable (`aiReenabled`) empties it;
+    /// nothing else does. The bound: one model call per email per process; AI re-enable
+    /// asks again (ADR-IOS-114 decision 8). In memory only.
+    private(set) var textlessChatJobs: Set<AIJob> = []
+
+    /// Whether `job` is retired for this process: its write-back is structurally
+    /// refused (`unattributableJobs`) or it is a chat job the model answered
+    /// without a text message (`textlessChatJobs`). Every admission skips such a job.
+    func retiredForProcess(_ job: AIJob) -> Bool {
+        unattributableJobs.contains(job) || textlessChatJobs.contains(job)
+    }
 
 
     /// Cached config snapshot from last dispatchPending() call.
@@ -204,12 +284,60 @@ actor ActiveAIQueue {
     // Previously `.background` (2026-06-29 FIX 8, see PROJECT_MEMORY) —
     // re-tiered because "boot/push drain" is not a privileged phase. Reads are
     // unaffected (WAL — they never contend the writer).
-    private var dbPool: PrioritizedDatabase { AppDatabase.syncPool }
+    var dbPool: PrioritizedDatabase { AppDatabase.syncPool }
 
     /// Test-only seam (ADR-IOS-056): expose the write tier for pinning.
     /// Internal (not `#if DEBUG`) — same visibility as other hoisted test
     /// seams in this file set (see `NSEDataBridge.resetStageMemoForTesting`).
     var dbPoolPriorityForTesting: WritePriority { dbPool.priority }
+
+    /// Test seam: run one job's executor with an injected AI service (production builds
+    /// the config from `AIService.shared` in `dispatch`), so a test observes what the real
+    /// job writes. Same visibility as `dbPoolPriorityForTesting`.
+    func executeJobForTesting(
+        _ job: AIJob, message: MessageHeader, plainText: String,
+        account: Account, target: AIWriteTarget, aiService: AIService
+    ) async -> Bool {
+        let config = DispatchConfig(aiService: aiService, kbText: "", actionPrompt: "", compositionPrompt: "")
+        switch job.jobType {
+        case .summary:
+            return await executeSummaryJob(job, message: message, plainText: plainText, account: account, target: target, config: config)
+        case .action:
+            return await executeActionJob(job, message: message, plainText: plainText, account: account, target: target, config: config)
+        case .reply:
+            return await executeReplyJob(job, message: message, plainText: plainText, account: account, target: target, config: config)
+        }
+    }
+
+    /// Test seam: run one whole job as the drain does, from its own database read through the
+    /// Device Sync peer check to its executor, with an injected AI service.
+    func executeWholeJobForTesting(_ job: AIJob, aiService: AIService) async {
+        let config = DispatchConfig(aiService: aiService, kbText: "", actionPrompt: "", compositionPrompt: "")
+        _ = await executeJob(job, config: config)
+    }
+
+    /// Test seam: take every pending job into flight as `launchCandidates` does, without running
+    /// it, so a test can make an offer while its twin is in flight.
+    func takePendingIntoFlightForTesting() -> [AIJob] {
+        let jobs = storage.collectCandidates(maxJobs: Int.max)
+        for job in jobs {
+            storage.incrementActiveJobs()
+            inFlightTasks[job] = Task {}
+        }
+        return jobs
+    }
+
+    /// Test seam: finish an in-flight job as the drain does once its executor returns; the
+    /// database decides the outcome (`jobCompleted`).
+    func finishInFlightForTesting(_ job: AIJob) async {
+        await jobCompleted(job: job, report: .ordinary(retry: false))
+    }
+
+    /// Test seam: whether `readJobOutcome` finds `job` finished (`verifiedComplete`) after a run.
+    func jobVerifiedCompleteForTesting(_ job: AIJob) async -> Bool {
+        if case .verifiedComplete = await readJobOutcome(job) { return true }
+        return false
+    }
 
     /// Compact, MESSAGE-discriminating id for logs. A `headerId` is
     /// "accountId:folder:messageId"; the accountId is a 36-char UUID, so the old
@@ -268,7 +396,7 @@ actor ActiveAIQueue {
         ]
         var added = 0
         var upgraded = 0
-        for job in jobs where !unattributableJobs.contains(job) {
+        for job in jobs where !retiredForProcess(job) {
             switch admitOrUpgrade(job) {
             case .added: added += 1
             case .upgraded: upgraded += 1
@@ -297,10 +425,33 @@ actor ActiveAIQueue {
     /// offer over a pending exempt job) returns `.rejected` and never downgrades.
     /// (Round-1 review fixed this for the S/R path; round-2 found the same class at
     /// the chain sites — ADR-IOS-078.)
-    private enum AdmitResult { case added, upgraded, rejected }
-    private func admitOrUpgrade(_ job: AIJob) -> AdmitResult {
+    /// The same holds for `forChat`, and a chat offer is never lost to its twin, whatever state the
+    /// twin is in: a pending twin is upgraded in place; a twin that completed within the
+    /// `recentlyCompleted` TTL does not block it (the twin may have finished without the text
+    /// message a chat summary needs, and the executor's first check reads the row again); an
+    /// in-flight twin, which the executor holds by value, keeps the offer in
+    /// `chatOffersOnInFlightTwin` until `jobCompleted` admits it.
+    enum AdmitResult { case added, upgraded, rejected }
+    func admitOrUpgrade(_ job: AIJob) -> AdmitResult {
         if storage.enqueue(job) { return .added }
-        if job.windowExempt, storage.replacePending(with: job) { return .upgraded }
+        guard let pending = storage.queue.first(where: { $0 == job }) else {
+            // Not queued: `enqueue` refused it for a recently completed twin.
+            guard job.forChat else { return .rejected }
+            storage.forgetCompleted(job)
+            return storage.enqueue(job) ? .added : .rejected
+        }
+        let merged = AIJob(
+            headerId: pending.headerId, accountId: pending.accountId, jobType: pending.jobType,
+            windowExempt: pending.windowExempt || job.windowExempt,
+            forChat: pending.forChat || job.forChat
+        )
+        guard merged.windowExempt != pending.windowExempt || merged.forChat != pending.forChat else {
+            return .rejected
+        }
+        if storage.replacePending(with: merged) { return .upgraded }
+        if merged.forChat != pending.forChat {
+            chatOffersOnInFlightTwin.insert(job)
+        }
         return .rejected
     }
 
@@ -326,12 +477,21 @@ actor ActiveAIQueue {
             allJobs.append(AIJob(headerId: item.headerId, accountId: item.accountId, jobType: .reply))
             allJobs.append(AIJob(headerId: item.headerId, accountId: item.accountId, jobType: .action))
         }
-        let added = storage.enqueueBatch(allJobs.filter { !unattributableJobs.contains($0) })
+        let added = storage.enqueueBatch(allJobs.filter { !retiredForProcess($0) })
         guard added > 0 else { return }
         activeAILog("[ActiveAI] Enqueued \(added) jobs for \(items.count) messages (total: \(storage.count))")
         BackgroundSyncLogger.logAIProcessing("Enqueued batch of \(added) jobs for \(items.count) messages (total: \(storage.count))")
         scheduleDispatch()
     }
+
+    // MARK: - Chat view summaries
+
+    /// Chat offers that found their ordinary twin in flight (`admitOrUpgrade`). The executor holds
+    /// the twin by value, so it cannot be upgraded; `jobCompleted` admits the offer once the twin
+    /// leaves flight, whatever its outcome. It waits only on a job of this queue, so it lasts at
+    /// most one flight. In memory only, and emptied on `cancelAllInFlight`, so an offer whose twin
+    /// never completes is not kept past the next recovery.
+    private var chatOffersOnInFlightTwin: Set<AIJob> = []
 
     /// Repopulate queue from GRDB on app launch / AI re-enable.
     /// Finds inbox messages that have body in FTS but are missing summary/action.
@@ -341,7 +501,10 @@ actor ActiveAIQueue {
     /// they are still processed on arrival/user intent (open, push/NSE merge, move
     /// into the Inbox), which are window-EXEMPT since ADR-IOS-078. This bound is
     /// sync-origin only; it is not a global cap.
-    func repopulateFromDatabase() async {
+    ///
+    /// `chatViewActive` is the settings snapshot, taken as the pass begins (the default argument is
+    /// read at the call): the chat walk at the end runs only if the chat view was on then.
+    func repopulateFromDatabase(chatViewActive: Bool = ChatViewConfig.isActive) async {
         // Throttle: skip if cancelAllInFlight() fired < 2s ago.
         // Prevents the cancel→repopulate→dispatch cycle from creating duplicate job storms
         // when the user rapidly switches apps (foreground→background→foreground).
@@ -351,9 +514,10 @@ actor ActiveAIQueue {
             try? await Task.sleep(for: .milliseconds(2000 - sinceCancelMs))
             guard !Task.isCancelled else { return }
         }
-        // Launch / foreground / AI re-enable: a sync may have stamped the folder or
+        // Every sync start and AI re-enable: a sync may have stamped the folder or
         // the row since the last refusal, so every structurally-refused job gets one
-        // more chance to be admitted. See `unattributableJobs`.
+        // more chance to be admitted. See `unattributableJobs`. A textless chat
+        // answer stays retired (`textlessChatJobs`).
         rearmUnattributableJobs()
         let t0 = CFAbsoluteTimeGetCurrent()
         do {
@@ -375,6 +539,18 @@ actor ActiveAIQueue {
         } catch {
             activeAILog("[ActiveAI] Repopulate failed: \(error)")
         }
+        guard chatViewActive else { return }
+        do {
+            let pool = AppDatabase.syncPool.pool
+            let walk = try await Task.detached { try Self.chatWalkCandidates(pool: pool) }.value
+            enqueueChatJobs(walk.jobs, origin: "walk")
+        } catch {
+            activeAILog("[ActiveAI] Chat walk failed: \(error)")
+        }
+        // The walk reaches only the threads of the newest Inbox rows. A shown chat, in any folder,
+        // checks its own rows again: what the queue held for it before the rebuild (a cancel
+        // empties it) is asked again from the database.
+        NotificationCenter.default.post(name: .aiQueueRebuilt, object: nil)
     }
 
     /// The durable arbiter behind every direct-path redrive. Internal so the
@@ -386,7 +562,7 @@ actor ActiveAIQueue {
         let rows = try Row.fetchAll(db, sql: """
             WITH recentInbox AS (
                 SELECT id, accountId, bodyComplete, summaryBlurb, actionTag,
-                       cachedReply, date
+                       cachedReply IS NULL AS replyMissing, date
                 FROM messageHeader
                 WHERE isInInbox = 1
                 ORDER BY date DESC, id DESC
@@ -395,7 +571,7 @@ actor ActiveAIQueue {
             SELECT id, accountId FROM recentInbox
             WHERE bodyComplete = 1
               AND (summaryBlurb IS NULL OR summaryBlurb = ''
-                   OR actionTag IS NULL OR cachedReply IS NULL)
+                   OR actionTag IS NULL OR replyMissing)
             ORDER BY date DESC, id DESC
         """, arguments: [SyncConfig.maxRecentEmails])
         return rows.map { ($0["id"] as String, $0["accountId"] as String) }
@@ -477,6 +653,10 @@ actor ActiveAIQueue {
         }
         inFlightTasks.removeAll()
         storage.cancelAllInFlight()
+        // Chat offers waiting on an in-flight twin are forgotten too: the next walk, and the shown
+        // chat once the queue is rebuilt (`.aiQueueRebuilt`), ask again, reading what is still
+        // missing from the database.
+        chatOffersOnInFlightTwin.removeAll()
         backoff.removeAll()
         backoffRetryCount.removeAll()
         rearmUnattributableJobs()
@@ -490,15 +670,29 @@ actor ActiveAIQueue {
     }
 
     /// Forget every structurally-refused job, so the next enqueue admits it again.
-    /// Called from the entry points that follow a possible sync — launch / foreground
-    /// / AI re-enable (`repopulateFromDatabase`) and suspension recovery
+    /// Called from the entry points that follow a possible sync — every sync start
+    /// and AI re-enable (`repopulateFromDatabase`) and suspension recovery
     /// (`cancelAllInFlight`) — never from the drain-time self-repopulate, which is
-    /// the loop this memo exists to break. See `unattributableJobs`.
+    /// the loop this memo exists to break. See `unattributableJobs`. It leaves
+    /// `textlessChatJobs` alone.
     func rearmUnattributableJobs() {
         guard !unattributableJobs.isEmpty else { return }
         BackgroundSyncLogger.logAIProcessing(
             "Re-arming \(unattributableJobs.count) structurally-refused AI jobs")
         unattributableJobs.removeAll()
+    }
+
+    /// AI was turned back on (`AccountManager.reprocessInboxMessages`, the Settings
+    /// switch): every textless chat answer gets one more ask, and the queue is rebuilt
+    /// from the database as at a sync start. `chatViewActive` is the settings snapshot
+    /// for the pass, read at the call.
+    func aiReenabled(chatViewActive: Bool = ChatViewConfig.isActive) async {
+        if !textlessChatJobs.isEmpty {
+            BackgroundSyncLogger.logAIProcessing(
+                "AI re-enabled: asking again for \(textlessChatJobs.count) chat jobs answered without a text message")
+        }
+        textlessChatJobs.removeAll()
+        await repopulateFromDatabase(chatViewActive: chatViewActive)
     }
 
     /// Test-only seam (ADR-IOS-056 precedent: `dbPoolPriorityForTesting`). Internal
@@ -577,7 +771,7 @@ actor ActiveAIQueue {
     /// Each enqueue triggers a dispatch attempt. With no concurrency limit on tasks,
     /// all pending jobs are dispatched as fire-and-forget Tasks. The LLM semaphore
     /// handles actual API call concurrency (32 max).
-    private func scheduleDispatch() {
+    func scheduleDispatch() {
         guard !dispatchSuppressedForTesting else { return }
         Task {
             await dispatchPending()
@@ -743,11 +937,18 @@ actor ActiveAIQueue {
         // model call because the result could not have been written back under ANY
         // outcome (`IOS-AI-002` / `IOS-AI-003`). GRDB shows the field still nil, which
         // is indistinguishable from an LLM failure — so the executor reports it.
+        // The other fact: a chat job's model call wrote a summary or a reply but no text message, so
+        // GRDB still shows the chat job undone. Its executor put it in `textlessChatJobs`.
         let outcome: JobOutcome
         if case .unattributable = report {
             outcome = .writeRefused
         } else {
-            outcome = await readJobOutcome(job)
+            let read = await readJobOutcome(job)
+            if case .needsRetry = read, textlessChatJobs.contains(job) {
+                outcome = .answeredWithoutTextMessage
+            } else {
+                outcome = read
+            }
         }
         let retryCount = storage.retryCount(for: job)
         let shouldRetry: Bool
@@ -776,6 +977,15 @@ actor ActiveAIQueue {
             unattributableJobs.insert(job)
             BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).\(job.jobType.rawValue) write target structurally unattributable — terminal for this session, no model call issued")
             shouldRetry = false
+        case .answeredWithoutTextMessage:
+            // TERMINAL for this process, as `.writeRefused`: `textlessChatJobs` already holds the
+            // job and keeps the chat requests and `repopulateOnDrain` from asking again; only AI
+            // re-enable (`aiReenabled`) or a new process clears it.
+            _ = storage.abandonWithoutCompletion(job)
+            backoff.removeValue(forKey: job)
+            backoffRetryCount.removeValue(forKey: job)
+            BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).\(job.jobType.rawValue) chat result has no text message — terminal for this session")
+            shouldRetry = false
         case .needsRetry:
             _ = storage.jobCompleted(job, shouldRetry: true, maxRetries: .max)
             // Exponential backoff: 1s, 2s, 4s, 8s, cap at 30s
@@ -794,6 +1004,13 @@ actor ActiveAIQueue {
                 launchCandidates()
             }
             shouldRetry = true
+        }
+
+        // A chat offer that found this job in flight is admitted now (`admitOrUpgrade`): a chat
+        // summary or reply needs its text message, which this job may have finished without (a
+        // Device Sync peer's result carries none). If it wrote one, the chat job ends at its first check.
+        if let chatOffer = chatOffersOnInFlightTwin.remove(job) {
+            enqueueChatJobs([chatOffer], origin: "twin")
         }
 
         let hasMore = storage.pendingCount > 0
@@ -830,12 +1047,6 @@ actor ActiveAIQueue {
                     didLLMWorkSinceDrain = false
                 }
                 await ProactiveNotifyService.shared.onInboxUpdated()
-
-                // Expire the AI cache once all AI work is done. The purge keeps an
-                // expired entry whose message is in an inbox (ADR-IOS-078).
-                Task.detached {
-                    await SyncEngine.runPurgeExpiredAICache(dbPool: AppDatabase.backgroundPool)
-                }
             }
         }
     }
@@ -847,6 +1058,8 @@ actor ActiveAIQueue {
         case scopeExited
         case needsRetry
         case writeRefused
+        /// A chat job whose model call wrote a summary or a reply but no text message (`textlessChatJobs`).
+        case answeredWithoutTextMessage
     }
 
     /// What the executor observed, over and above what GRDB can show afterwards.
@@ -917,33 +1130,26 @@ actor ActiveAIQueue {
 
     /// Re-read GRDB to decide whether the job succeeded. Ignores the executor Bool.
     private func readJobOutcome(_ job: AIJob) async -> JobOutcome {
-        guard let state = try? await dbPool.read({ db -> (MessageHeader, Bool)? in
+        guard let state = try? await dbPool.read({ db -> (MessageHeader, Bool, Bool)? in
             guard let message = try MessageHeader.fetchOne(db, key: job.headerId) else {
                 return nil
             }
             return (
                 message,
+                try Self.chatSummaryAllowed(message, db: db),
                 try Self.recentInboxWindowContains(headerId: job.headerId, db: db)
             )
         }) else {
             return .scopeExited // row gone
         }
-        let (message, inRecentWindow) = state
-        guard message.isInInbox else {
-            return .scopeExited // archived / moved out — unconditional, every origin
+        let (message, chatAllowed, inRecentWindow) = state
+        guard Self.inScope(message, chatAllowed: chatAllowed, for: job) else {
+            return .scopeExited // archived / moved out — every origin but a chat job (any folder but Drafts)
         }
         guard !Self.windowRetires(job: job, inRecentWindow: inRecentWindow) else {
             return .scopeExited // sync-origin job deliberately outside the bounded AI population
         }
-        switch job.jobType {
-        case .summary:
-            let has = (message.summaryBlurb?.isEmpty == false)
-            return has ? .verifiedComplete : .needsRetry
-        case .action:
-            return (message.actionTag != nil) ? .verifiedComplete : .needsRetry
-        case .reply:
-            return (message.cachedReply != nil) ? .verifiedComplete : .needsRetry
-        }
+        return Self.jobDone(message, for: job) ? .verifiedComplete : .needsRetry
     }
 
     /// Drain-time self-repopulate: re-run the work-remaining query and enqueue any
@@ -1016,25 +1222,28 @@ actor ActiveAIQueue {
         // back to at all (`IOS-AI-002` / `IOS-AI-003`). It has to be this read: the
         // classification is only sound for a target resolved against the row it was
         // captured from, in one transaction. Zero extra round trips.
-        let captured: (message: MessageHeader, target: AIWriteTarget, admission: WriteAdmission, inRecentWindow: Bool)? =
-            (try? await dbPool.read { db -> (message: MessageHeader, target: AIWriteTarget, admission: WriteAdmission, inRecentWindow: Bool)? in
+        let captured: (message: MessageHeader, target: AIWriteTarget, admission: WriteAdmission, chatAllowed: Bool, inRecentWindow: Bool)? =
+            (try? await dbPool.read { db -> (message: MessageHeader, target: AIWriteTarget, admission: WriteAdmission, chatAllowed: Bool, inRecentWindow: Bool)? in
                 guard let message = try MessageHeader.fetchOne(db, key: job.headerId),
                       let target = try AIWriteTarget.capture(message: message, db: db) else { return nil }
                 return (
                     message,
                     target,
                     try Self.writeAdmission(db, target: target),
+                    try Self.chatSummaryAllowed(message, db: db),
                     try Self.recentInboxWindowContains(headerId: job.headerId, db: db)
                 )
             }) ?? nil
         guard let captured else { return .ordinary(retry: false) }
-        let message = captured.message
+        var message = captured.message
         let target = captured.target
 
         // Inbox membership is the unconditional scope for EVERY origin: before
         // the pathway regating this was implied by the window check (the window
-        // is a subset of the Inbox); a window-exempt job must not lose it.
-        guard message.isInInbox else { return .ordinary(retry: false) }
+        // is a subset of the Inbox); a window-exempt job must not lose it. A chat
+        // job (summary or reply) may also run outside the Inbox, but never on a draft: this is the
+        // last check before the model call, for every caller that queued it.
+        guard Self.inScope(message, chatAllowed: captured.chatAllowed, for: job) else { return .ordinary(retry: false) }
 
         // A SYNC-ORIGIN job may have aged out after it was admitted. Retire it
         // without a model call; `readJobOutcome` uses the same `windowRetires`
@@ -1047,14 +1256,7 @@ actor ActiveAIQueue {
         }
 
         // Check if this specific job type is already done
-        switch job.jobType {
-        case .summary:
-            guard message.summaryBlurb == nil || message.summaryBlurb?.isEmpty == true else { return .ordinary(retry: false) }
-        case .action:
-            guard message.actionTag == nil else { return .ordinary(retry: false) }
-        case .reply:
-            guard message.cachedReply == nil else { return .ordinary(retry: false) }
-        }
+        guard !Self.jobDone(message, for: job) else { return .ordinary(retry: false) }
 
         // `IOS-AI-002` / `IOS-AI-003`. The job genuinely still needs its field, and
         // the guarded write-back that would deliver it CANNOT be admitted from this
@@ -1108,7 +1310,7 @@ actor ActiveAIQueue {
                 .replacingOccurrences(of: ">", with: "")
                 .trimmingCharacters(in: .whitespaces)
             if !probeKey.isEmpty,
-               let probeResults = await DeviceSyncService.shared.probeAICache(keys: [probeKey]),
+               let probeResults = await config.aiService.peerProbe([probeKey]),
                let cached = probeResults[probeKey] {
                 // Write peer data to GRDB — individual jobs will find fields filled and skip LLM.
                 // T4.V7 site 1: the field-wise "only if still empty" merge runs
@@ -1126,6 +1328,8 @@ actor ActiveAIQueue {
                                 msg.reminderDate = ps.reminderDate?.isEmpty == true ? nil : ps.reminderDate
                                 msg.reminderTime = ps.reminderTime?.isEmpty == true ? nil : ps.reminderTime
                                 msg.reminderContent = ps.reminderContent?.isEmpty == true ? nil : ps.reminderContent
+                                // A peer (Thunderbird) summary has no text message.
+                                msg.summaryTextMessage = nil
                                 changed = true
                                 BackgroundSyncLogger.logAIProcessing("DeviceSync summary HIT for \(Self.logId(job.headerId))")
                             }
@@ -1137,8 +1341,8 @@ actor ActiveAIQueue {
                             changed = true
                             BackgroundSyncLogger.logAIProcessing("DeviceSync action HIT for \(Self.logId(job.headerId)): \(tag.rawValue)")
                         }
-                        if let pr = cached.reply, !pr.isEmpty, msg.cachedReply == nil {
-                            msg.cachedReply = pr
+                        if let pr = cached.reply, !pr.isEmpty,
+                           msg.replaceSuggestion(with: ReplyResult(body: pr, textMessage: nil), ifStill: nil) {
                             changed = true
                             BackgroundSyncLogger.logAIProcessing("DeviceSync reply HIT for \(Self.logId(job.headerId))")
                         }
@@ -1153,8 +1357,9 @@ actor ActiveAIQueue {
                             reminderDate: msg.reminderDate,
                             reminderTime: msg.reminderTime,
                             reminderContent: msg.reminderContent,
+                            summaryTextMessage: msg.summaryTextMessage,
                             actionTag: msg.actionTag,
-                            cachedReply: msg.cachedReply,
+                            reply: msg.suggestion,
                             db: db
                         )
                     }
@@ -1165,17 +1370,16 @@ actor ActiveAIQueue {
                     try MessageHeader.fetchOne(db, key: job.headerId)
                 }) {
                     // Re-check if this job is now done after peer data write
-                    switch job.jobType {
-                    case .summary:
-                        if updated.summaryBlurb != nil && !(updated.summaryBlurb?.isEmpty ?? true) {
+                    if Self.jobDone(updated, for: job) {
+                        if job.jobType == .summary {
                             NotificationCenter.default.post(name: .messageDataDidChange, object: job.headerId)
-                            return .ordinary(retry: false)
                         }
-                    case .action:
-                        if updated.actionTag != nil { return .ordinary(retry: false) }
-                    case .reply:
-                        if updated.cachedReply != nil { return .ordinary(retry: false) }
+                        return .ordinary(retry: false)
                     }
+                    // Still to do (a chat job: a peer result has no text message): the executor
+                    // starts from the row as the peer write left it, so the reply it stores replaces
+                    // the peer's (`storeSuggestion` stores only over the value it was given).
+                    message = updated
                 }
             }
         }
@@ -1205,21 +1409,14 @@ actor ActiveAIQueue {
                 if let updated = try? await dbPool.read({ db in
                     try MessageHeader.fetchOne(db, key: job.headerId)
                 }) {
-                    switch job.jobType {
-                    case .summary:
-                        if updated.summaryBlurb != nil && !(updated.summaryBlurb?.isEmpty ?? true) {
-                            BackgroundSyncLogger.logAIProcessing("NSE lease HIT (summary) for \(Self.logId(job.headerId))")
+                    // The NSE never makes a reply, so a reply job is done here only if it
+                    // already was, and otherwise falls through to claim+run.
+                    if Self.jobDone(updated, for: job) {
+                        BackgroundSyncLogger.logAIProcessing("NSE lease HIT (\(job.jobType.rawValue)) for \(Self.logId(job.headerId))")
+                        if job.jobType == .summary {
                             NotificationCenter.default.post(name: .messageDataDidChange, object: job.headerId)
-                            return .ordinary(retry: false)
                         }
-                    case .action:
-                        if updated.actionTag != nil {
-                            BackgroundSyncLogger.logAIProcessing("NSE lease HIT (action) for \(Self.logId(job.headerId))")
-                            return .ordinary(retry: false)
-                        }
-                    case .reply:
-                        // NSE doesn't generate replies; fall through to claim+run.
-                        break
+                        return .ordinary(retry: false)
                     }
                 }
             }
@@ -1264,7 +1461,7 @@ actor ActiveAIQueue {
         // Prevents any single job from consuming unbounded time (semaphore + HTTP + GRDB).
         let deadline = SyncConfig.llmJobDeadlineSeconds
         let result: Bool = await withTaskGroup(of: Bool?.self) { group in
-            group.addTask {
+            group.addTask { [message] in
                 switch job.jobType {
                 case .summary:
                     return await self.executeSummaryJob(job, message: message, plainText: plainText, account: account, target: target, config: config)
@@ -1332,7 +1529,7 @@ actor ActiveAIQueue {
         account: Account, target: AIWriteTarget, config: DispatchConfig
     ) async -> Bool {
         // Cache check: if summary already exists, skip LLM but still chain A.
-        if let existing = message.summaryBlurb, !existing.isEmpty {
+        if Self.jobDone(message, for: job) {
             BackgroundSyncLogger.logAIProcessing("Summary cache HIT for \(Self.logId(job.headerId))")
             // Always chain A — even from cache hit
             chainActionJob(after: job)
@@ -1343,6 +1540,7 @@ actor ActiveAIQueue {
         BackgroundSyncLogger.logAIProcessing("Summary START \(Self.logId(job.headerId))")
 
         let recipientStatus = await recipientStatusForJob(message, account: account)
+        let isSentByUser = await sentByUser(message)
 
         do {
             let summary = try await config.aiService.generateSummary(
@@ -1354,7 +1552,8 @@ actor ActiveAIQueue {
                 htmlContent: nil,
                 userName: account.displayName,
                 kbText: config.kbText,
-                recipientStatus: recipientStatus
+                recipientStatus: recipientStatus,
+                isSentByUser: isSentByUser
             )
 
             guard let blurb = summary.blurb, !blurb.isEmpty else {
@@ -1375,6 +1574,7 @@ actor ActiveAIQueue {
                     msg.reminderDate = summary.reminderDate
                     msg.reminderTime = summary.reminderTime
                     msg.reminderContent = summary.reminderContent
+                    msg.summaryTextMessage = summary.textMessage
                     try msg.save(db)
 
                     try MessageAICache.writeThrough(
@@ -1386,6 +1586,7 @@ actor ActiveAIQueue {
                         reminderDate: summary.reminderDate,
                         reminderTime: summary.reminderTime,
                         reminderContent: summary.reminderContent,
+                        summaryTextMessage: summary.textMessage,
                         db: db
                     )
                 }
@@ -1393,6 +1594,13 @@ actor ActiveAIQueue {
             guard outcome == .written else {
                 BackgroundSyncLogger.logAIProcessing("Summary write DROPPED (captured identity moved) for \(Self.logId(job.headerId))")
                 return false
+            }
+            // A chat summary the model answered without a text message: asking again would get the
+            // same answer and cost a model call every backoff, or at every sync start. Terminal for
+            // this process (`textlessChatJobs`); `jobCompleted` retires it.
+            if job.forChat && summary.textMessage == nil {
+                textlessChatJobs.insert(job)
+                BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).summary chat summary answered without a text message — not asked again in this process")
             }
 
             NotificationCenter.default.post(name: .messageDataDidChange, object: job.headerId)
@@ -1428,6 +1636,19 @@ actor ActiveAIQueue {
             toField: message.to, ccField: message.cc, fromField: message.fromAddress,
             claimEmails: [account.emailAddress], suppressEmails: allAccountEmails
         )
+    }
+
+    /// The user wrote this email, as the chat decides it (`ChatThread`): it is from one of the
+    /// user's addresses, or it sits in a Sent folder. A chat summarizes the user's own emails too,
+    /// and their text message is then in the user's voice.
+    private func sentByUser(_ message: MessageHeader) async -> Bool {
+        let found = try? await dbPool.read { db in
+            let addresses = try Account.fetchAll(db).map(\.emailAddress)
+            let role = try Folder.fetchOne(db, key: message.folderId)?.role
+            return (addresses, role)
+        }
+        guard let (addresses, role) = found else { return false }
+        return PromptVariables.isSentByUser(fromAddress: message.fromAddress, userAddresses: addresses, inSentFolder: role == .sent)
     }
 
     // MARK: - Action Job
@@ -1467,7 +1688,8 @@ actor ActiveAIQueue {
                 todos: msg.summaryTodos,
                 reminderDate: msg.reminderDate,
                 reminderTime: msg.reminderTime,
-                reminderContent: msg.reminderContent
+                reminderContent: msg.reminderContent,
+                textMessage: msg.summaryTextMessage
             )
             let action = try await config.aiService.classifyAction(
                 subject: msg.subject,
@@ -1539,8 +1761,9 @@ actor ActiveAIQueue {
         _ job: AIJob, message: MessageHeader, plainText: String,
         account: Account, target: AIWriteTarget, config: DispatchConfig
     ) async -> Bool {
-        // Cache check: if reply already exists, skip LLM
-        if let existing = message.cachedReply, !existing.isEmpty {
+        // Cache check: if the reply this job asks for already exists, skip LLM. A chat job asks again
+        // over a stored reply that has no text message (`replyDone`).
+        if Self.jobDone(message, for: job) {
             BackgroundSyncLogger.logAIProcessing("Reply cache HIT for \(Self.logId(job.headerId))")
             return false
         }
@@ -1562,39 +1785,35 @@ actor ActiveAIQueue {
                 htmlContent: nil,
                 userName: account.displayName,
                 kbText: config.kbText,
-                compositionPrompt: config.compositionPrompt
+                compositionPrompt: config.compositionPrompt,
+                // A peer (Thunderbird) reply has no text message: a chat job asks the model.
+                askPeer: !job.forChat
             )
             if let reply {
                 // T4.V7 site 4.
+                // Stored only over what this job read as it started (none, or the filtered
+                // sentinel): a reply or an edit stored while it waited wins.
+                let expected = message.suggestion
                 let outcome = (try? await dbPool.write { db in
-                    try AccountManager.aiGuardedHeaderWrite(db, target: target) { msg, db in
-                        msg.cachedReply = reply
-                        try msg.save(db)
-                        if !reply.isEmpty {
-                            try MessageAICache.writeThrough(
-                                accountId: account.id,
-                                folderPath: msg.folderPath,
-                                rfc822MessageId: msg.rfc822MessageId,
-                                cachedReply: reply,
-                                replyGeneratedAt: Date(),
-                                db: db
-                            )
-                            let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
-                            if DebugModeManager.isLoggingEnabled() {
-                                print("[ActiveAI] Reply precomputed for \(message.messageId)")
-                            }
-                            BackgroundSyncLogger.logAIProcessing("Reply precomputed for \(Self.logId(job.headerId)) in \(elapsed)ms")
-                        } else {
-                            if DebugModeManager.isLoggingEnabled() {
-                                print("[ActiveAI] Reply filtered (sentinel) for \(message.messageId)")
-                            }
-                        }
-                    }
+                    try AccountManager.storeSuggestion(
+                        reply, replacing: expected, target: target, generatedAt: Date(), db: db)
                 }) ?? .dropped
                 guard outcome == .written else {
-                    BackgroundSyncLogger.logAIProcessing("Reply write DROPPED (captured identity moved) for \(Self.logId(job.headerId))")
+                    BackgroundSyncLogger.logAIProcessing("Reply write DROPPED (identity moved or a newer suggestion stored) for \(Self.logId(job.headerId))")
                     return false
                 }
+                // A chat reply the model answered without a text message: asking again would get the
+                // same answer and cost a model call every backoff, or at every sync start. Terminal for
+                // this process (`textlessChatJobs`); `jobCompleted` retires it.
+                if job.forChat && !reply.body.isEmpty && reply.textMessage == nil {
+                    textlessChatJobs.insert(job)
+                    BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).reply chat reply answered without a text message — not asked again in this process")
+                }
+                if DebugModeManager.isLoggingEnabled() {
+                    print("[ActiveAI] Reply \(reply.body.isEmpty ? "filtered (sentinel)" : "precomputed") for \(message.messageId)")
+                }
+                let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+                BackgroundSyncLogger.logAIProcessing("Reply \(reply.body.isEmpty ? "filtered (sentinel)" : "precomputed") for \(Self.logId(job.headerId)) in \(elapsed)ms")
                 NotificationCenter.default.post(name: .messageDataDidChange, object: job.headerId)
                 await AISubscriptionGate.shared.openGate()
             }

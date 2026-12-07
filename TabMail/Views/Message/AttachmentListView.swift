@@ -16,6 +16,9 @@ struct AttachmentListView: View {
     /// back to the old QuickLook flow (which shows a file, not a rendered email).
     let bodyHtml: String?
 
+    /// Shown as chips instead of rows (the chat bubble), or `nil` for the rows.
+    let chips: ChipStyle?
+
     @State private var downloadingSection: String?
     @State private var downloadedFiles: [String: URL] = [:]
     @State private var emlPreview: EmlPreviewState?
@@ -23,10 +26,24 @@ struct AttachmentListView: View {
 
     private let manager = AccountManager.shared
 
-    init(message: MessageHeader, attachments: [AttachmentInfo], bodyHtml: String? = nil) {
+    init(message: MessageHeader, attachments: [AttachmentInfo], bodyHtml: String? = nil, chips: ChipStyle? = nil) {
         self.message = message
         self.attachments = attachments
         self.bodyHtml = bodyHtml
+        self.chips = chips
+    }
+
+    /// The chat bubble's chips: the first `limit` attachments, each opening its own file by the
+    /// same tap as a row, then "+N", which opens the email's card. An attached email's chip opens
+    /// the card too: the chat reads no body HTML, and QuickLook has no renderer for an email, so
+    /// the card's rendered-email sheet is where it opens (ios#1733, ADR-IOS-114 decision 9).
+    struct ChipStyle {
+        let limit: Int
+        let alignment: HorizontalAlignment
+        let openCard: () -> Void
+        /// How many attachments the email has beyond `attachments`, counted into "+N": the chat
+        /// keeps only the chips it shows (`ChatExtras`).
+        var notListed: Int = 0
     }
 
     private struct EmlPreviewState: Identifiable {
@@ -65,46 +82,20 @@ struct AttachmentListView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !visibleAttachments.isEmpty {
+        VStack(alignment: chips?.alignment ?? .leading, spacing: chips == nil ? 6 : 4) {
+            if let chips {
+                chipList(chips)
+            } else if !visibleAttachments.isEmpty {
                 Text("Attachments")
                     .font(.caption)
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.textSecondary)
             }
 
-            ForEach(visibleAttachments, id: \.section) { attachment in
+            ForEach(chips == nil ? visibleAttachments : [], id: \.section) { attachment in
                 HStack(spacing: 0) {
                     Button {
-                        if attachment.contentType.lowercased().contains("text/calendar") {
-                            downloadAndImportICS(attachment)
-                        } else if isEmlAttachment(attachment), let html = bodyHtml {
-                            // .eml has no QuickLook renderer — use our own sheet that
-                            // re-renders the already-stored body HTML with preview-mode
-                            // CSS showing only this attachment's section. Pass along
-                            // the nested attachments (filtered by parentEmlSection
-                            // matching this .eml's section) so the preview sheet can
-                            // surface them as a mini attachment strip.
-                            PreviewFreezeGate.shared.begin()
-                            let nested = attachments.filter { $0.parentEmlSection == attachment.section }
-                            let manager = manager, message = message
-                            let listFiles = Self.filesLister(for: attachment) { section in
-                                try await manager.fetchAttachedEmailAttachments(for: message, section: section)
-                            }
-                            emlPreview = EmlPreviewState(
-                                html: html,
-                                filename: attachment.filename,
-                                nestedAttachments: nested,
-                                listFiles: listFiles
-                            )
-                        } else if let existing = downloadedFiles[attachment.section] {
-                            // Imperative QuickLook — detached from this re-rendering
-                            // List row (see AttachmentQuickLook). It raises the
-                            // freeze gate for the duration and releases on dismiss.
-                            AttachmentQuickLook.present(url: existing)
-                        } else {
-                            downloadAndPreview(attachment)
-                        }
+                        open(attachment)
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: iconName(for: attachment.contentType))
@@ -199,6 +190,95 @@ struct AttachmentListView: View {
                 PreviewFreezeGate.shared.end()
             }
         }
+    }
+
+    /// A tap on one attachment, the same for a row and a chip: a calendar file imports, an attached
+    /// email opens its rendered sheet when the body is at hand, a downloaded file opens in
+    /// QuickLook, else it downloads and opens.
+    private func open(_ attachment: AttachmentInfo) {
+        if attachment.contentType.lowercased().contains("text/calendar") {
+            downloadAndImportICS(attachment)
+        } else if isEmlAttachment(attachment), let html = bodyHtml {
+            // .eml has no QuickLook renderer — use our own sheet that
+            // re-renders the already-stored body HTML with preview-mode
+            // CSS showing only this attachment's section. Pass along
+            // the nested attachments (filtered by parentEmlSection
+            // matching this .eml's section) so the preview sheet can
+            // surface them as a mini attachment strip.
+            PreviewFreezeGate.shared.begin()
+            let nested = attachments.filter { $0.parentEmlSection == attachment.section }
+            let manager = manager, message = message
+            let listFiles = Self.filesLister(for: attachment) { section in
+                try await manager.fetchAttachedEmailAttachments(for: message, section: section)
+            }
+            emlPreview = EmlPreviewState(
+                html: html,
+                filename: attachment.filename,
+                nestedAttachments: nested,
+                listFiles: listFiles
+            )
+        } else if let existing = downloadedFiles[attachment.section] {
+            // Imperative QuickLook — detached from this re-rendering
+            // List row (see AttachmentQuickLook). It raises the
+            // freeze gate for the duration and releases on dismiss.
+            AttachmentQuickLook.present(url: existing)
+        } else {
+            downloadAndPreview(attachment)
+        }
+    }
+
+    /// The chips (`ChipStyle`): each named one opens its attachment, "+N" the card.
+    @ViewBuilder
+    private func chipList(_ chips: ChipStyle) -> some View {
+        let shown = Array(visibleAttachments.prefix(chips.limit))
+        ForEach(shown, id: \.section) { attachment in
+            Button {
+                if isEmlAttachment(attachment) && bodyHtml == nil {
+                    chips.openCard()
+                } else {
+                    open(attachment)
+                }
+            } label: {
+                chipLabel {
+                    HStack(spacing: 4) {
+                        if downloadingSection == attachment.section {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "paperclip")
+                        }
+                        // The label, as the row's: see the row's note on `displayLabel`.
+                        Text(AttachmentFilename.displayLabel(attachment.filename))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(downloadingSection != nil)
+            .accessibilityLabel("Attachment \(AttachmentFilename.displayLabel(attachment.filename))")
+        }
+        let more = visibleAttachments.count - shown.count + chips.notListed
+        if more > 0 {
+            // "+N": the email's card, which lists every attachment.
+            Button(action: chips.openCard) {
+                chipLabel {
+                    Text("+\(more)")
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(more) more attachments")
+        }
+    }
+
+    private func chipLabel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .font(.caption)
+            .foregroundStyle(Theme.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Palette.boxBg))
+            .overlay(Capsule().stroke(Palette.separator, lineWidth: 0.5))
     }
 
     /// ⚠️ **Deliberately NOT gated on `AttachmentFilename.isSafeFileComponent`, and

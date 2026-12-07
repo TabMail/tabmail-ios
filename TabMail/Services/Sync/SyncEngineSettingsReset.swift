@@ -50,7 +50,11 @@ extension SyncEngine {
 
     /// Authoritative account-scoped reset in one GRDB transaction. Split-out
     /// for a real injected-ABORT test; no FTS/memory/UI side effect belongs here.
+    /// First, while the headers are still here, every chat's unsent field words whose thread
+    /// has an email are re-stamped (`ChatFieldWords.restampLive`, ADR-IOS-117), so the orphan
+    /// pass gives them the full grace for the resync to bring their thread back.
     nonisolated static func resetMessageDataTxn(_ db: Database, accountId: String) throws {
+        try ChatFieldWords.restampLive(db: db, now: Date())
         try db.execute(
             sql: "DELETE FROM messageHeader WHERE accountId = ?",
             arguments: [accountId]
@@ -155,8 +159,12 @@ extension SyncEngine {
     /// Execute the user-visible local-index deletion as one transaction: the
     /// deletes above, then every account's sync state through the one list both
     /// Settings resets share, so each folder's backfill re-walks from the top and
-    /// the change bookmarks go with the rows (ADR-IOS-111).
+    /// the change bookmarks go with the rows (ADR-IOS-111). First, while the headers are still
+    /// here, every chat's unsent field words whose thread has an email are re-stamped
+    /// (`ChatFieldWords.restampLive`, ADR-IOS-117), so the orphan pass gives them the full grace
+    /// for the resync to bring their thread back.
     nonisolated static func localIndexWipeTxn(_ db: Database) throws {
+        try ChatFieldWords.restampLive(db: db, now: Date())
         for sql in localIndexWipeStatements {
             try db.execute(sql: sql)
         }

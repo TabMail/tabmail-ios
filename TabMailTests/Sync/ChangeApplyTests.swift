@@ -107,13 +107,13 @@ struct ChangeApplyTests {
 
     static func info(_ id: String, isRead: Bool = false, isFlagged: Bool = false, labels: [String] = [],
                      isReplied: Bool = false, actionTag: ActionTag? = nil,
-                     date: Date = Date().addingTimeInterval(-2 * 86_400)) -> MessageHeaderInfo {
+                     date: Date = Date().addingTimeInterval(-2 * 86_400), hasAttachments: Bool = false) -> MessageHeaderInfo {
         var info = MessageHeaderInfo(
             messageId: id, rfc822MessageId: rfc(id), inReplyTo: nil,
             references: ["parent-\(id)@example.com"], threadId: nil, subject: "apply \(id)", from: "Sender",
             fromAddress: "sender@example.com", to: "recipient@example.com", cc: "", bcc: "", replyTo: nil,
             date: date, snippet: "apply snippet",
-            isRead: isRead, isFlagged: isFlagged, hasAttachments: false,
+            isRead: isRead, isFlagged: isFlagged, hasAttachments: hasAttachments,
             isReplied: isReplied, isForwarded: false, actionTag: actionTag)
         info.userLabelIds = labels
         // Both readers send the message's whole label set (#882).
@@ -624,6 +624,44 @@ struct ChangeApplyTests {
             #expect(rows[0].messageId == "srv-draft")
             let body = try await w.pool.read { db in try MessageBody.fetchOne(db, key: ContentKey(rawValue: rows[0].id)) }
             #expect(body?.htmlContent == "kept body")
+        }
+    }
+
+    /// The chat's chips and invite (`ChatExtras`) travel with the body they describe (`BodyCarry`),
+    /// also when a cleanup took the body before the copy arrived; a placeholder whose body is
+    /// dropped (the copy lists attachments, `carriesPlaceholderBody`) leaves no value either, so
+    /// the copy's own fetch computes it.
+    @Test("A Drafts insert that replaces the placeholder carries its chat extras with its body, and drops them with it",
+          arguments: [(false, false), (true, false), (false, true)])
+    func draftsPlaceholderCarriesChatExtras(bodyTakenFirst: Bool, copyListsAttachments: Bool) async throws {
+        try await Self.withWorld { w in
+            // A synthetic placeholder id, so the copy's attachment list decides the carry.
+            try w.insertRow("draft-local", in: w.draftsId, path: "Drafts")
+            let oldId = MessageIdentity.headerId(accountId: w.accountId, folderPath: "Drafts", messageId: "draft-local")
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE messageHeader SET rfc822MessageId = ? WHERE id = ?", arguments: [Self.rfc("srv-draft"), oldId])
+                try ChatExtrasTests.insertBodyAndExtras(db, headerId: oldId)
+                if bodyTakenFirst {
+                    try db.execute(sql: "DELETE FROM messageBody WHERE id = ?", arguments: [oldId])
+                }
+            }
+            let draftsId = w.draftsId
+            let copy = Self.info("srv-draft", hasAttachments: copyListsAttachments)
+            await w.script([{ _, request in
+                Self.tracked(request, records: [draftsId: [ChangeRecord(header: copy)]])
+            }])
+            try await w.pass()
+            let rows = try await w.pool.read { db in try MessageHeader.filter(Column("folderId") == w.draftsId).fetchAll(db) }
+            guard rows.count == 1 else { Issue.record("expected one Drafts row, got \(rows.count)"); return }
+            #expect(rows[0].id != oldId, "precondition: the copy replaced the placeholder")
+            if copyListsAttachments {
+                let newId = rows[0].id
+                let value = try await w.pool.read { db in try ChatExtras.storedValue(db, headerId: newId) }
+                #expect(value == nil, "the dropped body's value is not carried: \(value ?? "nil")")
+            } else {
+                let after = try await ChatExtrasTests.extrasAfterCleanup(w.pool, rows[0])
+                ChatExtrasTests.expectFixtureExtras(after, "the copy, after a cleanup")
+            }
         }
     }
 

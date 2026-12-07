@@ -2330,18 +2330,21 @@ enum NSEDataBridge {
                                         try db.execute(sql: """
                                             UPDATE messageHeader SET
                                                 summaryBlurb = ?, summaryTodos = ?,
-                                                reminderDate = ?, reminderTime = ?, reminderContent = ?
+                                                reminderDate = ?, reminderTime = ?, reminderContent = ?,
+                                                summaryTextMessage = ?
                                             WHERE id = ? AND (
                                                 summaryBlurb IS NOT ? OR summaryTodos IS NOT ?
                                                 OR reminderDate IS NOT ? OR reminderTime IS NOT ?
-                                                OR reminderContent IS NOT ?
+                                                OR reminderContent IS NOT ? OR summaryTextMessage IS NOT ?
                                             )
                                             """, arguments: [
                                                 msg.summaryBlurb, msg.summaryTodos,
                                                 msg.reminderDate, msg.reminderTime, msg.reminderContent,
+                                                msg.summaryTextMessage,
                                                 headerId,
                                                 msg.summaryBlurb, msg.summaryTodos,
-                                                msg.reminderDate, msg.reminderTime, msg.reminderContent
+                                                msg.reminderDate, msg.reminderTime, msg.reminderContent,
+                                                msg.summaryTextMessage
                                             ])
                                     }
 
@@ -3191,6 +3194,15 @@ enum NSEDataBridge {
             // merge critical path (header surfaces instantly, body lands async).
             let bodyInsT0 = CFAbsoluteTimeGetCurrent()
             try body.insert(db, onConflict: .ignore)
+            // What a chat bubble shows for this email (chips, invite card), on its header
+            // (`ChatExtras`), only when this body was stored: an insert the app's kept body
+            // ignores leaves the app's value, and a body dropped for unresolved images writes
+            // nothing, as the value describes the stored body.
+            if db.changesCount > 0 {
+                try ChatExtras.write(
+                    db, headerId: headerId,
+                    extras: ChatExtras.make(attachmentsJSON: attachmentsJSON, icsText: icsText))
+            }
             BootProfiler.mark("merge: MessageBody insert htmlLen=\(htmlContent?.count ?? 0) in \(Int((CFAbsoluteTimeGetCurrent() - bodyInsT0) * 1000))ms")
         }
 
@@ -3649,27 +3661,34 @@ enum NSEDataBridge {
         /// both meaning "same as `date`". Same `var`-with-default contract as
         /// `observedUidValidity`.
         var providerDate: Double? = nil
+        /// The summary's text message (`MessageHeader.summaryTextMessage`), staged with the
+        /// summary; nil for rows staged before the column existed. Same `var`-with-default
+        /// contract as `observedUidValidity`.
+        var summaryTextMessage: String? = nil
     }
 
     /// Value-guarded UPSERT of the extension's AI result into `messageAICache` — the ONE
-    /// place the merge writes that table, so both merge branches share one encoding.
+    /// place the merge writes that table, so both merge branches (an existing or a newly
+    /// created header) share one encoding.
     ///
     /// UPSERT, not INSERT OR REPLACE: re-writing the SAME cached summary/action on a
     /// re-merge of a terminal row whose prior staging delete failed must be a 0-row
     /// no-op — otherwise it bumps total_changes() (redundant reload) AND, since
     /// REPLACE = delete+insert, NULLs columns it doesn't list (e.g. a peer's
-    /// precomputed `cachedReply`). DO UPDATE touches only these four columns, and
-    /// only when the content actually differs.
+    /// precomputed `cachedReply`). DO UPDATE touches only the AI columns, and only
+    /// when the content actually differs. The Message-ID lets the orphan purge match the
+    /// entry to its email: an existing entry without one (NULL or empty, an older build's)
+    /// takes the incoming one, even when the AI fields are unchanged, and a stored one is
+    /// never replaced, by NULL or otherwise.
     ///
     /// `updatedAt` is bound as a `Date` (GRDB text), like every other writer of this
     /// column. The staged `processedAt` is a number, and SQLite orders every number
     /// below every text value, so binding it raw made the TTL purge's
     /// `updatedAt < cutoff` count a fresh entry as expired (#395).
     ///
-    /// `rfc822MessageId` is the Message-ID the key was made from. The cache's expiry
-    /// finds the message's copies by it (`SyncEngine.runPurgeExpiredAICache`); an entry
-    /// without one is treated as a message no inbox holds. An existing entry keeps the
-    /// Message-ID it has and gets this one only when it has none.
+    /// `rfc822MessageId` is the Message-ID the key was made from. The cache's purge
+    /// finds the email's copies by it (`SyncEngine.runPurgeOrphanedAICache`); an entry
+    /// without one counts as an email no longer on the device.
     static func upsertAICacheFromStaging(
         _ msg: StagedMessage,
         cacheKey: String,
@@ -3678,19 +3697,23 @@ enum NSEDataBridge {
     ) throws {
         try db.execute(sql: """
             INSERT INTO messageAICache
-                (key, rfc822MessageId, summaryBlurb, summaryTodos, actionTag, updatedAt)
-                VALUES (?, ?, ?, ?, ?, ?)
+                (key, rfc822MessageId, summaryBlurb, summaryTodos, summaryTextMessage, actionTag, updatedAt)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET
-                rfc822MessageId = COALESCE(rfc822MessageId, excluded.rfc822MessageId),
+                rfc822MessageId = COALESCE(NULLIF(messageAICache.rfc822MessageId, ''), excluded.rfc822MessageId),
                 summaryBlurb = excluded.summaryBlurb,
                 summaryTodos = excluded.summaryTodos,
+                summaryTextMessage = excluded.summaryTextMessage,
                 actionTag = excluded.actionTag,
                 updatedAt = excluded.updatedAt
             WHERE summaryBlurb IS NOT excluded.summaryBlurb
                OR summaryTodos IS NOT excluded.summaryTodos
+               OR summaryTextMessage IS NOT excluded.summaryTextMessage
                OR actionTag IS NOT excluded.actionTag
+               OR (NULLIF(messageAICache.rfc822MessageId, '') IS NULL
+                   AND NULLIF(excluded.rfc822MessageId, '') IS NOT NULL)
             """, arguments: [
-                cacheKey, rfc822MessageId, msg.summaryBlurb, msg.summaryTodos,
+                cacheKey, rfc822MessageId, msg.summaryBlurb, msg.summaryTodos, msg.summaryTextMessage,
                 msg.actionTag, Date(timeIntervalSince1970: msg.processedAt)
             ])
     }
@@ -3820,6 +3843,7 @@ enum NSEDataBridge {
                 header.reminderDate = msg.reminderDate
                 header.reminderTime = msg.reminderTime
                 header.reminderContent = msg.reminderContent
+                header.summaryTextMessage = msg.summaryTextMessage
             }
             if let aiRaw = msg.actionTag, let aiTag = ActionTag(rawValue: aiRaw) {
                 header.actionTag = aiTag
@@ -4110,7 +4134,10 @@ extension NSEDataBridge.StagedMessage {
             icsText: row["icsText"],
             hasUnresolvedCIDs: (row["hasUnresolvedCIDs"] as Int? ?? 0) == 1,
             observedUidValidity: observedEpoch,
-            providerDate: providerDate
+            providerDate: providerDate,
+            // Missing on a staging table the extension has not opened since the update
+            // (`NSEStagingDB.ensureSummaryTextMessageColumn`): decodes nil, like `providerDate`.
+            summaryTextMessage: row["summaryTextMessage"] as String?
         )
     }
 

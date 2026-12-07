@@ -31,9 +31,15 @@ final class ChatPillState {
     @ObservationIgnored
     private var sessions: [String: Session] = [:]
 
+    /// The service the pills' agent requests go to. Tests install one built on a `FakeHTTP`
+    /// session (precedent: `AIService(backendClient:)`) to read what a request sends and answer
+    /// it; production uses `AIService.shared`.
+    @ObservationIgnored
+    var aiService: AIService = .shared
+
     func session(for key: String) -> Session {
         if let existing = sessions[key] { return existing }
-        let new = Session()
+        let new = Session(storesTurns: !ChatNewEmailField.isSessionKey(key))
         sessions[key] = new
         return new
     }
@@ -41,6 +47,20 @@ final class ChatPillState {
     /// Remove a session by key.
     func removeSession(for key: String) {
         sessions.removeValue(forKey: key)
+    }
+
+    /// End a session for good, as the screen holding it closes: a turn still running is cancelled and no
+    /// longer counted as working, then the session goes (as compose's Discard ends its own). A new
+    /// email's chat (`ChatNewThreadView`) ends its session this way; nothing else would, since
+    /// `evictIdleSessions` runs only when a chat expands.
+    func endSession(for key: String) {
+        if let session = sessions[key] {
+            session.activeChatTask?.cancel()
+            session.activeChatTask = nil
+            session.pendingResume = nil
+        }
+        ActiveAgentTracker.shared.clearWorking(key)
+        removeSession(for: key)
     }
 
     /// The open chat of each re-keyed email follows it
@@ -74,12 +94,18 @@ final class ChatPillState {
     /// mode flip would execute its remaining tools on the WRONG side of the
     /// demo/real boundary (e.g. a demo-authored compose resolving the real
     /// account after exit). Resume checkpoints are dropped with the session.
+    /// A cancelled turn is no longer counted as working, as `endSession` ends one: the turn
+    /// returns on cancel without clearing its mark, and a chat opened again under the same key
+    /// (the demo's chats, on the next run) would read as working.
     func removeAllSessions() {
         let count = sessions.count
-        for (_, session) in sessions {
-            session.activeChatTask?.cancel()
+        for (key, session) in sessions {
+            if let task = session.activeChatTask {
+                task.cancel()
+                ActiveAgentTracker.shared.clearWorking(key)
+            }
             session.activeChatTask = nil
-            session.pendingResumeRequest = nil
+            session.pendingResume = nil
         }
         sessions.removeAll()
         if count > 0 {
@@ -112,16 +138,35 @@ final class ChatPillState {
 
     @MainActor @Observable
     final class Session {
+        /// Whether this chat's turns are stored (`appendTurn`). A new email's chat stores none: its
+        /// agent chat is in memory only (ADR-IOS-114 decision 24, ADR-004).
+        let storesTurns: Bool
+        init(storesTurns: Bool = true) {
+            self.storesTurns = storesTurns
+        }
         var chatMessages: [ChatMessage] = []
         var lastChatActivity: Date?
-        var lastFailedMessage: String?
+        /// The send that failed outright, for the retry button: its words.
+        var lastFailedSend: FailedSend?
         /// Saved checkpoint for a turn that was cut off in transit (connection lost
         /// mid-stream). Holds the failed round's request with its preserved
         /// `conversation_state`, so "tap to retry" resumes from completed tool work
-        /// instead of restarting. Deliberately SEPARATE from `lastFailedMessage`
+        /// instead of restarting. Deliberately SEPARATE from `lastFailedSend`
         /// (the fork/resend pathways) — resume continues an in-flight turn, it does
-        /// not re-send the user's message.
-        var pendingResumeRequest: CompletionsRequest?
+        /// not re-send the user's message. Kept in memory only.
+        var pendingResume: PendingResume?
+
+        struct FailedSend {
+            let text: String
+        }
+
+        /// The cut-off turn's request, with the turn's `ComposeOrigin` as the send started: a
+        /// resume continues the turn, so its compose card still belongs to the screen that asked
+        /// and sends from the account bound then, whichever screen of the thread resumes it.
+        struct PendingResume {
+            let request: CompletionsRequest
+            let origin: ComposeOrigin?
+        }
         /// Buffer 1 (display): shown on the "new session" page. Swapped from Buffer 2
         /// on pill expand for instant display. Stable while being shown.
         var activeReminders: [Reminder] = []
@@ -136,12 +181,44 @@ final class ChatPillState {
         var sessionEmailContexts: [String: EmailContextSnapshot] = [:]
         var editHistory: [InlineEditTurn] = []
         /// Current session's turns for multi-turn API history.
-        /// Only includes turns from THIS session (not expired/archived history).
+        /// Only includes turns from THIS session (not expired/archived history). A thread's
+        /// chat sends every key's turns of the thread (`ThreadChatReader.history`).
         var sessionTurns: [ChatTurn] = []
         /// Active chat task for this session. Stored here (not @State) so it survives
         /// SwiftUI view recreation when the user navigates away and back.
         @ObservationIgnored
         var activeChatTask: Task<Void, Never>?
+        /// The one read of this session's stored turns (`loadStoredTurns`).
+        @ObservationIgnored
+        private var storedTurnsLoad: Task<Void, Never>?
+
+        /// Reads the turns stored under `sessionId` into this session, once: they go in front of
+        /// anything already here (a send made before the read), each turn once. Every caller
+        /// waits for the same read, so a send's history never misses the stored turns.
+        func loadStoredTurns(sessionId: String) async {
+            if storedTurnsLoad == nil {
+                storedTurnsLoad = Task { @MainActor in
+                    let stored: ChatStore.ChatSession?
+                    do {
+                        stored = try await ChatStore.shared.loadContextSession(sessionId: sessionId)
+                    } catch {
+                        BackgroundSyncLogger.logDebug("[ChatPillState] Failed to load stored turns of \(sessionId.prefix(40)): \(error)")
+                        return
+                    }
+                    guard let stored else { return }
+                    let known = Set(sessionTurns.map(\.id))
+                    let earlier = stored.turns.filter { !known.contains($0.id) }
+                    sessionTurns = earlier + sessionTurns
+                    chatMessages = ThreadChatReader.chatMessages(for: earlier) + chatMessages
+                    if currentSessionId == nil { currentSessionId = sessionId }
+                    if let context = stored.emailContext, sessionEmailContexts[sessionId] == nil {
+                        sessionEmailContexts[sessionId] = context
+                    }
+                    BackgroundSyncLogger.logDebug("[ChatPillState] Loaded \(earlier.count) stored turns of \(sessionId.prefix(40))")
+                }
+            }
+            await storedTurnsLoad?.value
+        }
 
         // --- Multi-session state (inbox context only) ---
 
@@ -211,6 +288,8 @@ final class ChatPillState {
         /// is not a failure: that history is discarded on purpose.
         @discardableResult
         func appendTurn(_ turn: ChatTurn, admission: DemoModeStore.Admission?) async -> [ChatTurn]? {
+            // Kept in memory only: nothing is written and nothing is evicted.
+            guard storesTurns else { return [] }
             // A reply that started before this chat followed its email names the
             // old session id; its turns go where the chat now is.
             let written = turn.sessionId.flatMap { followedSessionIds[$0] }.map(turn.inSession) ?? turn
@@ -243,13 +322,13 @@ final class ChatPillState {
         /// that send from the chat, from its user message down, so the re-send shows
         /// it once. The send is found by its user message, not by counting from the
         /// end, because a warning can sit between the user message and the error.
-        func takeFailedSendForRetry() -> String? {
-            guard let text = lastFailedMessage else { return nil }
-            lastFailedMessage = nil
+        func takeFailedSendForRetry() -> FailedSend? {
+            guard let failed = lastFailedSend else { return nil }
+            lastFailedSend = nil
             if let userIndex = chatMessages.lastIndex(where: { $0.role == .user }) {
                 chatMessages.removeSubrange(userIndex...)
             }
-            return text
+            return failed
         }
 
         /// The inbox reminder count `observeMessageReminders` tracks. GRDB re-runs it

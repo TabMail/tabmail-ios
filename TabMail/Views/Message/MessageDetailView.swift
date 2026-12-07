@@ -30,8 +30,9 @@ struct MessageDetailView: View {
     @State var moveMessage: MessageHeader?
     @State var sideButtonsReady = true
     @State var agentCompose: AgentToolRouter.ComposeRequest?
-    @State private var showCompose = false
-    @State var contactComposeRequest: MailtoRequest?
+    /// A new email asked for here, by the compose button, a contact pill or a `mailto:` link:
+    /// today's compose or the new email's chat, decided as it is asked for (`ChatNewEmailCover`).
+    @State private var newEmailCover: ChatNewEmailCover?
     @State private var labelMenuMessage: MessageHeader?
     /// The message whose card is most visible in the viewport — used as chat context and action target.
     @State var chatContextMessage: MessageHeader?
@@ -39,6 +40,21 @@ struct MessageDetailView: View {
     @State var flashedCardId: String?
     @State private var listHeight: CGFloat = 900
     @State private var focusedCardHeight: CGFloat = 0
+    /// The chat's card only: whether its email's subject has scrolled away, so the card shows its
+    /// collapsed header (`ChatCardCollapsedHeader`).
+    @State private var cardSubjectScrolledAway = false
+    /// The email list's visible band in the window (`ListBand`). The chat's card compares its
+    /// subject's bottom with its top (`FocusedCardSubjectBottomKey`), and the current card is the
+    /// expanded card with the most of its frame inside it (`CardVisibilityKey`); both keys report
+    /// window coordinates, as a `List` row reads them.
+    @State private var listBand = ListBand(top: 0, bottom: 900)
+
+    /// The email list's visible band in the window: from its top edge below its top safe area to
+    /// its bottom edge above its bottom safe area.
+    struct ListBand: Equatable {
+        let top: CGFloat
+        let bottom: CGFloat
+    }
     @State private var agentToast: AgentToastPayload?
     @State private var agentToastDismiss: Task<Void, Never>?
     @State private var openAnchorGate = MessageDetailOpenAnchorGate()
@@ -59,6 +75,14 @@ struct MessageDetailView: View {
     /// or notification deep link. Only the pill path dwells the skeleton
     /// overlay — see `skeletonOverlayVisible` doc comment above.
     let opensWithSkeletonDwell: Bool
+    /// The chat's card of one email (ADR-IOS-114 decision 9): it shows that email alone, with no
+    /// row swipe actions, and a sideways swipe either way closes it (`ChatCardSwipeToClose`). The
+    /// inbox detail keeps the default: the thread's emails around it, each with its swipe actions.
+    let isChatCard: Bool
+    /// The chat's card: its Reply tag hands the reply to the chat, which closes the card and then
+    /// does what a tap on its AI Suggestion does (`ChatReplyStart`). Nil: the tag opens today's
+    /// Reply All compose.
+    let onChatReplyTag: (() -> Void)?
 #if DEBUG
     /// Test-only sensitivity seam. Production callers keep the default and
     /// disarm the opening anchor before applying disclosure-driven heights.
@@ -66,30 +90,83 @@ struct MessageDetailView: View {
 #endif
     var showSideButtons: Bool { !chatExpanded && sideButtonsReady }
     @AppStorage(AIService.optOutAllAIKey, store: AIService.optOutStore) var optOutAllAI = false
+    /// The chat view is on as this email opens: its detail slides up from a chat and has no compose
+    /// button. In the classic view the detail has it (`ComposeToolbarButton`).
+    @State private var opensInChat = ChatViewConfig.opensInChat
     @Environment(\.dismiss) var dismiss
     @Environment(\.hasTabMailSession) var hasTabMailSession
+    /// In the detail column: whether the list beside it has a sheet or cover up (`ListPresentationState`).
+    @Environment(\.listPresentationBesideDetail) private var listPresentationBesideDetail
+    /// The app's accounts: a new email's card opens from its bound account, looked up here.
+    @Environment(NavigationStore.self) var navigationStore
 
     var anyAISourceEnabled: Bool {
         (!optOutAllAI || DeviceSyncService.shared.isAutoEnabled) && AISubscriptionGate.shared.isActive
     }
 
+    /// The app navigation's slot this screen fills (`ChatNavigationSlot`), nil for any other host
+    /// (search, reminders, the chat's card): whether it is on screen follows it, read live. Cleared
+    /// for what it presents, which decides by its own appearance.
+    @Environment(\.chatNavigationSlot) private var navigationSlot
+    /// Its own `onAppear` to `onDisappear`, which decides whether it is on screen only with no
+    /// navigation slot, where those calls are exact.
+    @State private var appeared = false
+    /// Whether this screen is on screen: as the app's navigation shows it, else from its own
+    /// appearance. Never from its own appearance in the app's navigation: on iPhone the collapsed
+    /// split view sends a screen opened by the selection a disappear right after it appears, and
+    /// nothing after (ADR-IOS-054). The pill's compose cards, the view model's visibility and the
+    /// open panel follow it.
+    private var isOnScreen: Bool { navigationSlot?.shows ?? appeared }
+
     /// True while ANY of this view's sheets/fullScreenCovers is presented.
-    /// Combines ALL EIGHT presentation states in one computed value so a
+    /// Combines ALL SEVEN presentation states in one computed value so a
     /// single `.onChange` (see body) keeps `viewModel.hasActivePresentation`
     /// current — covers do NOT fire the presenting view's
     /// `onAppear`/`onDisappear`, and the VM must not post the unresolved-tap
     /// pop while a cover (worst case: an open compose draft) sits on top.
-    /// One computed + ONE onChange, not eight — the body's modifier chain is
+    /// One computed + ONE onChange, not seven — the body's modifier chain is
     /// type-checker-budget-sensitive.
     private var isAnyCoverPresented: Bool {
-        showCompose
-            || contactComposeRequest != nil
+        newEmailCover != nil
             || replyMessage != nil
             || replyAllMessage != nil
             || forwardMessage != nil
             || agentCompose != nil
             || moveMessage != nil
             || labelMenuMessage != nil
+    }
+
+    /// The screen's disappear. One the navigation does not confirm is not the user leaving: the
+    /// screen stays on screen (ADR-IOS-054). Leaving, the slot already reads that it no longer
+    /// shows (its bindings are live).
+    private func disappeared() {
+        appeared = false
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[DetailRender] disappear slot=\(navigationSlot.map { "\($0.kind)" } ?? "none") onScreen=\(isOnScreen)")
+        }
+        if !isOnScreen { leftScreen() }
+        // Never leave the gate stuck frozen if the view goes away
+        // mid-scroll — it would freeze height application for every
+        // HTMLWebView process-wide.
+        ScrollFreezeGate.shared.end()
+    }
+
+    /// This screen left the screen (`isOnScreen` turned false, or it went while off screen): a
+    /// hidden VM must not pop a newer same-sentinel view when its abandoned ladder exhausts late
+    /// (see `isViewVisible`'s doc). Safe to run twice.
+    private func leftScreen() {
+        viewModel.isViewVisible = false
+        chatExpanded = false
+        ICSCalendarImporter.dismiss()
+    }
+
+    /// A new email from this screen: the compose button (`request` nil) or a contact pill or
+    /// `mailto:` link. With the chat view on and signed in, the new email's chat from the primary
+    /// account; otherwise today's compose, as before. Read once, now.
+    private func askForNewEmail(_ request: MailtoRequest?) {
+        newEmailCover = .make(
+            request: request, opensInChat: ChatViewConfig.opensInChat, signedIn: hasTabMailSession,
+            chatAccount: Account.primary(), composeAccount: nil)
     }
 
     /// `expectedRfc822MessageId` — the content witness of the message the OPENER
@@ -105,12 +182,16 @@ struct MessageDetailView: View {
         opensWithSkeletonDwell: Bool = false,
         expectedRfc822MessageId: String? = nil,
         expectedObservedUidValidity: Int? = nil,
+        asChatCard: Bool = false,
+        onChatReplyTag: (() -> Void)? = nil,
         testBypassesDisclosureOpenAnchorDisarm: Bool = false
     ) {
         self._viewModel = State(initialValue: MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity))
         self.opensWithSkeletonDwell = opensWithSkeletonDwell
+        self.isChatCard = asChatCard
+        self.onChatReplyTag = onChatReplyTag
         self.testBypassesDisclosureOpenAnchorDisarm = testBypassesDisclosureOpenAnchorDisarm
         self._skeletonOverlayVisible = State(initialValue: opensWithSkeletonDwell)
         if DebugModeManager.isLoggingEnabled() {
@@ -122,12 +203,16 @@ struct MessageDetailView: View {
         messageId: String,
         opensWithSkeletonDwell: Bool = false,
         expectedRfc822MessageId: String? = nil,
-        expectedObservedUidValidity: Int? = nil
+        expectedObservedUidValidity: Int? = nil,
+        asChatCard: Bool = false,
+        onChatReplyTag: (() -> Void)? = nil
     ) {
         self._viewModel = State(initialValue: MessageDetailViewModel(
             messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId,
             expectedObservedUidValidity: expectedObservedUidValidity))
         self.opensWithSkeletonDwell = opensWithSkeletonDwell
+        self.isChatCard = asChatCard
+        self.onChatReplyTag = onChatReplyTag
         self._skeletonOverlayVisible = State(initialValue: opensWithSkeletonDwell)
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[DetailRender] MessageDetailView.init msgId=\(messageId.prefix(40))")
@@ -137,7 +222,7 @@ struct MessageDetailView: View {
 
     var body: some View {
         bodyContent
-            .modifier(TutorialMessageHost(message: viewModel.message, dismiss: dismiss))
+            .modifier(TutorialMessageHost(message: viewModel.message))
             .overlay {
                 if skeletonOverlayVisible && !viewModel.messageNotFound {
                     MessageDetailSkeleton()
@@ -153,36 +238,40 @@ struct MessageDetailView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarVisibility(chatExpanded && chatInputFocused ? .hidden : .automatic, for: .navigationBar)
+            // The chat's card has no navigation bar: once its subject scrolls away, the card's own
+            // one-line subject bar shows instead (ADR-IOS-114 decision 9).
+            .toolbarVisibility(isChatCard || (chatExpanded && chatInputFocused) ? .hidden : .automatic, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text(activeSubject)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
+                if !isChatCard {
+                    ToolbarItem(placement: .principal) {
+                        Text(activeSubject)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if chatExpanded {
+                                    withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+                                        chatExpanded = false
+                                    }
+                                }
+                            }
+                    }
+                }
+                if !opensInChat {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ComposeToolbarButton(onNewCompose: {
                             if chatExpanded {
                                 withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
                                     chatExpanded = false
                                 }
                             }
-                        }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    ComposeToolbarButton(onNewCompose: {
-                        if chatExpanded {
-                            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-                                chatExpanded = false
-                            }
-                        }
-                        showCompose = true
-                    })
-                    .tutorialLockedNavigation()
+                            askForNewEmail(nil)
+                        })
+                        .tutorialLockedNavigation()
+                    }
                 }
             }
-            .fullScreenCover(isPresented: $showCompose) {
-                ComposeView()
-            }
+            .fullScreenCover(item: $newEmailCover) { ChatNewEmailCoverView(cover: $0) }
             .dismissKeyboardOnTap()
             .onReceive(NotificationCenter.default.publisher(for: .openMessageWithChat).receive(on: DispatchQueue.main)) { notification in
                 guard let msgId = notification.userInfo?["messageId"] as? String,
@@ -201,12 +290,20 @@ struct MessageDetailView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .contactPillComposeTapped).receive(on: DispatchQueue.main)) { notification in
+                // Only while it shows: under a screen pushed over it (an email pill's email) it
+                // takes none, that screen does. With a sheet or cover of its own up (a new email's
+                // included), it takes none: what is up is not replaced. In the detail column it
+                // takes none while the list beside it has a sheet or cover up (iPad). Nor while a
+                // compose, a draft or a preview is up anywhere (`composeOrPreviewIsUp`).
+                guard viewModel.isViewVisible, !isAnyCoverPresented, listPresentationBesideDetail?.isUp != true,
+                      !ChatNewEmailCover.composeOrPreviewIsUp else { return }
                 guard let request = MailtoRequest.from(userInfo: notification.userInfo) else { return }
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
                     chatExpanded = false
                 }
-                contactComposeRequest = request
-                BackgroundSyncLogger.logDebug("[DynamicIslandChat] Contact pill compose: \(request.to.first ?? "")")
+                askForNewEmail(request)
+                // Without the request's recipients: the log is kept on the device and can be shared.
+                BackgroundSyncLogger.logDebug("[DynamicIslandChat] Contact pill compose")
             }
             .task {
                 // Mark-read runs on its own unstructured Task so that
@@ -216,6 +313,8 @@ struct MessageDetailView: View {
                 Task { await viewModel.markReadOnOpenIfNeeded() }
                 await viewModel.loadBody()
             }
+            // The open reads the opened email's copies as the thread loads them (ios#1772).
+            .onChange(of: viewModel.threadCopies.map(\.id), initial: true) { _, _ in viewModel.noteOpenedCopies() }
             .onReceive(NotificationCenter.default.publisher(for: .agentSessionDidFinish).receive(on: DispatchQueue.main)) { notification in
                 guard let sessionKey = notification.userInfo?["sessionKey"] as? String else { return }
                 if let myKey = messageSessionKey, sessionKey == myKey {
@@ -228,7 +327,8 @@ struct MessageDetailView: View {
                 // Visibility flag for the VM's unresolved-tap pop suppression:
                 // a disappeared VM's late ladder exhaustion must not pop a
                 // newer same-sentinel view (see isViewVisible's doc).
-                viewModel.isViewVisible = true
+                appeared = true
+                viewModel.isViewVisible = navigationSlot?.shows ?? true
                 chatContextMessage = viewModel.message
                 // Redundant loadBody trigger — covers edge cases where SwiftUI's .task
                 // doesn't fire for programmatically pushed NavigationSplitView detail views
@@ -245,26 +345,26 @@ struct MessageDetailView: View {
                     showAgentToast(response)
                 }
             }
-            .onDisappear {
-                // See .onAppear — a hidden VM must not pop a newer
-                // same-sentinel view when its abandoned ladder exhausts late.
-                viewModel.isViewVisible = false
-                chatExpanded = false
-                ICSCalendarImporter.dismiss()
-                // Never leave the gate stuck frozen if the view goes away
-                // mid-scroll — it would freeze height application for every
-                // HTMLWebView process-wide.
-                ScrollFreezeGate.shared.end()
+            .onDisappear { disappeared() }
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: .chatScreenSpuriousDisappear)) { _ in disappeared() }
+            #endif
+            .onChange(of: isOnScreen) { _, shown in
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[DetailRender] onScreen=\(shown) slot=\(navigationSlot.map { "\($0.kind)" } ?? "none")")
+                }
+                if shown { viewModel.isViewVisible = true } else { leftScreen() }
             }
             .onChange(of: isAnyCoverPresented) { _, active in
                 // Sheets/covers do NOT fire onDisappear on this view — this
                 // is how the VM learns a presentation is up, so its
                 // unresolved-tap pop can't tear down a view (and force-dismiss
                 // an open compose draft) beneath a live cover. One combined
-                // onChange for all eight presentation states — see
+                // onChange for all seven presentation states — see
                 // isAnyCoverPresented.
                 viewModel.hasActivePresentation = active
             }
+            .environment(\.chatNavigationSlot, nil)
     }
 
     @ViewBuilder
@@ -299,20 +399,6 @@ struct MessageDetailView: View {
                 MessageDetailSkeleton()
             }
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { contactComposeRequest != nil },
-            set: { if !$0 { contactComposeRequest = nil } }
-        )) {
-            if let request = contactComposeRequest {
-                ComposeView(
-                    prefillTo: request.to,
-                    prefillCc: request.cc.isEmpty ? nil : request.cc,
-                    prefillBcc: request.bcc.isEmpty ? nil : request.bcc,
-                    prefillSubject: request.subject,
-                    prefillBody: request.body
-                )
-            }
-        }
         .fullScreenCover(item: $replyMessage) { msg in
             ComposeView(replyTo: msg)
         }
@@ -322,14 +408,9 @@ struct MessageDetailView: View {
         .fullScreenCover(item: $forwardMessage) { msg in
             ComposeView(replyTo: msg, isForward: true)
         }
+        // The email screen chat's own compose cards, taken by its pill (ADR-IOS-053 Phase 2).
         .fullScreenCover(item: $agentCompose) { req in
-            composeViewForAgentRequest(req)
-        }
-        .onChange(of: AgentToolRouter.shared.pendingCompose?.id) { _, newId in
-            if newId != nil {
-                agentCompose = AgentToolRouter.shared.pendingCompose
-                AgentToolRouter.shared.pendingCompose = nil
-            }
+            req.composeView(account: fromAccount(of: req), onOutcome: req.onOutcome)
         }
         .sheet(item: $moveMessage) { msg in
             MoveFolderPicker(accountId: msg.accountId, currentFolderPath: msg.folderPath) { destinationPath in
@@ -381,14 +462,29 @@ struct MessageDetailView: View {
         )
     }
 
-    /// Apply List row styling and native swipe actions to a card.
+    /// Apply List row styling and, outside the chat's card, native swipe actions to a card. The
+    /// chat's card offers none: a sideways swipe there closes it (`isChatCard`).
     @ViewBuilder
     private func cardRow(for msg: MessageHeader, isFocused: Bool) -> some View {
+        if isChatCard {
+            styledCardRow(for: msg, isFocused: isFocused)
+        } else {
+            swipeableCardRow(for: msg, isFocused: isFocused)
+        }
+    }
+
+    /// A card with List row styling only.
+    private func styledCardRow(for msg: MessageHeader, isFocused: Bool) -> some View {
         cardView(for: msg, isFocused: isFocused)
             .id(msg.stableId)
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+    }
+
+    /// A card with List row styling and the inbox detail's swipe actions.
+    private func swipeableCardRow(for msg: MessageHeader, isFocused: Bool) -> some View {
+        styledCardRow(for: msg, isFocused: isFocused)
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 RestrictedMailActionButton(
                     isRestricted: viewModel.folderMoveIsForbidden(msg),
@@ -441,13 +537,19 @@ struct MessageDetailView: View {
         }
     }
 
+    /// The page behind the email's card. In the chat's card it is the card's own colour, so the
+    /// card fills its sheet up to the grabber with no darker band above it (ios#1787).
+    private var pageBackground: Color {
+        isChatCard ? Theme.cardBackground : Palette.previewPaneBg
+    }
+
     @ViewBuilder
     private func messageContent(_ message: MessageHeader) -> some View {
         ZStack(alignment: .bottom) {
             ScrollViewReader { proxy in
                 List {
                     // Later/newer messages at top (newest first)
-                    ForEach(viewModel.laterMessages.reversed()) { msg in
+                    ForEach(shownLaterMessages.reversed()) { msg in
                         cardRow(for: msg, isFocused: false)
                     }
 
@@ -459,7 +561,7 @@ struct MessageDetailView: View {
                         })
 
                     // Earlier/older messages below (newest first)
-                    ForEach(viewModel.earlierMessages.reversed()) { msg in
+                    ForEach(shownEarlierMessages.reversed()) { msg in
                         cardRow(for: msg, isFocused: false)
                     }
 
@@ -473,10 +575,11 @@ struct MessageDetailView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .refreshable {
+                // Pull to refresh in the inbox detail only: in the chat's card a pull-down at the
+                // email's top pulls the sheet down and closes it (ios#1797).
+                .modifier(RefreshOutsideChatCard(isChatCard: isChatCard) {
                     await viewModel.refetchBody()
-                }
-                .coordinateSpace(name: "messageList")
+                })
                 // Drive ScrollFreezeGate: while the user pans/decelerates,
                 // AutoSizingHTMLView defers APPLYING changed WKWebView height
                 // measurements (a row resizing mid-gesture makes List
@@ -498,20 +601,20 @@ struct MessageDetailView: View {
                 }
                 .background(GeometryReader { geo in Color.clear.onAppear { listHeight = geo.size.height }.onChange(of: geo.size.height) { _, h in listHeight = h } })
                 .onPreferenceChange(CardVisibilityKey.self) { cards in
-                    // Pick the card with the most visible area in the viewport.
-                    let viewportMax = listHeight
+                    // Pick the card with the most visible area in the list's visible band.
+                    let band = listBand
                     guard let best = cards.max(by: {
-                        let i1 = max(0, min($0.maxY, viewportMax) - max($0.minY, 0))
-                        let i2 = max(0, min($1.maxY, viewportMax) - max($1.minY, 0))
+                        let i1 = max(0, min($0.maxY, band.bottom) - max($0.minY, band.top))
+                        let i2 = max(0, min($1.maxY, band.bottom) - max($1.minY, band.top))
                         return i1 < i2
                     }) else { return }
                     guard best.id != chatContextMessage?.id else { return }
-                    let allMessages = viewModel.laterMessages + (viewModel.message.map { [$0] } ?? []) + viewModel.earlierMessages
+                    let allMessages = shownLaterMessages + (viewModel.message.map { [$0] } ?? []) + shownEarlierMessages
                     if let msg = allMessages.first(where: { $0.id == best.id }) {
                         chatContextMessage = msg
                     }
                 }
-                .onChange(of: viewModel.laterMessages.count) { _, _ in
+                .onChange(of: shownLaterMessages.count) { _, _ in
                     // Re-anchor when the initial later-message scan inserts rows
                     // above, but only while the opening gate still owns scroll.
                     // If the user pans or opens body disclosure before the scan
@@ -528,13 +631,13 @@ struct MessageDetailView: View {
                     reanchorFocusedCard(
                         proxy,
                         to: message.stableId,
-                        hasLaterMessages: !viewModel.laterMessages.isEmpty
+                        hasLaterMessages: !shownLaterMessages.isEmpty
                     )
                     Task { @MainActor in
                         reanchorFocusedCard(
                             proxy,
                             to: message.stableId,
-                            hasLaterMessages: !viewModel.laterMessages.isEmpty
+                            hasLaterMessages: !shownLaterMessages.isEmpty
                         )
                     }
                 }
@@ -551,11 +654,28 @@ struct MessageDetailView: View {
                     reanchorFocusedCard(
                         proxy,
                         to: message.stableId,
-                        hasLaterMessages: !viewModel.laterMessages.isEmpty
+                        hasLaterMessages: !shownLaterMessages.isEmpty
                     )
                 }
+                // The chat's card only: a sideways swipe either way closes it.
+                .modifier(ChatCardSwipeToClose(isOn: isChatCard, stableId: message.stableId))
+                // The chat's card only: once its email's subject has scrolled up out of the list,
+                // the header collapses to one line, its subject, above the scrolling body.
+                .onGeometryChange(for: ListBand.self) { proxy in
+                    let frame = proxy.frame(in: .global)
+                    return ListBand(top: frame.minY + proxy.safeAreaInsets.top, bottom: frame.maxY - proxy.safeAreaInsets.bottom)
+                } action: { listBand = $0 }
+                .onPreferenceChange(FocusedCardSubjectBottomKey.self) { bottom in
+                    let away = isChatCard && (bottom.map { $0 <= listBand.top } ?? false)
+                    if away != cardSubjectScrolledAway { cardSubjectScrolledAway = away }
+                }
+                .overlay(alignment: .top) {
+                    if cardSubjectScrolledAway {
+                        ChatCardCollapsedHeader(subject: message.subject)
+                    }
+                }
             }
-            .background(Palette.previewPaneBg)
+            .background(pageBackground)
             .overlay {
                 // Dimming scrim — blocks all touches behind the expanded chat pill.
                 // Tapping the scrim closes the pill. The pill itself is in a higher
@@ -598,9 +718,13 @@ struct MessageDetailView: View {
                 .offset(y: showSideButtons ? 0 : 30)
                 .allowsHitTesting(showSideButtons)
 
+                // The chat is about the highlighted email (else the screen's), and a new email it
+                // asks for is sent from that email's account.
                 DynamicIslandChat(message: chatContextMessage ?? message, isExpanded: $chatExpanded, isInputFocused: $chatInputFocused, isWorking: $chatWorking, onAgentReply: { text in
                     showAgentToast(text)
-                })
+                }, onAgentCompose: openAgentCompose,
+                composeFromAccountId: (chatContextMessage ?? message).accountId, composeHostCovered: isAnyCoverPresented,
+                composeHostShown: isOnScreen)
 
                 Menu {
                     RestrictedMailActionButton(
@@ -661,18 +785,18 @@ struct MessageDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .padding(.bottom, -12)
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
+                .ignoresSafeArea(.container, edges: .bottom)
             }
         }
-        .background(Palette.previewPaneBg)
+        .background(pageBackground)
     }
 
     // MARK: - Agent Toast
 
-    /// Session key for the current message's chat session.
+    /// Session key of the chat the pill shows: the thread's, about the open email (ADR-IOS-114).
     private var messageSessionKey: String? {
-        guard let msg = chatContextMessage ?? viewModel.message else { return nil }
-        return "msg:\(msg.accountId):\(msg.stableId)"
+        (chatContextMessage ?? viewModel.message).map(ChatThreadKey.key(for:))
     }
 
     private func showAgentToast(_ text: String) {
@@ -702,9 +826,20 @@ struct MessageDetailView: View {
         ActiveMessageResolver.resolve(
             context: chatContextMessage,
             focused: viewModel.message,
-            later: viewModel.laterMessages,
-            earlier: viewModel.earlierMessages
+            later: shownLaterMessages,
+            earlier: shownEarlierMessages
         )
+    }
+
+    /// The thread's newer emails this screen shows: none in the chat's card, which shows its email
+    /// alone (`isChatCard`).
+    var shownLaterMessages: [MessageHeader] {
+        isChatCard ? [] : viewModel.laterMessages
+    }
+
+    /// The thread's older emails this screen shows: none in the chat's card.
+    var shownEarlierMessages: [MessageHeader] {
+        isChatCard ? [] : viewModel.earlierMessages
     }
 
     /// Subject line of the currently selected (most-visible) message, for the nav bar title.
@@ -775,6 +910,21 @@ struct MessageDetailView: View {
             viewModel.toggleRead()
         } else {
             viewModel.toggleReadForThread(msg)
+        }
+    }
+}
+
+/// The detail's pull to refresh, left off in the chat's card (`isChatCard`), where the same
+/// pull-down at the email's top belongs to the sheet and closes it (ios#1797).
+private struct RefreshOutsideChatCard: ViewModifier {
+    let isChatCard: Bool
+    let refresh: @Sendable () async -> Void
+
+    func body(content: Content) -> some View {
+        if isChatCard {
+            content
+        } else {
+            content.refreshable { await refresh() }
         }
     }
 }

@@ -121,13 +121,14 @@ enum BodyFetchProcessor {
     ///      doomed attempt that costs a connection teardown buys the user nothing. The
     ///      body poll that
     ///      view model leaves behind stops itself the same way rather than retrying
-    ///      every 2s forever. The user's retry is pull-to-refresh, which still performs
-    ///      a genuine fetch — and whose own trailing poll then stops itself too.
-    ///      The sentence a RELEASE user reads is `MessageCardView`'s generic "Unable to
-    ///      load message. Pull to retry.", not `BodyFetchRefusal`'s specific text —
+    ///      every 2s forever. The user's retry is `refetchBody` (pull-to-refresh in the
+    ///      inbox detail, the error's Retry button in the detail and the chat's card),
+    ///      which still performs a genuine fetch — and whose own trailing poll then stops
+    ///      itself too. The sentence a RELEASE user reads is `MessageCardView`'s generic
+    ///      "Unable to load message." with its Retry button, not `BodyFetchRefusal`'s specific text —
     ///      that view renders `viewModel.error` only under `DebugModeManager
-    ///      .isLoggingEnabled()`. Convenient here, since the shipped string names the one
-    ///      path that is exempt at the funnel. (Found by audit.)
+    ///      .isLoggingEnabled()`. Convenient here, since the shipped Retry button is the
+    ///      one path that is exempt at the funnel. (Found by audit.)
     ///   5. The inbox snippet loader refuses the row at its network tier and blacklists
     ///      it for the session (`InboxViewModel.loadSnippetBatch`), so an affected row
     ///      shows no snippet preview. The blacklist is cleared on every reload, which
@@ -513,6 +514,10 @@ enum BodyFetchProcessor {
         let item = fetchResult.item
         let dbPool = AppDatabase.dbPool
         let bodyToInsert = fetchResult.renderedBody
+        // What a chat bubble shows for this email (chips, invite card), kept on its header in the
+        // same write as the body so a cleanup of the body never takes it (`ChatExtras`). Computed
+        // here, outside the write.
+        let chatExtras = ChatExtras.make(attachmentsJSON: bodyToInsert.attachmentsJSON, icsText: bodyToInsert.icsText)
 
         // ── ADDRESS-CORROBORATION GATE (BodyAddressGate) ────────────────────────────
         // THE single enforcement point for every body write. All four callers converge
@@ -553,6 +558,7 @@ enum BodyFetchProcessor {
                 try await dbPool.write { db in
                     try persistDisplayableBody(
                         bodyToInsert,
+                        chatExtras: chatExtras,
                         item: item,
                         replaceExistingBody: replaceExistingBody,
                         db: db)
@@ -596,6 +602,7 @@ enum BodyFetchProcessor {
                 try await dbPool.write { db in
                     try persistDisplayableBody(
                         bodyToInsert,
+                        chatExtras: chatExtras,
                         item: item,
                         replaceExistingBody: replaceExistingBody,
                         db: db)
@@ -638,10 +645,18 @@ enum BodyFetchProcessor {
                 // Third+ empty fetch — confirmed empty. Write empty body for UI and set flags.
                 do {
                     try await dbPool.write { db in
+                        // The chat's value describes the stored body: written only when this
+                        // body write lands (`ChatExtras.write`).
+                        let bodyStored: Bool
                         if replaceExistingBody {
                             try bodyToInsert.save(db)
+                            bodyStored = true
                         } else {
                             try bodyToInsert.insert(db, onConflict: .ignore)
+                            bodyStored = db.changesCount > 0
+                        }
+                        if bodyStored {
+                            try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
                         }
                         try db.execute(
                             sql: """
@@ -650,13 +665,14 @@ enum BodyFetchProcessor {
                                     bodyComplete = 1,
                                     bodyMetadataOversized = 0,
                                     emptyFetchCount = emptyFetchCount + 1,
-                                    summaryBlurb = 'This message has no content.',
+                                    summaryBlurb = ?,
+                                    summaryTextMessage = NULL,
                                     actionTag = ?,
                                     tagSortOrder = ?,
                                     embeddingComplete = 1
                                 WHERE id = ?
                             """,
-                            arguments: [ActionTag.delete.rawValue, ActionTag.delete.sortOrder, item.headerId]
+                            arguments: [MessageHeader.noContentSummary, ActionTag.delete.rawValue, ActionTag.delete.sortOrder, item.headerId]
                         )
                     }
                 } catch {
@@ -692,23 +708,30 @@ enum BodyFetchProcessor {
 
     private static func persistDisplayableBody(
         _ body: MessageBody,
+        chatExtras: ChatExtras,
         item: Item,
         replaceExistingBody: Bool,
         db: Database
     ) throws {
+        // The chat's value describes the stored body: written only when this body write lands
+        // (`ChatExtras.write`); an insert a kept body ignores leaves that body's value.
         guard replaceExistingBody else {
             try body.insert(db, onConflict: .ignore)
+            if db.changesCount > 0 {
+                try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
+            }
             return
         }
 
         try body.save(db)
+        try ChatExtras.write(db, headerId: item.headerId, extras: chatExtras)
         // Keep the old body visible until the complete replacement is durable.
         // The existing FTS tail reconfirms bodyComplete after indexing succeeds.
         try db.execute(
             sql: """
                 UPDATE messageHeader
                 SET summaryBlurb = CASE
-                        WHEN bodyEmptyConfirmed = 1 AND summaryBlurb = 'This message has no content.'
+                        WHEN bodyEmptyConfirmed = 1 AND summaryBlurb = ?
                             THEN NULL
                         ELSE summaryBlurb
                     END,
@@ -727,6 +750,7 @@ enum BodyFetchProcessor {
                 WHERE id = ?
             """,
             arguments: [
+                MessageHeader.noContentSummary,
                 ActionTag.delete.rawValue,
                 ActionTag.delete.rawValue,
                 item.headerId,

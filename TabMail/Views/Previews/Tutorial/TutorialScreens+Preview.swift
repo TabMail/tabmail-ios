@@ -17,6 +17,10 @@ import SwiftUI
     TutorialFinishView(signedIn: true)
 }
 
+#Preview("Finish, chat view") {
+    TutorialFinishView(signedIn: false)
+}
+
 #Preview("Sidebar row") {
     List {
         Section {

@@ -15,8 +15,8 @@ import GRDB
 /// `.shared` access from the test body. This eliminates the cross-suite
 /// contention that made these tests flaky when they ran in parallel with
 /// `EmailComposeToolOutcomeTests` and `AgentToolRouterTests` (all of which
-/// touched the singleton's `pendingCompose` / `composeQueue`). With
-/// per-test routers the contention is
+/// touched the singleton's compose slot / `composeQueue`).
+/// With per-test routers the contention is
 /// structurally impossible, not just policy-protected.
 @Suite("EmailReplyTool blocking contract")
 @MainActor
@@ -30,21 +30,21 @@ struct EmailReplyToolTests {
         return (ctx, db, translator, router)
     }
 
-    /// Wait for the helper to populate `pendingCompose` on the MainActor.
-    /// The tool's `execute()` does translator + db awaits before reaching
-    /// the helper, so a fixed number of `Task.yield()` calls is unreliable.
-    /// Polls cooperatively until the request appears or we exceed the
-    /// timeout (failure surfaces as the nil-guard in each test).
+    /// Wait for the helper to queue the request, and take it as the inbox chat's pill does
+    /// (`ComposeTestOrigin`). The tool's `execute()` does translator + db awaits before reaching
+    /// the helper, so a fixed number of `Task.yield()` calls is unreliable. Polls cooperatively
+    /// until the request is taken or we exceed the timeout (failure surfaces as the nil-guard in
+    /// each test).
     private func waitForPendingCompose(
         on router: AgentToolRouter,
         timeout seconds: Double = 2.0
     ) async -> AgentToolRouter.ComposeRequest? {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
-            if let req = router.pendingCompose { return req }
+            if let req = router.takeCompose(for: ComposeTestOrigin.inboxHost) { return req }
             await Task.yield()
         }
-        return router.pendingCompose
+        return router.takeCompose(for: ComposeTestOrigin.inboxHost)
     }
 
     @Test("Tool name is email_reply")
@@ -64,12 +64,12 @@ struct EmailReplyToolTests {
 
         let tool = EmailReplyTool(context: ctx)
         let task = Task { @MainActor () -> String in
-            try await tool.execute(arguments: ["unique_id": .int(1)])
+            try await tool.execute(arguments: ["unique_id": .int(1)], invocation: ComposeTestOrigin.invocation)
         }
         // Let execute() reach the helper's suspension (translator + db awaits
-        // complete first, then the helper sets pendingCompose).
+        // complete first, then the helper queues the request).
         guard let req = await waitForPendingCompose(on: router) else {
-            Issue.record("Helper did not populate pendingCompose")
+            Issue.record("Helper did not queue a request the asking chat could take")
             task.cancel()
             _ = try? await task.value
             return
@@ -92,10 +92,10 @@ struct EmailReplyToolTests {
 
         let tool = EmailReplyTool(context: ctx)
         let task = Task { @MainActor () -> String in
-            try await tool.execute(arguments: ["unique_id": .int(1)])
+            try await tool.execute(arguments: ["unique_id": .int(1)], invocation: ComposeTestOrigin.invocation)
         }
         guard let req = await waitForPendingCompose(on: router) else {
-            Issue.record("Helper did not populate pendingCompose")
+            Issue.record("Helper did not queue a request the asking chat could take")
             task.cancel()
             _ = try? await task.value
             return
@@ -116,10 +116,10 @@ struct EmailReplyToolTests {
 
         let tool = EmailReplyTool(context: ctx)
         let task = Task { @MainActor () -> String in
-            try await tool.execute(arguments: ["unique_id": .int(2)])
+            try await tool.execute(arguments: ["unique_id": .int(2)], invocation: ComposeTestOrigin.invocation)
         }
         guard let req = await waitForPendingCompose(on: router) else {
-            Issue.record("Helper did not populate pendingCompose")
+            Issue.record("Helper did not queue a request the asking chat could take")
             task.cancel()
             _ = try? await task.value
             return
@@ -140,10 +140,10 @@ struct EmailReplyToolTests {
 
         let tool = EmailReplyTool(context: ctx)
         let task = Task { @MainActor () -> String in
-            try await tool.execute(arguments: ["unique_id": .int(3)])
+            try await tool.execute(arguments: ["unique_id": .int(3)], invocation: ComposeTestOrigin.invocation)
         }
         guard let req = await waitForPendingCompose(on: router) else {
-            Issue.record("Helper did not populate pendingCompose")
+            Issue.record("Helper did not queue a request the asking chat could take")
             task.cancel()
             _ = try? await task.value
             return
@@ -170,7 +170,6 @@ struct EmailReplyToolTests {
         #expect(result.hasPrefix("Failed: "))
         #expect(result.contains("missing or invalid unique_id"))
         #expect(router.composeQueueDepth == 0)
-        #expect(router.pendingCompose == nil)
     }
 
     @Test("Unknown numeric ID → 'Failed: Email not found for unique_id N'")
@@ -194,5 +193,132 @@ struct EmailReplyToolTests {
         #expect(result.hasPrefix("Failed: "))
         #expect(result.contains("no longer exists"))
         #expect(router.composeQueueDepth == 0)
+    }
+
+    // MARK: - Where the card opens (ADR-IOS-053 Phase 2)
+
+    @Test("A reply asked with no chat screen fails fast and queues nothing")
+    func noOriginFailsFast() async throws {
+        let (ctx, db, translator, router) = try makeContext()
+        try TestDatabase.insertAccount(db)
+        try TestDatabase.insertFolder(db)
+        let header = try TestDatabase.insertMessageHeader(db, messageId: "msgR20", subject: "Hi")
+        await translator.seed(header.id, as: 20)
+
+        let result = try await ComposeTestOrigin.runWithoutOrigin(EmailReplyTool(context: ctx), arguments: ["unique_id": .int(20)])
+        #expect(result == ComposeOutcome.failed(ComposeOrigin.noScreenReason).describeForLLM)
+        #expect(router.composeQueueDepth == 0, "no card waits for a screen that can never take it")
+    }
+
+    @Test("The reply request carries the chat that asked, and only that chat takes it")
+    func requestCarriesItsOrigin() async throws {
+        let (ctx, db, translator, router) = try makeContext()
+        try TestDatabase.insertAccount(db)
+        try TestDatabase.insertFolder(db)
+        let header = try TestDatabase.insertMessageHeader(db, messageId: "msgR21", subject: "Hi")
+        await translator.seed(header.id, as: 21)
+        let asked = ComposeOrigin(sessionKey: "thread:acc1:t-21", screen: .chat)
+        let invocation = ToolInvocation(composeOrigin: asked)
+
+        let tool = EmailReplyTool(context: ctx)
+        let task = Task { @MainActor () -> String in
+            try await tool.execute(arguments: ["unique_id": .int(21)], invocation: invocation)
+        }
+        let deadline = Date().addingTimeInterval(2.0)
+        while router.composeQueueDepth == 0 && Date() < deadline {
+            await Task.yield()
+        }
+        #expect(router.firstQueuedRequestForTesting?.origin == asked, "the request names the chat that asked")
+        let inbox = router.takeCompose(for: ComposeTestOrigin.inboxHost)
+        #expect(inbox == nil, "the inbox never takes the chat's request")
+        let email = router.takeCompose(for: AgentToolRouter.ComposeHost(screen: .email, sessionKeys: [asked.sessionKey]))
+        #expect(email == nil, "nor the email screen of the same thread")
+        let req = router.takeCompose(for: AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: ["thread:acc1:newer", asked.sessionKey]))
+        #expect(req?.origin == asked, "the chat that asked takes it, by any key of its thread")
+        req?.onOutcome(.cancelled)
+        if req == nil { task.cancel() }
+        _ = try? await task.value
+    }
+
+    // MARK: - An email only the user's own addresses are on
+
+    /// One recipient change the reply tool is asked for on an own-only email, and the card it opens.
+    struct OwnOnlyChange: Sendable, CustomTestStringConvertible {
+        let name: String
+        let arguments: [String: JSONValue]
+        let to: [String]
+        let cc: [String]
+        let bcc: [String]
+        /// The To entries that name no sendable address, as written.
+        var toNamed: [String] = []
+        var testDescription: String { name }
+    }
+
+    nonisolated static let ownOnlyChanges: [OwnOnlyChange] = [
+        OwnOnlyChange(name: "someone else added to To", arguments: ["add_recipients": .array([.string("bob@example.com")])],
+                      to: ["bob@example.com"], cc: [], bcc: []),
+        OwnOnlyChange(name: "someone else added to Cc", arguments: ["add_cc": .array([.string("bob@example.com")])],
+                      to: [], cc: ["bob@example.com"], bcc: []),
+        OwnOnlyChange(name: "someone else added to Bcc", arguments: ["add_bcc": .array([.string("bob@example.com")])],
+                      to: [], cc: [], bcc: ["bob@example.com"]),
+        // A name with no address is someone else too: the user names them on the card, which then
+        // holds them alone.
+        OwnOnlyChange(name: "someone else added by name only", arguments: ["add_recipients": .array([.string("Bob Smith")])],
+                      to: [], cc: [], bcc: [], toNamed: ["Bob Smith"]),
+        OwnOnlyChange(name: "someone else added by name only, beside one of the user's own addresses",
+                      arguments: ["add_recipients": .array([.string("A@example.com"), .string("Bob Smith")])],
+                      to: ["a@example.com"], cc: [], bcc: [], toNamed: ["Bob Smith"]),
+        OwnOnlyChange(name: "To cleared and someone else added by name only",
+                      arguments: ["remove_recipients": .array([.string("*")]), "add_recipients": .array([.string("Bob Smith")])],
+                      to: [], cc: [], bcc: [], toNamed: ["Bob Smith"]),
+        // Controls: with nobody else added, the user's own addresses are the reply's audience.
+        OwnOnlyChange(name: "no change", arguments: [:],
+                      to: ["a@example.com", "b@example.com"], cc: ["c@example.com"], bcc: []),
+        OwnOnlyChange(name: "one of the user's own addresses added",
+                      arguments: ["add_recipients": .array([.string("A@example.com")])],
+                      to: ["a@example.com", "b@example.com"], cc: ["c@example.com"], bcc: []),
+    ]
+
+    /// The user forwards an email from their account A to their account B, copying their account C,
+    /// and, on the copy B received, asks for a reply. Its Reply All holds nobody, so the reply goes to
+    /// A, then B, with C in Cc (`ChatThread.replyAllAudience`). Once the change adds someone else, the
+    /// card opens to them alone: the person added is never shown the user's other addresses. B's
+    /// account address is stored with capitals, as an account can be, and is still one of the user's.
+    @Test("An own-only email's reply card keeps the user's addresses only while nobody else is added",
+          arguments: ownOnlyChanges)
+    func ownOnlyFallbackWithAChange(_ change: OwnOnlyChange) async throws {
+        let (ctx, db, translator, router) = try makeContext()
+        try TestDatabase.insertAccount(db, id: "acc1", email: "a@example.com")
+        try TestDatabase.insertAccount(db, id: "acc2", email: "B@Example.com")
+        try TestDatabase.insertAccount(db, id: "acc3", email: "c@example.com")
+        try TestDatabase.insertFolder(db, accountId: "acc2")
+        let header = try TestDatabase.insertMessageHeader(
+            db, messageId: "msgOwn", subject: "Notes", from: "a@example.com", fromAddress: "a@example.com",
+            to: "b@example.com", folderId: "acc2:INBOX", accountId: "acc2")
+        try await db.write { db in
+            try db.execute(sql: "UPDATE messageHeader SET cc = 'c@example.com' WHERE id = ?", arguments: [header.id])
+        }
+        await translator.seed(header.id, as: 30)
+
+        let tool = EmailReplyTool(context: ctx)
+        let arguments = change.arguments.merging(["unique_id": .int(30)]) { $1 }
+        let task = Task { @MainActor () -> String in
+            try await tool.execute(arguments: arguments, invocation: ComposeTestOrigin.invocation)
+        }
+        guard let req = await waitForPendingCompose(on: router) else {
+            Issue.record("Helper did not queue a request the asking chat could take")
+            task.cancel()
+            _ = try? await task.value
+            return
+        }
+        let to = RecipientEntry(req.to).addresses.map { $0.lowercased() }
+        let cc = RecipientEntry(req.cc).addresses.map { $0.lowercased() }
+        let bcc = RecipientEntry(req.bcc).addresses.map { $0.lowercased() }
+        let toNamed = RecipientEntry(req.to).leftovers
+        #expect(to == change.to && cc == change.cc && bcc == change.bcc, "To \(to), Cc \(cc), Bcc \(bcc)")
+        #expect(toNamed == change.toNamed, "To entries with no address: \(toNamed)")
+        #expect(req.isReplyAll, "a Reply All, as before the own-only audience")
+        req.onOutcome(.cancelled)
+        _ = try await task.value
     }
 }

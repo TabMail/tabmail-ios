@@ -61,6 +61,7 @@
 - **Name (rule 1).** Named for its query, expiry, not for the column.
 - **Statistics (rule 5 as amended).** The migration is `CREATE INDEX IF NOT EXISTS` only; the background `ANALYZE` after the schema change records its statistics.
 - **Pinned by** `AICacheExpiryTests.everyStatementReadsThroughAnIndex`: it records every statement the real purge runs on a mail table, plans each with no statistics, with statistics taken on one-row tables that then grew, and with fresh statistics, requires no scan of a mail table, the expiry index on the count and every batch, the Message-ID index on every inbox check and the key on every write, and checks that the same reads scan once their index hint is taken away.
+- **Joined with ADR-IOS-114 (2026-11-25).** The purge is now `SyncEngine.runPurgeOrphanedAICache` and runs in maintenance only, not after an AI queue drain. Its per-entry check is `aiCacheHasEmailSQL`: the same `messageHeader_rfc822MessageId` seek, restricted to the entry's own account. The expiry index, the count, the batches and the pin are unchanged.
 
 ---
 

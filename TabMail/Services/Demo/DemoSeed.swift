@@ -85,6 +85,8 @@ enum DemoSeed {
         // Settings > Chat History and Stage A self-heal would re-index them
         // into memory.db right after the exit purge.
         try db.execute(sql: "DELETE FROM chatHistory WHERE sessionId >= 'demo:' AND sessionId < 'demo;'")
+        // The demo's chats' unsent words (ADR-IOS-117).
+        try db.execute(sql: "DELETE FROM chatFieldWords WHERE sessionId >= 'demo:' AND sessionId < 'demo;'")
         try db.execute(sql: "DELETE FROM outboxMessage WHERE accountId = ?", arguments: [demoAccountId])
         try db.execute(sql: "DELETE FROM draft WHERE accountId = ?", arguments: [demoAccountId])
         try db.execute(sql: "DELETE FROM pendingOperation WHERE accountId = ?", arguments: [demoAccountId])
@@ -164,7 +166,7 @@ enum DemoSeed {
         let isFlagged: Bool
         let action: ActionTag?
         let summaryBlurb: String?
-        let cachedReply: String?
+        let replyBody: String?
         let daysAgo: Int
         // Optional email reminder. Stored as a relative offset so the seed
         // produces a sensible "due Friday" / "due tonight" feel regardless of
@@ -173,6 +175,23 @@ enum DemoSeed {
         var reminderDaysAhead: Int? = nil
         var reminderTime: String? = nil        // "HH:MM" 24-hour, optional
         var reminderContent: String? = nil
+        /// The chat view's bubble (`summaryTextMessage`) and AI Suggestion (`replyTextMessage`).
+        var textMessage: String? = nil
+        var replyText: String? = nil
+        /// The suggestion's other reply, one line going the other way (`ReplyResult.changeCommand`,
+        /// the chat's line under the AI Suggestion).
+        var changeCommand: String? = nil
+        var cc: String = ""
+        /// Messages of one thread share a key (`computedThreadId`); nil stands alone.
+        var thread: String? = nil
+        /// The seeded message this one replies to (`demo-msg-<n>`).
+        var inReplyTo: String? = nil
+        /// The seeded AI Suggestion, one value (`MessageHeader.suggestion`).
+        var suggestion: ReplyResult? {
+            replyBody.map { ReplyResult(body: $0, textMessage: replyText, changeCommand: changeCommand) }
+        }
+        /// Moves the date this many hours back, to order a thread's emails on one day.
+        var hoursEarlier: Int = 0
     }
 
     private static let seededMessages: [SeededMessage] = [
@@ -187,11 +206,14 @@ enum DemoSeed {
             isRead: false, isFlagged: false,
             action: .reply,
             summaryBlurb: "Maya needs your Q1 actuals + Q2 projections by EOD Friday for the leadership sync. She wants headcount, tooling, and contractor numbers.",
-            cachedReply: "Hi Maya,\n\nI'll pull these together and send by Thursday EOD so you have time to review. Will include headcount changes, tooling, and contractor costs broken out by team.\n\nAlex",
+            replyBody: "Hi Maya,\n\nI'll pull these together and send by Thursday EOD so you have time to review. Will include headcount changes, tooling, and contractor costs broken out by team.\n\nAlex",
             daysAgo: 1,
             reminderDaysAhead: 3,
             reminderTime: "17:00",
-            reminderContent: "Send Q1 actuals + Q2 projections to Maya"
+            reminderContent: "Send Q1 actuals + Q2 projections to Maya",
+            textMessage: "Can you send me your team's Q1 actuals and Q2 projections by Friday? Headcount, tooling and contractors.",
+            replyText: "Sure, I'll send them by Thursday.",
+            changeCommand: "Can I send them Monday instead?"
         ),
         SeededMessage(
             path: "INBOX",
@@ -203,8 +225,13 @@ enum DemoSeed {
             isRead: false, isFlagged: false,
             action: .reply,
             summaryBlurb: "Jordan found two flight options for the weekend — a 5pm or 6:30pm departure, both ~$240. Cabin early check-in confirmed.",
-            cachedReply: "Let's do the earlier flight — earlier arrival means we can grab dinner downtown. I'll book my half tonight.",
-            daysAgo: 2
+            replyBody: "Let's do the earlier flight — earlier arrival means we can grab dinner downtown. I'll book my half tonight.",
+            daysAgo: 2,
+            textMessage: "Found two flights for the weekend: 5pm or 6:30pm, both about $240. Which one?",
+            replyText: "Let's take the 5pm, I'll book my half tonight.",
+            changeCommand: "Let's take the 6:30pm for the better seats.",
+            thread: "trip",
+            inReplyTo: "demo-msg-16"
         ),
         SeededMessage(
             path: "INBOX",
@@ -216,8 +243,9 @@ enum DemoSeed {
             isRead: true, isFlagged: false,
             action: .archive,
             summaryBlurb: "Receipt — $19.99 monthly subscription charged successfully. No action needed.",
-            cachedReply: nil,
-            daysAgo: 3
+            replyBody: nil,
+            daysAgo: 3,
+            textMessage: "Your $19.99 monthly payment went through."
         ),
         SeededMessage(
             path: "INBOX",
@@ -227,10 +255,11 @@ enum DemoSeed {
             to: demoEmail,
             body: "<p>tabmail-ios PR #1247 — \"Refactor InboxViewModel actor isolation\" by @devuser is ready for review. <a>View PR</a></p>",
             isRead: false, isFlagged: false,
-            action: .reply,
-            summaryBlurb: "Sarah opened PR #1247 to refactor InboxViewModel actor isolation — ready for your review.",
-            cachedReply: "Reviewed — looks great, just left two minor comments on the dispatch order. LGTM after those.",
-            daysAgo: 1
+            action: .archive,
+            summaryBlurb: "@devuser opened PR #1247 to refactor InboxViewModel actor isolation — ready for your review.",
+            replyBody: nil,
+            daysAgo: 1,
+            textMessage: "PR #1247, the actor isolation refactor, is ready for your review."
         ),
         SeededMessage(
             path: "INBOX",
@@ -242,8 +271,9 @@ enum DemoSeed {
             isRead: true, isFlagged: false,
             action: .archive,
             summaryBlurb: "Daily DailyTech digest — a model launch, a startup funding round, autonomous agents.",
-            cachedReply: nil,
-            daysAgo: 1
+            replyBody: nil,
+            daysAgo: 1,
+            textMessage: "Big model launch today, and a coding-tool startup just raised a round."
         ),
         SeededMessage(
             path: "INBOX",
@@ -255,11 +285,14 @@ enum DemoSeed {
             isRead: false, isFlagged: false,
             action: .reply,
             summaryBlurb: "Mom asking for a 20-min call — Dad's surgery went well.",
-            cachedReply: "Mom — so glad to hear about Dad. I'll call you tonight around 8 your time. Love you.",
+            replyBody: "Mom — so glad to hear about Dad. I'll call you tonight around 8 your time. Love you.",
             daysAgo: 0,
             reminderDaysAhead: 0,
             reminderTime: "20:00",
-            reminderContent: "Call Mom (20 min)"
+            reminderContent: "Call Mom (20 min)",
+            textMessage: "Dad's surgery went well! Call me when you have 20 minutes?",
+            replyText: "So glad! I'll call you tonight around 8.",
+            changeCommand: "So glad! Can we talk this weekend?"
         ),
         SeededMessage(
             path: "INBOX",
@@ -271,8 +304,9 @@ enum DemoSeed {
             isRead: true, isFlagged: false,
             action: .delete,
             summaryBlurb: "OTP code — 847291. Expires in 10 minutes.",
-            cachedReply: nil,
-            daysAgo: 0
+            replyBody: nil,
+            daysAgo: 0,
+            textMessage: "Your code is 847291. It expires in 10 minutes."
         ),
         SeededMessage(
             path: "INBOX",
@@ -280,15 +314,21 @@ enum DemoSeed {
             fromName: "Priya Vasanth",
             fromAddress: "priya@workmail.example",
             to: demoEmail,
-            body: "<p>Final agenda for the offsite next month attached. Please RSVP by Wednesday.</p><p>Hotel block expires Friday.</p>",
+            body: "<p>Hi all,</p><p>The final agenda for the offsite next month is attached. Please RSVP by Wednesday. Alex, could you say a few words on day one?</p><p>The hotel block expires Friday.</p><p>Priya</p>",
             isRead: false, isFlagged: false,
             action: .reply,
-            summaryBlurb: "Priya needs offsite RSVP by Wednesday; hotel block expires Friday. Agenda attached.",
-            cachedReply: "Confirming attendance. I'll book the hotel today before the block expires.",
+            summaryBlurb: "Priya needs your offsite RSVP by Wednesday and asks you to say a few words on day one. Hotel block expires Friday.",
+            replyBody: "Hi Priya,\n\nThanks for the agenda. I'm in for the offsite, and I'm happy to say a few words on day one.\n\nBest,\nAlex",
             daysAgo: 4,
             reminderDaysAhead: 2,
             reminderTime: nil,
-            reminderContent: "RSVP for offsite + book hotel"
+            reminderContent: "RSVP for offsite + book hotel",
+            textMessage: "Agenda's attached. Can you RSVP by Wednesday and say a few words on day one?",
+            replyText: "Thanks Priya, I'm in, and happy to say a few words on day one.",
+            changeCommand: "Thanks Priya, I'm in, but I'd rather skip the talk.",
+            cc: samLeeAddress,
+            thread: "offsite",
+            inReplyTo: "demo-msg-14"
         ),
 
         // Sent
@@ -302,8 +342,9 @@ enum DemoSeed {
             isRead: true, isFlagged: false,
             action: nil,
             summaryBlurb: "Sent — Q4 retro action items: on-call rotation, hybrid search ship, kill deprecated endpoint.",
-            cachedReply: nil,
-            daysAgo: 5
+            replyBody: nil,
+            daysAgo: 5,
+            textMessage: "Notes from the retro: on-call rotation, ship hybrid search, retire the old metrics endpoint."
         ),
         SeededMessage(
             path: "SENT",
@@ -315,8 +356,9 @@ enum DemoSeed {
             isRead: true, isFlagged: false,
             action: nil,
             summaryBlurb: "Sent — revised proposal with feedback incorporated; offered call this week.",
-            cachedReply: nil,
-            daysAgo: 7
+            replyBody: nil,
+            daysAgo: 7,
+            textMessage: "Here's the revised proposal with your team's feedback. Free for a call this week."
         ),
 
         // Drafts
@@ -330,7 +372,7 @@ enum DemoSeed {
             isRead: true, isFlagged: false,
             action: nil,
             summaryBlurb: nil,
-            cachedReply: nil,
+            replyBody: nil,
             daysAgo: 6
         ),
 
@@ -345,8 +387,9 @@ enum DemoSeed {
             isRead: true, isFlagged: false,
             action: nil,
             summaryBlurb: "HR confirmed all onboarding paperwork is on file.",
-            cachedReply: nil,
-            daysAgo: 30
+            replyBody: nil,
+            daysAgo: 30,
+            textMessage: "All your paperwork is on file. Welcome aboard!"
         ),
 
         // Newsletters
@@ -360,18 +403,78 @@ enum DemoSeed {
             isRead: false, isFlagged: false,
             action: nil,
             summaryBlurb: "The Weekly Byte — vertical AI agents as the new SaaS unit of distribution.",
-            cachedReply: nil,
-            daysAgo: 2
+            replyBody: nil,
+            daysAgo: 2,
+            textMessage: "This week: vertical AI agents are the new unit of SaaS distribution."
+        ),
+
+        // The earlier emails of two inbox threads, so their chats hold a conversation (the
+        // tutorial opens both). Appended: a message's id is its position.
+        // demo-msg-14: Sam starts the offsite thread Priya answers (demo-msg-8).
+        SeededMessage(
+            path: "INBOX",
+            subject: "Engineering offsite — agenda + logistics",
+            fromName: "Sam Lee",
+            fromAddress: samLeeAddress,
+            to: demoEmail,
+            body: "<p>I'll book a hotel block for everyone once the dates are final.</p><p>Sam</p>",
+            isRead: true, isFlagged: false,
+            action: ActionTag.none,
+            summaryBlurb: "Sam will book a hotel block for the offsite once the dates are final.",
+            replyBody: "Thanks Sam, that works for me.\n\nAlex",
+            daysAgo: 6,
+            textMessage: "I'll book a hotel block for everyone once the dates are final.",
+            replyText: "Thanks Sam, that works for me.",
+            changeCommand: "I'll book my own room, thanks.",
+            cc: "priya@workmail.example",
+            thread: "offsite"
+        ),
+        // demo-msg-15 and 16: Jordan asks about the trip and Alex answers; Jordan's flight
+        // options (demo-msg-2) reply to that.
+        SeededMessage(
+            path: "ARCHIVE",
+            subject: "Weekend trip",
+            fromName: "Jordan Park",
+            fromAddress: "jordan@personal.example",
+            to: demoEmail,
+            body: "<p>Want to fly out Saturday? I'll look at flights tonight.</p>",
+            isRead: true, isFlagged: false,
+            action: nil,
+            summaryBlurb: "Jordan wants to fly out Saturday and will look at flights tonight.",
+            replyBody: nil,
+            daysAgo: 3,
+            textMessage: "Want to fly out Saturday? I'll look at flights tonight.",
+            thread: "trip",
+            hoursEarlier: 2
+        ),
+        SeededMessage(
+            path: "SENT",
+            subject: "Re: Weekend trip",
+            fromName: demoDisplayName,
+            fromAddress: demoEmail,
+            to: "jordan@personal.example",
+            body: "<p>Yes, find something after work.</p>",
+            isRead: true, isFlagged: false,
+            action: nil,
+            summaryBlurb: "Sent — yes to Saturday, on a flight after work.",
+            replyBody: nil,
+            daysAgo: 3,
+            textMessage: "Yes, find something after work.",
+            thread: "trip",
+            inReplyTo: "demo-msg-15"
         ),
     ]
+
+    private static let samLeeAddress = "sam.lee@workmail.example"
 
     private static func seedMessages(_ db: Database, folders: [String: Folder]) throws {
         let now = Date()
         for (idx, m) in seededMessages.enumerated() {
             guard let folder = folders[m.path] else { continue }
-            let date = Calendar.current.date(byAdding: .day, value: -m.daysAgo, to: now) ?? now
+            let day = Calendar.current.date(byAdding: .day, value: -m.daysAgo, to: now) ?? now
+            let date = day.addingTimeInterval(-TimeInterval(m.hoursEarlier) * 3600)
             let messageId = "demo-msg-\(idx + 1)"
-            let rfc822 = "<demo-msg-\(idx + 1)@demomail.example>"
+            let rfc822 = rfc822Id(messageId)
 
             var header = MessageHeader(
                 messageId: messageId,
@@ -387,17 +490,22 @@ enum DemoSeed {
                 isInInbox: folder.role == .inbox
             )
             header.rfc822MessageId = rfc822
+            header.cc = m.cc
+            header.inReplyTo = m.inReplyTo.map(rfc822Id)
+            header.computedThreadId = m.thread.map { "demo-thread-\($0)" } ?? ""
             header.isRead = m.isRead
             header.isFlagged = m.isFlagged
             header.actionTag = m.action
             header.tagSortOrder = m.action?.sortOrder ?? 99
             header.summaryBlurb = m.summaryBlurb
-            // Empty-string sentinel = "reply pipeline ran, no reply needed"
-            // (MessageSnapshot.swift:32). Without this, a tagged demo message
-            // (e.g. .archive / .delete) with no precomputed reply has
-            // `cachedReply == nil` → MessageRowView.showShimmer treats it as
-            // "still computing reply" and renders the AI shimmer forever.
-            header.cachedReply = m.cachedReply ?? (m.action != nil ? "" : nil)
+            header.summaryTextMessage = m.textMessage
+            // As the live reply step leaves it (`AIService.processReply`): it runs only for the
+            // Inbox, and stores the empty-body sentinel ("ran, no reply needed") for a no-reply
+            // sender. Without the sentinel a tagged message with no reply reads as "still
+            // computing" (`MessageRowView.showShimmer`) and shimmers forever.
+            if let reply = m.suggestion ?? (folder.role == .inbox && EmailFilter.isNoReply(m.fromAddress) ? .filtered : nil) {
+                _ = header.replaceSuggestion(with: reply, ifStill: nil)
+            }
             // Email reminders — ReminderBuilder picks these up and renders
             // them as inbox cards. Date is computed as a relative offset so
             // demo always shows fresh-looking due dates.
@@ -418,7 +526,7 @@ enum DemoSeed {
             // Pre-bake AI cache row so the production short-circuit (which
             // checks MessageAICache via Device Sync probe) finds a match for
             // any path that bypasses the GRDB header check.
-            if m.summaryBlurb != nil || m.action != nil || m.cachedReply != nil,
+            if m.summaryBlurb != nil || m.action != nil || m.suggestion != nil,
                let cacheKey = MessageAICache.cacheKey(
                 accountId: demoAccountId,
                 folderPath: folder.path,
@@ -426,13 +534,21 @@ enum DemoSeed {
                ) {
                 var cache = MessageAICache(key: cacheKey, rfc822MessageId: rfc822)
                 cache.summaryBlurb = m.summaryBlurb
+                cache.summaryTextMessage = m.textMessage
                 cache.actionTag = m.action
-                cache.cachedReply = m.cachedReply
-                cache.replyGeneratedAt = m.cachedReply != nil ? date : nil
+                if let reply = m.suggestion { cache.storeSuggestion(reply) }
+                cache.replyGeneratedAt = m.suggestion != nil ? date : nil
                 cache.updatedAt = date
                 try cache.insert(db)
             }
         }
+    }
+
+    /// A seeded email's Message-ID as every email's is stored: without its angle brackets
+    /// (`EmailFilter.normalizeMessageId`), so a reply the tutorial sends, whose In-Reply-To the
+    /// Sent-copy writer stores the same way, is found in its email's chat.
+    private static func rfc822Id(_ messageId: String) -> String {
+        "\(messageId)@demomail.example"
     }
 
     private static func stripHTML(_ s: String) -> String {

@@ -533,7 +533,8 @@ actor SyncEngine {
         }
         let t2 = CFAbsoluteTimeGetCurrent()
         if shouldRun() {
-            await runPurgeExpiredAICache(dbPool: dbPool)
+            await runPurgeOrphanedAICache(dbPool: dbPool)
+            runPurgeOrphanedChatFieldWords(dbPool: dbPool)
         }
         let t3 = CFAbsoluteTimeGetCurrent()
         if shouldRun() {

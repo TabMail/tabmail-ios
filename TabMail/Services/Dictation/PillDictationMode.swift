@@ -61,8 +61,22 @@ enum OnDeviceReadiness: Equatable {
 
 extension PillDictationMode {
     /// The input field's placeholder: why the mic is off comes first, in the compose bar too; else
-    /// the bar's own hint.
-    static func placeholder(isCompose: Bool, offNote: String?) -> String {
-        offNote ?? (isCompose ? "Describe your edit..." : "Type or speak...")
+    /// the bar's own hint. `isChatPanel`: the TabMail panel of the chat view, whose words go to
+    /// TabMail (`ChatReplyField.panelPlaceholder`).
+    static func placeholder(isCompose: Bool, isChatPanel: Bool, offNote: String?) -> String {
+        offNote ?? (isCompose ? "Describe your edit..." : isChatPanel ? ChatReplyField.panelPlaceholder : "Type or speak...")
+    }
+}
+
+/// The field button that spins while a dictation's words are transcribed: the button that stopped
+/// it. Send, when Send stopped it (its words are sent once they land); else the mic. Nil while
+/// nothing is transcribed.
+enum DictationSpinnerPlace: Equatable {
+    case mic
+    case send
+
+    static func resolve(phase: DictationController.Phase, sendWhenDictated: Bool) -> DictationSpinnerPlace? {
+        guard phase == .transcribing else { return nil }
+        return sendWhenDictated ? .send : .mic
     }
 }

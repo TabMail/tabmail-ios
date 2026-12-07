@@ -46,8 +46,8 @@ struct HTMLCachePairFenceTests {
             Allowed(count: 2, reason: "account removal: " + deletesHTML),
         "TabMail/Services/Account/AccountManagerUidValidityReset.swift\tAccountManager.uidValidityResetPurgeTxn":
             Allowed(count: 3, reason: "UIDVALIDITY reset: deletes every body in the folder's id range, with or without a header, and by key the bodies of its own headers whose id tail holds a ':'"),
+        "TabMail/Services/AI/AIInlineEdit.swift\tComposeEditContext.relatedBodyText": Allowed(count: 1, reason: readsHTML),
         "TabMail/Services/AI/Tools/AttachmentReadPdfTool.swift\tAttachmentReadPdfTool.readBody": Allowed(count: 1, reason: readsHTML),
-        "TabMail/Services/AI/Tools/EmailComposeTool.swift\tEmailComposeTool.relatedEmail": Allowed(count: 1, reason: readsHTML),
         "TabMail/Services/AI/Tools/EmailReadTool.swift\tEmailReadTool.execute": Allowed(count: 1, reason: readsHTML),
         "TabMail/Services/AppDataWiper.swift\tAppDataWiper.wipeRowsTxn": Allowed(count: 2, reason: "wipe: " + deletesHTML),
         "TabMail/Services/BodyAssetMaintenance.swift\tBodyAssetMaintenance.dropMessage": Allowed(count: 2, reason: deletesHTML),
@@ -56,17 +56,18 @@ struct HTMLCachePairFenceTests {
         "TabMail/Services/Demo/DemoSeed.swift\tDemoSeed.seedMessages": Allowed(count: 1, reason: "demo: " + writesHTML),
         "TabMail/Services/Demo/DemoSeed.swift\tDemoSeed.wipe": Allowed(count: 2, reason: "demo: " + deletesHTML),
         "TabMail/Services/MessageContentStore.swift\tMessageContentStore.release": Allowed(count: 2, reason: deletesHTML),
-        "TabMail/Services/MessageHeaderRekey.swift\tMessageHeaderRekey.apply": Allowed(count: 2, reason: carries),
+        "TabMail/Services/MessageHeaderRekey.swift\tBodyCarry.read": Allowed(count: 1, reason: "reads the body (and its chat extras) that a carry through an id rename moves; every carry site uses it"),
+        "TabMail/Services/MessageHeaderRekey.swift\tMessageHeaderRekey.apply": Allowed(count: 1, reason: carries),
         "TabMail/Services/MessageHeaderRekey.swift\tMessageHeaderRekey.finishMove":
             Allowed(count: 1, reason: "drops a move's unproven remnant, the row the server named no address for: " + deletesHTML),
         "TabMail/Services/NSEDataBridge.swift\tNSEDataBridge.persistRenderedBodyFromStaging": Allowed(count: 1, reason: writesHTML),
         "TabMail/Services/StartupMigrations.swift\tStartupMigrations.run":
             Allowed(count: 4, reason: "one-shot startup migrations: " + deletesHTML),
-        "TabMail/Services/Sync/SyncEngineChangesApply.swift\tSyncEngine.insertChangeRecord": Allowed(count: 2, reason: carries),
+        "TabMail/Services/Sync/SyncEngineChangesApply.swift\tSyncEngine.insertChangeRecord": Allowed(count: 1, reason: carries),
         "TabMail/Services/Sync/SyncEngineFullSync.swift\tSyncEngine.canonicalizeLocalRows":
-            Allowed(count: 4, reason: carries + "; the read before the insert is the insert's own guard: it needs the body row's absence (its primary key)"),
+            Allowed(count: 3, reason: carries + "; the read before the insert is the insert's own guard: it needs the body row's absence (its primary key)"),
         "TabMail/Services/Sync/SyncEngineFullSync.swift\tSyncEngine.runSyncMessages":
-            Allowed(count: 5, reason: carries + ", and deletes a duplicate's body"),
+            Allowed(count: 3, reason: carries + ", and deletes a duplicate's body"),
         "TabMail/Services/Sync/SyncEngineMaintenance.swift\tSyncEngine.pruneFolderBodies": Allowed(count: 1, reason: deletesHTML),
         "TabMail/Services/Sync/SyncEngineMaintenance.swift\tSyncEngine.runEvictStaleBodies":
             Allowed(count: 1, reason: "the evict: deletes each candidate's body; candidates come from HTMLCachePair"),
@@ -80,6 +81,11 @@ struct HTMLCachePairFenceTests {
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.loadBody": Allowed(count: 2, reason: readsHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.refetchBody": Allowed(count: 2, reason: readsHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.startBodyPoll": Allowed(count: 1, reason: readsHTML),
+        "TabMail/Views/Chat/ChatThreadContext.swift\tChatInvite.cachedCalendarText":
+            Allowed(count: 2, reason: "reads one body's calendar file for Add to Calendar, never its HTML or whether it is cached"),
+        "TabMail/Views/Chat/ChatThreadContext.swift\tChatThreadContext.load":
+            Allowed(count: 1, reason: "reads each member's attachment list and calendar file, never its HTML or whether it is cached"),
+        "TabMail/Views/Compose/ComposeView.swift\tComposeView.recomputedReply": Allowed(count: 1, reason: readsHTML),
     ]
 
     static let pairFile = "TabMail/Services/HTMLCachePair.swift"

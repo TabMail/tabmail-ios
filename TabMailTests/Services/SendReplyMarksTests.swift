@@ -683,7 +683,7 @@ struct SendReplyMarksTests {
             PendingSendService.shared.present(
                 outboxId: queued.outboxId, draftId: draftId, instanceEpoch: Self.draftEpoch,
                 toSummary: "To: sender@example.com", holdUntil: queued.holdUntil)
-            let snapshot = PendingSendService.shared.undo()
+            let snapshot = PendingSendService.shared.tapToastUndo()
             #expect(snapshot != nil, "precondition: the Undo was confirmed")
         case .outboxMoveToDrafts, .outboxMoveToDraftsAfterFailure:
             if removal == .outboxMoveToDraftsAfterFailure {

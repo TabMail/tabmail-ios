@@ -98,6 +98,13 @@ without creating a Supabase user. Implemented in three layers:
    returns empty results rather than running the LLM, even if upstream
    short-circuit logic ever changes.
 
+   *Amendment 2026-12-03 (chat view):* every seeded email holds what the live AI steps would
+   store for it, nothing more: an Inbox email from a person has a tag and a full suggestion (body,
+   text message and its other reply, `changeCommand`), cached; an Inbox email from a no-reply sender
+   has a tag and the filtered sentinel, which is not cached (`AccountManager.storeSuggestion`); any
+   other folder has the chat summary only, and a draft nothing (`ActiveAIQueue.chatSummaryAllowed`).
+   Pinned per email by `DemoSeedLiveParityTests`.
+
 **LLM call accounting:** the user-visible 50-call cap lives
 on iOS (`DemoModeStore.callsConsumed` in UserDefaults, persisting per
 install). Counter is decremented at three chokepoints — and only there:
@@ -574,3 +581,26 @@ answered. A real account cannot be added on a device with no mail account before
 first. Signing in with mail accounts on the device, updating the app, and refreshing a session keep the answer.
 Demo setup opens the subscription gate when the device's AI is on, or in the tutorial. The debug-menu demo and a
 tutorial replay write no session and use the device's setting as it is.
+
+---
+
+**Amendment 2026-11-25: one tutorial, in the chat view.** The guided tutorial has one version, the chat view's,
+and it runs in the chat view whatever the Chat View setting or Opt Out of AI says (`ChatViewConfig.followingTutorial`
+is `tutorialRunning || live`); the today's-view version, its message-view card and its welcome and finish texts are
+deleted. It stays scripted with no AI call. Part 2's template request moves from the chat's reply field to the
+TabMail panel: the field's hint says to drag it up, the panel opens only at that step, shows the step's card and
+the filled-in request "Save this as my template.", and its Send runs `TutorialChatScript` inside
+`sendAgentChat(_:script:)` as the inbox chat's prompts do. The reply field holds no words and sends nothing in the
+tutorial. Detail, wording and tests: ADR-IOS-114, decision 13, amendment 2026-11-25.
+
+**Amendment 2026-11-25 (later the same day): Send as it is, then Use Suggestion.** After the scripted edit, compose's
+practice reply asks first for a tap on Send, saying that Send sends the AI Suggestion as it is. In the tutorial that
+tap sends nothing: `ComposeView.trySend`'s accept-and-send branch calls `practiceSendAsIsTapped()` and returns, so no
+undo window opens and nothing reaches Sent; the card then turns ("Or make it yours." / "Tap Use Suggestion, change
+what you like, then Send."). The two cards are short and plain on purpose: the first says "Looks good? Just tap
+Send. Don't worry, this one won't go out." Only after that tap does `MailGesture.useSuggestion` unlock (`allows(...,
+sendAsIsTapped:)`), so Use Suggestion and the accept-and-send of ADR-IOS-100 item 4 wait for both the edit and that
+tap. Send's ring shows at that tap and again at the last Send; Use Suggestion's ring after it. The compose card's
+identity follows both flags (`.id([replyEdited, sendAsIsTapped])`), for the reason given in smoke-test round 3. A run
+or part start resets the flag with `replyEdited`. Why: the tutorial shows that Send alone sends the
+suggestion as it is, and that Use Suggestion lets the user edit it by hand first.

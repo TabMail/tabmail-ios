@@ -1,0 +1,395 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import GRDB
+import SwiftUI
+import Testing
+import UIKit
+@testable import TabMail
+
+/// ADR-IOS-114: the chat's header is ready before the chat slides in (ios#1741).
+///
+/// THE SYSTEM PROPERTY pinned here: a chat opened from a list (`MessageOpenView`, pushed onto a
+/// navigation stack as an inbox row's tap pushes it) has its header, who the chat is with, in the
+/// navigation bar on every frame of the push, never only once the push ends, and that header never
+/// names the user. One-to-one and group. And a tap on the names before the thread's emails are read
+/// opens nothing, so Reply to never lists nobody or the user (`replyToWaitsForTheThread`).
+///
+/// The phone showed the header appearing at the end of the push, about half a second after the
+/// open, while its bubbles were there from the start.
+@Suite("Chat header during the open's push", .serialized, .processGlobalState)
+@MainActor
+struct ChatHeaderPushTests {
+    private static let account = "acc-chat-head"
+    private static var ownAddress: String { "\(account)@example.com" }
+
+    /// The stack an inbox row pushes onto: a list screen, then the open.
+    @MainActor @Observable
+    final class Path {
+        var ids: [String] = []
+    }
+
+    struct Host: View {
+        @Bindable var path: Path
+
+        var body: some View {
+            NavigationStack(path: $path.ids) {
+                Text("List")
+                    .navigationTitle("List")
+                    .navigationDestination(for: String.self) { MessageOpenView(messageId: $0) }
+            }
+        }
+    }
+
+    /// The email the chat opens: from Alex to the user, and in a group also to Blair (Cc).
+    private static func insertEmail(group: Bool, pool: DatabasePool) throws -> MessageHeader {
+        _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .gmail, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "INBOX", role: .inbox, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "Drafts", role: .drafts, pool: pool)
+        var header = MessageHeader(
+            messageId: "head1", subject: "Lunch", from: "Alex Example", fromAddress: "alex@example.com",
+            to: ownAddress, date: Date().addingTimeInterval(-600), snippet: "Noon?",
+            folderId: MessageIdentity.folderId(accountId: account, folderPath: "INBOX"),
+            accountId: account, folderPath: "INBOX", isInInbox: true)
+        if group { header.cc = "Blair Example <blair@example.com>" }
+        header.rfc822MessageId = "<head-1@example.com>"
+        header.headerComplete = true
+        header.bodyComplete = true
+        header.isRead = true
+        let toInsert = header
+        try pool.write { db in try toInsert.insert(db) }
+        return header
+    }
+
+    /// The navigation controller SwiftUI's stack runs on, found from the window's views (the stack
+    /// adds it once it first lays out).
+    private static func navigationController(in view: UIView) -> UINavigationController? {
+        var responder: UIResponder? = view
+        while let next = responder?.next {
+            if let nav = next as? UINavigationController { return nav }
+            if next is UIWindow { break }
+            responder = next
+        }
+        for subview in view.subviews {
+            if let nav = navigationController(in: subview) { return nav }
+        }
+        return nil
+    }
+
+    @Test("The opened chat's header is in the bar on every frame of the push, never naming the user",
+          arguments: [false, true])
+    func headerDuringPush(group: Bool) async throws {
+        try await HostedAccessibility.withAutomation { try await headerDuringPushBody(group: group) }
+    }
+
+    private func headerDuringPushBody(group: Bool) async throws {
+        let saved = ChatSummaryQueueTests.SavedChatViewState()
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            saved.restore()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        saved.setChatView(on: true)
+        let header = try Self.insertEmail(group: group, pool: pool)
+        let accounts = try await pool.read { db in try Account.fetchAll(db) }
+
+        let store = NavigationStore()
+        store.accounts = accounts
+        let path = Path()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let controller = UIHostingController(rootView: Host(path: path).environment(store))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        var found: UINavigationController?
+        for _ in 0..<40 where found == nil {
+            try await Task.sleep(for: .milliseconds(50))
+            found = Self.navigationController(in: window)
+        }
+        let nav = try #require(found, "control: the stack's navigation controller is up")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(nav.viewControllers.count == 1, "control: the list screen is up")
+
+        func names() -> [String] {
+            HostedAccessibility.labelsAndValues(of: ChatHeaderView.namesId, in: window).compactMap { $0.label }
+        }
+        func showsBubble() -> Bool {
+            HostedAccessibility.identifiers(in: window).contains(ChatBubbleView.bubbleId)
+        }
+
+        // The row's tap: the open is pushed, animated, as the inbox pushes it.
+        path.ids = [header.id]
+        var started = false
+        for _ in 0..<200 {
+            if nav.transitionCoordinator != nil { started = true; break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(started, "control: the push runs as an animated transition")
+
+        var duringPush: [[String]] = []
+        var bubbleDuringPush = false
+        while nav.transitionCoordinator != nil, duringPush.count < 400 {
+            duringPush.append(names())
+            bubbleDuringPush = bubbleDuringPush || showsBubble()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(duringPush.count >= 3, "control: the push was sampled while it ran (\(duringPush.count) samples)")
+
+        let missing = duringPush.filter { $0.isEmpty }.count
+        #expect(missing == 0, "the header is in the bar on every frame of the push: missing on \(missing) of \(duringPush.count) (a bubble showed during the push: \(bubbleDuringPush))")
+        let shown = duringPush.flatMap { $0 }
+        let namesAlex = shown.allSatisfy { $0.contains("Alex") }
+        #expect(namesAlex, "the header names who the chat is with: \(Set(shown))")
+        if group {
+            let namesBlair = shown.allSatisfy { $0.contains("Blair") }
+            #expect(namesBlair, "a group's header names everyone the reply goes to: \(Set(shown))")
+        }
+        let namesUser = shown.contains { $0.contains(Self.account) }
+        #expect(!namesUser, "the header never names the user: \(Set(shown))")
+
+        // Settled: the chat's own reads are in, and the header still names the same people.
+        try await Task.sleep(for: .milliseconds(800))
+        let settled = names()
+        #expect(settled.count == 1, "the settled chat shows one header: \(settled)")
+        let settledNamesAlex = settled.allSatisfy { $0.contains("Alex") }
+        #expect(settledNamesAlex, "the settled header names who the chat is with: \(settled)")
+    }
+
+    /// Holds a read at its point until `open()`; only the first arrival holds.
+    @MainActor
+    final class Gate {
+        private(set) var reached = false
+        private var isOpen = false
+        private var waiter: CheckedContinuation<Void, Never>?
+
+        func hold() async {
+            reached = true
+            if !isOpen { await withCheckedContinuation { waiter = $0 } }
+        }
+
+        func open() {
+            isOpen = true
+            waiter?.resume()
+            waiter = nil
+        }
+    }
+
+    /// Bounded: a condition that never holds fails the test rather than hanging it.
+    private static func waitUntil(seconds: TimeInterval = 3, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
+    /// The topmost screen presented over the window's root, if any.
+    private static func topPresented(_ window: UIWindow) -> UIViewController? {
+        var top = window.rootViewController?.presentedViewController
+        while let next = top?.presentedViewController { top = next }
+        return top
+    }
+
+    private static func replyToPeople(_ window: UIWindow) -> [String] {
+        guard let sheet = topPresented(window) else { return [] }
+        return HostedAccessibility.elements(under: sheet.view)
+            .filter { HostedAccessibility.identifier(of: $0) == ChatReplyToSheet.personId }
+            .map { $0.accessibilityLabel ?? "" }
+    }
+
+    @Test("A tap on the names before the thread's emails are read opens nothing; once they are, Reply to lists who the reply goes to, never the user")
+    func replyToWaitsForTheThread() async throws {
+        try await HostedAccessibility.withAutomation { try await replyToWaitsForTheThreadBody() }
+    }
+
+    private func replyToWaitsForTheThreadBody() async throws {
+        let saved = ChatSummaryQueueTests.SavedChatViewState()
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        let gate = Gate()
+        // The landed chat may show its one-time AI summaries notice over Reply to: tips off.
+        let savedTips = OnboardingTipGate.onboardingComplete
+        OnboardingTipGate.onboardingComplete = false
+        defer {
+            gate.open()
+            OnboardingTipGate.onboardingComplete = savedTips
+            saved.restore()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        saved.setChatView(on: true)
+        let header = try Self.insertEmail(group: false, pool: pool)
+        // The body is on the device, so the open goes on to the thread's read with no server.
+        try await pool.write { db in
+            try MessageBody(contentKey: ContentKey(rawValue: header.id), htmlContent: "<p>Noon?</p>").insert(db)
+        }
+        let accounts = try await pool.read { db in try Account.fetchAll(db) }
+
+        // The thread read before it shows (`ChatThreadOpened`), its thread scan held.
+        let viewModel = MessageDetailViewModel(messageId: header.id)
+        viewModel._displayReadHook = { point in
+            if point == .threadScan, !gate.reached { await gate.hold() }
+        }
+        let load = Task { await viewModel.loadBody() }
+        defer { load.cancel() }
+        let held = await Self.waitUntil { viewModel.message != nil && gate.reached }
+        try #require(held, "control: the email is resolved and the thread's read is held")
+        let opened = try #require(viewModel.message)
+        let context = await ChatThreadContext.load(members: [opened], pool: AppDatabase.dbPool)
+        #expect(context.isLoaded, "control: the thread's context is read")
+        let openedAccountRead = context.accounts.contains { $0.id == opened.accountId }
+        #expect(openedAccountRead, "control: the email's account is read")
+        let thread = ChatThreadView.thread(
+            members: ChatThreadView.members(of: viewModel), context: context, unreadAtOpen: [], preferredId: opened.id)
+        let chatHeader = ChatThreadHeader(people: thread.replyPeople)
+
+        let store = NavigationStore()
+        store.accounts = accounts
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let root = NavigationStack {
+            ChatThreadView(opened: ChatThreadOpened(viewModel: viewModel, context: context, header: chatHeader))
+        }.environment(store)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.makeKeyAndVisible()
+        defer {
+            Self.topPresented(window)?.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!viewModel.hasLoadedThread, "control: the thread's emails are not read yet")
+
+        // The names' tap while the thread's emails are still being read: nothing opens.
+        chatHeader.asksReplyTo = true
+        let taken = await Self.waitUntil { !chatHeader.asksReplyTo }
+        #expect(taken, "control: the chat took the tap")
+        try await Task.sleep(for: .milliseconds(600))
+        let earlySheet = Self.topPresented(window)
+        #expect(earlySheet == nil, "before the thread's emails are read, the names open nothing: \(String(describing: earlySheet))")
+
+        // The thread's emails come in; the same tap now opens Reply to.
+        gate.open()
+        let loaded = await Self.waitUntil { viewModel.hasLoadedThread }
+        try #require(loaded, "control: the thread's emails are read")
+        chatHeader.asksReplyTo = true
+        let listed = await Self.waitUntil { !Self.replyToPeople(window).isEmpty }
+        let people = Self.replyToPeople(window)
+        #expect(listed, "once the thread's emails are read, the names open Reply to with its people: \(people)")
+        let listsAlex = people.contains { $0.contains("Alex") }
+        #expect(listsAlex, "Reply to lists who the reply goes to: \(people)")
+        let listsUser = people.contains { $0.contains(Self.account) }
+        #expect(!listsUser, "Reply to never lists the user: \(people)")
+    }
+}
+
+/// ADR-IOS-114 decision 15 (ios#1741): who the chat's header shows before the chat's own reads.
+///
+/// THE SYSTEM PROPERTY pinned here: from the first frame, with only the email the open's read found
+/// and the accounts the app already holds, the header shows who the reply goes to, never the user's
+/// own address; the thread's context, once read, never changes who that is; a message not found
+/// shows nobody. The open's read hands that email over (`MessageOpenView.resolve`).
+@Suite("Chat header people before the chat's reads", .serialized, .processGlobalState)
+@MainActor
+struct ChatHeaderFirstFramePeopleTests {
+    private static let me = Account(emailAddress: "me@example.com", displayName: "Robin Lee", provider: .gmail)
+
+    private static func email(cc: String = "") -> MessageHeader {
+        MessageHeader(
+            messageId: "first1", subject: "Lunch", from: "Alex Example", fromAddress: "alex@example.com",
+            to: "me@example.com", date: Date().addingTimeInterval(-600), snippet: "Noon?",
+            folderId: MessageIdentity.folderId(accountId: "acc1", folderPath: "INBOX"),
+            accountId: "acc1", folderPath: "INBOX", isInInbox: true
+        ).withCc(cc)
+    }
+
+    private static func firstFrame(_ opened: MessageHeader?, accounts: [Account]) -> [ChatThread.Person] {
+        let empty = ChatThreadContext()
+        let thread = ChatThreadView.thread(members: [], context: empty, unreadAtOpen: [], preferredId: nil)
+        return ChatThreadView.headerPeople(thread, members: [], opened: opened, context: empty, knownAccounts: accounts)
+    }
+
+    private static func settled(_ opened: MessageHeader, accounts: [Account]) -> [ChatThread.Person] {
+        var context = ChatThreadContext(accounts: accounts)
+        context.isLoaded = true
+        let thread = ChatThreadView.thread(members: [opened], context: context, unreadAtOpen: [], preferredId: opened.id)
+        return ChatThreadView.headerPeople(thread, members: [opened], opened: opened, context: context, knownAccounts: accounts)
+    }
+
+    @Test("One-to-one and group: the first frame shows who the reply goes to, never the user, and the context keeps it")
+    func firstFramePeople() {
+        for group in [false, true] {
+            let opened = Self.email(cc: group ? "Blair Example <blair@example.com>" : "")
+            let first = Self.firstFrame(opened, accounts: [Self.me]).map(\.address)
+            let expected = group ? ["alex@example.com", "blair@example.com"] : ["alex@example.com"]
+            #expect(first.sorted() == expected, "group \(group): the first frame's people: \(first)")
+            let namesMe = first.contains("me@example.com")
+            #expect(!namesMe, "group \(group): the first frame never shows the user: \(first)")
+            let after = Self.settled(opened, accounts: [Self.me]).map(\.address)
+            #expect(after.sorted() == first.sorted(), "group \(group): the context changes nobody: \(first) then \(after)")
+        }
+    }
+
+    @Test("Before the chat's reads, the header's people come from the email the open found; none found shows nobody")
+    func nothingFoundShowsNobody() {
+        let none = Self.firstFrame(nil, accounts: [Self.me])
+        #expect(none.isEmpty, "no email found: nobody in the header")
+        let found = Self.firstFrame(Self.email(), accounts: [Self.me])
+        #expect(!found.isEmpty, "control: an email found fills the header on the first frame")
+    }
+
+    @Test("The names open Reply to only once the thread's emails, its context and the email's account are in")
+    func replyToWaitsForTheAudience() {
+        for thread in [false, true] {
+            for context in [false, true] {
+                for account in [false, true] where !(thread && context && account) {
+                    let opens = ChatThreadView.knowsReplyAudience(
+                        hasLoadedThread: thread, contextLoaded: context, newestAccountRead: account)
+                    #expect(!opens, "before the audience is known nothing opens (emails \(thread), context \(context), account \(account))")
+                }
+            }
+        }
+        let known = ChatThreadView.knowsReplyAudience(hasLoadedThread: true, contextLoaded: true, newestAccountRead: true)
+        #expect(known, "control: with all three in, the names open Reply to")
+    }
+
+    @Test("The open's route read hands the chat the email it found")
+    func routeHandsOverTheEmail() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
+        _ = try FolderEpochTestFixture.makeAccount(id: "acc1", provider: .gmail, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: "acc1", path: "INBOX", role: .inbox, pool: pool)
+        var email = Self.email()
+        email.rfc822MessageId = "<first-1@example.com>"
+        let stored = email
+        try await pool.write { db in try stored.insert(db) }
+        let database = PrioritizedDatabase(pool: pool)
+        let resolved = MessageOpenView.resolve(messageId: stored.id, opensInChat: true, pool: database)
+        let routed = resolved.route
+        #expect(routed == .chat, "control: the email opens as a chat")
+        let openedId = resolved.opened?.id
+        #expect(openedId == stored.id, "the chat gets the email the route read found")
+        let missing = MessageOpenView.resolve(messageId: "acc1:INBOX:missing", opensInChat: true, pool: database)
+        let missingOpened = missing.opened
+        #expect(missingOpened == nil, "no email found: nothing handed over")
+        let replaced = MessageOpenView.resolve(
+            messageId: stored.id, expectedRfc822MessageId: "<replaced@example.com>", opensInChat: true, pool: database)
+        let replacedOpened = replaced.opened
+        #expect(replacedOpened == nil, "a row that is no longer the email searched for is not handed over")
+    }
+}
+
+private extension MessageHeader {
+    func withCc(_ cc: String) -> MessageHeader {
+        var header = self
+        header.cc = cc
+        return header
+    }
+}

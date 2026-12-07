@@ -20,7 +20,9 @@ struct TutorialCoachView: View {
             step: step, lesson: lesson, host: host,
             flightsAsked: tutorial.flightsAsked,
             replyEdited: tutorial.replyEdited,
-            isSending: PendingSendService.shared.current != nil) {
+            sendAsIsTapped: tutorial.sendAsIsTapped,
+            isSending: PendingSendService.shared.isSending,
+            templateAsked: tutorial.templateAsked) {
             TutorialCoachCard(
                 content: content,
                 onAction: { action in
@@ -39,6 +41,7 @@ struct TutorialCoachView: View {
         case .seeRule: tutorial.showActionRule()
         case .showMoreToAsk: tutorial.showMoreToAsk()
         case .showRecap: tutorial.showRecap()
+        case .finishChatViewSwitch: tutorial.finishChatViewSwitch()
         case .seeTemplate:
             guard let templateId = tutorial.savedTemplateId else { return }
             NotificationCenter.default.post(

@@ -28,6 +28,9 @@ struct PendingSendToast: View {
     let onUndo: () -> Void
     let onDismiss: () -> Void
 
+    /// The close (×) button's accessibility identifier.
+    static let closeId = "pendingSendToastClose"
+
     var body: some View {
         TimelineView(.animation) { context in
             switch PendingSendToastPhase.resolve(
@@ -67,6 +70,7 @@ struct PendingSendToast: View {
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.6))
                 }
+                .accessibilityIdentifier(Self.closeId)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -110,5 +114,41 @@ struct PendingSendToast: View {
                 .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         )
         .padding(.horizontal, 16)
+    }
+}
+
+/// Where the app's bottom toasts sit: the inbox undo chip, the undo-send toast, the agent and
+/// refusal notices, and the tutorial's locked-action toast.
+enum ToastPlacementConfig {
+    /// The gap between a toast and the screen's bottom edge. Each toast pads by it and THEN ignores
+    /// the bottom safe area (`.padding(.bottom, bottomPadding).ignoresSafeArea(.container, edges:
+    /// .bottom)`), so the padded frame reaches the safe area and is laid out from the edge; padding
+    /// after the modifier would count from the safe area's top and put the toast over the bottom
+    /// bar. 18 pt centres a one-line toast between the screen's bottom edge and the closed bottom
+    /// bar, the same gap above and below (measured on an iPhone Pro Max: 12 pt left about 25 pt above
+    /// and 14 pt below), where it is easy to tap (it was -12, flush with the edge).
+    static let bottomPadding: CGFloat = 18
+}
+
+/// RootView's presenter of the undo-send toast, for the send whose Undo is on the toast
+/// (`PendingSendService.visibleToast`); a send whose Undo is on its chat bubble shows none.
+/// Positioning matches the inbox undo chip: pad by `ToastPlacementConfig.bottomPadding`, then
+/// ignore the bottom safe area.
+struct PendingSendToastPresenter: ViewModifier {
+    private var service: PendingSendService { PendingSendService.shared }
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if let pending = service.visibleToast {
+                PendingSendToast(
+                    pending: pending,
+                    onUndo: { service.undoAndReopen() },
+                    onDismiss: { service.dismiss() }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
+                .ignoresSafeArea(.container, edges: .bottom)
+            }
+        }
     }
 }

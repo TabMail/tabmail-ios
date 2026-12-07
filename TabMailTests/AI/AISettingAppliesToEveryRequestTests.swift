@@ -288,6 +288,16 @@ struct AISettingAppliesToEveryRequestTests {
             instruction: "Make it shorter.", chatHistory: [])
     }
 
+    /// The chat view's closed field's request (ADR-IOS-114 decision 10, amended 2026-11-26).
+    private func composeText(_ service: AIService) async throws -> InlineEditResult {
+        let context = ComposeEditContext(
+            recipients: ["recipient@example.com"], toRecipients: ["recipient@example.com"], ccRecipients: [], bccRecipients: [],
+            toDisplayNames: [:], ccDisplayNames: [:], bccDisplayNames: [:], senderName: "Sender", senderEmail: "sender@company.com",
+            mode: ComposeTextMode.new.rawValue, compositionPrompt: "", kbText: "", relatedDate: "", relatedSubject: "",
+            relatedFrom: "", relatedTo: "", relatedCc: "", bodyText: "")
+        return try await service.performComposeText(.new, userText: "can we meet thursday?", subject: Self.draftSubject, context: context)
+    }
+
     @Test("a resumed chat turn refused after its check ends with no answer, as with AI off at the start")
     func aRefusedResumeHasNoAnswer() async throws {
         #expect(await MainActor.run { !DemoModeStore.shared.isActive })
@@ -310,12 +320,23 @@ struct AISettingAppliesToEveryRequestTests {
         }
     }
 
+    /// The compose edit as the backend answers this build (the 2.0.0 JSON), as the `assistant`
+    /// text of the stream's `final` event.
+    private static let editAnswer = String(decoding: try! JSONSerialization.data(withJSONObject: [
+        "assistant": ComposeEditJSON.make(
+            response: "Shortened.", subject: "Planning", body: "Thursday?", textMessage: "Thursday?", changeCommand: ""),
+    ]), as: UTF8.self)
+
+    /// One answer for a chat turn and a compose edit alike: the chat reads any `assistant` text,
+    /// and the edit reads the compose edit JSON this build asks for.
+    private static let chatOrEditAnswer = stream(editAnswer)
+
     @Test("an inline edit refused after its check returns the AI-off result and leaves the draft as it was")
     func aRefusedInlineEditLeavesTheDraft() async throws {
         #expect(await MainActor.run { !DemoModeStore.shared.isActive })
         let http = FakeHTTP.Scenario()
         defer { http.close() }
-        http.register(path: "/completions/chat", method: "POST", response: Self.stream(#"{"assistant":"Response: Shortened.\nSubject: Planning\nBody: Thursday?"}"#))
+        http.register(path: "/completions/chat", method: "POST", response: Self.stream(Self.editAnswer))
         let setting = AISettingSwitch()
         let service = makeService(http, setting)
 
@@ -338,10 +359,33 @@ struct AISettingAppliesToEveryRequestTests {
         }
     }
 
+    @Test("the closed field's compose text refused after its check writes no email, so the field keeps the words")
+    func aRefusedComposeTextWritesNothing() async throws {
+        #expect(await MainActor.run { !DemoModeStore.shared.isActive })
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST", response: Self.stream(Self.editAnswer))
+        let setting = AISettingSwitch()
+        let service = makeService(http, setting)
+
+        try await withRealSetting(aiOff: false) {
+            setting.turnOff()
+            let refused = try await composeText(service)
+            #expect(refused.response == AIService.inlineEditWithAIOff.response)
+            #expect(refused.subject == nil && refused.body == nil, "no email written")
+            #expect(http.recordedCalls().isEmpty)
+
+            setting.turnOn()
+            let written = try await composeText(service)
+            #expect(written.subject == "Planning" && written.body == "Thursday?")
+            #expect(http.recordedCalls().count == 1)
+        }
+    }
+
     // MARK: - Demo Mode: a refused call uses none of the budget
 
     enum DemoCall: String, CaseIterable, Sendable {
-        case send, resume, edit
+        case send, resume, edit, composeText
     }
 
     /// The Demo Mode calls used, as stored.
@@ -378,6 +422,7 @@ struct AISettingAppliesToEveryRequestTests {
         case .send: return try await service.sendChatMessage(userText: "What is on my calendar tomorrow?", history: []) == nil
         case .resume: return try await service.resumeChatMessage(request: Self.request) == nil
         case .edit: return try await inlineEdit(service).response == AIService.inlineEditWithAIOff.response
+        case .composeText: return try await composeText(service).response == AIService.inlineEditWithAIOff.response
         }
     }
 
@@ -386,7 +431,7 @@ struct AISettingAppliesToEveryRequestTests {
     func theDemoReadsTheDeviceSetting(aiOff: Bool) async throws {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
-        http.register(path: "/completions/chat", method: "POST", response: Self.answer)
+        http.register(path: "/completions/chat", method: "POST", response: Self.chatOrEditAnswer)
         http.register(path: DictationConfig.warmUpPath, response: .status(200))
         // The default reading of the setting: no injected switch.
         let client = BackendClient(llmSession: http.session)
@@ -408,7 +453,7 @@ struct AISettingAppliesToEveryRequestTests {
     func aRefusedDemoCallUsesNoBudget(call: DemoCall) async throws {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
-        http.register(path: "/completions/chat", method: "POST", response: Self.answer)
+        http.register(path: "/completions/chat", method: "POST", response: Self.chatOrEditAnswer)
         let setting = AISettingSwitch()
         let service = makeService(http, setting)
 
@@ -434,7 +479,14 @@ struct AISettingAppliesToEveryRequestTests {
 
     // MARK: - Reply: a rate-limit retry
 
-    private func reply(_ service: AIService) async throws -> String? {
+    /// The precache reply as the backend sends it: the JSON object the reply parser reads, as the
+    /// `assistant` text of the stream's `final` event.
+    private static let replyBody = "Thursday works."
+    private static let replyTextMessage = "Thursday works for me."
+    private static let replyAnswer =
+        #"{"assistant":"{\"subject\":\"Re: Quarterly planning\",\"body\":\"Thursday works.\",\"text_message\":\"Thursday works for me.\"}"}"#
+
+    private func reply(_ service: AIService) async throws -> ReplyResult? {
         try await service.generateReply(
             subject: "Quarterly planning", from: "Sender", fromAddress: "sender@company.com",
             to: "sender@company.com", cc: "", bodyText: "Can we meet on Thursday?", userName: "Recipient",
@@ -451,7 +503,7 @@ struct AISettingAppliesToEveryRequestTests {
         let answered = Answered()
         http.register(path: "/completions/chat", method: "POST") { _ in
             guard answered.next() == 1 else {
-                return Self.stream(#"{"assistant":"Subject: Re: Quarterly planning\nBody: Thursday works."}"#)
+                return Self.stream(Self.replyAnswer)
             }
             // AI is turned off while the first request is out, which the backend rate limits.
             setting.turnOff()
@@ -467,14 +519,21 @@ struct AISettingAppliesToEveryRequestTests {
 
             setting.turnOn()
             let answeredReply = try await reply(service)
-            #expect(answeredReply != nil)
+            #expect(answeredReply == ReplyResult(body: Self.replyBody, textMessage: Self.replyTextMessage))
             #expect(http.recordedCalls().count == 2)
         }
     }
 
     // MARK: - Summary and action: a job that waited, and a request already out
 
-    /// Answers the summary prompt with a blurb and the action prompt with an action.
+    /// The summary as the backend sends it: the JSON object the summary parser reads, as the
+    /// `assistant` text of the stream's `final` event.
+    private static let summaryBlurb = "A short summary."
+    private static let summaryTextMessage = "Notes from the call."
+    private static let summaryAnswer =
+        #"{"assistant":"{\"todos\":[],\"summary\":\"A short summary.\",\"reminder\":null,\"text_message\":\"Notes from the call.\"}"}"#
+
+    /// Answers the summary prompt with a summary and the action prompt with an action.
     private func registerSummaryAndAction(_ http: FakeHTTP.Scenario, onEach: @escaping @Sendable () -> Void = {}) {
         http.register(path: "/completions/chat", method: "POST") { request in
             onEach()
@@ -482,7 +541,7 @@ struct AISettingAppliesToEveryRequestTests {
             let prompt = ((json["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
             return prompt == "system_prompt_action"
                 ? Self.stream(#"{"assistant":"{\"action\":\"archive\"}"}"#)
-                : Self.stream(#"{"assistant":"Two-line summary: A short summary."}"#)
+                : Self.stream(Self.summaryAnswer)
         }
     }
 
@@ -493,7 +552,7 @@ struct AISettingAppliesToEveryRequestTests {
             subject: "Quarterly planning", from: "Sender", fromAddress: "sender@company.com",
             date: Date(), bodyText: "Notes from the planning call.", htmlContent: nil,
             hasExistingAction: false, userName: "Recipient", kbText: "", actionPrompt: "",
-            recipientStatus: ""
+            recipientStatus: "", isSentByUser: false
         )
     }
 
@@ -512,7 +571,14 @@ struct AISettingAppliesToEveryRequestTests {
             let summary = try await service.generateSummary(
                 subject: "Quarterly planning", from: "Sender", fromAddress: "sender@company.com", date: Date(),
                 bodyText: "Notes from the planning call.", htmlContent: nil, userName: "Recipient", kbText: "")
-            #expect(summary.blurb == nil && summary.todos == nil && summary.reminderDate == nil)
+            // The whole empty result, as the entry check returns: nothing at all, the text
+            // message included.
+            #expect(summary.blurb == nil)
+            #expect(summary.todos == nil)
+            #expect(summary.reminderDate == nil)
+            #expect(summary.reminderTime == nil)
+            #expect(summary.reminderContent == nil)
+            #expect(summary.textMessage == nil)
             let action = try await service.classifyAction(
                 subject: "Quarterly planning", from: "Sender", fromAddress: "sender@company.com",
                 bodyText: "Notes from the planning call.", htmlContent: nil, summary: summary,
@@ -521,8 +587,10 @@ struct AISettingAppliesToEveryRequestTests {
             #expect(http.recordedCalls().isEmpty)
 
             setting.turnOn()
-            let result = try #require(try await process(service))
-            #expect(result.summary.blurb != nil)
+            let processed = try await process(service)
+            let result = try #require(processed)
+            #expect(result.summary.blurb == Self.summaryBlurb)
+            #expect(result.summary.textMessage == Self.summaryTextMessage)
             #expect(result.action == .archive)
             #expect(http.recordedCalls().count == 2)
         }
@@ -538,8 +606,9 @@ struct AISettingAppliesToEveryRequestTests {
         let service = makeService(http, setting)
 
         try await withRealSetting(aiOff: false) {
-            let result = try #require(try await process(service))
-            #expect(result.summary.blurb != nil)
+            let processed = try await process(service)
+            let result = try #require(processed)
+            #expect(result.summary.blurb == Self.summaryBlurb)
             #expect(result.action == nil)
             #expect(http.recordedCalls().count == 1)
         }
@@ -715,6 +784,9 @@ struct AISettingAppliesToEveryRequestTests {
         // Display only: observes both values so the demo's AI section redraws; it records
         // through AIService.recordAIChoice.
         "TabMail/Views/Account/DemoAccountDashboardView.swift",
+        // The chat screen only hides AI content, as the detail does (`AIWorkingRule`); it opens
+        // through the chat view setting, which reads AIService.isAIOff.
+        "TabMail/Views/Chat/ChatThreadView.swift",
     ]
 
     @Test("only the AI setting's own files name its keys; everything else reads the one predicate")

@@ -1041,11 +1041,14 @@ extension SyncEngine {
         // (`v70_dropMessageBodyHeaderFK`) removed the cascade that used to do it,
         // and leaving them behind would mean one leaked body per merged duplicate.
         // These are value copies, so deleting the rows does not disturb `bestBody`.
-        var bestBody: MessageBody?
+        // The chat's value for the body travels with it (`BodyCarry`), so the survivor's value
+        // describes the body it ends with.
+        var bestBody: BodyCarry?
         for row in rows {
-            if let body = try MessageBody.fetchOne(db, key: row.id),
-               bestBody == nil || (bestBody?.htmlContent?.isEmpty ?? true) {
-                bestBody = body
+            let carried = try BodyCarry.read(db, headerId: row.id)
+            if carried.body != nil,
+               bestBody == nil || (bestBody?.body?.htmlContent?.isEmpty ?? true) {
+                bestBody = carried
             }
         }
 
@@ -1055,12 +1058,20 @@ extension SyncEngine {
                 survivor.actionTag = tag
                 survivor.tagSortOrder = row.tagSortOrder
             }
-            if survivor.summaryBlurb == nil { survivor.summaryBlurb = row.summaryBlurb }
+            if survivor.summaryBlurb == nil {
+                survivor.summaryBlurb = row.summaryBlurb
+                // The text message travels with the summary it belongs to.
+                survivor.summaryTextMessage = row.summaryTextMessage
+            }
             if survivor.summaryTodos == nil { survivor.summaryTodos = row.summaryTodos }
+            // The user's own words for a sent email stand apart from its summary.
+            if survivor.userTextMessage == nil { survivor.userTextMessage = row.userTextMessage }
             if survivor.reminderDate == nil { survivor.reminderDate = row.reminderDate }
             if survivor.reminderTime == nil { survivor.reminderTime = row.reminderTime }
             if survivor.reminderContent == nil { survivor.reminderContent = row.reminderContent }
-            if survivor.cachedReply == nil { survivor.cachedReply = row.cachedReply }
+            if let suggestion = row.suggestion {
+                _ = survivor.replaceSuggestion(with: suggestion, ifStill: nil)
+            }
             survivor.isReplied = survivor.isReplied || row.isReplied
             survivor.isForwarded = survivor.isForwarded || row.isForwarded
             survivor.isRead = survivor.isRead || row.isRead
@@ -1202,10 +1213,8 @@ extension SyncEngine {
         }
 
         // Reattach the preserved body under the final id if none is present.
-        if let body = bestBody, try MessageBody.fetchOne(db, key: ContentKey(rawValue: survivor.id)) == nil {
-            var rekeyedBody = body
-            rekeyedBody.id = ContentKey(rawValue: survivor.id)
-            try rekeyedBody.insert(db)
+        if let bestBody, try MessageBody.fetchOne(db, key: ContentKey(rawValue: survivor.id)) == nil {
+            try bestBody.write(db, to: survivor.id)
         }
 
         return (survivor, removedIds, ftsRekey, true, rekey)
@@ -2355,17 +2364,15 @@ extension SyncEngine {
                     // Capture body for migration — defer insert until after header (FK constraint).
                     // A placeholder's local body is dropped with it, not carried, when
                     // the copy lists attachments (`carriesPlaceholderBody`).
-                    var deferredBody: MessageBody?
+                    // The body and the chat's value for it travel together (`BodyCarry`).
+                    var deferredCarry: BodyCarry?
                     let carriesBody = Self.carriesPlaceholderBody(
                         from: optimistic, to: &header, copyListsAttachments: info.hasAttachments)
-                    if let body = try MessageBody.fetchOne(db, key: ContentKey(rawValue: oldId)) {
+                    let carried = try BodyCarry.read(db, headerId: oldId)
+                    if carried.body != nil {
                         try MessageBody.deleteOne(db, key: ContentKey(rawValue: oldId))
-                        if carriesBody {
-                            var newBody = body
-                            newBody.id = ContentKey(rawValue: header.id)
-                            deferredBody = newBody
-                        }
                     }
+                    if carriesBody { deferredCarry = carried }
                     // MessageAICache uses composite key, not headerId — unlikely for drafts
                     // but clean up if present. Shared-helper keys so any drift between
                     // writers (NSE, sync, device-sync peer) surfaces at compile time.
@@ -2397,7 +2404,7 @@ extension SyncEngine {
                         }
                         // R16-8 — THE REMOVAL CHANNEL, because this leg discards
                         // rather than migrates. `optimistic` is already deleted and
-                        // `deferredBody` is never inserted, so `oldId` names content
+                        // `deferredCarry` is never written, so `oldId` names content
                         // that no longer exists; without this it rode NEITHER
                         // `ftsRekeys` nor `staleIds` and left a permanent FTS orphan.
                         staleIds.append(oldId)
@@ -2409,7 +2416,7 @@ extension SyncEngine {
                         continue
                     }
                     try header.insert(db)
-                    if let body = deferredBody { try body.insert(db) }
+                    try deferredCarry?.write(db, to: header.id)
                     // R16-8 — THE RE-KEY CHANNEL. The body (and with it the indexed
                     // text and its embedding) was CARRIED to `header.id`, so the FTS
                     // entry must MOVE, not be removed. This block ends in `continue`,
@@ -2534,16 +2541,17 @@ extension SyncEngine {
                         header.reminderDate = preSync.reminderDate
                         header.reminderTime = preSync.reminderTime
                         header.reminderContent = preSync.reminderContent
+                        header.summaryTextMessage = preSync.summaryTextMessage
                     }
-                    if header.cachedReply == nil { header.cachedReply = preSync.cachedReply }
+                    if let suggestion = preSync.suggestion {
+                        _ = header.replaceSuggestion(with: suggestion, ifStill: nil)
+                    }
                     header.notified = header.notified || preSync.notified
-                    // Migrate MessageBody (FK to old id) before delete.
-                    var deferredBody: MessageBody?
-                    if let body = try MessageBody.fetchOne(db, key: ContentKey(rawValue: oldId)) {
-                        var newBody = body
-                        newBody.id = ContentKey(rawValue: header.id)
+                    // Migrate MessageBody (FK to old id) and the chat's value for it before
+                    // the delete (`BodyCarry`).
+                    let deferredCarry = try BodyCarry.read(db, headerId: oldId)
+                    if deferredCarry.body != nil {
                         try MessageBody.deleteOne(db, key: ContentKey(rawValue: oldId))
-                        deferredBody = newBody
                     }
                     // Migrate AI cache key (folderPath changed → key changed).
                     let oldCacheKey = MessageIdentity.aiCacheKey(
@@ -2575,7 +2583,7 @@ extension SyncEngine {
                     let carriedUserLabelIds = try Self.userLabelIdsToCarry(from: oldId, db: db)
                     try preSync.delete(db)
                     try header.insert(db)
-                    if let body = deferredBody { try body.insert(db) }
+                    try deferredCarry.write(db, to: header.id)
                     // R16-8 — THE RE-KEY CHANNEL, same reason as the DraftDedup block
                     // above: the body is carried to `header.id`, this block ends in
                     // `continue`, and `pruneFTSOrphans` provably cannot run a second

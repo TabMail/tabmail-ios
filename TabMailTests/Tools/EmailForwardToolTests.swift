@@ -128,3 +128,183 @@ struct EmailForwardToolTests {
         #expect(result.contains("request parameter is required"))
     }
 }
+
+/// Where the forward's compose card opens (ADR-IOS-053 Phase 2). Each test owns a fresh
+/// `AgentToolRouter` injected through `ToolContext`, like `EmailReplyToolTests`.
+@Suite("EmailForwardTool card origin")
+@MainActor
+struct EmailForwardToolOriginTests {
+
+    private func makeContext() throws -> (ToolContext, DatabaseQueue, MockChatIdTranslator, AgentToolRouter) {
+        let db = try TestDatabase.make()
+        let translator = MockChatIdTranslator()
+        let router = AgentToolRouter()
+        return (ToolContext(db: db, translator: translator, router: router), db, translator, router)
+    }
+
+    @Test("A forward asked with no chat screen fails fast and queues nothing")
+    func noOriginFailsFast() async throws {
+        let (ctx, db, translator, router) = try makeContext()
+        try TestDatabase.insertAccount(db)
+        try TestDatabase.insertFolder(db)
+        let header = try TestDatabase.insertMessageHeader(db, messageId: "msgF20", subject: "Agenda")
+        await translator.seed(header.id, as: 20)
+
+        let result = try await ComposeTestOrigin.runWithoutOrigin(EmailForwardTool(context: ctx), arguments: [
+            "unique_id": .int(20),
+            "to": .array([.string("sam@example.com")]),
+            "body": .string("For you")
+        ])
+        #expect(result == ComposeOutcome.failed(ComposeOrigin.noScreenReason).describeForLLM)
+        #expect(router.composeQueueDepth == 0, "no card waits for a screen that can never take it")
+    }
+
+    @Test("The forward request carries the screen that asked, and only that screen takes it")
+    func requestCarriesItsOrigin() async throws {
+        let (ctx, db, translator, router) = try makeContext()
+        try TestDatabase.insertAccount(db)
+        try TestDatabase.insertFolder(db)
+        let header = try TestDatabase.insertMessageHeader(db, messageId: "msgF21", subject: "Agenda")
+        await translator.seed(header.id, as: 21)
+        let asked = ComposeOrigin(sessionKey: ChatThreadKey.key(for: header), screen: .email)
+        let invocation = ToolInvocation(composeOrigin: asked)
+
+        let tool = EmailForwardTool(context: ctx)
+        let task = Task { @MainActor () -> String in
+            try await tool.execute(arguments: [
+                "unique_id": .int(21),
+                "to": .array([.string("sam@example.com")]),
+                "body": .string("For you")
+            ], invocation: invocation)
+        }
+        let deadline = Date().addingTimeInterval(2.0)
+        while router.composeQueueDepth == 0 && Date() < deadline {
+            await Task.yield()
+        }
+        #expect(router.firstQueuedRequestForTesting?.origin == asked, "the request names the screen that asked")
+        #expect(router.firstQueuedRequestForTesting?.to == ["sam@example.com"])
+        let inbox = router.takeCompose(for: ComposeTestOrigin.inboxHost)
+        #expect(inbox == nil, "the inbox never takes the email screen's request")
+        let chat = router.takeCompose(for: AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [asked.sessionKey]))
+        #expect(chat == nil, "nor the chat of the same thread")
+        let req = router.takeCompose(for: AgentToolRouter.ComposeHost(screen: .email, sessionKeys: [asked.sessionKey]))
+        #expect(req?.origin == asked, "the email screen that asked takes it")
+        req?.onOutcome(.cancelled)
+        if req == nil { task.cancel() }
+        _ = try? await task.value
+    }
+}
+
+/// A forward the agent asks for with a compose request, on an IMAP email whose folder's numbering
+/// is being reset (ADR-IOS-114, the one identity-checked body read).
+///
+/// THE SYSTEM PROPERTY pinned here: a forward whose email is no longer provably the row at its
+/// address (a UIDVALIDITY reset is pending, so a resync can seat another email there) never sends
+/// that row's body to the model and never opens a forward card; it reports that the email changed.
+/// The same request on an email that still holds sends the email's own primary body as a forward
+/// edit and opens the forward card with the model's draft.
+@Suite("A forward's body read refuses an email that is no longer itself")
+@MainActor
+struct EmailForwardToolBodyReadTests {
+
+    final class Calls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [ComposeEditContext] = []
+        func add(_ context: ComposeEditContext) { lock.withLock { items.append(context) } }
+        var all: [ComposeEditContext] { lock.withLock { items } }
+    }
+
+    nonisolated static let attachedSentinel = "ATTACHED-EML-SENTINEL"
+    nonisolated static let draftBody = "Hi Pat,\n\nSam asks whether we are in for the offsite.\n\nAlex"
+
+    @Test("A pending reset refuses the forward with no model call and no card; an unchanged email sends its own body",
+          arguments: [true, false])
+    func resetRefusesTheForward(resetPending: Bool) async throws {
+        let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db, provider: .imap)
+        try TestDatabase.insertFolder(db)
+        let inserted = try TestDatabase.insertMessageHeader(
+            db, messageId: "7", subject: "Offsite", rfc822MessageId: "<offsite@example.com>")
+        let id = inserted.id, folderId = inserted.folderId
+        try await db.write { db in
+            try db.execute(sql: "UPDATE folder SET lastKnownUidValidity = 111 WHERE id = ?", arguments: [folderId])
+            try db.execute(sql: "UPDATE messageHeader SET observedUidValidity = 111 WHERE id = ?", arguments: [id])
+            // The primary message, then an attached email (.eml) rendered inline: another person's
+            // email, never part of this email's own body.
+            let html = "<p>Are you in for the offsite?</p>" + EmlMarker.build(
+                filename: "attached.eml", partSection: "2",
+                envelope: EmlMarker.Envelope(subject: "Attached", from: "other@example.com", date: Date(),
+                                             to: ["user@example.com"], cc: []),
+                bodyHtml: "<p>\(Self.attachedSentinel)</p>")
+            try MessageBody(contentKey: ContentKey(rawValue: id), htmlContent: html).insert(db)
+            if resetPending {
+                // The reset reaction's first step: the folder is marked, the old row still sits there.
+                try db.execute(sql: "UPDATE folder SET uidValidityResetPendingAt = ? WHERE id = ?",
+                               arguments: [Date(), folderId])
+            }
+        }
+        let fetched = try await db.read { try MessageHeader.fetchOne($0, key: id) }
+        let header = try #require(fetched)
+        let translator = MockChatIdTranslator()
+        await translator.seed(header.id, as: 1)
+        let router = AgentToolRouter()
+        let calls = Calls()
+        let answer = try #require(AIService.parseInlineEditResponse(ComposeEditJSON.make(
+            response: "Done.", subject: "Fwd: Offsite", body: Self.draftBody,
+            textMessage: "Sam asks about the offsite.", changeCommand: "")))
+        let tool = EmailForwardTool(context: ToolContext(db: db, translator: translator, router: router),
+                                    composeEdit: { context, _, _, _ in
+            calls.add(context)
+            return answer
+        })
+        let arguments: [String: JSONValue] = [
+            "unique_id": .int(1),
+            "to": .array([.string("pat@example.com")]),
+            "request": .string("Tell Pat about the offsite"),
+        ]
+
+        // Bounded: a forward that wrongly opens its card is cancelled, never awaited forever.
+        let task = Task { @MainActor in try await tool.execute(arguments: arguments, invocation: ComposeTestOrigin.invocation) }
+        var card: AgentToolRouter.ComposeRequest?
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline, card == nil {
+            card = router.takeCompose(for: ComposeTestOrigin.inboxHost)
+            if card == nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        card?.onOutcome(.cancelled)
+        if card == nil, !resetPending {
+            // The control's card was not taken: end the tool, so the test fails here instead of
+            // waiting for a card no host takes. The reset case is refused before any card.
+            task.cancel()
+            _ = try? await task.value
+            Issue.record("control: the forward card opens")
+            return
+        }
+        // Bounded in both arms: a tool that parks with no card to take fails here, never hangs.
+        guard let finished = await BoundedWait.result(of: task, within: .seconds(5)) else {
+            Issue.record("the forward tool ends")
+            return
+        }
+        let output = try finished.get()
+
+        if resetPending {
+            #expect(calls.all.isEmpty, "the row's body never goes to the model")
+            #expect(card == nil, "no forward card opens for an email that may no longer be itself")
+            #expect(router.composeQueueDepth == 0, "nothing is queued either")
+            #expect(output.hasPrefix("Failed: ") && output.contains("email changed"), "the agent is told: \(output)")
+        } else {
+            // Control: the same request on an unchanged email is edited and opens its card.
+            #expect(calls.all.count == 1)
+            let sent = try #require(calls.all.first)
+            #expect(sent.mode == "edit_forward")
+            #expect(sent.bodyText.contains("Are you in for the offsite?"), "the email's own primary body, not its snippet")
+            #expect(!sent.bodyText.contains(Self.attachedSentinel), "an attached email's text never goes as this email's body")
+            let opened = try #require(card, "control: the forward card opens")
+            #expect(opened.mode == .forward)
+            #expect(opened.replyTo?.id == header.id && opened.replyTo?.rfc822MessageId == "<offsite@example.com>")
+            #expect(opened.to == ["pat@example.com"])
+            #expect(opened.subject == "Fwd: Offsite" && opened.body == Self.draftBody, "the card holds the model's draft")
+            #expect(!output.contains("email changed"))
+        }
+    }
+}

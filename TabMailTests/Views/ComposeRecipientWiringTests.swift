@@ -85,8 +85,9 @@ struct ComposeRecipientWiringTests {
         let start = try #require(text.range(of: "private func applyInlineEdit("))
         let body = text[start.upperBound...]
         let apply = try #require(body.range(of: "setRecipients(recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta))"))
-        let fade = try #require(body.range(of: "Task { @MainActor in"))
-        #expect(apply.lowerBound < fade.lowerBound)
+        let save = try #require(body.range(of: "await Self.writeCachedReplyToDB(value, replacing: previous, replyTo: reply, db: dbPool)"))
+        let fade = try #require(body.range(of: "withAnimation(.easeOut(duration: 0.4)) {"))
+        #expect(apply.lowerBound < save.lowerBound && save.lowerBound < fade.lowerBound)
     }
 
     @Test("A reopened draft, a prefill and an AI edit fill each field from its own role")
@@ -97,7 +98,7 @@ struct ComposeRecipientWiringTests {
         #expect(text.contains(
             "to: prefillTo.map { RecipientEntry($0) }, cc: prefillCc.map { RecipientEntry($0) }, bcc: prefillBcc.map { RecipientEntry($0) }"))
         #expect(text.contains(
-            "onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta in applyInlineEdit(subject: newSubject, body: newBody, toDelta: toDelta, ccDelta: ccDelta, bccDelta: bccDelta)"))
+            "onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta, textMessage, changeCommand in await applyInlineEdit( subject: newSubject, body: newBody, toDelta: toDelta, ccDelta: ccDelta, bccDelta: bccDelta, textMessage: textMessage, changeCommand: changeCommand)"))
         #expect(text.contains("recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta)"))
     }
 
@@ -108,12 +109,69 @@ struct ComposeRecipientWiringTests {
         #expect(Self.count("to: finalTo, cc: finalCc, bcc: finalBcc,", in: text) == 2)
         #expect(Self.count("finalBcc", in: text) == 4)
         #expect(text.contains("let (capTo, capCc, capBcc) = recipients.stored"))
+        // Save hands the captured recipients, each in its own role, to the shared writer
+        // `ComposeDraftSave.run`, whose own mapping into the row `ComposeDraftSaveTests` pins; it
+        // builds the row in `ComposeDraftGuards.draftToSave`, which writes each field from its own
+        // role on both branches.
+        #expect(text.contains("ComposeDraftSave.Fields( to: capTo, cc: capCc, bcc: capBcc,"),
+                "Save passes To, Cc and Bcc each in its own role")
+        #expect(Self.count("capBcc", in: text) == 2)
         #expect(text.contains(
-            "e.toJSON = Draft.encodeStringArray(capTo) e.ccJSON = Draft.encodeStringArray(capCc) e.bccJSON = Draft.encodeStringArray(capBcc)"))
+            "e.toJSON = Draft.encodeStringArray(recipients.to) e.ccJSON = Draft.encodeStringArray(recipients.cc) e.bccJSON = Draft.encodeStringArray(recipients.bcc)"))
         #expect(text.contains(
-            "toJSON: Draft.encodeStringArray(capTo), ccJSON: Draft.encodeStringArray(capCc), bccJSON: Draft.encodeStringArray(capBcc),"))
-        #expect(Self.count("capBcc", in: text) == 3)
+            "toJSON: Draft.encodeStringArray(recipients.to), ccJSON: Draft.encodeStringArray(recipients.cc), bccJSON: Draft.encodeStringArray(recipients.bcc),"))
         #expect(text.contains("composeRecipients: { recipients.stored },"))
+    }
+
+    /// The recompute control's action, which `AITextMessageCallerTests` cannot reach: it asks
+    /// through the shared service. The tests there drive `ComposeView.recomputedReply` itself
+    /// (the stored reply and text message, a filtered sender, the snippet, a replaced email).
+    @Test("The recompute control asks for a new reply and shows it, keeping the old one when none comes")
+    func recomputeControlRunsTheRecompute() throws {
+        let text = try Self.source()
+        #expect(Self.count("Button { recomputeReply() }", in: text) == 1, "the control runs the action")
+        let start = try #require(text.range(of: "private func recomputeReply() {"))
+        let end = try #require(text[start.upperBound...].range(of: "// MARK: - "))
+        let action = String(text[start.upperBound..<end.lowerBound])
+        #expect(Self.count("guard !Task.isCancelled else { return } shownSuggestion = result writtenEmail = result }", in: action) == 1,
+                "the new reply replaces the suggestion, and is the email written in the card; no reply keeps both")
+        #expect(Self.count("shownSuggestion", in: action) == 1, "nothing else changes the suggestion")
+        #expect(Self.count("isRecomputing = true", in: action) == 1)
+        #expect(Self.count("isRecomputing = false", in: action) == 1)
+        // Recompute and an inline edit are admitted through one fence: one runs at a time.
+        #expect(Self.count("agentSendFence.beginAgent() else { return }", in: action) == 1)
+        #expect(Self.count("defer { fence.finishAgent() }", in: action) == 1)
+        // A reply only to the people chosen in the chat's Reply to: the new reply is written for the
+        // card's people from the card's own context (identity-checked), and the stored path, which
+        // writes for everyone and stores, never runs for it.
+        let chosen = try #require(action.range(of: "if onlyToChosen {"))
+        let context = try #require(action.range(of: "if let context = await composeEditContextForRequest() {"))
+        let written = try #require(action.range(
+            of: "recomputed = await Self.recomputedReplyForChosen( context: context, composeEdit: EmailReplyTool.chatComposeEdit)"))
+        let stored = try #require(action.range(of: "} else { recomputed = await Self.recomputedReply("))
+        #expect(chosen.upperBound <= context.lowerBound && context.upperBound <= written.lowerBound
+                    && written.upperBound <= stored.lowerBound,
+                "the chosen people's branch reads the card's context and writes for it before the stored path's else")
+        #expect(Self.count("recomputedReplyForChosen(", in: action) == 1 && Self.count("Self.recomputedReply(", in: action) == 1,
+                "one call each: the chosen people's recompute and the stored one")
+        // The chosen people's recompute stores nothing: the action itself never writes a suggestion
+        // (the stored path's write lives inside `recomputedReply`).
+        for write in ["writeCachedReplyToDB", "storeSuggestion", "replaceSuggestion", "dbPool"] {
+            #expect(Self.count(write, in: String(action[chosen.lowerBound..<stored.lowerBound])) == 0,
+                    "the chosen people's branch writes nothing: \(write)")
+        }
+        #expect(Self.count("writeCachedReplyToDB", in: action) == 0, "the action never stores a suggestion itself")
+        // Its context is the card's own: its recipients now and its From account, with the body
+        // through the identity-checked read.
+        let builder = try #require(text.range(of: "private func buildComposeEditContext(related: MessageHeader?, relatedBodyText bodyText: String?) -> ComposeEditContext {"))
+        let builderBody = String(text[builder.upperBound...].prefix(600))
+        #expect(builderBody.contains("ComposeEditContext.make( recipients: recipients, account: resolvedAccount,"),
+                "the card's recipients and From account: \(builderBody)")
+        let reader = try #require(text.range(of: "private func composeEditContextForRequest() async -> ComposeEditContext? {"))
+        let readerBody = String(text[reader.upperBound...].prefix(700))
+        #expect(readerBody.contains("ComposeEditContext.relatedBodyText(of: reply, db: db)")
+                    && readerBody.contains("return buildComposeEditContext(related: reply, relatedBodyText: bodyText)"),
+                "the body through the identity-checked read, into the card's context: \(readerBody)")
     }
 
     /// Send now carries each recipient's name (#1031); the Undo Send toast and

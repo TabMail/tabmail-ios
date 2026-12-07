@@ -14,10 +14,15 @@ enum TutorialCoachHost: Equatable {
     /// A reply to Priya's practice email. `showingSuggestion` is the AI
     /// Suggestion bubble still waiting for Use Suggestion.
     case compose(showingSuggestion: Bool)
-    /// The source email of part 3.
-    case message
+    /// A chat in the chat view: Priya's in part 2, Jordan's in part 3.
+    case chat
+    /// The TabMail panel opened from Priya's chat (part 2): its card sits at the panel's top,
+    /// under the email card, since the open panel covers the chat's own card.
+    case chatPanel
     /// Action Classification, opened by "See rule" on the part 1 result.
     case actionRules
+    /// The Chat View switch, the chat view's last step.
+    case chatViewSwitch
 }
 
 /// The text and buttons of one coach card (owner V5 mockup copy). Pure, so
@@ -30,6 +35,7 @@ struct TutorialCoachContent: Equatable {
         case seeTemplate
         case showMoreToAsk
         case showRecap
+        case finishChatViewSwitch
     }
 
     struct Button: Equatable {
@@ -57,13 +63,17 @@ struct TutorialCoachContent: Equatable {
     /// The card `host` shows for `step`, or nil when this host has none.
     /// `isSending`: a send is waiting out its undo window (`PendingSendService`).
     /// `replyEdited`: the practice reply's scripted edit ran.
+    /// `sendAsIsTapped`: after the edit, the practice Send that sends nothing was tapped.
+    /// `templateAsked`: part 2's template request was sent from the panel.
     static func make(
         step: TutorialCoordinator.Step,
         lesson: TutorialLesson,
         host: TutorialCoachHost,
         flightsAsked: Bool,
         replyEdited: Bool = false,
-        isSending: Bool = false
+        sendAsIsTapped: Bool = false,
+        isSending: Bool = false,
+        templateAsked: Bool = false
     ) -> TutorialCoachContent? {
         func card(_ title: String, _ message: String, done: Bool = false) -> TutorialCoachContent {
             let line = "\(lesson.rawValue) of \(TutorialLesson.allCases.count) · \(lesson.title)"
@@ -99,28 +109,48 @@ struct TutorialCoachContent: Equatable {
                     + "TabMail adds one like this when you change a suggestion. This one is a sample.",
                 done: true)
 
-        // Part 2
-        case (.replyToPriya, .inbox) where isSending:
+        // Part 2, in Priya's chat.
+        case (.replyToPriya, .chat) where isSending, (.replyToPriya, .inbox) where isSending:
             // The undo-send window: the Sent row appears when it closes.
             var c = card("Sending your practice reply.", "It stays in the demo. Nobody receives an email.")
             c.showsProgress = true
             return c
         case (.replyToPriya, .inbox):
-            return card("Tap the green Reply tag.", "Priya’s invitation already has a suggested reply.")
+            return card("Open Priya’s email.", "It opens as a chat with everyone on the thread.")
+        case (.replyToPriya, .chat):
+            return card(
+                "Your reply is ready.",
+                "Each email reads like a message, and TabMail already wrote your answer to Priya. "
+                    + "Tap the AI Suggestion to see the full email.")
         case (.replyToPriya, .compose(let showingSuggestion)):
             if !showingSuggestion {
                 return card("Tap Send.", "Practice only: it goes to the demo Sent folder. Nobody receives an email.")
             }
-            return replyEdited
-                ? card("TabMail changed it.", "Tap Use Suggestion to put it in your reply.")
-                : card("TabMail wrote a reply.", "Say what to change: tap Edit at the top, then Send.")
+            // The edit, then a Send that sends nothing (Send sends the AI Suggestion as it is),
+            // then Use Suggestion to edit it by hand.
+            if !replyEdited {
+                return card("TabMail wrote the email.", "Say what to change: tap Edit at the top, then Send.")
+            }
+            return sendAsIsTapped
+                ? card("Or make it yours.", "Tap Use Suggestion, change what you like, then Send.")
+                : card("TabMail changed it.", "Looks good? Just tap Send. Don't worry, this one won't go out.")
+        case (.makeTemplate, .chat):
+            return card(
+                "Sent. Now ask TabMail.",
+                "This field writes to Priya. To ask TabMail for something instead, drag the field up.")
         case (.makeTemplate, .inbox):
-            return card("Sent. Now reuse it.", "Nobody received it. Tap Chat to turn it into a template.")
-        case (.reuseReplyDone, .inbox):
+            return card("Sent. Now ask TabMail.", "Nobody received it. Open Priya’s email to ask TabMail for a template.")
+        case (.makeTemplate, .chatPanel) where templateAsked:
+            return card("Tap Create to keep it.", "A template is a reply TabMail reuses for emails like this one.")
+        case (.makeTemplate, .chatPanel):
+            return card(
+                "Ask TabMail to keep it.",
+                "In this chat you can ask TabMail for anything. Tap Send to save your reply as a template.")
+        case (.reuseReplyDone, .chatPanel), (.reuseReplyDone, .chat), (.reuseReplyDone, .inbox):
             var c = card(
                 "Template saved.",
-                "In your own inbox, ask TabMail to make a template the same way, "
-                    + "and it will be used when you reply to similar emails.",
+                "Next time an invite like this comes in, your reply starts from it. "
+                    + "Find your templates in TabMail Settings, under Reply Templates.",
                 done: true)
             c.buttons = [Button(label: "See template", action: .seeTemplate), next]
             return c
@@ -130,7 +160,13 @@ struct TutorialCoachContent: Equatable {
             return card("Check the original.", "Open Chat and tap the email reference in the answer.")
         case (.askFlights, .inbox):
             return card("Start with Chat.", "Tap Chat at the bottom of the inbox.")
-        case (.askAnythingDone, .message), (.askAnythingDone, .inbox):
+        case (.askAnythingDone, .chat):
+            var c = card(
+                "There’s your answer.",
+                "You went from a question to Jordan’s email. Tap the message for the full email.", done: true)
+            c.buttons = [Button(label: "Next", action: .showMoreToAsk, isPrimary: true)]
+            return c
+        case (.askAnythingDone, .inbox):
             var c = card("There’s your answer.", "You went from a question to the original email.", done: true)
             c.buttons = [Button(label: "Next", action: .showMoreToAsk, isPrimary: true)]
             return c
@@ -139,6 +175,14 @@ struct TutorialCoachContent: Equatable {
             c.examples = askExamples
             c.buttons = [Button(label: "Finish", action: .showRecap, isPrimary: true)]
             return c
+
+        // The Chat View switch step, after the three parts.
+        case (.chatViewSwitch, .chatViewSwitch):
+            return TutorialCoachContent(
+                progressLine: "Last step",
+                title: "Two ways to read.",
+                message: "Prefer the classic email view? Turn off Chat View here. You can turn it back on any time.",
+                buttons: [Button(label: "Finish", action: .finishChatViewSwitch, isPrimary: true)])
 
         default:
             return nil

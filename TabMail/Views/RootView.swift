@@ -66,11 +66,11 @@ struct RootView: View {
     @State private var deletionReceipt: AccountDeletionReceipt.Receipt?
 
     // MARK: - Undo-send toast state
-    /// Exact authority for the retained Draft generation behind a confirmed
-    /// cancellation. PendingSendService.undo() discards only the Outbox row;
-    /// RootView hands this authority to UndoReopenCompose so it can bind to that
-    /// retained Draft without accepting a replacement owner or generation.
-    @State private var reopenSnapshot: PendingSendService.ReopenSnapshot?
+    // Exact authority for the retained Draft generation behind a confirmed
+    // cancellation lives in `PendingSendService.reopenSnapshot`, set by the one
+    // undo-and-reopen path the toast and a chat bubble share. RootView hands it to
+    // UndoReopenCompose so it binds to that retained Draft without accepting a
+    // replacement owner or generation.
     private var pendingSendService: PendingSendService { PendingSendService.shared }
 
     /// Sync status values — observed once here and published to descendants via
@@ -386,25 +386,8 @@ struct RootView: View {
             OnboardingTipGate.onboardingComplete = allOnboardingGatesPassed && !demoStore.isActive
         }
         // Undo-send toast (Gmail-style) — mounted at RootView so it persists
-        // across compose dismiss + navigation. Positioning matches the inbox
-        // undo chip (InboxView.swift:283-284): ignore the bottom safe area
-        // and use negative padding to sit where other app toasts sit.
-        .overlay(alignment: .bottom) {
-            if let pending = pendingSendService.current {
-                PendingSendToast(
-                    pending: pending,
-                    onUndo: {
-                        if let snapshot = pendingSendService.undo() {
-                            reopenSnapshot = snapshot
-                        }
-                    },
-                    onDismiss: { pendingSendService.dismiss() }
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .ignoresSafeArea(.container, edges: .bottom)
-                .padding(.bottom, -12)
-            }
-        }
+        // across compose dismiss + navigation.
+        .modifier(PendingSendToastPresenter())
         // Demo Mode banner — bottom overlay; persists across all in-app
         // navigation. Compose's `fullScreenCover` covers it during edit;
         // banner re-appears on dismiss. Suppressed for debug-menu entry
@@ -422,10 +405,10 @@ struct RootView: View {
         // toasts sit (below the inbox's bottom bar).
         .overlay(alignment: .bottom) {
             TutorialLockedToast()
+                .padding(.bottom, ToastPlacementConfig.bottomPadding)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .padding(.bottom, -12)
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: pendingSendService.current?.id)
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: pendingSendService.visibleToast?.id)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: demoStore.isActive)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: tutorial.lockedNotice)
         .alert("Could not start demo", isPresented: Binding(
@@ -436,7 +419,7 @@ struct RootView: View {
         } message: {
             Text(demoStartError ?? tutorial.startError ?? "")
         }
-        // Undo-send was not confirmed. `PendingSendService.undo()` made no
+        // Undo-send was not confirmed. `PendingSendService.undoAndReopen()` made no
         // cancellation change and left the toast in place. The durable Send may
         // still be queued or may already be sending, so this alert says only that
         // the Undo attempt did not take; it never promises the message was stopped.
@@ -467,12 +450,10 @@ struct RootView: View {
         // Undo-Send reopen: the Outbox cancellation was confirmed and the Draft
         // row remains durable. UndoReopenCompose resolves the snapshot's exact
         // owner/generation authority and binds the fresh ComposeView to that row;
-        // `PendingSendService.undo()` already returned that row to Drafts in the
+        // `PendingSendService.undoAndReopen()` already returned that row to Drafts in the
         // cancellation's own write, or reports that it did not (the compose then
         // opens as unsaved).
-        .fullScreenCover(item: $reopenSnapshot) { snapshot in
-            UndoReopenCompose(snapshot: snapshot)
-        }
+        .modifier(UndoReopenPresenter())
         // The one-time database upgrade: its notice, then its progress and result
         // (ADR-IOS-121). A full-screen cover cannot be swiped away: Later and
         // Done close it, and nothing closes it while the upgrade runs.
@@ -621,7 +602,7 @@ struct RootView: View {
                         var score = 0
                         if h.summaryBlurb != nil { score += 1 }
                         if h.actionTag != nil { score += 1 }
-                        if h.cachedReply != nil { score += 1 }
+                        if h.suggestion != nil { score += 1 }
                         if score > bestScore {
                             bestScore = score
                             bestHeader = h
@@ -631,7 +612,7 @@ struct RootView: View {
                     if let header = bestHeader, bestScore > 0 {
                         let hasSummary = wantSummary && header.summaryBlurb != nil
                         let hasAction = wantAction && header.actionTag != nil
-                        let hasReply = wantReply && header.cachedReply != nil
+                        let hasReply = wantReply && header.suggestion != nil
                         BackgroundSyncLogger.logDebug("[AIProbe] Found \(headers.count) match(es) for key \"\(key)\" — best: summary=\(hasSummary ? "present" : "nil"), action=\(header.actionTag?.rawValue ?? "nil"), reply=\(hasReply ? "present" : "nil")")
 
                         var result = AICacheResult()
@@ -646,7 +627,7 @@ struct RootView: View {
                         if hasAction, let action = header.actionTag {
                             result.action = action.rawValue
                         }
-                        if hasReply, let reply = header.cachedReply, !reply.isEmpty {
+                        if hasReply, let reply = header.suggestion?.body, !reply.isEmpty {
                             result.reply = reply
                         }
                         if result.summary != nil || result.action != nil || result.reply != nil {
@@ -678,7 +659,7 @@ struct RootView: View {
                             if wantAction, let action = cached.actionTag {
                                 result.action = action.rawValue
                             }
-                            if wantReply, let reply = cached.cachedReply, !reply.isEmpty {
+                            if wantReply, let reply = cached.suggestion?.body, !reply.isEmpty {
                                 result.reply = reply
                             }
                             if result.summary != nil || result.action != nil || result.reply != nil {
@@ -897,6 +878,8 @@ struct RootView: View {
                 Task { await Self.revalidateAISubscriptionGate() }
             case .background:
                 syncScheduler.stopPolling()
+                // A save point for unsent chat words a failed write left unsaved (ADR-IOS-117).
+                ChatFieldWords.shared.saveUnwritten()
                 // Give in-flight backfill ~30s to finish its current chunk
                 syncScheduler.requestBackgroundGracePeriod()
                 syncScheduler.scheduleBackgroundSync()
@@ -1212,6 +1195,10 @@ extension Notification.Name {
     /// Posted when a single message's data changes (AI processing, reply/forward flags, tag updates, etc.).
     /// Object is the message ID (String) so observers can refresh that message in-place from GRDB.
     static let messageDataDidChange = Notification.Name("messageDataDidChange")
+    /// Posted when the AI queue has been rebuilt from the database (the end of
+    /// `ActiveAIQueue.repopulateFromDatabase` with the chat view on: every sync start, AI re-enable,
+    /// the AI redrives). A shown chat checks its emails' summaries again.
+    static let aiQueueRebuilt = Notification.Name("aiQueueRebuilt")
     /// Posted when AI processing fails for a message (network error, empty response, etc.).
     /// Object is the header ID (String) so SummaryBubbleView can show failure state.
     static let aiDidFailForMessage = Notification.Name("aiDidFailForMessage")

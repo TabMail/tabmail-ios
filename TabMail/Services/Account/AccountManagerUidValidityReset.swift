@@ -647,7 +647,9 @@ extension AccountManager {
     /// (explicit — there is no folder→header foreign key; references/label
     /// associations cascade off the header), then every `messageBody` in the folder's
     /// id range and the bodies of its own headers whose id tail holds a `:`,
-    /// (iv) `pendingRender`, (v) the folder's own sync-state reset.
+    /// (iv) `pendingRender`, (v) the folder's own sync-state reset. Before (iii), the
+    /// chats' unsent field words whose thread still has an email are re-stamped
+    /// (`ChatFieldWords.restampLive`).
     ///
     /// `chatIdMapping` is deleted BEFORE its owning headers, using the exact
     /// `messageHeader.folderId` relation inside this same transaction.
@@ -733,6 +735,12 @@ extension AccountManager {
                         """,
                     arguments: [folderId]
                 )
+
+                // Every chat's unsent field words whose thread still has an email are
+                // re-stamped while this folder's headers are here
+                // (`ChatFieldWords.restampLive`, ADR-IOS-117), so the orphan pass gives
+                // them the full grace for the resync to bring the thread back.
+                try ChatFieldWords.restampLive(db: db, now: Date())
 
                 // (iii) messageHeader — explicit delete.
                 try MessageHeader.filter(Column("folderId") == folderId).deleteAll(db)

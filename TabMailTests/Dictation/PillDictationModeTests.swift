@@ -119,7 +119,9 @@ struct PillDictationModeTests {
         #expect(usesOfAuto.isEmpty, "startDictation may only pass `auto` to the recognizer: \(usesOfAuto)")
         #expect(codeLines.contains { $0.contains("speech.start(locale: speechLocale, auto: auto)") })
         // The newest gesture wins: the mic button cancels a pending delayed auto-start before it acts.
-        #expect(view.contains("autoStartTask?.cancel()\n                autoStartTask = nil\n                if speech.isRecording || speech.isStarting {"))
+        // Matched with whitespace collapsed, so moving the mic button does not change what is checked.
+        let flatView = view.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(flatView.contains("autoStartTask?.cancel() autoStartTask = nil if speech.isRecording || speech.isStarting {"))
         #expect(view.components(separatedBy: "startDictation(auto: true)").count == 4)
         // Going to the background releases the recognizer; a recording keeps the screen awake and blocks send.
         #expect(view.contains("if phase == .background { speech.stop() }"))
@@ -137,7 +139,7 @@ struct PillDictationModeTests {
         #expect(view.contains(".onChange(of: speech.isStarting) { _, _ in refreshDictationPermissions() }"))
         #expect(view.contains("speechPermission = SFSpeechRecognizer.authorizationStatus()\n        microphonePermission = AVAudioApplication.shared.recordPermission"))
         #expect(view.contains("onDevice: onDeviceReadiness,"))
-        #expect(view.contains("PillDictationMode.placeholder(isCompose: isComposeMode, offNote: dictationOffNote)"))
+        #expect(view.contains("PillDictationMode.placeholder(\n                isCompose: isComposeMode, isChatPanel: replyField != nil, offNote: dictationOffNote)"))
         let controller = try String(contentsOf: root.appendingPathComponent("TabMail/Services/Dictation/DictationController.swift"), encoding: .utf8)
         #expect(controller.contains("guard canUseAI, !isOptedOutOfAI() else {"))
     }
@@ -145,9 +147,24 @@ struct PillDictationModeTests {
     /// Why the mic is off comes first in either bar; without a reason each bar keeps its own hint.
     @Test func theReadinessNoteOutranksTheBarsOwnPlaceholder() throws {
         let note = try #require(OnDeviceReadiness.microphoneBlocked.note)
-        #expect(PillDictationMode.placeholder(isCompose: true, offNote: note) == note)
-        #expect(PillDictationMode.placeholder(isCompose: false, offNote: note) == note)
-        #expect(PillDictationMode.placeholder(isCompose: true, offNote: nil) == "Describe your edit...")
-        #expect(PillDictationMode.placeholder(isCompose: false, offNote: nil) == "Type or speak...")
+        #expect(PillDictationMode.placeholder(isCompose: true, isChatPanel: false, offNote: note) == note)
+        #expect(PillDictationMode.placeholder(isCompose: false, isChatPanel: false, offNote: note) == note)
+        #expect(PillDictationMode.placeholder(isCompose: false, isChatPanel: true, offNote: note) == note)
+        #expect(PillDictationMode.placeholder(isCompose: true, isChatPanel: false, offNote: nil) == "Describe your edit...")
+        #expect(PillDictationMode.placeholder(isCompose: false, isChatPanel: false, offNote: nil) == "Type or speak...")
+        // The chat view's TabMail panel says its words go to TabMail.
+        #expect(PillDictationMode.placeholder(isCompose: false, isChatPanel: true, offNote: nil) == "Ask TabMail")
+    }
+
+    /// While the words are transcribed, the button that stopped the dictation spins: the mic for
+    /// its own stop, Send for a send while listening. Nothing spins before or after.
+    @Test func theButtonThatStoppedTheDictationSpins() {
+        #expect(DictationSpinnerPlace.resolve(phase: .transcribing, sendWhenDictated: false) == .mic)
+        #expect(DictationSpinnerPlace.resolve(phase: .transcribing, sendWhenDictated: true) == .send)
+        for phase in [DictationController.Phase.idle, .listening] {
+            for sendWhenDictated in [false, true] {
+                #expect(DictationSpinnerPlace.resolve(phase: phase, sendWhenDictated: sendWhenDictated) == nil)
+            }
+        }
     }
 }

@@ -457,8 +457,11 @@ final class AppDatabase: Sendable {
     var writer: any DatabaseWriter { dbPool }
 
     /// The raw GRDB pool. Use ONLY for GRDB APIs that require a `DatabasePool` /
-    /// `DatabaseReader` (e.g. `ValueObservation.publisher(in:)`). For reads/writes
-    /// prefer `dbPool` so priority is applied uniformly (see `PrioritizedDatabase`).
+    /// `DatabaseReader` (e.g. `ValueObservation.publisher(in:)`), and for display reads
+    /// that must not wait for the read-through staging merge `dbPool`'s async read runs
+    /// first (`InboxListReader.fetch`, `SearchView.legacyLocalSearch`,
+    /// `ChatRecentPeople.load`). For other reads/writes prefer `dbPool` so priority is
+    /// applied uniformly (see `PrioritizedDatabase`).
     static var rawPool: DatabasePool {
         shared.withLock { $0!.dbPool }
     }
@@ -678,6 +681,10 @@ final class AppDatabase: Sendable {
                     // lands with the same `providerDate` sync would write and the
                     // `.date` stale window never sees an epoch-zero placeholder.
                     "providerDate REAL",
+                    // v8 (2026-11-05): the summary's text message, staged with the
+                    // summary (`NSEStagingDB.ensureSummaryTextMessageColumn` adds it
+                    // from the extension too, like `providerDate`).
+                    "summaryTextMessage TEXT",
                 ] {
                     do {
                         try db.execute(sql: "ALTER TABLE nse_processed_message ADD COLUMN \(col)")
@@ -4474,6 +4481,92 @@ final class AppDatabase: Sendable {
             }
         }
 
+        // Chat view: each AI summary and precomputed reply carries a short text-message
+        // version (`summaryTextMessage`, `replyTextMessage`) on the header and in the AI
+        // cache. NULLABLE and NO BACKFILL: a result computed before this version has no
+        // text message, and the chat view asks for one when it needs it.
+        // Convergence: a fresh install and an upgraded DB both end with the four
+        // columns, NULL on every pre-existing row. Numbered after main's newest,
+        // v104_addReplyAllAndMarkSentAt, whose numbers stay; the next migration after v106 is v107.
+        migrator.registerTimedMigration(
+            "v105_addAITextMessages", foreignKeyChecks: .immediate
+        ) { db in
+            try db.alter(table: "messageHeader") { t in
+                t.add(column: "summaryTextMessage", .text)
+                t.add(column: "replyTextMessage", .text)
+            }
+            try db.alter(table: "messageAICache") { t in
+                t.add(column: "summaryTextMessage", .text)
+                t.add(column: "replyTextMessage", .text)
+            }
+        }
+
+        // AI results live as long as their email (ADR-IOS-114): the orphan purge keeps an AI
+        // cache entry while a header with its Message-ID is on the device. Older NSE builds
+        // wrote entries without that Message-ID, so the purge would delete them though their
+        // email is still here. Fill it from the header whose cache key the entry has (the key
+        // is `accountId:folderPath:rfc822MessageId`, the primary key). messageHeader drives the
+        // join and each header is one indexed probe of the cache by key; the statement's `+`
+        // keeps the planner from turning that around (`repairAICacheMessageIdsSQL`). Entries
+        // with no such header stay NULL and are orphans, as before.
+        // Convergence: a fresh install has no such rows; an upgraded DB ends with every entry
+        // whose email is in the folder its key names carrying its Message-ID. An entry whose
+        // email moved before the upgrade stays without one and is purged after the grace
+        // (`SyncEngine.aiCacheEntryHasEmail`); its email's AI is asked for again if needed.
+        migrator.registerTimedMigration(
+            "v106_repairAICacheMessageIds", foreignKeyChecks: .immediate
+        ) { db in
+            try repairAICacheMessageIds(db)
+        }
+
+        // An email's TabMail chat belongs to its thread (ADR-IOS-114): its turns move from the
+        // email's key, `msg:<accountId>:<stableId>`, to the thread's, `thread:<accountId>:<threadId>`
+        // (`ChatThreadKey`), the `demo:` scope kept. The email is found the way the app found it
+        // (`ChatStore.findByStableIdSQL`); chats of two emails of one thread end under one key, in
+        // time order as before. A chat whose email is not on the device keeps its key and stays as
+        // it was (`ChatStore.inboxSessionScopeSQL` keeps it out of the inbox list). Turn ids do not
+        // change, so memory index entries still name their turns. Set-based
+        // (`rekeyChatSessionsByThreadSQL`): one probe of messageHeader per session.
+        // Convergence: a fresh install has no `msg:` rows; an upgraded DB ends with every chat
+        // whose email is here under its thread's key, the rest unchanged.
+        migrator.registerTimedMigration(
+            "v107_rekeyChatSessionsByThread", foreignKeyChecks: .immediate
+        ) { db in
+            try rekeyChatSessionsByThread(db)
+        }
+
+        // Chat view: a reply result also carries a short command that would change it
+        // (`replyChangeCommand`), the reply field's example while the AI Suggestion shows. On-device
+        // AI cache, the same class as `replyTextMessage`. NULLABLE and NO BACKFILL: a reply computed
+        // before this version has none, and the field shows a configured example instead.
+        // Convergence: a fresh install and an upgraded DB both end with the two columns, NULL on
+        // every pre-existing row.
+        migrator.registerTimedMigration(
+            "v108_addReplyChangeCommand", foreignKeyChecks: .immediate
+        ) { db in
+            try db.alter(table: "messageHeader") { t in
+                t.add(column: "replyChangeCommand", .text)
+            }
+            try db.alter(table: "messageAICache") { t in
+                t.add(column: "replyChangeCommand", .text)
+            }
+        }
+
+        // v109 (ADR-IOS-117, #979): a chat field's unsent words, kept on this iPhone under the
+        // thread's chat key (`ChatFieldWords`), so Back and a closed app do not lose them. One row
+        // per chat with words; never synced or sent. Numbered after v108, which the chat view's
+        // `v108_addReplyChangeCommand` takes in the same release. A new, empty table: an upgrade and
+        // a fresh install converge on it.
+        migrator.registerTimedMigration(
+            "v109_addChatFieldWords", foreignKeyChecks: .immediate
+        ) { db in
+            try db.create(table: "chatFieldWords") { t in
+                t.primaryKey("sessionId", .text)
+                t.column("words", .text).notNull()
+                t.column("updatedAt", .datetime).notNull()
+            }
+        }
+
         // #1109: a folder a user action landed in is followed: it joins the
         // syncable set (`SyncEngine.isSyncable`) for good, so it gets change
         // reads, the catch-up and the epoch re-drive as a favourite does. One
@@ -4698,7 +4791,124 @@ final class AppDatabase: Sendable {
                 t.add(column: "originalChangesAtQueue", .integer)
             }
         }
+
+        // Chat view: the words the user wrote for an email sent from the chat (its text version
+        // in hand at the queue write), kept apart from the AI summary, on the header and in the
+        // AI cache (`userTextMessage`). The chat's bubbles show them instead of the summary's
+        // text message; nothing else reads them. NULLABLE and NO BACKFILL: every existing row,
+        // and every email sent without such words, keeps NULL and shows its summary as before.
+        // No index: read only from a row already fetched by its key. Numbered after main's
+        // newest, v117_addOutboxOriginalChangesAtQueue.
+        migrator.registerTimedMigration(
+            "v118_addUserTextMessage", foreignKeyChecks: .immediate
+        ) { db in
+            try db.alter(table: "messageHeader") { t in
+                t.add(column: "userTextMessage", .text)
+            }
+            try db.alter(table: "messageAICache") { t in
+                t.add(column: "userTextMessage", .text)
+            }
+        }
+
+        // Chat view: what a chat bubble shows beyond its words, its attachment chips, "+N" and
+        // invite card (`ChatExtras`), on the header so it lives as long as the header. It was read
+        // from the cached body, which the stale-body evict, the storage prune, the attachment
+        // budget and "Delete All Email Attachments" delete whole, so the chips and card vanished
+        // with it. Only what the bubble shows, never the calendar file or the HTML. Written in the
+        // body write's transaction (`BodyFetchProcessor`, `NSEDataBridge`), carried by a re-key
+        // (`MessageHeaderRekey.apply`); not part of the `MessageHeader` record, as `htmlCachedAt`
+        // is not, so no whole-record write can clear it. NULLABLE and NO BACKFILL: NULL means
+        // "not computed yet", and the chat then reads the cached body as before; `{}` is a
+        // computed value with nothing to show. No index: read only by primary key.
+        migrator.registerTimedMigration(
+            "v119_addMessageHeaderChatExtras", foreignKeyChecks: .immediate
+        ) { db in
+            try db.alter(table: "messageHeader") { t in
+                t.add(column: "chatExtrasJSON", .text)
+            }
+        }
     }
+
+    /// Move per-email chat turns to their thread's key (v107). Shared by the migration and its
+    /// tests.
+    static func rekeyChatSessionsByThread(_ db: Database) throws {
+        for table in ["chatTurn", "chatHistory"] {
+            try db.execute(sql: rekeyChatSessionsByThreadSQL(table: table))
+        }
+    }
+
+    /// v107's statement for one turn table (`chatTurn`, `chatHistory`), shared with its
+    /// query-plan test.
+    ///
+    /// `s` lists each `msg:` session once (the `<table>_sessionId` index serves the GLOBs; GLOB
+    /// is case-sensitive, as the keys are). Each session's email is looked up once, as
+    /// `MessageHeader.stableId` defines the key: a numeric (UID) `messageId` with a Message-ID
+    /// is keyed by the Message-ID, any other by its `messageId`. The two arms are hinted
+    /// (`messageHeader_rfc822MessageId`, `messageHeader_accountId_messageId`) because without
+    /// statistics, the state an upgrade runs in, SQLite walks the account
+    /// (`ChatStore.findByStableIdSQL`). Copies pick the Inbox one, then the lowest id, as the
+    /// app did. A session with no email has a NULL new key and is left alone. The `thread:` prefix
+    /// is written here, not read from `ChatThreadKey.prefix`: a migration must not change with app
+    /// code, and the v107 key test fails if the two ever differ.
+    static func rekeyChatSessionsByThreadSQL(table: String) -> String {
+        let uid = "h.messageId != '' AND h.messageId NOT GLOB '*[^0-9]*' AND CAST(h.messageId AS INTEGER) BETWEEN 0 AND 4294967295"
+        let threadId = "CASE WHEN h.computedThreadId = '' THEN h.id ELSE h.computedThreadId END"
+        return """
+            UPDATE \(table) SET sessionId = m.newId
+            FROM (
+                SELECT s.oldId AS oldId,
+                       s.scope || 'thread:' || s.acct || ':' || COALESCE(
+                           (SELECT \(threadId) FROM messageHeader AS h INDEXED BY messageHeader_rfc822MessageId
+                             WHERE h.rfc822MessageId = s.stable AND h.accountId = s.acct AND \(uid)
+                             ORDER BY h.isInInbox DESC, h.id ASC LIMIT 1),
+                           (SELECT \(threadId) FROM messageHeader AS h INDEXED BY messageHeader_accountId_messageId
+                             WHERE h.accountId = s.acct AND h.messageId = s.stable
+                               AND NOT (\(uid) AND h.rfc822MessageId IS NOT NULL AND h.rfc822MessageId != '')
+                             ORDER BY h.isInInbox DESC, h.id ASC LIMIT 1)
+                       ) AS newId
+                FROM (
+                    SELECT k.oldId, k.scope,
+                           substr(k.rest, 1, instr(k.rest, ':') - 1) AS acct,
+                           substr(k.rest, instr(k.rest, ':') + 1) AS stable
+                    FROM (
+                        SELECT DISTINCT sessionId AS oldId,
+                               CASE WHEN sessionId GLOB 'demo:*' THEN 'demo:' ELSE '' END AS scope,
+                               CASE WHEN sessionId GLOB 'demo:*' THEN substr(sessionId, 10) ELSE substr(sessionId, 5) END AS rest
+                        FROM \(table)
+                        WHERE sessionId GLOB 'msg:*' OR sessionId GLOB 'demo:msg:*'
+                    ) AS k
+                    WHERE instr(k.rest, ':') > 1 AND instr(k.rest, ':') < length(k.rest)
+                ) AS s
+            ) AS m
+            WHERE \(table).sessionId = m.oldId AND m.newId IS NOT NULL
+            """
+    }
+
+    /// Fill a missing `messageAICache.rfc822MessageId` from the header the entry's key names
+    /// (v106). Shared by the migration and its test.
+    static func repairAICacheMessageIds(_ db: Database) throws {
+        try db.execute(sql: repairAICacheMessageIdsSQL)
+    }
+
+    /// v106's one statement, shared by `repairAICacheMessageIds` and its query-plan test.
+    ///
+    /// The join term on the key is an expression over the header's columns, so no index serves
+    /// it from the header's side: the plan must scan messageHeader once and, for each header,
+    /// look the cache entry up by its key. The unary `+` on `rfc822MessageId IS NULL` keeps the
+    /// cache's `messageAICache_rfc822MessageId` index out of the plan (SQLite "The SQLite Query
+    /// Optimizer Overview", "Disqualifying WHERE clause terms using unary-+"). Without it, once
+    /// `ANALYZE` has run (`SyncEngine.runRefreshPlannerStatisticsIfStale`), `sqlite_stat1` keeps one
+    /// average per column and reports that index as about one row per value, the large NULL group
+    /// averaged away, so the planner makes the cache the outer loop and scans every header once
+    /// per entry without a Message-ID. The `+` changes no row and no value: it also drops type
+    /// affinity, which an `IS NULL` test does not use.
+    static let repairAICacheMessageIdsSQL = """
+        UPDATE messageAICache SET rfc822MessageId = h.rfc822MessageId
+        FROM messageHeader AS h
+        WHERE +messageAICache.rfc822MessageId IS NULL
+          AND h.rfc822MessageId IS NOT NULL AND h.rfc822MessageId != ''
+          AND messageAICache.key = h.accountId || ':' || h.folderPath || ':' || h.rfc822MessageId
+        """
 
     /// PORT — v2final `AppDatabase.seedDraftLastTouchedSeq`. Extracted to a static
     /// so the v79 migration and its tests share ONE algorithm.

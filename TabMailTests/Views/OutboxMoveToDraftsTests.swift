@@ -72,6 +72,7 @@ struct OutboxMoveToDraftsTests {
     private func finish(_ fixture: Fixture, outboxId: String?) {
         PendingSendService.shared.dismiss()
         PendingSendService.shared.dismissUndoFailure()
+        PendingSendService.shared.resetUndoOwnersForTesting()
         if let outboxId {
             try? FileManager.default.removeItem(
                 at: OutboxMessage.attachmentsBaseDir.appendingPathComponent(outboxId, isDirectory: true))
@@ -582,7 +583,7 @@ struct OutboxMoveToDraftsTests {
         case .sameRowMoved:
             #expect(controller.failure == nil, "precondition: the move was confirmed")
             #expect(shownId == nil, "the moved send's toast must be taken down")
-            let undone = PendingSendService.shared.undo()
+            let undone = PendingSendService.shared.tapToastUndo()
             #expect(undone == nil)
             #expect(PendingSendService.shared.undoFailureMessage == nil,
                     "a later Undo tap must not report a failure for a message now in Drafts")

@@ -43,10 +43,99 @@ struct TabMailSettingsView: View {
             .map { "Automatic (\(DictationLanguage.name(of: $0)))" } ?? "Automatic"
     }
 
+    @ViewBuilder
+    private var userInterfaceSection: some View {
+        Section("User Interface") {
+            ChatViewToggleRow()
+
+            Toggle(isOn: $showAISummaries) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Show AI Summaries")
+                        Text("Display the AI summary above each email")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "wand.and.sparkles")
+                        .foregroundStyle(.primary)
+                }
+            }
+
+            Toggle(isOn: $autoDictation) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto-Enable Dictation")
+                        Text("Start dictation when chat pill opens")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "mic")
+                        .foregroundStyle(.primary)
+                }
+            }
+
+            Picker(selection: $dictationLanguage) {
+                Text(automaticDictationLanguageLabel).tag(DictationLanguage.automatic)
+                ForEach(DictationLanguage.choices(), id: \.self) { code in
+                    Text(DictationLanguage.name(of: code)).tag(code)
+                }
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Dictation Language")
+                        Text("The language you speak when dictating")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "globe")
+                        .foregroundStyle(.primary)
+                }
+            }
+            .pickerStyle(.menu)
+            .onChange(of: dictationLanguage) {
+                DictationLanguageTip().invalidate(reason: .actionPerformed)
+            }
+
+            Toggle(isOn: $smartDictation) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Smart Dictation")
+                        Text("AI cleans up your dictations, fixing typos and punctuation. Adds about a 1-second delay.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(.primary)
+                }
+            }
+
+            Toggle(isOn: $markReadOnArchiveDelete) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Mark as Read on Archive & Delete")
+                        Text("Unread messages are marked read when archived or deleted")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "envelope.open")
+                        .foregroundStyle(.primary)
+                }
+            }
+        }
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
         Form {
             Group {
+            // User Interface sits at the top, where the chat view's switch is.
+            userInterfaceSection
+
             Section("Personalization") {
                 NavigationLink {
                     CompositionPromptView()
@@ -264,87 +353,6 @@ struct TabMailSettingsView: View {
                     }
                 }
 
-            }
-
-            Section("User Interface") {
-                Toggle(isOn: $showAISummaries) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Show AI Summaries")
-                            Text("Display the AI summary above each email")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "wand.and.sparkles")
-                            .foregroundStyle(.primary)
-                    }
-                }
-
-                Toggle(isOn: $autoDictation) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Auto-Enable Dictation")
-                            Text("Start dictation when chat pill opens")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "mic")
-                            .foregroundStyle(.primary)
-                    }
-                }
-
-                Picker(selection: $dictationLanguage) {
-                    Text(automaticDictationLanguageLabel).tag(DictationLanguage.automatic)
-                    ForEach(DictationLanguage.choices(), id: \.self) { code in
-                        Text(DictationLanguage.name(of: code)).tag(code)
-                    }
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Dictation Language")
-                            Text("The language you speak when dictating")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "globe")
-                            .foregroundStyle(.primary)
-                    }
-                }
-                .pickerStyle(.menu)
-                .onChange(of: dictationLanguage) {
-                    DictationLanguageTip().invalidate(reason: .actionPerformed)
-                }
-
-                Toggle(isOn: $smartDictation) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Smart Dictation")
-                            Text("AI cleans up your dictations, fixing typos and punctuation. Adds about a 1-second delay.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "sparkles")
-                            .foregroundStyle(.primary)
-                    }
-                }
-
-                Toggle(isOn: $markReadOnArchiveDelete) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Mark as Read on Archive & Delete")
-                            Text("Unread messages are marked read when archived or deleted")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "envelope.open")
-                            .foregroundStyle(.primary)
-                    }
-                }
             }
 
             // Privacy opt-out (matches TB's Settings → Privacy section)
@@ -631,3 +639,34 @@ struct TabMailSettingsView: View {
     }
 }
 
+/// "Enable Chat View", in TabMail Settings and the tutorial's last step. Chat View
+/// needs AI: while AI is off (no AI choice yet, opted out, or no plan) the row is grayed out and
+/// the stored choice is kept for when AI comes back. While a tutorial runs, which teaches in the chat
+/// view, the switch works (`ChatViewConfig.followingTutorial`), before the AI choice too. Flipping it changes
+/// only the Chat View setting, never the AI setting.
+struct ChatViewToggleRow: View {
+    @AppStorage(AIService.optOutAllAIKey, store: AIService.optOutStore) private var optOutAllAI = false
+    /// The AI choice, observed with the opt-out (`AIService.isAIOff`).
+    @AppStorage(AIService.aiChoiceMadeKey, store: AIService.optOutStore) private var aiChoiceMade = false
+    @AppStorage(ChatViewConfig.enabledKey) private var chatViewEnabled = true
+
+    var body: some View {
+        let aiOn = ChatViewConfig.followingTutorial(
+            ChatViewConfig.isAIOn(aiOff: AIConsentPolicy.isDisabled(choiceMade: aiChoiceMade, optedOut: optOutAllAI),
+                                  subscribed: AISubscriptionGate.shared.isActive))
+        Toggle(isOn: $chatViewEnabled) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Enable Chat View")
+                    Text("Show threads as chats. Requires AI.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .foregroundStyle(.primary)
+            }
+        }
+        .disabled(!aiOn)
+    }
+}

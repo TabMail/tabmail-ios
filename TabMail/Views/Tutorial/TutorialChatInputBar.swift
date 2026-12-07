@@ -13,6 +13,11 @@ struct TutorialChatInputBar: View {
     /// The filled-in text, or nil when this step has nothing to send here.
     let prompt: String?
     let isWorking: Bool
+    /// With no prompt: the step's move is a drag up on this bar (the chat view's reply field, part
+    /// 2), said in its place with an arrow rising; nil shows the dimmed bar.
+    var dragHint: String? = nil
+    /// The drag's VoiceOver equivalent, "Show TabMail chat" (`showChatAction`), on the hint.
+    var showChat: (() -> Void)? = nil
     let send: () -> Void
 
     /// The prompt whose tooltip was closed (by sending it or tapping it), so
@@ -37,29 +42,51 @@ struct TutorialChatInputBar: View {
         }
     }
 
+    /// The tutorial tooltip's inset from the bar's edges.
+    static let tooltipInset: CGFloat = 8
+    /// The tooltip arrow's centre from the tooltip's leading edge: over the mic circle's centre.
+    static let tooltipArrowCenterX = ChatViewLayout.fieldMicInset + ChatViewLayout.fieldMicSize / 2 - tooltipInset
+
+    /// The same row as the real bar (`ChatFieldBarRow`).
     private var inputRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "mic")
-                .font(.title3)
-                .foregroundStyle(prompt == nil ? AnyShapeStyle(.secondary.opacity(0.3)) : AnyShapeStyle(Theme.accent))
-                .frame(width: 28, height: 28)
+        ChatFieldBarRow {
+            ChatMicCircle(symbol: "mic", listening: false)
+                .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
                 .accessibilityHidden(true)
-
-            Text(prompt ?? "Chat follows the tutorial steps")
-                .foregroundStyle(prompt == nil ? Theme.textSecondary : Theme.textPrimary)
-                .lineLimit(1...6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("tutorial-chat-input")
-
+        } text: {
+            VStack(alignment: .leading, spacing: 2) {
+                if prompt == nil, let dragHint {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Theme.accent)
+                            .symbolEffect(.bounce.up, options: .repeat(.continuous))
+                            .accessibilityHidden(true)
+                        Text(dragHint)
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1...6)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .showChatAction(showChat, isExpanded: false)
+                    .accessibilityIdentifier("tutorial-chat-input")
+                } else {
+                    Text(prompt ?? "Chat follows the tutorial steps")
+                        .foregroundStyle(prompt == nil ? Theme.textSecondary : Theme.textPrimary)
+                        .lineLimit(1...6)
+                        .accessibilityIdentifier("tutorial-chat-input")
+                }
+            }
+        } send: {
             Button {
                 guard prompt != nil else { return }
                 tooltipClosedFor = prompt
                 send()
             } label: {
                 Image(systemName: "arrow.up.circle.fill")
-                    .font(.title2)
+                    .resizable()
+                    .frame(width: ChatViewLayout.fieldSendSize, height: ChatViewLayout.fieldSendSize)
                     .foregroundStyle(prompt == nil || isWorking ? AnyShapeStyle(.secondary.opacity(0.3)) : AnyShapeStyle(Theme.accent))
-                    .frame(width: 44, height: 44)
+                    .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
                     .contentShape(Rectangle())
             }
             .disabled(prompt == nil || isWorking)
@@ -71,8 +98,6 @@ struct TutorialChatInputBar: View {
             .accessibilityLabel("Send")
             .accessibilityIdentifier("tutorial-chat-send")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 }
 
@@ -80,9 +105,9 @@ struct TutorialChatInputBar: View {
 private struct TutorialInputTooltip: View {
     let close: () -> Void
 
-    /// The arrow's center sits over the microphone: the bar's leading padding
-    /// plus half the microphone's frame, less the bubble's own inset.
-    private let arrowCenterX: CGFloat = 14 + 14 - 8
+    /// The arrow's center sits over the mic circle: the row's inset to the circle plus half the
+    /// circle, less the bubble's own inset (`TutorialChatInputBar.tooltipArrowCenterX`).
+    private let arrowCenterX = TutorialChatInputBar.tooltipArrowCenterX
     private let arrowSize = CGSize(width: 16, height: 8)
 
     var body: some View {
@@ -104,7 +129,7 @@ private struct TutorialInputTooltip: View {
         }
         .compositingGroup()
         .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, TutorialChatInputBar.tooltipInset)
         .contentShape(Rectangle())
         .onTapGesture(perform: close)
         .accessibilityIdentifier("tutorial-input-tooltip")

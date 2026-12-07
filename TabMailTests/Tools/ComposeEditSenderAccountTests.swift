@@ -18,12 +18,20 @@ private let workAccountId = "acc-work"
 /// primary account in the inbox (the demo account in demo, either way); its compose card opens
 /// with exactly the account the body was signed as.
 ///
-/// The backend call is replaced per task through `EmailComposeTool.inlineEditOverride`, which
-/// receives the exact `ComposeEditContext` the tool built for `performInlineEdit`; one test sends
-/// that context through a real `AIService` request to read the name the backend receives.
+/// Every test asks from a classic entry point with the chat view setting OFF: the inbox's own chat
+/// (`ComposeOrigin.Screen.inbox`, no account bound) or an email screen's chat
+/// (`ComposeOrigin.Screen.email`, bound to the open email's account, as `MessageDetailView` binds
+/// it), and takes the card the way that screen's pill does (`AgentToolRouter.takeCompose(for:)`).
+/// The card's account is the request's `fromAccountId`, which both screens look up as they open
+/// the card (`AssistantComposeCardAccountWiringTests`).
 ///
-/// `.processGlobalState`: the tools read the process-wide demo mode, which each test pins, and
-/// the request test reads the App Group AI opt-out flag, which it pins off and restores.
+/// The backend call is each tool's `composeEdit:` init, which receives the exact
+/// `ComposeEditContext` the tool built; one test sends that context through a real `AIService`
+/// request to read the name the backend receives.
+///
+/// `.processGlobalState`: the tools read the process-wide demo mode, which each test pins, the
+/// chat view setting, which each test pins off, and the request test reads the App Group AI
+/// opt-out flag, which it pins off and restores.
 @Suite("Compose edit signs as the sending account", .serialized, .processGlobalState)
 @MainActor
 struct ComposeEditSenderAccountTests {
@@ -40,6 +48,19 @@ struct ComposeEditSenderAccountTests {
     /// The address the work account's email was sent to: a team alias, not the account's own
     /// address, so the account the email arrived in is known only from the email's account.
     private static let workAlias = "team@example.com"
+
+    /// The inbox's own chat: a turn there binds no account.
+    private static let inbox = ComposeTestOrigin.invocation
+    /// The chat key of the email screen the tests ask on.
+    private static let screenKey = "sender-account-email-screen"
+    /// The email screen's pill, which takes the cards its chat asked for.
+    private static let emailHost = AgentToolRouter.ComposeHost(screen: .email, sessionKeys: [screenKey])
+
+    /// A turn of the email screen's chat whose open email is in `openAccountId`: the account
+    /// `MessageDetailView` binds (`composeFromAccountId`), carried by the turn's compose origin.
+    private static func emailScreen(_ openAccountId: String) -> ToolInvocation {
+        ToolInvocation(composeOrigin: ComposeOrigin(sessionKey: screenKey, screen: .email, fromAccountId: openAccountId))
+    }
 
     /// A database with the home and work accounts and an Inbox for each. `primaryId` is the
     /// primary account (nil: none is), `inactive` the accounts that are not active,
@@ -86,17 +107,19 @@ struct ComposeEditSenderAccountTests {
         return (ToolContext(db: db, translator: translator, router: router), db, translator, router)
     }
 
-    /// Runs `body` with demo mode set to `active`, and puts the previous mode back after.
+    /// Runs `body` with demo mode set to `active` and the chat view setting off (the classic
+    /// screens), and puts both back after.
     private func withDemoMode(_ active: Bool, _ body: () async throws -> Void) async throws {
         let prior = DemoModeStore.shared.isActive
+        let priorChatView = UserDefaults.standard.object(forKey: ChatViewConfig.enabledKey)
         DemoModeStore.shared.isActive = active
-        do {
-            try await body()
-        } catch {
+        UserDefaults.standard.set(false, forKey: ChatViewConfig.enabledKey)
+        defer {
             DemoModeStore.shared.isActive = prior
-            throw error
+            UserDefaults.standard.set(priorChatView, forKey: ChatViewConfig.enabledKey)
         }
-        DemoModeStore.shared.isActive = prior
+        #expect(!ChatViewConfig.isActive, "control: the chat view setting is off")
+        try await body()
     }
 
     /// An email from Sam to the work account's team alias, in the work account's Inbox.
@@ -109,54 +132,58 @@ struct ComposeEditSenderAccountTests {
         )
     }
 
-    private func waitForPendingCompose(on router: AgentToolRouter, timeout seconds: Double = 5.0) async -> AgentToolRouter.ComposeRequest? {
+    /// The card `host`'s pill takes, polled for a bounded time.
+    private func waitForPendingCompose(
+        on router: AgentToolRouter, host: AgentToolRouter.ComposeHost, timeout seconds: Double = 5.0
+    ) async -> AgentToolRouter.ComposeRequest? {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
-            if let req = router.pendingCompose { return req }
+            if let req = router.takeCompose(for: host) { return req }
             await Task.yield()
         }
-        return router.pendingCompose
+        return router.takeCompose(for: host)
     }
 
-    /// What the compose card was opened with: the request's account (a new email) and the
-    /// account of the email it replies to or forwards.
+    /// What the compose card was opened with: the account a new email is sent from (the screen
+    /// opens the card from it) and the account of the email it replies to or forwards.
     private struct Card: Sendable {
-        let account: Account?
+        let fromAccountId: String?
         let replyToAccountId: String?
     }
 
     nonisolated private static func cannedEdit() -> InlineEditResult {
-        InlineEditResult(response: nil, subject: "Subject", body: "Body", toDelta: nil, ccDelta: nil, bccDelta: nil, raw: "")
+        InlineEditResult(response: nil, subject: "Subject", body: "Body", toDelta: nil, ccDelta: nil, bccDelta: nil,
+                         textMessage: nil, changeCommand: nil, raw: "")
     }
 
-    /// Runs `tool` with the backend edit call captured, closes the compose card it opens, and
-    /// returns every edit context the tool built and what the card was opened with. `edit`
-    /// answers the edit call (default: a fixed result).
+    /// Runs the tool `run` builds with the capturing edit call (`run` passes `composeEdit` to the
+    /// tool's init), closes the compose card it opens on `host`, and returns every edit context
+    /// the tool built and what the card was opened with. `edit` answers the edit call (default:
+    /// a fixed result).
     private func captureEditAndRequest(
         router: AgentToolRouter,
-        edit: (@Sendable (ComposeEditContext, String) async throws -> InlineEditResult)? = nil,
-        run: @escaping @MainActor () async throws -> String
+        host: AgentToolRouter.ComposeHost = ComposeTestOrigin.inboxHost,
+        edit: EmailReplyTool.ComposeEdit? = nil,
+        run: @escaping @MainActor (_ composeEdit: @escaping EmailReplyTool.ComposeEdit) async throws -> String
     ) async throws -> (contexts: [ComposeEditContext], card: Card?) {
-        var enqueued: Card?
+        var taken: Card?
         let box = ContextBox()
-        let override: @Sendable (ComposeEditContext, String) async throws -> InlineEditResult = { ctx, instruction in
+        let composeEdit: EmailReplyTool.ComposeEdit = { ctx, subject, body, request in
             await box.append(ctx)
-            if let edit { return try await edit(ctx, instruction) }
+            if let edit { return try await edit(ctx, subject, body, request) }
             return Self.cannedEdit()
         }
-        try await EmailComposeTool.$inlineEditOverride.withValue(override) {
-            let task = Task { @MainActor () -> String in try await run() }
-            guard let req = await waitForPendingCompose(on: router) else {
-                Issue.record("Tool did not open a compose card")
-                task.cancel()
-                _ = try? await task.value
-                return
-            }
-            enqueued = Card(account: req.account, replyToAccountId: req.replyTo?.accountId)
-            req.onOutcome(.cancelled)
-            _ = try await task.value
+        let task = Task { @MainActor () -> String in try await run(composeEdit) }
+        guard let req = await waitForPendingCompose(on: router, host: host) else {
+            Issue.record("Tool did not open a compose card")
+            task.cancel()
+            _ = try? await task.value
+            return (await box.contexts, nil)
         }
-        return (await box.contexts, enqueued)
+        taken = Card(fromAccountId: req.fromAccountId, replyToAccountId: req.replyTo?.accountId)
+        req.onOutcome(.cancelled)
+        _ = try await task.value
+        return (await box.contexts, taken)
     }
 
     @Test("email_reply: a reply to the work account's email is signed as the work account, primary or not", arguments: [homeAccountId, workAccountId])
@@ -166,20 +193,20 @@ struct ComposeEditSenderAccountTests {
             let header = try insertWorkEmail(db, messageId: "rep-work")
             await translator.seed(header.id, as: 21)
 
-            let tool = EmailReplyTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router) {
-                try await tool.execute(arguments: [
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await EmailReplyTool(context: ctx, composeEdit: composeEdit).execute(arguments: [
                     "unique_id": .int(21),
                     "request": .string("Say Friday works"),
-                ])
+                ], invocation: Self.inbox)
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].mode == "edit_reply")
             #expect(captured.contexts[0].senderName == Self.work.name)
             #expect(captured.contexts[0].senderEmail == Self.work.email)
-            // The card sends from the replied email's account.
+            // The card sends from the replied email's account, and takes no account of its own.
             #expect(captured.card?.replyToAccountId == Self.work.id)
+            #expect(captured.card?.fromAccountId == nil)
         }
     }
 
@@ -190,27 +217,40 @@ struct ComposeEditSenderAccountTests {
             let header = try insertWorkEmail(db, messageId: "fwd-work")
             await translator.seed(header.id, as: 22)
 
-            let tool = EmailForwardTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router) {
-                try await tool.execute(arguments: [
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await EmailForwardTool(context: ctx, composeEdit: composeEdit).execute(arguments: [
                     "unique_id": .int(22),
                     "to": .array([.string("pat@example.com")]),
                     "request": .string("Let them know Friday works"),
-                ])
+                ], invocation: Self.inbox)
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].mode == "edit_forward")
             #expect(captured.contexts[0].senderName == Self.work.name)
             #expect(captured.contexts[0].senderEmail == Self.work.email)
-            // The card sends from the forwarded email's account.
+            // The card sends from the forwarded email's account, and takes no account of its own.
             #expect(captured.card?.replyToAccountId == Self.work.id)
+            #expect(captured.card?.fromAccountId == nil)
         }
+    }
+
+    /// A compose edit answer as the backend streams it at the JSON protocol: the final event
+    /// whose `assistant` is the edit object (`AIService.parseInlineEditResponse`).
+    nonisolated private static func streamedEditAnswer() -> Data {
+        let edit: [String: Any] = [
+            "response": "", "add_to": [], "remove_to": [], "add_cc": [], "remove_cc": [], "add_bcc": [], "remove_bcc": [],
+            "subject": "Offsite", "body": "Friday works.", "text_message": "Friday works.", "change_command": "",
+        ]
+        let editText = (try? JSONSerialization.data(withJSONObject: edit)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let final = (try? JSONSerialization.data(withJSONObject: ["assistant": editText])) ?? Data()
+        return Data(("event: final\ndata: " + String(decoding: final, as: UTF8.self) + "\n\n").utf8)
     }
 
     /// The name reaches the backend: each writing tool's edit goes through a real `AIService`
     /// request, whose `user_name` is the name the AI signs with. The work account is not the
-    /// primary; the reply and forward are of its email, and the new email is asked on its screen.
+    /// primary; the reply and forward are of its email, and every request is asked on its email's
+    /// screen.
     @Test("email_reply, email_forward, email_compose: the backend request signs as the work account's name, not the primary's",
           arguments: ["email_reply", "email_forward", "email_compose"])
     func writingRequestCarriesTheSendingAccountsName(toolName: String) async throws {
@@ -220,31 +260,28 @@ struct ComposeEditSenderAccountTests {
         try await withDemoMode(false) {
             let backend = FakeHTTP.Scenario()
             backend.register(path: "/completions/chat", method: "POST") { _ in
-                let final = (try? JSONSerialization.data(withJSONObject: ["assistant": "Subject: Offsite\nBody: Friday works."])) ?? Data()
-                let stream = "event: final\ndata: " + String(decoding: final, as: UTF8.self) + "\n\n"
-                return .bytes(Data(stream.utf8), contentType: "text/event-stream")
+                .bytes(Self.streamedEditAnswer(), contentType: "text/event-stream")
             }
             let service = AIService(backendClient: BackendClient(llmSession: backend.session))
             let (ctx, db, translator, router) = try makeContext(primaryId: Self.home.id)
             let header = try insertWorkEmail(db, messageId: "wire-\(toolName)")
             await translator.seed(header.id, as: 23)
-            let registry = ToolRegistry()
-            await registry.register(EmailReplyTool(context: ctx))
-            await registry.register(EmailForwardTool(context: ctx))
-            await registry.register(EmailComposeTool(context: ctx))
             let arguments: [String: JSONValue] = toolName == "email_compose"
                 ? ["to": .array([.string(Self.correspondent)]), "request": .string("Say Friday works")]
                 : ["unique_id": .int(23), "to": .array([.string("pat@example.com")]), "request": .string("Say Friday works")]
 
-            _ = try await captureEditAndRequest(router: router, edit: { context, instruction in
+            _ = try await captureEditAndRequest(router: router, host: Self.emailHost, edit: { context, subject, body, request in
                 try await service.performInlineEdit(
-                    currentSubject: "", currentBody: "", context: context,
-                    instruction: instruction, chatHistory: []
+                    currentSubject: subject, currentBody: body, context: context,
+                    instruction: request, chatHistory: []
                 )
-            }) {
-                await registry.execute(
-                    name: toolName, arguments: arguments,
-                    invocation: ToolInvocation(openEmailAccountId: workAccountId)
+            }) { composeEdit in
+                let registry = ToolRegistry()
+                await registry.register(EmailReplyTool(context: ctx, composeEdit: composeEdit))
+                await registry.register(EmailForwardTool(context: ctx, composeEdit: composeEdit))
+                await registry.register(EmailComposeTool(context: ctx, composeEdit: composeEdit))
+                return await registry.execute(
+                    name: toolName, arguments: arguments, invocation: Self.emailScreen(workAccountId)
                 ).output
             }
 
@@ -258,27 +295,30 @@ struct ComposeEditSenderAccountTests {
         }
     }
 
+    /// Runs `email_compose` from the inbox's chat with a writing request (or `arguments`).
+    private static func composeInTheInbox(
+        _ ctx: ToolContext, composeEdit: @escaping EmailReplyTool.ComposeEdit, arguments: [String: JSONValue]? = nil
+    ) async throws -> String {
+        try await EmailComposeTool(context: ctx, composeEdit: composeEdit).execute(arguments: arguments ?? [
+            "to": .array([.string(correspondent)]),
+            "request": .string("Ask about moving the offsite to Friday"),
+        ], invocation: inbox)
+    }
+
     @Test("email_compose: the new email's card opens with the account the body is signed as", arguments: [homeAccountId, workAccountId])
     func newEmailOpensWithTheAccountItIsSignedAs(primaryId: String) async throws {
         try await withDemoMode(false) {
             let (ctx, _, _, router) = try makeContext(primaryId: primaryId)
             let primary = primaryId == Self.home.id ? Self.home : Self.work
 
-            let tool = EmailComposeTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router) {
-                try await tool.execute(arguments: [
-                    "to": .array([.string(Self.correspondent)]),
-                    "request": .string("Ask about moving the offsite to Friday"),
-                ])
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await Self.composeInTheInbox(ctx, composeEdit: composeEdit)
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
-            let account = captured.card?.account
-            #expect(account?.id == primary.id)
+            #expect(captured.card?.fromAccountId == primary.id)
             #expect(captured.contexts[0].senderName == primary.name)
             #expect(captured.contexts[0].senderEmail == primary.email)
-            #expect(captured.contexts[0].senderName == account?.displayName)
-            #expect(captured.contexts[0].senderEmail == account?.emailAddress)
         }
     }
 
@@ -286,15 +326,14 @@ struct ComposeEditSenderAccountTests {
     func newEmailWithoutRequestCarriesTheSendingAccount() async throws {
         try await withDemoMode(false) {
             let (ctx, _, _, router) = try makeContext(primaryId: Self.work.id)
-            let tool = EmailComposeTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router) {
-                try await tool.execute(arguments: [
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await Self.composeInTheInbox(ctx, composeEdit: composeEdit, arguments: [
                     "to": .array([.string(Self.correspondent)]),
                     "body": .string("See you Friday."),
                 ])
             }
             #expect(captured.contexts.isEmpty)
-            #expect(captured.card?.account?.id == Self.work.id)
+            #expect(captured.card?.fromAccountId == Self.work.id)
         }
     }
 
@@ -304,22 +343,18 @@ struct ComposeEditSenderAccountTests {
     func newEmailKeepsItsAccountWhenThePrimaryChangesDuringTheEdit() async throws {
         try await withDemoMode(false) {
             let (ctx, db, _, router) = try makeContext(primaryId: Self.home.id)
-            let tool = EmailComposeTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router, edit: { _, _ in
+            let captured = try await captureEditAndRequest(router: router, edit: { _, _, _, _ in
                 try await db.write { db in
                     try db.execute(sql: "UPDATE account SET isPrimary = (id = ?)", arguments: [workAccountId])
                 }
                 return Self.cannedEdit()
-            }) {
-                try await tool.execute(arguments: [
-                    "to": .array([.string(Self.correspondent)]),
-                    "request": .string("Ask about moving the offsite to Friday"),
-                ])
+            }) { composeEdit in
+                try await Self.composeInTheInbox(ctx, composeEdit: composeEdit)
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].senderName == Self.home.name)
-            #expect(captured.card?.account?.id == Self.home.id)
+            #expect(captured.card?.fromAccountId == Self.home.id)
         }
     }
 
@@ -332,17 +367,13 @@ struct ComposeEditSenderAccountTests {
             let (ctx, _, _, router) = try makeContext(primaryId: Self.home.id, withDemoRow: true)
             let expected = demoActive ? Self.demo : Self.home
 
-            let tool = EmailComposeTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router) {
-                try await tool.execute(arguments: [
-                    "to": .array([.string(Self.correspondent)]),
-                    "request": .string("Ask about moving the offsite to Friday"),
-                ])
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await Self.composeInTheInbox(ctx, composeEdit: composeEdit)
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].senderName == expected.name)
-            #expect(captured.card?.account?.id == expected.id)
+            #expect(captured.card?.fromAccountId == expected.id)
         }
     }
 
@@ -353,17 +384,13 @@ struct ComposeEditSenderAccountTests {
     func newEmailWithoutActivePrimaryUsesTheActiveRealAccount(primaryId: String?) async throws {
         try await withDemoMode(false) {
             let (ctx, _, _, router) = try makeContext(primaryId: primaryId, inactive: [Self.home.id], withDemoRow: true)
-            let tool = EmailComposeTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router) {
-                try await tool.execute(arguments: [
-                    "to": .array([.string(Self.correspondent)]),
-                    "request": .string("Ask about moving the offsite to Friday"),
-                ])
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await Self.composeInTheInbox(ctx, composeEdit: composeEdit)
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].senderName == Self.work.name)
-            #expect(captured.card?.account?.id == Self.work.id)
+            #expect(captured.card?.fromAccountId == Self.work.id)
         }
     }
 
@@ -374,17 +401,13 @@ struct ComposeEditSenderAccountTests {
     func newEmailNeverUsesACalendarOnlyAccount() async throws {
         try await withDemoMode(false) {
             let (ctx, _, _, router) = try makeContext(primaryId: Self.home.id, calendarOnly: [Self.home.id])
-            let tool = EmailComposeTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router) {
-                try await tool.execute(arguments: [
-                    "to": .array([.string(Self.correspondent)]),
-                    "request": .string("Ask about moving the offsite to Friday"),
-                ])
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await Self.composeInTheInbox(ctx, composeEdit: composeEdit)
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].senderName == Self.work.name)
-            #expect(captured.card?.account?.id == Self.work.id)
+            #expect(captured.card?.fromAccountId == Self.work.id)
         }
     }
 
@@ -394,17 +417,13 @@ struct ComposeEditSenderAccountTests {
     func newEmailWithoutPrimaryUsesTheOldestAccount() async throws {
         try await withDemoMode(false) {
             let (ctx, _, _, router) = try makeContext(primaryId: nil, oldestId: Self.work.id)
-            let tool = EmailComposeTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router) {
-                try await tool.execute(arguments: [
-                    "to": .array([.string(Self.correspondent)]),
-                    "request": .string("Ask about moving the offsite to Friday"),
-                ])
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await Self.composeInTheInbox(ctx, composeEdit: composeEdit)
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].senderName == Self.work.name)
-            #expect(captured.card?.account?.id == Self.work.id)
+            #expect(captured.card?.fromAccountId == Self.work.id)
         }
     }
 
@@ -414,12 +433,8 @@ struct ComposeEditSenderAccountTests {
     func newEmailInDemoWithoutTheDemoAccountTakesNoRealAccount() async throws {
         try await withDemoMode(true) {
             let (ctx, _, _, router) = try makeContext(primaryId: Self.home.id)
-            let tool = EmailComposeTool(context: ctx)
-            let captured = try await captureEditAndRequest(router: router) {
-                try await tool.execute(arguments: [
-                    "to": .array([.string(Self.correspondent)]),
-                    "request": .string("Ask about moving the offsite to Friday"),
-                ])
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await Self.composeInTheInbox(ctx, composeEdit: composeEdit)
             }
             let realNames: Set<String> = [Self.home.name, Self.work.name]
             let realEmails: Set<String> = [Self.home.email, Self.work.email]
@@ -428,22 +443,25 @@ struct ComposeEditSenderAccountTests {
                 #expect(!realNames.contains(context.senderName))
                 #expect(!realEmails.contains(context.senderEmail))
             }
-            let cardAccountId = captured.card?.account?.id ?? ""
+            #expect(captured.card != nil, "control: the card opened")
+            let cardAccountId = captured.card?.fromAccountId ?? ""
             #expect(!realIds.contains(cardAccountId))
         }
     }
 
-    /// Runs `email_compose` the way a chat turn does: through a tool registry, with `invocation`.
-    /// `arguments` default to a new email with a writing request.
-    private func composeThroughRegistry(
+    /// Runs `email_compose` the way a chat turn on an email's screen does: through a tool
+    /// registry, with that screen's invocation. `arguments` default to a new email with a
+    /// writing request.
+    private static func composeThroughRegistry(
         _ ctx: ToolContext,
+        composeEdit: @escaping EmailReplyTool.ComposeEdit,
         invocation: ToolInvocation,
         arguments: [String: JSONValue]? = nil
     ) async -> String {
         let registry = ToolRegistry()
-        await registry.register(EmailComposeTool(context: ctx))
+        await registry.register(EmailComposeTool(context: ctx, composeEdit: composeEdit))
         let defaultArguments: [String: JSONValue] = [
-            "to": .array([.string(Self.correspondent)]),
+            "to": .array([.string(correspondent)]),
             "request": .string("Ask about moving the offsite to Friday"),
         ]
         return await registry.execute(
@@ -457,16 +475,16 @@ struct ComposeEditSenderAccountTests {
     func newEmailWithBodyOnAnEmailsScreenIsTheOpenEmailsAccount() async throws {
         try await withDemoMode(false) {
             let (ctx, _, _, router) = try makeContext(primaryId: Self.home.id)
-            let captured = try await captureEditAndRequest(router: router) {
-                await self.composeThroughRegistry(
-                    ctx, invocation: ToolInvocation(openEmailAccountId: workAccountId),
+            let captured = try await captureEditAndRequest(router: router, host: Self.emailHost) { composeEdit in
+                await Self.composeThroughRegistry(
+                    ctx, composeEdit: composeEdit, invocation: Self.emailScreen(workAccountId),
                     arguments: [
                         "to": .array([.string(Self.correspondent)]),
                         "body": .string("See you Friday."),
                     ])
             }
             #expect(captured.contexts.isEmpty)
-            #expect(captured.card?.account?.id == Self.work.id)
+            #expect(captured.card?.fromAccountId == Self.work.id)
         }
     }
 
@@ -486,19 +504,19 @@ struct ComposeEditSenderAccountTests {
                 folderId: "\(source.id):INBOX", accountId: source.id
             )
             await translator.seed(header.id, as: 31)
-            let registry = ToolRegistry()
-            await registry.register(EmailReplyTool(context: ctx))
-            await registry.register(EmailForwardTool(context: ctx))
 
-            let captured = try await captureEditAndRequest(router: router) {
-                await registry.execute(
+            let captured = try await captureEditAndRequest(router: router, host: Self.emailHost) { composeEdit in
+                let registry = ToolRegistry()
+                await registry.register(EmailReplyTool(context: ctx, composeEdit: composeEdit))
+                await registry.register(EmailForwardTool(context: ctx, composeEdit: composeEdit))
+                return await registry.execute(
                     name: toolName,
                     arguments: [
                         "unique_id": .int(31),
                         "to": .array([.string("pat@example.com")]),
                         "request": .string("Say Friday works"),
                     ],
-                    invocation: ToolInvocation(openEmailAccountId: homeAccountId)
+                    invocation: Self.emailScreen(homeAccountId)
                 ).output
             }
             #expect(captured.contexts.count == 1)
@@ -506,6 +524,7 @@ struct ComposeEditSenderAccountTests {
             #expect(captured.contexts[0].senderName == source.name)
             #expect(captured.contexts[0].senderEmail == source.email)
             #expect(captured.card?.replyToAccountId == source.id)
+            #expect(captured.card?.fromAccountId == nil, "the screen's account is never a reply's or a forward's")
         }
     }
 
@@ -518,14 +537,14 @@ struct ComposeEditSenderAccountTests {
             let (ctx, _, _, router) = try makeContext(primaryId: otherId)
             let open = openId == Self.home.id ? Self.home : Self.work
 
-            let captured = try await captureEditAndRequest(router: router) {
-                await self.composeThroughRegistry(ctx, invocation: ToolInvocation(openEmailAccountId: openId))
+            let captured = try await captureEditAndRequest(router: router, host: Self.emailHost) { composeEdit in
+                await Self.composeThroughRegistry(ctx, composeEdit: composeEdit, invocation: Self.emailScreen(openId))
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].senderName == open.name)
             #expect(captured.contexts[0].senderEmail == open.email)
-            #expect(captured.card?.account?.id == open.id)
+            #expect(captured.card?.fromAccountId == open.id)
         }
     }
 
@@ -539,13 +558,13 @@ struct ComposeEditSenderAccountTests {
             let openId = demoActive ? Self.work.id : Self.demo.id
             let expected = demoActive ? Self.demo : Self.home
 
-            let captured = try await captureEditAndRequest(router: router) {
-                await self.composeThroughRegistry(ctx, invocation: ToolInvocation(openEmailAccountId: openId))
+            let captured = try await captureEditAndRequest(router: router, host: Self.emailHost) { composeEdit in
+                await Self.composeThroughRegistry(ctx, composeEdit: composeEdit, invocation: Self.emailScreen(openId))
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].senderName == expected.name)
-            #expect(captured.card?.account?.id == expected.id)
+            #expect(captured.card?.fromAccountId == expected.id)
         }
     }
 
@@ -556,42 +575,27 @@ struct ComposeEditSenderAccountTests {
         try await withDemoMode(false) {
             let (ctx, _, _, router) = try makeContext(primaryId: Self.home.id, inactive: [Self.work.id])
 
-            let captured = try await captureEditAndRequest(router: router) {
-                await self.composeThroughRegistry(ctx, invocation: ToolInvocation(openEmailAccountId: workAccountId))
+            let captured = try await captureEditAndRequest(router: router, host: Self.emailHost) { composeEdit in
+                await Self.composeThroughRegistry(ctx, composeEdit: composeEdit, invocation: Self.emailScreen(workAccountId))
             }
             #expect(captured.contexts.count == 1)
             guard captured.contexts.count == 1 else { return }
             #expect(captured.contexts[0].senderName == Self.home.name)
-            #expect(captured.card?.account?.id == Self.home.id)
+            #expect(captured.card?.fromAccountId == Self.home.id)
         }
     }
 }
 
-/// The chat gives its tools the account of the email it is on: every tool invocation bound to a
-/// chat session (`SessionUISink`) is built in one place, which passes the open email's account
-/// (nil in the inbox, where the chat has no email).
-@Suite("Assistant chat passes the open email's account to its tools")
+/// The chat gives its compose tools the account of the email it is about: each turn of a pill
+/// carries a compose origin (`ComposeOrigin`), built in one place from the account its host binds
+/// (`composeFromAccountId`: the email screen's highlighted email's account, else its own email's;
+/// nil in the inbox and in the compose editor, whose pill opens no card). `email_compose` reads
+/// that account and puts the account it signs the body as on the request it queues.
+@Suite("Assistant chat binds the open email's account to its turns")
 struct AssistantChatOpenEmailAccountWiringTests {
 
-    @Test("Every chat-session tool invocation carries the open email's account")
-    func everyChatInvocationCarriesTheOpenEmailsAccount() throws {
-        // Each chat-session construction's arguments, comments and string contents masked
-        // and whitespace collapsed.
-        let constructions = try DiagnosticPrintGateTests.appTargetSources().flatMap { file -> [String] in
-            DiagnosticPrintGateTests.codeOnly(file.source)
-                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                .components(separatedBy: "ToolInvocation(uiSink: SessionUISink(")
-                .dropFirst()
-                .map { String($0.prefix(120)) }
-        }
-        #expect(constructions.count == 1, "expected one chat-session invocation builder, found \(constructions.count)")
-        for construction in constructions {
-            #expect(construction.contains("openEmailAccountId: message?.accountId)"))
-        }
-    }
-
-    /// The argument list of each call that starts with `start` in `code`, up to its closing
-    /// parenthesis.
+    /// The argument list of each call that starts with `start` in `code`, up to and including its
+    /// closing parenthesis.
     private static func argumentLists(of start: String, in code: String) -> [String] {
         var lists: [String] = []
         var searchFrom = code.startIndex
@@ -609,83 +613,137 @@ struct AssistantChatOpenEmailAccountWiringTests {
         return lists
     }
 
-    /// The open email comes from the email screen: its chat pill is built with the email the chat
-    /// is about (the highlighted one in a conversation, else the screen's email), and the inbox's
-    /// and the compose editor's pills with none. `message` is the chat's first initializer
-    /// argument, so a construction passes it exactly when its arguments start with it.
-    @Test("The email screen's chat is given its email; the inbox's and the compose editor's none")
-    func theEmailScreensChatIsGivenItsEmail() throws {
+    /// Every app-target source by file name, comments and string contents masked and whitespace
+    /// collapsed.
+    private static func appCode() throws -> [(name: String, code: String)] {
+        try DiagnosticPrintGateTests.appTargetSources().map { file in
+            ((file.relativePath as NSString).lastPathComponent,
+             DiagnosticPrintGateTests.codeOnly(file.source).split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        }
+    }
+
+    /// The code of the one app-target file called `name`.
+    private static func code(of name: String, in code: [(name: String, code: String)]) -> String {
+        let matches = code.filter { $0.name == name }
+        #expect(matches.count == 1, "\(name): \(matches.count) files")
+        return matches.count == 1 ? matches[0].code : ""
+    }
+
+    @Test("Every compose origin carries the host's bound account, and the new email's request the account it is signed as")
+    func everyComposeOriginCarriesTheBoundAccount() throws {
+        let code = try Self.appCode()
         var constructions: [String: [String]] = [:]
-        for file in try DiagnosticPrintGateTests.appTargetSources() {
-            let code = DiagnosticPrintGateTests.codeOnly(file.source)
-                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            let lists = Self.argumentLists(of: "DynamicIslandChat(", in: code)
+        for (name, text) in code {
+            let lists = Self.argumentLists(of: "ComposeOrigin(", in: text)
+            if !lists.isEmpty { constructions[name, default: []] += lists }
+        }
+        #expect(Set(constructions.keys) == ["DynamicIslandChatButton.swift", "EmailComposeTool.swift"],
+                "compose origin builders: \(constructions.keys.sorted())")
+        // The pill's one builder: the host's account, read as the turn starts.
+        let pill = constructions["DynamicIslandChatButton.swift"] ?? []
+        #expect(pill.count == 1)
+        for arguments in pill {
+            #expect(arguments.hasSuffix("fromAccountId: composeFromAccountId)"))
+        }
+        // The new email's request: the turn's chat and screen, with the account the tool signed the
+        // body as, which it read from the turn's bound account first.
+        let tool = constructions["EmailComposeTool.swift"] ?? []
+        #expect(tool.count == 1)
+        for arguments in tool {
+            #expect(arguments == "sessionKey: origin.sessionKey, screen: origin.screen, fromAccountId: account?.id)")
+        }
+        let toolCode = Self.code(of: "EmailComposeTool.swift", in: code)
+        #expect(toolCode.contains("let account = await Self.sendingAccount(openEmailAccountId: origin.fromAccountId, db: ctx.db)"))
+        #expect(toolCode.contains("sender: account,"), "the body is signed as that account")
+        // The compose editor's pill and a host that presents no card build no origin.
+        let island = Self.code(of: "DynamicIslandChatButton.swift", in: code)
+        #expect(island.contains("guard onAgentCompose != nil, composeContext == nil else { return nil }"))
+    }
+
+    /// The account comes from the screen: the email screen builds its chat pill with the email
+    /// the chat is about (the highlighted one in a conversation, else the screen's email) and
+    /// binds that email's account; the inbox's and the compose editor's pills are given neither.
+    /// `message` is the chat's first initializer argument, so a construction passes it exactly
+    /// when its arguments start with it. The chat view's hosts are pinned by `ChatReplyFieldTests`.
+    @Test("The email screen's chat is given its email and binds that email's account; the inbox's and the compose editor's neither")
+    func theEmailScreensChatBindsItsEmailsAccount() throws {
+        var constructions: [String: [String]] = [:]
+        for (name, text) in try Self.appCode() {
+            let lists = Self.argumentLists(of: "DynamicIslandChat(", in: text)
             guard !lists.isEmpty else { continue }
-            let name = (file.relativePath as NSString).lastPathComponent
             constructions[name, default: []] += lists.map { $0.trimmingCharacters(in: .whitespaces) }
         }
-        #expect(Set(constructions.keys) == ["MessageDetailView.swift", "InboxView.swift", "ComposeView.swift"],
+        #expect(Set(constructions.keys) == ["MessageDetailView.swift", "InboxView.swift", "ComposeView.swift",
+                                            "ChatThreadView.swift", "ChatNewThreadView.swift", "KeyboardFocusTestScene.swift"],
                 "chat pill hosts: \(constructions.keys.sorted())")
         let detail = constructions["MessageDetailView.swift"] ?? []
         #expect(detail.count == 1)
         for arguments in detail {
             #expect(arguments.hasPrefix("message: chatContextMessage ?? message,"))
+            #expect(arguments.contains("composeFromAccountId: (chatContextMessage ?? message).accountId,"))
         }
-        for host in ["InboxView.swift", "ComposeView.swift"] {
+        for host in ["InboxView.swift", "ComposeView.swift", "KeyboardFocusTestScene.swift"] {
             for arguments in constructions[host] ?? [] {
                 #expect(!arguments.hasPrefix("message:"), "\(host) gives its chat an email")
+                #expect(!arguments.contains("composeFromAccountId:"), "\(host) binds an account")
             }
         }
     }
 
-    /// The chat's turns use that invocation: a fresh turn, a resumed turn and a compose edit each
-    /// pass it to the completion call, which would otherwise run the tools with no open email
-    /// (`invocation` defaults to `.noninteractive`).
-    @Test("Every chat completion call passes the chat session's invocation")
-    func everyChatCompletionCallPassesTheSessionInvocation() throws {
-        let files = try DiagnosticPrintGateTests.appTargetSources()
-            .filter { $0.relativePath.hasSuffix("Views/Inbox/DynamicIslandChatButton.swift") }
-        #expect(files.count == 1)
-        guard files.count == 1 else { return }
-        let code = DiagnosticPrintGateTests.codeOnly(files[0].source)
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    /// The chat's turns carry that origin: a fresh turn, a resumed turn and the chat view's field
+    /// compose each pass an invocation with the turn's origin to the completion call, which would
+    /// otherwise run the compose tools with no screen (`invocation` defaults to `.noninteractive`,
+    /// and a compose tool with no origin fails fast). The compose editor's inline edit passes the
+    /// session's card channel only: its pill opens no compose card.
+    @Test("Every chat completion call passes an invocation with the turn's compose origin")
+    func everyChatCompletionCallPassesTheTurnsOrigin() throws {
+        let sources = try Self.appCode()
+        let code = Self.code(of: "DynamicIslandChatButton.swift", in: sources)
+        #expect(!code.isEmpty)
 
-        // The one local binding, used by the fresh turn, is the session's invocation.
+        // The local invocation bindings: the field compose's and the fresh turn's.
         let bindings = code.components(separatedBy: "let invocation =").dropFirst()
-        #expect(bindings.count == 1, "expected one local invocation binding, found \(bindings.count)")
+        #expect(bindings.count == 2, "expected two local invocation bindings, found \(bindings.count)")
         for binding in bindings {
-            #expect(binding.hasPrefix(" toolInvocation "))
+            let arguments = Self.argumentLists(of: "ToolInvocation(", in: String(binding)).first ?? ""
+            #expect(binding.hasPrefix(" ToolInvocation("))
+            #expect(arguments.contains("composeOrigin: origin"), "an invocation without the turn's origin: \(arguments.prefix(120))")
         }
 
-        for call in ["AIService.shared.sendChatMessage(", "AIService.shared.resumeChatMessage(",
-                     "AIService.shared.performInlineEdit(", "TutorialChatScript.response("] {
+        for call in ["ChatPillState.shared.aiService.sendChatMessage(", "ChatPillState.shared.aiService.resumeChatMessage(",
+                     "TutorialChatScript.response("] {
             let lists = Self.argumentLists(of: call, in: code)
             #expect(lists.count == 1, "expected one \(call) call, found \(lists.count)")
             for arguments in lists {
-                #expect(arguments.contains("invocation: toolInvocation") || arguments.contains("invocation: invocation"),
-                        "\(call) does not pass the session's invocation")
+                #expect(arguments.contains("invocation: invocation")
+                        || arguments.contains("invocation: ToolInvocation( uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)"),
+                        "\(call) does not pass the turn's invocation")
             }
+        }
+        let edits = Self.argumentLists(of: "ChatPillState.shared.aiService.performInlineEdit(", in: code)
+        #expect(edits.count == 1)
+        for arguments in edits {
+            #expect(arguments.contains("invocation: ToolInvocation(uiSink: SessionUISink(session: session), sessionKey: sessionKey)"))
         }
     }
 }
 
-/// Every view that presents an assistant compose request opens the card with the account the
-/// body was signed as: a new email with the request's account, and a reply or forward with no
-/// account of the view's own, so the card sends from the replied or forwarded email's account
-/// (`ComposeView` prefers a passed account over `replyTo`'s). Both views observe the request,
-/// and either can present it.
+/// Every classic screen that presents an assistant compose card opens it with the account the
+/// body was signed as: a new email from the request's account (`fromAccountId`), looked up in the
+/// app's accounts after `canOpen` checked it is there, and a reply or forward with no account of
+/// the screen's own, so the card sends from the replied or forwarded email's account
+/// (`ComposeView` prefers a passed account over `replyTo`'s). Every screen opens the card through
+/// one presenter (`AgentToolRouter.ComposeRequest.composeView(account:)`).
 @Suite("Assistant compose card account wiring")
 struct AssistantComposeCardAccountWiringTests {
 
-    /// Every app-target `composeViewForAgentRequest` body, with comments and string contents
-    /// masked (a commented-out argument must not satisfy the fence) and whitespace collapsed.
-    private static func hostBodies() throws -> [String] {
-        try DiagnosticPrintGateTests.appTargetSources().flatMap { file -> [String] in
-            DiagnosticPrintGateTests.codeOnly(file.source)
-                .components(separatedBy: "func composeViewForAgentRequest(_ req: AgentToolRouter.ComposeRequest)")
-                .dropFirst()
-                .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        }
+    /// The one app-target source whose path ends in `suffix`, comments and string contents masked
+    /// and whitespace collapsed.
+    private static func code(_ suffix: String) throws -> String {
+        let files = try DiagnosticPrintGateTests.appTargetSources().filter { $0.relativePath.hasSuffix(suffix) }
+        #expect(files.count == 1, "\(suffix): \(files.count) files")
+        guard files.count == 1 else { return "" }
+        return DiagnosticPrintGateTests.codeOnly(files[0].source).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// The text of `body` between the first `start` and the next `end` after it.
@@ -697,22 +755,31 @@ struct AssistantComposeCardAccountWiringTests {
 
     @Test("A new email's card opens with the request's account; a reply's and a forward's with the email's own")
     func cardsOpenWithTheSignedAccount() throws {
-        let bodies = try Self.hostBodies()
-        #expect(bodies.count == 2, "expected the inbox and message-detail hosts, found \(bodies.count)")
-        for body in bodies {
-            let compose = try Self.section(of: body, from: "case .compose:", to: "case .reply:")
-            let reply = try Self.section(of: body, from: "case .reply:", to: "case .forward:")
-            let forward = try Self.section(of: body, from: "case .forward:", to: "}")
+        let presenter = try Self.section(
+            of: try Self.code("Views/Chat/ChatReplyField.swift"),
+            from: "func composeView(account: Account?, openedOn: ComposeScreen? = nil, onOutcome: @escaping @MainActor (ComposeOutcome) -> Void) -> ComposeView {",
+            to: "struct ChatReadyReply")
+        let compose = try Self.section(of: presenter, from: "case .compose:", to: "case .reply:")
+        let reply = try Self.section(of: presenter, from: "case .reply:", to: "case .forward:")
+        let forward = try Self.section(of: presenter, from: "case .forward:", to: "} } }")
 
-            #expect(compose.contains("account: req.account,"))
-            let composeAccountArguments = compose.components(separatedBy: "account:").count - 1
-            #expect(composeAccountArguments == 1, "a new email: one account argument")
-
-            for parentCase in [reply, forward] {
-                #expect(parentCase.contains("replyTo: req.replyTo,"))
-                let accountArguments = parentCase.components(separatedBy: "account:").count - 1
-                #expect(accountArguments == 0, "a reply or forward: no account argument")
-            }
+        #expect(compose.contains("account: account,"))
+        #expect(compose.components(separatedBy: "account:").count - 1 == 1, "a new email: one account argument")
+        for parentCase in [reply, forward] {
+            #expect(parentCase.contains("replyTo: replyTo,"))
+            #expect(parentCase.components(separatedBy: "account:").count - 1 == 0, "a reply or forward: no account argument")
         }
+
+        // The inbox and the email screen open the card from the request's account, after `canOpen`.
+        let inbox = try Self.code("Views/Inbox/InboxView.swift")
+        #expect(inbox.components(separatedBy: ".composeView(account:").count - 1 == 1)
+        #expect(inbox.contains("req.composeView(account: navigationStore.accounts.first { $0.id == req.fromAccountId }, onOutcome: req.onOutcome)"))
+        #expect(inbox.contains("guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } agentCompose = req"))
+        let detail = try Self.code("Views/Message/MessageDetailView.swift")
+        #expect(detail.components(separatedBy: ".composeView(account:").count - 1 == 1)
+        #expect(detail.contains("req.composeView(account: fromAccount(of: req), onOutcome: req.onOutcome)"))
+        let detailActions = try Self.code("Views/Message/MessageDetailView+Actions.swift")
+        #expect(detailActions.contains("func fromAccount(of req: AgentToolRouter.ComposeRequest) -> Account? { navigationStore.accounts.first { $0.id == req.fromAccountId } }"))
+        #expect(detailActions.contains("guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } agentCompose = req"))
     }
 }

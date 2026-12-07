@@ -24,18 +24,20 @@ import UserNotifications
 // `AIWriteTarget` is captured ONCE at job start and every downstream header write
 // re-resolves through it, dropping cleanly (no mutation, no success side effect)
 // when the captured identity no longer holds. Dropping is safe here in a way it
-// is NOT for user gestures: these nine sites — predicate, comments excluded so
+// is NOT for user gestures: these eleven sites — predicate, comments excluded so
 // this sentence cannot satisfy it:
 //   `rg -n --pcre2 '^(?!\s*(///|//)).*aiGuardedHeaderWrite\(db, target:'
-//    TabMail/ Shared/ TabMailNotificationService/` → **10**
-//   (`AccountManagerAI` ×5, `ActiveAIQueue` ×4, `ComposeView` ×1)
-// — nine of them write DERIVED AI METADATA, which is
+//    TabMail/ Shared/ TabMailNotificationService/` → **11**
+//   (`AccountManagerAI` ×5, `ActiveAIQueue` ×4, `ComposeView` ×2)
+// — ten of them write DERIVED AI METADATA, which is
 // recomputable — the queue's own GRDB arbiter (`ActiveAIQueue.readJobOutcome`)
-// sees the field still empty and re-drives the job. This leniency does NOT
+// sees the field still empty and re-drives the job. Compose's recompute
+// (`ComposeView.recomputedReply`) is a manual control, but what it stores is the
+// same derived reply: a dropped write leaves the replacement email's own reply in
+// place, and the suggestion is still shown in compose. This leniency does NOT
 // generalize to any user-intention path (see `Core Philosophy: Never Drop User
-// Intention`). The tenth, `ComposeView.storeCachedReply`, stores a user's edit
-// of the suggestion (`writeCachedReplyToDB`) or a Recompute answer
-// (`storeRecomputedReply`), but only into the reopen-time cache; the text itself
+// Intention`). The eleventh, `ComposeView.writeCachedReplyToDB`, stores a user's
+// edit of the suggestion, but only into the reopen-time cache; the edit itself
 // stays in the open compose, so a refused write costs that convenience only.
 
 /// Outcome of a guarded AI header write. `Sendable` because it is produced inside
@@ -98,6 +100,15 @@ enum AIWriteOutcome: Sendable, Equatable { case written, dropped }
 /// same address carries the NEW epoch, so comparing the impostor's live stamp
 /// against the live folder epoch would agree and admit the wrong write — the
 /// captured stamp is what disagrees.
+extension AIWriteTarget {
+    /// Whether the row `message` was read from is still that email: the identity guard every AI
+    /// writer uses, for a read that must not run against another email seated at its address.
+    nonisolated static func stillHolds(_ message: MessageHeader, db: Database) throws -> Bool {
+        guard let target = try capture(message: message, db: db) else { return false }
+        return try target.resolveCurrentHeader(db: db) != nil
+    }
+}
+
 struct AIWriteTarget: Sendable, Equatable {
     let headerId: String
     let accountId: String
@@ -394,6 +405,31 @@ extension AccountManager {
 }
 
 extension AccountManager {
+    /// Stores `value` as the AI Suggestion of the email `target` names, by the one rule
+    /// (`MessageHeader.replaceSuggestion`): only while that row is still the captured email and
+    /// still holds `expected`. The row and its AI cache entry are written in this one transaction,
+    /// so a header rebuilt from the cache (`MessageAICache.restoreIfCached`) gets this value.
+    /// `.dropped` when the identity moved or the stored suggestion is no longer `expected`.
+    nonisolated static func storeSuggestion(
+        _ value: ReplyResult, replacing expected: ReplyResult?, target: AIWriteTarget,
+        generatedAt: Date? = nil, db: Database
+    ) throws -> AIWriteOutcome {
+        var replaced = false
+        let outcome = try aiGuardedHeaderWrite(db, target: target) { msg, db in
+            guard msg.replaceSuggestion(with: value, ifStill: expected) else { return }
+            replaced = true
+            try msg.save(db)
+            // The filtered sentinel (an empty body) is not cached: there is nothing to restore.
+            guard !value.body.isEmpty else { return }
+            try MessageAICache.writeThrough(
+                accountId: msg.accountId, folderPath: msg.folderPath, rfc822MessageId: msg.rfc822MessageId,
+                reply: value, replyGeneratedAt: generatedAt, db: db)
+        }
+        return replaced ? outcome : .dropped
+    }
+}
+
+extension AccountManager {
 
     // MARK: - Direct Path (User-Opened Messages)
 
@@ -453,7 +489,9 @@ extension AccountManager {
             // success side effect fires.
             let outcome = (try? await dbPool.write { db in
                 try AccountManager.aiGuardedHeaderWrite(db, target: target) { msg, db in
-                    msg.summaryBlurb = "This message has no content."
+                    msg.summaryBlurb = MessageHeader.noContentSummary
+                    // A local summary has no text message; an earlier one goes with its summary.
+                    msg.summaryTextMessage = nil
                     msg.setActionTag(.delete)
                     try msg.save(db)
                 }
@@ -481,7 +519,7 @@ extension AccountManager {
             return
         }
 
-        let needsReply = current.cachedReply == nil
+        let needsReply = current.suggestion == nil
         guard needsSummary || needsAction || needsReply else { return } // already fully processed
 
         let aiDisabled = AIService.isAIOff
@@ -500,12 +538,14 @@ extension AccountManager {
     /// Process a single message after its body is fetched (priority path for user-opened messages).
     /// Handles AI summary + action classification, matching TB's processMessage().
     /// `target` is the T4.V7 identity captured at the direct-path entry; every
-    /// header write below re-resolves through it.
+    /// header write below re-resolves through it. `aiService` is a test seam
+    /// (precedent: `AIService(backendClient:)`); production uses `shared`.
     func processMessage(
         _ message: MessageHeader,
         body: MessageBody,
         account: Account,
-        target: AIWriteTarget
+        target: AIWriteTarget,
+        aiService: AIService = .shared
     ) async {
         // `processOpenedMessage` captured this body, header and write target in
         // one database snapshot. Re-reading by `message.id` here opened a
@@ -529,7 +569,7 @@ extension AccountManager {
         let htmlContent = body.htmlContent
         let hasExistingAction = message.actionTag != nil
         let hasSummary = message.summaryBlurb != nil && message.summaryBlurb?.isEmpty == false
-        let hasReply = message.cachedReply != nil
+        let hasReply = message.suggestion != nil
         let toRecipients = message.to
         // T4.V7: the `folderPath` job-start snapshot is GONE — every AI-cache
         // write-through below keys off the RE-RESOLVED row (`msg.folderPath`), so a
@@ -538,13 +578,17 @@ extension AccountManager {
         // "cc" needs positive evidence: the RECEIVING account's address in the
         // Cc header (claim set). All registered accounts feed the suppress set
         // only — a cross-account To/From hit prevents a claim, never makes one.
-        let allAccountEmails = (try? await dbPool.read { db in
-            try Account.fetchAll(db).map(\.emailAddress)
-        }) ?? []
+        let (allAccountEmails, folderRole) = (try? await dbPool.read { db in
+            (try Account.fetchAll(db).map(\.emailAddress), try Folder.fetchOne(db, key: message.folderId)?.role)
+        }) ?? ([], nil)
         let recipientStatus = PromptVariables.classifyRecipientStatus(
             toField: toRecipients, ccField: message.cc, fromField: message.fromAddress,
             claimEmails: [account.emailAddress], suppressEmails: allAccountEmails
         )
+        // The user's own email (a copy to themselves, or from another of their accounts) is asked
+        // for in the user's voice, as the queue asks (`PromptVariables.isSentByUser`).
+        let isSentByUser = PromptVariables.isSentByUser(
+            fromAddress: message.fromAddress, userAddresses: allAccountEmails, inSentFolder: folderRole == .sent)
         let kbText = PromptStore.kbTextSnapshot()
         let actionPrompt = PromptStore.actionMarkdownSnapshot()
         let compositionPrompt = await MainActor.run { PromptStore.shared.compositionMarkdown() }
@@ -572,11 +616,10 @@ extension AccountManager {
             // Double-check: fully processed by another path?
             if let msg = try? await dbPool.read({ db in try MessageHeader.fetchOne(db, key: headerId) }),
                msg.summaryBlurb != nil, msg.summaryBlurb?.isEmpty == false,
-               msg.actionTag != nil, msg.cachedReply != nil {
+               msg.actionTag != nil, msg.suggestion != nil {
                 return
             }
 
-            let aiService = AIService.shared
             let needsSA = !hasSummary || !hasExistingAction
 
             // Launch SA and R in parallel — R does not depend on summary/action output.
@@ -602,7 +645,8 @@ extension AccountManager {
                             userName: userName,
                             kbText: kbText,
                             actionPrompt: actionPrompt,
-                            recipientStatus: recipientStatus
+                            recipientStatus: recipientStatus,
+                            isSentByUser: isSentByUser
                         ) else {
                             return // in-flight dedup (AIService level)
                         }
@@ -624,6 +668,7 @@ extension AccountManager {
                                 msg.reminderDate = summary.reminderDate
                                 msg.reminderTime = summary.reminderTime
                                 msg.reminderContent = summary.reminderContent
+                                msg.summaryTextMessage = summary.textMessage
 
                                 var cacheActionTag: ActionTag?
                                 if let action, !hasExistingAction {
@@ -637,8 +682,8 @@ extension AccountManager {
                                     }
                                 }
 
-                                if let peerReply, !peerReply.isEmpty, msg.cachedReply == nil {
-                                    msg.cachedReply = peerReply
+                                if let peerReply, !peerReply.isEmpty,
+                                   msg.replaceSuggestion(with: ReplyResult(body: peerReply, textMessage: nil), ifStill: nil) {
                                     if DebugModeManager.isLoggingEnabled() {
                                         print("[AI] Device Sync reply applied for direct path \(messageId)")
                                     }
@@ -655,8 +700,9 @@ extension AccountManager {
                                     reminderDate: summary.reminderDate,
                                     reminderTime: summary.reminderTime,
                                     reminderContent: summary.reminderContent,
+                                    summaryTextMessage: summary.textMessage,
                                     actionTag: cacheActionTag,
-                                    cachedReply: msg.cachedReply,
+                                    reply: msg.suggestion,
                                     db: db
                                 )
                             }
@@ -696,7 +742,8 @@ extension AccountManager {
                             todos: message.summaryTodos,
                             reminderDate: message.reminderDate,
                             reminderTime: message.reminderTime,
-                            reminderContent: message.reminderContent
+                            reminderContent: message.reminderContent,
+                            textMessage: message.summaryTextMessage
                         )
                         let action = try await aiService.classifyAction(
                             subject: subject,
@@ -778,29 +825,15 @@ extension AccountManager {
                     )
                     if let reply {
                         // T4.V7 site 7.
+                        // This path runs only for a row with no reply stored (`needsReply`), so it
+                        // stores only over none: a reply or an edit stored meanwhile wins.
                         let outcome = (try? await dbPool.write { db in
-                            try AccountManager.aiGuardedHeaderWrite(db, target: target) { msg, db in
-                                msg.cachedReply = reply
-                                try msg.save(db)
-                                if !reply.isEmpty {
-                                    try MessageAICache.writeThrough(
-                                        accountId: accountId,
-                                        folderPath: msg.folderPath,
-                                        rfc822MessageId: msg.rfc822MessageId,
-                                        cachedReply: reply,
-                                        replyGeneratedAt: Date(),
-                                        db: db
-                                    )
-                                    if DebugModeManager.isLoggingEnabled() {
-                                        print("[AI] Reply precomputed for direct path \(messageId)")
-                                    }
-                                } else {
-                                    if DebugModeManager.isLoggingEnabled() {
-                                        print("[AI] Reply filtered (sentinel) for direct path \(messageId)")
-                                    }
-                                }
-                            }
+                            try AccountManager.storeSuggestion(
+                                reply, replacing: nil, target: target, generatedAt: Date(), db: db)
                         }) ?? .dropped
+                        if DebugModeManager.isLoggingEnabled() {
+                            print("[AI] Reply \(reply.body.isEmpty ? "filtered (sentinel)" : "precomputed") for direct path \(messageId), stored: \(outcome == .written)")
+                        }
                         guard outcome == .written else {
                             if DebugModeManager.isLoggingEnabled() {
                                 BackgroundSyncLogger.logDebug("[AI] T4.V7 direct reply write dropped for \(messageId)")

@@ -11,19 +11,26 @@ import GRDB
 /// `runComposeEdit()` → `buildComposeEditChat()` → `system_prompt_compose_interactive` flow exactly.
 /// Then opens ComposeView with the AI-generated content.
 struct EmailComposeTool: AgentTool, Sendable {
-    let name = "email_compose"
+    static let registeredName = "email_compose"
+    let name = Self.registeredName
     private let ctx: ToolContext
+    /// The compose edit a request runs (`EmailReplyTool.ComposeEdit`); tests answer it as the
+    /// backend would.
+    private let composeEdit: EmailReplyTool.ComposeEdit
 
-    init(context: ToolContext? = nil) {
+    init(context: ToolContext? = nil, composeEdit: EmailReplyTool.ComposeEdit? = nil) {
         self.ctx = context ?? ToolContext()
+        self.composeEdit = composeEdit ?? EmailReplyTool.chatComposeEdit
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
         try await execute(arguments: arguments, invocation: .noninteractive)
     }
 
-    /// The real entry point: `invocation` carries the account of the email open where the user
-    /// asked (an email screen's chat), which the new email is sent from.
+    /// `invocation.composeOrigin`: the chat that asked, where the compose card opens
+    /// (ADR-IOS-053 Phase 2). Without one no screen can open it, so the tool fails fast.
+    /// `invocation.fieldWordsKey`: the request was sent from the chat's reply field; a sent card
+    /// completes that send in `ChatFieldWords` (ADR-IOS-117).
     func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         // Parse recipients
         let to = Self.parseStringArray(arguments["to"]) ?? Self.parseStringArray(arguments["recipients"]) ?? []
@@ -57,12 +64,16 @@ struct EmailComposeTool: AgentTool, Sendable {
         if to.isEmpty {
             return ComposeOutcome.failed("recipients parameter is required and must contain at least one recipient").describeForLLM
         }
+        guard let origin = invocation.composeOrigin else {
+            return ComposeOutcome.failed(ComposeOrigin.noScreenReason).describeForLLM
+        }
 
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] Opening compose: to=\(to) cc=\(cc) subject=\(subject ?? "(none)") bodyLen=\(body?.count ?? 0) requestLen=\(composeRequest?.count ?? 0)") }
 
         // The account the new email is sent from, read once: the AI signs the body as this
-        // account, and the compose card opens with it, so the two cannot differ.
-        let account = await Self.sendingAccount(openEmailAccountId: invocation.openEmailAccountId, db: ctx.db)
+        // account, and the card opens from it on every screen (`ComposeOrigin.fromAccountId`), so
+        // the two cannot differ.
+        let account = await Self.sendingAccount(openEmailAccountId: origin.fromAccountId, db: ctx.db)
 
         // When a compose instruction is present, run it through the backend LLM
         // to generate the actual email content — matching TB's runComposeEdit() flow.
@@ -77,7 +88,8 @@ struct EmailComposeTool: AgentTool, Sendable {
                     body: body,
                     request: composeRequest,
                     mode: "edit_new",
-                    sender: account
+                    sender: account,
+                    composeEdit: composeEdit
                 )
                 generatedSubject = result.subject ?? generatedSubject
                 generatedBody = result.body ?? generatedBody
@@ -88,16 +100,16 @@ struct EmailComposeTool: AgentTool, Sendable {
         }
 
         // Suspend until the user sends, dismisses, or Stop cancels the task.
-        let outcome = await ctx.router.enqueueComposeAndAwaitOutcome { onOutcome, state in
+        let outcome = await ctx.router.enqueueComposeAndAwaitOutcome(fieldWordsKey: invocation.fieldWordsKey) { onOutcome, state in
             AgentToolRouter.ComposeRequest(
                 mode: .compose,
                 replyTo: nil,
-                account: account,
                 to: to,
                 cc: cc,
                 bcc: bcc,
                 subject: generatedSubject,
                 body: generatedBody,
+                origin: ComposeOrigin(sessionKey: origin.sessionKey, screen: origin.screen, fromAccountId: account?.id),
                 onOutcome: onOutcome,
                 outcomeState: state
             )
@@ -107,32 +119,10 @@ struct EmailComposeTool: AgentTool, Sendable {
 
     // MARK: - Compose Edit (TB Parity)
 
-    /// The email an agent reply or forward is about and, when `withBodyText`, the text of that
-    /// email's body, read in one snapshot. The id is an address another email can take after a
-    /// mailbox reset, so the body is never read in a second, separate read, where it could belong to
-    /// a different email than the header the model is told about.
-    ///
-    /// The body of an email the current mode may not touch (`DemoToolGuard.headerAccessible`,
-    /// ADR-IOS-038) is not read; the caller refuses that header. A failed body read leaves the model
-    /// without the body, as a missing body does, and the reply or forward still goes ahead.
-    static func relatedEmail(
-        realId: String, withBodyText: Bool, db: Database
-    ) throws -> (header: MessageHeader, bodyText: String?)? {
-        guard let header = try MessageHeader.fetchOne(db, key: realId) else { return nil }
-        guard withBodyText, DemoToolGuard.headerAccessible(header),
-              let messageBody = try? MessageBody.fetchOne(db, key: header.id),
-              let html = messageBody.htmlContent, !html.isEmpty else { return (header, nil) }
-        return (header, EmailFilter.htmlToPlainText(html))
-    }
-
-    /// Per-task replacement for the backend edit call: receives the edit context and
-    /// instruction `runComposeEdit` built. `@TaskLocal`, so a test's override reaches only
-    /// the tool calls made inside its own `withValue` scope.
-    @TaskLocal static var inlineEditOverride: (@Sendable (ComposeEditContext, String) async throws -> InlineEditResult)?
-
     /// The account a new email the assistant writes is sent from: the account of the email open
-    /// where the user asked (`openEmailAccountId`, an email screen's chat), else the primary
-    /// account, else the oldest account. It is picked from the accounts the sidebar lists
+    /// where the user asked (`openEmailAccountId`: the chat's `ComposeOrigin.fromAccountId`, bound
+    /// as the turn started on the chat view or the email screen), else the primary account, else
+    /// the oldest account. It is picked from the accounts the sidebar lists
     /// (`Account.sidebarRequest`), so it is always a mail account: never a calendar-only one,
     /// which has no mail to send with.
     /// Demo boundary (ADR-IOS-038): in demo, compose MUST use the demo account — during
@@ -151,11 +141,12 @@ struct EmailComposeTool: AgentTool, Sendable {
 
     /// Shared compose edit flow matching TB's `runComposeEdit()`.
     /// Resolves prompts, builds `ComposeEditContext`, and calls `performInlineEdit()`.
-    /// Used by email_compose (mode "edit_new"), email_reply (mode "edit_reply"),
-    /// and email_forward (mode "edit_forward") tools for full TB parity.
-    /// `sender` is the account the email is sent from (a reply or forward: the email's own
-    /// account; a new email: `sendingAccount`); the AI signs the body with its display name,
-    /// which the edit request sends as `user_name`.
+    /// Used by the email_compose (mode "edit_new") and email_forward (mode "edit_forward") tools
+    /// for full TB parity. email_reply (mode "edit_reply") builds the same context with
+    /// `ComposeEditContext.make`, as the compose card does.
+    /// `sender` is the account the email is sent from (a forward: the email's own account; a new
+    /// email: `sendingAccount`); the AI signs the body with its display name, which the edit
+    /// request sends as `user_name`.
     static func runComposeEdit(
         to: [String],
         cc: [String],
@@ -165,7 +156,8 @@ struct EmailComposeTool: AgentTool, Sendable {
         mode: String,
         relatedHeader: MessageHeader? = nil,
         relatedBodyText: String? = nil,
-        sender account: Account?
+        sender account: Account?,
+        composeEdit: EmailReplyTool.ComposeEdit
     ) async throws -> InlineEditResult {
         // Get composition prompt and KB text (MainActor-isolated)
         let (kbText, compositionPrompt) = await MainActor.run {
@@ -227,16 +219,7 @@ struct EmailComposeTool: AgentTool, Sendable {
 
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] runComposeEdit: mode=\(mode) to=\(to.count) cc=\(cc.count) request=\(request.prefix(80))") }
 
-        if let inlineEditOverride {
-            return try await inlineEditOverride(context, request)
-        }
-        return try await AIService.shared.performInlineEdit(
-            currentSubject: subject ?? "",
-            currentBody: body ?? "",
-            context: context,
-            instruction: request,
-            chatHistory: []
-        )
+        return try await composeEdit(context, subject ?? "", body ?? "", request)
     }
 
     // MARK: - Helpers

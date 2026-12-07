@@ -7,17 +7,29 @@ import GRDB
 
 /// Client-side `email_forward` FSM tool matching TB addon's `email_forward.js`.
 /// Opens a forward compose window for a specific email.
-/// On iOS, this sets `AgentToolRouter.pendingCompose` which the UI observes
-/// and presents ComposeView in forward mode.
+/// On iOS, this queues a `ComposeRequest` for the chat that asked (`ComposeOrigin`),
+/// whose screen presents ComposeView in forward mode (ADR-IOS-053 Phase 2).
 struct EmailForwardTool: AgentTool, Sendable {
     let name = "email_forward"
     private let ctx: ToolContext
+    /// The compose edit a request runs (`EmailReplyTool.ComposeEdit`); tests answer it as the
+    /// backend would.
+    private let composeEdit: EmailReplyTool.ComposeEdit
 
-    init(context: ToolContext? = nil) {
+    init(context: ToolContext? = nil, composeEdit: EmailReplyTool.ComposeEdit? = nil) {
         self.ctx = context ?? ToolContext()
+        self.composeEdit = composeEdit ?? EmailReplyTool.chatComposeEdit
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    /// `invocation.composeOrigin`: the chat that asked, where the forward's compose card opens
+    /// (ADR-IOS-053 Phase 2). Without one no screen can open it, so the tool fails fast.
+    /// `invocation.fieldWordsKey`: the request was sent from the chat's reply field; a sent card
+    /// completes that send in `ChatFieldWords` (ADR-IOS-117).
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         // Parse unique_id (numeric ID from ChatIdTranslator)
         let numericId: Int
         if let n = arguments["unique_id"]?.wholeNumber {
@@ -34,18 +46,8 @@ struct EmailForwardTool: AgentTool, Sendable {
             return ComposeOutcome.failed("Email not found for unique_id \(numericId)").describeForLLM
         }
 
-        // Parse compose instruction (TB's "request" field) — goes through runComposeEdit().
-        // TB requires request for forward.
-        let composeRequest: String?
-        if case .string(let s) = arguments["request"], !s.isEmpty {
-            composeRequest = s
-        } else {
-            composeRequest = nil
-        }
-
-        // The body the model reads comes from the same read as the header.
-        guard let (header, relatedBodyText) = try await ctx.db.read({ db in
-            try EmailComposeTool.relatedEmail(realId: realId, withBodyText: composeRequest != nil, db: db)
+        guard let header: MessageHeader = try await ctx.db.read({ db in
+            try MessageHeader.fetchOne(db, key: realId)
         }) else {
             return ComposeOutcome.failed("Email with id \(realId) no longer exists").describeForLLM
         }
@@ -62,6 +64,15 @@ struct EmailForwardTool: AgentTool, Sendable {
         let cc = EmailComposeTool.parseStringArray(arguments["cc"]) ?? []
         let bcc = EmailComposeTool.parseStringArray(arguments["bcc"]) ?? []
 
+        // Parse compose instruction (TB's "request" field) — goes through runComposeEdit().
+        // TB requires request for forward.
+        let composeRequest: String?
+        if case .string(let s) = arguments["request"], !s.isEmpty {
+            composeRequest = s
+        } else {
+            composeRequest = nil
+        }
+
         let explicitBody: String?
         if case .string(let s) = arguments["body"], !s.isEmpty {
             explicitBody = s
@@ -71,6 +82,9 @@ struct EmailForwardTool: AgentTool, Sendable {
 
         if composeRequest == nil && explicitBody == nil {
             return ComposeOutcome.failed("request parameter is required and must contain the content request for the forward").describeForLLM
+        }
+        guard let origin = invocation.composeOrigin else {
+            return ComposeOutcome.failed(ComposeOrigin.noScreenReason).describeForLLM
         }
 
         let recipientsFormatted = to.joined(separator: ", ")
@@ -83,6 +97,13 @@ struct EmailForwardTool: AgentTool, Sendable {
         var generatedBody: String? = explicitBody
         if let composeRequest {
             let wrappedRequest = "Forward email with subject \"\(header.subject)\" to recipients: \(recipientsFormatted). Content request: \(composeRequest)"
+            // The related email's body for context, through the one identity-checked read: another
+            // email seated at its address since it was read refuses the request.
+            guard let relatedBodyText = try await ctx.db.read({ db in
+                try ComposeEditContext.relatedBodyText(of: header, onBodyReadFailure: .readsAsMissing, db: db)
+            }) else {
+                return ComposeOutcome.failed("the email changed since it was read; nothing was done").describeForLLM
+            }
             do {
                 // The forward is sent from the forwarded email's account, so the AI signs as it.
                 let sender: Account? = try? await ctx.db.read { db in
@@ -97,7 +118,8 @@ struct EmailForwardTool: AgentTool, Sendable {
                     mode: "edit_forward",
                     relatedHeader: header,
                     relatedBodyText: relatedBodyText,
-                    sender: sender
+                    sender: sender,
+                    composeEdit: composeEdit
                 )
                 generatedSubject = result.subject
                 generatedBody = result.body ?? generatedBody
@@ -108,7 +130,7 @@ struct EmailForwardTool: AgentTool, Sendable {
         }
 
         // Suspend until the user sends, dismisses, or Stop cancels the task.
-        let outcome = await ctx.router.enqueueComposeAndAwaitOutcome { onOutcome, state in
+        let outcome = await ctx.router.enqueueComposeAndAwaitOutcome(fieldWordsKey: invocation.fieldWordsKey) { onOutcome, state in
             AgentToolRouter.ComposeRequest(
                 mode: .forward,
                 replyTo: header,
@@ -117,6 +139,7 @@ struct EmailForwardTool: AgentTool, Sendable {
                 bcc: bcc,
                 subject: generatedSubject,
                 body: generatedBody,
+                origin: origin,
                 onOutcome: onOutcome,
                 outcomeState: state
             )

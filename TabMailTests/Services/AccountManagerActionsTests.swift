@@ -559,7 +559,7 @@ struct AccountManagerActionsTests {
                 rfc822MessageId: message.rfc822MessageId,
                 summaryBlurb: "Already computed",
                 actionTag: .archive,
-                cachedReply: "Already drafted",
+                reply: ReplyResult(body: "Already drafted", textMessage: nil),
                 db: db)
             try MessageHeader.filter(Column("id") == message.id).updateAll(
                 db,
@@ -1531,5 +1531,43 @@ struct MarkReadOnArchiveDeleteSettingTests {
 
         defaults.set(true, forKey: key)
         #expect(AccountManager.markReadOnArchiveDeleteEnabled == true, "a persisted true is honoured on the next read")
+    }
+
+    /// The read-before-move runs in a queued closure, often well after the user's action. Every
+    /// action reads the setting once as it starts and hands that value on, so a change in between
+    /// applies to the next action. Runtime tests cover the chat, inbox and coordinated actions;
+    /// this pins every caller, including Settings' archive-old-mail.
+    @Test("Every read-before-move is handed the setting as its action started, never a later read")
+    func everyCallerHandsOnItsSnapshot() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func source(_ path: String) throws -> String {
+            try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        let files = ["TabMail/Services/Account/AccountManagerActions.swift", "TabMail/ViewModels/InboxViewModel.swift",
+                     "TabMail/ViewModels/MessageDetailViewModel.swift", "TabMail/Views/Settings/SettingsView.swift"]
+        var calls = 0
+        for file in files {
+            let text = try source(file)
+            for call in text.components(separatedBy: "markReadBeforeRoleMove(").dropFirst() {
+                guard let close = call.firstIndex(of: ")") else { continue }
+                let arguments = String(call[..<close])
+                guard !arguments.contains(": Bool") else { continue }  // the two declarations
+                calls += 1
+                #expect(!arguments.contains("markReadOnArchiveDeleteEnabled"), "\(file): \(arguments)")
+            }
+        }
+        #expect(calls == 7, "the helper's own pass-through, the coordinated move, the inbox archive and delete, the inbox thread step they share with move, the chat and Settings")
+        // Settings: the Archive confirmation runs the action, the action reads the setting first
+        // and hands it to the sweep, and the sweep hands it to the read-before-move. No other
+        // Settings code reads the setting.
+        let settings = try source("TabMail/Views/Settings/SettingsView.swift")
+        #expect(settings.contains("private func archiveOldMessages() async { let archiveCutoff = Calendar.current.date(byAdding: .day, value: -SyncConfig.archiveAgeDays, to: Date()) ?? Date() guard let totalArchived = await Self.archiveOldMessagesAction( folders: navigationStore.folders, archiveCutoff: archiveCutoff) else { return }"))
+        #expect(settings.contains("static func archiveOldMessagesAction( folders: [Folder], archiveCutoff: Date, afterRead: () async -> Void = {} ) async -> Int? { // The mark-as-read setting as it stands when the action starts. let marksRead = AccountManager.markReadOnArchiveDeleteEnabled"))
+        #expect(settings.contains("return await archiveOldMessages( inboxFolderIds: inboxFolderIds, archiveCutoff: archiveCutoff, marksRead: marksRead, afterRead: afterRead)"))
+        #expect(settings.contains("markReadBeforeRoleMove(ids: messages.map(\\.id), enabled: marksRead)"))
+        let settingReads = settings.components(separatedBy: "AccountManager.markReadOnArchiveDeleteEnabled").count - 1
+        #expect(settingReads == 1, "Settings reads the setting only where the Archive action starts")
     }
 }

@@ -8,11 +8,19 @@ actor AIService {
     static let shared = AIService()
     private let backendClient: BackendClient
 
-    /// Test seam (precedent: `BackendClient(llmSession:)`): inject a client built on a
-    /// `FakeHTTP` session to observe the exact request an AI call sends. Production
-    /// uses `shared`, built with the default client.
-    init(backendClient: BackendClient = BackendClient()) {
+    /// Asks the user's other devices (Device Sync) for this email's AI result.
+    typealias PeerProbe = @Sendable (_ keys: [String]) async -> [String: AICacheResult]?
+    let peerProbe: PeerProbe
+
+    /// Test seams (precedent: `BackendClient(llmSession:)`): inject a client built on a
+    /// `FakeHTTP` session to observe the exact request an AI call sends, and a peer probe
+    /// to answer as another device would. Production uses `shared`, built with the defaults.
+    init(
+        backendClient: BackendClient = BackendClient(),
+        peerProbe: @escaping PeerProbe = { await DeviceSyncService.shared.probeAICache(keys: $0) }
+    ) {
         self.backendClient = backendClient
+        self.peerProbe = peerProbe
     }
 
     /// UserDefaults key for the privacy opt-out toggle (Settings → AI Settings → Privacy).
@@ -144,7 +152,8 @@ actor AIService {
         userName: String,
         kbText: String,
         actionPrompt: String,
-        recipientStatus: String
+        recipientStatus: String,
+        isSentByUser: Bool
     ) async throws -> (summary: SummaryResult, action: ActionTag?, reply: String?)? {
         // Device Sync probe (single roundtrip, results used independently below)
         // rfc822MessageId is already stored normalized (no angle brackets/whitespace)
@@ -165,7 +174,7 @@ actor AIService {
             DeviceSyncLogger.log("AI_PROBE START msgId=\(messageId.prefix(30)) key=\"\(probeKey)\" wsConnected=\(wsConnected)")
         }
         if let probeKey, !probeKey.isEmpty,
-           let probeResults = await DeviceSyncService.shared.probeAICache(keys: [probeKey]),
+           let probeResults = await peerProbe([probeKey]),
            let cached = probeResults[probeKey] {
             if let ps = cached.summary {
                 BackgroundSyncLogger.logDebug("[AIService] Device Sync summary HIT for \(messageId)")
@@ -176,7 +185,8 @@ actor AIService {
                     todos: ps.todos?.isEmpty == true ? nil : ps.todos,
                     reminderDate: ps.reminderDate?.isEmpty == true ? nil : ps.reminderDate,
                     reminderTime: ps.reminderTime?.isEmpty == true ? nil : ps.reminderTime,
-                    reminderContent: ps.reminderContent?.isEmpty == true ? nil : ps.reminderContent
+                    reminderContent: ps.reminderContent?.isEmpty == true ? nil : ps.reminderContent,
+                    textMessage: nil // a peer (Thunderbird) summary has no text message
                 )
             }
             if let pa = cached.action {
@@ -208,7 +218,8 @@ actor AIService {
             summary = try await generateSummary(
                 subject: subject, from: from, fromAddress: fromAddress,
                 date: date, bodyText: bodyText, htmlContent: htmlContent,
-                userName: userName, kbText: kbText, recipientStatus: recipientStatus
+                userName: userName, kbText: kbText, recipientStatus: recipientStatus,
+                isSentByUser: isSentByUser
             )
             BackgroundSyncLogger.logDebug("[AIService] Summary generated for \(messageId): blurb=\(summary.blurb?.prefix(50) ?? "nil")")
         } else {
@@ -217,7 +228,7 @@ actor AIService {
             } else {
                 BackgroundSyncLogger.logDebug("[AIService] No summary for \(messageId) — LLM disabled, no Device Sync result")
             }
-            summary = SummaryResult(blurb: nil, todos: nil, reminderDate: nil, reminderTime: nil, reminderContent: nil)
+            summary = .empty
         }
 
         // --- Action: use Device Sync result or run LLM (skip if IMAP tag exists) ---

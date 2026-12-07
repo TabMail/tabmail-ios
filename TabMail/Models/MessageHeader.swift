@@ -158,15 +158,36 @@ struct MessageHeader: Codable, Equatable, FetchableRecord, PersistableRecord, Id
     /// eligible — fail-safe toward MORE reclaiming, never less.
     var actionTagSetAt: Date? = nil
 
+    /// The summary written locally, without a model call, for a message with nothing to summarize
+    /// (an empty body). It has no text message: there is no text to turn into one.
+    static let noContentSummary = "This message has no content."
+
     // AI-generated summary fields
     var summaryBlurb: String?
     var summaryTodos: String?
     var reminderDate: String?
     var reminderTime: String?
     var reminderContent: String?
+    /// The email as a short text message in its sender's voice (the user's own for an email the
+    /// user sent), from the same summary result as `summaryBlurb`; the chat view's bubble. Written
+    /// and restored with the other summary fields, never alone. Nil when the summary came from a
+    /// source without one (a Thunderbird peer over Device Sync, a pre-2.0 result).
+    var summaryTextMessage: String?
+    /// The words the user wrote for an email sent from the chat (its text version in hand at the
+    /// queue write), kept apart from the summary: the chat's bubbles show them instead of
+    /// `summaryTextMessage`, and nothing else reads them. Restored from the AI cache with the
+    /// email's other cached fields (`MessageAICache.restoreIfCached`); nil for every other email.
+    var userTextMessage: String?
 
     // AI-generated reply cache (matches TB's reply: IDB prefix)
     var cachedReply: String?
+    /// `cachedReply` as a short text message from the user to the most recent sender, from the
+    /// same reply result; the chat view's AI Suggestion ghost. Nil when `cachedReply` came without one (a
+    /// peer, the filtered sentinel) or was edited by the user since.
+    var replyTextMessage: String?
+    /// A short command that would change `cachedReply`, from the same reply result or its latest
+    /// edit; the reply field's example while the AI Suggestion shows. Nil like `replyTextMessage`.
+    var replyChangeCommand: String?
 
     /// Whether this header's FTS indexing is complete (GRDB + FTS two-phase write).
     /// Set after indexHeadersForFTS succeeds. Body queue requires headerComplete=1
@@ -280,7 +301,8 @@ struct MessageHeader: Codable, Equatable, FetchableRecord, PersistableRecord, Id
     ///
     /// The row is NOT retired: `bodyComplete` stays 0, the header stays FTS-indexed and
     /// searchable by subject and sender, the FTS membership self-heal still sees it, and
-    /// pull-to-refresh (`MessageDetailViewModel.refetchBody`) still performs a genuine
+    /// `MessageDetailViewModel.refetchBody` (pull-to-refresh in the inbox detail, the body
+    /// error's Retry button in both the detail and the chat's card) still performs a genuine
     /// retry. That retry is the user's escape hatch, and it is the reason the ⚠️ above
     /// still holds: this is an observation, not a verdict.
     ///
@@ -565,6 +587,30 @@ struct MessageReference: Codable, FetchableRecord, PersistableRecord, Sendable {
 
     /// Foreign key back to messageHeader.
     static let messageHeaderForeignKey = ForeignKey(["messageHeaderId"])
+}
+
+// MARK: - The AI Suggestion as one value (ADR-IOS-114)
+
+extension MessageHeader {
+    /// The AI Suggestion stored for this email as one value: its body, text version and change
+    /// command together. Nil when none is stored; the filtered sentinel is an empty body.
+    var suggestion: ReplyResult? {
+        cachedReply.map { ReplyResult(body: $0, textMessage: replyTextMessage, changeCommand: replyChangeCommand) }
+    }
+
+    /// THE one rule every writer of the AI Suggestion follows: `value` replaces the stored one only
+    /// while the row still holds exactly `expected`, the value the writer read (nil: none stored).
+    /// So a late automatic reply never lands over an accepted edit or a newer reply, and an edit
+    /// never lands over a suggestion other than the one it was asked on. Applied to the row read in
+    /// the writer's own guarded transaction; the caller saves the row and the AI cache in it.
+    /// Returns whether it replaced.
+    mutating func replaceSuggestion(with value: ReplyResult, ifStill expected: ReplyResult?) -> Bool {
+        guard suggestion == expected else { return false }
+        cachedReply = value.body
+        replyTextMessage = value.textMessage
+        replyChangeCommand = value.changeCommand
+        return true
+    }
 }
 
 extension MessageHeader {
