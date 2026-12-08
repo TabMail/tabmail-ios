@@ -259,7 +259,9 @@ same AI result, kept as long as the email itself is shown.
    the chips the `AttachmentInfo` list it already reads; no new query. An attached email's chip opens
    the card, as "+N" does: the chat reads no body HTML, QuickLook has no renderer for an email, and
    the card's rendered-email sheet already works. Tests: `chipOpensItsOwnAttachment`,
-   `controlsOpenTheirOwnEmail`.
+   `controlsOpenTheirOwnEmail`. Since ios#1822 (2026-12-08), an attached email listed out of a parsed
+   file (an `|eml-nested|` section, such as one inside a signed Outlook email's `smime.p7m`) has no
+   rendered sheet, so its chip opens it as a file, as a row does (`AttachmentListView.opensRenderedEmail`).
    *Amended 2026-12-05 (ios#1742, owner: "the opened up card should be the sole message, and then any
    swipes left or right should just close it"):* the card is that email alone, not the thread's list.
    It is today's `MessageDetailView` in chat-card mode (`asChatCard`, passed only by the chat's

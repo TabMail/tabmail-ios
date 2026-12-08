@@ -129,8 +129,9 @@ Graph Explorer, which holds no Contacts permission).
   extension). A list that cannot be read fails the whole read, so the extension never stages a body
   without its attachment list.
 - **Bytes still fetched on a read:** the inline images above, and, by design, a file-uploaded `.eml`
-  read whole for its preview and the first `text/calendar` attachment, for the invite. Nothing else is
-  fetched until the user opens it.
+  read whole for its preview, the first `text/calendar` attachment, for the invite, and a signed
+  email's `smime.p7m`, read whole for its files (amendment 2026-12-08 below). Nothing else is fetched
+  until the user opens it.
 
 ## Limits
 
@@ -172,3 +173,56 @@ exception's whole set, and it reads the series' again. Content is comparable on 
 fields; its `$value` has a random `UID` per read); a link only on beta. So attachments are compared by
 name, kind and content, never id, size or timestamp: `AttachmentPairing.unpaired` (memory 142, #863
 amendment).
+
+## Amendment (2026-12-08, ios#1822): a signed email's `smime.p7m` is read whole at body read
+
+Measured 2026-12-08 on the consumer Outlook test mailbox (Graph Explorer), on a draft created from a
+clear-signed MIME (`POST /messages` with the base64 MIME; deleted after):
+
+| Request | Result |
+|---|---|
+| `/messages/{id}` | `hasAttachments` true; the body (`text`) is the signed text only |
+| `/attachments?$select=id,name,contentType,size,isInline` | one `fileAttachment`: `smime.p7m`, `multipart/signed`, 2,863 bytes, `isInline` false |
+| `/attachments/{att}` | `contentBytes` is the whole signed MIME entity, CRLF lines, starting `Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary=...`: the content (`multipart/mixed`, the text and a PDF), then the `smime.p7s` signature |
+
+**Not measured:** a signed email received from outside (the probe could only create a draft).
+
+**Why.** Without this the list shows one `smime.p7m` chip, which opens as MIME text, and the email's own
+files cannot be reached, where IMAP and Gmail list those files and leave the signature out (memory 048).
+Reading the file at body read, as a file-uploaded `.eml` already is, gives the same list on every
+provider (master ruling, option A).
+
+**What.** `ExchangeProvider.readMessage` (not for a draft read) fetches a `fileAttachment` whose content
+type begins `multipart/signed` (`isSignedMessageFile`; an `application/pkcs7-mime` p7m, encrypted or
+opaque-signed, is not one and stays a plain file) and parses it with `EmlParsing.parse`. Its files, the signature left out, are listed in its place at
+the top level as `<p7m id>|eml-nested|<i>`, with no `parentEmlSection`; no marker is added, since Graph's
+body is already the signed text. A tap fetches the p7m again and takes the file by index
+(`fetchAttachment`'s nested-section path), as for an `.eml`. An attached email among them has no body
+marker (markers are built only for a whole part), so `AttachmentListView.opensRenderedEmail` sends a tap
+on any `|eml-nested|` chip to the file path (its bytes, open or share), not the rendered-email sheet. A
+failed GET or bytes that do not parse leave the plain `smime.p7m` chip, as before.
+
+**Cost.** One GET of the whole signed email, all its files' bytes included, per body read of a signed
+Outlook email. Every path that reads a body through `ExchangeProvider.fetchMessage` pays it: opening the
+message, pull-to-refresh and a thread bubble's expansion (`AccountManager.fetchBody` ->
+`BodyFetchProcessor.fetchAndProcess`, whose read also feeds the opened message's AI pass; there is no
+separate AI read), the chat invite card and
+the AI's PDF tool when no body is stored (both through `fetchBody`), the active body prefetch
+(`ActiveBodyQueue`) and the background body backfill (`BackfillBodyQueue`), both through
+`fetchMessagesBatch`'s per-message loop, and the inbox snippet loader's network tier
+(`InboxViewModel`). Not paid by `fetchBackfillBatch` (catch-up and the backfill walk) or
+`fetchTextBodies`, which read no attachment list, nor by the extension. On top of the read: a signed
+invite (a `text/calendar` part inside the p7m) is listed with a compound section, so the render's
+on-demand ICS fetch is a second whole-p7m GET (and one more per ICS retry); and opening or forwarding
+one of its files fetches the whole p7m again unless that file is already cached for the message, so N
+files cost up to N downloads.
+
+**Known leftovers, no code (ruled 2026-12-08):**
+- The notification service extension (`GraphAPI.messageFull`) is unchanged: a body it stages lists the
+  plain `smime.p7m` chip, as before.
+- A signed email with no files of its own keeps the paperclip in the list: its `hasAttachments` comes
+  from Graph, which counts the p7m.
+- A p7m that does not parse stays a plain chip; there is no other fallback.
+- A signed Outlook message's attached email opens as a file, not rendered as on IMAP (rendering it needs
+  Graph's body shape for that case measured, and a merge of the marker into Graph's plain-text body;
+  ios#1826).

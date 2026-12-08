@@ -371,6 +371,34 @@ actor ExchangeProvider: EmailProvider {
                 continue
             }
 
+            // A signed email (`multipart/signed`): Exchange keeps its whole MIME as
+            // one file, `smime.p7m` (measured, memory 147). It is read whole here,
+            // as a file-uploaded `.eml` is, and its own files are listed in its
+            // place at the top level, the signature left out (`EmlParsing.parse`),
+            // so the list matches IMAP and Gmail; a tap resolves through the
+            // compound section. Graph's body already holds the signed text. When
+            // the bytes cannot be read or parsed it stays a plain file below.
+            if !forDraft, Self.isSignedMessageFile(att) {
+                do {
+                    let raw = try await fetchAttachment(messageId: id, attachmentId: att.id)
+                    if let parsed = EmlParsing.parse(rawBytes: raw) {
+                        for meta in parsed.nested {
+                            attachments.append(AttachmentInfo(
+                                filename: meta.filename,
+                                contentType: meta.contentType,
+                                section: EmlParsing.nestedSection(parent: att.id, index: meta.index),
+                                size: meta.size,
+                                encoding: nil
+                            ))
+                        }
+                        continue
+                    }
+                    if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Exchange] Failed to parse signed message \(att.id), listing it as a file") }
+                } catch {
+                    if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Exchange] Failed to fetch signed message \(att.id), listing it as a file: \(error)") }
+                }
+            }
+
             let draftName = forDraft ? DraftReadConfig.unnamedAttachmentFilename : nil
             if let name = (att.name?.isEmpty == false ? att.name : draftName) {
                 attachments.append(AttachmentInfo(
@@ -1257,6 +1285,12 @@ actor ExchangeProvider: EmailProvider {
     /// `$select` or not; an entry without one is not treated as a file.
     nonisolated static func isFileAttachment(_ att: GraphAttachmentMeta) -> Bool {
         (att.odataType ?? "").lowercased().contains("fileattachment")
+    }
+
+    /// Whether a Graph attachment is the file Exchange keeps a signed email in
+    /// (`smime.p7m`, content type `multipart/signed`; memory 147).
+    nonisolated static func isSignedMessageFile(_ att: GraphAttachmentMeta) -> Bool {
+        isFileAttachment(att) && (att.contentType ?? "").lowercased().hasPrefix("multipart/signed")
     }
 
     /// Pair local files with server attachments by name, one to one (two local
