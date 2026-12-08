@@ -53,6 +53,20 @@ extension ActiveAIQueue {
             try Self.restoreSummariesFromCache(headerIds: unsummarized, db: db)
         }) {
             rows = rows.map { restored[$0.id] ?? $0 }
+            if !restored.isEmpty {
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[ChatSummaries] restored \(restored.count) from cache")
+                }
+                // The open chat's view model re-reads a row only on this notification, as after
+                // every AI write: without it the restored summary reaches the chat only at its
+                // next open (#1838).
+                let restoredIds = Array(restored.keys)
+                await MainActor.run {
+                    for id in restoredIds {
+                        NotificationCenter.default.post(name: .messageDataDidChange, object: id)
+                    }
+                }
+            }
         }
         let position = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let fresh = rows.sorted { (position[$0.id] ?? 0) < (position[$1.id] ?? 0) }
