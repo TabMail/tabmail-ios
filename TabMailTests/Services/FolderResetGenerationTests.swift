@@ -641,7 +641,10 @@ struct FolderResetGenerationTests {
         }
         let folderId = env.inboxFolderId
         if !enqueuedBeforeReset { FolderResetGeneration.recordReset(folderId: folderId) }
-        #expect(vm.archive(env.headerId, stamp: vm.displayStamp), "fixture: the inbox did not record the gesture")
+        // The gesture carries the stamp of the read that put its row on screen:
+        // the list's own read before the bump, or (control) a read after it.
+        let shownStamp = enqueuedBeforeReset ? vm.displayStamp : FolderResetGeneration.current()
+        #expect(vm.archive(env.headerId, stamp: shownStamp), "fixture: the inbox did not record the gesture")
         if enqueuedBeforeReset { FolderResetGeneration.recordReset(folderId: folderId) }
         AccountManager.shared.enqueueHopHoldForTesting.withLock { $0 = nil }
         hopGate.finish()
