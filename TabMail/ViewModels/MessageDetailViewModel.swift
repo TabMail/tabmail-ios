@@ -502,12 +502,15 @@ final class MessageDetailViewModel {
     /// never asked for, because by construction they were shown a different
     /// message's row text and have no reason to notice.
     ///
-    /// Gates ONLY the mark-read, which is the sole durable mutation this view
-    /// performs WITHOUT a user gesture. Rendering is not gated: an opened message
-    /// is on screen for the user to see, and refusing to render would be a
-    /// regression with no C3 payoff. Every other action in this view (archive,
-    /// flag, move, reply) is a fresh gesture on the row the user is looking at,
-    /// not a re-resolution of a discarded proof.
+    /// Gates the open itself (`openAdmits`, tabmail-ios #1171): a proven mismatch
+    /// shows the open as gone (`refuseOpen`), also on Retry, and publishes no
+    /// header, body or thread for the replacement. Showing it would present
+    /// another email as the result the user tapped, and in a chat its thread's
+    /// automatic effects (members and copies marked read, summaries) would run on
+    /// that other thread. The mark-read is the sole durable mutation this view
+    /// performs WITHOUT a user gesture, so it checks the same witness. Every
+    /// other action in this view (archive, flag, move, reply) is a fresh gesture
+    /// on the row the user is looking at, not a re-resolution of a discarded proof.
     ///
     /// `nil` — no witness, or an opener that has none to give — keeps today's
     /// behaviour exactly; see `ExpectedMessageIdentity` for why that population
@@ -523,6 +526,45 @@ final class MessageDetailViewModel {
             BackgroundSyncLogger.logDebug("[DetailRender] mark-read REFUSED for \(header.id.prefix(40)): the row at this address is not the message the opening gesture proved (C3)")
         }
         return false
+    }
+
+    /// Whether `header` may be shown as this open (tabmail-ios #1171). False only on
+    /// a PROVEN different message: a different Message-ID, or a different proven
+    /// address epoch (`ExpectedMessageIdentity.matches`). A row with no Message-ID of
+    /// its own against a Message-ID witness proves nothing, so it still opens and
+    /// only its mark-read is refused (`markReadPermitted`, `IOS-SEARCH-003`).
+    private func openAdmits(_ header: MessageHeader) -> Bool {
+        guard let openIdentity, !openIdentity.matches(header) else { return true }
+        if case .rfc822 = openIdentity.witness,
+           MessageIdentity.comparableRfc822Identity(header.rfc822MessageId) == nil {
+            return true
+        }
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[DetailRender] open REFUSED \(header.id.prefix(40)): the row at this address is a different message than the opening gesture proved (C3)")
+        }
+        return false
+    }
+
+    /// Set once this open met a proven mismatch (`refuseOpen`). Every later
+    /// publish of the opened header, its body or its thread checks it, so nothing
+    /// brings the replacement back; `retryLoad` clears it to check again.
+    @ObservationIgnored private var openRefused = false
+
+    /// Show the open as gone (tabmail-ios #1171): the row at the opened address
+    /// is another email (a UIDVALIDITY reset re-seated the address between the
+    /// tap's proof and this read). Clears the header, body and thread, so a chat
+    /// has no members and none of its automatic thread effects (mark-read of
+    /// members and copies, summaries) run for the replacement's thread.
+    private func refuseOpen() {
+        openRefused = true
+        threadLoadGeneration += 1
+        bodyPollTask?.cancel()
+        message = nil
+        messageBody = nil
+        threadMessages = []
+        threadCopies = []
+        isLoading = false
+        messageNotFound = true
     }
 
     init(
@@ -636,7 +678,10 @@ final class MessageDetailViewModel {
                 self.pendingProviderTapId = providerId
                 self.pendingTapAccountId = tapAccountId
             }
-        } else if var m = stagedRowFallback(compositeId: messageId, exactOnly: true) {
+        } else if openIdentity == nil, var m = stagedRowFallback(compositeId: messageId, exactOnly: true) {
+            // A witnessed open (search) seeds nothing from the staged snapshot: its
+            // copy can differ from the durable row, and the mark-read fast path marks
+            // by id. Its durable row resolves in `loadBody`, through `openAdmits`.
             // exactOnly: this seed becomes `self.message`, which
             // markReadOnOpenIfNeeded can durably mark read BEFORE loadBody
             // re-resolves — never seed it from a folder-blind fuzzy match.
@@ -1069,7 +1114,7 @@ final class MessageDetailViewModel {
     /// can be frozen (same rationale as `adopt`).
     @MainActor
     private func seedFromStagedPublish() async {
-        guard message == nil else { return }
+        guard message == nil, !openRefused else { return }
         var seeded: MessageHeader?
         if let providerId = pendingProviderTapId {
             // Account-scoped, and FAILS CLOSED on a nil sentinel account: this
@@ -1084,6 +1129,8 @@ final class MessageDetailViewModel {
             }
             seeded = row?.toMessageHeader()
         } else {
+            // A witnessed open never seeds from staged rows (see `seedAtInit`).
+            guard openIdentity == nil else { return }
             // EXACT headerId match ONLY — deliberately NOT `stagedRowFallback`,
             // whose fuzzy accountId+messageId arm ignores folderPath: a normal
             // open of an IMAP Archive message (`acc:Archive:N`) in its skeleton
@@ -1222,7 +1269,8 @@ final class MessageDetailViewModel {
                     self.pendingRefreshIds.insert(updatedId)
                     return
                 }
-                if storedRowIsShownMessage(held: self.message, stored: updated) {
+                if !openRefused, openAdmits(updated),
+                   storedRowIsShownMessage(held: self.message, stored: updated) {
                     applyOverlay(to: &updated)
                     self.message = updated
                 }
@@ -1415,7 +1463,7 @@ final class MessageDetailViewModel {
     /// additionally freeze-gated at the `.nseMergeDidCommit` observer).
     @MainActor
     private func adopt(_ body: MessageBody, source: String, rid: String, mark: String) -> Bool {
-        guard messageBody == nil, !isRefetchingBody else { return false }
+        guard messageBody == nil, !isRefetchingBody, !openRefused else { return false }
         messageBody = body
         isLoading = false
         error = nil
@@ -1442,11 +1490,15 @@ final class MessageDetailViewModel {
     /// header-untouched contract is load-bearing for `refreshAfterMergeCommit`.
     @MainActor
     private func recoverHeaderIfMissing() async {
-        guard message == nil, pendingProviderTapId == nil else { return }
+        guard message == nil, pendingProviderTapId == nil, !openRefused else { return }
         guard var m = await resolveMessageAsync(compositeId: messageId) else { return }
         // Re-check across the await: a concurrent path (staged-publish seed,
         // merge-commit refresh) may have set the header while we read.
-        guard message == nil else { return }
+        guard message == nil, !openRefused else { return }
+        guard openAdmits(m) else {
+            refuseOpen()
+            return
+        }
         applyOverlay(to: &m)
         // Skeleton → content dissolve, same as loadBody/seedFromStagedPublish.
         withAnimation(Theme.detailContentDissolve) { message = m }
@@ -1524,6 +1576,7 @@ final class MessageDetailViewModel {
                 // ordered before body adoption so the adopt-and-return below cannot
                 // end the poll with a nil header (skeleton is gated on the header).
                 await self.recoverHeaderIfMissing()
+                if self.openRefused { return }
                 // Entry fast-path (shared with the `.nseMergeDidCommit` catch-up):
                 // the deep-link's own NSE merge usually wrote the body (durable or
                 // still-staged, ADR-IOS-049) before loadBody's task got cancelled
@@ -1544,6 +1597,7 @@ final class MessageDetailViewModel {
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled, let self else { return }
                 if self.message == nil { await self.recoverHeaderIfMissing() }
+                if self.openRefused { return }
                 guard self.messageBody == nil else {
                     // Body already landed (entry fast-path above, merge-commit
                     // catch-up, …): the poll's only remaining job is the header
@@ -1678,7 +1732,11 @@ final class MessageDetailViewModel {
                             #endif
                             return (body, header)
                         }
-                        guard !self.isRefetchingBody, let freshBody else { return false }
+                        guard !self.isRefetchingBody, !self.openRefused, let freshBody else { return false }
+                        if let freshHeader, !self.openAdmits(freshHeader) {
+                            self.refuseOpen()
+                            return true
+                        }
                         self.messageBody = freshBody
                         self.isLoading = false
                         self.error = nil
@@ -1787,6 +1845,7 @@ final class MessageDetailViewModel {
         defer { retryInFlight = false }
         loadBodyCalled = false
         messageNotFound = false
+        openRefused = false
         tapResolveTask = nil
         markReadOnOpenCalled = false
         await loadBody()
@@ -1928,6 +1987,7 @@ final class MessageDetailViewModel {
           }
             if !cancelledInitialRead, let msg { publishOpened(msg) }
         }
+        guard !openRefused else { return }
         if cancelledInitialRead {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled during initial DB read, deferring (body poll, or a chat's own reload)") }
             BootProfiler.mark("detail loadBody CANCELLED (initial read) → poll")
@@ -1951,6 +2011,7 @@ final class MessageDetailViewModel {
                 }
                 if let msg { publishOpened(msg) }
             }
+            guard !openRefused else { return }
         }
 
         guard let msg else {
@@ -2194,6 +2255,11 @@ final class MessageDetailViewModel {
                 #endif
                 return header
             }
+            guard !openRefused else { return }
+            if let postFetchHeader, !openAdmits(postFetchHeader) {
+                refuseOpen()
+                return
+            }
             if var refreshed = postFetchHeader {
                 applyOverlay(to: &refreshed)
                 message = refreshed
@@ -2202,6 +2268,7 @@ final class MessageDetailViewModel {
             }
             messageBody = try? await dbPool.pool.read { db in try MessageBody.fetchOne(db, key: postFetchId) }
         }
+        guard !openRefused else { return }
         // No thread read here: the open read the thread at once (above), and the body fetch writes no
         // other email and none of the thread's keys (ios#1757). New replies come in through sync's
         // merge refresh (`refreshAfterMergeCommit`).
@@ -2228,7 +2295,12 @@ final class MessageDetailViewModel {
     /// for UI state — the caller's `msg` stays DB-faithful so downstream
     /// fetchBody/processOpenedMessage use the real (unmoved) folderPath, not an
     /// optimistic overlay value. Called inside a display turn.
-    private func publishOpened(_ msg: MessageHeader) {
+    @discardableResult
+    private func publishOpened(_ msg: MessageHeader) -> Bool {
+        guard openAdmits(msg) else {
+            refuseOpen()
+            return false
+        }
         var displayMsg = msg
         applyOverlay(to: &displayMsg)
         if message == nil {
@@ -2239,9 +2311,11 @@ final class MessageDetailViewModel {
         } else {
             message = displayMsg
         }
+        return true
     }
 
     func refetchBody() async {
+        guard !openRefused else { return }
         isRefetchingBody = true
         defer { isRefetchingBody = false }
         let rid = resolvedId
@@ -2274,10 +2348,15 @@ final class MessageDetailViewModel {
                 return msg
             }
             guard var msg = read else { return nil }
+            guard openAdmits(msg) else {
+                refuseOpen()
+                return nil
+            }
             applyOverlay(to: &msg)
             message = msg
             return msg
         }
+        guard !openRefused else { return }
         guard let msg = resolved else {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Refetch] Message not found after resolve") }
             messageNotFound = true
@@ -2973,6 +3052,7 @@ final class MessageDetailViewModel {
     /// `markReadOnOpenIfNeeded`'s fallback read and publish, inside a display
     /// turn (#992): a refresh that read newer data publishes after this one.
     private func markReadResolvedInDisplayTurn() async {
+        guard !openRefused else { return }
         let resolved = await readUntilSettled { () -> MessageHeader? in
             let msg = await resolveMessageAsync(compositeId: messageId)
             #if DEBUG
@@ -2987,6 +3067,10 @@ final class MessageDetailViewModel {
         // answer "what is at (or near) this address now", never "is this the
         // message that was proved". Refuse rather than mutate; the message stays
         // unread and reopening it heals.
+        guard openAdmits(msg) else {
+            refuseOpen()
+            return
+        }
         guard markReadPermitted(for: msg), !shownRowWasReset(msg) else { return }
         // Layer any concurrent pending mutations (e.g. user just flagged this
         // message in another view before init's resolve raced through nil) on
@@ -3246,7 +3330,7 @@ final class MessageDetailViewModel {
         let pool = dbPool
         let scan = Task { await self.inDisplayTurn {
             // A newer scan is queued behind this one and reads later: skip.
-            guard generation == self.threadLoadGeneration, let msg = self.message else { return }
+            guard generation == self.threadLoadGeneration, !self.openRefused, let msg = self.message else { return }
             // Every way out of this scan ends a read, the applied ones and the failed ones alike.
             defer { self.threadReadEnded = true }
             // Probe the DB for *any* messages that could plausibly be thread-related,
@@ -3306,6 +3390,9 @@ final class MessageDetailViewModel {
                 // No ordering guard here: the display turn orders this publish
                 // after every earlier read, so a stale result cannot land over a
                 // newer one (#992). Empty→empty is a no-op for display.
+                // A refusal can land during the scan's read (the poll's header
+                // recovery runs outside display turns): publish nothing for it.
+                guard !self.openRefused else { return }
                 if results.isEmpty && self.threadMessages.isEmpty
                     && copies.isEmpty && self.threadCopies.isEmpty {
                     self.hasLoadedThread = true

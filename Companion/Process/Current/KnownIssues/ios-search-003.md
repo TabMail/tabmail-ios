@@ -1,3 +1,6 @@
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+> **AMENDMENT (2026-12-08, tabmail-ios #1171) — rendering is now gated on a PROVEN mismatch.** `MessageDetailViewModel.openAdmits` refuses the open itself (shown as gone, also on Retry; no header, body or thread is published, so a chat runs no thread effects) when the row at the address has a different Message-ID, or a different proven epoch under the epoch witness. This supersedes the body's "Rendering is deliberately NOT gated". The accepted residual below now holds for its ABSENT half only: a live row with no Message-ID of its own against a Message-ID witness proves nothing, still opens unread (`markReadPermitted`); a row whose Message-ID DIFFERS is shown as gone. Pinned by `SearchOpenRefusalTests`.
+<!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-SEARCH-003
 
 > Routed from `KNOWN_ISSUES.md` line 154 during the 2026-08-09 hierarchy split. The exact pre-split source is hash-pinned in [`known-issues-pre-hierarchy-2026-08-09.txt`](../../History/KnownIssues/known-issues-pre-hierarchy-2026-08-09.txt) (`SHA-256 dfa31256dfc43d25d741408ed6e33e2e58ae9984d7cc825a2d59c6c1ae1b6535`).
