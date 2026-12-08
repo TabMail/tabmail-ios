@@ -823,7 +823,8 @@ struct NSEGradualMergeTests {
         try stageHeaderRow(q)
         try stageBodyRow(q)
         await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
-        let opened = try #require(try await pool.read { try MessageHeader.fetchOne($0, key: headerId()) })
+        let stored = try await pool.read { try MessageHeader.fetchOne($0, key: headerId()) }
+        let opened = try #require(stored)
         #expect(opened.summaryBlurb == nil)
 
         // The email is open before the NSE's AI lands, as in a chat opened while it still works.
@@ -834,13 +835,16 @@ struct NSEGradualMergeTests {
         try stageSummaryOnly(q)
         await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
         try await waitUntil { vm.message?.summaryBlurb == "A short summary" }
-        #expect(vm.message?.summaryBlurb == "A short summary", "the open view shows the merged summary without a reopen")
-        #expect(vm.message?.actionTag == nil)
+        let shownSummary = vm.message?.summaryBlurb
+        #expect(shownSummary == "A short summary", "the open view shows the merged summary without a reopen")
+        let actionBefore = vm.message?.actionTag
+        #expect(actionBefore == nil)
 
         try stageAIRow(q, action: "reply")
         await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
         try await waitUntil { vm.message?.actionTag == .reply }
-        #expect(vm.message?.actionTag == .reply, "the open view shows the merged action without a reopen")
+        let shownAction = vm.message?.actionTag
+        #expect(shownAction == .reply, "the open view shows the merged action without a reopen")
     }
 
     @Test("A re-merge that changes no summary or action posts no row change (#1840)")
@@ -853,20 +857,80 @@ struct NSEGradualMergeTests {
         }
         let (path, q) = try makeStagingFile(in: dir)
         ownedQueues.append(q)
+        let unchangedId = headerId("msg-1")
+        let changedId = headerId("msg-2")
+
+        try stageHeaderRow(q, messageId: "msg-1")
+        try stageHeaderRow(q, messageId: "msg-2")
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        try stageSummaryOnly(q, messageId: "msg-1")
+        let first = DataChangeRecorder()
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        try await waitUntil { first.ids.contains(unchangedId) }
+        let firstPosts = first.ids.filter { $0 == unchangedId }.count
+        #expect(firstPosts == 1, "the merge that writes the summary announces it once")
+        // The summary-only row is kept (not terminal), so the next wake merges it again.
+        let kept = try stagingRowExists(q, messageId: "msg-1")
+        #expect(kept)
+
+        // The next wake: msg-1 merges again unchanged (the stage memo is cleared so its savepoint
+        // really runs), and msg-2's summary lands. Both posts come from the same task, so once
+        // msg-2's has arrived, a post for msg-1 would have too.
+        NSEDataBridge.resetStageMemoForTesting()
+        try stageSummaryOnly(q, messageId: "msg-2")
+        let again = DataChangeRecorder()
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        try await waitUntil { again.ids.contains(changedId) }
+        let changedAnnounced = again.ids.contains(changedId)
+        #expect(changedAnnounced, "the row whose summary changed is announced")
+        let unchangedAnnounced = again.ids.contains(unchangedId)
+        #expect(!unchangedAnnounced, "an unchanged re-merge of a row posts nothing")
+    }
+
+    /// Set from the merge's task when it returns; the main actor waits on it without yielding.
+    final class MergeDone: @unchecked Sendable {
+        private let semaphore = DispatchSemaphore(value: 0)
+
+        func signal() { semaphore.signal() }
+
+        /// Blocks the calling thread (the test's main actor) until `signal` or `seconds` pass.
+        /// Synchronous on purpose: the caller must not yield the main actor while it waits.
+        func waitHoldingTheCaller(seconds: Double) -> Bool {
+            semaphore.wait(timeout: .now() + seconds) == .success
+        }
+    }
+
+    @Test("The merge returns while the main actor is held: its post never makes it wait (#1840)")
+    func mergeNeverWaitsForTheMainActor() async throws {
+        let (dir, pool, previous) = try makeAppDatabase()
+        var ownedQueues: [DatabaseQueue] = []
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pools: [pool], queues: ownedQueues, directory: dir)
+        }
+        let (path, q) = try makeStagingFile(in: dir)
+        ownedQueues.append(q)
 
         try stageHeaderRow(q)
         await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
         try stageSummaryOnly(q)
-        let first = DataChangeRecorder()
-        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
-        try await waitUntil { first.ids.contains(headerId()) }
-        #expect(first.ids.filter { $0 == headerId() }.count == 1, "the merge that writes the summary announces it once")
-        // The summary-only row is kept (not terminal), so the next wake merges it again unchanged.
-        #expect(try stagingRowExists(q) == true)
+        let changes = DataChangeRecorder()
 
-        let again = DataChangeRecorder()
-        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(!again.ids.contains(headerId()), "an unchanged re-merge posts nothing")
+        // A merge that announces a summary, started off the main actor while the main actor is
+        // held: a merge that waited on the main actor for its post could not return until it is
+        // released.
+        let done = MergeDone()
+        let merge = Task.detached {
+            await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+            done.signal()
+        }
+        let returned = done.waitHoldingTheCaller(seconds: 5)
+        #expect(returned, "the merge returned while the main actor was held")
+        await merge.value
+
+        // Once the main actor is free, the post arrives.
+        try await waitUntil { changes.ids.contains(headerId()) }
+        let announced = changes.ids.contains(headerId())
+        #expect(announced)
     }
 }
