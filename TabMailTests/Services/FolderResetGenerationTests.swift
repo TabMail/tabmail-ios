@@ -21,13 +21,13 @@ import Testing
 @MainActor
 struct FolderResetGenerationTests {
 
-    private static let oldEpoch = 810_001
-    private static let newEpoch = 810_002
-    nonisolated private static let uid = 101
-    private static let shownRfc = "shown-101@example.com"
-    private static let replacementRfc = "replacement-101@example.com"
+    static let oldEpoch = 810_001
+    static let newEpoch = 810_002
+    nonisolated static let uid = 101
+    static let shownRfc = "shown-101@example.com"
+    static let replacementRfc = "replacement-101@example.com"
 
-    private struct Env {
+    struct Env {
         let pool: DatabasePool
         let dir: URL
         let previous: AppDatabase?
@@ -81,7 +81,7 @@ struct FolderResetGenerationTests {
         }
     }
 
-    private func makeEnv(
+    func makeEnv(
         accountId: String, shownHasRfc: Bool = true, writeFailure: OneShotWriteFailure? = nil,
         archive: [FakeIMAPServer.Message] = [], trash: [FakeIMAPServer.Message] = []
     ) throws -> Env {
@@ -132,7 +132,7 @@ struct FolderResetGenerationTests {
         return Env(pool: pool, dir: dir, previous: previous, server: server, accountId: accountId)
     }
 
-    private func finish(_ env: Env) async {
+    func finish(_ env: Env) async {
         await AccountManager.shared.unregisterProviderForTesting(accountId: env.accountId)
         env.server.stop()
         InstalledTestDatabaseLifetime.finish(previous: env.previous, pool: env.pool, directory: env.dir)
@@ -144,7 +144,7 @@ struct FolderResetGenerationTests {
     /// Runs `body` in a new environment and awaits `finish` on every way out, a throw included,
     /// so a failed reset or wire check never leaves the installed database or the fake server
     /// behind for the next test.
-    private func withEnv(
+    func withEnv(
         accountId: String, shownHasRfc: Bool = true, trash: [FakeIMAPServer.Message] = [],
         _ body: (Env) async throws -> Void
     ) async throws {
@@ -158,12 +158,12 @@ struct FolderResetGenerationTests {
         await finish(env)
     }
 
-    private func clearOverlay() {
+    func clearOverlay() {
         let snapshot = AccountManager.shared.snapshotOverlay()
         AccountManager.shared.removeOverlayEntries(ids: Array(snapshot.keys))
     }
 
-    private func connectedProvider(_ env: Env) async throws -> IMAPProvider {
+    func connectedProvider(_ env: Env) async throws -> IMAPProvider {
         let provider = IMAPProvider(
             host: "127.0.0.1", port: env.server.port,
             username: env.server.username, password: env.server.password,
@@ -173,7 +173,7 @@ struct FolderResetGenerationTests {
     }
 
     /// The real reaction, with a connected provider for the account.
-    private func runReset(_ env: Env) async throws {
+    func runReset(_ env: Env) async throws {
         let provider = try await connectedProvider(env)
         await TestProviderRegistry.withRegisteredProvider(accountId: env.accountId, provider: provider) {
             await AccountManager.shared.runUidValidityResetReaction(accountId: env.accountId, folderPath: "INBOX")
@@ -183,7 +183,7 @@ struct FolderResetGenerationTests {
 
     /// Drains the local write queue and then the durable queue to the fake
     /// server, so an admitted move reaches the wire.
-    private func drainToWire(_ env: Env) async throws {
+    func drainToWire(_ env: Env) async throws {
         await AccountManager.shared.awaitWriteQueueDrain()
         let provider = try await connectedProvider(env)
         await AccountManager.shared.registerProviderForTesting(accountId: env.accountId, provider: provider)
@@ -197,17 +197,17 @@ struct FolderResetGenerationTests {
         try? await provider.disconnect()
     }
 
-    private func row(_ env: Env) async throws -> MessageHeader? {
+    func row(_ env: Env) async throws -> MessageHeader? {
         try await env.pool.read { try MessageHeader.fetchOne($0, key: env.headerId) }
     }
 
-    private func ops(_ env: Env) async throws -> [PendingOperation] {
+    func ops(_ env: Env) async throws -> [PendingOperation] {
         try await env.pool.read { try PendingOperation.fetchAll($0) }
     }
 
     /// Non-vacuity of every refusal: the reset really re-seated a different
     /// email at the shown id, under the new epoch the epoch check accepts.
-    private func expectReseated(_ env: Env) async throws {
+    func expectReseated(_ env: Env) async throws {
         let reseated = try #require(try await row(env), "the resync did not re-seat UID \(Self.uid)")
         #expect(reseated.rfc822MessageId?.contains(Self.replacementRfc) == true,
                 "fixture: the row at the shown id is not the replacement")
@@ -217,7 +217,7 @@ struct FolderResetGenerationTests {
                 "fixture: the replacement does not carry the live epoch, so the epoch check alone would refuse it")
     }
 
-    private func inboxUids(_ env: Env) -> [Int] {
+    func inboxUids(_ env: Env) -> [Int] {
         env.server.snapshotMessagesWithFlags(in: "INBOX").map(\.message.uid)
     }
 

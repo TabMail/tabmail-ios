@@ -1,0 +1,46 @@
+# IOS-IMAP-017
+
+- Register classification: `accepted`
+- New post-freeze record (2026-12-08) added through the amendment surface; no row in the
+  hash-pinned archive and therefore no original row hash.
+
+## Status
+
+📋 **ACCEPTED LIMITATION (2026-12-08, #414, #417).** A gesture on an email a screen showed before its
+IMAP folder's UIDVALIDITY reset never reaches the different email the resync puts at the same id
+(ADR-IOS-115). Every screen binds the folder-reset stamp of the view the user acted on: the list's
+stamp from before its last full read, the Move and label sheets' from when they opened, the email
+view's and the chat's from when they opened. The cases below fail closed: the gesture does nothing,
+and one ordinary gesture after the screen reads the folder again works.
+
+## Subsystem and search terms
+
+IMAP; iCloud; UIDVALIDITY reset; `FolderResetGeneration`; `gestureStamp`; `InboxViewModel.displayStamp`;
+`MessageDetailViewModel.openStamp`; `shownRowWasReset`; `UserLabelMenuModel.resetStamp`; InboxView
+`sheetStamp`; `.messageMovesRefused`; `restoreRefusedMoves`; refused gesture; re-seated id; held-open
+email view; chat; Move sheet; label sheet; ADR-IOS-115; ADR-IOS-049; IOS-EPOCH-001 D6(a);
+`GestureProducerStampFenceTests`.
+
+## The behaviour
+
+1. **An email view or chat held open across a reset refuses every gesture on its rows until it is
+   reopened.** The reset renumbers the whole folder, so every row the view holds may now name a
+   different email; the view checks its open stamp in memory when the gesture is made and records
+   nothing. Nothing changes on screen: no flip, no relabelled card, and the view does not close
+   (IOS-EPOCH-001 D6(a): no dialog, no toast). Reopening the email reads it again and acts normally.
+2. **A list row loaded by an incremental read** (older mail on scroll, an Undo re-insert, a staged
+   arrival, an AI refresh) after a reset, but before the list's next full read, refuses the same way
+   until that read. Incremental reads never raise the list's stamp, so a row they add can only be
+   refused, never admitted against a replacement.
+3. **A read, flag or tag in the email view or chat whose queued write runs after a reset it was
+   recorded before** (only past the reset's bounded write-queue barrier) is refused at admission,
+   and the email view keeps showing the flip until it is reopened: no refusal signal reaches it, and
+   its re-read of the row keeps the held row because a different email is now stored under the id
+   (ADR-IOS-049). A refused move in the same window puts the card back (`.messageMovesRefused`), and
+   the list refreshes a refused read, flag or tag from the database.
+
+## Why accepted
+
+Each case only refuses, never mutates the wrong email (C3 stays closed), and a reopen or the list's
+next full read recovers it. A refusal signal for read, flag and tag (case 3) would add a notification
+and a handler in each view model for a window the reset's barrier already narrows.

@@ -44,10 +44,7 @@ ambient: one stamp per operation, captured centrally, blind to nothing.
 `.messageMovesRefused`. A defect fails closed (only removes admissions). In memory is enough: no
 queued closure or surface survives a relaunch, and durable ops are covered by exit 4.
 
-**Open (part 2, after the chat-view rewrite of the same producers):** the inbox list
-(`displayStamp` captured before each full read), the Move and label sheets, the detail view
-(`openStamp`), and a lexical fence forcing every gesture producer through a stamp wrapper. Until
-then those surfaces are stamped at enqueue time and keep the pre-#414 exposure.
+**Part 2 (the screens):** done, see the amendment of 2026-12-08 below.
 
 **Amendment 2026-11-25 (#1139): the reset also forgets the folder's address links.**
 - *Context.* A provider-proven move leaves a process-local link from the old header id to the new
@@ -77,3 +74,36 @@ then those surfaces are stamped at enqueue time and keep the pre-#414 exposure.
     confirmation run).
 - *Keywords:* address handoff, handoff link, `predecessorHeaderIds`, `currentHeaderId(afterHandoffFrom:)`,
   `forgetAddressHandoffs`, UIDVALIDITY reset, re-seat.
+
+**Amendment 2026-12-08 (#414 part 2, #417): every screen binds the stamp of the view the user acted on.**
+- *Context.* Part 1 stamped a screen's gesture when it was enqueued. A screen shows rows it read
+  earlier, so a gesture made after a reset finished, on a row read before it, carried a stamp newer
+  than the reset and was admitted against the email the resync put at that id. The label sheet wrote
+  outside the write queue with no stamp at all (#417).
+- *Decision.* The stamp is taken before the read of what the screen shows, and every gesture of that
+  screen runs under it:
+  1. The inbox list: `InboxViewModel.displayStamp`, taken immediately before each full read and
+     assigned where that read is applied (never a max). Incremental reads never raise it. The list
+     enqueues and registers intents only through `enqueueAsShown` / `registerIntentAsShown`.
+     `markAllAsRead` stays unstamped: it reads its rows when it runs.
+  2. The Move and label sheets take the list's stamp when they open (InboxView `sheetStamp`), so a
+     list reload while they are open does not raise it. `UserLabelMenuModel` requires the stamp and
+     runs its admission write under it; from the email view it gets `openStamp`. This closes #417 by
+     the owner's answer A (reuse the reset stamp), not by a Message-ID map.
+  3. The email view and the chat: `MessageDetailViewModel.openStamp`, taken when the view model is
+     created, before it reads the email. Every gesture first checks it in memory
+     (`shownRowWasReset`, no database read): a row whose folder was reset since the view opened records
+     nothing, so the screen keeps the true state (IOS-EPOCH-001 D6(a): no dialog, no toast). A move
+     refused later, when its queued write runs, puts the card back (`.messageMovesRefused` →
+     `restoreRefusedMoves`).
+- *Deleted.* `InboxViewModel.removeUserLabel` (no production caller) and the tests that only
+  exercised it.
+- *Consequences.* Fail closed only. Residuals, IOS-IMAP-017: an email view held open across a reset
+  refuses until reopened; a list row loaded incrementally after a reset refuses until the next full
+  read; a read, flag or tag queued across the reset keeps its flip in the email view until reopened.
+- *Tests.* `FolderResetGenerationTests+Surfaces` (the real reaction and the wire oracle: every list
+  gesture on a stale row, every held surface, the list stamp taken before its read, the refused
+  card put back) and the source fence `GestureProducerStampFenceTests`.
+- *Keywords:* `displayStamp`, `openStamp`, `sheetStamp`, `resetStamp`, `enqueueAsShown`,
+  `registerIntentAsShown`, `shownRowWasReset`, `restoreRefusedMoves`, held surface, label sheet, Move
+  sheet, chat.

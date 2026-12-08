@@ -372,7 +372,7 @@ struct OutlookUserLabelMenuTests {
             name: "Receipts", isSystem: false)
         try await f.pool.writeWithoutTransaction { db in try label.insert(db) }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
 
         #expect(model.supportsRemoteUserLabels,
@@ -396,7 +396,7 @@ struct OutlookUserLabelMenuTests {
             name: "Receipts", isSystem: false)
         try await f.pool.writeWithoutTransaction { db in try label.insert(db) }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         #expect(model.supportsRemoteUserLabels == false)
         #expect(model.sortedLabels.isEmpty)
@@ -435,7 +435,7 @@ struct OutlookUserLabelMenuTests {
         defer { restore(f) }
 
         let header = try insertHeader(f, messageId: "graph-roundtrip-1")
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         #expect(await model.createAndApply(name: "Receipts"),
                 "creating a label on Outlook must succeed")
 
@@ -494,7 +494,7 @@ struct OutlookUserLabelMenuTests {
         defer { restore(f) }
 
         let header = try insertHeader(f, messageId: "42")
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         #expect(await model.createAndApply(name: "Receipts"))
 
         let rows = try await f.pool.read { db in try UserLabel.fetchAll(db) }
@@ -515,7 +515,7 @@ struct OutlookUserLabelMenuTests {
         defer { restore(f) }
 
         let header = try insertHeader(f, messageId: "43")
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         #expect(await model.createAndApply(name: "Receipts"),
                 "creating a label on iCloud needed a connected provider")
 
@@ -537,7 +537,7 @@ struct OutlookUserLabelMenuTests {
         defer { restore(f) }
 
         let header = try insertHeader(f, messageId: "gmail-offline-1")
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         #expect(await model.createAndApply(name: "Receipts") == false)
 
         let (rows, queued) = try await f.pool.read { db in

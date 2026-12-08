@@ -388,7 +388,7 @@ struct NeverDropExitClosureTests {
                 .insert(db)
         }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: storedHeader))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: storedHeader), resetStamp: FolderResetGeneration.current())
         model.supportsRemoteUserLabels = true
         let applied = await model.applyLabel(
             UserLabel(accountId: f.accountId, providerLabelId: "urgent", name: "Urgent", isSystem: false))

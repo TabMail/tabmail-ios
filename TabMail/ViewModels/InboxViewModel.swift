@@ -38,6 +38,11 @@ final class InboxViewModel {
         (@Sendable ([MessageHeader]) async -> Void)?
     >(nil)
 
+    /// Test-only interleaving seam: fires in `reloadMessages` after the read's
+    /// folder-reset stamp is taken and before the read, so a test can finish a
+    /// reset in between and pin that the stamp predates the read.
+    static var afterStampBeforeFullReadForTesting: (@MainActor () async -> Void)?
+
     #endif
 
     /// Short unique tag for this VM instance — used in logs to correlate
@@ -216,6 +221,15 @@ final class InboxViewModel {
     /// never subscribe to the folder VO. They construct, run loadInitialPage()
     /// (~5ms of wasted GRDB reads), then deinit silently.
     @ObservationIgnored private var hasStarted = false
+
+    /// The folder-reset stamp of the rows on screen (ADR-IOS-115): taken
+    /// immediately BEFORE the full read whose result the list shows, and
+    /// assigned where that result is applied (never a max: a stamp newer than
+    /// the read would admit a replacement the resync re-seated at a shown id).
+    /// Incremental reads (older pages, Undo and staged inserts, AI refreshes)
+    /// never raise it; rows they add only refuse until the next full read.
+    @ObservationIgnored private(set) var displayStamp = FolderResetGeneration.current()
+
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
@@ -993,7 +1007,9 @@ final class InboxViewModel {
         // (the reader reads `NSEDataBridge.latestStagedRows` directly), so the
         // explicit `insertStagedRows` re-seed that used to follow this fetch is
         // gone — the reader makes it redundant.
+        let readStamp = FolderResetGeneration.current()
         loadedMessages = fetchPage(before: nil)
+        displayStamp = readStamp
         loadedIds = Set(loadedMessages.map(\.id))
         hasMoreMessages = loadedMessages.count >= targetWindowSize
         // Full assign — no diff needed since the data set changed entirely
@@ -1045,6 +1061,12 @@ final class InboxViewModel {
         // bubble-lag cause. If this mark still fires ≥250ms post-fix, the READ itself
         // (not the merge) is slow — a distinct signal worth chasing.
         let tFetch = CFAbsoluteTimeGetCurrent()
+        // Taken BEFORE the read: a reset finishing during the read then refuses
+        // the rows it returns rather than admitting a replacement (ADR-IOS-115).
+        let readStamp = FolderResetGeneration.current()
+        #if DEBUG
+        await Self.afterStampBeforeFullReadForTesting?()
+        #endif
         let freshMessages = await fetchFullRange()
         let fetchMs = Int((CFAbsoluteTimeGetCurrent() - tFetch) * 1000)
         if fetchMs >= 250 {
@@ -1145,6 +1167,8 @@ final class InboxViewModel {
 
             loadedIds = Set(loadedMessages.map(\.id))
             hasMoreMessages = loadedMessages.count >= targetWindowSize
+            // The diff leaves exactly the rows this read returned on screen.
+            displayStamp = readStamp
         }
 
         let tDiff = CFAbsoluteTimeGetCurrent()
@@ -1993,6 +2017,27 @@ final class InboxViewModel {
     /// this returns false, or it vanishes forever with no undo entry (same
     /// defect class `archiveThread`'s skipped-ids contract guards against).
     @discardableResult
+    // MARK: - Gestures run under the stamp of the rows shown
+
+    /// Every list gesture enqueues through here, never through
+    /// `enqueueWriteFromSynchronousContext` directly (fenced by
+    /// `GestureProducerStampFenceTests`): the write queue records the bound
+    /// stamp, so an admission refuses a folder reset after the user's view of
+    /// the row was read (ADR-IOS-115). `stamp` is a sheet's own stamp, taken
+    /// when it opened; otherwise the list's.
+    private func enqueueAsShown(stamp: UInt64? = nil, _ work: @escaping @Sendable () async -> Void) {
+        FolderResetGeneration.$gestureStamp.withValue(stamp ?? displayStamp) {
+            manager.enqueueWriteFromSynchronousContext(work)
+        }
+    }
+
+    /// `registerGestureIntent` under the list's stamp; see `enqueueAsShown`.
+    private func registerIntentAsShown(id: String, _ intent: AccountManager.GestureIntent) {
+        FolderResetGeneration.$gestureStamp.withValue(displayStamp) {
+            manager.registerGestureIntent(id: id, intent)
+        }
+    }
+
     func archive(_ messageId: String) -> Bool {
         // The mark-as-read setting as it stands when the action starts (snapshot
         // settings at operation start): the overlay and the queued closure both use it.
@@ -2039,7 +2084,7 @@ final class InboxViewModel {
             originalFolderPath: message.folderPath,
             accountId: message.accountId, timestamp: Date()
         ))
-        manager.enqueueWriteFromSynchronousContext { [manager] in
+        enqueueAsShown { [manager] in
             // Read intent BEFORE the move, in this one closure — a move
             // changes the address the read op would have to name. See
             // `AccountManager.markReadBeforeRoleMove`.
@@ -2163,7 +2208,7 @@ final class InboxViewModel {
                     messages: [move.message]))
             }
         }
-        manager.enqueueWriteFromSynchronousContext { [manager, groups] in
+        enqueueAsShown { [manager, groups] in
             for group in groups {
                 // Read intent BEFORE the move — see `archive(_:)`. Only the
                 // members that are actually unread at execution time get it.
@@ -2255,7 +2300,7 @@ final class InboxViewModel {
             originalFolderPath: message.folderPath,
             accountId: message.accountId, timestamp: Date()
         ))
-        manager.enqueueWriteFromSynchronousContext { [manager] in
+        enqueueAsShown { [manager] in
             BackgroundSyncLogger.logInbox(
                 "[RoleActionTrace] vm action=delete phase=queuedClosure.begin "
                     + "id=\(actionId) source=\(message.folderPath) "
@@ -2508,7 +2553,7 @@ final class InboxViewModel {
         // synchronously and queues at most ONE write per open cycle, so N
         // rapid alternating toggles execute as ONE write of the FINAL
         // intent instead of N serial writes.
-        manager.registerGestureIntent(id: messageId, .isRead(target: newIsRead, baseline: snapshot.isRead))
+        registerIntentAsShown(id: messageId, .isRead(target: newIsRead, baseline: snapshot.isRead))
         rebuildDisplayGroups()
     }
 
@@ -2554,7 +2599,7 @@ final class InboxViewModel {
         }
 
         // FIFO write queue — ensures ordering with other actions
-        manager.enqueueWriteFromSynchronousContext { [manager] in
+        enqueueAsShown { [manager] in
             // On-screen ids: intent already established by the visualized
             // state — resolve headers and write unconditionally (writing
             // isRead=true to a row that's already true, or still lags to
@@ -2720,7 +2765,7 @@ final class InboxViewModel {
         }
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `toggleRead`'s doc comment.
-        manager.registerGestureIntent(id: messageId, .isFlagged(target: newFlagged, baseline: snapshot.isFlagged))
+        registerIntentAsShown(id: messageId, .isFlagged(target: newFlagged, baseline: snapshot.isFlagged))
         rebuildDisplayGroups()
     }
 
@@ -2735,140 +2780,17 @@ final class InboxViewModel {
         }
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `toggleRead`'s doc comment.
-        manager.registerGestureIntent(id: messageId, .actionTag(target: tag, baseline: snapshot.actionTag))
+        registerIntentAsShown(id: messageId, .actionTag(target: tag, baseline: snapshot.actionTag))
         rebuildDisplayGroups()
-    }
-
-    func removeUserLabel(_ label: UserLabel, from snapshot: MessageSnapshot) async {
-        // Look up full MessageHeader from DB for correct folderPath
-        guard let message = lookupMessage(snapshot.id) else { return }
-        let actionId = message.id
-        // Optimistic UI: remove label from the on-screen row. A refused or failed
-        // write RECONCILES from the database (see `reconcileUserLabels`) — the
-        // whole-array snapshot this used to capture is not restorable correctly
-        // under concurrent gestures.
-        if let idx = loadedMessages.firstIndex(where: { $0.id == actionId }) {
-            loadedMessages[idx].userLabels.removeAll { $0.id == label.id }
-        }
-        // Persist + queue
-        do {
-            let admitted = try await AppDatabase.dbPool.write { db -> Bool in
-                // T1.3 — on IMAP a user label is a keyword STORE resolved by UID, so
-                // an unknown folder epoch fails closed. Refuse before the local
-                // delete so neither half lands.
-                guard try !AccountManager.newGestureRefusedForUnknownEpoch(
-                    accountId: message.accountId, folderPath: message.folderPath, db: db) else { return false }
-                // 🚨 ADMIT THROUGH THE PROVIDER-ADDRESS PREDICATE (audit A-6).
-                // `stableId` is an rfc822 Message-ID on IMAP and carried no epoch,
-                // so the drain's checkpoint A could only refuse this op: the label
-                // vanished from the row, the op was written, and no drain ever
-                // executed it. ⚠ CORRECTED (audit round 2): this said "the very
-                // next drain deleted it unexecuted", which was checkpoint A's
-                // behaviour when the defect shipped. It now SKIPS rather than
-                // deletes, so today the same shape leaves a permanently
-                // unclaimable row instead of vanishing. Admitting the same way every other
-                // ordinary action does records the provider's native address and
-                // the epoch that proved it.
-                guard let admission = try AccountManager.admittedOrdinaryActionTargets(
-                    [message], accountId: message.accountId,
-                    folderPath: message.folderPath, db: db) else { return false }
-                try MessageUserLabel
-                    .filter(Column("messageId") == actionId && Column("userLabelId") == label.id)
-                    .deleteAll(db)
-                // 🚨 `providerLabelId`, NEVER `id` — THIS VALUE GOES ON THE WIRE.
-                // The drain hands `PendingOperation.userLabelId` straight to the
-                // provider as a raw argument (Gmail `removeLabelIds:`, IMAP
-                // `STORE -FLAGS (<keyword>)`), and `UserLabel.id` is the
-                // account-prefixed surrogate (D10 / `IOS-LABEL-001`). See
-                // `UserLabelMenuModel.applyLabel` for why a prefixed value is not
-                // merely a failure: Gmail refuses it with `"Invalid label"`, and
-                // the op retries until the counted failure limit retires it with
-                // an error, without the label ever being removed.
-                var op = PendingOperation(
-                    type: .removeUserLabel,
-                    messageIds: admission.providerIds,
-                    accountId: message.accountId,
-                    folderPath: message.folderPath,
-                    userLabelId: label.providerLabelId,
-                    observedUidValidity: admission.observedUidValidity
-                )
-                try op.insert(db)
-                return true
-            }
-            // A refusal queued nothing and changed no row. Leaving the optimistic
-            // removal in place would show the label as gone forever while it is still
-            // applied in the database — a phantom success.
-            guard admitted else {
-                reconcileUserLabels(forMessageId: actionId)
-                return
-            }
-            NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
-            await AccountManager.shared.drainPendingQueue()
-            // Also on the admitted path, for the convergence reason stated on
-            // `UserLabelMenuModel`: reconciling only on refusal leaves a stale row
-            // standing whenever the LAST overlapping gesture to finish was admitted.
-            reconcileUserLabels(forMessageId: actionId)
-        } catch {
-            reconcileUserLabels(forMessageId: actionId)
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[InboxViewModel] removeUserLabel failed: \(error)") }
-        }
-    }
-
-    /// Re-derive a message's on-screen label set from the DATABASE after a write
-    /// that was refused or failed. No-op when the row has since left the list.
-    ///
-    /// 🚨 It RECONCILES; it does not restore a snapshot. The predecessor captured
-    /// the whole `userLabels` array before the await and assigned it back, which
-    /// composes wrongly the moment two label gestures overlap on the same row:
-    /// the second gesture's "previous" array is the FIRST gesture's unpersisted
-    /// optimistic state, so restoring it re-publishes a state that was never
-    /// durable and can leave the row disagreeing with `messageUserLabel` in either
-    /// direction. Undoing each gesture's own delta has the same flaw for the same
-    /// reason. Reading the join rows is the only formulation whose result does not
-    /// depend on what any gesture happened to observe — see
-    /// `UserLabelMenuModel`'s doc comment, which states the same invariant for the
-    /// menu's checkmarks.
-    ///
-    /// Re-finds by id rather than reusing a captured index: the array can be
-    /// rebuilt across an await.
-    ///
-    /// **The `dbPool.read` here is SYNCHRONOUS on the MainActor, deliberately**
-    /// (audit round 8 raised it against Resilience Rule 1). Making it `async`
-    /// would put a suspension point between the read and the assignment, and the
-    /// whole value of this function is that those two are ATOMIC: nothing can
-    /// interleave, so whichever overlapping gesture completes LAST leaves
-    /// `loadedMessages` equal to the durable truth. With an await in the middle,
-    /// two reconciles can read in one order and write in the other, and the older
-    /// read can land last — which is exactly the compose-wrongly failure the
-    /// snapshot restore this replaced had, in a new costume. The read itself is
-    /// one lookup on `messageUserLabel`'s composite primary key
-    /// `(messageId, userLabelId)` — leading-column indexed, a handful of rows —
-    /// on a path that has just awaited `drainPendingQueue`. Same reasoning and
-    /// same shape as `UserLabelMenuModel.reconcileAppliedIdsFromDatabase` and
-    /// `loadLabels`. (This list used to name `resolvedFolderPath` too; T4.V13
-    /// deleted that helper — `applyLabel`/`removeLabel` now resolve the header
-    /// inside their own admission write transaction instead.) If this ever has
-    /// to go async, the
-    /// atomicity has to be restored some other way (a generation token on the
-    /// row, or reconciling under a serialising actor) — not dropped.
-    private func reconcileUserLabels(forMessageId id: String) {
-        guard let idx = loadedMessages.firstIndex(where: { $0.id == id }) else { return }
-        do {
-            let labels = try AppDatabase.dbPool.read { db in
-                try UserLabelStore.labelsForMessage(id, in: db)
-            }
-            loadedMessages[idx].userLabels = labels
-        } catch {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[InboxViewModel] reconcileUserLabels failed for \(id): \(error)") }
-        }
     }
 
     /// Returns false when nothing was recorded (lookup miss) — callers
     /// (InboxView's move-sheet site) MUST NOT leave the row hidden when this
     /// returns false, or it vanishes forever with no undo entry. Same contract
     /// and same defect class as `archive(_:)`; see its doc comment.
+    /// `stamp` is the Move sheet's, taken when it opened on this row.
     @discardableResult
-    func move(_ messageId: String, toFolderPath: String) -> Bool {
+    func move(_ messageId: String, toFolderPath: String, stamp: UInt64? = nil) -> Bool {
         guard let message = lookupMessage(messageId) else {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] ViewModel.move — lookupMessage FAILED for id=\(messageId)") }
             return false
@@ -2892,7 +2814,7 @@ final class InboxViewModel {
             originalFolderPath: message.folderPath,
             accountId: message.accountId, timestamp: Date()
         ))
-        manager.enqueueWriteFromSynchronousContext { [manager] in
+        enqueueAsShown(stamp: stamp) { [manager] in
             await manager.move([message], to: toFolderPath)
             manager.releaseOverlayEntry(id: actionId)
         }
@@ -2917,8 +2839,11 @@ final class InboxViewModel {
     /// optimistically hides every member BEFORE calling this, so it MUST
     /// un-hide exactly the ids returned here or those rows vanish forever with
     /// no undo entry. See `archiveThread`'s doc comment for the full contract.
+    /// `stamp` is the Move sheet's, taken when it opened on this thread.
     @discardableResult
-    func moveThread(_ messageIds: [String], toFolderPath: String, accountId: String) -> [String] {
+    func moveThread(
+        _ messageIds: [String], toFolderPath: String, accountId: String, stamp: UInt64? = nil
+    ) -> [String] {
         let resolved = messageIds.compactMap { requestedId in
             lookupMessage(requestedId).map {
                 (requestedId: requestedId, message: $0)
@@ -2959,7 +2884,7 @@ final class InboxViewModel {
             timestamp: Date()) {
             UndoService.shared.push(undo)
         }
-        manager.enqueueWriteFromSynchronousContext { [manager] in
+        enqueueAsShown(stamp: stamp) { [manager] in
             await manager.move(messages, to: toFolderPath)
             for id in compositeIds { manager.releaseOverlayEntry(id: id) }
         }

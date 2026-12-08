@@ -618,7 +618,7 @@ struct UserLabelWireValueTests {
 
         // No provider is registered, so the inline drain finds nothing to execute
         // and the queued row survives for inspection.
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         model.supportsRemoteUserLabels = true
         #expect(await model.applyLabel(label), "the gesture must be admitted on Gmail")
 
@@ -666,7 +666,7 @@ struct UserLabelWireValueTests {
             accountId: f.accountId, providerLabelId: "Label_42", name: "Receipts", isSystem: false)
         try await f.pool.writeWithoutTransaction { db in try label.insert(db) }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         model.supportsRemoteUserLabels = true
         #expect(await model.applyLabel(label))
         await AccountManager.shared.drainPendingQueue()
@@ -714,7 +714,7 @@ struct UserLabelWireValueTests {
             accountId: f.accountId, providerLabelId: "urgent", name: "Urgent", isSystem: false)
         try await f.pool.writeWithoutTransaction { db in try label.insert(db) }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         model.supportsRemoteUserLabels = true
         #expect(await model.applyLabel(label))
         await AccountManager.shared.drainPendingQueue()

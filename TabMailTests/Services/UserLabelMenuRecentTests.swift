@@ -272,7 +272,7 @@ struct UserLabelMenuStampTests {
         let labels = try insertLabels(f, ["Gamma", "Alpha", "Beta"])
         let gamma = labels[0]
 
-        let first = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let first = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         first.loadLabels()
         #expect(first.recentLabels.isEmpty)
         let before = Date()
@@ -287,7 +287,7 @@ struct UserLabelMenuStampTests {
         #expect(atTheGesture, "the label's time \(stamp) is not the gesture's")
         #expect(first.recentLabels.isEmpty, "the open sheet re-sorted under the user's finger")
 
-        let next = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let next = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         next.loadLabels()
         let recent = next.recentLabels.map(\.name)
         let all = next.sortedLabels.map(\.name)
@@ -308,7 +308,7 @@ struct UserLabelMenuStampTests {
             try MessageUserLabel(messageId: headerId, userLabelId: workId).insert(db)
         }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         let admitted = await model.removeLabel(work)
         #expect(admitted)
@@ -324,7 +324,7 @@ struct UserLabelMenuStampTests {
             defer { restore(caldav) }
             let header = try insertHeader(caldav, messageId: "caldav-recent-1")
             let work = try insertLabels(caldav, ["Work"])[0]
-            let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+            let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
             let admitted = await model.applyLabel(work)
             #expect(admitted == false)
             let stamped = try times(caldav)
@@ -335,7 +335,7 @@ struct UserLabelMenuStampTests {
         defer { restore(outlook) }
         let header = try insertHeader(outlook, messageId: "graph-gone-1")
         let work = try insertLabels(outlook, ["Work"])[0]
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         let headerId = header.id
         try await outlook.pool.write { db in _ = try MessageHeader.deleteOne(db, key: headerId) }
         let admitted = await model.applyLabel(work)
@@ -352,7 +352,7 @@ struct UserLabelMenuStampTests {
         let header = try insertHeader(f, messageId: "graph-create-1")
         _ = try insertLabels(f, ["Alpha", "Gamma"])
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         let created = await model.createAndApply(name: "Beta")
         #expect(created)
@@ -372,7 +372,7 @@ struct UserLabelMenuStampTests {
         #expect(labels.count == 5)
         guard labels.count == 5 else { return }
 
-        let fresh = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let fresh = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         fresh.loadLabels()
         let none = fresh.rows(searchText: "")
         let noneList = none.list.map(\.name)
@@ -386,7 +386,7 @@ struct UserLabelMenuStampTests {
             try UserLabelStore.recordUse(of: alphaId, at: hoursAgo(2), in: db)
             try UserLabelStore.recordUse(of: gammaId, at: hoursAgo(1), in: db)
         }
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
 
         let open = model.rows(searchText: "")

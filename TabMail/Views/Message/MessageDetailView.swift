@@ -418,7 +418,7 @@ struct MessageDetailView: View {
             }
         }
         .sheet(item: $labelMenuMessage) { msg in
-            UserLabelMenuView(messageSnapshot: MessageSnapshot(from: msg))
+            UserLabelMenuView(messageSnapshot: MessageSnapshot(from: msg), resetStamp: viewModel.openStamp)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }

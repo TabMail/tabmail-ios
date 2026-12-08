@@ -186,6 +186,11 @@ struct InboxView: View {
     /// Set when the user taps Move on a collapsed thread row — moves every member
     /// as one grouped action (single undo entry), mirroring archive/delete-thread.
     @State private var moveThreadGroup: ThreadGroup?
+    /// The list's folder-reset stamp when the open Move or label sheet was
+    /// opened (ADR-IOS-115). Those sheets outlive a list reload, so their
+    /// gestures run under this, never under the list's later stamp. Set only by
+    /// `openMoveSheet` and `openLabelSheet`.
+    @State private var sheetStamp: UInt64 = 0
     @State private var chatExpanded = false
     /// The tutorial coach card's height: the list and the expanded chat keep
     /// clear of it.
@@ -941,7 +946,7 @@ struct InboxView: View {
             SearchView(folders: folders, scopeTitle: title)
         }
         .sheet(item: $labelMenuMessage) { message in
-            UserLabelMenuView(messageSnapshot: message)
+            UserLabelMenuView(messageSnapshot: message, resetStamp: sheetStamp)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -1316,7 +1321,7 @@ struct InboxView: View {
                 .popoverTip(group.id == visibleGroups.first?.id ? SwipeActionsTip() : nil, arrowEdge: .top)
                 .contextMenu {
                     Button {
-                        labelMenuMessage = snapshot
+                        openLabelSheet(snapshot)
                     } label: {
                         SwiftUI.Label("Manage Labels...", systemImage: "tag")
                     }
@@ -1397,9 +1402,9 @@ struct InboxView: View {
                         .tint(Theme.accent)
                         RestrictedMailActionButton(isRestricted: moveSwipeIsInert) {
                             if group.isThread && !isExpanded {
-                                moveThreadGroup = group
+                                openMoveSheet(thread: group)
                             } else {
-                                moveMessageId = snapshot.id
+                                openMoveSheet(messageId: snapshot.id)
                             }
                         } label: {
                             if moveSwipeIsInert {
@@ -1435,7 +1440,7 @@ struct InboxView: View {
                                     .padding(.leading, 24)
                                     .contextMenu {
                                         Button {
-                                            labelMenuMessage = child
+                                            openLabelSheet(child)
                                         } label: {
                                             SwiftUI.Label("Manage Labels...", systemImage: "tag")
                                         }
@@ -1498,7 +1503,7 @@ struct InboxView: View {
                                 .tint(Theme.accent)
                                 RestrictedMailActionButton(isRestricted: moveSwipeIsInert) {
                                     viewModel.beginInteraction()
-                                    moveMessageId = child.id
+                                    openMoveSheet(messageId: child.id)
                                     viewModel.endInteraction()
                                 } label: {
                                     if moveSwipeIsInert {
@@ -1629,7 +1634,7 @@ struct InboxView: View {
                         }
                         .tint(Theme.accent)
                         RestrictedMailActionButton(isRestricted: moveSwipeIsInert) {
-                            moveMessageId = snapshot.id
+                            openMoveSheet(messageId: snapshot.id)
                         } label: {
                             if moveSwipeIsInert {
                                 disabledSwipeLabel("Move", systemImage: "folder")
@@ -1911,6 +1916,24 @@ struct InboxView: View {
         }
     }
 
+    /// Opens the Move sheet on one message under the list's current stamp.
+    private func openMoveSheet(messageId: String) {
+        sheetStamp = viewModel.displayStamp
+        moveMessageId = messageId
+    }
+
+    /// Opens the Move sheet on a collapsed thread under the list's current stamp.
+    private func openMoveSheet(thread group: ThreadGroup) {
+        sheetStamp = viewModel.displayStamp
+        moveThreadGroup = group
+    }
+
+    /// Opens the label sheet on a row under the list's current stamp.
+    private func openLabelSheet(_ snapshot: MessageSnapshot) {
+        sheetStamp = viewModel.displayStamp
+        labelMenuMessage = snapshot
+    }
+
     /// Move a single message to `destinationPath`. Dismisses just that row.
     private func performSingleMove(_ id: String, to destinationPath: String) {
         BackgroundSyncLogger.logDebug("[MoveTrace] MoveFolderPicker.onMove — id=\(id) dest=\(destinationPath) dismissedMessages.count=\(dismissedMessages.count)")
@@ -1929,7 +1952,7 @@ struct InboxView: View {
         // move() returns false when nothing was recorded (e.g. the message
         // vanished between the picker opening and this tap) — un-hide the row
         // rather than let it vanish forever with no undo entry.
-        if !viewModel.move(id, toFolderPath: destinationPath) {
+        if !viewModel.move(id, toFolderPath: destinationPath, stamp: sheetStamp) {
             withAnimation(.easeOut(duration: 0.35)) {
                 _ = dismissedMessages.remove(id)
             }
@@ -1956,7 +1979,8 @@ struct InboxView: View {
         // moveThread reports back any ids it did NOT act on — un-hide exactly
         // those; they were never queued, so they'd otherwise vanish forever
         // with no undo entry.
-        let skipped = viewModel.moveThread(allIds, toFolderPath: destinationPath, accountId: accountId)
+        let skipped = viewModel.moveThread(
+            allIds, toFolderPath: destinationPath, accountId: accountId, stamp: sheetStamp)
         if !skipped.isEmpty {
             withAnimation(.easeOut(duration: 0.35)) {
                 dismissedMessages.subtract(skipped)
