@@ -264,12 +264,13 @@ struct SearchRemoteResultIdentityTests {
 
         let opened = try await tapRemote(result, pool: env.pool)
 
-        // (a) IT STILL OPENS. Rendering is deliberately NOT gated — an opened
-        //     message is on screen for the user to see, and refusing to render
-        //     would be a regression with no C3 payoff. Asserting this keeps the fix
-        //     from being "silently refuse remote taps", which would pass (b).
+        // (a) THE TAP STILL NAVIGATES to the address. The tap's resolve is
+        //     address-scoped; the destination checks the witness and shows a
+        //     proven different message as gone (tabmail-ios #1171,
+        //     `SearchOpenRefusalTests`). Asserting this keeps the fix from being
+        //     "silently refuse remote taps", which would pass (b).
         #expect(opened == impostor.id, """
-            the remote tap stopped navigating. The witness gates the durable mark-read ONLY; \
+            the remote tap stopped navigating. The witness is checked at the destination; \
             the resolve is address-scoped and unchanged.
             """)
 

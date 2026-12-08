@@ -65,6 +65,11 @@ struct SearchOpenRefusalTests {
         h.headerComplete = true
         h.observedUidValidity = Self.epoch
         h.isRead = false
+        // Body downloaded and summarized, with no action tag: a chat's open asks the AI queue for
+        // the opened email's action tag (`askOpenedAction`), which the tests observe.
+        h.bodyComplete = true
+        h.summaryBlurb = "Summary \(uid)"
+        h.summaryTextMessage = "Summary \(uid)"
         return h
     }
 
@@ -121,12 +126,31 @@ struct SearchOpenRefusalTests {
         return Scene(tapped: tapped, atAddress: atAddress, replacementSibling: replacementSibling, tappedSibling: tappedSibling)
     }
 
-    private func openViewModel(_ witness: Witness, scene: Scene, inChat: Bool, pool: DatabasePool) -> MessageDetailViewModel {
+    /// Body fetches the open asked for, by header id.
+    @MainActor
+    final class Fetches {
+        var ids: [String] = []
+    }
+
+    /// The destination's view model, listening for data changes as the production one does.
+    private func openViewModel(_ witness: Witness, scene: Scene, inChat: Bool, pool: DatabasePool, fetches: Fetches) -> MessageDetailViewModel {
         MessageDetailViewModel(
-            messageId: scene.tapped.id, dbPool: pool, fetchBodyOverride: { _ in },
+            messageId: scene.tapped.id, dbPool: pool,
+            fetchBodyOverride: { header in await MainActor.run { fetches.ids.append(header.id) } },
+            observeNotifications: true,
             expectedRfc822MessageId: witness == .messageId ? scene.tapped.rfc822MessageId : nil,
             expectedObservedUidValidity: witness == .addressEpoch ? Self.epoch : nil,
             loadsBody: !inChat)
+    }
+
+    /// The action-tag jobs the open asked the (held) AI queue for, waited for up to `seconds`.
+    private func askedJobs(_ queue: ActiveAIQueue, for headerId: String, seconds: TimeInterval) async -> Int {
+        let deadline = Date().addingTimeInterval(seconds)
+        while true {
+            let asked = await queue.queuedJobsForTesting.filter { $0.headerId == headerId }.count
+            if asked > 0 || Date() >= deadline { return asked }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     /// The open as the destination runs it: its load, its mark-read, and every thread scan either
@@ -154,8 +178,12 @@ struct SearchOpenRefusalTests {
                 var it = gateStream.makeAsyncIterator()
                 _ = await it.next()
             }
-            let vm = openViewModel(witness, scene: scene, inChat: inChat, pool: pool)
+            let fetches = Fetches()
+            let vm = openViewModel(witness, scene: scene, inChat: inChat, pool: pool, fetches: fetches)
             defer { vm.cancelBodyPollForTesting() }
+            let aiQueue = ActiveAIQueue()
+            await aiQueue.setDispatchSuppressedForTesting(true)
+            vm._aiQueueOverride = aiQueue
             let settled = await runOpen(vm)
             try #require(settled, "control: every thread scan asked for ended")
             let members = ChatThreadView.members(of: vm).map(\.id)
@@ -165,6 +193,23 @@ struct SearchOpenRefusalTests {
                 #expect(vm.messageBody == nil)
                 #expect(vm.threadMessages.isEmpty, "the other email's thread is not shown")
                 #expect(members.isEmpty, "the chat has no members, so no thread effect runs: \(members)")
+                #expect(fetches.ids.isEmpty, "no body is fetched for the other email: \(fetches.ids)")
+                let asked = await askedJobs(aiQueue, for: scene.atAddress.id, seconds: 0.5)
+                #expect(asked == 0, "no AI job is asked for the other email: \(asked)")
+                // The sync then writes the other email (its AI result lands): the refresh it posts
+                // must not bring it back.
+                let newSubject = "Another email, summarized"
+                let addressId = scene.atAddress.id
+                try await pool.write { db in
+                    try db.execute(sql: "UPDATE messageHeader SET subject = ? WHERE id = ?", arguments: [newSubject, addressId])
+                }
+                NotificationCenter.default.post(name: .messageDataDidChange, object: addressId)
+                let resurrected = await Self.waitUntil(seconds: 0.5) { vm.message != nil }
+                #expect(!resurrected, "a data change at the address does not show the other email again")
+                let idle = await Self.waitUntil { vm.displayTurnIsIdleForTesting }
+                try #require(idle)
+                #expect(vm.message == nil)
+                #expect(ChatThreadView.members(of: vm).isEmpty)
                 await vm.retryLoad()
                 let retried = await Self.waitUntil { vm.displayTurnIsIdleForTesting }
                 try #require(retried)
@@ -175,6 +220,21 @@ struct SearchOpenRefusalTests {
                 #expect(!vm.messageNotFound, "control: the unchanged result opens")
                 #expect(vm.message?.id == scene.tapped.id)
                 #expect(vm.threadMessages.map(\.id) == [scene.tappedSibling.id], "control: its thread loads")
+                if inChat {
+                    let asked = await askedJobs(aiQueue, for: scene.tapped.id, seconds: 3)
+                    #expect(asked == 1, "control: the chat's open asks for its email's action tag: \(asked)")
+                } else {
+                    #expect(fetches.ids.contains(scene.tapped.id), "control: the detail fetches its email's body: \(fetches.ids)")
+                }
+                // Control: the same data-change refresh does reach an open that was not refused.
+                let newSubject = "Plans, summarized"
+                let addressId = scene.atAddress.id
+                try await pool.write { db in
+                    try db.execute(sql: "UPDATE messageHeader SET subject = ? WHERE id = ?", arguments: [newSubject, addressId])
+                }
+                NotificationCenter.default.post(name: .messageDataDidChange, object: addressId)
+                let refreshed = await Self.waitUntil { vm.message?.subject == newSubject }
+                #expect(refreshed, "control: a data change at the address refreshes the shown email")
             }
             let registered = intentCycles()
             #expect(registered == (reseated ? [] : [scene.tapped.id]),
@@ -185,7 +245,8 @@ struct SearchOpenRefusalTests {
                 (try MessageHeader.fetchOne(db, key: scene.atAddress.id),
                  try MessageHeader.fetchOne(db, key: scene.replacementSibling.id))
             }
-            #expect(atAddress?.subject == scene.atAddress.subject, "control: the row at the address is the one the test put there")
+            #expect(atAddress?.rfc822MessageId == scene.atAddress.rfc822MessageId, "control: the row at the address is the one the test put there")
+            #expect(atAddress?.observedUidValidity == scene.atAddress.observedUidValidity)
             #expect(atAddress?.isRead == !reseated)
             #expect(sibling?.isRead == false, "the other email's thread keeps its read state")
         }
