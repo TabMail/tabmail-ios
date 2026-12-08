@@ -41,7 +41,7 @@ struct FolderResetGenerationTests {
         var inboxFolderId: String { MessageIdentity.folderId(accountId: accountId, folderPath: "INBOX") }
     }
 
-    private static func rfc822(messageId: String) -> String {
+    static func rfc822(messageId: String) -> String {
         """
         From: Test Sender <sender@example.com>\r
         To: Recipient <recipient@example.com>\r
@@ -145,10 +145,10 @@ struct FolderResetGenerationTests {
     /// so a failed reset or wire check never leaves the installed database or the fake server
     /// behind for the next test.
     func withEnv(
-        accountId: String, shownHasRfc: Bool = true, trash: [FakeIMAPServer.Message] = [],
-        _ body: (Env) async throws -> Void
+        accountId: String, shownHasRfc: Bool = true, archive: [FakeIMAPServer.Message] = [],
+        trash: [FakeIMAPServer.Message] = [], _ body: (Env) async throws -> Void
     ) async throws {
-        let env = try makeEnv(accountId: accountId, shownHasRfc: shownHasRfc, trash: trash)
+        let env = try makeEnv(accountId: accountId, shownHasRfc: shownHasRfc, archive: archive, trash: trash)
         do {
             try await body(env)
         } catch {
@@ -641,7 +641,7 @@ struct FolderResetGenerationTests {
         }
         let folderId = env.inboxFolderId
         if !enqueuedBeforeReset { FolderResetGeneration.recordReset(folderId: folderId) }
-        #expect(vm.archive(env.headerId), "fixture: the inbox did not record the gesture")
+        #expect(vm.archive(env.headerId, stamp: vm.displayStamp), "fixture: the inbox did not record the gesture")
         if enqueuedBeforeReset { FolderResetGeneration.recordReset(folderId: folderId) }
         AccountManager.shared.enqueueHopHoldForTesting.withLock { $0 = nil }
         hopGate.finish()
@@ -693,7 +693,7 @@ struct FolderResetGenerationTests {
         // move stays queued under the old epoch, and the list hides its row.
         let vm = InboxViewModel(folders: [try #require(try await env.pool.read {
             try Folder.fetchOne($0, key: env.inboxFolderId) })])
-        #expect(vm.archive(env.headerId), "fixture: the inbox did not record the gesture")
+        #expect(vm.archive(env.headerId, stamp: vm.displayStamp), "fixture: the inbox did not record the gesture")
         await AccountManager.shared.awaitWriteQueueDrain()
         // Let the archive's own drain finish before a provider is registered,
         // so the move cannot run ahead of the drop below.

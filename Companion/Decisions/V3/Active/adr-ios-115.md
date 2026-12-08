@@ -83,10 +83,14 @@ queued closure or surface survives a relaunch, and durable ops are covered by ex
 - *Decision.* The stamp is taken before the read of what the screen shows, and every gesture of that
   screen runs under it:
   1. The inbox list: `InboxViewModel.displayStamp`, taken immediately before each full read and
-     assigned where that read is applied (never a max). Incremental reads never raise it. The list
-     enqueues and registers intents only through `enqueueAsShown` / `registerIntentAsShown`.
-     `markAllAsRead` stays unstamped: it reads its rows when it runs.
-  2. The Move and label sheets take the list's stamp when they open (InboxView `sheetStamp`), so a
+     assigned where that read is applied (never a max). Incremental reads never raise it. InboxView
+     reads it in the same body evaluation as the rows (`listStamp`) and passes it through every row
+     closure, helper and deferred `Task` to the producers, which require a `stamp:` and never read
+     `displayStamp` themselves: a deferred gesture that runs after a reload re-seated its row keeps
+     the stamp of the row the user saw. The list enqueues and registers intents only through
+     `enqueueAsShown` / `registerIntentAsShown`. `markAllAsRead` stays unstamped: it reads its rows
+     when it runs.
+  2. The Move and label sheets take the stamp of the row they open on (InboxView `sheetStamp`), so a
      list reload while they are open does not raise it. `UserLabelMenuModel` requires the stamp and
      runs its admission write under it; from the email view it gets `openStamp`. This closes #417 by
      the owner's answer A (reuse the reset stamp), not by a Message-ID map.
@@ -95,14 +99,16 @@ queued closure or surface survives a relaunch, and durable ops are covered by ex
      (`shownRowWasReset`, no database read): a row whose folder was reset since the view opened records
      nothing, so the screen keeps the true state (IOS-EPOCH-001 D6(a): no dialog, no toast). A move
      refused later, when its queued write runs, puts the card back (`.messageMovesRefused` →
-     `restoreRefusedMoves`).
+     `restoreRefusedMoves`; under the preview freeze, on its release).
 - *Deleted.* `InboxViewModel.removeUserLabel` (no production caller) and the tests that only
   exercised it.
 - *Consequences.* Fail closed only. Residuals, IOS-IMAP-017: an email view held open across a reset
   refuses until reopened; a list row loaded incrementally after a reset refuses until the next full
-  read; a read, flag or tag queued across the reset keeps its flip in the email view until reopened.
+  read; a Move or label sheet held open across a reset refuses until reopened; a read, flag or tag
+  queued across the reset keeps its flip in the email view until reopened; a card put back by a
+  refused move can show its old folder until the chat's next thread read.
 - *Tests.* `FolderResetGenerationTests+Surfaces` (the real reaction and the wire oracle: every list
-  gesture on a stale row, every held surface, the list stamp taken before its read, the refused
+  gesture on a stale row, deferred past a reload or not, every held surface, the list stamp taken before its read, the refused
   card put back) and the source fence `GestureProducerStampFenceTests`.
 - *Keywords:* `displayStamp`, `openStamp`, `sheetStamp`, `resetStamp`, `enqueueAsShown`,
   `registerIntentAsShown`, `shownRowWasReset`, `restoreRefusedMoves`, held surface, label sheet, Move

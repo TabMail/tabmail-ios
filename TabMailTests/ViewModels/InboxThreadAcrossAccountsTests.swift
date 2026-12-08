@@ -246,8 +246,8 @@ struct InboxThreadAcrossAccountsTests {
 
     private func act(_ action: RoleAction, on ids: [String], with vm: InboxViewModel) async -> [String] {
         switch action {
-        case .archive: return vm.archiveThread(ids)
-        case .delete: return await vm.deleteThread(ids)
+        case .archive: return vm.archiveThread(ids, stamp: vm.displayStamp)
+        case .delete: return await vm.deleteThread(ids, stamp: vm.displayStamp)
         }
     }
 
@@ -604,7 +604,7 @@ struct InboxThreadAcrossAccountsTests {
         let tap = MoveRefusalTap(watching: [onGmail.id, onOutlook.id])
         defer { tap.stop() }
         let vm = InboxViewModel(folders: [fixture.gmailInbox, fixture.outlookInbox])
-        #expect(vm.archiveThread([onGmail.id, onOutlook.id]).isEmpty)
+        #expect(vm.archiveThread([onGmail.id, onOutlook.id], stamp: vm.displayStamp).isEmpty)
         await AccountManager.shared.awaitWriteQueueDrain()
 
         #expect(tap.snapshot == [onGmail.id], "only the refused member is reported, so only its row is shown again")
@@ -635,7 +635,7 @@ struct InboxThreadAcrossAccountsTests {
         try await insert([inInbox, inProjects], into: fixture.pool)
 
         let vm = InboxViewModel(folders: [fixture.outlookInbox, fixture.outlookProjects])
-        #expect(vm.archiveThread([inInbox.id, inProjects.id]).isEmpty)
+        #expect(vm.archiveThread([inInbox.id, inProjects.id], stamp: vm.displayStamp).isEmpty)
         await AccountManager.shared.awaitWriteQueueDrain()
         #expect(try await folderId(of: inInbox.id, in: fixture.pool) == fixture.outlookArchive.id)
         #expect(try await folderId(of: inProjects.id, in: fixture.pool) == fixture.outlookArchive.id)
@@ -661,7 +661,7 @@ struct InboxThreadAcrossAccountsTests {
         let onOutlook = makeHeader(folder: fixture.outlookInbox, messageId: "outlook-member")
         try await insert([onGmail, onOutlook], into: fixture.pool)
         let vm = InboxViewModel(folders: [fixture.gmailInbox, fixture.outlookInbox])
-        #expect(vm.archiveThread([onGmail.id, onOutlook.id]).isEmpty)
+        #expect(vm.archiveThread([onGmail.id, onOutlook.id], stamp: vm.displayStamp).isEmpty)
         await AccountManager.shared.awaitWriteQueueDrain()
         #expect(UndoService.shared.currentAction?.commands.map(\.accountId) == ["gmail1", "outlook1"],
                 "setup: Gmail's part runs first, Outlook's last")
@@ -724,7 +724,7 @@ struct InboxThreadAcrossAccountsTests {
         try await insert(threads.flatMap { $0 }, into: fixture.pool)
         let vm = InboxViewModel(folders: [fixture.gmailInbox, fixture.outlookInbox])
         for thread in threads {
-            let skipped = vm.archiveThread(thread.map(\.id))
+            let skipped = vm.archiveThread(thread.map(\.id), stamp: vm.displayStamp)
             #expect(skipped.isEmpty, "setup: the whole thread is archived: \(skipped)")
         }
         await AccountManager.shared.awaitWriteQueueDrain()
@@ -772,7 +772,7 @@ struct InboxThreadAcrossAccountsTests {
         let onOutlook = makeHeader(folder: fixture.outlookInbox, messageId: "outlook-member")
         try await insert([onGmail, onOutlook], into: fixture.pool)
         let vm = InboxViewModel(folders: [fixture.gmailInbox, fixture.outlookInbox])
-        #expect(vm.archiveThread([onGmail.id, onOutlook.id]).isEmpty)
+        #expect(vm.archiveThread([onGmail.id, onOutlook.id], stamp: vm.displayStamp).isEmpty)
         await AccountManager.shared.awaitWriteQueueDrain()
         #expect(UndoService.shared.currentAction?.commands.map(\.accountId) == ["gmail1", "outlook1"],
                 "setup: the Outlook member is in the entry's second part")
@@ -838,7 +838,7 @@ struct InboxThreadAcrossAccountsTests {
         let onOutlook = makeHeader(folder: fixture.outlookInbox, messageId: "outlook-member")
         try await insert([onGmail, onOutlook], into: fixture.pool)
         let vm = InboxViewModel(folders: [fixture.gmailInbox, fixture.outlookInbox])
-        #expect(vm.archiveThread([onGmail.id, onOutlook.id]).isEmpty)
+        #expect(vm.archiveThread([onGmail.id, onOutlook.id], stamp: vm.displayStamp).isEmpty)
         await AccountManager.shared.awaitWriteQueueDrain()
         let offered = UndoService.shared.currentAction
         #expect(offered?.commands.map(\.accountId) == ["gmail1", "outlook1"],
@@ -875,7 +875,7 @@ struct InboxThreadAcrossAccountsTests {
         try await insert([onGmail, onImap], into: fixture.pool)
 
         let vm = InboxViewModel(folders: [fixture.gmailInbox, imap.inbox])
-        #expect(vm.archiveThread([onGmail.id, onImap.id]).isEmpty)
+        #expect(vm.archiveThread([onGmail.id, onImap.id], stamp: vm.displayStamp).isEmpty)
         await AccountManager.shared.awaitWriteQueueDrain()
         #expect(UndoService.shared.currentAction?.commands.map(\.accountId) == ["gmail1", "imap1"],
                 "setup: the IMAP member is in the entry's second part")
@@ -976,7 +976,7 @@ struct InboxThreadAcrossAccountsTests {
         let gate = await gateWriteQueue()
         let skipped = vm.moveThread(
             [onGmail.id, inInbox.id, inArchive.id], toFolderPath: fixture.outlookProjects.path,
-            accountId: fixture.outlookProjects.accountId)
+            accountId: fixture.outlookProjects.accountId, stamp: vm.displayStamp)
         #expect(skipped == [onGmail.id], "a message cannot move to another account's folder")
         let overlay = AccountManager.shared.snapshotOverlay()
         #expect(overlay[onGmail.id] == nil)
@@ -1017,7 +1017,7 @@ struct InboxThreadAcrossAccountsTests {
         let vm = InboxViewModel(folders: [fixture.outlookInbox, fixture.outlookProjects])
         let skipped = vm.moveThread(
             [inInbox.id, inProjects.id], toFolderPath: fixture.outlookProjects.path,
-            accountId: fixture.outlookProjects.accountId)
+            accountId: fixture.outlookProjects.accountId, stamp: vm.displayStamp)
         #expect(skipped == [inProjects.id], "the member already in the folder is not moved")
         #expect(AccountManager.shared.snapshotOverlay()[inProjects.id] == nil)
         #expect(UndoService.shared.currentAction?.commands.flatMap(\.members).map(\.originalHeaderId) == [inInbox.id],

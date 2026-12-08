@@ -193,13 +193,13 @@ struct InboxRefusedMoveVisibilityTests {
         fading.formUnion(ids)
         switch gesture {
         case .archive:
-            #expect(vm.archive(ids[0]), "setup: the gesture must record")
+            #expect(vm.archive(ids[0], stamp: vm.displayStamp), "setup: the gesture must record")
         case .delete:
-            #expect(await vm.delete(ids[0]), "setup: the gesture must record")
+            #expect(await vm.delete(ids[0], stamp: vm.displayStamp), "setup: the gesture must record")
         case .move:
-            #expect(vm.move(ids[0], toFolderPath: fixture.projects.path), "setup: the gesture must record")
+            #expect(vm.move(ids[0], toFolderPath: fixture.projects.path, stamp: vm.displayStamp), "setup: the gesture must record")
         case .archiveThread:
-            let skipped = vm.archiveThread(ids)
+            let skipped = vm.archiveThread(ids, stamp: vm.displayStamp)
             #expect(skipped.isEmpty, "setup: every member must record")
             MoveRefusalReceiver.apply(
                 Set(skipped), dismissedMessages: &dismissed, swipeFadingMessages: &fading)

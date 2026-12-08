@@ -129,9 +129,9 @@ struct InboxReplyTagTests {
     func everyReplyTagIsTheOneTap() throws {
         let inbox = try Self.source("TabMail/Views/Inbox/InboxView.swift")
         let surfaces = [
-            "onTagAction: { executeTaggedAction(snapshot, group: isExpanded ? nil : group,",
-            "ThreadChildCardView(message: child, onTagAction: { executeTaggedAction(child) }",
-            "onStripeAction: { executeTaggedAction(snapshot) }",
+            "onTagAction: { executeTaggedAction(snapshot, stamp: listStamp, group: isExpanded ? nil : group,",
+            "ThreadChildCardView(message: child, onTagAction: { executeTaggedAction(child, stamp: listStamp) }",
+            "onStripeAction: { executeTaggedAction(snapshot, stamp: listStamp) }",
         ]
         for surface in surfaces {
             #expect(inbox.contains(surface), "the surface calls the one tap: \(surface)")

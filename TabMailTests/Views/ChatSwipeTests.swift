@@ -508,10 +508,10 @@ struct ChatSwipeTests {
     @Test("The inbox's Read on a collapsed chat goes through the chat rule")
     func inboxReadWiring() throws {
         let text = try Self.source("TabMail/Views/Inbox/InboxView.swift")
-        #expect(text.contains("if let ids = ChatSwipe.inboxReadIds( rowIsRead: snapshot.isRead, memberIds: group.members.map(\\.id), collapsedThread: group.isThread && !isExpanded, chatActive: ChatViewConfig.isActive) { viewModel.markRead(ids) } else { for id in ChatSwipe.inboxToggleIds(row: snapshot, members: group.members) { viewModel.toggleRead(id) } }"))
-        #expect(text.contains("Button { for id in ChatSwipe.inboxToggleIds(row: child, members: group.members) { viewModel.toggleRead(id) } } label:"),
+        #expect(text.contains("if let ids = ChatSwipe.inboxReadIds( rowIsRead: snapshot.isRead, memberIds: group.members.map(\\.id), collapsedThread: group.isThread && !isExpanded, chatActive: ChatViewConfig.isActive) { viewModel.markRead(ids, stamp: listStamp) } else { for id in ChatSwipe.inboxToggleIds(row: snapshot, members: group.members) { viewModel.toggleRead(id, stamp: listStamp) } }"))
+        #expect(text.contains("Button { for id in ChatSwipe.inboxToggleIds(row: child, members: group.members) { viewModel.toggleRead(id, stamp: listStamp) } } label:"),
                 "an expanded thread's row toggles its email's copies too")
-        #expect(!text.contains("viewModel.toggleRead(child.id)"))
+        #expect(!text.contains("viewModel.toggleRead(child.id"))
     }
 
     @Test("A reveal's drag follows the one rule, from what is open and where it starts")

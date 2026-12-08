@@ -707,8 +707,7 @@ extension AccountManager {
     /// helper because it deliberately re-keyed in the opposite direction.
     ///
     /// `internal` rather than `private`: the user-label producers
-    /// (`UserLabelMenuModel.applyLabel`/`removeLabel`,
-    /// `InboxViewModel.removeUserLabel`) and the outbox's
+    /// (`UserLabelMenuModel.applyLabel`/`removeLabel`) and the outbox's
     /// `deleteCompletedSendAtomic` reply/forward flags live in other files and
     /// must admit through this exact predicate. They previously enqueued
     /// `MessageHeader.stableId` — an rfc822 string on IMAP — with no epoch, which

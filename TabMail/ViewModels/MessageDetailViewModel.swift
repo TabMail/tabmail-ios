@@ -237,7 +237,7 @@ final class MessageDetailViewModel {
     /// every row it holds was read after it. Never raised: a row the view
     /// re-reads after a reset of its folder only refuses, until it is reopened.
     let openStamp = FolderResetGeneration.current()
-    /// Each card's row as it was before this view's last move of it, kept from
+    /// Each card's row as it was before this view's first pending move of it, kept from
     /// the move's recording until its queued move has run, so a refused move
     /// (`.messageMovesRefused`) puts the card back where it was.
     @ObservationIgnored private var preMoveRows: [String: MessageHeader] = [:]
@@ -306,6 +306,13 @@ final class MessageDetailViewModel {
     /// placeholder replaced by the server's copy, then that copy moved) ends on
     /// the last row (same contract as `pendingRefreshIds`).
     @ObservationIgnored private var pendingMovesOnRelease: [MailPointerMoves] = []
+
+    /// Cards whose move was refused (`.messageMovesRefused`) while the
+    /// `PreviewFreezeGate` was active, each with its row before the move. Taken
+    /// out of `preMoveRows` at the refusal (the queued move ends the card's pin
+    /// right after it), put back on `.previewFreezeReleased` before the buffered
+    /// pointer moves (same contract as `pendingRefreshIds`).
+    @ObservationIgnored private var pendingRefusedOnRelease: [String: MessageHeader] = [:]
 
     /// Number of the newest `loadThreadMessagesAsync` scan asked for. A scan
     /// whose display turn starts after a newer one was queued is skipped: the
@@ -790,6 +797,11 @@ final class MessageDetailViewModel {
     func _testSeedMessage(_ msg: MessageHeader) {
         self.message = msg
     }
+
+    /// Test seam: seed `threadCopies` (a thread load's copies) directly.
+    func _testSeedThreadCopies(_ copies: [MessageHeader]) {
+        self.threadCopies = copies
+    }
     #endif
 
     /// Listen for AI processing completion and refresh the message in-place.
@@ -958,11 +970,25 @@ final class MessageDetailViewModel {
     }
 
     /// Puts each refused card back to its row before the move: folder, tag and
-    /// a mark-as-read the move applied on screen. Internal for tests.
+    /// a mark-as-read the move applied on screen. Under the preview freeze the
+    /// cards wait for its release. Internal for tests.
     func restoreRefusedMoves(_ ids: Set<String>) {
-        var restored = false
+        var refused: [String: MessageHeader] = [:]
         for id in ids {
-            guard let before = preMoveRows.removeValue(forKey: id) else { continue }
+            if let before = preMoveRows.removeValue(forKey: id) { refused[id] = before }
+        }
+        guard !refused.isEmpty else { return }
+        if PreviewFreezeGate.shared.isFrozen {
+            // The row before the FIRST refused move is the one to show.
+            pendingRefusedOnRelease.merge(refused) { kept, _ in kept }
+            return
+        }
+        putBackRefusedCards(refused)
+    }
+
+    private func putBackRefusedCards(_ refused: [String: MessageHeader]) {
+        var restored = false
+        for (id, before) in refused {
             if let idx = threadMessages.firstIndex(where: { $0.id == id }) {
                 threadMessages[idx] = before
                 restored = true
@@ -1289,7 +1315,12 @@ final class MessageDetailViewModel {
                 // silently drop the buffered refreshes; leave them for the
                 // next genuine release instead.
                 guard !PreviewFreezeGate.shared.isFrozen else { return }
-                // Moves first, in post order: they move the ids the buffered
+                // Refused cards first: they name the rows this view showed
+                // when the freeze began.
+                let refused = self.pendingRefusedOnRelease
+                self.pendingRefusedOnRelease.removeAll()
+                if !refused.isEmpty { self.putBackRefusedCards(refused) }
+                // Moves next, in post order: they move the ids the buffered
                 // refreshes name.
                 let moves = self.pendingMovesOnRelease
                 self.pendingMovesOnRelease.removeAll()
@@ -2496,14 +2527,18 @@ final class MessageDetailViewModel {
     /// (`shownRowWasReset`; the whole action is refused, as it is one undo).
     @discardableResult
     private func recordMove(_ groups: [MoveGroup], roleMove: Bool) -> Bool {
-        guard !groups.contains(where: { $0.msgs.contains(where: shownRowWasReset) }) else { return false }
+        guard !groups.contains(where: { group in group.msgs.contains { shownRowWasReset($0) } }) else { return false }
         guard let undo = UndoableAction.move(groups.map { .init(messages: $0.msgs, toPath: $0.toPath) }) else { return false }
         UndoService.shared.push(undo)
         let marksRead = roleMove && AccountManager.markReadOnArchiveDeleteEnabled
         for group in groups {
             for msg in group.msgs {
-                preMoveRows[msg.id] = threadMessages.first(where: { $0.id == msg.id })
-                    ?? (message?.id == msg.id ? message : nil)
+                // A card moved again before its first move ran keeps the row
+                // from before the first: a reset refuses both moves.
+                if preMoveRows[msg.id] == nil {
+                    preMoveRows[msg.id] = threadMessages.first(where: { $0.id == msg.id })
+                        ?? (message?.id == msg.id ? message : nil)
+                }
                 manager.retainOverlayEntry(id: msg.id)
                 manager.registerMutation(id: msg.id, mutation: .init(
                     isRead: marksRead ? true : nil,

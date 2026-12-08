@@ -1364,9 +1364,9 @@ extension AccountManager {
             // every reader treats it as such. Writing it while withholding the
             // gesture makes the UI assert a server-side flag that was never queued
             // and never will be — a claim about the SERVER, made on the strength of
-            // evidence we just admitted we do not have. The two siblings that
+            // evidence we just admitted we do not have. The siblings that
             // decide the same question — `UserLabelMenuModel.applyLabel` /
-            // `removeLabel` and `InboxViewModel.removeUserLabel` — both refuse
+            // `removeLabel` — both refuse
             // BEFORE the local mutation ("Refuse before the local insert so neither
             // half lands"), and this site now has the same shape rather than a
             // third one.

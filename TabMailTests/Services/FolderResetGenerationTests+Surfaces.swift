@@ -33,21 +33,36 @@ extension FolderResetGenerationTests {
         try #require(try await env.pool.read { try Folder.fetchOne($0, key: env.inboxFolderId) })
     }
 
-    /// Runs `gesture` on the list row `id`; returns whether the list recorded it
-    /// (false or skipped ids mean InboxView shows the row again at once).
-    private func perform(_ gesture: ListGesture, on vm: InboxViewModel, id: String, env: Env, stamp: UInt64? = nil) async -> Bool {
+    /// When the list read the row the gesture acts on, against the reset.
+    enum ListView: String, CaseIterable, CustomStringConvertible {
+        /// Read before the reset; the gesture runs with no list reload between.
+        case shownBeforeReset
+        /// Read before the reset; InboxView defers the gesture (`Task { @MainActor in }`
+        /// after its animation) and a reload publishes the re-seated row first. The
+        /// gesture carries the stamp InboxView read with the row it rendered, never
+        /// the list's newer one.
+        case deferredAcrossReload
+        /// Read after the reset: the row is the re-seated email, and the gesture acts.
+        case shownAfterReset
+        var description: String { rawValue }
+    }
+
+    /// Runs `gesture` on the list row `id` under `stamp`, the stamp the view read
+    /// with that row; returns whether the list recorded it (false or skipped ids
+    /// mean InboxView shows the row again at once).
+    private func perform(_ gesture: ListGesture, on vm: InboxViewModel, id: String, env: Env, stamp: UInt64) async -> Bool {
         switch gesture {
-        case .archive: return vm.archive(id)
-        case .delete: return await vm.delete(id)
+        case .archive: return vm.archive(id, stamp: stamp)
+        case .delete: return await vm.delete(id, stamp: stamp)
         case .move: return vm.move(id, toFolderPath: "Archive", stamp: stamp)
-        case .archiveThread: return vm.archiveThread([id]).isEmpty
-        case .deleteThread: return await vm.deleteThread([id]).isEmpty
+        case .archiveThread: return vm.archiveThread([id], stamp: stamp).isEmpty
+        case .deleteThread: return await vm.deleteThread([id], stamp: stamp).isEmpty
         case .moveThread:
             return vm.moveThread([id], toFolderPath: "Archive", accountId: env.accountId, stamp: stamp).isEmpty
-        case .toggleRead: vm.toggleRead(id)
-        case .markRead: vm.markRead([id])
-        case .toggleFlag: vm.toggleFlag(id)
-        case .applyManualTag: vm.applyManualTag(id, tag: .reply)
+        case .toggleRead: vm.toggleRead(id, stamp: stamp)
+        case .markRead: vm.markRead([id], stamp: stamp)
+        case .toggleFlag: vm.toggleFlag(id, stamp: stamp)
+        case .applyManualTag: vm.applyManualTag(id, tag: .reply, stamp: stamp)
         }
         return true
     }
@@ -73,21 +88,28 @@ extension FolderResetGenerationTests {
     // MARK: - T1 / T3: the inbox list
 
     @Test("""
-    A list gesture on a row shown before its folder's reset, with no list reload between, never \
-    mutates the email re-seated at that id; a refused move is reported so its row returns, and a \
-    refused read, flag or tag posts the per-row change that refreshes the row; after a reload the \
-    same gesture acts
-    """, arguments: ListGesture.allCases, [true, false])
-    func listGestureOnAStaleRowNeverMutatesTheReplacement(gesture: ListGesture, reloadedAfterReset: Bool) async throws {
-        try await withEnv(accountId: "frg-list-\(gesture)-\(reloadedAfterReset)") { env in
+    A list gesture on a row shown before its folder's reset never mutates the email re-seated at \
+    that id, also when InboxView defers it past a reload that shows the re-seated email; a refused \
+    move is reported so its row returns, and a refused read, flag or tag posts the per-row change \
+    that refreshes the row; on a row shown after the reset the same gesture acts
+    """, arguments: ListGesture.allCases, ListView.allCases)
+    func listGestureOnAStaleRowNeverMutatesTheReplacement(gesture: ListGesture, view: ListView) async throws {
+        try await withEnv(accountId: "frg-list-\(gesture)-\(view)") { env in
             UserDefaults.standard.set(false, forKey: AccountManager.markReadOnArchiveDeleteKey)
             clearOverlay()
             let vm = InboxViewModel(folders: [try await inboxFolder(env)])
             #expect(vm.loadedMessages.contains { $0.id == env.headerId }, "fixture: the list does not show the row")
+            // What InboxView reads in the body evaluation that renders the row.
+            let renderedStamp = vm.displayStamp
 
             try await runReset(env)
             try await expectReseated(env)
-            if reloadedAfterReset { await vm.reloadMessages() }
+            let reloadedAfterReset = view != .shownBeforeReset
+            if reloadedAfterReset {
+                await vm.reloadMessages()
+                #expect(vm.displayStamp != renderedStamp, "fixture: the reload did not take a newer stamp")
+            }
+            let stamp = view == .shownAfterReset ? vm.displayStamp : renderedStamp
             let before = try #require(try await rowState(env))
             let flagsBefore = inboxFlags(env)
             let tap = MoveRefusalTap(watching: [env.headerId])
@@ -100,17 +122,18 @@ extension FolderResetGenerationTests {
             }
             defer { NotificationCenter.default.removeObserver(observer) }
 
-            env.server.expectMutation(rfc822MessageId: reloadedAfterReset ? Self.replacementRfc : Self.shownRfc)
-            let recorded = await perform(gesture, on: vm, id: env.headerId, env: env)
+            let acts = view == .shownAfterReset
+            env.server.expectMutation(rfc822MessageId: acts ? Self.replacementRfc : Self.shownRfc)
+            let recorded = await perform(gesture, on: vm, id: env.headerId, env: env, stamp: stamp)
             try await drainToWire(env)
-            for _ in 0..<200 where !reloadedAfterReset && tap.snapshot.isEmpty && rowChanges.withLock({ $0.isEmpty }) {
+            for _ in 0..<200 where !acts && tap.snapshot.isEmpty && rowChanges.withLock({ $0.isEmpty }) {
                 await Task.yield()
             }
 
             #expect(env.server.wrongMessageViolations().isEmpty,
                     "\(gesture): a command reached the wrong email: \(env.server.wrongMessageViolations())")
             let after = try await rowState(env)
-            if reloadedAfterReset {
+            if acts {
                 // Control: the row the list read after the reset is the replacement,
                 // and the gesture acts on it, so the refusals below are not a
                 // gesture that never ran.
@@ -156,7 +179,7 @@ extension FolderResetGenerationTests {
             InboxViewModel.afterStampBeforeFullReadForTesting = nil
             #expect(vm.loadedMessages.contains { $0.id == env.headerId }, "fixture: the reload dropped the row")
 
-            #expect(vm.archive(env.headerId), "fixture: the list did not record the archive")
+            #expect(vm.archive(env.headerId, stamp: vm.displayStamp), "fixture: the list did not record the archive")
             await AccountManager.shared.awaitWriteQueueDrain()
             let moves = try await ops(env).filter { $0.type == .move }
             if resetDuringRead {
@@ -172,9 +195,25 @@ extension FolderResetGenerationTests {
     /// A surface held open across the reset.
     enum HeldSurface: String, CaseIterable, CustomStringConvertible {
         case detailArchive, detailMove, detailToggleRead, detailTag, detailMarkReadOnOpen
-        case chatSetRead, chatArchive, cardArchive
+        case chatSetRead, chatArchive, cardArchive, cardToggleRead
         case moveSheet, moveSheetThread, labelSheetFromList, labelSheetFromDetail
         var description: String { rawValue }
+        /// A gesture on one of the chat's cards: the chat is opened on another email
+        /// and shows the row as a thread card, as a thread load leaves it (the
+        /// opened email is never also a card). Every other surface shows the row as
+        /// the opened email.
+        var isCard: Bool {
+            switch self {
+            case .chatSetRead, .chatArchive, .cardArchive, .cardToggleRead: return true
+            default: return false
+            }
+        }
+    }
+
+    /// An id in a folder that never resets, with no row: the email a chat is opened on
+    /// when the gesture is on one of its cards.
+    private func openedElsewhereId(_ env: Env) -> String {
+        MessageIdentity.headerId(accountId: env.accountId, folderPath: "Archive", messageId: "77")
     }
 
     @Test("""
@@ -194,11 +233,16 @@ extension FolderResetGenerationTests {
                 try await expectReseated(env)
             }
             // Open the surface: the detail view model takes its stamp at creation;
-            // the list's sheets take the list's stamp when they open.
+            // the list's sheets take the stamp the list read with the row.
             let shown = try #require(try await row(env))
-            let detail = MessageDetailViewModel(messageId: env.headerId, dbPool: env.pool, fetchBodyOverride: { _ in })
-            detail._testSeedMessage(shown)
-            detail.threadMessages = [shown]
+            let detail = MessageDetailViewModel(
+                messageId: surface.isCard ? openedElsewhereId(env) : env.headerId,
+                dbPool: env.pool, fetchBodyOverride: { _ in })
+            if surface.isCard {
+                detail.threadMessages = [shown]
+            } else {
+                detail._testSeedMessage(shown)
+            }
             let list = InboxViewModel(folders: [try await inboxFolder(env)])
             let sheetStamp = list.displayStamp
             let labelModel = UserLabelMenuModel(
@@ -212,6 +256,8 @@ extension FolderResetGenerationTests {
                 // opened before.
                 await list.reloadMessages()
             }
+            let shownCard = detail.threadMessages.first?.id
+            #expect(!surface.isCard || shownCard == env.headerId, "fixture: the chat does not show the card")
             let before = try #require(try await rowState(env))
             let flagsBefore = inboxFlags(env)
             env.server.expectMutation(rfc822MessageId: openedBeforeReset ? Self.shownRfc : Self.replacementRfc)
@@ -226,6 +272,7 @@ extension FolderResetGenerationTests {
             case .chatSetRead: detail.setRead([shown], isRead: true)
             case .chatArchive: recorded = !detail.archiveChat([shown]).isEmpty
             case .cardArchive: recorded = detail.archiveMessage(shown)
+            case .cardToggleRead: detail.toggleReadForThread(shown)
             case .moveSheet: recorded = list.move(env.headerId, toFolderPath: "Archive", stamp: sheetStamp)
             case .moveSheetThread:
                 recorded = list.moveThread([env.headerId], toFolderPath: "Archive", accountId: env.accountId, stamp: sheetStamp).isEmpty
@@ -252,11 +299,12 @@ extension FolderResetGenerationTests {
                     #expect(!recorded, "\(surface): the refused gesture was reported as done")
                 default: break
                 }
-                // The email screen still shows the email as it was.
-                #expect(detail.message?.isRead == shown.isRead && detail.message?.actionTag == shown.actionTag,
+                // The screen still shows the email as it was: the opened email, or the card.
+                let opened = detail.message ?? shown
+                let card = detail.threadMessages.first ?? shown
+                #expect(opened.isRead == shown.isRead && opened.actionTag == shown.actionTag,
                         "\(surface): the email view shows a flip that never happened")
-                #expect(detail.threadMessages.first?.folderPath == shown.folderPath
-                        && detail.threadMessages.first?.isRead == shown.isRead,
+                #expect(card.folderPath == shown.folderPath && card.isRead == shown.isRead,
                         "\(surface): the chat shows a card change that never happened")
             } else {
                 #expect(recorded, "control: \(surface) was not recorded")
@@ -266,21 +314,106 @@ extension FolderResetGenerationTests {
         }
     }
 
-    // MARK: - T3: a card whose queued move a reset refuses goes back
+    // MARK: - A copy in a reset folder keeps its read state
 
     @Test("""
-    A card archived in the chat whose queued move is refused by a reset that lands before it runs \
-    goes back to where it was; with no reset the card stays in the archive
+    Reading an email the email view opened in a folder that never reset leaves its copy in a \
+    folder reset since the view opened as it was on screen, and never reaches the email re-seated \
+    at the copy's id; with no reset the copy is read with it
     """, arguments: [true, false])
-    func refusedCardMoveRestoresTheCard(resetBeforeItRuns: Bool) async throws {
-        try await withEnv(accountId: "frg-card-restore-\(resetBeforeItRuns)") { env in
+    func aCopyInAResetFolderKeepsItsReadState(copyFolderWasReset: Bool) async throws {
+        let archiveUid = 7
+        try await withEnv(
+            accountId: "frg-copy-\(copyFolderWasReset)",
+            archive: [FakeIMAPServer.makeMessage(uid: archiveUid, rfc822Text: Self.rfc822(messageId: Self.shownRfc))]
+        ) { env in
+            clearOverlay()
+            // The same email delivered twice: the opened one in Archive, its copy the shown INBOX row.
+            var opened = MessageHeader(
+                messageId: String(archiveUid), subject: "shown", from: "Sender",
+                fromAddress: "sender@example.com", to: "recipient@example.com",
+                date: Date(), snippet: "shown",
+                folderId: "\(env.accountId):Archive", accountId: env.accountId, folderPath: "Archive",
+                isInInbox: false)
+            opened.rfc822MessageId = "<\(Self.shownRfc)>"
+            opened.headerComplete = true
+            opened.observedUidValidity = Self.newEpoch
+            let toInsert = opened
+            try await env.pool.write { try toInsert.insert($0) }
+            let copy = try #require(try await row(env))
+            #expect(!opened.isRead && !copy.isRead, "fixture: both start unread")
+
+            let detail = MessageDetailViewModel(messageId: opened.id, dbPool: env.pool, fetchBodyOverride: { _ in })
+            detail._testSeedMessage(opened)
+            detail._testSeedThreadCopies([copy])
+            if copyFolderWasReset {
+                try await runReset(env)
+                try await expectReseated(env)
+            }
+            let before = try #require(try await rowState(env))
+            let flagsBefore = inboxFlags(env)
+            env.server.expectMutation(rfc822MessageId: Self.shownRfc)
+
+            detail.toggleRead()
+            if copyFolderWasReset {
+                try await drainToWire(env)
+            } else {
+                // No reset: the copy's row still carries the epoch the server no
+                // longer has, so only the screen is checked.
+                await AccountManager.shared.awaitWriteQueueDrain()
+            }
+
+            #expect(detail.message?.isRead == true, "fixture: the opened email was not read")
+            let shownCopy = try #require(detail.threadCopies.first)
+            if copyFolderWasReset {
+                #expect(!shownCopy.isRead, "the copy in the reset folder shows a read that never reached it")
+                #expect(env.server.wrongMessageViolations().isEmpty,
+                        "a command reached the wrong email: \(env.server.wrongMessageViolations())")
+                #expect(try await rowState(env) == before && inboxFlags(env) == flagsBefore,
+                        "the email re-seated at the copy's id changed")
+            } else {
+                #expect(shownCopy.isRead, "control: the copy was not read with the opened email")
+            }
+        }
+    }
+
+    // MARK: - T3: a move whose queued write a reset refuses goes back
+
+    /// What the email view shows the moved email as.
+    enum RefusedMoveView: String, CaseIterable, CustomStringConvertible {
+        /// A thread card in the chat: it goes back to its folder, tag and read state.
+        case card
+        /// The opened email: its mark-as-read on archive flips back.
+        case openedEmail
+        /// A card while a preview (Quick Look) is open: it goes back when the preview closes.
+        case cardUnderPreview
+        var description: String { rawValue }
+    }
+
+    @Test("""
+    An archive in the email view whose queued move is refused by a reset that lands before it runs \
+    puts back what the view showed (a card's folder and read state, the opened email's read state), \
+    after an open preview closes; with no reset the archive stands
+    """, arguments: RefusedMoveView.allCases, [true, false])
+    func refusedMoveRestoresWhatTheViewShows(view: RefusedMoveView, resetBeforeItRuns: Bool) async throws {
+        try await withEnv(accountId: "frg-restore-\(view)-\(resetBeforeItRuns)") { env in
             UserDefaults.standard.set(true, forKey: AccountManager.markReadOnArchiveDeleteKey)
             clearOverlay()
+            defer { PreviewFreezeGate.shared.end() }
             let shown = try #require(try await row(env))
-            #expect(!shown.isRead, "fixture: the card must start unread to show the read flip")
+            #expect(!shown.isRead, "fixture: the email must start unread to show the read flip")
             let detail = MessageDetailViewModel(
-                messageId: env.headerId, dbPool: env.pool, fetchBodyOverride: { _ in }, observeNotifications: true)
-            detail.threadMessages = [shown]
+                messageId: view == .openedEmail ? env.headerId : openedElsewhereId(env),
+                dbPool: env.pool, fetchBodyOverride: { _ in }, observeNotifications: true)
+            if view == .openedEmail {
+                detail._testSeedMessage(shown)
+            } else {
+                detail.threadMessages = [shown]
+            }
+            /// The row the view shows for the moved email.
+            func shownRow() -> MessageHeader? {
+                view == .openedEmail ? detail.message : detail.threadMessages.first
+            }
 
             // Hold the queue so the move runs only after the reset below.
             let (gateStream, gate) = AsyncStream<Void>.makeStream()
@@ -289,24 +422,45 @@ extension FolderResetGenerationTests {
                 _ = await iterator.next()
             }
             defer { gate.finish() }
-            #expect(detail.archiveMessage(shown), "fixture: the card archive was not recorded")
-            #expect(detail.threadMessages.first?.folderPath == "Archive" && detail.threadMessages.first?.isRead == true,
-                    "fixture: the card was not relabelled at the gesture")
+            let recorded = view == .openedEmail ? detail.archive() : detail.archiveMessage(shown)
+            #expect(recorded, "fixture: the archive was not recorded")
+            let atGesture = try #require(shownRow())
+            #expect(atGesture.isRead, "fixture: the archive did not mark the email read on screen")
+            if view != .openedEmail {
+                #expect(atGesture.folderPath == "Archive", "fixture: the card was not relabelled at the gesture")
+            }
+            if view == .cardUnderPreview { PreviewFreezeGate.shared.begin() }
             if resetBeforeItRuns { FolderResetGeneration.recordReset(folderId: env.inboxFolderId) }
             gate.finish()
             await AccountManager.shared.awaitWriteQueueDrain()
-            for _ in 0..<200 where resetBeforeItRuns && detail.threadMessages.first?.folderPath != "INBOX" {
+            if view == .cardUnderPreview {
+                for _ in 0..<50 { await Task.yield() }
+                let duringPreview = shownRow()
+                #expect(duringPreview == atGesture, "the card changed while the preview was open")
+                PreviewFreezeGate.shared.end()
+            }
+            for _ in 0..<200 where resetBeforeItRuns && shownRow()?.isRead != false {
                 await Task.yield()
             }
 
-            let card = try #require(detail.threadMessages.first)
+            let after = shownRow()
             let queuedMoves = try await ops(env).filter { $0.type == .move }.count
             if resetBeforeItRuns {
-                #expect(card.folderPath == "INBOX" && card.isInInbox && !card.isRead,
-                        "the refused card still shows the archive: \(card.folderPath) read=\(card.isRead)")
+                let shownAfter = try #require(after, "the view lost the email")
+                #expect(!shownAfter.isRead, "the refused archive's read flip stays on screen")
+                if view != .openedEmail {
+                    #expect(shownAfter.folderPath == "INBOX" && shownAfter.isInInbox,
+                            "the refused card still shows the archive: \(shownAfter.folderPath)")
+                }
                 #expect(queuedMoves == 0, "the refused move was queued")
             } else {
-                #expect(card.folderPath == "Archive", "control: the admitted archive put the card back")
+                // The opened email's row moves with the admitted archive, so only
+                // a card is checked on screen.
+                if view != .openedEmail {
+                    let card = try #require(after, "control: the chat lost the card")
+                    #expect(card.folderPath == "Archive" && card.isRead,
+                            "control: the admitted archive put the card back")
+                }
                 #expect(queuedMoves > 0, "control: the archive was not queued")
             }
         }

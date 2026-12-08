@@ -228,7 +228,11 @@ final class InboxViewModel {
     /// the read would admit a replacement the resync re-seated at a shown id).
     /// Incremental reads (older pages, Undo and staged inserts, AI refreshes)
     /// never raise it; rows they add only refuse until the next full read.
-    @ObservationIgnored private(set) var displayStamp = FolderResetGeneration.current()
+    /// InboxView reads it in the same body evaluation as the rows and hands it
+    /// to every gesture on them. Observed, so a new stamp always re-renders the
+    /// rows' closures; it changes only when a folder reset lands (the serial
+    /// moves only then), so this costs one body evaluation per reset.
+    private(set) var displayStamp = FolderResetGeneration.current()
 
     func start() {
         guard !hasStarted else { return }
@@ -1009,7 +1013,7 @@ final class InboxViewModel {
         // gone — the reader makes it redundant.
         let readStamp = FolderResetGeneration.current()
         loadedMessages = fetchPage(before: nil)
-        displayStamp = readStamp
+        if displayStamp != readStamp { displayStamp = readStamp }
         loadedIds = Set(loadedMessages.map(\.id))
         hasMoreMessages = loadedMessages.count >= targetWindowSize
         // Full assign — no diff needed since the data set changed entirely
@@ -1168,7 +1172,7 @@ final class InboxViewModel {
             loadedIds = Set(loadedMessages.map(\.id))
             hasMoreMessages = loadedMessages.count >= targetWindowSize
             // The diff leaves exactly the rows this read returned on screen.
-            displayStamp = readStamp
+            if displayStamp != readStamp { displayStamp = readStamp }
         }
 
         let tDiff = CFAbsoluteTimeGetCurrent()
@@ -2011,34 +2015,38 @@ final class InboxViewModel {
         messageIds.filter { !deleteIsNoOp($0) }
     }
 
-    /// Returns false when nothing was recorded (lookup miss, no archive folder
-    /// for the account, or already-at-destination no-op) — callers (InboxView's
-    /// single-message dismiss/swipe sites) MUST NOT leave the row hidden when
-    /// this returns false, or it vanishes forever with no undo entry (same
-    /// defect class `archiveThread`'s skipped-ids contract guards against).
-    @discardableResult
     // MARK: - Gestures run under the stamp of the rows shown
 
     /// Every list gesture enqueues through here, never through
     /// `enqueueWriteFromSynchronousContext` directly (fenced by
     /// `GestureProducerStampFenceTests`): the write queue records the bound
     /// stamp, so an admission refuses a folder reset after the user's view of
-    /// the row was read (ADR-IOS-115). `stamp` is a sheet's own stamp, taken
-    /// when it opened; otherwise the list's.
-    private func enqueueAsShown(stamp: UInt64? = nil, _ work: @escaping @Sendable () async -> Void) {
-        FolderResetGeneration.$gestureStamp.withValue(stamp ?? displayStamp) {
+    /// the row was read (ADR-IOS-115). `stamp` is the `displayStamp` the view
+    /// read in the same body evaluation as the rows the user acted on, or a
+    /// sheet's stamp taken from that row when it opened. The view model never
+    /// reads `displayStamp` itself here: a deferred gesture could otherwise
+    /// run after a reload published newer rows and stamp the old row's gesture
+    /// with the newer view's stamp.
+    private func enqueueAsShown(stamp: UInt64, _ work: @escaping @Sendable () async -> Void) {
+        FolderResetGeneration.$gestureStamp.withValue(stamp) {
             manager.enqueueWriteFromSynchronousContext(work)
         }
     }
 
-    /// `registerGestureIntent` under the list's stamp; see `enqueueAsShown`.
-    private func registerIntentAsShown(id: String, _ intent: AccountManager.GestureIntent) {
-        FolderResetGeneration.$gestureStamp.withValue(displayStamp) {
+    /// `registerGestureIntent` under the shown rows' stamp; see `enqueueAsShown`.
+    private func registerIntentAsShown(stamp: UInt64, id: String, _ intent: AccountManager.GestureIntent) {
+        FolderResetGeneration.$gestureStamp.withValue(stamp) {
             manager.registerGestureIntent(id: id, intent)
         }
     }
 
-    func archive(_ messageId: String) -> Bool {
+    /// Returns false when nothing was recorded (lookup miss, no archive folder
+    /// for the account, or already-at-destination no-op) — callers (InboxView's
+    /// single-message dismiss/swipe sites) MUST NOT leave the row hidden when
+    /// this returns false, or it vanishes forever with no undo entry (same
+    /// defect class `archiveThread`'s skipped-ids contract guards against).
+    @discardableResult
+    func archive(_ messageId: String, stamp: UInt64) -> Bool {
         // The mark-as-read setting as it stands when the action starts (snapshot
         // settings at operation start): the overlay and the queued closure both use it.
         let marksRead = AccountManager.markReadOnArchiveDeleteEnabled
@@ -2084,7 +2092,7 @@ final class InboxViewModel {
             originalFolderPath: message.folderPath,
             accountId: message.accountId, timestamp: Date()
         ))
-        enqueueAsShown { [manager] in
+        enqueueAsShown(stamp: stamp) { [manager] in
             // Read intent BEFORE the move, in this one closure — a move
             // changes the address the read op would have to name. See
             // `AccountManager.markReadBeforeRoleMove`.
@@ -2101,7 +2109,7 @@ final class InboxViewModel {
     /// BEFORE calling this, so it MUST un-hide exactly the ids returned here or
     /// those rows vanish forever with no undo entry.
     @discardableResult
-    func archiveThread(_ messageIds: [String]) -> [String] {
+    func archiveThread(_ messageIds: [String], stamp: UInt64) -> [String] {
         // The mark-as-read setting as it stands when the action starts (snapshot
         // settings at operation start): the overlay and the queued closure both use it.
         let marksRead = AccountManager.markReadOnArchiveDeleteEnabled
@@ -2114,7 +2122,7 @@ final class InboxViewModel {
         // move. Role check first — see archiveIsNoOp. Reached only if the
         // caller's own `actionableArchiveIds` filter raced a concurrent move.
         let moves = roleFolderMoves(resolved, role: .archive, leaving: [.drafts, .archive])
-        recordThreadRoleMoves(moves, marksRead: marksRead)
+        recordThreadRoleMoves(moves, marksRead: marksRead, stamp: stamp)
         // Members that never resolved or were left out were never acted
         // upon — report them skipped so the caller un-hides exactly those rows.
         let recorded = Set(moves.map(\.requestedId))
@@ -2164,7 +2172,8 @@ final class InboxViewModel {
     /// its action started; the overlay and every destination's queued read use it.
     private func recordThreadRoleMoves(
         _ moves: [(requestedId: String, message: MessageHeader, destinationPath: String)],
-        marksRead: Bool
+        marksRead: Bool,
+        stamp: UInt64
     ) {
         guard !moves.isEmpty else { return }
         let compositeIds = moves.map(\.message.id)
@@ -2208,7 +2217,7 @@ final class InboxViewModel {
                     messages: [move.message]))
             }
         }
-        enqueueAsShown { [manager, groups] in
+        enqueueAsShown(stamp: stamp) { [manager, groups] in
             for group in groups {
                 // Read intent BEFORE the move — see `archive(_:)`. Only the
                 // members that are actually unread at execution time get it.
@@ -2225,7 +2234,7 @@ final class InboxViewModel {
     /// for the full contract; a Drafts-folder member propagates the
     /// draft-specific path's own success.
     @discardableResult
-    func delete(_ messageId: String) async -> Bool {
+    func delete(_ messageId: String, stamp: UInt64) async -> Bool {
         // The mark-as-read setting as it stands when the action starts (snapshot
         // settings at operation start): the overlay and the queued closure both use it.
         let marksRead = AccountManager.markReadOnArchiveDeleteEnabled
@@ -2300,7 +2309,7 @@ final class InboxViewModel {
             originalFolderPath: message.folderPath,
             accountId: message.accountId, timestamp: Date()
         ))
-        enqueueAsShown { [manager] in
+        enqueueAsShown(stamp: stamp) { [manager] in
             BackgroundSyncLogger.logInbox(
                 "[RoleActionTrace] vm action=delete phase=queuedClosure.begin "
                     + "id=\(actionId) source=\(message.folderPath) "
@@ -2329,7 +2338,7 @@ final class InboxViewModel {
     /// Returns the ids of `messageIds` that were NOT acted upon — see
     /// `archiveThread`'s doc comment for the un-hide contract this satisfies.
     @discardableResult
-    func deleteThread(_ messageIds: [String]) async -> [String] {
+    func deleteThread(_ messageIds: [String], stamp: UInt64) async -> [String] {
         // The mark-as-read setting as it stands when the action starts (snapshot
         // settings at operation start): the overlay and the queued closure both use it.
         let marksRead = AccountManager.markReadOnArchiveDeleteEnabled
@@ -2359,7 +2368,7 @@ final class InboxViewModel {
         // move. Role check first — see deleteIsNoOp. Reached only if the
         // caller's own `actionableDeleteIds` filter raced a concurrent move.
         let moves = roleFolderMoves(resolved, role: .trash, leaving: [.trash])
-        recordThreadRoleMoves(moves, marksRead: marksRead)
+        recordThreadRoleMoves(moves, marksRead: marksRead, stamp: stamp)
         // Members that never resolved or were left out were never acted
         // upon — report them skipped so the caller un-hides exactly those rows.
         let recorded = Set(moves.map(\.requestedId))
@@ -2540,7 +2549,7 @@ final class InboxViewModel {
     /// double-toggle before the queue drains computes the correct target from
     /// what's actually on screen (the codebase's act-on-visualized-state
     /// principle — see the User Interaction Freeze Rule in CLAUDE.md).
-    func toggleRead(_ messageId: String) {
+    func toggleRead(_ messageId: String, stamp: UInt64) {
         guard let snapshot = loadedMessages.first(where: { $0.id == messageId }) else { return }
         let newIsRead = !snapshot.isRead
 
@@ -2553,7 +2562,7 @@ final class InboxViewModel {
         // synchronously and queues at most ONE write per open cycle, so N
         // rapid alternating toggles execute as ONE write of the FINAL
         // intent instead of N serial writes.
-        registerIntentAsShown(id: messageId, .isRead(target: newIsRead, baseline: snapshot.isRead))
+        registerIntentAsShown(stamp: stamp, id: messageId, .isRead(target: newIsRead, baseline: snapshot.isRead))
         rebuildDisplayGroups()
     }
 
@@ -2572,7 +2581,7 @@ final class InboxViewModel {
     /// resolution both happen OFF-MAIN inside the queued closure — preserving
     /// the original filter-to-currently-unread semantics without a
     /// synchronous DB read on the gesture path.
-    func markRead(_ messageIds: [String]) {
+    func markRead(_ messageIds: [String], stamp: UInt64) {
         guard !messageIds.isEmpty else { return }
 
         let onScreenIds = Set(loadedMessages.map(\.id))
@@ -2599,7 +2608,7 @@ final class InboxViewModel {
         }
 
         // FIFO write queue — ensures ordering with other actions
-        enqueueAsShown { [manager] in
+        enqueueAsShown(stamp: stamp) { [manager] in
             // On-screen ids: intent already established by the visualized
             // state — resolve headers and write unconditionally (writing
             // isRead=true to a row that's already true, or still lags to
@@ -2757,7 +2766,7 @@ final class InboxViewModel {
     }
 
     /// Same act-on-visualized-state shape as `toggleRead` — see its doc comment.
-    func toggleFlag(_ messageId: String) {
+    func toggleFlag(_ messageId: String, stamp: UInt64) {
         guard let snapshot = loadedMessages.first(where: { $0.id == messageId }) else { return }
         let newFlagged = !snapshot.isFlagged
         if let idx = loadedMessages.firstIndex(where: { $0.id == messageId }) {
@@ -2765,14 +2774,14 @@ final class InboxViewModel {
         }
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `toggleRead`'s doc comment.
-        registerIntentAsShown(id: messageId, .isFlagged(target: newFlagged, baseline: snapshot.isFlagged))
+        registerIntentAsShown(stamp: stamp, id: messageId, .isFlagged(target: newFlagged, baseline: snapshot.isFlagged))
         rebuildDisplayGroups()
     }
 
     /// Only reachable for on-screen rows (context menu on a visible row) —
     /// mirrors `toggleRead`'s guard on the on-screen snapshot rather than a
     /// gesture-path DB read (zero-DB rule).
-    func applyManualTag(_ messageId: String, tag: ActionTag?) {
+    func applyManualTag(_ messageId: String, tag: ActionTag?, stamp: UInt64) {
         guard let snapshot = loadedMessages.first(where: { $0.id == messageId }) else { return }
         TutorialCoordinator.shared.discovered(.retag)
         if let idx = loadedMessages.firstIndex(where: { $0.id == messageId }) {
@@ -2780,7 +2789,7 @@ final class InboxViewModel {
         }
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `toggleRead`'s doc comment.
-        registerIntentAsShown(id: messageId, .actionTag(target: tag, baseline: snapshot.actionTag))
+        registerIntentAsShown(stamp: stamp, id: messageId, .actionTag(target: tag, baseline: snapshot.actionTag))
         rebuildDisplayGroups()
     }
 
@@ -2788,9 +2797,9 @@ final class InboxViewModel {
     /// (InboxView's move-sheet site) MUST NOT leave the row hidden when this
     /// returns false, or it vanishes forever with no undo entry. Same contract
     /// and same defect class as `archive(_:)`; see its doc comment.
-    /// `stamp` is the Move sheet's, taken when it opened on this row.
+    /// `stamp` is the Move sheet's, taken from the row it opened on (see `enqueueAsShown`).
     @discardableResult
-    func move(_ messageId: String, toFolderPath: String, stamp: UInt64? = nil) -> Bool {
+    func move(_ messageId: String, toFolderPath: String, stamp: UInt64) -> Bool {
         guard let message = lookupMessage(messageId) else {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] ViewModel.move — lookupMessage FAILED for id=\(messageId)") }
             return false
@@ -2839,10 +2848,10 @@ final class InboxViewModel {
     /// optimistically hides every member BEFORE calling this, so it MUST
     /// un-hide exactly the ids returned here or those rows vanish forever with
     /// no undo entry. See `archiveThread`'s doc comment for the full contract.
-    /// `stamp` is the Move sheet's, taken when it opened on this thread.
+    /// `stamp` is the Move sheet's, taken from the thread it opened on (see `enqueueAsShown`).
     @discardableResult
     func moveThread(
-        _ messageIds: [String], toFolderPath: String, accountId: String, stamp: UInt64? = nil
+        _ messageIds: [String], toFolderPath: String, accountId: String, stamp: UInt64
     ) -> [String] {
         let resolved = messageIds.compactMap { requestedId in
             lookupMessage(requestedId).map {

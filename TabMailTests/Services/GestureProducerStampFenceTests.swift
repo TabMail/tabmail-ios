@@ -16,9 +16,15 @@ import Testing
 ///   wrappers: the raw calls appear once each, inside the wrapper.
 /// - The list's one other enqueue is `markAllAsRead`, which reads its rows when it
 ///   runs and so needs no stamp.
+/// - The list's producers take a required stamp and never read `displayStamp`:
+///   InboxView reads it in the same body evaluation as the rows and carries it
+///   into every closure and deferred task, so a gesture deferred past a reload
+///   keeps the stamp of the row the user saw.
 /// - The label sheet admits only under the stamp it was opened with.
 /// - InboxView opens its Move and label sheets only through the helpers that take
-///   the list's stamp first.
+///   the row's stamp first, and the sheets' gestures run under it.
+/// - No screen calls the account manager's read, flag, tag or move directly
+///   (unstamped); the Archive old messages sweep in Settings takes its own stamp.
 ///
 /// Reads the working tree at run time.
 @Suite("Gesture producers run under the stamp of the view shown")
@@ -76,12 +82,14 @@ struct GestureProducerStampFenceTests {
         #expect(inbox.contains("func markAllAsRead()"))
     }
 
-    @Test("Each wrapper binds the view's own stamp: the list's displayStamp (or a sheet's), the detail's openStamp")
+    @Test("Each wrapper binds the view's own stamp: the one the list's caller passes, the detail's openStamp")
     func wrappersBindTheViewStamp() throws {
         let sources = try Self.screenSources()
         let inbox = try #require(sources[Self.inboxVM])
-        #expect(inbox.contains("$gestureStamp.withValue(stamp ?? displayStamp)"))
-        #expect(inbox.contains("$gestureStamp.withValue(displayStamp)"))
+        #expect(Self.hits("$gestureStamp.withValue(stamp)", in: [Self.inboxVM: inbox]) == [Self.inboxVM: 2],
+                "the list's two wrappers bind the stamp their caller passes")
+        #expect(inbox.contains("private func enqueueAsShown(stamp: UInt64, "))
+        #expect(inbox.contains("private func registerIntentAsShown(stamp: UInt64, "))
         let detail = try #require(sources[Self.detailVM])
         #expect(detail.contains("let openStamp = FolderResetGeneration.current()"))
         #expect(Self.hits("$gestureStamp.withValue(openStamp)", in: [Self.detailVM: detail]) == [Self.detailVM: 3],
@@ -91,6 +99,37 @@ struct GestureProducerStampFenceTests {
                 "a screen takes a fresh stamp only before its read: the list's full reads, the detail's open, the Archive old messages sweep")
     }
 
+    @Test("The list's producers require the caller's stamp and never read the list's own")
+    func listProducersRequireTheCallersStamp() throws {
+        let inbox = try #require(try Self.screenSources()[Self.inboxVM])
+        for signature in [
+            "func archive(_ messageId: String, stamp: UInt64)",
+            "func archiveThread(_ messageIds: [String], stamp: UInt64)",
+            "func delete(_ messageId: String, stamp: UInt64)",
+            "func deleteThread(_ messageIds: [String], stamp: UInt64)",
+            "func toggleRead(_ messageId: String, stamp: UInt64)",
+            "func markRead(_ messageIds: [String], stamp: UInt64)",
+            "func toggleFlag(_ messageId: String, stamp: UInt64)",
+            "func applyManualTag(_ messageId: String, tag: ActionTag?, stamp: UInt64)",
+            "func move(_ messageId: String, toFolderPath: String, stamp: UInt64)",
+            "_ messageIds: [String], toFolderPath: String, accountId: String, stamp: UInt64\n",
+        ] {
+            #expect(inbox.contains(signature), "producer signature changed: \(signature)")
+        }
+        #expect(!inbox.contains("stamp: UInt64?"), "a producer's stamp is optional, so it can fall back to a later one")
+        let reads = inbox.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.contains("displayStamp") }
+        #expect(reads == [
+            "private(set) var displayStamp = FolderResetGeneration.current()",
+            "if displayStamp != readStamp { displayStamp = readStamp }",
+            "if displayStamp != readStamp { displayStamp = readStamp }",
+        ], "the list reads its own stamp only where a full read is applied: \(reads)")
+        // resetMessages is synchronous: the stamp is the line before its read.
+        #expect(inbox.contains("let readStamp = FolderResetGeneration.current()\n        loadedMessages = fetchPage(before: nil)\n"),
+                "resetMessages takes its stamp somewhere other than immediately before its read")
+    }
+
     @Test("The label sheet admits only under the stamp it was opened with")
     func labelSheetAdmitsUnderItsOpenStamp() throws {
         let sources = try Self.screenSources()
@@ -98,14 +137,31 @@ struct GestureProducerStampFenceTests {
         #expect(Self.hits("$gestureStamp.withValue(resetStamp)", in: sources) == [Self.labelSheet: 2])
     }
 
-    @Test("InboxView opens its Move and label sheets only through the helpers that take the list's stamp")
-    func inboxSheetsOpenOnlyThroughTheStampHelpers() throws {
+    @Test("InboxView reads the list's stamp with its rows, opens its sheets with the row's stamp and runs their gestures under it")
+    func inboxViewCarriesTheRenderedStamp() throws {
         let view = try #require(try Self.screenSources()[Self.inboxView])
+        let hits = { (token: String) in Self.hits(token, in: [Self.inboxView: view])[Self.inboxView] ?? 0 }
+        // normalListView and triageView, each in the evaluation that reads its rows.
+        #expect(hits("viewModel.displayStamp") == 2)
+        #expect(hits("let listStamp = viewModel.displayStamp") == 2)
         for state in ["moveMessageId", "moveThreadGroup", "labelMenuMessage"] {
             let sets = view.components(separatedBy: "\(state) = ").dropFirst()
                 .filter { !$0.hasPrefix("nil") }
             #expect(sets.count == 1, "\(state) is set outside its open helper (\(sets.count) sites)")
         }
-        #expect(Self.hits("sheetStamp = viewModel.displayStamp", in: [Self.inboxView: view]) == [Self.inboxView: 3])
+        #expect(hits("sheetStamp = ") == 3, "sheetStamp is set outside the three open helpers")
+        #expect(hits("sheetStamp = stamp") == 3, "an open helper takes a stamp other than the row's")
+        #expect(hits("resetStamp: sheetStamp)") == 1, "the label sheet runs under a stamp other than its own")
+        #expect(hits("stamp: sheetStamp)") == 2, "a Move sheet move runs under a stamp other than its own")
+    }
+
+    @Test("No screen calls the account manager's read, flag, tag or move directly; Settings' stamped sweep is the one exception")
+    func noDirectUnstampedManagerGestures() throws {
+        let sources = try Self.screenSources()
+        var found: [String: Int] = [:]
+        for name in ["markRead", "markUnread", "markFlagged", "move", "applyManualTag"] {
+            found.merge(Self.hits("AccountManager.shared.\(name)(", in: sources), uniquingKeysWith: +)
+        }
+        #expect(found == ["TabMail/Views/Settings/SettingsView.swift": 1], "direct unstamped gesture calls: \(found)")
     }
 }
