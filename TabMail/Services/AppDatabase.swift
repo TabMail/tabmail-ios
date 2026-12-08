@@ -4848,6 +4848,9 @@ final class AppDatabase: Sendable {
         //   (only a header row names its key), so it dies after the grace.
         // - Two `CREATE TRIGGER`s: no data is read or written, so the migration adds no
         //   measurable startup time.
+        // - A later migration that rebuilds `messageHeader` drops these triggers with the old
+        //   table and must create them again (`AICacheTouchOnMoveTests` checks them after the
+        //   whole chain), as with v114's and v116's.
         migrator.registerTimedMigration(
             "v120_touchAICacheOnHeaderMove", foreignKeyChecks: .immediate
         ) { db in
