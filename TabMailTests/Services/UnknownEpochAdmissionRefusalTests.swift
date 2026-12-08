@@ -456,54 +456,7 @@ struct UnknownEpochAdmissionRefusalTests {
                 "the optimistic local mutation must not land either")
     }
 
-    // MARK: - 9. A refusal must not leave a PHANTOM SUCCESS in the UI
-
-    @Test("A refused label removal leaves the label VISIBLE on screen, not just in the DB")
-    @MainActor
-    func refusedLabelRemovalRestoresTheOnScreenLabel() async throws {
-        // The DB half of this was already correct: the join row and the op row are
-        // written in one transaction, so a refusal leaves both untouched. The
-        // PRESENTATION half was not. `removeUserLabel` mutated `loadedMessages`
-        // BEFORE the guard and had no revert, so on refusal the chip vanished from
-        // the row while the label was still applied — the user is shown a removal
-        // that never happened and never will. This asserts the UI-facing state; a
-        // test that only checked `messageUserLabel` would stay green on the bug.
-        let (pool, dir, previous) = try makeTestDB(provider: .imap, inboxEpoch: nil)
-        defer { restoreTestDB(pool: pool, previous: previous, dir: dir) }
-
-        let msg = try insertMessage(pool, messageId: "801")
-        let label = UserLabel(accountId: "acc1", providerLabelId: "lbl-work", name: "Work", isSystem: false)
-        try await pool.writeWithoutTransaction { db in
-            try label.insert(db)
-            try MessageUserLabel(messageId: msg.id, userLabelId: label.id).insert(db)
-        }
-
-        let inbox = try #require(try await pool.read { db in
-            try Folder.fetchOne(db, key: "acc1:INBOX")
-        })
-        let vm = InboxViewModel(folders: [inbox])
-        let before = vm.loadedMessages.first(where: { $0.id == msg.id })
-        #expect(before?.userLabels.contains(where: { $0.id == label.id }) == true,
-                "fixture precondition: the label is on screen before the gesture")
-        let snapshot = try #require(before)
-
-        await vm.removeUserLabel(label, from: snapshot)
-
-        // The op was refused (nil epoch), so nothing was queued...
-        #expect(try await ops(pool).isEmpty, "precondition: this gesture was refused")
-        // ...and the durable join row still exists...
-        let stillJoined = try await pool.read { db in
-            try MessageUserLabel
-                .filter(Column("messageId") == msg.id && Column("userLabelId") == label.id)
-                .fetchCount(db)
-        }
-        #expect(stillJoined == 1, "a refused removal must not delete the join row")
-        // ...so the on-screen row MUST still show the label. This is the assertion
-        // that fails on the pre-fix code.
-        let after = vm.loadedMessages.first(where: { $0.id == msg.id })
-        #expect(after?.userLabels.contains(where: { $0.id == label.id }) == true,
-                "the label disappeared from the visualized row although nothing was removed — phantom success")
-    }
+    // MARK: - 9. A local-only tag write under a nil epoch
 
     @Test("System op: a local-only tag write needs no pending operation under a nil epoch")
     @MainActor
@@ -554,7 +507,7 @@ struct UnknownEpochAdmissionRefusalTests {
             try MessageUserLabel(messageId: msg.id, userLabelId: label.id).insert(db)
         }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         #expect(model.appliedIds.contains(label.id),
                 "fixture precondition: the label is checked before the gesture")
@@ -600,7 +553,7 @@ struct UnknownEpochAdmissionRefusalTests {
             try MessageUserLabel(messageId: msg.id, userLabelId: label.id).insert(db)
         }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
 
         let first = model.toggleLabel(label)
@@ -659,7 +612,7 @@ struct UnknownEpochAdmissionRefusalTests {
             try MessageUserLabel(messageId: msg.id, userLabelId: toggled.id).insert(db)
         }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         #expect(model.appliedIds == [toggled.id],
                 "fixture precondition: the menu was loaded before the second label arrived")
@@ -691,63 +644,6 @@ struct UnknownEpochAdmissionRefusalTests {
                 last completion was ADMITTED (shown \(model.appliedIds.sorted()) vs stored \
                 \(durable.sorted())) — reconciling only on refusal never re-reads here, so the \
                 display keeps whatever the optimistic flips left behind
-                """)
-    }
-
-    /// The same invariant for the OTHER consumer of the same reconcile.
-    /// `InboxViewModel.reconcileUserLabels` received the identical
-    /// "on every completion, not only on refusal" change and had no test at all.
-    ///
-    /// The row's `userLabels` is a snapshot taken when the list was built; a
-    /// label applied afterwards is durable and undisplayed. An ADMITTED
-    /// `removeUserLabel` must leave the row equal to the join rows — which under
-    /// a refusal-only reconcile it does not, because the admitted path never
-    /// re-reads.
-    @Test("An ADMITTED removeUserLabel leaves the row's labels equal to the database")
-    @MainActor
-    func admittedRemoveUserLabelReconcilesTheRow() async throws {
-        let (pool, dir, previous) = try makeTestDB(provider: .imap, inboxEpoch: 12345)
-        defer { restoreTestDB(pool: pool, previous: previous, dir: dir) }
-
-        let msg = try insertMessage(pool, messageId: "904")
-        let removed = UserLabel(accountId: "acc1", providerLabelId: "lbl-removed", name: "Removed", isSystem: false)
-        let arrivedLater = UserLabel(accountId: "acc1", providerLabelId: "lbl-row-arrived", name: "RowArrived", isSystem: false)
-        try await pool.writeWithoutTransaction { db in
-            try removed.insert(db)
-            try arrivedLater.insert(db)
-            try MessageUserLabel(messageId: msg.id, userLabelId: removed.id).insert(db)
-        }
-
-        let inbox = try #require(try await pool.read { db in
-            try Folder.fetchOne(db, key: "acc1:INBOX")
-        })
-        // The VM loads its rows (and their labels) in `init` — this is the
-        // snapshot the user is looking at.
-        let viewModel = InboxViewModel(folders: [inbox])
-        let snapshot = try #require(viewModel.loadedMessages.first { $0.id == msg.id })
-        #expect(snapshot.userLabels.map(\.id) == [removed.id],
-                "fixture precondition: the row was built before the second label arrived")
-
-        // Durable, and not in the row's snapshot.
-        try await pool.writeWithoutTransaction { db in
-            try MessageUserLabel(messageId: msg.id, userLabelId: arrivedLater.id).insert(db)
-        }
-
-        await viewModel.removeUserLabel(removed, from: snapshot)
-
-        let durable = try await pool.read { db in
-            Set(try MessageUserLabel
-                .filter(Column("messageId") == msg.id)
-                .fetchAll(db)
-                .map(\.userLabelId))
-        }
-        #expect(durable == [arrivedLater.id], "precondition: only the removed label left the database")
-        let shown = Set(viewModel.loadedMessages.first { $0.id == msg.id }?.userLabels.map(\.id) ?? [])
-        #expect(shown == durable,
-                """
-                the row's labels disagree with the database after an ADMITTED removal \
-                (shown \(shown.sorted()) vs stored \(durable.sorted())) — the admitted path \
-                must reconcile too, or a label applied since the row was built stays invisible
                 """)
     }
 
@@ -788,7 +684,7 @@ struct UnknownEpochAdmissionRefusalTests {
         let label = UserLabel(accountId: "acc1", providerLabelId: "lbl-receipts", name: "Receipts", isSystem: false)
         try await pool.writeWithoutTransaction { db in try label.insert(db) }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         let admitted = await model.applyLabel(label)
         #expect(admitted, "precondition: this gesture must be ADMITTED, or the assertion below is vacuous")
@@ -837,7 +733,7 @@ struct UnknownEpochAdmissionRefusalTests {
         let label = UserLabel(accountId: "acc1", providerLabelId: "lbl-vendor", name: "Vendor", isSystem: false)
         try await pool.writeWithoutTransaction { db in try label.insert(db) }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         // The sheet is open on this message when a purge/move retires its row
         // underneath — the exact situation the `?? "INBOX"` guess fired in.
@@ -885,7 +781,7 @@ struct UnknownEpochAdmissionRefusalTests {
         let label = UserLabel(accountId: "acc1", providerLabelId: "lbl-ledger", name: "Ledger", isSystem: false)
         try await pool.writeWithoutTransaction { db in try label.insert(db) }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         #expect(model.supportsRemoteUserLabels == false)
         #expect(model.sortedLabels.isEmpty,
@@ -920,7 +816,7 @@ struct UnknownEpochAdmissionRefusalTests {
         let label = UserLabel(accountId: "acc1", providerLabelId: "lbl-ledger", name: "Ledger", isSystem: false)
         try await pool.writeWithoutTransaction { db in try label.insert(db) }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: msg), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         #expect(model.supportsRemoteUserLabels)
         #expect(model.sortedLabels.contains(where: { $0.id == label.id }),

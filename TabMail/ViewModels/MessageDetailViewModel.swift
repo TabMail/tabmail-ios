@@ -231,6 +231,16 @@ final class MessageDetailViewModel {
     @ObservationIgnored nonisolated(unsafe) private var nseMergeObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var messagesStagedObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var pointerMovesObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var movesRefusedObserver: NSObjectProtocol?
+    /// The folder-reset stamp this view was opened under (ADR-IOS-115), taken
+    /// as the view model is created: before any read of the rows it shows, so
+    /// every row it holds was read after it. Never raised: a row the view
+    /// re-reads after a reset of its folder only refuses, until it is reopened.
+    let openStamp = FolderResetGeneration.current()
+    /// Each card's row as it was before this view's first pending move of it, kept from
+    /// the move's recording until its queued move has run, so a refused move
+    /// (`.messageMovesRefused`) puts the card back where it was.
+    @ObservationIgnored private var preMoveRows: [String: MessageHeader] = [:]
     /// Poll task that checks for MessageBody in DB when body is missing.
     /// Catches cases where fetchBody succeeds but the ViewModel missed the read
     /// (e.g., lock contention caused a timeout, but a later retry wrote the body).
@@ -296,6 +306,13 @@ final class MessageDetailViewModel {
     /// placeholder replaced by the server's copy, then that copy moved) ends on
     /// the last row (same contract as `pendingRefreshIds`).
     @ObservationIgnored private var pendingMovesOnRelease: [MailPointerMoves] = []
+
+    /// Cards whose move was refused (`.messageMovesRefused`) while the
+    /// `PreviewFreezeGate` was active, each with its row before the move. Taken
+    /// out of `preMoveRows` at the refusal (the queued move ends the card's pin
+    /// right after it), put back on `.previewFreezeReleased` before the buffered
+    /// pointer moves (same contract as `pendingRefreshIds`).
+    @ObservationIgnored private var pendingRefusedOnRelease: [String: MessageHeader] = [:]
 
     /// Number of the newest `loadThreadMessagesAsync` scan asked for. A scan
     /// whose display turn starts after a newer one was queued is skipped: the
@@ -537,6 +554,7 @@ final class MessageDetailViewModel {
         startNSEMergeCommitListener()
         startMessagesStagedListener()
         startPointerMovesListener()
+        startMovesRefusedListener()
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[DetailRender] VM.init vm=\(ObjectIdentifier(self)) msgId=\(messageId.prefix(40))")
         }
@@ -586,6 +604,7 @@ final class MessageDetailViewModel {
             startNSEMergeCommitListener()
             startMessagesStagedListener()
             startPointerMovesListener()
+            startMovesRefusedListener()
         }
     }
 
@@ -767,6 +786,7 @@ final class MessageDetailViewModel {
         if let obs = nseMergeObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = messagesStagedObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = pointerMovesObserver { NotificationCenter.default.removeObserver(obs) }
+        if let obs = movesRefusedObserver { NotificationCenter.default.removeObserver(obs) }
         bodyPollTask?.cancel()
     }
 
@@ -776,6 +796,11 @@ final class MessageDetailViewModel {
     /// instead of driving the full async `loadBody` resolve.
     func _testSeedMessage(_ msg: MessageHeader) {
         self.message = msg
+    }
+
+    /// Test seam: seed `threadCopies` (a thread load's copies) directly.
+    func _testSeedThreadCopies(_ copies: [MessageHeader]) {
+        self.threadCopies = copies
     }
     #endif
 
@@ -925,6 +950,59 @@ final class MessageDetailViewModel {
             }
         }
         pointerMovesObserver = obs
+    }
+
+    /// A refused move of a card this view relabelled puts the card back:
+    /// `AccountManager.move` posts `.messageMovesRefused` on the main actor
+    /// before it returns, so before the queued move ends the card's pin.
+    private func startMovesRefusedListener() {
+        let obs = NotificationCenter.default.addObserver(
+            forName: .messageMovesRefused,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let ids = MoveRefusalReceiver.refusedIds(from: notification) else { return }
+            MainActor.assumeIsolated {
+                self?.restoreRefusedMoves(ids)
+            }
+        }
+        movesRefusedObserver = obs
+    }
+
+    /// Puts each refused card back to its row before the move: folder, tag and
+    /// a mark-as-read the move applied on screen. Under the preview freeze the
+    /// cards wait for its release. Internal for tests.
+    ///
+    /// A captured row, not a reconcile from the database (memory 096's rule for
+    /// refused writes): after a reset the id names a different email, so the
+    /// database has nothing for this card to reconcile from.
+    func restoreRefusedMoves(_ ids: Set<String>) {
+        var refused: [String: MessageHeader] = [:]
+        for id in ids {
+            if let before = preMoveRows.removeValue(forKey: id) { refused[id] = before }
+        }
+        guard !refused.isEmpty else { return }
+        if PreviewFreezeGate.shared.isFrozen {
+            // The row before the FIRST refused move is the one to show.
+            pendingRefusedOnRelease.merge(refused) { kept, _ in kept }
+            return
+        }
+        putBackRefusedCards(refused)
+    }
+
+    private func putBackRefusedCards(_ refused: [String: MessageHeader]) {
+        var restored = false
+        for (id, before) in refused {
+            if let idx = threadMessages.firstIndex(where: { $0.id == id }) {
+                threadMessages[idx] = before
+                restored = true
+            }
+            if message?.id == id, let shown = message, shown.isRead != before.isRead {
+                message?.isRead = before.isRead
+                restored = true
+            }
+        }
+        if restored { localChangeEpoch += 1 }
     }
 
     /// Points this view at the rows `moves` re-keyed. The opened message and
@@ -1185,7 +1263,7 @@ final class MessageDetailViewModel {
     /// snapshot taken from the shown rows would record it. Keeping the held row keeps
     /// the screen on the email it loaded, and Undo, which holds that email's witness,
     /// refuses. An action on a shown row still resolves its target by id when it
-    /// runs: refusing that target after a reset is ADR-IOS-115 part 2 (#414).
+    /// runs: the view's open stamp refuses that target after a reset (`shownRowWasReset`, ADR-IOS-115).
     /// `ExpectedMessageIdentity` only refuses: on a different Message-ID, or, when
     /// the held row has none, a different proven epoch. A held row with no witness,
     /// or no held row, never refuses. It never picks a row, so ADR-IOS-068 D4 holds.
@@ -1241,7 +1319,12 @@ final class MessageDetailViewModel {
                 // silently drop the buffered refreshes; leave them for the
                 // next genuine release instead.
                 guard !PreviewFreezeGate.shared.isFrozen else { return }
-                // Moves first, in post order: they move the ids the buffered
+                // Refused cards first: they name the rows this view showed
+                // when the freeze began.
+                let refused = self.pendingRefusedOnRelease
+                self.pendingRefusedOnRelease.removeAll()
+                if !refused.isEmpty { self.putBackRefusedCards(refused) }
+                // Moves next, in post order: they move the ids the buffered
                 // refreshes name.
                 let moves = self.pendingMovesOnRelease
                 self.pendingMovesOnRelease.removeAll()
@@ -1410,7 +1493,7 @@ final class MessageDetailViewModel {
     @MainActor
     func processOpenedMessageAfterPollAdoption(adoptedId: String) {
         guard let msg = message, msg.id == adoptedId else { return }
-        manager.enqueueWriteFromSynchronousContext { [manager] in
+        enqueueAsShown { [manager] in
             await manager.processOpenedMessage(msg)
         }
     }
@@ -1961,7 +2044,7 @@ final class MessageDetailViewModel {
                 // reader already showed is never replaced by this late read.
                 if messageBody == nil { messageBody = existingBody }
                 isLoading = false
-                manager.enqueueWriteFromSynchronousContext { [manager] in
+                enqueueAsShown { [manager] in
                     await manager.processOpenedMessage(msg)
                 }
                 return
@@ -1987,7 +2070,7 @@ final class MessageDetailViewModel {
             // Fills an empty slot only, as the cache hit above.
             if messageBody == nil { messageBody = stagedBody }
             isLoading = false
-            manager.enqueueWriteFromSynchronousContext { [manager] in
+            enqueueAsShown { [manager] in
                 await manager.processOpenedMessage(msg)
             }
             return
@@ -2254,6 +2337,37 @@ final class MessageDetailViewModel {
         }
     }
 
+    // MARK: - Gestures run under the stamp the view was opened with
+
+    /// True when a row this view shows sits in a folder whose ids were reset
+    /// after the view was opened (ADR-IOS-115): its id may now name a different
+    /// email. In memory only (no read). A gesture on such a row records
+    /// nothing, so the screen keeps showing the true state; reopening the email
+    /// acts normally.
+    private func shownRowWasReset(_ msg: MessageHeader) -> Bool {
+        FolderResetGeneration.$gestureStamp.withValue(openStamp) {
+            FolderResetGeneration.refuses(headerId: msg.id, accountId: msg.accountId)
+        }
+    }
+
+    /// Every gesture of this view enqueues through here, never through
+    /// `enqueueWriteFromSynchronousContext` directly (fenced by
+    /// `GestureProducerStampFenceTests`): the queued work is checked against
+    /// `openStamp` when it runs, which also covers a reset finishing between
+    /// the gesture and its write.
+    private func enqueueAsShown(_ work: @escaping @Sendable () async -> Void) {
+        FolderResetGeneration.$gestureStamp.withValue(openStamp) {
+            manager.enqueueWriteFromSynchronousContext(work)
+        }
+    }
+
+    /// `registerGestureIntent` under `openStamp`; see `enqueueAsShown`.
+    private func registerIntentAsShown(id: String, _ intent: AccountManager.GestureIntent) {
+        FolderResetGeneration.$gestureStamp.withValue(openStamp) {
+            manager.registerGestureIntent(id: id, intent)
+        }
+    }
+
     /// Returns false when the archive was a no-op (no archive folder, or the
     /// message is already in it) — callers must not dismiss/flash in that case.
     @discardableResult
@@ -2271,14 +2385,14 @@ final class MessageDetailViewModel {
     }
 
     func toggleRead() {
-        guard let message else { return }
+        guard let message, !shownRowWasReset(message) else { return }
         let wasRead = message.isRead
         let newIsRead = !wasRead
         self.message?.isRead = newIsRead
         localChangeEpoch += 1
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `InboxViewModel.toggleRead`'s doc comment.
-        manager.registerGestureIntent(id: message.id, .isRead(target: newIsRead, baseline: wasRead))
+        registerIntentAsShown(id: message.id, .isRead(target: newIsRead, baseline: wasRead))
         setCopiesRead(of: message, isRead: newIsRead)
     }
 
@@ -2314,9 +2428,8 @@ final class MessageDetailViewModel {
         // the tag in the overlay so the mid-drain window doesn't flash it.
         // `isRead` rides the same coalesced entry (mark-as-read-on-archive/
         // delete, default ON) — see `InboxViewModel.archive(_:)`.
-        recordMove([MoveGroup(msgs: msgs, toPath: archiveFolder.path, toFolderId: archiveFolder.id,
-                              destIsInbox: false)], roleMove: true)
-        return true
+        return recordMove([MoveGroup(msgs: msgs, toPath: archiveFolder.path, toFolderId: archiveFolder.id,
+                                     destIsInbox: false)], roleMove: true)
     }
 
     /// Mirror the mark-as-read-on-archive/delete flip onto the in-memory rows
@@ -2386,8 +2499,8 @@ final class MessageDetailViewModel {
         // Delete's destination is never the inbox (guarded above), so
         // `isInInbox` alone determines "leaving the inbox" (F6).
         // `isRead` rides the same coalesced entry — see `archiveMessages(_:)`.
-        recordMove([MoveGroup(msgs: msgs, toPath: trashFolder.path, toFolderId: trashFolder.id,
-                              destIsInbox: false)], roleMove: true)
+        guard recordMove([MoveGroup(msgs: msgs, toPath: trashFolder.path, toFolderId: trashFolder.id,
+                                    destIsInbox: false)], roleMove: true) else { return false }
         for msg in msgs {
             BackgroundSyncLogger.logInbox(
                 "[RoleActionTrace] detail action=delete phase=overlayRecorded "
@@ -2412,12 +2525,24 @@ final class MessageDetailViewModel {
     /// folder. `roleMove` selects mark-as-read-on-archive/delete (archive, delete); a move
     /// to a user-CHOSEN folder is deliberately not in that scope — see
     /// `AccountManager.markReadOnArchiveDeleteKey`.
-    private func recordMove(_ groups: [MoveGroup], roleMove: Bool) {
-        guard let undo = UndoableAction.move(groups.map { .init(messages: $0.msgs, toPath: $0.toPath) }) else { return }
+    ///
+    /// Returns false, recording nothing, when nothing was recorded: no undo
+    /// entry could be made, or a row's folder was reset since the view opened
+    /// (`shownRowWasReset`; the whole action is refused, as it is one undo).
+    @discardableResult
+    private func recordMove(_ groups: [MoveGroup], roleMove: Bool) -> Bool {
+        guard !groups.contains(where: { group in group.msgs.contains { shownRowWasReset($0) } }) else { return false }
+        guard let undo = UndoableAction.move(groups.map { .init(messages: $0.msgs, toPath: $0.toPath) }) else { return false }
         UndoService.shared.push(undo)
         let marksRead = roleMove && AccountManager.markReadOnArchiveDeleteEnabled
         for group in groups {
             for msg in group.msgs {
+                // A card moved again before its first move ran keeps the row
+                // from before the first: a reset refuses both moves.
+                if preMoveRows[msg.id] == nil {
+                    preMoveRows[msg.id] = threadMessages.first(where: { $0.id == msg.id })
+                        ?? (message?.id == msg.id ? message : nil)
+                }
                 manager.retainOverlayEntry(id: msg.id)
                 manager.registerMutation(id: msg.id, mutation: .init(
                     isRead: marksRead ? true : nil,
@@ -2431,6 +2556,7 @@ final class MessageDetailViewModel {
                                           isInInbox: group.destIsInbox)
             }
         }
+        return true
     }
 
     /// Update a thread message's folder info in-place after a move operation.
@@ -2484,7 +2610,7 @@ final class MessageDetailViewModel {
     private func enqueueMove(_ msgs: [MessageHeader], to folderPath: String, markReadFirst: Bool) {
         let manager = manager
         let ids = msgs.map(\.id)
-        manager.enqueueWriteFromSynchronousContext { [weak self, manager] in
+        enqueueAsShown { [weak self, manager] in
             // Read intent BEFORE the move, in this one closure — a move
             // changes the address the read op would have to name. See
             // `AccountManager.markReadBeforeRoleMove`.
@@ -2515,10 +2641,14 @@ final class MessageDetailViewModel {
     /// (stale folder fields clobber the undo).
     /// Internal (not `private`) so tests can simulate drain completion.
     func completeLocalMove(_ id: String) {
-        guard let count = localMovePins[id] else { return }
+        guard let count = localMovePins[id] else {
+            preMoveRows.removeValue(forKey: id)
+            return
+        }
         localChangeEpoch += 1
         if count <= 1 {
             localMovePins.removeValue(forKey: id)
+            preMoveRows.removeValue(forKey: id)
         } else {
             localMovePins[id] = count - 1
         }
@@ -2637,8 +2767,7 @@ final class MessageDetailViewModel {
             }
             return MoveGroup(msgs: movable, toPath: folder.path, toFolderId: folder.id, destIsInbox: folder.role == .inbox)
         }
-        guard !groups.isEmpty else { return [] }
-        recordMove(groups, roleMove: roleMove)
+        guard !groups.isEmpty, recordMove(groups, roleMove: roleMove) else { return [] }
         return Set(groups.flatMap { $0.msgs.map(\.id) })
     }
 
@@ -2669,11 +2798,10 @@ final class MessageDetailViewModel {
         // Generic move: destination CAN be the inbox, which must re-enable
         // inbox-only UI on the relabelled card, combined with each source's
         // isInInbox for the tag clear (F6).
-        recordMove([MoveGroup(
+        return recordMove([MoveGroup(
             msgs: msgs, toPath: toFolderPath, toFolderId: "\(first.accountId):\(toFolderPath)",
             destIsInbox: isInboxFolder(accountId: first.accountId, path: toFolderPath))],
             roleMove: false)
-        return true
     }
 
     /// The badge menu's retag (`MessageCardView.actionTagBadge`) — the only
@@ -2687,6 +2815,7 @@ final class MessageDetailViewModel {
     /// `archiveMessage` / `deleteMessage` / `moveMessage`, which push them into
     /// `UndoableAction`. Retag → archive → undo is the reproduction.
     func applyManualTag(_ msg: MessageHeader, tag: ActionTag?) {
+        guard !shownRowWasReset(msg) else { return }
         // Baseline captured from the passed header BEFORE the optimistic
         // mutations below — `msg` is the render-time snapshot (visualized
         // state), mirroring `toggleRead`'s act-on-visualized-state contract.
@@ -2704,7 +2833,7 @@ final class MessageDetailViewModel {
         }
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `InboxViewModel.toggleRead`'s doc comment.
-        manager.registerGestureIntent(id: msg.id, .actionTag(target: tag, baseline: baseline))
+        registerIntentAsShown(id: msg.id, .actionTag(target: tag, baseline: baseline))
     }
 
     // MARK: - Lookup Helpers
@@ -2823,12 +2952,12 @@ final class MessageDetailViewModel {
             // row matched by composite id, or an earlier resolve), so it needs the
             // same witness check as the resolved one below. Refusing leaves the
             // message unread; one more open fixes it.
-            guard markReadPermitted(for: msg) else { return }
+            guard markReadPermitted(for: msg), !shownRowWasReset(msg) else { return }
             self.message?.isRead = true
             localChangeEpoch += 1
             // Guarded `!msg.isRead` above, so baseline `false` is exact — the
             // visualized state (ADR-IOS-057 coalescing).
-            manager.registerGestureIntent(id: msg.id, .isRead(target: true, baseline: false))
+            registerIntentAsShown(id: msg.id, .isRead(target: true, baseline: false))
             return
         }
 
@@ -2858,7 +2987,7 @@ final class MessageDetailViewModel {
         // answer "what is at (or near) this address now", never "is this the
         // message that was proved". Refuse rather than mutate; the message stays
         // unread and reopening it heals.
-        guard markReadPermitted(for: msg) else { return }
+        guard markReadPermitted(for: msg), !shownRowWasReset(msg) else { return }
         // Layer any concurrent pending mutations (e.g. user just flagged this
         // message in another view before init's resolve raced through nil) on
         // top of the fresh DB header, then force isRead=true. Without this,
@@ -2879,7 +3008,7 @@ final class MessageDetailViewModel {
         // either way: the executor's skip compares against resolved-header
         // truth, and the stored isRead baseline is unread groundwork
         // (ADR-IOS-057 round-3/4 notes).
-        manager.registerGestureIntent(id: msg.id, .isRead(target: true, baseline: false))
+        registerIntentAsShown(id: msg.id, .isRead(target: true, baseline: false))
     }
 
     /// Mark a thread message as read when expanded (fire-and-forget).
@@ -2890,6 +3019,7 @@ final class MessageDetailViewModel {
 
     /// Toggle read/unread for a thread message (not the focused message).
     func toggleReadForThread(_ msg: MessageHeader) {
+        guard !shownRowWasReset(msg) else { return }
         let wasRead = msg.isRead
         let newIsRead = !wasRead
         localChangeEpoch += 1
@@ -2901,7 +3031,7 @@ final class MessageDetailViewModel {
         }
         // Gesture intents on the same id coalesce to the NET target
         // (ADR-IOS-057) — see `InboxViewModel.toggleRead`'s doc comment.
-        manager.registerGestureIntent(id: msg.id, .isRead(target: newIsRead, baseline: wasRead))
+        registerIntentAsShown(id: msg.id, .isRead(target: newIsRead, baseline: wasRead))
         setCopiesRead(of: msg, isRead: newIsRead)
     }
 
@@ -2917,11 +3047,11 @@ final class MessageDetailViewModel {
     /// Sets the copies of `msg` to `isRead`, each by its own row, on screen and through the same
     /// gesture intent as `msg` (a copy already in that state records nothing).
     private func setCopiesRead(of msg: MessageHeader, isRead: Bool) {
-        for copy in copies(of: msg) where copy.isRead != isRead {
+        for copy in copies(of: msg) where copy.isRead != isRead && !shownRowWasReset(copy) {
             if let idx = threadCopies.firstIndex(where: { $0.id == copy.id }) {
                 threadCopies[idx].isRead = isRead
             }
-            manager.registerGestureIntent(id: copy.id, .isRead(target: isRead, baseline: copy.isRead))
+            registerIntentAsShown(id: copy.id, .isRead(target: isRead, baseline: copy.isRead))
         }
     }
 
@@ -2945,7 +3075,7 @@ final class MessageDetailViewModel {
         let messageIds = Set(msgs.compactMap(\.rfc822MessageId).filter { !$0.isEmpty })
         let copies = threadCopies.filter { copy in copy.rfc822MessageId.map(messageIds.contains) ?? false }
         localChangeEpoch += 1
-        for msg in msgs + copies {
+        for msg in msgs + copies where !shownRowWasReset(msg) {
             if msg.id == message?.id { message?.isRead = isRead }
             if let idx = threadMessages.firstIndex(where: { $0.id == msg.id }) {
                 threadMessages[idx].isRead = isRead
@@ -2955,7 +3085,7 @@ final class MessageDetailViewModel {
             }
             // Gesture intents on the same id coalesce to the NET target
             // (ADR-IOS-057) — see `InboxViewModel.toggleRead`'s doc comment.
-            manager.registerGestureIntent(id: msg.id, .isRead(target: isRead, baseline: msg.isRead))
+            registerIntentAsShown(id: msg.id, .isRead(target: isRead, baseline: msg.isRead))
         }
     }
 

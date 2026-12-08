@@ -67,9 +67,15 @@ final class UserLabelMenuModel {
     /// trusting this flag, because `applyLabel`/`removeLabel` are also entered
     /// directly (tests, and any future non-menu caller).
     var supportsRemoteUserLabels = false
+    /// The folder-reset stamp of the view the sheet was opened from (ADR-IOS-115):
+    /// the list's or the detail's, never one taken when a label is tapped. The
+    /// sheet can stay open across a reset, and its writes resolve the row by
+    /// id, which the resync may have given to a different email.
+    let resetStamp: UInt64
 
-    init(messageSnapshot: MessageSnapshot) {
+    init(messageSnapshot: MessageSnapshot, resetStamp: UInt64) {
         self.messageSnapshot = messageSnapshot
+        self.resetStamp = resetStamp
     }
 
     // MARK: - Rows
@@ -131,8 +137,7 @@ final class UserLabelMenuModel {
     /// only honest answer — this function's whole contract is "show what the
     /// database says", and it has not been told.
     ///
-    /// The `dbPool.read` is SYNCHRONOUS on the MainActor on purpose — see the same
-    /// note on `InboxViewModel.reconcileUserLabels`. An await between the read and
+    /// The `dbPool.read` is SYNCHRONOUS on the MainActor on purpose. An await between the read and
     /// the assignment would let two overlapping reconciles read in one order and
     /// write in the other, destroying the "last completion is authoritative"
     /// property this whole design rests on. The query is one leading-column-indexed
@@ -209,61 +214,66 @@ final class UserLabelMenuModel {
         // The gesture's time, for the label's last-used time (#1386).
         let usedAt = Date()
         do {
-            let admitted = try await AppDatabase.dbPool.write { db -> Bool in
-                guard let header = try MessageHeader.fetchOne(db, key: messageSnapshot.id) else { return false }
-                // Provider gate — the last of the three, and the only one a direct
-                // (non-menu) caller passes through. See `AccountProvider.emailProviderType`.
-                guard let account = try Account.fetchOne(db, key: header.accountId),
-                      account.provider.emailProviderType != nil
-                else { return false }
-                // T1.3 — see InboxViewModel.removeUserLabel. Refuse before the local
-                // insert so neither half lands.
-                guard try !AccountManager.newGestureRefusedForUnknownEpoch(
-                    accountId: header.accountId, folderPath: header.folderPath, db: db) else { return false }
-                // 🚨 ADMIT THROUGH THE PROVIDER-ADDRESS PREDICATE (audit A-6).
-                // This used to enqueue `header.stableId` — an rfc822 Message-ID on
-                // IMAP — with no epoch. The drain's checkpoint A can only refuse
-                // that shape, so every IMAP label gesture was accepted here,
-                // checkmarked in the UI, and then never executed: a deterministic
-                // loss of an action `v1.6.38` performed. ⚠ CORRECTED (audit round
-                // 2): this said "DELETED unexecuted", which described checkpoint A
-                // as it stood WHEN THE DEFECT SHIPPED. Checkpoint A now SKIPS an
-                // unprovable op instead of deleting it — an absence of evidence is
-                // not an exit — so the accurate description of this shape today is
-                // a PERMANENTLY UNCLAIMABLE ROW: the gesture never reaches the
-                // server and the row never leaves the queue. The user-visible loss
-                // is identical; only the wreckage differs. Admitting
-                // through the same helper the other ordinary actions use records
-                // the provider's native address and the epoch that proved it.
-                guard let admission = try AccountManager.admittedOrdinaryActionTargets(
-                    [header], accountId: header.accountId,
-                    folderPath: header.folderPath, db: db) else { return false }
-                try MessageUserLabel(messageId: header.id, userLabelId: label.id)
-                    .insert(db, onConflict: .ignore)
-                // The menu lists recently applied labels first (#1386, ADR-IOS-118).
-                // Stamped in this transaction, after every refusal above, so a label
-                // has a time only when an apply of it was admitted.
-                try UserLabelStore.recordUse(of: label.id, at: usedAt, in: db)
-                // 🚨 `providerLabelId`, NEVER `id` — THIS VALUE GOES ON THE WIRE.
-                // The drain hands `PendingOperation.userLabelId` straight to the
-                // provider as a raw argument: Gmail `addLabelIds:`, IMAP
-                // `STORE +FLAGS (<keyword>)`. `UserLabel.id` is the
-                // account-prefixed surrogate (D10 / `IOS-LABEL-001`) and would be
-                // a value the server has never heard of. On IMAP that writes a
-                // bogus custom keyword to the real message — a wrong-value server
-                // mutation. On Gmail the API replies `"Invalid label"`, and the op
-                // retries until the counted failure limit retires it with an
-                // error: the user's label is never applied.
-                var op = PendingOperation(
-                    type: .addUserLabel,
-                    messageIds: admission.providerIds,
-                    accountId: header.accountId,
-                    folderPath: header.folderPath,
-                    userLabelId: label.providerLabelId,
-                    observedUidValidity: admission.observedUidValidity
-                )
-                try op.insert(db)
-                return true
+            // Under the sheet's stamp: `admittedOrdinaryActionTargets` refuses a folder
+            // reset since the sheet's view of the row was read (ADR-IOS-115).
+            let admitted = try await FolderResetGeneration.$gestureStamp.withValue(resetStamp) {
+                try await AppDatabase.dbPool.write { db -> Bool in
+                    guard let header = try MessageHeader.fetchOne(db, key: messageSnapshot.id) else { return false }
+                    // Provider gate — the last of the three, and the only one a direct
+                    // (non-menu) caller passes through. See `AccountProvider.emailProviderType`.
+                    guard let account = try Account.fetchOne(db, key: header.accountId),
+                          account.provider.emailProviderType != nil
+                    else { return false }
+                    // T1.3 — on IMAP a user label is a keyword STORE resolved by UID, so
+                    // an unknown folder epoch fails closed. Refuse before the local
+                    // insert so neither half lands.
+                    guard try !AccountManager.newGestureRefusedForUnknownEpoch(
+                        accountId: header.accountId, folderPath: header.folderPath, db: db) else { return false }
+                    // 🚨 ADMIT THROUGH THE PROVIDER-ADDRESS PREDICATE (audit A-6).
+                    // This used to enqueue `header.stableId` — an rfc822 Message-ID on
+                    // IMAP — with no epoch. The drain's checkpoint A can only refuse
+                    // that shape, so every IMAP label gesture was accepted here,
+                    // checkmarked in the UI, and then never executed: a deterministic
+                    // loss of an action `v1.6.38` performed. ⚠ CORRECTED (audit round
+                    // 2): this said "DELETED unexecuted", which described checkpoint A
+                    // as it stood WHEN THE DEFECT SHIPPED. Checkpoint A now SKIPS an
+                    // unprovable op instead of deleting it — an absence of evidence is
+                    // not an exit — so the accurate description of this shape today is
+                    // a PERMANENTLY UNCLAIMABLE ROW: the gesture never reaches the
+                    // server and the row never leaves the queue. The user-visible loss
+                    // is identical; only the wreckage differs. Admitting
+                    // through the same helper the other ordinary actions use records
+                    // the provider's native address and the epoch that proved it.
+                    guard let admission = try AccountManager.admittedOrdinaryActionTargets(
+                        [header], accountId: header.accountId,
+                        folderPath: header.folderPath, db: db) else { return false }
+                    try MessageUserLabel(messageId: header.id, userLabelId: label.id)
+                        .insert(db, onConflict: .ignore)
+                    // The menu lists recently applied labels first (#1386, ADR-IOS-118).
+                    // Stamped in this transaction, after every refusal above, so a label
+                    // has a time only when an apply of it was admitted.
+                    try UserLabelStore.recordUse(of: label.id, at: usedAt, in: db)
+                    // 🚨 `providerLabelId`, NEVER `id` — THIS VALUE GOES ON THE WIRE.
+                    // The drain hands `PendingOperation.userLabelId` straight to the
+                    // provider as a raw argument: Gmail `addLabelIds:`, IMAP
+                    // `STORE +FLAGS (<keyword>)`. `UserLabel.id` is the
+                    // account-prefixed surrogate (D10 / `IOS-LABEL-001`) and would be
+                    // a value the server has never heard of. On IMAP that writes a
+                    // bogus custom keyword to the real message — a wrong-value server
+                    // mutation. On Gmail the API replies `"Invalid label"`, and the op
+                    // retries until the counted failure limit retires it with an
+                    // error: the user's label is never applied.
+                    var op = PendingOperation(
+                        type: .addUserLabel,
+                        messageIds: admission.providerIds,
+                        accountId: header.accountId,
+                        folderPath: header.folderPath,
+                        userLabelId: label.providerLabelId,
+                        observedUidValidity: admission.observedUidValidity
+                    )
+                    try op.insert(db)
+                    return true
+                }
             }
             guard admitted else { return false }
             NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
@@ -280,41 +290,45 @@ final class UserLabelMenuModel {
     /// being handed a folder path read earlier.
     func removeLabel(_ label: UserLabel) async -> Bool {
         do {
-            let admitted = try await AppDatabase.dbPool.write { db -> Bool in
-                guard let header = try MessageHeader.fetchOne(db, key: messageSnapshot.id) else { return false }
-                // Provider gate — see `applyLabel`'s identical guard.
-                guard let account = try Account.fetchOne(db, key: header.accountId),
-                      account.provider.emailProviderType != nil
-                else { return false }
-                // T1.3 — see InboxViewModel.removeUserLabel. Refuse before the local
-                // delete so neither half lands.
-                guard try !AccountManager.newGestureRefusedForUnknownEpoch(
-                    accountId: header.accountId, folderPath: header.folderPath, db: db) else { return false }
-                // 🚨 ADMIT THROUGH THE PROVIDER-ADDRESS PREDICATE (audit A-6) —
-                // see the identical comment in `applyLabel`, including its round-2
-                // correction. An rfc822 id with no epoch is a shape checkpoint A
-                // can only refuse, so this gesture was accepted, un-checkmarked in
-                // the UI, and then never executed.
-                guard let admission = try AccountManager.admittedOrdinaryActionTargets(
-                    [header], accountId: header.accountId,
-                    folderPath: header.folderPath, db: db) else { return false }
-                try MessageUserLabel
-                    .filter(Column("messageId") == header.id && Column("userLabelId") == label.id)
-                    .deleteAll(db)
-                // 🚨 `providerLabelId`, NEVER `id` — see the identical comment in
-                // `applyLabel`, including the Gmail authoritative-rejection trap
-                // that turns a prefixed wire value into a SILENT drop of the
-                // user's intention rather than a visible failure.
-                var op = PendingOperation(
-                    type: .removeUserLabel,
-                    messageIds: admission.providerIds,
-                    accountId: header.accountId,
-                    folderPath: header.folderPath,
-                    userLabelId: label.providerLabelId,
-                    observedUidValidity: admission.observedUidValidity
-                )
-                try op.insert(db)
-                return true
+            // Under the sheet's stamp: `admittedOrdinaryActionTargets` refuses a folder
+            // reset since the sheet's view of the row was read (ADR-IOS-115).
+            let admitted = try await FolderResetGeneration.$gestureStamp.withValue(resetStamp) {
+                try await AppDatabase.dbPool.write { db -> Bool in
+                    guard let header = try MessageHeader.fetchOne(db, key: messageSnapshot.id) else { return false }
+                    // Provider gate — see `applyLabel`'s identical guard.
+                    guard let account = try Account.fetchOne(db, key: header.accountId),
+                          account.provider.emailProviderType != nil
+                    else { return false }
+                    // T1.3 — see `applyLabel`'s identical guard. Refuse before the local
+                    // delete so neither half lands.
+                    guard try !AccountManager.newGestureRefusedForUnknownEpoch(
+                        accountId: header.accountId, folderPath: header.folderPath, db: db) else { return false }
+                    // 🚨 ADMIT THROUGH THE PROVIDER-ADDRESS PREDICATE (audit A-6) —
+                    // see the identical comment in `applyLabel`, including its round-2
+                    // correction. An rfc822 id with no epoch is a shape checkpoint A
+                    // can only refuse, so this gesture was accepted, un-checkmarked in
+                    // the UI, and then never executed.
+                    guard let admission = try AccountManager.admittedOrdinaryActionTargets(
+                        [header], accountId: header.accountId,
+                        folderPath: header.folderPath, db: db) else { return false }
+                    try MessageUserLabel
+                        .filter(Column("messageId") == header.id && Column("userLabelId") == label.id)
+                        .deleteAll(db)
+                    // 🚨 `providerLabelId`, NEVER `id` — see the identical comment in
+                    // `applyLabel`, including the Gmail authoritative-rejection trap
+                    // that turns a prefixed wire value into a SILENT drop of the
+                    // user's intention rather than a visible failure.
+                    var op = PendingOperation(
+                        type: .removeUserLabel,
+                        messageIds: admission.providerIds,
+                        accountId: header.accountId,
+                        folderPath: header.folderPath,
+                        userLabelId: label.providerLabelId,
+                        observedUidValidity: admission.observedUidValidity
+                    )
+                    try op.insert(db)
+                    return true
+                }
             }
             guard admitted else { return false }
             NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
@@ -411,8 +425,11 @@ struct UserLabelMenuView: View {
     @State private var isCreating = false
     @Environment(\.dismiss) private var dismiss
 
-    init(messageSnapshot: MessageSnapshot) {
-        _model = State(initialValue: UserLabelMenuModel(messageSnapshot: messageSnapshot))
+    /// `resetStamp`: the opener's stamp for the view this row was read into
+    /// (`InboxViewModel.displayStamp` when the sheet opened, or the detail's
+    /// `openStamp`), never a fresh one; see `UserLabelMenuModel.resetStamp`.
+    init(messageSnapshot: MessageSnapshot, resetStamp: UInt64) {
+        _model = State(initialValue: UserLabelMenuModel(messageSnapshot: messageSnapshot, resetStamp: resetStamp))
     }
 
     var body: some View {

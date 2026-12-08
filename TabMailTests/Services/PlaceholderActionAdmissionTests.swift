@@ -25,7 +25,7 @@ struct PlaceholderActionAdmissionTests {
     /// `AccountManager.admittedOrdinaryActionTargets`.
     enum Action: String, CaseIterable, Sendable {
         case agentDelete, userMove, markUnread, flag
-        case applyLabel, removeLabel, removeUserLabel, replyFlag, forwardFlag
+        case applyLabel, removeLabel, replyFlag, forwardFlag
 
         /// The actions that take several rows in one gesture.
         static let multiRow: [Action] = [.agentDelete, .userMove, .markUnread, .flag]
@@ -255,15 +255,9 @@ struct PlaceholderActionAdmissionTests {
         case .flag:
             await AccountManager.shared.markFlagged([header], flagged: true)
         case .applyLabel:
-            _ = await UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header)).applyLabel(labels.fresh)
+            _ = await UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current()).applyLabel(labels.fresh)
         case .removeLabel:
-            _ = await UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header)).removeLabel(labels.applied)
-        case .removeUserLabel:
-            let folder = try #require(try await f.pool.read { db in
-                try Folder.fetchOne(db, key: header.folderId)
-            })
-            let vm = InboxViewModel(folders: [folder])
-            await vm.removeUserLabel(labels.applied, from: MessageSnapshot(from: header))
+            _ = await UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: header), resetStamp: FolderResetGeneration.current()).removeLabel(labels.applied)
         case .replyFlag, .forwardFlag:
             // A reply to (or a forward of) `header` has been sent and appended:
             // the outbox completion flags the original as replied (forwarded).
@@ -379,7 +373,7 @@ struct PlaceholderActionAdmissionTests {
             await AccountManager.shared.markUnread([placeholder, real])
         case .flag:
             await AccountManager.shared.markFlagged([placeholder, real], flagged: true)
-        case .applyLabel, .removeLabel, .removeUserLabel, .replyFlag, .forwardFlag:
+        case .applyLabel, .removeLabel, .replyFlag, .forwardFlag:
             Issue.record("single-row action in the multi-row matrix")
         }
         await AccountManager.shared.awaitWriteQueueDrain()

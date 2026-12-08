@@ -116,7 +116,7 @@ struct UserLabelCreateExistingNameTests {
         configure(gmail)
         await AccountManager.shared.registerProviderForTesting(accountId: f.accountId, provider: gmail.provider())
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: f.header))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: f.header), resetStamp: FolderResetGeneration.current())
         model.loadLabels()
         #expect(model.supportsRemoteUserLabels)
         #expect(model.sortedLabels.map(\.providerLabelId) == (listedProviderLabelId.map { [$0] } ?? []))

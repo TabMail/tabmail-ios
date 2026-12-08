@@ -176,7 +176,7 @@ struct InboxGestureActionTests {
         defer { gate.finish() }
 
         // Toggle #1: unread -> read.
-        vm.toggleRead(id)
+        vm.toggleRead(id, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.isRead == true)
 
         // Toggle #2, IMMEDIATELY (no drain in between): derived from the
@@ -186,7 +186,7 @@ struct InboxGestureActionTests {
         // (the write queue is gated, and even ungated the first write hasn't
         // executed yet), so BOTH toggles would compute the same
         // unread -> read target: a dead second toggle.
-        vm.toggleRead(id)
+        vm.toggleRead(id, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.isRead == false, "second toggle did not flip back — computed from a stale source instead of the visualized snapshot")
 
         // The DB row itself is untouched while gated — confirms the gesture
@@ -217,7 +217,7 @@ struct InboxGestureActionTests {
         // Gesture: the snapshot flips INSTANTLY — the row is not durable
         // anywhere at gesture time, so a gesture-path DB read would have
         // found nothing durable either; the fix never attempts one.
-        vm.toggleRead(id)
+        vm.toggleRead(id, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.isRead == true)
 
         // Mechanism check: the SAME resolution the queued closure uses finds
@@ -272,7 +272,7 @@ struct InboxGestureActionTests {
         try await pool.writeWithoutTransaction { db in try offScreenUnread.insert(db) }
         #expect(!vm.loadedMessages.contains { $0.id == offScreenUnread.id })
 
-        vm.markRead([onScreenUnread.id, onScreenRead.id, offScreenUnread.id])
+        vm.markRead([onScreenUnread.id, onScreenRead.id, offScreenUnread.id], stamp: vm.displayStamp)
 
         // Optimistic UI: only the on-screen UNREAD member flips immediately;
         // the already-read member is untouched; the off-screen member has no
@@ -323,10 +323,10 @@ struct InboxGestureActionTests {
         }
         defer { gate.finish() }
 
-        vm.toggleFlag(id)
+        vm.toggleFlag(id, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.isFlagged == true)
 
-        vm.toggleFlag(id)
+        vm.toggleFlag(id, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.isFlagged == false, "second toggle did not flip back — computed from a stale source instead of the visualized snapshot")
 
         let dbIsFlaggedWhileGated = try await pool.read { db in try MessageHeader.fetchOne(db, key: id)?.isFlagged }
@@ -362,8 +362,8 @@ struct InboxGestureActionTests {
         }
 
         // Two toggles register into ONE coalesced cycle: unread -> read -> unread.
-        vm.toggleRead(id)
-        vm.toggleRead(id)
+        vm.toggleRead(id, stamp: vm.displayStamp)
+        vm.toggleRead(id, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.isRead == false)
 
         gate.finish()
@@ -439,9 +439,9 @@ struct InboxGestureActionTests {
         // the overlay + cycle are already updated the instant each call
         // returns; only the cycle's ONE executor closure (spawned once, on
         // the FIRST toggle) is deferred behind gate0.
-        vm.toggleRead(id)
-        vm.toggleRead(id)
-        vm.toggleRead(id)
+        vm.toggleRead(id, stamp: vm.displayStamp)
+        vm.toggleRead(id, stamp: vm.displayStamp)
+        vm.toggleRead(id, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.isRead == true, "on-screen snapshot after 3 toggles must reflect the LAST toggle's target")
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id] == 1, "three toggles on the same id coalesce into ONE cycle — ONE retain, not three")
         #expect(AccountManager.shared.pendingIntentCyclesForTesting()[id]?.isReadTarget == true, "cycle's net isRead target must be the LAST toggle's value")
@@ -497,9 +497,9 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.toggleRead(id) // -> read
-        vm.toggleRead(id) // -> unread
-        vm.toggleRead(id) // -> read
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> read
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> unread
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> read
         // Retain is synchronous (runs inside toggleRead's registerGestureIntent
         // call, not the deferred closure) — the refcount is already 1 the
         // instant these return, since all three coalesce into ONE cycle.
@@ -537,8 +537,8 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.toggleRead(id) // opens the cycle: isRead -> true
-        vm.toggleFlag(id) // joins the SAME cycle: isFlagged -> true
+        vm.toggleRead(id, stamp: vm.displayStamp) // opens the cycle: isRead -> true
+        vm.toggleFlag(id, stamp: vm.displayStamp) // joins the SAME cycle: isFlagged -> true
 
         #expect(vm.loadedMessages.first?.isRead == true)
         #expect(vm.loadedMessages.first?.isFlagged == true)
@@ -588,7 +588,7 @@ struct InboxGestureActionTests {
         #expect(vm.loadedMessages.count == 1)
         let id = MessageIdentity.headerId(accountId: "acc1", folderPath: "INBOX", messageId: "m-vanished")
 
-        vm.toggleRead(id)
+        vm.toggleRead(id, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.isRead == true, "optimistic flip happens regardless of durability")
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id] == 1, "gesture-time retain happens even for a row that will fail to resolve")
 
@@ -632,10 +632,10 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.toggleRead(id) // read
-        vm.toggleRead(id) // unread
-        vm.toggleRead(id) // read
-        vm.toggleRead(id) // unread — back to baseline
+        vm.toggleRead(id, stamp: vm.displayStamp) // read
+        vm.toggleRead(id, stamp: vm.displayStamp) // unread
+        vm.toggleRead(id, stamp: vm.displayStamp) // read
+        vm.toggleRead(id, stamp: vm.displayStamp) // unread — back to baseline
         #expect(vm.loadedMessages.first?.isRead == false)
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id] == 1, "four taps on the same id still coalesce into ONE cycle")
 
@@ -688,9 +688,9 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.toggleRead(id) // read
-        vm.toggleRead(id) // unread
-        vm.toggleRead(id) // read — net flip
+        vm.toggleRead(id, stamp: vm.displayStamp) // read
+        vm.toggleRead(id, stamp: vm.displayStamp) // unread
+        vm.toggleRead(id, stamp: vm.displayStamp) // read — net flip
         #expect(vm.loadedMessages.first?.isRead == true)
 
         // Let the cycle's executor Task actually append behind the gate.
@@ -730,7 +730,7 @@ struct InboxGestureActionTests {
 
         let vm = InboxViewModel(folders: [inbox])
 
-        vm.toggleRead(id) // -> read
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> read
         // Let the cycle's executor Task actually append to the FIFO queue
         // before the drain barrier's own Task races it (mirrors the settle
         // pattern used across this suite).
@@ -742,7 +742,7 @@ struct InboxGestureActionTests {
         #expect(AccountManager.shared.pendingIntentCyclesForTesting()[id] == nil, "first cycle must be fully consumed before the next gesture")
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id] == nil)
 
-        vm.toggleRead(id) // starts a FRESH cycle -> unread
+        vm.toggleRead(id, stamp: vm.displayStamp) // starts a FRESH cycle -> unread
         // Same settle: the second cycle's executor append must land before
         // the drain barrier.
         try await Task.sleep(for: .milliseconds(50))
@@ -789,9 +789,9 @@ struct InboxGestureActionTests {
         }
 
         #expect(TutorialProgress().discoveries.isEmpty)
-        vm.applyManualTag(id, tag: .reply)
+        vm.applyManualTag(id, tag: .reply, stamp: vm.displayStamp)
         #expect(TutorialProgress().discoveries.contains(.retag), "the inbox re-tag is recorded as found")
-        vm.applyManualTag(id, tag: .archive)
+        vm.applyManualTag(id, tag: .archive, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.actionTag == .archive)
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id] == 1, "two re-tags on the same id coalesce into ONE cycle")
 
@@ -830,8 +830,8 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.applyManualTag(id, tag: .reply)
-        vm.applyManualTag(id, tag: nil) // back to the original baseline (no tag)
+        vm.applyManualTag(id, tag: .reply, stamp: vm.displayStamp)
+        vm.applyManualTag(id, tag: nil, stamp: vm.displayStamp) // back to the original baseline (no tag)
         #expect(vm.loadedMessages.first?.actionTag == nil)
 
         // Let the cycle's executor Task actually append behind the gate.
@@ -889,7 +889,7 @@ struct InboxGestureActionTests {
 
         // op1: toggleRead — opens an intent cycle (retain=1), queues the
         // cycle's executor closure behind gate0.
-        vm.toggleRead(id)
+        vm.toggleRead(id, stamp: vm.displayStamp)
         try await Task.sleep(for: .milliseconds(50)) // let the cycle's executor Task append
 
         // gate1: appended (direct await) strictly BEFORE archive is called,
@@ -903,7 +903,7 @@ struct InboxGestureActionTests {
 
         // op2: archive — takes its OWN retain (refcount 2 total) and queues
         // the move closure behind gate1.
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
         try await Task.sleep(for: .milliseconds(100)) // let the move's closure append behind gate1
 
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id] == 2, "the intent cycle and the archive each hold their own retain")
@@ -960,7 +960,7 @@ struct InboxGestureActionTests {
         }
 
         // op1: archive — retain=1, queues the move closure behind gate0.
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
         try await Task.sleep(for: .milliseconds(50))
 
         let (gate1Stream, gate1) = AsyncStream<Void>.makeStream()
@@ -972,7 +972,7 @@ struct InboxGestureActionTests {
         // op2: toggleRead — opens a NEW intent cycle for this id (retain=2
         // total; the archive's retain is a separate refcount slot), queues
         // the cycle executor behind gate1.
-        vm.toggleRead(id)
+        vm.toggleRead(id, stamp: vm.displayStamp)
         try await Task.sleep(for: .milliseconds(100))
 
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id] == 2, "the archive move and the toggle's intent cycle each hold their own retain")
@@ -1033,7 +1033,7 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
         try await Task.sleep(for: .milliseconds(50))
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id] == 1, "archive holds its own retain")
         #expect(UndoService.shared.currentAction != nil)
@@ -1082,7 +1082,7 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
         try await Task.sleep(for: .milliseconds(50))
         #expect(AccountManager.shared.snapshotOverlay()[id]?.actionTag == ActionTag??.some(nil),
                 "the inbox-leaving archive registers the overlay tag-clear")
@@ -1136,7 +1136,7 @@ struct InboxGestureActionTests {
 
         // Gesture #1: tag Reply — registers a NEW intent cycle (retain #1),
         // still queued behind the gate.
-        vm.applyManualTag(id, tag: .reply)
+        vm.applyManualTag(id, tag: .reply, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.actionTag == .reply)
         #expect(AccountManager.shared.snapshotOverlay()[id]?.actionTag == ActionTag??.some(.reply))
 
@@ -1149,7 +1149,7 @@ struct InboxGestureActionTests {
         // from `lookupMessage(messageId)` — a fresh DB read whose actionTag
         // is still nil (the tag gesture hasn't drained) — so undo would
         // restore nil, silently dropping the just-applied tag.
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
         try await Task.sleep(for: .milliseconds(50))
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id] == 2, "tag intent-cycle + archive each hold their own retain")
 
@@ -1239,10 +1239,10 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.toggleRead(id)                  // isRead: false -> true (net flip)
-        vm.toggleFlag(id)                  // isFlagged: false -> true
-        vm.toggleFlag(id)                  // isFlagged: true -> false (cancel-out, back to baseline)
-        vm.applyManualTag(id, tag: .reply) // actionTag: nil -> .reply (net change)
+        vm.toggleRead(id, stamp: vm.displayStamp)                  // isRead: false -> true (net flip)
+        vm.toggleFlag(id, stamp: vm.displayStamp)                  // isFlagged: false -> true
+        vm.toggleFlag(id, stamp: vm.displayStamp)                  // isFlagged: true -> false (cancel-out, back to baseline)
+        vm.applyManualTag(id, tag: .reply, stamp: vm.displayStamp) // actionTag: nil -> .reply (net change)
 
         #expect(vm.loadedMessages.first?.isRead == true)
         #expect(vm.loadedMessages.first?.isFlagged == false)
@@ -1300,7 +1300,7 @@ struct InboxGestureActionTests {
         let vm = InboxViewModel(folders: [inbox])
 
         // Cycle 1: a single toggle, fully drained before cycle 2 starts.
-        vm.toggleRead(id) // -> read
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> read
         await drainWriteQueue()
         let afterFirst = try await pool.read { db in try MessageHeader.fetchOne(db, key: id)?.isRead }
         #expect(afterFirst == true)
@@ -1310,9 +1310,9 @@ struct InboxGestureActionTests {
         // Cycle 2: registered strictly after cycle 1's write has landed and
         // released. Three rapid toggles (odd count) net to a genuine flip —
         // this cycle's write is semantically necessary, not a cancel-out.
-        vm.toggleRead(id) // -> unread
-        vm.toggleRead(id) // -> read
-        vm.toggleRead(id) // -> unread (net flip from cycle 1's landed "read")
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> unread
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> read
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> unread (net flip from cycle 1's landed "read")
         await drainWriteQueue()
 
         let afterSecond = try await pool.read { db in try MessageHeader.fetchOne(db, key: id)?.isRead }
@@ -1351,7 +1351,7 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.archiveThread([id1, id2])
+        vm.archiveThread([id1, id2], stamp: vm.displayStamp)
         try await Task.sleep(for: .milliseconds(50)) // let the move closure append behind the gate
 
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id1] == 1, "each thread member holds its own single retain")
@@ -1401,7 +1401,7 @@ struct InboxGestureActionTests {
             _ = await it.next()
         }
 
-        vm.archiveThread([id1, id2])
+        vm.archiveThread([id1, id2], stamp: vm.displayStamp)
         try await Task.sleep(for: .milliseconds(50))
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id1] == 1, "archiveThread holds its own retain per member")
         #expect(AccountManager.shared.overlayOpRefCountForTesting()[id2] == 1, "archiveThread holds its own retain per member")
@@ -1466,8 +1466,8 @@ struct InboxGestureActionTests {
         // markAllAsRead's earlier batch write win over gestures that
         // postdate it (the round-3 regression). The header-truth comparison
         // sees target(false) != row(true, post-batch) and re-asserts unread.
-        vm.toggleRead(id) // -> read
-        vm.toggleRead(id) // -> unread (net intent; joins the same cycle)
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> read
+        vm.toggleRead(id, stamp: vm.displayStamp) // -> unread (net intent; joins the same cycle)
         try await Task.sleep(for: .milliseconds(50)) // let the executor append behind the batch
         #expect(vm.loadedMessages.first?.isRead == false, "visualized state after the burst is unread")
 
@@ -1518,7 +1518,7 @@ struct InboxGestureActionTests {
         // path (same achievable contract as
         // toggleReadOnStagedOnlyRowFlipsInstantlyAndResolvesGracefully); the
         // durability fix itself is not observable from a unit test host.
-        vm.applyManualTag(id, tag: .reply)
+        vm.applyManualTag(id, tag: .reply, stamp: vm.displayStamp)
         #expect(vm.loadedMessages.first?.actionTag == .reply, "optimistic tag flip happens regardless of durability")
         try await Task.sleep(for: .milliseconds(50)) // let the cycle's executor Task append
         await drainWriteQueue()
@@ -2041,7 +2041,7 @@ struct InboxGestureActionTests {
                 "fixture is vacuous — the on-screen placeholder matches the draft's live generation, so the owned-draft arm would handle it and the header-only arm is never reached")
 
             let vm = InboxViewModel(folders: [inbox])
-            let acted = await vm.delete(headerId)
+            let acted = await vm.delete(headerId, stamp: vm.displayStamp)
 
             // 1. The gesture is reported UNACTED, which is what makes the swipe
             //    un-hide the row (`InboxView`'s dismissed-id contract) and keeps the
@@ -2112,7 +2112,7 @@ struct InboxGestureActionTests {
             let headerId = header.id
 
             let vm = InboxViewModel(folders: [inbox])
-            let acted = await vm.delete(headerId)
+            let acted = await vm.delete(headerId, stamp: vm.displayStamp)
 
             // NON-VACUITY: the addressable case must still delete. A "fix" that
             // refuses every header-only Drafts delete fails right here.
@@ -2245,7 +2245,7 @@ struct InboxGestureActionTests {
             accountId: accountId, server: server, pool: fixture.pool
         ) { _ in
             let vm = InboxViewModel(folders: [fixture.drafts])
-            let acted = await vm.delete(header.id)
+            let acted = await vm.delete(header.id, stamp: vm.displayStamp)
 
             #expect(acted == !refused,
                     "a source-bound IMAP Drafts row was refused even though its UID and UIDVALIDITY still match the selected mailbox")
@@ -2361,9 +2361,9 @@ struct InboxGestureActionTests {
             let commandsBefore = server.recordedCommands()
             let vm = InboxViewModel(folders: [fixture.drafts])
 
-            #expect(await vm.delete(missingEpoch.id) == false,
+            #expect(await vm.delete(missingEpoch.id, stamp: vm.displayStamp) == false,
                     "an IMAP row without a source-bound epoch was treated as mutation authority")
-            #expect(await vm.delete(staleEpoch.id) == false,
+            #expect(await vm.delete(staleEpoch.id, stamp: vm.displayStamp) == false,
                     "an IMAP row from a stale UIDVALIDITY epoch was treated as the current mailbox occupant")
             #expect(server.recordedCommands() == commandsBefore,
                     "a refused IMAP draft delete reached the server")
@@ -2522,7 +2522,7 @@ struct InboxMarkReadOnArchiveDeleteTests {
         let id = target.id
 
         let vm = InboxViewModel(folders: [inbox])
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
         try await settleMove(pool, ids: [id], to: archive.id)
 
         let final = try await pool.read { db in try MessageHeader.fetchOne(db, key: id) }
@@ -2566,7 +2566,7 @@ struct InboxMarkReadOnArchiveDeleteTests {
         let id = target.id
 
         let vm = InboxViewModel(folders: [inbox])
-        _ = await vm.delete(id)
+        _ = await vm.delete(id, stamp: vm.displayStamp)
         try await settleMove(pool, ids: [id], to: trash.id)
 
         let final = try await pool.read { db in try MessageHeader.fetchOne(db, key: id) }
@@ -2602,7 +2602,7 @@ struct InboxMarkReadOnArchiveDeleteTests {
         let id = target.id
 
         let vm = InboxViewModel(folders: [inbox])
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
         try await settleMove(pool, ids: [id], to: archive.id)
 
         let final = try await pool.read { db in try MessageHeader.fetchOne(db, key: id) }
@@ -2633,7 +2633,7 @@ struct InboxMarkReadOnArchiveDeleteTests {
         let id = target.id
 
         let vm = InboxViewModel(folders: [inbox])
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
         try await settleMove(pool, ids: [id], to: archive.id)
 
         let final = try await pool.read { db in try MessageHeader.fetchOne(db, key: id) }
@@ -2663,7 +2663,7 @@ struct InboxMarkReadOnArchiveDeleteTests {
         }
 
         let vm = InboxViewModel(folders: [inbox])
-        _ = vm.archiveThread([unread.id, alreadyRead.id])
+        _ = vm.archiveThread([unread.id, alreadyRead.id], stamp: vm.displayStamp)
         try await settleMove(pool, ids: [unread.id, alreadyRead.id], to: archive.id)
 
         let rows = try await pool.read { db in try MessageHeader.order(Column("id").asc).fetchAll(db) }
@@ -2699,7 +2699,7 @@ struct InboxMarkReadOnArchiveDeleteTests {
         }
 
         let vm = InboxViewModel(folders: [inbox])
-        _ = await vm.deleteThread([unread.id, alreadyRead.id])
+        _ = await vm.deleteThread([unread.id, alreadyRead.id], stamp: vm.displayStamp)
         try await settleMove(pool, ids: [unread.id, alreadyRead.id], to: trash.id)
 
         let rows = try await pool.read { db in try MessageHeader.order(Column("id").asc).fetchAll(db) }
@@ -2744,7 +2744,7 @@ struct InboxMarkReadOnArchiveDeleteTests {
         let id = target.id
 
         let vm = InboxViewModel(folders: [inbox])
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
         try await settleMove(pool, ids: [id], to: archive.id)
 
         // NON-VACUITY: the archive really did both halves before the undo, so

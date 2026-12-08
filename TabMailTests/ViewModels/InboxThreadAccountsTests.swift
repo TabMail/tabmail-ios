@@ -102,7 +102,7 @@ struct InboxThreadAccountsTests {
             _ = await iterator.next()
         }
         let skipped: [String]
-        if archive { skipped = vm.archiveThread(ids) } else { skipped = await vm.deleteThread(ids) }
+        if archive { skipped = vm.archiveThread(ids, stamp: vm.displayStamp) } else { skipped = await vm.deleteThread(ids, stamp: vm.displayStamp) }
         #expect(skipped.isEmpty)
         #expect(seeded.map { AccountManager.shared.overlayAdjustedSnapshot($0).isRead } == [onAtStart, onAtStart],
                 "the rows show the setting as it was at the start")

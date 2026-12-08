@@ -754,7 +754,7 @@ struct InboxViewModelDiffTests {
         vm.loadInitialPage()
         #expect(vm.loadedMessages.count == 1)
 
-        vm.archive(ids[0])
+        vm.archive(ids[0], stamp: vm.displayStamp)
 
         // archive fires an async Task — poll until the DB write lands
         for _ in 0..<50 {
@@ -796,7 +796,7 @@ struct InboxViewModelDiffTests {
         vm.loadInitialPage()
         #expect(vm.loadedMessages.count == 2)
 
-        vm.archive(ids[1])
+        vm.archive(ids[1], stamp: vm.displayStamp)
 
         // archive fires an async Task — poll until the DB write lands
         for _ in 0..<50 {
@@ -835,7 +835,7 @@ struct InboxViewModelDiffTests {
         guard vm.loadedMessages.count == 1 else { return }
         #expect(vm.loadedMessages[0].isRead == false)
 
-        vm.toggleRead(ids[0])
+        vm.toggleRead(ids[0], stamp: vm.displayStamp)
         #expect(vm.loadedMessages.count == 1)
         guard vm.loadedMessages.count == 1 else { return }
         #expect(vm.loadedMessages[0].isRead == true)
@@ -869,7 +869,7 @@ struct InboxViewModelDiffTests {
         for m in vm.loadedMessages { #expect(m.isRead == false) }
 
         // Apply batched markRead — covers the tag-tap-on-collapsed-thread path.
-        vm.markRead(ids)
+        vm.markRead(ids, stamp: vm.displayStamp)
 
         #expect(vm.loadedMessages.count == 3)
         guard vm.loadedMessages.count == 3 else { return }
@@ -909,7 +909,7 @@ struct InboxViewModelDiffTests {
         #expect(m1Before?.isRead == true)
         #expect(m2Before?.isRead == false)
 
-        vm.markRead(ids)
+        vm.markRead(ids, stamp: vm.displayStamp)
 
         let m1After = vm.loadedMessages.first { $0.id == ids[0] }
         let m2After = vm.loadedMessages.first { $0.id == ids[1] }
@@ -941,7 +941,7 @@ struct InboxViewModelDiffTests {
 
         // No-op: no overlay registration, no enqueueWrite call. Hard to assert
         // those side effects from here, so assert the visible state is unchanged.
-        vm.markRead(ids)
+        vm.markRead(ids, stamp: vm.displayStamp)
 
         #expect(vm.loadedMessages.map(\.id) == snapshotIds)
         for m in vm.loadedMessages { #expect(m.isRead == true) }
@@ -965,7 +965,7 @@ struct InboxViewModelDiffTests {
         #expect(vm.loadedMessages.count == 1)
 
         // Pass real + bogus ids — lookupMessage compactMap drops the bogus one.
-        vm.markRead(ids + ["does-not-exist", "also-bogus"])
+        vm.markRead(ids + ["does-not-exist", "also-bogus"], stamp: vm.displayStamp)
 
         #expect(vm.loadedMessages.count == 1)
         guard vm.loadedMessages.count == 1 else { return }

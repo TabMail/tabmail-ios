@@ -5,6 +5,7 @@
 import Testing
 import Foundation
 import GRDB
+import Synchronization
 @testable import TabMail
 
 /// Tests for InboxViewModel's AI batch update throttle behavior.
@@ -155,6 +156,60 @@ struct InboxViewModelAIBatchTests {
             msg.tagSortOrder = tag.sortOrder
             try msg.save(db)
         }
+    }
+
+    @Test("""
+    flushAIBatch: a folder reset landing during its read never applies the rows it read (they can be \
+    the email the resync replaced, shown under the list's newer stamp); the ids are read once more, \
+    not in a loop
+    """)
+    @MainActor func resetDuringTheReadRereadsOnce() async throws {
+        let (pool, folder, dir, previous) = try makeTestDB()
+        defer {
+            InboxViewModel.afterStampBeforeAIBatchReadForTesting = nil
+            InboxViewModel.afterAIBatchReadForTesting = nil
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let targetId = try insertHeader(pool, messageId: "2100", folderId: folder.id, snippet: "Shown email")
+        let vm = InboxViewModel(folders: [folder])
+        vm.start()
+        vm.loadInitialPage()
+        guard vm.loadedMessages.count == 1 else {
+            Issue.record("Expected 1 message, got \(vm.loadedMessages.count)"); return
+        }
+        // What the flush reads: the shown email, its AI result landed.
+        try writeSnippetAndTag(pool, headerId: targetId, snippet: "Shown email, summarized", tag: .reply)
+        let reads = Mutex(0)
+        let folderId = folder.id
+        // The first read starts after its stamp and after the reset, while the
+        // database still holds the shown email, so it reads the shown email: a
+        // stamp taken after the read would not see the reset.
+        InboxViewModel.afterStampBeforeAIBatchReadForTesting = {
+            let read = reads.withLock { count -> Int in count += 1; return count }
+            if read == 1 { FolderResetGeneration.recordReset(folderId: folderId) }
+        }
+        InboxViewModel.afterAIBatchReadForTesting = {
+            guard reads.withLock({ $0 }) == 1 else { return }
+            // Then the resync re-seats a different email at the id and the
+            // list's full reload shows it under the newer stamp.
+            _ = try? await pool.write { db in
+                guard var msg = try MessageHeader.fetchOne(db, key: targetId) else { return }
+                msg.snippet = "Re-seated email"
+                msg.actionTag = .archive
+                msg.tagSortOrder = ActionTag.archive.sortOrder
+                try msg.save(db)
+            }
+            await vm.reloadMessages()
+        }
+        NotificationCenter.default.post(name: .messageDataDidChange, object: targetId)
+        try await Task.sleep(for: .milliseconds(1500))
+
+        let row = vm.loadedMessages.first(where: { $0.id == targetId })
+        #expect(row?.snippet == "Re-seated email", "the flush applied the row it read before the reset")
+        #expect(row?.actionTag == .archive)
+        let readCount = reads.withLock { $0 }
+        #expect(readCount == 2, "one read, then one read again after the reset; got \(readCount)")
     }
 
     @Test("flushAIBatch: fresh DB snippet WINS over a stale empty in-memory one (IMAP-push regression)")

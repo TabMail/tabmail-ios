@@ -607,7 +607,7 @@ struct UndoProviderIdentitySafetyTests {
 
         #expect(!viewModel.deleteIsNoOp(original.id),
                 "the still-visible Undo overlay must win over the newly re-keyed Trash row")
-        #expect(await viewModel.delete(original.id),
+        #expect(await viewModel.delete(original.id, stamp: viewModel.displayStamp),
                 "the second Delete must be recorded rather than ignored")
         await manager.awaitWriteQueueDrain()
 

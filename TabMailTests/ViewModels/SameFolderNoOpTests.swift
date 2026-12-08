@@ -157,7 +157,7 @@ struct SameFolderNoOpTests {
 
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
-        #expect(await vm.delete(id) == true)
+        #expect(await vm.delete(id, stamp: vm.displayStamp) == true)
         #expect(UndoService.shared.undoStack.last?.originalFolderPath == inbox.path)
         #expect(AccountManager.shared.snapshotOverlay()[id]?.folderPath == trash.path)
     }
@@ -206,7 +206,7 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        vm.archive(id)
+        vm.archive(id, stamp: vm.displayStamp)
 
         // No undo entry, no overlay mutation, message untouched.
         #expect(UndoService.shared.undoStack.isEmpty)
@@ -233,7 +233,7 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        vm.archiveThread([id1, id2])
+        vm.archiveThread([id1, id2], stamp: vm.displayStamp)
 
         #expect(UndoService.shared.undoStack.isEmpty)
         #expect(AccountManager.shared.snapshotOverlay()[id1] == nil)
@@ -259,7 +259,7 @@ struct SameFolderNoOpTests {
 
         // The RECORDED side of the un-hide contract: the caller hid this row
         // optimistically, and a `true` return is what lets it stay hidden.
-        #expect(vm.archive(id) == true)
+        #expect(vm.archive(id, stamp: vm.displayStamp) == true)
 
         #expect(UndoService.shared.undoStack.count == 1)
         #expect(AccountManager.shared.snapshotOverlay()[id]?.folderId == archive.id)
@@ -284,8 +284,8 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        #expect(vm.archive(archiveId) == false)
-        #expect(vm.move(moveId, toFolderPath: archive.path) == false)
+        #expect(vm.archive(archiveId, stamp: vm.displayStamp) == false)
+        #expect(vm.move(moveId, toFolderPath: archive.path, stamp: vm.displayStamp) == false)
         #expect(UndoService.shared.undoStack.isEmpty)
         #expect(AccountManager.shared.snapshotOverlay()[archiveId] == nil)
         #expect(AccountManager.shared.snapshotOverlay()[moveId] == nil)
@@ -308,8 +308,8 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        #expect(vm.archiveThread([archiveId]) == [archiveId])
-        #expect(vm.moveThread([moveId], toFolderPath: archive.path, accountId: archive.accountId) == [moveId])
+        #expect(vm.archiveThread([archiveId], stamp: vm.displayStamp) == [archiveId])
+        #expect(vm.moveThread([moveId], toFolderPath: archive.path, accountId: archive.accountId, stamp: vm.displayStamp) == [moveId])
         #expect(UndoService.shared.undoStack.isEmpty)
         #expect(AccountManager.shared.snapshotOverlay()[archiveId] == nil)
         #expect(AccountManager.shared.snapshotOverlay()[moveId] == nil)
@@ -339,13 +339,13 @@ struct SameFolderNoOpTests {
             ])
         }
 
-        let archiveSkipped = vm.archiveThread([draftArchiveId, inboxArchiveId])
+        let archiveSkipped = vm.archiveThread([draftArchiveId, inboxArchiveId], stamp: vm.displayStamp)
         #expect(archiveSkipped == [draftArchiveId])
         #expect(AccountManager.shared.snapshotOverlay()[draftArchiveId] == nil)
         #expect(AccountManager.shared.snapshotOverlay()[inboxArchiveId]?.folderId == archive.id)
 
         let moveSkipped = vm.moveThread(
-            [draftMoveId, inboxMoveId], toFolderPath: archive.path, accountId: archive.accountId)
+            [draftMoveId, inboxMoveId], toFolderPath: archive.path, accountId: archive.accountId, stamp: vm.displayStamp)
         #expect(moveSkipped == [draftMoveId])
         #expect(AccountManager.shared.snapshotOverlay()[draftMoveId] == nil)
         #expect(AccountManager.shared.snapshotOverlay()[inboxMoveId]?.folderId == archive.id)
@@ -401,7 +401,7 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        await vm.delete(id)
+        await vm.delete(id, stamp: vm.displayStamp)
 
         // No undo entry, no overlay mutation, message untouched.
         #expect(UndoService.shared.undoStack.isEmpty)
@@ -428,7 +428,7 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        await vm.deleteThread([id1, id2])
+        await vm.deleteThread([id1, id2], stamp: vm.displayStamp)
 
         #expect(UndoService.shared.undoStack.isEmpty)
         #expect(AccountManager.shared.snapshotOverlay()[id1] == nil)
@@ -453,7 +453,7 @@ struct SameFolderNoOpTests {
         defer { UndoService.shared.dismissAll() }
 
         // The RECORDED side of the un-hide contract — see archiveFromInboxStillWorks.
-        #expect(await vm.delete(id) == true)
+        #expect(await vm.delete(id, stamp: vm.displayStamp) == true)
 
         #expect(UndoService.shared.undoStack.count == 1)
         #expect(AccountManager.shared.snapshotOverlay()[id]?.folderId == trash.id)
@@ -494,9 +494,9 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        await vm.delete(inTrash)
-        await vm.delete(inDeleted)
-        await vm.deleteThread([inTrash, inDeleted])
+        await vm.delete(inTrash, stamp: vm.displayStamp)
+        await vm.delete(inDeleted, stamp: vm.displayStamp)
+        await vm.deleteThread([inTrash, inDeleted], stamp: vm.displayStamp)
 
         #expect(UndoService.shared.undoStack.isEmpty)
         #expect(AccountManager.shared.snapshotOverlay()[inTrash] == nil)
@@ -632,7 +632,7 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        #expect(vm.archive(id) == false)
+        #expect(vm.archive(id, stamp: vm.displayStamp) == false)
 
         // Nothing recorded: no undo entry to strand, no overlay mutation, and
         // the message is exactly where it was.
@@ -662,7 +662,7 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        #expect(await vm.delete(id) == false)
+        #expect(await vm.delete(id, stamp: vm.displayStamp) == false)
 
         #expect(UndoService.shared.undoStack.isEmpty)
         #expect(AccountManager.shared.snapshotOverlay()[id] == nil)
@@ -692,7 +692,7 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        let skipped = vm.archiveThread([id1, id2])
+        let skipped = vm.archiveThread([id1, id2], stamp: vm.displayStamp)
 
         #expect(Set(skipped) == Set([id1, id2]))
         #expect(UndoService.shared.undoStack.isEmpty)
@@ -721,7 +721,7 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        let skipped = await vm.deleteThread([id1, id2])
+        let skipped = await vm.deleteThread([id1, id2], stamp: vm.displayStamp)
 
         #expect(Set(skipped) == Set([id1, id2]))
         #expect(UndoService.shared.undoStack.isEmpty)
@@ -748,7 +748,7 @@ struct SameFolderNoOpTests {
         defer { UndoService.shared.dismissAll() }
         defer { AccountManager.shared.removeOverlayEntries(ids: [id1, id2]) }
 
-        let skipped = vm.archiveThread([id1, id2])
+        let skipped = vm.archiveThread([id1, id2], stamp: vm.displayStamp)
 
         // Two-sided against the "always report skipped" degenerate fix: an
         // un-hide-everything implementation fails HERE.
@@ -781,7 +781,7 @@ struct SameFolderNoOpTests {
         defer { UndoService.shared.dismissAll() }
         defer { AccountManager.shared.removeOverlayEntries(ids: [realId]) }
 
-        let skipped = vm.archiveThread([realId, ghostId])
+        let skipped = vm.archiveThread([realId, ghostId], stamp: vm.displayStamp)
 
         #expect(skipped == [ghostId])
         #expect(UndoService.shared.undoStack.count == 1)
@@ -827,7 +827,7 @@ struct SameFolderNoOpTests {
         defer { UndoService.shared.dismissAll() }
         defer { AccountManager.shared.removeOverlayEntries(ids: [inboxId]) }
 
-        let skipped = vm.archiveThread(actionable)
+        let skipped = vm.archiveThread(actionable, stamp: vm.displayStamp)
 
         // The inbox member's intention SURVIVES the mixed thread.
         #expect(skipped.isEmpty)
@@ -894,7 +894,7 @@ struct SameFolderNoOpTests {
         defer { UndoService.shared.dismissAll() }
         defer { AccountManager.shared.removeOverlayEntries(ids: [inboxId]) }
 
-        let skipped = await vm.deleteThread(actionable)
+        let skipped = await vm.deleteThread(actionable, stamp: vm.displayStamp)
 
         #expect(skipped.isEmpty)
         #expect(UndoService.shared.undoStack.count == 1)
@@ -967,7 +967,7 @@ struct SameFolderNoOpTests {
         UndoService.shared.dismissAll()
         defer { UndoService.shared.dismissAll() }
 
-        #expect(vm.move(ghostId, toFolderPath: archive.path) == false)
+        #expect(vm.move(ghostId, toFolderPath: archive.path, stamp: vm.displayStamp) == false)
 
         // Nothing recorded: no undo entry to strand and no overlay mutation.
         #expect(UndoService.shared.undoStack.isEmpty)
@@ -995,7 +995,7 @@ struct SameFolderNoOpTests {
         // Two-sided against the degenerate "always report not-recorded"
         // (un-hide always) fix: that implementation fails HERE, and it would
         // also strand the undo entry this asserts against a visible row.
-        #expect(vm.move(id, toFolderPath: archive.path) == true)
+        #expect(vm.move(id, toFolderPath: archive.path, stamp: vm.displayStamp) == true)
         #expect(UndoService.shared.undoStack.count == 1)
         #expect(AccountManager.shared.snapshotOverlay()[id]?.folderId == archive.id)
     }
@@ -1024,7 +1024,7 @@ struct SameFolderNoOpTests {
         defer { UndoService.shared.dismissAll() }
         defer { AccountManager.shared.removeOverlayEntries(ids: [realId]) }
 
-        let skipped = vm.moveThread([realId, ghostId], toFolderPath: archive.path, accountId: archive.accountId)
+        let skipped = vm.moveThread([realId, ghostId], toFolderPath: archive.path, accountId: archive.accountId, stamp: vm.displayStamp)
 
         // EXACTLY the un-recorded member is reported (so exactly its row
         // un-hides); the recorded one legitimately stays hidden under an undo
@@ -1058,7 +1058,7 @@ struct SameFolderNoOpTests {
 
         // The whole-call abort leg: `guard let first = messages.first` used to
         // `return` with the caller holding every id hidden.
-        let skipped = vm.moveThread([ghost1, ghost2], toFolderPath: archive.path, accountId: archive.accountId)
+        let skipped = vm.moveThread([ghost1, ghost2], toFolderPath: archive.path, accountId: archive.accountId, stamp: vm.displayStamp)
 
         #expect(Set(skipped) == Set([ghost1, ghost2]))
         #expect(UndoService.shared.undoStack.isEmpty)

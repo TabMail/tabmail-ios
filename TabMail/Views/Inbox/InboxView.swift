@@ -186,6 +186,12 @@ struct InboxView: View {
     /// Set when the user taps Move on a collapsed thread row — moves every member
     /// as one grouped action (single undo entry), mirroring archive/delete-thread.
     @State private var moveThreadGroup: ThreadGroup?
+    /// The folder-reset stamp of the row the open Move or label sheet was
+    /// opened on (ADR-IOS-115): the stamp the list read with that row. Those
+    /// sheets outlive a list reload, so their gestures run under this, never
+    /// under the list's later stamp. Set only by `openMoveSheet` and
+    /// `openLabelSheet`.
+    @State private var sheetStamp: UInt64 = 0
     @State private var chatExpanded = false
     /// The tutorial coach card's height: the list and the expanded chat keep
     /// clear of it.
@@ -941,7 +947,7 @@ struct InboxView: View {
             SearchView(folders: folders, scopeTitle: title)
         }
         .sheet(item: $labelMenuMessage) { message in
-            UserLabelMenuView(messageSnapshot: message)
+            UserLabelMenuView(messageSnapshot: message, resetStamp: sheetStamp)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -1262,6 +1268,11 @@ struct InboxView: View {
 
     private var normalListView: some View {
         let visibleGroups = viewModel.displayGroups.filter { !dismissedMessages.contains($0.representative.id) }
+        // The stamp of the rows this evaluation renders (ADR-IOS-115). Every gesture
+        // on them carries this value through its closures and deferred tasks, never
+        // a later read: a deferred gesture that ran after a reload re-seated a row
+        // would otherwise act on the new email under the new view's stamp.
+        let listStamp = viewModel.displayStamp
         // Unconditional render trace — fires on every body eval of normalListView.
         // Distinguishes four states:
         //   EMPTY    : hasLoaded=true, 0 messages (legit empty inbox)
@@ -1292,8 +1303,8 @@ struct InboxView: View {
                     // into the bar only as the push ended (ADR-IOS-114).
                     MessageRowView(
                         message: snapshot, threadInfo: isExpanded ? nil : group.displayInfo,
-                        onTagAction: { executeTaggedAction(snapshot, group: isExpanded ? nil : group, expandedGroup: isExpanded && group.isThread ? group : nil) },
-                        onRetag: { tag in viewModel.applyManualTag(snapshot.id, tag: tag) },
+                        onTagAction: { executeTaggedAction(snapshot, stamp: listStamp, group: isExpanded ? nil : group, expandedGroup: isExpanded && group.isThread ? group : nil) },
+                        onRetag: { tag in viewModel.applyManualTag(snapshot.id, tag: tag, stamp: listStamp) },
                         isThread: group.isThread, isExpanded: isExpanded,
                         onThreadToggle: {
                             withAnimation(.easeInOut(duration: 0.25)) {
@@ -1316,7 +1327,7 @@ struct InboxView: View {
                 .popoverTip(group.id == visibleGroups.first?.id ? SwipeActionsTip() : nil, arrowEdge: .top)
                 .contextMenu {
                     Button {
-                        labelMenuMessage = snapshot
+                        openLabelSheet(snapshot, stamp: listStamp)
                     } label: {
                         SwiftUI.Label("Manage Labels...", systemImage: "tag")
                     }
@@ -1328,9 +1339,9 @@ struct InboxView: View {
                         if isDraftsContext {
                             Button(role: .destructive) {
                                 if group.isThread && !isExpanded {
-                                    swipeAndDeleteThread(group)
+                                    swipeAndDeleteThread(group, stamp: listStamp)
                                 } else {
-                                    swipeAndDelete(snapshot, expandedGroup: isExpanded && group.isThread ? group : nil)
+                                    swipeAndDelete(snapshot, stamp: listStamp, expandedGroup: isExpanded && group.isThread ? group : nil)
                                 }
                             } label: {
                                 Label("Delete", systemImage: "trash")
@@ -1342,9 +1353,9 @@ struct InboxView: View {
                             // See isTrashContext for why the destructive role is dropped.
                             RestrictedMailActionButton(isRestricted: isDraftsContext) {
                                 if group.isThread && !isExpanded {
-                                    swipeAndArchiveThread(group)
+                                    swipeAndArchiveThread(group, stamp: listStamp)
                                 } else {
-                                    swipeAndArchive(snapshot, expandedGroup: isExpanded && group.isThread ? group : nil)
+                                    swipeAndArchive(snapshot, stamp: listStamp, expandedGroup: isExpanded && group.isThread ? group : nil)
                                 }
                             } label: {
                                 if archiveSwipeIsInert {
@@ -1356,9 +1367,9 @@ struct InboxView: View {
                             .tint(archiveSwipeIsInert ? disabledSwipeTint : Theme.archive)
                             Button(role: isTrashContext ? nil : .destructive) {
                                 if group.isThread && !isExpanded {
-                                    swipeAndDeleteThread(group)
+                                    swipeAndDeleteThread(group, stamp: listStamp)
                                 } else {
-                                    swipeAndDelete(snapshot, expandedGroup: isExpanded && group.isThread ? group : nil)
+                                    swipeAndDelete(snapshot, stamp: listStamp, expandedGroup: isExpanded && group.isThread ? group : nil)
                                 }
                             } label: {
                                 if isTrashContext {
@@ -1382,10 +1393,10 @@ struct InboxView: View {
                                 rowIsRead: snapshot.isRead, memberIds: group.members.map(\.id),
                                 collapsedThread: group.isThread && !isExpanded,
                                 chatActive: ChatViewConfig.isActive) {
-                                viewModel.markRead(ids)
+                                viewModel.markRead(ids, stamp: listStamp)
                             } else {
                                 for id in ChatSwipe.inboxToggleIds(row: snapshot, members: group.members) {
-                                    viewModel.toggleRead(id)
+                                    viewModel.toggleRead(id, stamp: listStamp)
                                 }
                             }
                         } label: {
@@ -1397,9 +1408,9 @@ struct InboxView: View {
                         .tint(Theme.accent)
                         RestrictedMailActionButton(isRestricted: moveSwipeIsInert) {
                             if group.isThread && !isExpanded {
-                                moveThreadGroup = group
+                                openMoveSheet(thread: group, stamp: listStamp)
                             } else {
-                                moveMessageId = snapshot.id
+                                openMoveSheet(messageId: snapshot.id, stamp: listStamp)
                             }
                         } label: {
                             if moveSwipeIsInert {
@@ -1430,12 +1441,12 @@ struct InboxView: View {
                                     .frame(height: 0.5)
                                     .padding(.leading, 40)
                                 ThreadChildCardView(message: child, onTagAction: {
-                                    executeTaggedAction(child)
-                                }, onRetag: { tag in viewModel.applyManualTag(child.id, tag: tag) })
+                                    executeTaggedAction(child, stamp: listStamp)
+                                }, onRetag: { tag in viewModel.applyManualTag(child.id, tag: tag, stamp: listStamp) })
                                     .padding(.leading, 24)
                                     .contextMenu {
                                         Button {
-                                            labelMenuMessage = child
+                                            openLabelSheet(child, stamp: listStamp)
                                         } label: {
                                             SwiftUI.Label("Manage Labels...", systemImage: "tag")
                                         }
@@ -1451,7 +1462,7 @@ struct InboxView: View {
                             } else {
                                 if isDraftsContext {
                                     Button(role: .destructive) {
-                                        swipeAndDelete(child)
+                                        swipeAndDelete(child, stamp: listStamp)
                                     } label: {
                                         Label("Delete", systemImage: "trash")
                                     }
@@ -1459,7 +1470,7 @@ struct InboxView: View {
                                 } else {
                                     // Gray no-op buttons — see head-row swipe actions.
                                     RestrictedMailActionButton(isRestricted: isDraftsContext) {
-                                        swipeAndArchive(child)
+                                        swipeAndArchive(child, stamp: listStamp)
                                     } label: {
                                         if archiveSwipeIsInert {
                                             disabledSwipeLabel("Archive", systemImage: "archivebox")
@@ -1469,7 +1480,7 @@ struct InboxView: View {
                                     }
                                     .tint(archiveSwipeIsInert ? disabledSwipeTint : Theme.archive)
                                     Button(role: isTrashContext ? nil : .destructive) {
-                                        swipeAndDelete(child)
+                                        swipeAndDelete(child, stamp: listStamp)
                                     } label: {
                                         if isTrashContext {
                                             disabledSwipeLabel("Trash", systemImage: "trash")
@@ -1487,7 +1498,7 @@ struct InboxView: View {
                             } else {
                                 Button {
                                     for id in ChatSwipe.inboxToggleIds(row: child, members: group.members) {
-                                        viewModel.toggleRead(id)
+                                        viewModel.toggleRead(id, stamp: listStamp)
                                     }
                                 } label: {
                                     Label(
@@ -1498,7 +1509,7 @@ struct InboxView: View {
                                 .tint(Theme.accent)
                                 RestrictedMailActionButton(isRestricted: moveSwipeIsInert) {
                                     viewModel.beginInteraction()
-                                    moveMessageId = child.id
+                                    openMoveSheet(messageId: child.id, stamp: listStamp)
                                     viewModel.endInteraction()
                                 } label: {
                                     if moveSwipeIsInert {
@@ -1547,6 +1558,8 @@ struct InboxView: View {
     @ViewBuilder
     private var triageView: some View {
         let filtered = viewModel.loadedMessages.filter { !dismissedMessages.contains($0.id) }
+        // The stamp of the rows this evaluation renders; see `normalListView`.
+        let listStamp = viewModel.displayStamp
         List(selection: listSelectionBinding) {
             ForEach(Array(filtered.enumerated()), id: \.element.id) { index, snapshot in
                 // Tags are retained across folders (ADR-IOS-036) but only
@@ -1565,8 +1578,8 @@ struct InboxView: View {
                                   isDraftsFolder: isDraftsContext,
                                   fadeTop: fadeTop, fadeBottom: fadeBottom,
                                   prevTag: prevTag, nextTag: nextTag,
-                                  onStripeAction: { executeTaggedAction(snapshot) },
-                                  onRetag: { tag in viewModel.applyManualTag(snapshot.id, tag: tag) })
+                                  onStripeAction: { executeTaggedAction(snapshot, stamp: listStamp) },
+                                  onRetag: { tag in viewModel.applyManualTag(snapshot.id, tag: tag, stamp: listStamp) })
                 }
                 .compositingGroup()
                 .agentWorkingGlow(active: ActiveAgentTracker.shared.isThreadWorking(ChatThreadKey.key(
@@ -1585,7 +1598,7 @@ struct InboxView: View {
                     } else {
                         if isDraftsContext {
                             Button(role: .destructive) {
-                                swipeAndDelete(snapshot)
+                                swipeAndDelete(snapshot, stamp: listStamp)
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
@@ -1593,7 +1606,7 @@ struct InboxView: View {
                         } else {
                             // Gray no-op buttons — see head-row swipe actions.
                             RestrictedMailActionButton(isRestricted: isDraftsContext) {
-                                swipeAndArchive(snapshot)
+                                swipeAndArchive(snapshot, stamp: listStamp)
                             } label: {
                                 if archiveSwipeIsInert {
                                     disabledSwipeLabel("Archive", systemImage: "archivebox")
@@ -1603,7 +1616,7 @@ struct InboxView: View {
                             }
                             .tint(archiveSwipeIsInert ? disabledSwipeTint : Theme.archive)
                             Button(role: isTrashContext ? nil : .destructive) {
-                                swipeAndDelete(snapshot)
+                                swipeAndDelete(snapshot, stamp: listStamp)
                             } label: {
                                 if isTrashContext {
                                     disabledSwipeLabel("Trash", systemImage: "trash")
@@ -1620,7 +1633,7 @@ struct InboxView: View {
                         TutorialLockedSwipeButton()
                     } else {
                         Button {
-                            viewModel.toggleRead(snapshot.id)
+                            viewModel.toggleRead(snapshot.id, stamp: listStamp)
                         } label: {
                             Label(
                                 snapshot.isRead ? "Unread" : "Read",
@@ -1629,7 +1642,7 @@ struct InboxView: View {
                         }
                         .tint(Theme.accent)
                         RestrictedMailActionButton(isRestricted: moveSwipeIsInert) {
-                            moveMessageId = snapshot.id
+                            openMoveSheet(messageId: snapshot.id, stamp: listStamp)
                         } label: {
                             if moveSwipeIsInert {
                                 disabledSwipeLabel("Move", systemImage: "folder")
@@ -1727,7 +1740,7 @@ struct InboxView: View {
 
     // MARK: - Execute tagged action
 
-    private func executeTaggedAction(_ snapshot: MessageSnapshot, group: ThreadGroup? = nil, expandedGroup: ThreadGroup? = nil) {
+    private func executeTaggedAction(_ snapshot: MessageSnapshot, stamp: UInt64, group: ThreadGroup? = nil, expandedGroup: ThreadGroup? = nil) {
         // The badge shown on a collapsed thread row is the thread's highest-priority
         // tag (`group.threadTag`, computed in ThreadGroupBuilder), which can differ
         // from the representative/head message's own tag. Act on the tag the user
@@ -1765,9 +1778,9 @@ struct InboxView: View {
             // Mark as read — user is actively dismissing (matches TB behavior).
             // Thread reply: set-read on every member so unread siblings don't linger.
             if let group, group.isThread {
-                viewModel.markRead(group.members.map(\.id))
+                viewModel.markRead(group.members.map(\.id), stamp: stamp)
             } else if !snapshot.isRead {
-                viewModel.toggleRead(snapshot.id)
+                viewModel.toggleRead(snapshot.id, stamp: stamp)
             }
             // For threads, reply to the most recent message (representative).
             // Capture the header VALUE now (lookupMessage = fresh GRDB read, or
@@ -1776,19 +1789,19 @@ struct InboxView: View {
             replyMessage = viewModel.lookupMessage(snapshot.id)
         case .archive:
             if let group, group.isThread {
-                dismissAndArchiveThread(group)
+                dismissAndArchiveThread(group, stamp: stamp)
             } else {
-                dismissAndArchive(snapshot, markRead: !snapshot.isRead, expandedGroup: expandedGroup)
+                dismissAndArchive(snapshot, stamp: stamp, markRead: !snapshot.isRead, expandedGroup: expandedGroup)
             }
         case .delete:
             if let group, group.isThread {
-                dismissAndDeleteThread(group)
+                dismissAndDeleteThread(group, stamp: stamp)
             } else {
-                dismissAndDelete(snapshot, markRead: !snapshot.isRead, expandedGroup: expandedGroup)
+                dismissAndDelete(snapshot, stamp: stamp, markRead: !snapshot.isRead, expandedGroup: expandedGroup)
             }
         case .none:
             // Mark as read — user is actively dismissing (matches TB behavior)
-            if !snapshot.isRead { viewModel.toggleRead(snapshot.id) }
+            if !snapshot.isRead { viewModel.toggleRead(snapshot.id, stamp: stamp) }
         }
     }
 
@@ -1813,7 +1826,7 @@ struct InboxView: View {
                 + "fadingBefore=\(fading)")
     }
 
-    private func dismissAndArchive(_ snapshot: MessageSnapshot, markRead: Bool = false, expandedGroup: ThreadGroup? = nil) {
+    private func dismissAndArchive(_ snapshot: MessageSnapshot, stamp: UInt64, markRead: Bool = false, expandedGroup: ThreadGroup? = nil) {
         // Archive-from-Archive is a no-op — never hide the row.
         guard !viewModel.archiveIsNoOp(snapshot.id) else {
             BackgroundSyncLogger.logInbox("[NoOpGuard] dismissAndArchive suppressed — already archived: \(snapshot.id)")
@@ -1831,12 +1844,12 @@ struct InboxView: View {
                     viewModel.evictAndRebuild(snapshot.id, collapseThread: group.id)
                 }
             }
-            if markRead { viewModel.toggleRead(snapshot.id) }
+            if markRead { viewModel.toggleRead(snapshot.id, stamp: stamp) }
             // archive() returns false when nothing was recorded (e.g. no
             // archive folder for this account, resolved after the pre-check
             // above raced a concurrent change) — un-hide the row rather than
             // let it vanish forever with no undo entry.
-            if !viewModel.archive(snapshot.id) {
+            if !viewModel.archive(snapshot.id, stamp: stamp) {
                 withAnimation(.easeOut(duration: 0.35)) {
                     _ = dismissedMessages.remove(snapshot.id)
                 }
@@ -1844,7 +1857,7 @@ struct InboxView: View {
         }
     }
 
-    private func dismissAndDelete(_ snapshot: MessageSnapshot, markRead: Bool = false, expandedGroup: ThreadGroup? = nil) {
+    private func dismissAndDelete(_ snapshot: MessageSnapshot, stamp: UInt64, markRead: Bool = false, expandedGroup: ThreadGroup? = nil) {
         logDeleteGestureReceived(snapshot, surface: "tap")
         // Delete-from-Trash is a no-op — never hide the row.
         guard !viewModel.deleteIsNoOp(snapshot.id) else {
@@ -1872,12 +1885,12 @@ struct InboxView: View {
                     viewModel.evictAndRebuild(snapshot.id, collapseThread: group.id)
                 }
             }
-            if markRead { viewModel.toggleRead(snapshot.id) }
+            if markRead { viewModel.toggleRead(snapshot.id, stamp: stamp) }
             // delete() returns false when nothing was recorded (e.g. no trash
             // folder for this account, or a draft whose provider-addressed
             // cleanup failed closed) — un-hide the row rather than let it
             // vanish forever with no undo entry.
-            let recorded = await viewModel.delete(snapshot.id)
+            let recorded = await viewModel.delete(snapshot.id, stamp: stamp)
             BackgroundSyncLogger.logInbox(
                 "[RoleActionTrace] view action=delete surface=tap phase=vmReturned "
                     + "id=\(snapshot.id) recorded=\(recorded)")
@@ -1911,6 +1924,24 @@ struct InboxView: View {
         }
     }
 
+    /// Opens the Move sheet on one message under `stamp`, the stamp read with its row.
+    private func openMoveSheet(messageId: String, stamp: UInt64) {
+        sheetStamp = stamp
+        moveMessageId = messageId
+    }
+
+    /// Opens the Move sheet on a collapsed thread under `stamp`, the stamp read with its row.
+    private func openMoveSheet(thread group: ThreadGroup, stamp: UInt64) {
+        sheetStamp = stamp
+        moveThreadGroup = group
+    }
+
+    /// Opens the label sheet on a row under `stamp`, the stamp read with that row.
+    private func openLabelSheet(_ snapshot: MessageSnapshot, stamp: UInt64) {
+        sheetStamp = stamp
+        labelMenuMessage = snapshot
+    }
+
     /// Move a single message to `destinationPath`. Dismisses just that row.
     private func performSingleMove(_ id: String, to destinationPath: String) {
         BackgroundSyncLogger.logDebug("[MoveTrace] MoveFolderPicker.onMove — id=\(id) dest=\(destinationPath) dismissedMessages.count=\(dismissedMessages.count)")
@@ -1929,7 +1960,7 @@ struct InboxView: View {
         // move() returns false when nothing was recorded (e.g. the message
         // vanished between the picker opening and this tap) — un-hide the row
         // rather than let it vanish forever with no undo entry.
-        if !viewModel.move(id, toFolderPath: destinationPath) {
+        if !viewModel.move(id, toFolderPath: destinationPath, stamp: sheetStamp) {
             withAnimation(.easeOut(duration: 0.35)) {
                 _ = dismissedMessages.remove(id)
             }
@@ -1956,7 +1987,8 @@ struct InboxView: View {
         // moveThread reports back any ids it did NOT act on — un-hide exactly
         // those; they were never queued, so they'd otherwise vanish forever
         // with no undo entry.
-        let skipped = viewModel.moveThread(allIds, toFolderPath: destinationPath, accountId: accountId)
+        let skipped = viewModel.moveThread(
+            allIds, toFolderPath: destinationPath, accountId: accountId, stamp: sheetStamp)
         if !skipped.isEmpty {
             withAnimation(.easeOut(duration: 0.35)) {
                 dismissedMessages.subtract(skipped)
@@ -1965,7 +1997,7 @@ struct InboxView: View {
         viewModel.endInteraction()
     }
 
-    private func dismissAndArchiveThread(_ group: ThreadGroup) {
+    private func dismissAndArchiveThread(_ group: ThreadGroup, stamp: UInt64) {
         // FU-1: per-member visibility — a thread can span folders of different
         // roles, so an archive-resident REPRESENTATIVE must NOT short-circuit
         // the whole thread. actionableArchiveIds = the members that are NOT a
@@ -1983,10 +2015,10 @@ struct InboxView: View {
             dismissedMessages.formUnion(actionable)
         }
         Task { @MainActor in
-            viewModel.markRead(actionable)
+            viewModel.markRead(actionable, stamp: stamp)
             // archiveThread reports back any ids it did NOT act on — un-hide
             // exactly those so they don't vanish forever with no undo entry.
-            let skipped = viewModel.archiveThread(actionable)
+            let skipped = viewModel.archiveThread(actionable, stamp: stamp)
             if !skipped.isEmpty {
                 withAnimation(.easeOut(duration: 0.35)) {
                     dismissedMessages.subtract(skipped)
@@ -1995,7 +2027,7 @@ struct InboxView: View {
         }
     }
 
-    private func dismissAndDeleteThread(_ group: ThreadGroup) {
+    private func dismissAndDeleteThread(_ group: ThreadGroup, stamp: UInt64) {
         // FU-1: per-member visibility — a thread can span folders of different
         // roles, so a trash-resident REPRESENTATIVE must NOT short-circuit the
         // whole thread. actionableDeleteIds = the members that are NOT a
@@ -2013,10 +2045,10 @@ struct InboxView: View {
             dismissedMessages.formUnion(actionable)
         }
         Task { @MainActor in
-            viewModel.markRead(actionable)
+            viewModel.markRead(actionable, stamp: stamp)
             // deleteThread reports back any ids it did NOT act on — un-hide
             // exactly those so they don't vanish forever with no undo entry.
-            let skipped = await viewModel.deleteThread(actionable)
+            let skipped = await viewModel.deleteThread(actionable, stamp: stamp)
             if !skipped.isEmpty {
                 withAnimation(.easeOut(duration: 0.35)) {
                     dismissedMessages.subtract(skipped)
@@ -2026,7 +2058,7 @@ struct InboxView: View {
         }
     }
 
-    private func swipeAndArchiveThread(_ group: ThreadGroup) {
+    private func swipeAndArchiveThread(_ group: ThreadGroup, stamp: UInt64) {
         guard !isDraftsContext else { return }
         // FU-1: per-member visibility (see dismissAndArchiveThread) — an
         // archive-resident member stays VISIBLE (excluded from the hide/act
@@ -2048,7 +2080,7 @@ struct InboxView: View {
             // exactly those (both dismissedMessages and swipeFadingMessages,
             // see the formUnion above) so they don't vanish forever with no
             // undo entry.
-            let skipped = viewModel.archiveThread(actionable)
+            let skipped = viewModel.archiveThread(actionable, stamp: stamp)
             if !skipped.isEmpty {
                 withAnimation(.easeOut(duration: 0.35)) {
                     dismissedMessages.subtract(skipped)
@@ -2059,7 +2091,7 @@ struct InboxView: View {
         }
     }
 
-    private func swipeAndDeleteThread(_ group: ThreadGroup) {
+    private func swipeAndDeleteThread(_ group: ThreadGroup, stamp: UInt64) {
         // FU-1: per-member visibility (see dismissAndDeleteThread) — a
         // trash-resident member stays VISIBLE (excluded from the hide/act
         // set); only the genuinely-actionable members fade and delete.
@@ -2079,7 +2111,7 @@ struct InboxView: View {
             // exactly those (both dismissedMessages and swipeFadingMessages,
             // see the formUnion above) so they don't vanish forever with no
             // undo entry.
-            let skipped = await viewModel.deleteThread(actionable)
+            let skipped = await viewModel.deleteThread(actionable, stamp: stamp)
             if !skipped.isEmpty {
                 withAnimation(.easeOut(duration: 0.35)) {
                     dismissedMessages.subtract(skipped)
@@ -2095,7 +2127,7 @@ struct InboxView: View {
     // built-in swipe-close ("snap-back") animation plays on invisible content,
     // then defer row removal to the next run-loop tick so the collapse
     // animation plays in a clean transaction (not batched with the opacity change).
-    private func swipeAndArchive(_ snapshot: MessageSnapshot, expandedGroup: ThreadGroup? = nil) {
+    private func swipeAndArchive(_ snapshot: MessageSnapshot, stamp: UInt64, expandedGroup: ThreadGroup? = nil) {
         guard !isDraftsContext else { return }
         // Archive-from-Archive is a no-op — never hide the row.
         guard !viewModel.archiveIsNoOp(snapshot.id) else {
@@ -2118,7 +2150,7 @@ struct InboxView: View {
             // archive() returns false when nothing was recorded — un-hide
             // the row (both dismissedMessages and swipeFadingMessages) rather
             // than let it vanish forever with no undo entry.
-            if !viewModel.archive(snapshot.id) {
+            if !viewModel.archive(snapshot.id, stamp: stamp) {
                 withAnimation(.easeOut(duration: 0.35)) {
                     dismissedMessages.remove(snapshot.id)
                     swipeFadingMessages.remove(snapshot.id)
@@ -2128,7 +2160,7 @@ struct InboxView: View {
         }
     }
 
-    private func swipeAndDelete(_ snapshot: MessageSnapshot, expandedGroup: ThreadGroup? = nil) {
+    private func swipeAndDelete(_ snapshot: MessageSnapshot, stamp: UInt64, expandedGroup: ThreadGroup? = nil) {
         logDeleteGestureReceived(
             snapshot, surface: "swipe",
             fadingBefore: swipeFadingMessages.contains(snapshot.id))
@@ -2155,7 +2187,7 @@ struct InboxView: View {
             // delete() returns false when nothing was recorded — un-hide the
             // row (both dismissedMessages and swipeFadingMessages) rather
             // than let it vanish forever with no undo entry.
-            let recorded = await viewModel.delete(snapshot.id)
+            let recorded = await viewModel.delete(snapshot.id, stamp: stamp)
             BackgroundSyncLogger.logInbox(
                 "[RoleActionTrace] view action=delete surface=swipe phase=vmReturned "
                     + "id=\(snapshot.id) recorded=\(recorded)")

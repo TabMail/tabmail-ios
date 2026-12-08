@@ -388,7 +388,7 @@ struct NeverDropExitClosureTests {
                 .insert(db)
         }
 
-        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: storedHeader))
+        let model = UserLabelMenuModel(messageSnapshot: MessageSnapshot(from: storedHeader), resetStamp: FolderResetGeneration.current())
         model.supportsRemoteUserLabels = true
         let applied = await model.applyLabel(
             UserLabel(accountId: f.accountId, providerLabelId: "urgent", name: "Urgent", isSystem: false))
@@ -2596,8 +2596,8 @@ struct NeverDropExitClosureTests {
     /// disposition to the caller. The UI then said "replied" while the account,
     /// seen from any other client, had no `\Answered` on that message and never
     /// would. Both siblings deciding the same question —
-    /// `UserLabelMenuModel.applyLabel`/`removeLabel` and
-    /// `InboxViewModel.removeUserLabel` — guard BEFORE the local mutation so
+    /// `UserLabelMenuModel.applyLabel`/`removeLabel` —
+    /// guard BEFORE the local mutation so
     /// neither half lands; this was a third shape inside one remediation.
     ///
     /// THE PROPERTY: local state and the server AGREE. `isReplied` is not a private
