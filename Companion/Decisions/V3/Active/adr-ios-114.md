@@ -85,7 +85,9 @@ same AI result, kept as long as the email itself is shown.
    newest entry of the row's ACCOUNT with the same Message-ID (`MessageAICache.accountEntriesSQL`,
    through `messageAICache_rfc822MessageId`) and copies it under the row's key. A shown chat runs
    the same restore for a member without a summary before asking the model
-   (`ActiveAIQueue.restoreSummariesFromCache`). Scoped to the account because a summary and an
+   (`ActiveAIQueue.restoreSummariesFromCache`), and posts `.messageDataDidChange` for each row it
+   changed, as the other AI writers do, so the open chat shows the restored summary without a
+   reopen (#1838; `ArchiveAISummaryTests`). Scoped to the account because a summary and an
    action are made with the account's own inputs. A row outside the Inbox takes no action from
    another folder's entry (actions are inbox-scoped). One RFC Message-ID is one content
    (IOS-AI-001). A fallback copy was chosen over a folder-free key, which needs a migration.

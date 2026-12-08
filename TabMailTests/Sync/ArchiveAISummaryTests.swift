@@ -355,6 +355,98 @@ struct ArchiveAISummaryTests {
         }
     }
 
+    /// An email new in a folder (`id`, in Archive, with its body) whose summary and text message
+    /// the AI made under its Inbox key: the shape of an email a server rule or another client
+    /// moved before the chat opened it (#1838).
+    static func movedMemberWithInboxEntry(_ w: ChangeApplyTests.World, _ id: String) async throws -> MessageHeader {
+        try w.insertRow(id, in: w.archiveId, path: "Archive")
+        let accountId = w.accountId
+        let archiveId = w.archiveId
+        return try await w.pool.write { db -> MessageHeader in
+            var row = try #require(try MessageHeader
+                .filter(Column("messageId") == id && Column("folderId") == archiveId).fetchOne(db))
+            row.rfc822MessageId = Self.rfc
+            row.bodyComplete = true
+            try row.update(db)
+            try MessageAICache.writeThrough(
+                accountId: accountId, folderPath: "INBOX", rfc822MessageId: Self.rfc,
+                summaryBlurb: Self.blurb, summaryTextMessage: Self.textMessage, db: db)
+            return row
+        }
+    }
+
+    /// The ids of every `.messageDataDidChange` posted while it lives.
+    final class DataChangeRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var posted: [String] = []
+        private var token: NSObjectProtocol?
+
+        init() {
+            token = NotificationCenter.default.addObserver(forName: .messageDataDidChange, object: nil, queue: nil) { [weak self] note in
+                guard let self, let id = note.object as? String else { return }
+                self.lock.withLock { self.posted.append(id) }
+            }
+        }
+
+        var ids: [String] { lock.withLock { posted } }
+
+        deinit { token.map(NotificationCenter.default.removeObserver) }
+    }
+
+    @Test("A summary a shown chat restores from the cache is announced to the open views (#1838)")
+    func restoredSummaryIsAnnounced() async throws {
+        try await ChangeApplyTests.withWorld { w in
+            let member = try await Self.movedMemberWithInboxEntry(w, "ch-3")
+            // A second member with no entry in its account: the restore does not change it.
+            try w.insertRow("ch-3-uncached", in: w.archiveId, path: "Archive")
+            let uncached = try #require(try w.row("ch-3-uncached", in: w.archiveId))
+            let queue = ActiveAIQueue()
+            await queue.setDispatchSuppressedForTesting(true)
+            let changes = DataChangeRecorder()
+            await queue.enqueueChatSummaries([member, uncached], requestBodies: { _ in })
+
+            #expect(changes.ids.filter { $0 == member.id }.count == 1, "the restore posts the row's change once, as every AI write does")
+            #expect(!changes.ids.contains(uncached.id), "a member the restore did not change is not announced")
+            let jobs = await queue.queuedJobsForTesting.filter { $0.headerId == member.id }
+            #expect(jobs.isEmpty, "no model call for a summary the cache holds")
+        }
+    }
+
+    @Test("An email open in the chat shows the summary its open restored, without a reopen (#1838)")
+    func openChatShowsRestoredSummary() async throws {
+        try await ChangeApplyTests.withWorld { w in
+            let member = try await Self.movedMemberWithInboxEntry(w, "ch-4")
+            let shown = try await Self.openThenRestore(member, pool: w.pool)
+            #expect(shown.before == nil, "the open read the row before the restore")
+            #expect(shown.after.textMessage == Self.textMessage, "the open chat's bubble gets the restored text message")
+            #expect(shown.after.blurb == Self.blurb)
+        }
+    }
+
+    /// Opens `member` as the chat's view model does (its row read before any restore, listening
+    /// for row changes), then lets a shown chat's ask restore its summary, and returns the text
+    /// message the open view model showed before and what it shows after (waiting up to 3 s).
+    @MainActor
+    static func openThenRestore(
+        _ member: MessageHeader, pool: DatabasePool
+    ) async throws -> (before: String?, after: (textMessage: String?, blurb: String?)) {
+        let vm = MessageDetailViewModel(
+            messageId: member.id, dbPool: pool, fetchBodyOverride: { _ in },
+            observeNotifications: true, expectedRfc822MessageId: Self.rfc)
+        vm._testSeedMessage(member)
+        let before = vm.message?.summaryTextMessage
+
+        let queue = ActiveAIQueue()
+        await queue.setDispatchSuppressedForTesting(true)
+        await queue.enqueueChatSummaries([member], requestBodies: { _ in })
+
+        let deadline = Date().addingTimeInterval(3)
+        while vm.message?.summaryTextMessage != Self.textMessage && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return (before, (vm.message?.summaryTextMessage, vm.message?.summaryBlurb))
+    }
+
     @Test("A shown chat still asks for a member whose email has no entry in its account")
     func shownChatAsksWhenNothingIsCached() async throws {
         try await ChangeApplyTests.withWorld { w in
@@ -363,11 +455,13 @@ struct ArchiveAISummaryTests {
             let queue = ActiveAIQueue()
             await queue.setDispatchSuppressedForTesting(true)
             let bodies = BodyRequests()
+            let changes = DataChangeRecorder()
             await queue.enqueueChatSummaries([member], requestBodies: { await bodies.add($0) })
             let requested = await bodies.ids
             #expect(requested == [member.id], "the member without a body goes to the body queue")
             let stored = try w.row("ch-2", in: w.archiveId)
             #expect(stored?.summaryBlurb == nil)
+            #expect(!changes.ids.contains(member.id), "a row the restore did not change is not announced")
         }
     }
 

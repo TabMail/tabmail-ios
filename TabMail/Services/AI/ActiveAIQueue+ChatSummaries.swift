@@ -49,10 +49,25 @@ extension ActiveAIQueue {
             try MessageHeader.filter(keys: ids).fetchAll(db).filter { try Self.chatSummaryAllowed($0, db: db) }
         }) else { return }
         let unsummarized = rows.filter { $0.summaryBlurb?.isEmpty ?? true }.map(\.id)
-        if !unsummarized.isEmpty, let restored = try? await dbPool.write({ db in
+        // The restore's write is its own statement, so the log and the post below sit outside it
+        // in the source too (rule 12's write-context fence, `DiagnosticPrintGateTests`).
+        let restored: [String: MessageHeader] = unsummarized.isEmpty ? [:] : ((try? await dbPool.write({ db in
             try Self.restoreSummariesFromCache(headerIds: unsummarized, db: db)
-        }) {
+        })) ?? [:])
+        if !restored.isEmpty {
             rows = rows.map { restored[$0.id] ?? $0 }
+            if DebugModeManager.isLoggingEnabled() {
+                BackgroundSyncLogger.logDebug("[ChatSummaries] restored \(restored.count) from cache")
+            }
+            // The open chat's view model re-reads a shown row's AI fields on this
+            // notification, as the other AI writers post it: without it the restored summary
+            // reaches the chat only at its next open (#1838).
+            let restoredIds = Array(restored.keys)
+            await MainActor.run {
+                for id in restoredIds {
+                    NotificationCenter.default.post(name: .messageDataDidChange, object: id)
+                }
+            }
         }
         let position = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let fresh = rows.sorted { (position[$0.id] ?? 0) < (position[$1.id] ?? 0) }
