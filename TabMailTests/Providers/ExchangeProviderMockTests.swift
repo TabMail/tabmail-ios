@@ -384,6 +384,134 @@ struct ExchangeProviderMockTests {
         #expect(fetchedString.contains("%%SYNTHETIC-PDF-BYTES%%"))
     }
 
+    // MARK: - Test 2.6: a signed email, kept by Exchange as one `smime.p7m` file
+
+    /// The signed email's MIME as Graph returns it in `smime.p7m`'s
+    /// `contentBytes`, in the shape measured on a test mailbox (ios#1822): one
+    /// `multipart/signed` entity, its content a `multipart/mixed` with the text
+    /// and two files, then the `smime.p7s` signature.
+    private static let signedEntity = "Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\";\r\n"
+        + "\tmicalg=sha-256; boundary=\"----SIGNED\"\r\n\r\n"
+        + "------SIGNED\r\nContent-Type: multipart/mixed; boundary=\"m\"\r\n\r\n"
+        + "--m\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSigned body.\r\n"
+        + "--m\r\nContent-Type: application/pdf; name=\"report.pdf\"\r\n"
+        + "Content-Disposition: attachment; filename=\"report.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        + "\(Data("%PDF-1.4\nreport bytes\n".utf8).base64EncodedString())\r\n"
+        + "--m\r\nContent-Type: text/csv; name=\"table.csv\"\r\n"
+        + "Content-Disposition: attachment; filename=\"table.csv\"\r\n\r\na,b\r\n"
+        + "--m--\r\n\r\n"
+        + "------SIGNED\r\nContent-Type: application/pkcs7-signature; name=\"smime.p7s\"\r\n"
+        + "Content-Disposition: attachment; filename=\"smime.p7s\"\r\n\r\nSIGNATURE-BYTES\r\n"
+        + "------SIGNED--\r\n"
+
+    /// Register a message whose only Graph attachment is the signed email's
+    /// `smime.p7m`, its bytes answered by `p7m`.
+    private static func registerSignedMessage(messageId: String, p7mId: String, p7m: FakeHTTP.CannedResponse) {
+        FakeHTTP.register(path: "/messages/\(messageId)?", method: "GET", response: .json(raw: """
+        {"id": "\(messageId)", "subject": "Signed", "receivedDateTime": "2025-10-02T01:50:00Z",
+         "hasAttachments": true, "body": {"contentType": "text", "content": "Signed body."}}
+        """))
+        FakeHTTP.register(path: "/messages/\(messageId)/attachments", method: "GET", response: .json(raw: """
+        {"value": [{"@odata.type": "#microsoft.graph.fileAttachment", "id": "\(p7mId)", "name": "smime.p7m",
+                    "contentType": "multipart/signed", "size": 4096, "isInline": false}]}
+        """))
+        FakeHTTP.register(path: "/messages/\(messageId)/attachments/\(p7mId)", method: "GET", response: p7m)
+    }
+
+    private static func p7mDetail(id: String, contentBytes: String) -> FakeHTTP.CannedResponse {
+        .json(raw: """
+        {"@odata.type": "#microsoft.graph.fileAttachment", "id": "\(id)", "name": "smime.p7m",
+         "contentType": "multipart/signed", "size": 4096, "contentBytes": "\(contentBytes)"}
+        """)
+    }
+
+    /// A signed email lists its own files at the top level in place of
+    /// `smime.p7m`, without the `smime.p7s` signature, as IMAP and Gmail list
+    /// it; each file's section is the p7m's compound section, and a tap on it
+    /// returns that file's bytes.
+    @Test("fetchMessage lists a signed email's files in place of smime.p7m, and a tap returns each file")
+    func signedMessageListsItsFilesInPlaceOfP7m() async throws {
+        FakeHTTP.reset()
+        defer { FakeHTTP.reset() }
+
+        let messageId = "msg-signed"
+        let p7mId = "p7m-attid"
+        Self.registerSignedMessage(messageId: messageId, p7mId: p7mId, p7m: Self.p7mDetail(
+            id: p7mId, contentBytes: Data(Self.signedEntity.utf8).base64EncodedString()))
+
+        let provider = ExchangeProvider(
+            userEmail: "test@example.com",
+            accessToken: { _ in "tok" },
+            session: FakeHTTP.makeSession()
+        )
+
+        let info = try await provider.fetchMessage(id: messageId, folder: "INBOX")
+
+        #expect(info.attachments.map(\.filename) == ["report.pdf", "table.csv"])
+        #expect(info.attachments.map(\.section) == [
+            EmlParsing.nestedSection(parent: p7mId, index: 0),
+            EmlParsing.nestedSection(parent: p7mId, index: 1),
+        ])
+        #expect(info.attachments.map(\.contentType) == ["application/pdf", "text/csv"])
+        #expect(info.attachments.allSatisfy { $0.parentEmlSection == nil })
+        // Graph's body is the signed text; nothing is added to it.
+        #expect(info.textBody == "Signed body.")
+        #expect(!(info.htmlBody ?? "").contains("tm-eml-section"))
+
+        try #require(info.attachments.count == 2)
+        let pdf = try await provider.fetchAttachment(messageId: messageId, attachmentId: info.attachments[0].section)
+        #expect(pdf == Data("%PDF-1.4\nreport bytes\n".utf8))
+        let csv = try await provider.fetchAttachment(messageId: messageId, attachmentId: info.attachments[1].section)
+        #expect(String(decoding: csv, as: UTF8.self).hasPrefix("a,b"))
+    }
+
+    /// A `smime.p7m` whose bytes do not parse (`unreadable: false`, empty
+    /// bytes) or cannot be read (`unreadable: true`, a 404) stays one plain
+    /// file, as before.
+    @Test("fetchMessage keeps smime.p7m as one plain file when its bytes cannot be read or parsed",
+          arguments: [false, true])
+    func signedMessageThatDoesNotParseStaysOneFile(unreadable: Bool) async throws {
+        FakeHTTP.reset()
+        defer { FakeHTTP.reset() }
+
+        let messageId = "msg-signed-bad"
+        let p7mId = "p7m-bad-attid"
+        Self.registerSignedMessage(messageId: messageId, p7mId: p7mId,
+                                   p7m: unreadable ? .status(404) : Self.p7mDetail(id: p7mId, contentBytes: ""))
+
+        let provider = ExchangeProvider(
+            userEmail: "test@example.com",
+            accessToken: { _ in "tok" },
+            session: FakeHTTP.makeSession()
+        )
+
+        let info = try await provider.fetchMessage(id: messageId, folder: "INBOX")
+
+        #expect(info.attachments.map(\.filename) == ["smime.p7m"])
+        #expect(info.attachments.map(\.section) == [p7mId])
+        #expect(info.attachments.map(\.contentType) == ["multipart/signed"])
+        // The read was attempted.
+        #expect(FakeHTTP.recordedCalls().contains { $0.url.hasSuffix("/attachments/\(p7mId)") })
+    }
+
+    /// Only a file whose content type is `multipart/signed` is read as a
+    /// signed email: an encrypted `smime.p7m` (`application/pkcs7-mime`) and
+    /// an attached email are not.
+    @Test("isSignedMessageFile matches only a multipart/signed file attachment")
+    func isSignedMessageFileMatchesOnlySignedFiles() throws {
+        func meta(_ odataType: String, _ contentType: String?) throws -> GraphAttachmentMeta {
+            var object: [String: Any] = ["id": "a", "name": "smime.p7m", "@odata.type": odataType]
+            if let contentType { object["contentType"] = contentType }
+            return try JSONDecoder().decode(GraphAttachmentMeta.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        let file = "#microsoft.graph.fileAttachment"
+        #expect(ExchangeProvider.isSignedMessageFile(try meta(file, "multipart/signed")))
+        #expect(ExchangeProvider.isSignedMessageFile(try meta(file, "Multipart/Signed; protocol=\"application/pkcs7-signature\"")))
+        #expect(!ExchangeProvider.isSignedMessageFile(try meta(file, "application/pkcs7-mime")))
+        #expect(!ExchangeProvider.isSignedMessageFile(try meta(file, nil)))
+        #expect(!ExchangeProvider.isSignedMessageFile(try meta("#microsoft.graph.itemAttachment", "multipart/signed")))
+    }
+
     // MARK: - Test 3: hasAttachments=false → nothing listed on open
 
     @Test("fetchMessage marks no files to list on open when inner item.hasAttachments == false")
