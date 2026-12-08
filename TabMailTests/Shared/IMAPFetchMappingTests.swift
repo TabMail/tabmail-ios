@@ -500,6 +500,63 @@ struct IMAPFetchMappingTests {
         #expect(IMAPFetchMapping.hasAttachments(from: info) == !shape.expectedFiles.isEmpty)
     }
 
+    /// Signed-body shapes (RFC 1847, ios#1731): only the second child of a
+    /// `multipart/signed` body is its signature; `expectedFiles` is the list.
+    enum SignatureShape: String, CaseIterable, Sendable {
+        case signedTextOnly, signatureFileInMixedBody, signedAttachedMessage, secondContentChildOfSignedMixed
+
+        var parts: [MessagePart] {
+            let top = { (subtype: String) in [EnclosingMultipart(path: [], subtype: subtype)] }
+            switch self {
+            case .signedTextOnly:
+                return [MessagePart(sectionString: "1", contentType: "text/plain", enclosingMultiparts: top("signed")),
+                        Self.signature("2", top("signed"))]
+            case .signatureFileInMixedBody:
+                // A signature file someone attached, not a signature over this body.
+                return [MessagePart(sectionString: "1", contentType: "text/plain", enclosingMultiparts: top("mixed")),
+                        Self.signature("2", top("mixed"))]
+            case .signedAttachedMessage:
+                let inner = top("mixed") + [EnclosingMultipart(path: [2], subtype: "signed")]
+                return [MessagePart(sectionString: "1", contentType: "text/plain", enclosingMultiparts: top("mixed")),
+                        MessagePart(sectionString: "2", contentType: "message/rfc822", disposition: "attachment",
+                                    filename: "forwarded.eml", enclosingMultiparts: top("mixed")),
+                        MessagePart(sectionString: "2.1", contentType: "text/plain", enclosingMultiparts: inner),
+                        Self.signature("2.2", inner)]
+            case .secondContentChildOfSignedMixed:
+                // The file at 1.2 is the mixed body's second child, not the signed body's.
+                let mixed = top("signed") + [EnclosingMultipart(path: [1], subtype: "mixed")]
+                return [MessagePart(sectionString: "1.1", contentType: "text/plain", enclosingMultiparts: mixed),
+                        MessagePart(sectionString: "1.2", contentType: "application/pdf", disposition: "attachment",
+                                    filename: "report.pdf", enclosingMultiparts: mixed),
+                        Self.signature("2", top("signed"))]
+            }
+        }
+
+        var expectedFiles: [String] {
+            switch self {
+            case .signedTextOnly: return []
+            case .signatureFileInMixedBody: return ["smime.p7s"]
+            case .signedAttachedMessage: return ["forwarded.eml"]
+            case .secondContentChildOfSignedMixed: return ["report.pdf"]
+            }
+        }
+
+        private static func signature(_ section: String, _ enclosing: [EnclosingMultipart]) -> MessagePart {
+            MessagePart(sectionString: section, contentType: "application/pkcs7-signature", disposition: "attachment",
+                        filename: "smime.p7s", data: Data([1, 2]), enclosingMultiparts: enclosing)
+        }
+    }
+
+    @Test("Only the signature of a signed body is left out of the attachments (ios#1731)",
+          arguments: SignatureShape.allCases)
+    func signaturePartClassification(_ shape: SignatureShape) {
+        var info = makeInfo()
+        info.parts = shape.parts
+        let attachments = IMAPFetchMapping.extractAttachments(info: info, message: Message(header: info, parts: info.parts))
+        #expect(attachments.map(\.filename) == shape.expectedFiles)
+        #expect(IMAPFetchMapping.hasAttachments(from: info) == !shape.expectedFiles.isEmpty)
+    }
+
     @Test("customKeywords extracts non-standard IMAP keywords verbatim")
     func customKeywordsVerbatim() {
         var info = makeInfo()

@@ -2361,9 +2361,12 @@ actor GmailProvider: EmailProvider {
     /// marked as "inside the .eml" — `AttachmentListView` filters them out of
     /// the top-level list and `EmlAttachmentPreview` surfaces them inside the
     /// .eml's preview, matching the IMAP path.
-    private func extractAttachments(from parts: [GmailPart], parentEmlSection: String? = nil) -> [AttachmentInfo] {
+    /// `inSignedBody`: `parts` are the children of a `multipart/signed` body,
+    /// whose signature child is skipped (`GmailParse.isSignedBody`).
+    private func extractAttachments(from parts: [GmailPart], parentEmlSection: String? = nil,
+                                    inSignedBody: Bool = false) -> [AttachmentInfo] {
         var attachments: [AttachmentInfo] = []
-        for part in parts {
+        for (index, part) in parts.enumerated() where !(inSignedBody && index == GmailParse.signatureIndex) {
             if let filename = part.filename, !filename.isEmpty,
                let mimeType = part.mimeType,
                let body = part.body,
@@ -2389,7 +2392,8 @@ actor GmailProvider: EmailProvider {
                 } else {
                     childParent = parentEmlSection
                 }
-                attachments.append(contentsOf: extractAttachments(from: nested, parentEmlSection: childParent))
+                attachments.append(contentsOf: extractAttachments(
+                    from: nested, parentEmlSection: childParent, inSignedBody: GmailParse.isSignedBody(part.mimeType)))
             }
         }
         return attachments

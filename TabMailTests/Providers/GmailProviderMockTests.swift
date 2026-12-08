@@ -425,6 +425,55 @@ struct GmailProviderMockTests {
         #expect(info.attachments[0].parentEmlSection == nil)
     }
 
+    // MARK: - Signed email (ios#1731)
+
+    @Test("fetchMessage of a signed email lists the PDF and not smime.p7s")
+    func signedEmailListsContentFilesOnly() async throws {
+        FakeHTTP.reset()
+        defer { FakeHTTP.reset() }
+
+        let messageId = "msg-signed"
+        let messageJSON = """
+        {
+          "id": "\(messageId)",
+          "internalDate": "1700000000000",
+          "labelIds": ["INBOX"],
+          "payload": {
+            "mimeType": "multipart/signed",
+            "filename": "",
+            "headers": [
+              {"name": "Subject", "value": "Signed report"},
+              {"name": "From", "value": "sender@example.com"},
+              {"name": "Date", "value": "Wed, 2 Oct 2025 01:50:00 +0000"}
+            ],
+            "body": {"size": 0},
+            "parts": [
+              {"partId": "0", "mimeType": "multipart/mixed", "filename": "", "headers": [], "body": {"size": 0},
+               "parts": [
+                 {"partId": "0.0", "mimeType": "text/plain", "filename": "", "headers": [],
+                  "body": {"size": 11, "data": "U2lnbmVkIGJvZHk"}},
+                 {"partId": "0.1", "mimeType": "application/pdf", "filename": "report.pdf", "headers": [],
+                  "body": {"size": 2048, "attachmentId": "pdf-att"}}
+               ]},
+              {"partId": "1", "mimeType": "application/pkcs7-signature", "filename": "smime.p7s", "headers": [],
+               "body": {"size": 1373, "attachmentId": "sig-att"}}
+            ]
+          }
+        }
+        """
+        FakeHTTP.register(path: "/messages/\(messageId)", method: "GET", response: .json(raw: messageJSON))
+
+        let provider = GmailProvider(
+            userEmail: "test@example.com",
+            accessToken: { _ in "tok" },
+            session: FakeHTTP.makeSession()
+        )
+
+        let info = try await provider.fetchMessage(id: messageId, folder: "INBOX")
+        #expect(info.attachments.map(\.filename) == ["report.pdf"])
+        #expect(info.attachments.first?.section == "pdf-att")
+    }
+
     // MARK: - search() folder scoping
 
     @Test("search with synthetic All Mail folder omits labelIds and uses exclusion query")

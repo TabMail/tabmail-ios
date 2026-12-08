@@ -17,15 +17,16 @@ struct IMAPContentIdPartWireTests {
 
     private static let png = Data([0x89, 0x50, 0x4E, 0x47])
 
-    private struct Reads {
+    struct Reads {
         let app: FullMessageInfo
         /// The bytes the app fetches for each attachment it lists, by section.
         let appFiles: [String: Data]
         let nse: (metadata: NSEMessageMetadata, body: RenderedBody)
     }
 
-    /// Serves one message with `bodystructure` as written and reads it both ways.
-    private func read(contentType: String, body: Data, bodystructure: String,
+    /// Serves one message with `bodystructure` as written and reads it both ways
+    /// (also used by `IMAPSignedMessageWireTests`).
+    static func read(contentType: String, body: Data, bodystructure: String,
                       partBodies: [String: Data]) async throws -> Reads {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -71,7 +72,7 @@ struct IMAPContentIdPartWireTests {
         let html = Data("<p>See <a href=\"cid:document@example.com\">the document</a></p>".utf8)
         let document = Data("document bytes".utf8)
         let wire = Data(document.base64EncodedString().utf8)
-        let reads = try await read(
+        let reads = try await Self.read(
             contentType: "multipart/related; boundary=b; type=\"text/html\"",
             body: Data("--b\r\nContent-Type: text/html\r\n\r\n".utf8) + html
                 + Data("\r\n--b\r\nContent-Type: application/\(subtype.lowercased())\r\nContent-ID: <document@example.com>\r\n".utf8)
@@ -104,7 +105,7 @@ struct IMAPContentIdPartWireTests {
         let envelope = "(NIL \"Inner\" \(innerAddress) \(innerAddress) \(innerAddress) ((NIL NIL \"recipient\" \"example.com\")) NIL NIL NIL \"<inner@example.com>\")"
         let innerStructure = "((\"TEXT\" \"\(innerType)\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(innerText.count) 1)"
             + "(\"IMAGE\" \"PNG\" NIL \"<logo@example.com>\" NIL \"BASE64\" \(imageWire.count)) \"\(inner.uppercased())\")"
-        let reads = try await read(
+        let reads = try await Self.read(
             contentType: "multipart/\(outer); boundary=b; type=\"text/html\"",
             body: Data("--b\r\nContent-Type: text/html\r\n\r\n".utf8) + outerHTML
                 + Data("\r\n--b\r\nContent-Type: message/rfc822; name=\"forwarded.eml\"\r\n".utf8)
@@ -128,7 +129,7 @@ struct IMAPContentIdPartWireTests {
     func relatedImageWithoutDispositionIsInline() async throws {
         let html = Data("<p>Body <img src=\"cid:logo@example.com\"></p>".utf8)
         let wire = Data(Self.png.base64EncodedString().utf8)
-        let reads = try await read(
+        let reads = try await Self.read(
             contentType: "multipart/related; boundary=b; type=\"text/html\"",
             body: Data("--b\r\nContent-Type: text/html\r\n\r\n".utf8) + html
                 + Data("\r\n--b\r\nContent-Type: image/png\r\nContent-ID: <logo@example.com>\r\nContent-Transfer-Encoding: base64\r\n\r\n".utf8)

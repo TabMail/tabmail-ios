@@ -4489,7 +4489,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // disposition or filename — Outlook often omits both.
             let isCalendar = ct.hasPrefix("text/calendar")
             let isAttachment = isExplicitAttachment || hasFileNotInline || isCalendar
-            guard isAttachment else { return nil }
+            guard isAttachment, !IMAPFetchMapping.isSignatureOfSignedBody(part) else { return nil }
             let filename = part.filename ?? part.suggestedFilename
             let parentEml = IMAPFetchMapping.parentEmlSection(for: part.section.components, rfc822Sections: rfc822Sections)
 
