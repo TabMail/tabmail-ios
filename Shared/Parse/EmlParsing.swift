@@ -90,10 +90,11 @@ enum EmlParsing {
         return Parsed(envelope: envelope, bodyHtml: bodyHtml, nested: nested)
     }
 
-    /// Extract the decoded bytes of the nth nested attachment from an
-    /// already-downloaded `.eml` byte buffer. Pairs with `Parsed.nested`
-    /// so the index the UI stored when rendering resolves back to the
-    /// correct attachment at tap time, even across process restarts.
+    /// Extract the decoded bytes of the attachment at `index` among SwiftMail's
+    /// attachments of an already-downloaded `.eml` byte buffer (`NestedMeta.index`,
+    /// not the position in `Parsed.nested`), so the index the UI stored when
+    /// rendering resolves back to the correct attachment at tap time, even
+    /// across process restarts.
     static func nestedBytes(rawBytes: Data, index: Int) -> Data? {
         guard let message = try? EMLParser.parse(rawBytes) else { return nil }
         let attachments = message.attachments
