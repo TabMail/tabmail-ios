@@ -252,6 +252,76 @@ struct ArchiveAISummaryTests {
         }
     }
 
+    @Test("A row's own entry wins over a newer entry of another folder, and is left as it was")
+    func ownEntryWinsOverAnotherFolders() async throws {
+        try await ChangeApplyTests.withWorld { w in
+            let accountId = w.accountId
+            try await w.pool.write { db in
+                var own = MessageAICache(
+                    key: MessageAICache.cacheKey(accountId: accountId, folderPath: "INBOX", rfc822MessageId: Self.rfc)!,
+                    rfc822MessageId: Self.rfc)
+                own.summaryBlurb = "own summary"
+                own.summaryTextMessage = "own text"
+                own.actionTag = .reply
+                own.updatedAt = Date().addingTimeInterval(-3_600)
+                try own.insert(db)
+                var other = MessageAICache(
+                    key: MessageAICache.cacheKey(accountId: accountId, folderPath: "Archive", rfc822MessageId: Self.rfc)!,
+                    rfc822MessageId: Self.rfc)
+                other.summaryBlurb = "archive copy"
+                other.summaryTextMessage = "archive text"
+                other.updatedAt = Date()
+                try other.insert(db)
+            }
+            // The email arrives in the Inbox again (moved back on another client).
+            let inboxId = w.inboxId
+            await w.script([{ _, request in
+                ChangeApplyTests.tracked(request, records: [inboxId: [ChangeRecord(header: Self.info("sa-back"))]])
+            }])
+            try await w.pass()
+            let row = try #require(try w.row("sa-back", in: w.inboxId))
+            #expect(row.summaryBlurb == "own summary" && row.summaryTextMessage == "own text")
+            #expect(row.actionTag == .reply, "the Inbox row keeps its own stored action")
+            let own = try await Self.entry(w, accountId: accountId, folderPath: "INBOX")
+            #expect(own?.summaryBlurb == "own summary" && own?.actionTag == .reply, "the own entry is not overwritten")
+        }
+    }
+
+    @Test("The account lookup seeks its index even under statistics that make a scan look cheaper")
+    func accountLookupSeeksUnderAdverseStatistics() async throws {
+        try await ChangeApplyTests.withWorld { w in
+            let accountId = w.accountId
+            try await w.pool.write { db in
+                // Statistics taken while the cache held one entry, then the cache grew: the
+                // planner then judges a scan cheaper than the index (ADR-IOS-029).
+                var first = MessageAICache(key: "\(accountId):INBOX:first@example.com", rfc822MessageId: "first@example.com")
+                first.summaryBlurb = "s"
+                try first.insert(db)
+                try db.execute(sql: "ANALYZE")
+                for i in 0..<200 {
+                    var entry = MessageAICache(key: "\(accountId):INBOX:m\(i)@example.com", rfc822MessageId: "m\(i)@example.com")
+                    entry.summaryBlurb = "s"
+                    try entry.insert(db)
+                }
+            }
+            func plan(_ sql: String) async throws -> String {
+                try await w.pool.read { db in
+                    try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: ["m1@example.com", accountId, accountId])
+                        .map { $0["detail"] as String }
+                        .joined(separator: " | ")
+                }
+            }
+            let unhinted = MessageAICache.accountEntriesSQL
+                .replacingOccurrences(of: " INDEXED BY messageAICache_rfc822MessageId", with: "")
+            #expect(unhinted != MessageAICache.accountEntriesSQL, "the statement names its index")
+            let control = try await plan(unhinted)
+            #expect(control.contains("SCAN messageAICache"), "these statistics make the unhinted statement scan: \(control)")
+            let production = try await plan(MessageAICache.accountEntriesSQL)
+            #expect(production.contains("USING INDEX messageAICache_rfc822MessageId (rfc822MessageId=?)"), "\(production)")
+            #expect(!production.contains("SCAN messageAICache"), "\(production)")
+        }
+    }
+
     // MARK: - A shown chat restores before it asks the model
 
     @Test("A shown chat restores an archived member's summary from the cache instead of asking for one")
@@ -264,6 +334,7 @@ struct ArchiveAISummaryTests {
                 var row = try #require(try MessageHeader
                     .filter(Column("messageId") == "ch-1" && Column("folderId") == archiveId).fetchOne(db))
                 row.rfc822MessageId = Self.rfc
+                row.bodyComplete = true
                 try row.update(db)
                 try MessageAICache.writeThrough(
                     accountId: accountId, folderPath: "INBOX", rfc822MessageId: Self.rfc,
@@ -278,7 +349,7 @@ struct ArchiveAISummaryTests {
             let stored = try #require(try w.row("ch-1", in: w.archiveId))
             #expect(stored.summaryTextMessage == Self.textMessage, "the chat shows the email's summary")
             let jobs = await queue.queuedJobsForTesting.filter { $0.headerId == member.id && $0.jobType == .summary }
-            #expect(jobs.isEmpty, "no model call for a summary the cache holds")
+            #expect(jobs.isEmpty, "no model call for a summary the cache holds (the member has its body, so without the restore it would get a job)")
             let requested = await bodies.ids
             #expect(requested.isEmpty, "no body fetch for a summary the cache holds")
         }
