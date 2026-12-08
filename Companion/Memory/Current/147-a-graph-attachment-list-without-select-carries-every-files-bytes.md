@@ -193,22 +193,28 @@ Reading the file at body read, as a file-uploaded `.eml` already is, gives the s
 provider (master ruling, option A).
 
 **What.** `ExchangeProvider.readMessage` (not for a draft read) fetches a `fileAttachment` whose content
-type begins `multipart/signed` (`isSignedMessageFile`; an encrypted `application/pkcs7-mime` p7m is not
-one) and parses it with `EmlParsing.parse`. Its files, the signature left out, are listed in its place at
+type begins `multipart/signed` (`isSignedMessageFile`; an `application/pkcs7-mime` p7m, encrypted or
+opaque-signed, is not one and stays a plain file) and parses it with `EmlParsing.parse`. Its files, the signature left out, are listed in its place at
 the top level as `<p7m id>|eml-nested|<i>`, with no `parentEmlSection`; no marker is added, since Graph's
 body is already the signed text. A tap fetches the p7m again and takes the file by index
-(`fetchAttachment`'s nested-section path), as for an `.eml`. A failed GET or bytes that do not parse
-leave the plain `smime.p7m` chip, as before.
+(`fetchAttachment`'s nested-section path), as for an `.eml`. An attached email among them has no body
+marker (markers are built only for a whole part), so `AttachmentListView.opensRenderedEmail` sends a tap
+on any `|eml-nested|` chip to the file path (its bytes, open or share), not the rendered-email sheet. A
+failed GET or bytes that do not parse leave the plain `smime.p7m` chip, as before.
 
 **Cost.** One GET of the whole signed email, all its files' bytes included, per body read of a signed
 Outlook email. Every path that reads a body through `ExchangeProvider.fetchMessage` pays it: opening the
-message and pull-to-refresh (`AccountManager.fetchBody` -> `BodyFetchProcessor.fetchAndProcess`, whose
-read also feeds the opened message's AI pass; there is no separate AI read), the chat invite card and
+message, pull-to-refresh and a thread bubble's expansion (`AccountManager.fetchBody` ->
+`BodyFetchProcessor.fetchAndProcess`, whose read also feeds the opened message's AI pass; there is no
+separate AI read), the chat invite card and
 the AI's PDF tool when no body is stored (both through `fetchBody`), the active body prefetch
 (`ActiveBodyQueue`) and the background body backfill (`BackfillBodyQueue`), both through
 `fetchMessagesBatch`'s per-message loop, and the inbox snippet loader's network tier
 (`InboxViewModel`). Not paid by `fetchBackfillBatch` (catch-up and the backfill walk) or
-`fetchTextBodies`, which read no attachment list, nor by the extension.
+`fetchTextBodies`, which read no attachment list, nor by the extension. On top of the read: a signed
+invite (a `text/calendar` part inside the p7m) is listed with a compound section, so the render's
+on-demand ICS fetch is a second whole-p7m GET (and one more per ICS retry); and every tap or forward of
+one of its files fetches the whole p7m again, so N files cost N downloads.
 
 **Known leftovers, no code (ruled 2026-12-08):**
 - The notification service extension (`GraphAPI.messageFull`) is unchanged: a body it stages lists the
@@ -216,3 +222,6 @@ the AI's PDF tool when no body is stored (both through `fetchBody`), the active 
 - A signed email with no files of its own keeps the paperclip in the list: its `hasAttachments` comes
   from Graph, which counts the p7m.
 - A p7m that does not parse stays a plain chip; there is no other fallback.
+- A signed Outlook message's attached email opens as a file, not rendered as on IMAP (rendering it needs
+  Graph's body shape for that case measured, and a merge of the marker into Graph's plain-text body;
+  ios#1826).

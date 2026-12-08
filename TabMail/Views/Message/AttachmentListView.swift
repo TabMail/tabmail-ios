@@ -68,9 +68,15 @@ struct AttachmentListView: View {
         return { try await list(section) }
     }
 
-    private func isEmlAttachment(_ attachment: AttachmentInfo) -> Bool {
-        attachment.contentType.lowercased().hasPrefix("message/rfc822")
-            || attachment.filename.lowercased().hasSuffix(".eml")
+    /// Whether a tap opens the attached email's rendered sheet: an attached
+    /// email whose body marker exists. A marker is built only for a whole part
+    /// (`EmlMarker.build`'s `partSection`), never for an entry read out of a
+    /// parsed file (an `|eml-nested|` section), such as an attached email inside
+    /// a signed Outlook email's `smime.p7m` (ios#1822); that one opens as a file.
+    nonisolated static func opensRenderedEmail(_ attachment: AttachmentInfo) -> Bool {
+        (attachment.contentType.lowercased().hasPrefix("message/rfc822")
+            || attachment.filename.lowercased().hasSuffix(".eml"))
+            && EmlParsing.parseNestedSection(attachment.section) == nil
     }
 
     /// Attachments shown at this level — only top-level. Nested attachments
@@ -198,7 +204,7 @@ struct AttachmentListView: View {
     private func open(_ attachment: AttachmentInfo) {
         if attachment.contentType.lowercased().contains("text/calendar") {
             downloadAndImportICS(attachment)
-        } else if isEmlAttachment(attachment), let html = bodyHtml {
+        } else if Self.opensRenderedEmail(attachment), let html = bodyHtml {
             // .eml has no QuickLook renderer — use our own sheet that
             // re-renders the already-stored body HTML with preview-mode
             // CSS showing only this attachment's section. Pass along
@@ -233,7 +239,7 @@ struct AttachmentListView: View {
         let shown = Array(visibleAttachments.prefix(chips.limit))
         ForEach(shown, id: \.section) { attachment in
             Button {
-                if isEmlAttachment(attachment) && bodyHtml == nil {
+                if Self.opensRenderedEmail(attachment) && bodyHtml == nil {
                     chips.openCard()
                 } else {
                     open(attachment)
