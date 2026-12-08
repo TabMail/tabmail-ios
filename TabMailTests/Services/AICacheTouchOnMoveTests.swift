@@ -25,6 +25,7 @@ struct AICacheTouchOnMoveTests {
     static let accountId = "touch-account"
     static let rfc = "touch-1@example.com"
     static let otherRfc = "touch-2@example.com"
+    static let otherAccountId = "touch-other-account"
     static let touchTriggers: Set<String> = [
         "messageHeader_touchAICacheOnDelete",
         "messageHeader_touchAICacheOnMove",
@@ -65,6 +66,9 @@ struct AICacheTouchOnMoveTests {
             try account.insert(db)
             try Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: accountId).insert(db)
             try Folder(name: "Archive", path: "Archive", role: .archive, accountId: accountId).insert(db)
+            var other = Account(emailAddress: "other@example.com", displayName: "Other", provider: .imap)
+            other.id = otherAccountId
+            try other.insert(db)
         }
         return Env(pool: pool, directory: directory)
     }
@@ -171,21 +175,36 @@ struct AICacheTouchOnMoveTests {
     // MARK: - The touch on each kind of movement
 
     enum Movement: String, CaseIterable, Sendable {
-        /// The row is deleted (a server move or delete, a stale removal, the prune, a reset).
+        /// The row is deleted (a server move or delete, a stale removal, the prune, a reset),
+        /// here from a folder other than the Inbox.
         case deleted
         /// The phone's own move: folder and Inbox state written together.
         case moved
         /// The row leaves the Inbox with no folder change (a label-based archive).
         case leftTheInbox
+        /// Each of the other three columns written alone, on a row outside the Inbox (the
+        /// full sync's merge writes the Message-ID alone).
+        case folderAlone
+        case messageIdAlone
+        case accountAlone
         /// A whole-record write that changes none of the four columns: a harmless touch.
         case wholeRecordWrite
+
+        /// The folder the row starts in: outside the Inbox unless the movement is leaving it.
+        var startFolder: String {
+            switch self {
+            case .moved, .leftTheInbox: return "INBOX"
+            case .deleted, .folderAlone, .messageIdAlone, .accountAlone, .wholeRecordWrite: return "Archive"
+            }
+        }
     }
 
     @Test("The entry under the row's old key is touched", arguments: Movement.allCases)
     func movementTouchesTheOldKey(_ movement: Movement) throws {
         let env = try Self.makeEnv()
         defer { Self.finish(env) }
-        let (id, key) = try Self.email(env, uid: "1", rfc: Self.rfc)
+        let (id, key) = try Self.email(env, uid: "1", rfc: Self.rfc, folderPath: movement.startFolder)
+        let otherAccountId = Self.otherAccountId
         try env.pool.write { db in
             switch movement {
             case .deleted:
@@ -194,6 +213,12 @@ struct AICacheTouchOnMoveTests {
                 try db.execute(sql: "UPDATE messageHeader SET folderPath = 'Archive', isInInbox = 0 WHERE id = ?", arguments: [id])
             case .leftTheInbox:
                 try db.execute(sql: "UPDATE messageHeader SET isInInbox = 0 WHERE id = ?", arguments: [id])
+            case .folderAlone:
+                try db.execute(sql: "UPDATE messageHeader SET folderPath = 'Projects' WHERE id = ?", arguments: [id])
+            case .messageIdAlone:
+                try db.execute(sql: "UPDATE messageHeader SET rfc822MessageId = 'touch-new@example.com' WHERE id = ?", arguments: [id])
+            case .accountAlone:
+                try db.execute(sql: "UPDATE messageHeader SET accountId = ? WHERE id = ?", arguments: [otherAccountId, id])
             case .wholeRecordWrite:
                 var row = try #require(try MessageHeader.fetchOne(db, key: id))
                 row.isRead.toggle()

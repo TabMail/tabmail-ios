@@ -151,9 +151,7 @@ struct NSEAICacheUpdatedAtEncodingTests {
             return false
         }
         // The header goes missing, so the purge's inbox rescue cannot save the entry.
-        try await pool.write { db in
-            try db.execute(sql: "DELETE FROM messageHeader WHERE accountId = ?", arguments: [Self.accountId])
-        }
+        try await deleteHeadersKeepingTheMergedDate(pool)
         await purge(pool)
         return try await entryExists(pool)
     }
@@ -175,6 +173,18 @@ struct NSEAICacheUpdatedAtEncodingTests {
             branch: branch, processedAt: expired.timeIntervalSince1970
         )
         #expect(!survived, "\(branch): an orphan older than the grace was kept")
+    }
+}
+
+extension NSEAICacheUpdatedAtEncodingTests {
+    /// Deletes every header without v120's delete touch (#1833), which would set the entry's
+    /// `updatedAt` to now: these tests check the date the merge itself stored (#395), so the
+    /// purge must see that value.
+    func deleteHeadersKeepingTheMergedDate(_ pool: DatabasePool) async throws {
+        try await pool.write { db in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS messageHeader_touchAICacheOnDelete")
+            try db.execute(sql: "DELETE FROM messageHeader")
+        }
     }
 }
 
@@ -263,7 +273,7 @@ extension NSEAICacheUpdatedAtEncodingTests {
         #expect(try await pool.read { try MessageHeader.fetchOne($0) } != nil)
         #expect(try await q.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM nse_processed_message") } == 0)
 
-        try await pool.write { try $0.execute(sql: "DELETE FROM messageHeader") }
+        try await deleteHeadersKeepingTheMergedDate(pool)
         await purge(pool)
         #expect(try await entryExists(pool) == fresh)
     }
