@@ -88,7 +88,7 @@ extension ActiveAIQueue {
     /// its email moved (an archive on another client, a reset) gets its results back instead of a
     /// new model call. Reads each row in this write, so a summary written since the caller's read
     /// is kept. Returns the rows it changed, by id. The background walk (`chatWalkCandidates`) does
-    /// not restore first: a walk job for such a row makes the summary again (one model call; the
+    /// not restore first: a walk job for such a row makes the summary again (at most one model call; the
     /// cached one stays).
     nonisolated static func restoreSummariesFromCache(headerIds: [String], db: Database) throws -> [String: MessageHeader] {
         var restored: [String: MessageHeader] = [:]

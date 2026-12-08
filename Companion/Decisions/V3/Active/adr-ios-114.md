@@ -89,8 +89,10 @@ same AI result, kept as long as the email itself is shown.
    action are made with the account's own inputs. A row outside the Inbox takes no action from
    another folder's entry (actions are inbox-scoped). One RFC Message-ID is one content
    (IOS-AI-001). A fallback copy was chosen over a folder-free key, which needs a migration.
-   **Amended 2026-12-08: the orphan grace is 30 days (was 7).** It keeps an entry through the time
-   between a server move's Inbox removal and the copy's arrival in a folder the app reads later;
+   **Amended 2026-12-08: the orphan grace is 30 days (was 7).** The grace runs from the entry's
+   last write, and an entry whose email is still on the device is re-stamped only once it is past
+   the grace, so after a server move's Inbox removal it lasts 0 to 30 more days (0 to 7 before)
+   for the copy to arrive in a folder the app reads later; a lost entry costs one new summary;
    entries are small (a demo entry's AI text is about 270 bytes, under 0.5 KB with its key). The
    unsent chat words share the grace by design (ADR-IOS-117 decision 5), so theirs is 30 days too.
 7. **Compose's recompute writes through the identity guard (2026-11-05).**
