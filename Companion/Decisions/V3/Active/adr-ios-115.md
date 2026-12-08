@@ -99,14 +99,19 @@ queued closure or surface survives a relaunch, and durable ops are covered by ex
      (`shownRowWasReset`, no database read): a row whose folder was reset since the view opened records
      nothing, so the screen keeps the true state (IOS-EPOCH-001 D6(a): no dialog, no toast). A move
      refused later, when its queued write runs, puts the card back (`.messageMovesRefused` →
-     `restoreRefusedMoves`; under the preview freeze, on its release).
+     `restoreRefusedMoves`; under the preview freeze, on its release). It restores the captured
+     pre-move row, not a reconcile from the database (memory 096's rule for refused writes): after a
+     reset the id names a different email, so there is nothing to reconcile from.
+  4. The list's AI refresh (`flushAIBatch`) takes the stamp before its by-id read and, if a reset
+     landed meanwhile, reads those ids again instead of applying rows that may be the replaced email.
 - *Deleted.* `InboxViewModel.removeUserLabel` (no production caller) and the tests that only
   exercised it.
 - *Consequences.* Fail closed only. Residuals, IOS-IMAP-017: an email view held open across a reset
   refuses until reopened; a list row loaded incrementally after a reset refuses until the next full
   read; a Move or label sheet held open across a reset refuses until reopened; a read, flag or tag
-  queued across the reset keeps its flip in the email view until reopened; a card put back by a
-  refused move can show its old folder until the chat's next thread read.
+  queued across the reset keeps its flip in the email view until reopened; a card can show a stale
+  folder until the chat's next thread read, and the label sheet the re-seated email's labels until it
+  closes.
 - *Tests.* `FolderResetGenerationTests+Surfaces` (the real reaction and the wire oracle: every list
   gesture on a stale row, deferred past a reload or not, every held surface, the list stamp taken before its read, the refused
   card put back) and the source fence `GestureProducerStampFenceTests`.

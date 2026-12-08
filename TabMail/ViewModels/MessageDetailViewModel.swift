@@ -972,6 +972,10 @@ final class MessageDetailViewModel {
     /// Puts each refused card back to its row before the move: folder, tag and
     /// a mark-as-read the move applied on screen. Under the preview freeze the
     /// cards wait for its release. Internal for tests.
+    ///
+    /// A captured row, not a reconcile from the database (memory 096's rule for
+    /// refused writes): after a reset the id names a different email, so the
+    /// database has nothing for this card to reconcile from.
     func restoreRefusedMoves(_ ids: Set<String>) {
         var refused: [String: MessageHeader] = [:]
         for id in ids {

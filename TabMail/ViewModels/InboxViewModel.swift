@@ -43,6 +43,10 @@ final class InboxViewModel {
     /// reset in between and pin that the stamp predates the read.
     static var afterStampBeforeFullReadForTesting: (@MainActor () async -> Void)?
 
+    /// Test-only interleaving seam: fires in `flushAIBatch` after its by-id read
+    /// and before the apply, so a test can land a reset during the read.
+    static var afterAIBatchReadForTesting: (@MainActor () async -> Void)?
+
     #endif
 
     /// Short unique tag for this VM instance — used in logs to correlate
@@ -227,7 +231,11 @@ final class InboxViewModel {
     /// assigned where that result is applied (never a max: a stamp newer than
     /// the read would admit a replacement the resync re-seated at a shown id).
     /// Incremental reads (older pages, Undo and staged inserts, AI refreshes)
-    /// never raise it; rows they add only refuse until the next full read.
+    /// never raise it; rows they add only refuse until the next full read. An AI
+    /// refresh whose read a reset overlaps is not applied (`flushAIBatch` reads
+    /// again). A staged insert skips ids already shown and the reset purges
+    /// staged rows; only a payload delivered after both could show content from
+    /// before this stamp (IOS-IMAP-017).
     /// InboxView reads it in the same body evaluation as the rows and hands it
     /// to every gesture on them. Observed, so a new stamp always re-renders the
     /// rows' closures; it changes only when a folder reset lands (the serial
@@ -746,6 +754,11 @@ final class InboxViewModel {
         // blocked the main thread here (part of the "stall when snippet shows up").
         // rawPool deliberately — no read-through staging merge on this path (AI chips
         // don't need post-merge freshness; the reconcile reload covers them).
+        // The folder-reset stamp before the read (ADR-IOS-115): a reset landing
+        // while it runs can re-seat a different email at a read id, and a full
+        // reload can meanwhile raise the list's stamp, so the old email's row
+        // must not be applied under it.
+        let readStamp = FolderResetGeneration.current()
         let freshHeaders: [String: MessageHeader] = (try? await AppDatabase.rawPool.read { db in
             var result: [String: MessageHeader] = [:]
             for id in ids {
@@ -755,6 +768,19 @@ final class InboxViewModel {
             }
             return result
         }) ?? [:]
+        #if DEBUG
+        await Self.afterAIBatchReadForTesting?()
+        #endif
+        // A reset landed during the read: read these ids again on the next tick
+        // (the defer re-arms it). The stamp moves only on a reset, so this
+        // retries once per reset, never in a loop.
+        guard FolderResetGeneration.current() == readStamp else {
+            pendingAIBatch.formUnion(ids)
+            if DebugModeManager.isLoggingEnabled() {
+                BackgroundSyncLogger.logDebug("[AIBatchTrace] reset during read; re-reading \(ids.count) ids")
+            }
+            return
+        }
 
         let folderIds = Set(folders.map(\.id))
         let overlay = manager.snapshotOverlay()

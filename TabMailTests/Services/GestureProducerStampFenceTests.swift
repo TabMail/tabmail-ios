@@ -25,6 +25,8 @@ import Testing
 ///   the row's stamp first, and the sheets' gestures run under it.
 /// - No screen calls the account manager's read, flag, tag or move directly
 ///   (unstamped); the Archive old messages sweep in Settings takes its own stamp.
+///   The view models' own `manager.` calls are counted, so a new one outside the
+///   stamped closures fails here.
 ///
 /// Reads the working tree at run time.
 @Suite("Gesture producers run under the stamp of the view shown")
@@ -95,8 +97,8 @@ struct GestureProducerStampFenceTests {
         #expect(Self.hits("$gestureStamp.withValue(openStamp)", in: [Self.detailVM: detail]) == [Self.detailVM: 3],
                 "the producer check and the two wrappers")
         #expect(Self.hits("FolderResetGeneration.current()", in: sources)
-                == [Self.inboxVM: 3, Self.detailVM: 1, "TabMail/Views/Settings/SettingsView.swift": 1],
-                "a screen takes a fresh stamp only before its read: the list's full reads, the detail's open, the Archive old messages sweep")
+                == [Self.inboxVM: 5, Self.detailVM: 1, "TabMail/Views/Settings/SettingsView.swift": 1],
+                "a screen takes a fresh stamp only before its read: the list's initial stamp and full reads, its AI refresh read and the check after it, the detail's open, the Archive old messages sweep")
     }
 
     @Test("The list's producers require the caller's stamp and never read the list's own")
@@ -163,5 +165,32 @@ struct GestureProducerStampFenceTests {
             found.merge(Self.hits("AccountManager.shared.\(name)(", in: sources), uniquingKeysWith: +)
         }
         #expect(found == ["TabMail/Views/Settings/SettingsView.swift": 1], "direct unstamped gesture calls: \(found)")
+    }
+
+    /// The view models reach the account manager through `manager`. Every such
+    /// gesture call today sits inside an `enqueueAsShown` closure (the list's
+    /// archive, delete, move, thread moves and markRead; the detail's one queued
+    /// move) or in `markAllAsRead`'s sweep; a new one outside them would run with
+    /// no stamp bound. A changed count means a call was added or moved: put it
+    /// behind a wrapper, then update the count here.
+    @Test("The view models call the account manager's read, flag, tag and move only from their stamped closures")
+    func viewModelManagerGesturesStayInsideTheWrappers() throws {
+        let sources = try Self.screenSources()
+        let inbox = try #require(sources[Self.inboxVM])
+        let detail = try #require(sources[Self.detailVM])
+        func counts(_ text: String) -> [String: Int] {
+            var out: [String: Int] = [:]
+            for name in ["move", "markRead", "markUnread", "markFlagged", "applyManualTag", "markReadBeforeRoleMove"] {
+                let count = text.components(separatedBy: "manager.\(name)(").count - 1
+                if count > 0 { out[name] = count }
+            }
+            return out
+        }
+        let inboxCounts = counts(inbox)
+        let detailCounts = counts(detail)
+        #expect(inboxCounts == ["move": 5, "markRead": 2, "markReadBeforeRoleMove": 3],
+                "the list's manager gesture calls changed: \(inboxCounts)")
+        #expect(detailCounts == ["move": 1, "markReadBeforeRoleMove": 1],
+                "the detail's manager gesture calls changed: \(detailCounts)")
     }
 }
