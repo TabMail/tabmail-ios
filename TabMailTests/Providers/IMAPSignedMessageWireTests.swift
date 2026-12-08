@@ -74,4 +74,36 @@ struct IMAPSignedMessageWireTests {
         #expect(reads.nse.metadata.hasAttachments)
         #expect(reads.nse.body.attachments.map(\.filename) == ["report.pdf"])
     }
+
+    /// An uploaded `.eml` (octet-stream, base64) whose body is a signed part
+    /// followed by a PDF: the app and the extension list the PDF and not its
+    /// smime.p7s, under the section that opens the PDF.
+    @Test("An uploaded signed .eml lists its PDF under the section that opens it, and not smime.p7s")
+    func uploadedSignedEmlListsItsFileOnly() async throws {
+        let text = Data("Outer body".utf8)
+        let inner = SignedEmlFixture.message(
+            headers: "From: signer@example.com\r\nTo: recipient@example.com\r\nSubject: Signed upload\r\n"
+                + "Date: Wed, 2 Oct 2025 01:50:00 +0000",
+            bodyPart: "Content-Type: text/plain; charset=utf-8\r\n\r\nSigned text",
+            filePart: "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"report.pdf\"\r\n\r\nREPORT-PAYLOAD-BYTES",
+            signed: true)
+        let emlWire = Data(Data(inner.utf8).base64EncodedString().utf8)
+        let emlPart = Data(("Content-Type: application/octet-stream; name=\"carrier.eml\"\r\n"
+            + "Content-Disposition: attachment; filename=\"carrier.eml\"\r\n"
+            + "Content-Transfer-Encoding: base64\r\n\r\n").utf8) + emlWire
+        let reads = try await IMAPContentIdPartWireTests.read(
+            contentType: "multipart/mixed; boundary=b",
+            body: Data("--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n".utf8) + text
+                + Data("\r\n--b\r\n".utf8) + emlPart + Data("\r\n--b--\r\n".utf8),
+            bodystructure: "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(text.count) 1)"
+                + "(\"APPLICATION\" \"OCTET-STREAM\" (\"NAME\" \"carrier.eml\") NIL NIL \"BASE64\" \(emlWire.count) NIL "
+                + "(\"ATTACHMENT\" (\"FILENAME\" \"carrier.eml\")) NIL) \"MIXED\")",
+            partBodies: ["1": text, "2": emlWire])
+        let pdfSection = EmlParsing.nestedSection(parent: "2", index: SignedEmlFixture.fileIndex(signed: true))
+        #expect(reads.app.attachments.map(\.filename) == ["carrier.eml", "report.pdf"])
+        #expect(reads.app.attachments.last?.section == pdfSection)
+        #expect(reads.appFiles[pdfSection].flatMap { String(data: $0, encoding: .utf8) }?.contains("REPORT-PAYLOAD-BYTES") == true)
+        #expect(reads.nse.body.attachments.map(\.filename) == ["carrier.eml", "report.pdf"])
+        #expect(reads.nse.body.attachments.last?.section == pdfSection)
+    }
 }
