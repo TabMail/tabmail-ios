@@ -619,9 +619,11 @@ struct SearchView: View {
         //    `ExpectedMessageIdentity.init?` rejects it, and the open keeps today's
         //    FAIL-OPEN mark-read exactly. No new branch exists for that population.
         //  • The mirror-image population is NEW and fails CLOSED: a live local row
-        //    whose own `rfc822MessageId` is absent or differs while the server
-        //    reports one loses only its mark-read-on-open. The message still opens
-        //    and renders; it stays unread, which one ordinary gesture fixes.
+        //    whose own `rfc822MessageId` is absent while the server reports one
+        //    loses only its mark-read-on-open. The message still opens and renders;
+        //    it stays unread, which one ordinary gesture fixes. One whose
+        //    `rfc822MessageId` differs is a proven different message: shown as gone
+        //    (next bullet).
         //    Registered as `IOS-SEARCH-003`.
         //  • A re-seated address with a PROVEN different witness opens as gone
         //    (tabmail-ios #1171): the destination shows no other email as this
