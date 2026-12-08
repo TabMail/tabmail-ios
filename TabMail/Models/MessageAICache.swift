@@ -62,8 +62,37 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         MessageIdentity.aiCacheKey(accountId: accountId, folderPath: folderPath, rfc822MessageId: rfc822MessageId)
     }
 
+    /// Every entry of one account for one Message-ID, whatever folder its key names: the email's
+    /// results made while it was in another folder (#1832). It seeks `messageAICache_rfc822MessageId`
+    /// (named with `INDEXED BY`, so statistics cannot turn it into a scan, ADR-IOS-029); the
+    /// account is the key's first part, as `SyncEngine.aiCacheHasEmailSQL` reads it. It reads one
+    /// email's copies: one entry per folder the email had results in.
+    nonisolated static let accountEntriesSQL = """
+        SELECT * FROM messageAICache INDEXED BY messageAICache_rfc822MessageId
+        WHERE rfc822MessageId = ? AND substr(key, 1, length(?) + 1) = ? || ':'
+        """
+
+    /// The newest entry of `accountId` for `rfc822MessageId` under any folder's key, or nil. Only
+    /// the email's own account: a summary and an action are made with the account's own inputs
+    /// (the user's name, knowledge base and action prompt), so another account's result can be
+    /// wrong for this one.
+    static func newestAccountEntry(accountId: String, rfc822MessageId: String, db: Database) throws -> MessageAICache? {
+        try MessageAICache
+            .fetchAll(db, sql: accountEntriesSQL, arguments: [rfc822MessageId, accountId, accountId])
+            .max { $0.updatedAt < $1.updatedAt }
+    }
+
     /// Restore cached AI state into a newly created or re-addressed MessageHeader.
     /// Preserves first-compute-wins: doesn't overwrite actionTag if already set from server.
+    ///
+    /// The entry under the header's own key is used; when there is none, the newest entry of the
+    /// header's account with the same Message-ID under another folder's key (`newestAccountEntry`,
+    /// #1832): the email's results made before it moved, whoever moved it (another client's
+    /// archive reaches the app as a removal and a new row in the archive folder). That entry is
+    /// copied under the header's key; the one it came from is left to the orphaned-entry purge,
+    /// which keeps it while the email is on the device. The action is inbox-scoped (a row leaving
+    /// the Inbox loses it, `AccountManager.optimisticMoveToFolder`), so a header outside the Inbox
+    /// takes none from another folder's entry, and its copy keeps none.
     ///
     /// `sourceMessageId`: the Message-ID the entry was written under, when it is not the header's
     /// own: a send's Sent copy that its provider gave a Message-ID of its own (Gmail), whose summary
@@ -77,16 +106,25 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         folderPath: String,
         db: Database
     ) throws {
+        let entryMessageId = sourceMessageId ?? header.rfc822MessageId
         guard let key = cacheKey(
             accountId: accountId,
             folderPath: folderPath,
-            rfc822MessageId: sourceMessageId ?? header.rfc822MessageId
-        ) else { return }
+            rfc822MessageId: entryMessageId
+        ), let entryMessageId else { return }
 
-        guard var cached = try MessageAICache
+        var fromAnotherFolder = false
+        var found = try MessageAICache
             .filter(Column("key") == key)
             .fetchOne(db)
-        else { return }
+        if found == nil {
+            found = try newestAccountEntry(accountId: accountId, rfc822MessageId: entryMessageId, db: db)
+            fromAnotherFolder = found != nil
+        }
+        guard var cached = found else { return }
+        if fromAnotherFolder && !header.isInInbox {
+            cached.actionTag = nil
+        }
 
         // Restore summary fields only if header doesn't have them
         if header.summaryBlurb == nil, let blurb = cached.summaryBlurb, !blurb.isEmpty {
@@ -124,14 +162,19 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         }
 
         cached.updatedAt = Date()
-        if let headerKey = cacheKey(accountId: accountId, folderPath: folderPath, rfc822MessageId: header.rfc822MessageId),
-           headerKey != key {
-            cached.key = headerKey
-            cached.rfc822MessageId = header.rfc822MessageId
+        // The entry is saved under the header's own key (the lookup key when the header has no
+        // Message-ID); one found under any other key is copied there, never changed in place.
+        let headerKey = cacheKey(accountId: accountId, folderPath: folderPath, rfc822MessageId: header.rfc822MessageId)
+        let saveKey = headerKey ?? key
+        if saveKey != cached.key {
+            cached.key = saveKey
+            cached.rfc822MessageId = headerKey == nil ? entryMessageId : header.rfc822MessageId
         }
         try cached.save(db)
 
-        if DebugModeManager.isLoggingEnabled() { print("[AICache] Restored for \(header.messageId)") }
+        if DebugModeManager.isLoggingEnabled() {
+            print("[AICache] Restored for \(header.messageId)\(fromAnotherFolder ? " from another folder's entry" : "")")
+        }
     }
 
     /// Write AI state to the persistent cache (upsert).

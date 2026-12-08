@@ -77,6 +77,18 @@ same AI result, kept as long as the email itself is shown.
    date, so such an entry missed the grace. The two "no content" summary writers
    (`AccountManager.processMessage`'s shortcut and `BodyFetchProcessor`'s confirmed-empty write)
    clear the text message with the summary they replace.
+   **Amended 2026-12-08 (#1832): results follow the email across folders.** An entry is keyed by
+   the folder its result was made in, and a row made in another folder (an archive on another
+   client arrives as a removal and a new row in the archive folder; a UIDVALIDITY reset; a data
+   reset) found nothing under its own key, so the email lost its results while the purge kept
+   them. `MessageAICache.restoreIfCached` now falls back, on a miss under the row's own key, to the
+   newest entry of the row's ACCOUNT with the same Message-ID (`MessageAICache.accountEntriesSQL`,
+   through `messageAICache_rfc822MessageId`) and copies it under the row's key. A shown chat runs
+   the same restore for a member without a summary before asking the model
+   (`ActiveAIQueue.restoreSummariesFromCache`). Scoped to the account because a summary and an
+   action are made with the account's own inputs. A row outside the Inbox takes no action from
+   another folder's entry (actions are inbox-scoped). One RFC Message-ID is one content
+   (IOS-AI-001). A fallback copy was chosen over a folder-free key, which needs a migration.
 7. **Compose's recompute writes through the identity guard (2026-11-05).**
    `ComposeView.recomputedReply` stores its reply and text message with
    `AccountManager.aiGuardedHeaderWrite`, using an `AIWriteTarget` captured from the email compose is
