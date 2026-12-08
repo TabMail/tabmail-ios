@@ -671,6 +671,9 @@ struct ChatThreadView: View {
                     #endif
                     return isAbove
                 } action: { _, isAbove in
+                    #if DEBUG
+                    NSLog("[cv1842diag] jump action isAbove=%d", isAbove ? 1 : 0)
+                    #endif
                     withAnimation(.easeInOut(duration: 0.2)) { showsJumpButton = isAbove }
                 }
                 // While the landing still holds the chat at the bottom, an arrival re-pins it in the
@@ -850,6 +853,9 @@ struct ChatThreadView: View {
         .onGeometryChange(for: Bool.self) { proxy in
             ChatRowVisibility.isShown(proxy)
         } action: { shown in
+            #if DEBUG
+            NSLog("[cv1842diag] row %@ shown=%d", item.id, shown ? 1 : 0)
+            #endif
             guard shown else { return }
             shownIds.insert(item.id)
             askAsShown(item, in: thread)
