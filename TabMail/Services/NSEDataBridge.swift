@@ -2150,7 +2150,7 @@ enum NSEDataBridge {
                 // late-surfacing residual is writer contention, not the write itself.
                 let writeReqT0 = CFAbsoluteTimeGetCurrent()
                 BootProfiler.mark("merge: requesting GRDB writer for \(writeSet.count) staged msg(s)")
-                let writeResult: (ids: [String], committed: Int, fts: [NSEFTSBodyItem], headers: [String], realChanged: Bool, committedIds: [String], discoveredOldEpoch: [StaleByMoveRow]) = try await AppDatabase.dbPool.write(label: "merge.body") { db in
+                let writeResult: (ids: [String], committed: Int, fts: [NSEFTSBodyItem], headers: [String], realChanged: Bool, committedIds: [String], discoveredOldEpoch: [StaleByMoveRow], aiChangedHeaderIds: [String]) = try await AppDatabase.dbPool.write(label: "merge.body") { db in
                     BootProfiler.mark("merge: GRDB writer ACQUIRED after \(Int((CFAbsoluteTimeGetCurrent() - writeReqT0) * 1000))ms wait")
                     // Connection-level write counter snapshot. The delta over this
                     // whole transaction tells us whether phase 2 changed anything
@@ -2167,6 +2167,8 @@ enum NSEDataBridge {
                     var localFtsAccumulator: [NSEFTSBodyItem] = []
                     var localHeaderAccumulator: [String] = []
                     var localDiscoveredOldEpoch: [StaleByMoveRow] = []
+                    // Existing headers whose summary or action this transaction changed (#1840).
+                    var localAIChangedHeaderIds: [String] = []
                     // T5.10 IN-TXN epoch guard, phase 2's own copy. Phase 1's
                     // per-message skip is NOT sufficient on its own: a row phase 1
                     // SKIPPED (ARM 2, quarantine) is indistinguishable here from a
@@ -2218,6 +2220,9 @@ enum NSEDataBridge {
                         // newly inserted). Captured regardless of body so the post-tx
                         // flush can index it + flip headerComplete → inbox-visible.
                         var committedHeaderId: String?
+                        // Whether step 2 or 3 below changed this existing header's summary or
+                        // action (a value-guarded UPDATE that touched its row).
+                        var aiFieldsChanged = false
                         do {
                             try db.inSavepoint {
                                 // Find existing MessageHeader in main DB.
@@ -2346,6 +2351,7 @@ enum NSEDataBridge {
                                                 msg.reminderDate, msg.reminderTime, msg.reminderContent,
                                                 msg.summaryTextMessage
                                             ])
+                                        if db.changesCount > 0 { aiFieldsChanged = true }
                                     }
 
                                     // 3. Action — apply when staged (terminal AI
@@ -2375,6 +2381,7 @@ enum NSEDataBridge {
                                                 actionRaw, aiTagSortOrder, msg.notified, headerId,
                                                 actionRaw, aiTagSortOrder, msg.notified
                                             ])
+                                        if db.changesCount > 0 { aiFieldsChanged = true }
                                         try queueSetTagPendingOp(db: db, accountId: msg.accountId,
                                                                  messageId: msg.messageId, tag: msg.actionTag)
                                     } else if msg.notified {
@@ -2473,6 +2480,7 @@ enum NSEDataBridge {
                             localFtsAccumulator.append(contentsOf: localFtsBatch)
                             if let hid = committedHeaderId {
                                 localHeaderAccumulator.append(hid)
+                                if aiFieldsChanged { localAIChangedHeaderIds.append(hid) }
                             }
                             localCommitted += 1
                             localCommittedMsgIds.append(msg.id)
@@ -2519,7 +2527,7 @@ enum NSEDataBridge {
                         }
                     }
                     let tcEnd = try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0
-                    return (ids: localMergedIds, committed: localCommitted, fts: localFtsAccumulator, headers: localHeaderAccumulator, realChanged: tcEnd > tcStart, committedIds: localCommittedMsgIds, discoveredOldEpoch: localDiscoveredOldEpoch)
+                    return (ids: localMergedIds, committed: localCommitted, fts: localFtsAccumulator, headers: localHeaderAccumulator, realChanged: tcEnd > tcStart, committedIds: localCommittedMsgIds, discoveredOldEpoch: localDiscoveredOldEpoch, aiChangedHeaderIds: localAIChangedHeaderIds)
                 }
                 // Reaching this line means dbPool.write returned normally —
                 // GRDB has committed the outer tx and every released savepoint
@@ -2533,6 +2541,20 @@ enum NSEDataBridge {
                 allMergedHeaderIds = writeResult.headers
                 mainWriteChanged = writeResult.realChanged
                 outerCommitted = true
+                // An open view of an email re-reads its AI fields only on `.messageDataDidChange`
+                // (`.nseMergeDidCommit` never re-reads the opened email, ADR-IOS-049), and the app's
+                // own job for it may have deferred to the extension and then find nothing left to
+                // do. So announce each existing header whose summary or action this committed write
+                // changed, as every AI writer does (#1840). Fire-and-forget: the merge never waits
+                // on the main actor.
+                let aiChangedHeaderIds = writeResult.aiChangedHeaderIds
+                if !aiChangedHeaderIds.isEmpty {
+                    Task { @MainActor in
+                        for id in aiChangedHeaderIds {
+                            NotificationCenter.default.post(name: .messageDataDidChange, object: id)
+                        }
+                    }
+                }
                 // ARM 1 / ARM 3 discoveries made INSIDE this write txn. Applied
                 // only after the outer commit returned normally — the same gate
                 // every other post-tx cleanup here observes.

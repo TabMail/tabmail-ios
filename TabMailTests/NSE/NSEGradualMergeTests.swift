@@ -768,4 +768,105 @@ struct NSEGradualMergeTests {
         #expect(cache?.rfc822MessageId == "rfc-msg-1@example.com")
         #expect(cache?.actionTag == .archive)
     }
+
+    // MARK: - An open view sees what the merge writes (#1840)
+
+    /// Stage 2 of the AI alone: the summary the NSE stages before its action vote, with the same
+    /// values `stageAIRow` writes, so the terminal stage that follows changes only the action.
+    private func stageSummaryOnly(_ q: DatabaseQueue, messageId: String = "msg-1") throws {
+        try q.write { db in
+            try db.execute(sql: """
+                UPDATE nse_processed_message SET summaryBlurb = ?, summaryTodos = ?
+                WHERE id = ?
+                """, arguments: ["A short summary", "todo one", "acc1:\(messageId)"])
+        }
+    }
+
+    /// The ids of every `.messageDataDidChange` posted while it lives.
+    final class DataChangeRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var posted: [String] = []
+        private var token: NSObjectProtocol?
+
+        init() {
+            token = NotificationCenter.default.addObserver(forName: .messageDataDidChange, object: nil, queue: nil) { [weak self] note in
+                guard let self, let id = note.object as? String else { return }
+                self.lock.withLock { self.posted.append(id) }
+            }
+        }
+
+        var ids: [String] { lock.withLock { posted } }
+
+        deinit { token.map(NotificationCenter.default.removeObserver) }
+    }
+
+    /// Waits up to 3 s for `condition`, letting the merge's main-actor posts and the view model's
+    /// refreshes run.
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(3)
+        while !condition() && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    @Test("An open email shows the summary, then the action, that the merge writes after the open (#1840)")
+    func openViewSeesMergedSummaryAndAction() async throws {
+        let (dir, pool, previous) = try makeAppDatabase()
+        var ownedQueues: [DatabaseQueue] = []
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pools: [pool], queues: ownedQueues, directory: dir)
+        }
+        let (path, q) = try makeStagingFile(in: dir)
+        ownedQueues.append(q)
+
+        try stageHeaderRow(q)
+        try stageBodyRow(q)
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        let opened = try #require(try await pool.read { try MessageHeader.fetchOne($0, key: headerId()) })
+        #expect(opened.summaryBlurb == nil)
+
+        // The email is open before the NSE's AI lands, as in a chat opened while it still works.
+        let vm = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in }, observeNotifications: true)
+        vm._testSeedMessage(opened)
+
+        try stageSummaryOnly(q)
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        try await waitUntil { vm.message?.summaryBlurb == "A short summary" }
+        #expect(vm.message?.summaryBlurb == "A short summary", "the open view shows the merged summary without a reopen")
+        #expect(vm.message?.actionTag == nil)
+
+        try stageAIRow(q, action: "reply")
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        try await waitUntil { vm.message?.actionTag == .reply }
+        #expect(vm.message?.actionTag == .reply, "the open view shows the merged action without a reopen")
+    }
+
+    @Test("A re-merge that changes no summary or action posts no row change (#1840)")
+    func unchangedReMergePostsNothing() async throws {
+        let (dir, pool, previous) = try makeAppDatabase()
+        var ownedQueues: [DatabaseQueue] = []
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pools: [pool], queues: ownedQueues, directory: dir)
+        }
+        let (path, q) = try makeStagingFile(in: dir)
+        ownedQueues.append(q)
+
+        try stageHeaderRow(q)
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        try stageSummaryOnly(q)
+        let first = DataChangeRecorder()
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        try await waitUntil { first.ids.contains(headerId()) }
+        #expect(first.ids.filter { $0 == headerId() }.count == 1, "the merge that writes the summary announces it once")
+        // The summary-only row is kept (not terminal), so the next wake merges it again unchanged.
+        #expect(try stagingRowExists(q) == true)
+
+        let again = DataChangeRecorder()
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!again.ids.contains(headerId()), "an unchanged re-merge posts nothing")
+    }
 }
