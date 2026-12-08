@@ -978,6 +978,24 @@ struct ChatThreadViewLifecycleTests {
     /// The pin tests' bound on a layout wait: three seconds of frames.
     private static let layoutWaitFrames = 180
 
+    /// Whether the email at `index` of the 40-email thread gets a chat summary job within the layout
+    /// wait. The pinned chat suppresses the queue's dispatch, so an asked email's job stays queued. An
+    /// email older than the newest `ChatViewConfig.summaryWindow` is asked only as its row shows
+    /// (`ChatRowVisibility`), so a row whose shown value SwiftUI held back at the landing would never
+    /// be asked (#1842).
+    private static func askedForSummary(index: Int) async throws -> Bool {
+        #expect(index < Self.length - ChatViewConfig.summaryWindow, "control: email \(index) is asked only as its row shows")
+        let id = MessageIdentity.headerId(accountId: Self.account, folderPath: "INBOX", messageId: "life\(index)")
+        func asked() async -> Bool {
+            await ActiveAIQueue.shared.queuedJobsForTesting.contains { $0.forChat && $0.jobType == .summary && $0.headerId == id }
+        }
+        for _ in 0..<Self.layoutWaitFrames {
+            if await asked() { return true }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        return await asked()
+    }
+
     /// Waits, frame by frame, until `condition` holds; false at the bound. A wait on layout, not a
     /// fixed delay: it returns at the first frame the condition is true.
     private static func until(_ condition: @MainActor () -> Bool) async throws -> Bool {
@@ -1084,6 +1102,8 @@ struct ChatThreadViewLifecycleTests {
             #expect(try await Self.until { chat.field != nil && chat.shows(firstUnread) && !chat.shows(firstUnread - 1) && chat.belowScreen > 2 },
                     "control: the open lands at the Unread line")
             let landed = try #require(chat.top(of: firstUnread))
+            let asked = try await Self.askedForSummary(index: firstUnread)
+            #expect(asked, "the email at the Unread line is asked for its summary as it shows")
             chat.phases(.animating, .decelerating, .idle)
             // Both changes move the bottom anchor's idea of the screen: only the held landing
             // keeps the Unread line where it is.
@@ -1143,6 +1163,8 @@ struct ChatThreadViewLifecycleTests {
             let opened = try await Self.until { chat.field != nil && chat.shows(firstUnread) && !chat.shows(firstUnread - 1) && chat.belowScreen > 2 }
             #expect(opened, "control: the open lands at the Unread line")
             let landed = try #require(chat.top(of: firstUnread))
+            let asked = try await Self.askedForSummary(index: firstUnread)
+            #expect(asked, "the email at the Unread line is asked for its summary as it shows")
             chat.phases(.animating, .decelerating, .idle)
             let height = try #require(chat.scroll?.bounds.height)
             let fieldTop = try #require(chat.fieldTop)
