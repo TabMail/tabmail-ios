@@ -397,12 +397,16 @@ struct ArchiveAISummaryTests {
     func restoredSummaryIsAnnounced() async throws {
         try await ChangeApplyTests.withWorld { w in
             let member = try await Self.movedMemberWithInboxEntry(w, "ch-3")
+            // A second member with no entry in its account: the restore does not change it.
+            try w.insertRow("ch-3-uncached", in: w.archiveId, path: "Archive")
+            let uncached = try #require(try w.row("ch-3-uncached", in: w.archiveId))
             let queue = ActiveAIQueue()
             await queue.setDispatchSuppressedForTesting(true)
             let changes = DataChangeRecorder()
-            await queue.enqueueChatSummaries([member], requestBodies: { _ in })
+            await queue.enqueueChatSummaries([member, uncached], requestBodies: { _ in })
 
             #expect(changes.ids.filter { $0 == member.id }.count == 1, "the restore posts the row's change once, as every AI write does")
+            #expect(!changes.ids.contains(uncached.id), "a member the restore did not change is not announced")
             let jobs = await queue.queuedJobsForTesting.filter { $0.headerId == member.id }
             #expect(jobs.isEmpty, "no model call for a summary the cache holds")
         }
