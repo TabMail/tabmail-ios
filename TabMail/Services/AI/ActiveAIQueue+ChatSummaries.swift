@@ -49,8 +49,8 @@ extension ActiveAIQueue {
             try MessageHeader.filter(keys: ids).fetchAll(db).filter { try Self.chatSummaryAllowed($0, db: db) }
         }) else { return }
         let unsummarized = rows.filter { $0.summaryBlurb?.isEmpty ?? true }.map(\.id)
-        // The restore's write returns before anything is logged or posted (rule 12: a log line
-        // inside a write outlives a rollback).
+        // The restore's write is its own statement, so the log and the post below sit outside it
+        // in the source too (rule 12's write-context fence, `DiagnosticPrintGateTests`).
         let restored: [String: MessageHeader] = unsummarized.isEmpty ? [:] : ((try? await dbPool.write({ db in
             try Self.restoreSummariesFromCache(headerIds: unsummarized, db: db)
         })) ?? [:])
