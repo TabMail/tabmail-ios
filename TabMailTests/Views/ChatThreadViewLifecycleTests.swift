@@ -1058,18 +1058,20 @@ struct ChatThreadViewLifecycleTests {
         let control = "geometry-cycle-control-\(UUID().uuidString)"
         Logger(subsystem: "com.tabmail.tests", category: "geometry-cycle").fault("\(control, privacy: .public)")
         try await withPinned(unreadFrom: nil) { chat in
-            #expect(try await Self.until { chat.field != nil && chat.landed && chat.belowScreen < 2 }, "control: the open lands at the bottom")
+            let opened = try await Self.until { chat.field != nil && chat.landed && chat.belowScreen < 2 }
+            #expect(opened, "control: the open lands at the bottom")
             chat.phases(.animating, .decelerating, .idle)
             for round in 0..<Self.resizeRounds {
                 chat.screenShrinks(by: 120)
-                #expect(try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) < 852 - 100 },
-                        "control: round \(round), the screen shrinks and the chat ends at the bottom: \(chat.belowScreen)")
+                let shrunk = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) < 852 - 100 }
+                #expect(shrunk, "control: round \(round), the screen shrinks and the chat ends at the bottom: \(chat.belowScreen)")
                 chat.screenGrows(by: 120)
-                #expect(try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) > 852 - 100 },
-                        "control: round \(round), the screen grows back and the chat ends at the bottom: \(chat.belowScreen)")
+                let grown = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) > 852 - 100 }
+                #expect(grown, "control: round \(round), the screen grows back and the chat ends at the bottom: \(chat.belowScreen)")
             }
         }
-        #expect(try Self.faults(containing: control, since: started) == 1, "control: the log reader sees this process's faults")
+        let seen = try Self.faults(containing: control, since: started)
+        #expect(seen == 1, "control: the log reader sees this process's faults")
         let cycles = try Self.faults(containing: "Geometry action is cycling between duplicate values", since: started)
         #expect(cycles == 0, "SwiftUI logged \(cycles) geometry cycles")
     }
