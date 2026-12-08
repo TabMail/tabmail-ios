@@ -918,6 +918,11 @@ struct ChatThreadViewLifecycleTests {
             window.frame.size.height -= points
         }
 
+        /// The screen gets taller again.
+        func screenGrows(by points: CGFloat) {
+            window.frame.size.height += points
+        }
+
         /// Only the bottom inset changes, as the keyboard's arrival changes it: the bottom safe area
         /// grows, the bar with the field rises with it, and the scroll view keeps its size.
         func bottomInsetGrows(by points: CGFloat) {
@@ -1040,6 +1045,37 @@ struct ChatThreadViewLifecycleTests {
                     "the screen shrinks and the chat ends at the bottom: \(chat.belowScreen)")
         }
     }
+
+    // SwiftUI logged "Geometry action is cycling between duplicate values" once per row while the
+    // chat's landing re-pinned it through a resize (ios#1792): every row's swipe reveal reported its
+    // frame on every offset change. The warning itself shows only in some runs (it follows the run's
+    // timing), so the test counts what caused it, a frame reported by a reveal at rest, which a
+    // reveal must not do whatever the timing.
+    @Test("Held at the bottom through screen resizes, no swipe reveal at rest reports its frame")
+    func resizesReportNoIdleSwipeFrames() async throws {
+        ChatSwipeReveal.idleFrameReportsForTesting = 0
+        defer { ChatSwipeReveal.idleFrameReportsForTesting = 0 }
+        try await withPinned(unreadFrom: nil) { chat in
+            let opened = try await Self.until { chat.field != nil && chat.landed && chat.belowScreen < 2 }
+            #expect(opened, "control: the open lands at the bottom")
+            chat.phases(.animating, .decelerating, .idle)
+            let atLanding = ChatSwipeReveal.idleFrameReportsForTesting
+            #expect(atLanding == 0, "swipe reveals at rest reported \(atLanding) frames by the landing")
+            for round in 0..<Self.resizeRounds {
+                chat.screenShrinks(by: 120)
+                let shrunk = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) < 852 - 100 }
+                #expect(shrunk, "control: round \(round), the screen shrinks and the chat ends at the bottom: \(chat.belowScreen)")
+                chat.screenGrows(by: 120)
+                let grown = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) > 852 - 100 }
+                #expect(grown, "control: round \(round), the screen grows back and the chat ends at the bottom: \(chat.belowScreen)")
+            }
+            let inResizes = ChatSwipeReveal.idleFrameReportsForTesting - atLanding
+            #expect(inResizes == 0, "swipe reveals at rest reported \(inResizes) frames through the resizes")
+        }
+    }
+
+    /// How many shrink-and-grow rounds the idle-frame test runs.
+    private static let resizeRounds = 3
 
     @Test("Opened at the Unread line, the line stays where it landed through programmatic phases and late heights")
     func unreadLandingKeepsItsAnchor() async throws {

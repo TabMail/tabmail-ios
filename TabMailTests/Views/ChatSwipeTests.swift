@@ -312,6 +312,25 @@ struct ChatSwipeTests {
                 "a reveal torn down mid-drag lets go of the id it held")
     }
 
+    @Test("Only a reveal being dragged or open reports its frame, and the open one keeps it current")
+    func frameReportWiring() throws {
+        let text = try Self.source("TabMail/Views/Chat/ChatSwipe.swift")
+        #expect(text.contains("private var inPlay: Bool { drag.offset != 0 || open.id == id }"),
+                "in play: dragged, or the open one")
+        #expect(text.contains("let inPlay = inPlay content .offset(x: drag.offset)"),
+                "read in the body, where the transform captures it")
+        #expect(text.contains(".onGeometryChange(for: CGRect?.self) { inPlay ? $0.frame(in: .named(ChatSwipeOpen.space)) : nil } action: { let reported = $0 ?? .null"),
+                "a reveal at rest reports nothing; one in play reports its frame")
+        #expect(text.contains("#endif frame = reported open.moved(id, frame: reported, buttons: buttonsFrame) }"),
+                "the reported frame is the one the let-go opens with and the open one follows")
+        #expect(text.contains("if $0 != nil, drag.offset == 0, open.id != id { Self.idleFrameReportsForTesting += 1 }"),
+                "the test seam counts a frame from a reveal at rest, read from its state, not from the gate")
+        #expect(Self.count("$0.frame(in: .named(ChatSwipeOpen.space)) }", in: text) == 0,
+                "no other observer reports a reveal's frame unconditionally")
+        let ended = try Self.body(of: "private func ended(_ velocity: CGFloat, finished: Bool) {", in: text)
+        #expect(ended.contains("case .open: open.open(id, frame: frame, buttons: buttonsFrame)"))
+    }
+
     @Test("Past the full-swipe point the edge button's icon grows and a haptic marks the crossing; a full swipe's run has its own haptic; labels stay on one line")
     func fullSwipeFeelWiring() throws {
         let text = try Self.source("TabMail/Views/Chat/ChatSwipe.swift")
