@@ -1059,6 +1059,8 @@ struct ChatThreadViewLifecycleTests {
             let opened = try await Self.until { chat.field != nil && chat.landed && chat.belowScreen < 2 }
             #expect(opened, "control: the open lands at the bottom")
             chat.phases(.animating, .decelerating, .idle)
+            let atLanding = ChatSwipeReveal.idleFrameReportsForTesting
+            #expect(atLanding == 0, "swipe reveals at rest reported \(atLanding) frames by the landing")
             for round in 0..<Self.resizeRounds {
                 chat.screenShrinks(by: 120)
                 let shrunk = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) < 852 - 100 }
@@ -1067,8 +1069,8 @@ struct ChatThreadViewLifecycleTests {
                 let grown = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) > 852 - 100 }
                 #expect(grown, "control: round \(round), the screen grows back and the chat ends at the bottom: \(chat.belowScreen)")
             }
-            let idle = ChatSwipeReveal.idleFrameReportsForTesting
-            #expect(idle == 0, "swipe reveals at rest reported \(idle) frames")
+            let inResizes = ChatSwipeReveal.idleFrameReportsForTesting - atLanding
+            #expect(inResizes == 0, "swipe reveals at rest reported \(inResizes) frames through the resizes")
         }
     }
 

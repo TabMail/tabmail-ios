@@ -323,6 +323,8 @@ struct ChatSwipeTests {
                 "a reveal at rest reports nothing; one in play reports its frame")
         #expect(text.contains("#endif frame = reported open.moved(id, frame: reported, buttons: buttonsFrame) }"),
                 "the reported frame is the one the let-go opens with and the open one follows")
+        #expect(text.contains("if $0 != nil, drag.offset == 0, open.id != id { Self.idleFrameReportsForTesting += 1 }"),
+                "the test seam counts a frame from a reveal at rest, read from its state, not from the gate")
         #expect(Self.count("$0.frame(in: .named(ChatSwipeOpen.space)) }", in: text) == 0,
                 "no other observer reports a reveal's frame unconditionally")
         let ended = try Self.body(of: "private func ended(_ velocity: CGFloat, finished: Bool) {", in: text)
