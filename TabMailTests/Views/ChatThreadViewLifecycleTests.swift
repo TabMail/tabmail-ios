@@ -1051,41 +1051,73 @@ struct ChatThreadViewLifecycleTests {
     // value swings back and forth inside one frame. The chat logged it once per row while its landing
     // re-pinned it through a screen resize (ios#1792), in about one run in five of a single shrink, so
     // the resize repeats: 30 rounds leave the old code about one green run in a thousand, if the rounds
-    // are independent. A fault of known text logged inside the window shows the reader sees faults.
+    // are independent. The fault is read from this process's standard error, where the test run mirrors
+    // the system log (`OSLogStore` returned none of this process's entries in a hosted run). A fault of
+    // known text logged inside the window shows the capture sees faults.
     @Test("Held at the bottom through repeated screen resizes, the chat logs no geometry cycle")
     func resizesLogNoGeometryCycle() async throws {
-        let started = Date()
         let control = "geometry-cycle-control-\(UUID().uuidString)"
-        Logger(subsystem: "com.tabmail.tests", category: "geometry-cycle").fault("\(control, privacy: .public)")
         try await withPinned(unreadFrom: nil) { chat in
             let opened = try await Self.until { chat.field != nil && chat.landed && chat.belowScreen < 2 }
             #expect(opened, "control: the open lands at the bottom")
             chat.phases(.animating, .decelerating, .idle)
-            for round in 0..<Self.resizeRounds {
-                chat.screenShrinks(by: 120)
-                let shrunk = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) < 852 - 100 }
-                #expect(shrunk, "control: round \(round), the screen shrinks and the chat ends at the bottom: \(chat.belowScreen)")
-                chat.screenGrows(by: 120)
-                let grown = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) > 852 - 100 }
-                #expect(grown, "control: round \(round), the screen grows back and the chat ends at the bottom: \(chat.belowScreen)")
+            let logged = try await Self.capturingStandardError {
+                Logger(subsystem: "com.tabmail.tests", category: "geometry-cycle").fault("\(control, privacy: .public)")
+                for round in 0..<Self.resizeRounds {
+                    chat.screenShrinks(by: 120)
+                    let shrunk = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) < 852 - 100 }
+                    #expect(shrunk, "control: round \(round), the screen shrinks and the chat ends at the bottom: \(chat.belowScreen)")
+                    chat.screenGrows(by: 120)
+                    let grown = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) > 852 - 100 }
+                    #expect(grown, "control: round \(round), the screen grows back and the chat ends at the bottom: \(chat.belowScreen)")
+                }
             }
+            let seen = Self.lines(containing: control, in: logged)
+            #expect(seen == 1, "control: the capture sees this process's faults")
+            let cycles = Self.lines(containing: "Geometry action is cycling between duplicate values", in: logged)
+            #expect(cycles == 0, "SwiftUI logged \(cycles) geometry cycles")
         }
-        let seen = try Self.faults(containing: control, since: started)
-        #expect(seen == 1, "control: the log reader sees this process's faults")
-        let cycles = try Self.faults(containing: "Geometry action is cycling between duplicate values", since: started)
-        #expect(cycles == 0, "SwiftUI logged \(cycles) geometry cycles")
     }
 
     /// How many shrink-and-grow rounds the geometry-cycle test runs.
     private static let resizeRounds = 30
 
-    /// How many entries containing `text` this process logged since `date`, read from its own log.
-    private static func faults(containing text: String, since date: Date) throws -> Int {
-        let store = try OSLogStore(scope: .currentProcessIdentifier)
-        return try store.getEntries(at: store.position(date: date))
-            .compactMap { $0 as? OSLogEntryLog }
-            .filter { $0.date >= date && $0.composedMessage.contains(text) }
-            .count
+    /// What this process writes to standard error while `body` runs. A reader drains the pipe as it
+    /// fills, so no writer blocks, and the text goes back to the real standard error afterwards, so the
+    /// run's log keeps it.
+    private static func capturingStandardError(_ body: () async throws -> Void) async throws -> String {
+        let pipe = Pipe()
+        let readEnd = pipe.fileHandleForReading
+        let reader = Task.detached { () -> Data in
+            await withCheckedContinuation { done in
+                DispatchQueue.global().async { done.resume(returning: readEnd.readDataToEndOfFile()) }
+            }
+        }
+        fflush(nil)
+        let saved = dup(STDERR_FILENO)
+        dup2(pipe.fileHandleForWriting.fileDescriptor, STDERR_FILENO)
+        func restore() throws {
+            fflush(nil)
+            dup2(saved, STDERR_FILENO)
+            close(saved)
+            try pipe.fileHandleForWriting.close()
+        }
+        do {
+            try await body()
+        } catch {
+            try restore()
+            _ = await reader.value
+            throw error
+        }
+        try restore()
+        let data = await reader.value
+        FileHandle.standardError.write(data)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// How many lines of `text` contain `needle`.
+    private static func lines(containing needle: String, in text: String) -> Int {
+        text.split(whereSeparator: \.isNewline).filter { $0.contains(needle) }.count
     }
 
     @Test("Opened at the Unread line, the line stays where it landed through programmatic phases and late heights")
