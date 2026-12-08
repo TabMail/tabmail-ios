@@ -2068,8 +2068,9 @@ actor GmailProvider: EmailProvider {
         return (match.id, match.name)
     }
 
-    /// Recursively check all MIME parts for attachments.
-    /// Matches IMAP logic: explicit attachment disposition, files not inline, or text/calendar.
+    /// Recursively check all MIME parts for a filename or text/calendar.
+    /// Has no production caller (the paperclip comes from `GmailParse.parseMessage`),
+    /// and does not leave out a signed body's signature as that path does.
     static func hasAttachmentParts(_ parts: [GmailPart]?) -> Bool {
         guard let parts else { return false }
         for part in parts {

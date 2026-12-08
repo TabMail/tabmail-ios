@@ -265,9 +265,9 @@ enum GmailParse {
 
     // MARK: - Helpers
 
-    /// Matches the legacy `GmailProvider.hasAttachmentParts` semantics:
-    /// true if ANY part (recursively) has a non-empty filename OR has
-    /// `text/calendar` mime type. Gmail attaches `attachmentId` to many
+    /// True if any part `walkParts` visits has a non-empty filename OR has
+    /// `text/calendar` mime type; `walkParts` skips the signature of a signed
+    /// body (`isSignedBody`), as IMAP does. Gmail attaches `attachmentId` to many
     /// parts (including large bodies), so checking attachmentId is too
     /// aggressive — we keep the original filename-or-calendar rule.
     private static func hasAttachments(_ payload: [String: Any]) -> Bool {
