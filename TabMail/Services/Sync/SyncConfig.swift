@@ -344,7 +344,13 @@ enum SyncConfig {
     /// A MessageAICache entry whose email is no longer on the device (no header with its
     /// Message-ID, in any folder) is purged once it has gone this long untouched, so a
     /// header that leaves and comes back (stale detection, a UIDVALIDITY reset) is restored.
-    static let aiCacheOrphanGraceDays = 7
+    /// 30 days (7 until 2026-12-08): the grace runs from the entry's last write, and an entry
+    /// whose email is still on the device is re-stamped only once it is past the grace, so after
+    /// a server move's Inbox removal it lasts 0 to 30 more days for the copy to arrive in a
+    /// folder the app syncs later (a lost entry costs one new summary). Entries are small (a
+    /// demo entry's AI text is about 270 bytes). The unsent chat words share this
+    /// grace (`ChatFieldWords.purgeOrphans`, ADR-IOS-117).
+    static let aiCacheOrphanGraceDays = 30
     /// Age after which a TERMINALLY-RETIRED calendar operation
     /// (`PendingStatus.failed`) is reclaimed by
     /// `SyncEngine.runReclaimRetiredCalendarOps`.

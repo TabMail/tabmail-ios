@@ -45,9 +45,15 @@ extension ActiveAIQueue {
         requestBodies: (@Sendable ([MessageHeader]) async -> Void)? = nil
     ) async {
         let ids = members.map(\.id)
-        guard let rows = try? await dbPool.read({ db in
+        guard var rows = try? await dbPool.read({ db in
             try MessageHeader.filter(keys: ids).fetchAll(db).filter { try Self.chatSummaryAllowed($0, db: db) }
         }) else { return }
+        let unsummarized = rows.filter { $0.summaryBlurb?.isEmpty ?? true }.map(\.id)
+        if !unsummarized.isEmpty, let restored = try? await dbPool.write({ db in
+            try Self.restoreSummariesFromCache(headerIds: unsummarized, db: db)
+        }) {
+            rows = rows.map { restored[$0.id] ?? $0 }
+        }
         let position = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let fresh = rows.sorted { (position[$0.id] ?? 0) < (position[$1.id] ?? 0) }
         var jobs: [AIJob] = []
@@ -74,6 +80,26 @@ extension ActiveAIQueue {
             }
         }
         enqueueChatJobs(jobs, origin: "open", first: true)
+    }
+
+    /// Gives each of `headerIds` that has no summary the one the AI cache holds for its email
+    /// (`MessageAICache.restoreIfCached`, which also finds the email's entry made in another folder
+    /// of its account, #1832), before a shown chat asks the model for one: a row made again after
+    /// its email moved (an archive on another client, a reset) gets its results back instead of a
+    /// new model call. Reads each row in this write, so a summary written since the caller's read
+    /// is kept. Returns the rows it changed, by id. The background walk (`chatWalkCandidates`) does
+    /// not restore first: a walk job for such a row makes the summary again (at most one model call; the
+    /// cached one stays).
+    nonisolated static func restoreSummariesFromCache(headerIds: [String], db: Database) throws -> [String: MessageHeader] {
+        var restored: [String: MessageHeader] = [:]
+        for row in try MessageHeader.filter(keys: headerIds).fetchAll(db) where row.summaryBlurb?.isEmpty ?? true {
+            var header = row
+            try MessageAICache.restoreIfCached(into: &header, accountId: header.accountId, folderPath: header.folderPath, db: db)
+            if try header.updateChanges(db, from: row) {
+                restored[header.id] = header
+            }
+        }
+        return restored
     }
 
     /// A chat job for `message`: a summary or a reply, window-exempt, any folder (`AIJob.forChat`).
