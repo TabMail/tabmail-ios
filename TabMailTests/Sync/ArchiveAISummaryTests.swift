@@ -451,11 +451,13 @@ struct ArchiveAISummaryTests {
             let queue = ActiveAIQueue()
             await queue.setDispatchSuppressedForTesting(true)
             let bodies = BodyRequests()
+            let changes = DataChangeRecorder()
             await queue.enqueueChatSummaries([member], requestBodies: { await bodies.add($0) })
             let requested = await bodies.ids
             #expect(requested == [member.id], "the member without a body goes to the body queue")
             let stored = try w.row("ch-2", in: w.archiveId)
             #expect(stored?.summaryBlurb == nil)
+            #expect(!changes.ids.contains(member.id), "a row the restore did not change is not announced")
         }
     }
 

@@ -57,9 +57,9 @@ extension ActiveAIQueue {
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[ChatSummaries] restored \(restored.count) from cache")
                 }
-                // The open chat's view model re-reads a row only on this notification, as after
-                // every AI write: without it the restored summary reaches the chat only at its
-                // next open (#1838).
+                // The open chat's view model re-reads a shown row's AI fields on this
+                // notification, as the other AI writers post it: without it the restored summary
+                // reaches the chat only at its next open (#1838).
                 let restoredIds = Array(restored.keys)
                 await MainActor.run {
                     for id in restoredIds {
