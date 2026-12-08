@@ -2325,11 +2325,11 @@ actor GmailProvider: EmailProvider {
                 do {
                     let raw = try await fetchAttachment(messageId: messageId, attachmentId: attId)
                     if let parsed = EmlParsing.parse(rawBytes: raw) {
-                        for (index, meta) in parsed.nested.enumerated() {
+                        for meta in parsed.nested {
                             results.append(AttachmentInfo(
                                 filename: meta.filename,
                                 contentType: meta.contentType,
-                                section: EmlParsing.nestedSection(parent: attId, index: index),
+                                section: EmlParsing.nestedSection(parent: attId, index: meta.index),
                                 size: meta.size,
                                 encoding: nil,
                                 parentEmlSection: attId

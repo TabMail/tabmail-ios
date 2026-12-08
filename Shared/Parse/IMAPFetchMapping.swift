@@ -256,11 +256,11 @@ enum IMAPFetchMapping {
                   let parsed = EmlParsing.parse(rawBytes: raw) else { continue }
             let parentSection = part.section.description
             let parentEncoding = part.encoding
-            for (index, meta) in parsed.nested.enumerated() {
+            for meta in parsed.nested {
                 out.append(AttachmentRef(
                     filename: meta.filename,
                     contentType: meta.contentType,
-                    section: EmlParsing.nestedSection(parent: parentSection, index: index),
+                    section: EmlParsing.nestedSection(parent: parentSection, index: meta.index),
                     size: meta.size,
                     encoding: parentEncoding
                 ))

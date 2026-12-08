@@ -24,8 +24,8 @@ enum EmlParsing {
         let bodyHtml: String
         /// Metadata for each attachment found inside the parsed `.eml`.
         /// Order is stable for a given byte buffer (SwiftMail preserves
-        /// MIME part ordering), so `index` is a sufficient key for later
-        /// re-lookup via `nestedBytes(rawBytes:index:)`.
+        /// MIME part ordering), so each entry's `index` is a sufficient key
+        /// for later re-lookup via `nestedBytes(rawBytes:index:)`.
         let nested: [NestedMeta]
     }
 
@@ -33,6 +33,11 @@ enum EmlParsing {
     /// Bytes are intentionally absent — providers re-fetch the parent
     /// `.eml` at tap time rather than caching bytes across the session.
     struct NestedMeta: Sendable {
+        /// The part's position among SwiftMail's attachments of the `.eml`,
+        /// the key `nestedBytes(rawBytes:index:)` reads. The signature of a
+        /// signed body is left out of `nested` but keeps its place in that
+        /// list, so the sections stored before it was left out still resolve.
+        let index: Int
         let filename: String
         let contentType: String
         let size: Int
@@ -72,8 +77,10 @@ enum EmlParsing {
             bodyHtml = ""
         }
 
-        let nested: [NestedMeta] = message.attachments.enumerated().map { (idx, part) in
-            NestedMeta(
+        // A signed body's signature is not an attachment (ios#1731).
+        let nested: [NestedMeta] = message.attachments.enumerated().compactMap { (idx, part) in
+            IMAPFetchMapping.isSignatureOfSignedBody(part) ? nil : NestedMeta(
+                index: idx,
                 filename: part.filename ?? part.suggestedFilename,
                 contentType: part.contentType.isEmpty ? "application/octet-stream" : part.contentType,
                 size: part.data?.count ?? 0

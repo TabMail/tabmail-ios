@@ -341,4 +341,61 @@ struct EmlParsingTests {
         #expect(metadata?.partSection == "uploaded-1")
         #expect(metadata?.from?.contains("rt@example.com") ?? false)
     }
+
+    // MARK: - Signed email inside an uploaded .eml (ios#1731)
+
+    /// An uploaded `.eml` whose body holds a signed part (RFC 1847) and then a
+    /// file: the signature is not listed, and the file keeps the position
+    /// `nestedBytes` reads, the one it had while the signature was listed.
+    @Test("A signed body's smime.p7s is not a nested attachment; the files keep their positions")
+    func signedBodySignatureIsNotNested() throws {
+        let rfc822 = """
+        From: signer@example.com\r
+        To: recipient@example.com\r
+        Subject: Signed\r
+        Date: Wed, 2 Oct 2025 01:50:00 +0000\r
+        MIME-Version: 1.0\r
+        Content-Type: multipart/mixed; boundary="outer"\r
+        \r
+        --outer\r
+        Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="signed"\r
+        \r
+        --signed\r
+        Content-Type: multipart/mixed; boundary="content"\r
+        \r
+        --content\r
+        Content-Type: text/plain; charset=utf-8\r
+        \r
+        signed text\r
+        --content\r
+        Content-Type: application/pdf; name="report.pdf"\r
+        Content-Disposition: attachment; filename="report.pdf"\r
+        \r
+        REPORT-PAYLOAD-BYTES\r
+        --content--\r
+        \r
+        --signed\r
+        Content-Type: application/pkcs7-signature; name="smime.p7s"\r
+        Content-Disposition: attachment; filename="smime.p7s"\r
+        \r
+        SIGNATURE-BYTES\r
+        --signed--\r
+        \r
+        --outer\r
+        Content-Type: application/octet-stream\r
+        Content-Disposition: attachment; filename="notes.bin"\r
+        \r
+        NOTES-PAYLOAD-BYTES\r
+        --outer--\r
+        """
+        let raw = Data(rfc822.utf8)
+
+        let parsed = try #require(EmlParsing.parse(rawBytes: raw))
+        #expect(parsed.nested.map(\.filename) == ["report.pdf", "notes.bin"])
+        guard parsed.nested.count == 2 else { return }
+        for (meta, payload) in zip(parsed.nested, ["REPORT-PAYLOAD-BYTES", "NOTES-PAYLOAD-BYTES"]) {
+            let bytes = try #require(EmlParsing.nestedBytes(rawBytes: raw, index: meta.index))
+            #expect(String(data: bytes, encoding: .utf8)?.contains(payload) ?? false)
+        }
+    }
 }
