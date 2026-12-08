@@ -122,6 +122,8 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
             fromAnotherFolder = found != nil
         }
         guard var cached = found else { return }
+        // Action tags are Inbox-only (ADR-IOS-078): another folder's action never reaches a row
+        // outside the Inbox, nor the copy saved under its key.
         if fromAnotherFolder && !header.isInInbox {
             cached.actionTag = nil
         }
