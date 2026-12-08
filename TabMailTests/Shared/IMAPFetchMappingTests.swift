@@ -503,13 +503,18 @@ struct IMAPFetchMappingTests {
     /// Signed-body shapes (RFC 1847, ios#1731): only the second child of a
     /// `multipart/signed` body is its signature; `expectedFiles` is the list.
     enum SignatureShape: String, CaseIterable, Sendable {
-        case signedTextOnly, signatureFileInMixedBody, signedAttachedMessage, secondContentChildOfSignedMixed
+        case signedTextOnly, signedSingleFile, signatureFileInMixedBody, signedAttachedMessage, secondContentChildOfSignedMixed
 
         var parts: [MessagePart] {
             let top = { (subtype: String) in [EnclosingMultipart(path: [], subtype: subtype)] }
             switch self {
             case .signedTextOnly:
                 return [MessagePart(sectionString: "1", contentType: "text/plain", enclosingMultiparts: top("signed")),
+                        Self.signature("2", top("signed"))]
+            case .signedSingleFile:
+                // The signed content is itself one file, the signed body's first child.
+                return [MessagePart(sectionString: "1", contentType: "application/pdf", disposition: "attachment",
+                                    filename: "report.pdf", enclosingMultiparts: top("signed")),
                         Self.signature("2", top("signed"))]
             case .signatureFileInMixedBody:
                 // A signature file someone attached, not a signature over this body.
@@ -537,7 +542,7 @@ struct IMAPFetchMappingTests {
             case .signedTextOnly: return []
             case .signatureFileInMixedBody: return ["smime.p7s"]
             case .signedAttachedMessage: return ["forwarded.eml"]
-            case .secondContentChildOfSignedMixed: return ["report.pdf"]
+            case .signedSingleFile, .secondContentChildOfSignedMixed: return ["report.pdf"]
             }
         }
 
