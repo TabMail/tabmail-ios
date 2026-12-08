@@ -60,7 +60,8 @@ Standing rules that came out of it:
    in the deleting transaction and each entry only asks the worker to judge a key again. An
    `INSERT OR REPLACE` on `messageHeader` would delete a row without firing the delete trigger
    (`recursive_triggers` is off); that path is closed by `MessageHeaderReplaceFenceTests`, not by
-   turning `recursive_triggers` on, which would change every connection's behaviour.
+   turning `recursive_triggers` on, which would change every connection's behaviour. The same fence
+   keeps v120's AI cache touch on delete (#1833, ADR-IOS-114 decision 5) firing for every removed row.
 
 **Accepted residual:** in a folder that has ever had a UIDVALIDITY reset, rfc-less attachments stay
 unopenable. `MessageHeader` carries no epoch and a retained view holds a stale snapshot, so a
