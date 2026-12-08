@@ -237,6 +237,8 @@ struct ChatSwipeReveal: ViewModifier {
     private var sign: CGFloat { edge == .trailing ? -1 : 1 }
     private var revealWidth: CGFloat { CGFloat(buttons.count) * ChatViewLayout.swipeButtonWidth }
     private var edgeButton: ChatSwipeButton? { edge == .trailing ? buttons.last : buttons.first }
+    /// Being dragged, or the open one.
+    private var inPlay: Bool { drag.offset != 0 || open.id == id }
     /// The drag is past the full-swipe point: letting go now runs the edge button.
     private var isPastFull: Bool {
         ChatSwipe.isPastFull(offset: drag.offset, sign: sign, width: width, allowsFull: allowsFullSwipe)
@@ -256,6 +258,8 @@ struct ChatSwipeReveal: ViewModifier {
     nonisolated static let iconRoom = ChatViewLayout.swipeCircleSize * (iconPeakScale - 1) / 2
 
     func body(content: Content) -> some View {
+        // Read here: the geometry transform below runs outside the view's update.
+        let inPlay = inPlay
         content
             .offset(x: drag.offset)
             .overlay(alignment: edge == .trailing ? .trailing : .leading) {
@@ -282,9 +286,13 @@ struct ChatSwipeReveal: ViewModifier {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChatSwipeOpen.space)) } action: {
-                frame = $0
-                open.moved(id, frame: $0, buttons: buttonsFrame)
+            // Only a reveal in play (dragged, or open) reports where it sits: the open one's frame is
+            // all `open` needs. Every row reporting its frame on every scroll had SwiftUI flag those
+            // actions as cycling while the chat's landing re-pinned it (ios#1792).
+            .onGeometryChange(for: CGRect?.self) { inPlay ? $0.frame(in: .named(ChatSwipeOpen.space)) : nil } action: {
+                let reported = $0 ?? .null
+                frame = reported
+                open.moved(id, frame: reported, buttons: buttonsFrame)
             }
             // Whether this reveal takes a drag is decided by `ChatSwipe.takesDrag`, from what is open
             // and where the drag starts; the back swipes wait for that decision.
