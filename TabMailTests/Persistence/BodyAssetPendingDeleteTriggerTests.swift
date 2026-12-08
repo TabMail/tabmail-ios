@@ -19,10 +19,13 @@ struct BodyAssetPendingDeleteTriggerTests {
     ]
 
     /// The other triggers on `messageHeader` at the end of the chain: v116's HTML-cache
-    /// pair (#1433), which writes only `messageHeader.htmlCachedAt` and never this list.
+    /// pair (#1433), which writes only `messageHeader.htmlCachedAt`, and v120's AI cache
+    /// touch (#1833), which writes only `messageAICache.updatedAt`; neither writes this list.
     static let otherTriggerNames: Set<String> = [
         "messageHeader_htmlCachedAtInsert",
         "messageHeader_htmlCachedAtRekey",
+        "messageHeader_touchAICacheOnDelete",
+        "messageHeader_touchAICacheOnMove",
     ]
 
     static func pending(_ db: DatabaseQueue) throws -> [String] {

@@ -4827,6 +4827,47 @@ final class AppDatabase: Sendable {
                 t.add(column: "chatExtrasJSON", .text)
             }
         }
+
+        // #1833 (ADR-IOS-114 decision 5): any movement of an email restarts its AI cache
+        // entry's orphan grace. When a header row is deleted, or its account, folder,
+        // Message-ID or Inbox state is written, the entry under the row's OLD key
+        // (`MessageAICache.cacheKey`) gets `updatedAt` = now, so the purge
+        // (`SyncEngine.runPurgeOrphanedAICache`) counts `SyncConfig.aiCacheOrphanGraceDays`
+        // from the last movement. At the database boundary so every removal and move path
+        // (sync, the phone's own moves, the notification extension, prune, resets) is covered,
+        // as v114's asset triggers are.
+        // - A safe superset: no WHEN on what changed. `UPDATE OF` these four columns fires on
+        //   every whole-record write (GRDB's `update` sets every column), which only keeps an
+        //   entry longer. It does not fire on a flag-only `updateChanges` (the catch-up's
+        //   read/flag sync) or on the `htmlCachedAt` writes of each body fetch (v116), which a
+        //   plain `AFTER UPDATE` would.
+        // - The time is GRDB's `Date` text (`yyyy-MM-dd HH:mm:ss.SSS`, UTC), so the purge's
+        //   `updatedAt < ?` compares like with like (#395, v95).
+        // - No loop: the touch writes only `messageAICache`, which has no trigger, and
+        //   `recursive_triggers` is off. An entry whose email is gone is written by nothing
+        //   (only a header row names its key), so it dies after the grace.
+        // - Two `CREATE TRIGGER`s: no data is read or written, so the migration adds no
+        //   measurable startup time.
+        migrator.registerTimedMigration(
+            "v120_touchAICacheOnHeaderMove", foreignKeyChecks: .immediate
+        ) { db in
+            try db.execute(sql: """
+                CREATE TRIGGER messageHeader_touchAICacheOnDelete
+                AFTER DELETE ON messageHeader
+                BEGIN
+                    UPDATE messageAICache SET updatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now')
+                    WHERE key = OLD.accountId || ':' || OLD.folderPath || ':' || OLD.rfc822MessageId;
+                END
+                """)
+            try db.execute(sql: """
+                CREATE TRIGGER messageHeader_touchAICacheOnMove
+                AFTER UPDATE OF accountId, folderPath, rfc822MessageId, isInInbox ON messageHeader
+                BEGIN
+                    UPDATE messageAICache SET updatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now')
+                    WHERE key = OLD.accountId || ':' || OLD.folderPath || ':' || OLD.rfc822MessageId;
+                END
+                """)
+        }
     }
 
     /// Move per-email chat turns to their thread's key (v107). Shared by the migration and its

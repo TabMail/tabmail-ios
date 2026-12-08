@@ -91,10 +91,20 @@ same AI result, kept as long as the email itself is shown.
    (IOS-AI-001). A fallback copy was chosen over a folder-free key, which needs a migration.
    **Amended 2026-12-08: the orphan grace is 30 days (was 7).** The grace runs from the entry's
    last write, and an entry whose email is still on the device is re-stamped only once it is past
-   the grace, so after a server move's Inbox removal it lasts 0 to 30 more days (0 to 7 before)
+   the grace, so after a server move's Inbox removal it lasts 0 to 30 more days (0 to 7 before; a
+   full 30 since the movement touch below)
    for the copy to arrive in a folder the app reads later; a lost entry costs one new summary;
    entries are small (a demo entry's AI text is about 270 bytes, under 0.5 KB with its key). The
    unsent chat words share the grace by design (ADR-IOS-117 decision 5), so theirs is 30 days too.
+   **Amended 2026-12-08: any movement of an email restarts its entry's grace (#1833).** Migration
+   `v120_touchAICacheOnHeaderMove` adds two triggers on `messageHeader`: when a row is deleted, or
+   its account, folder, Message-ID or Inbox state is written, the entry under the row's old key
+   gets `updatedAt` = now (GRDB's date text). The grace then counts 30 days from the last
+   movement, on every removal and move path at once. A superset by design: a whole-record write
+   that moves nothing also touches, which only keeps an entry longer. No loop: the touch writes
+   only `messageAICache`, which has no trigger, and `recursive_triggers` is off. The grace still
+   ends: only a header row names an entry's key, so an entry whose email is gone is written by
+   nothing and the purge deletes it 30 days after the last movement.
 7. **Compose's recompute writes through the identity guard (2026-11-05).**
    `ComposeView.recomputedReply` stores its reply and text message with
    `AccountManager.aiGuardedHeaderWrite`, using an `AIWriteTarget` captured from the email compose is
