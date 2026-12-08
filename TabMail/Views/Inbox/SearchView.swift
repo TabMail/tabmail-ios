@@ -606,9 +606,10 @@ struct SearchView: View {
         //
         // IT IS SOUND EVEN THOUGH THE REMOTE RESOLVE DID NOT CHECK IT. The resolve
         // (`resolveRemoteResultHeaderId`) still establishes EXISTENCE at an address
-        // and nothing more — unchanged. The witness's only consumer is
-        // `MessageDetailViewModel.markReadPermitted`, where it can REFUSE the
-        // durable mark-read and can never select, widen or nominate a target. That
+        // and nothing more — unchanged. The witness's consumers are
+        // `MessageDetailViewModel.markReadPermitted` and `openAdmits`, where it can
+        // REFUSE the durable mark-read, or on a proven different message the open
+        // itself, and can never select, widen or nominate a target. That
         // is the same direction as the local arm and the same reason neither is an
         // ADR-IOS-068 / D4 violation.
         //
@@ -622,8 +623,9 @@ struct SearchView: View {
         //    reports one loses only its mark-read-on-open. The message still opens
         //    and renders; it stays unread, which one ordinary gesture fixes.
         //    Registered as `IOS-SEARCH-003`.
-        //  • Only the mark-read is gated. A re-seated address still OPENS — refusing
-        //    to render would be a regression with no C3 payoff, per `OpenTarget`.
+        //  • A re-seated address with a PROVEN different witness opens as gone
+        //    (tabmail-ios #1171): the destination shows no other email as this
+        //    result and runs no thread effects for it.
         return .open(OpenTarget(
             headerId: resolvedHeaderId,
             provenRfc822MessageId: result.capturedRfc822MessageId,
