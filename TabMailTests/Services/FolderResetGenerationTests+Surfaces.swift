@@ -448,7 +448,7 @@ extension FolderResetGenerationTests {
                 detail.threadMessages = [shown]
             }
             /// The row the view shows for the moved email.
-            func shownRow() -> MessageHeader? {
+            @MainActor func shownRow() -> MessageHeader? {
                 view == .openedEmail ? detail.message : detail.threadMessages.first
             }
 
