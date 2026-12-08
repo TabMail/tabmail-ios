@@ -480,6 +480,15 @@ struct ExchangeProviderMockTests {
         let wholePart = AttachmentInfo(filename: "Fwd.eml", contentType: "message/rfc822", section: "2", size: 10, encoding: nil)
         let wholePartOpensSheet = AttachmentListView.opensRenderedEmail(wholePart)
         #expect(wholePartOpensSheet)
+        // An email uploaded as a file (named `.eml`, any content type) follows the same rule.
+        let nestedUpload = AttachmentInfo(filename: "Note.eml", contentType: "application/octet-stream",
+                                          section: EmlParsing.nestedSection(parent: p7mId, index: 0), size: 10, encoding: nil)
+        let wholeUpload = AttachmentInfo(filename: "Note.eml", contentType: "application/octet-stream",
+                                         section: "att-1", size: 10, encoding: nil)
+        let nestedUploadOpensSheet = AttachmentListView.opensRenderedEmail(nestedUpload)
+        let wholeUploadOpensSheet = AttachmentListView.opensRenderedEmail(wholeUpload)
+        #expect(!nestedUploadOpensSheet)
+        #expect(wholeUploadOpensSheet)
     }
 
     /// A `smime.p7m` whose bytes do not parse (`unreadable: false`, empty

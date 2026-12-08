@@ -213,8 +213,9 @@ the AI's PDF tool when no body is stored (both through `fetchBody`), the active 
 (`InboxViewModel`). Not paid by `fetchBackfillBatch` (catch-up and the backfill walk) or
 `fetchTextBodies`, which read no attachment list, nor by the extension. On top of the read: a signed
 invite (a `text/calendar` part inside the p7m) is listed with a compound section, so the render's
-on-demand ICS fetch is a second whole-p7m GET (and one more per ICS retry); and every tap or forward of
-one of its files fetches the whole p7m again, so N files cost N downloads.
+on-demand ICS fetch is a second whole-p7m GET (and one more per ICS retry); and opening or forwarding
+one of its files fetches the whole p7m again unless that file is already cached for the message, so N
+files cost up to N downloads.
 
 **Known leftovers, no code (ruled 2026-12-08):**
 - The notification service extension (`GraphAPI.messageFull`) is unchanged: a body it stages lists the

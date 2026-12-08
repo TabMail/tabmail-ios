@@ -36,7 +36,8 @@ struct AttachmentListView: View {
     /// The chat bubble's chips: the first `limit` attachments, each opening its own file by the
     /// same tap as a row, then "+N", which opens the email's card. An attached email's chip opens
     /// the card too: the chat reads no body HTML, and QuickLook has no renderer for an email, so
-    /// the card's rendered-email sheet is where it opens (ios#1733, ADR-IOS-114 decision 9).
+    /// the card's rendered-email sheet is where it opens (ios#1733, ADR-IOS-114 decision 9). Not
+    /// one with no sheet to open (`opensRenderedEmail`): that one opens as a file, as a row does.
     struct ChipStyle {
         let limit: Int
         let alignment: HorizontalAlignment
@@ -69,10 +70,10 @@ struct AttachmentListView: View {
     }
 
     /// Whether a tap opens the attached email's rendered sheet: an attached
-    /// email whose body marker exists. A marker is built only for a whole part
-    /// (`EmlMarker.build`'s `partSection`), never for an entry read out of a
-    /// parsed file (an `|eml-nested|` section), such as an attached email inside
-    /// a signed Outlook email's `smime.p7m` (ios#1822); that one opens as a file.
+    /// email listed by its whole part, the only kind a body marker is built for
+    /// (`EmlMarker.build`'s `partSection`). An entry read out of a parsed file
+    /// (an `|eml-nested|` section), such as an attached email inside a signed
+    /// Outlook email's `smime.p7m` (ios#1822), has none and opens as a file.
     nonisolated static func opensRenderedEmail(_ attachment: AttachmentInfo) -> Bool {
         (attachment.contentType.lowercased().hasPrefix("message/rfc822")
             || attachment.filename.lowercased().hasSuffix(".eml"))
