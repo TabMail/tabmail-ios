@@ -319,8 +319,10 @@ struct ChatSwipeTests {
                 "in play: dragged, or the open one")
         #expect(text.contains("let inPlay = inPlay content .offset(x: drag.offset)"),
                 "read in the body, where the transform captures it")
-        #expect(text.contains(".onGeometryChange(for: CGRect?.self) { inPlay ? $0.frame(in: .named(ChatSwipeOpen.space)) : nil } action: { let reported = $0 ?? .null frame = reported open.moved(id, frame: reported, buttons: buttonsFrame) }"),
-                "a reveal at rest reports nothing; one in play reports its frame, which the let-go opens with and the open one follows")
+        #expect(text.contains(".onGeometryChange(for: CGRect?.self) { inPlay ? $0.frame(in: .named(ChatSwipeOpen.space)) : nil } action: { let reported = $0 ?? .null"),
+                "a reveal at rest reports nothing; one in play reports its frame")
+        #expect(text.contains("#endif frame = reported open.moved(id, frame: reported, buttons: buttonsFrame) }"),
+                "the reported frame is the one the let-go opens with and the open one follows")
         #expect(Self.count("$0.frame(in: .named(ChatSwipeOpen.space)) }", in: text) == 0,
                 "no other observer reports a reveal's frame unconditionally")
         let ended = try Self.body(of: "private func ended(_ velocity: CGFloat, finished: Bool) {", in: text)

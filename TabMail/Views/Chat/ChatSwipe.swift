@@ -239,6 +239,10 @@ struct ChatSwipeReveal: ViewModifier {
     private var edgeButton: ChatSwipeButton? { edge == .trailing ? buttons.last : buttons.first }
     /// Being dragged, or the open one.
     private var inPlay: Bool { drag.offset != 0 || open.id == id }
+    #if DEBUG
+    /// Frames reported by reveals at rest, for tests: none should be (ios#1792).
+    @MainActor static var idleFrameReportsForTesting = 0
+    #endif
     /// The drag is past the full-swipe point: letting go now runs the edge button.
     private var isPastFull: Bool {
         ChatSwipe.isPastFull(offset: drag.offset, sign: sign, width: width, allowsFull: allowsFullSwipe)
@@ -292,6 +296,11 @@ struct ChatSwipeReveal: ViewModifier {
             // actions as cycling while the chat's landing re-pinned it (ios#1792).
             .onGeometryChange(for: CGRect?.self) { inPlay ? $0.frame(in: .named(ChatSwipeOpen.space)) : nil } action: {
                 let reported = $0 ?? .null
+                #if DEBUG
+                // Test seam: a frame from a reveal at rest, read from the state itself rather than
+                // `inPlay`, is a report the gate above should have held back.
+                if $0 != nil, drag.offset == 0, open.id != id { Self.idleFrameReportsForTesting += 1 }
+                #endif
                 frame = reported
                 open.moved(id, frame: reported, buttons: buttonsFrame)
             }

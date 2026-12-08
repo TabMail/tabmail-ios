@@ -5,7 +5,6 @@
 import Dispatch
 import Foundation
 import GRDB
-import OSLog
 import SwiftUI
 import Synchronization
 import Testing
@@ -1047,78 +1046,34 @@ struct ChatThreadViewLifecycleTests {
         }
     }
 
-    // SwiftUI logs "Geometry action is cycling between duplicate values" when a geometry action's
-    // value swings back and forth inside one frame. The chat logged it once per row while its landing
-    // re-pinned it through a screen resize (ios#1792), in about one run in five of a single shrink, so
-    // the resize repeats: 30 rounds leave the old code about one green run in a thousand, if the rounds
-    // are independent. The fault is read from this process's standard error, where the test run mirrors
-    // the system log (`OSLogStore` returned none of this process's entries in a hosted run). A fault of
-    // known text logged inside the window shows the capture sees faults.
-    @Test("Held at the bottom through repeated screen resizes, the chat logs no geometry cycle")
-    func resizesLogNoGeometryCycle() async throws {
-        let control = "geometry-cycle-control-\(UUID().uuidString)"
+    // SwiftUI logged "Geometry action is cycling between duplicate values" once per row while the
+    // chat's landing re-pinned it through a resize (ios#1792): every row's swipe reveal reported its
+    // frame on every offset change. The warning itself shows only in some runs (it follows the run's
+    // timing), so the test counts what caused it, a frame reported by a reveal at rest, which a
+    // reveal must not do whatever the timing.
+    @Test("Held at the bottom through screen resizes, no swipe reveal at rest reports its frame")
+    func resizesReportNoIdleSwipeFrames() async throws {
+        ChatSwipeReveal.idleFrameReportsForTesting = 0
+        defer { ChatSwipeReveal.idleFrameReportsForTesting = 0 }
         try await withPinned(unreadFrom: nil) { chat in
             let opened = try await Self.until { chat.field != nil && chat.landed && chat.belowScreen < 2 }
             #expect(opened, "control: the open lands at the bottom")
             chat.phases(.animating, .decelerating, .idle)
-            let logged = try await Self.capturingStandardError {
-                Logger(subsystem: "com.tabmail.tests", category: "geometry-cycle").fault("\(control, privacy: .public)")
-                for round in 0..<Self.resizeRounds {
-                    chat.screenShrinks(by: 120)
-                    let shrunk = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) < 852 - 100 }
-                    #expect(shrunk, "control: round \(round), the screen shrinks and the chat ends at the bottom: \(chat.belowScreen)")
-                    chat.screenGrows(by: 120)
-                    let grown = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) > 852 - 100 }
-                    #expect(grown, "control: round \(round), the screen grows back and the chat ends at the bottom: \(chat.belowScreen)")
-                }
+            for round in 0..<Self.resizeRounds {
+                chat.screenShrinks(by: 120)
+                let shrunk = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) < 852 - 100 }
+                #expect(shrunk, "control: round \(round), the screen shrinks and the chat ends at the bottom: \(chat.belowScreen)")
+                chat.screenGrows(by: 120)
+                let grown = try await Self.until { chat.belowScreen < 2 && (chat.scroll?.bounds.height ?? 0) > 852 - 100 }
+                #expect(grown, "control: round \(round), the screen grows back and the chat ends at the bottom: \(chat.belowScreen)")
             }
-            let seen = Self.lines(containing: control, in: logged)
-            #expect(seen == 1, "control: the capture sees this process's faults")
-            let cycles = Self.lines(containing: "Geometry action is cycling between duplicate values", in: logged)
-            #expect(cycles == 0, "SwiftUI logged \(cycles) geometry cycles")
+            let idle = ChatSwipeReveal.idleFrameReportsForTesting
+            #expect(idle == 0, "swipe reveals at rest reported \(idle) frames")
         }
     }
 
-    /// How many shrink-and-grow rounds the geometry-cycle test runs.
-    private static let resizeRounds = 30
-
-    /// What this process writes to standard error while `body` runs. A reader drains the pipe as it
-    /// fills, so no writer blocks, and the text goes back to the real standard error afterwards, so the
-    /// run's log keeps it.
-    private static func capturingStandardError(_ body: () async throws -> Void) async throws -> String {
-        let pipe = Pipe()
-        let readEnd = pipe.fileHandleForReading
-        let reader = Task.detached { () -> Data in
-            await withCheckedContinuation { done in
-                DispatchQueue.global().async { done.resume(returning: readEnd.readDataToEndOfFile()) }
-            }
-        }
-        fflush(nil)
-        let saved = dup(STDERR_FILENO)
-        dup2(pipe.fileHandleForWriting.fileDescriptor, STDERR_FILENO)
-        func restore() throws {
-            fflush(nil)
-            dup2(saved, STDERR_FILENO)
-            close(saved)
-            try pipe.fileHandleForWriting.close()
-        }
-        do {
-            try await body()
-        } catch {
-            try restore()
-            _ = await reader.value
-            throw error
-        }
-        try restore()
-        let data = await reader.value
-        FileHandle.standardError.write(data)
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// How many lines of `text` contain `needle`.
-    private static func lines(containing needle: String, in text: String) -> Int {
-        text.split(whereSeparator: \.isNewline).filter { $0.contains(needle) }.count
-    }
+    /// How many shrink-and-grow rounds the idle-frame test runs.
+    private static let resizeRounds = 3
 
     @Test("Opened at the Unread line, the line stays where it landed through programmatic phases and late heights")
     func unreadLandingKeepsItsAnchor() async throws {
