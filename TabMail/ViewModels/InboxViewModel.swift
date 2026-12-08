@@ -43,8 +43,11 @@ final class InboxViewModel {
     /// reset in between and pin that the stamp predates the read.
     static var afterStampBeforeFullReadForTesting: (@MainActor () async -> Void)?
 
-    /// Test-only interleaving seam: fires in `flushAIBatch` after its by-id read
-    /// and before the apply, so a test can land a reset during the read.
+    /// Test-only interleaving seams around `flushAIBatch`'s by-id read: the
+    /// first fires after its stamp is taken and before the read, the second
+    /// after the read and before the apply, so a test can land a reset during
+    /// the read and pin that the stamp predates it.
+    static var afterStampBeforeAIBatchReadForTesting: (@MainActor () async -> Void)?
     static var afterAIBatchReadForTesting: (@MainActor () async -> Void)?
 
     #endif
@@ -759,6 +762,9 @@ final class InboxViewModel {
         // reload can meanwhile raise the list's stamp, so the old email's row
         // must not be applied under it.
         let readStamp = FolderResetGeneration.current()
+        #if DEBUG
+        await Self.afterStampBeforeAIBatchReadForTesting?()
+        #endif
         let freshHeaders: [String: MessageHeader] = (try? await AppDatabase.rawPool.read { db in
             var result: [String: MessageHeader] = [:]
             for id in ids {

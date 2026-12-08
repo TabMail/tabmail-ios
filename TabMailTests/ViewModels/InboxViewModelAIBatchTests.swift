@@ -166,6 +166,7 @@ struct InboxViewModelAIBatchTests {
     @MainActor func resetDuringTheReadRereadsOnce() async throws {
         let (pool, folder, dir, previous) = try makeTestDB()
         defer {
+            InboxViewModel.afterStampBeforeAIBatchReadForTesting = nil
             InboxViewModel.afterAIBatchReadForTesting = nil
             AppDatabase.shared.withLock { $0 = previous }
             TestDatabaseTeardown.retire(pool: pool, directory: dir)
@@ -181,11 +182,17 @@ struct InboxViewModelAIBatchTests {
         try writeSnippetAndTag(pool, headerId: targetId, snippet: "Shown email, summarized", tag: .reply)
         let reads = Mutex(0)
         let folderId = folder.id
-        InboxViewModel.afterAIBatchReadForTesting = {
+        // The first read starts after its stamp and after the reset, while the
+        // database still holds the shown email, so it reads the shown email: a
+        // stamp taken after the read would not see the reset.
+        InboxViewModel.afterStampBeforeAIBatchReadForTesting = {
             let read = reads.withLock { count -> Int in count += 1; return count }
-            guard read == 1 else { return }
-            // During the first read: a reset re-seats a different email at the id
-            // and the list's full reload shows it under the newer stamp.
+            if read == 1 { FolderResetGeneration.recordReset(folderId: folderId) }
+        }
+        InboxViewModel.afterAIBatchReadForTesting = {
+            guard reads.withLock({ $0 }) == 1 else { return }
+            // Then the resync re-seats a different email at the id and the
+            // list's full reload shows it under the newer stamp.
             _ = try? await pool.write { db in
                 guard var msg = try MessageHeader.fetchOne(db, key: targetId) else { return }
                 msg.snippet = "Re-seated email"
@@ -193,7 +200,6 @@ struct InboxViewModelAIBatchTests {
                 msg.tagSortOrder = ActionTag.archive.sortOrder
                 try msg.save(db)
             }
-            FolderResetGeneration.recordReset(folderId: folderId)
             await vm.reloadMessages()
         }
         NotificationCenter.default.post(name: .messageDataDidChange, object: targetId)
