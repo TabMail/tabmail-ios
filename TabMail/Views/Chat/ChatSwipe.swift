@@ -258,7 +258,8 @@ struct ChatSwipeReveal: ViewModifier {
     nonisolated static let iconRoom = ChatViewLayout.swipeCircleSize * (iconPeakScale - 1) / 2
 
     func body(content: Content) -> some View {
-        // Read here: the geometry transform below runs outside the view's update.
+        // Read here, not in the frame transform below: that transform is `@Sendable` and nonisolated,
+        // so it cannot read the view's state, and only a read in the body follows `open.id`.
         let inPlay = inPlay
         content
             .offset(x: drag.offset)

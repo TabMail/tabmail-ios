@@ -1049,10 +1049,14 @@ struct ChatThreadViewLifecycleTests {
 
     // SwiftUI logs "Geometry action is cycling between duplicate values" when a geometry action's
     // value swings back and forth inside one frame. The chat logged it once per row while its landing
-    // re-pinned it through a screen resize (ios#1792), in about one run in five, so the resize repeats.
+    // re-pinned it through a screen resize (ios#1792), in about one run in five of a single shrink, so
+    // the resize repeats: 30 rounds leave the old code about one green run in a thousand, if the rounds
+    // are independent. A fault of known text logged inside the window shows the reader sees faults.
     @Test("Held at the bottom through repeated screen resizes, the chat logs no geometry cycle")
     func resizesLogNoGeometryCycle() async throws {
         let started = Date()
+        let control = "geometry-cycle-control-\(UUID().uuidString)"
+        Logger(subsystem: "com.tabmail.tests", category: "geometry-cycle").fault("\(control, privacy: .public)")
         try await withPinned(unreadFrom: nil) { chat in
             #expect(try await Self.until { chat.field != nil && chat.landed && chat.belowScreen < 2 }, "control: the open lands at the bottom")
             chat.phases(.animating, .decelerating, .idle)
@@ -1065,19 +1069,20 @@ struct ChatThreadViewLifecycleTests {
                         "control: round \(round), the screen grows back and the chat ends at the bottom: \(chat.belowScreen)")
             }
         }
-        let cycles = try Self.geometryCycleFaults(since: started)
+        #expect(try Self.faults(containing: control, since: started) == 1, "control: the log reader sees this process's faults")
+        let cycles = try Self.faults(containing: "Geometry action is cycling between duplicate values", since: started)
         #expect(cycles == 0, "SwiftUI logged \(cycles) geometry cycles")
     }
 
     /// How many shrink-and-grow rounds the geometry-cycle test runs.
-    private static let resizeRounds = 8
+    private static let resizeRounds = 30
 
-    /// SwiftUI's geometry-cycle faults this process logged since `date`, read from its own log.
-    private static func geometryCycleFaults(since date: Date) throws -> Int {
+    /// How many entries containing `text` this process logged since `date`, read from its own log.
+    private static func faults(containing text: String, since date: Date) throws -> Int {
         let store = try OSLogStore(scope: .currentProcessIdentifier)
         return try store.getEntries(at: store.position(date: date))
             .compactMap { $0 as? OSLogEntryLog }
-            .filter { $0.date >= date && $0.composedMessage.contains("Geometry action is cycling between duplicate values") }
+            .filter { $0.date >= date && $0.composedMessage.contains(text) }
             .count
     }
 
