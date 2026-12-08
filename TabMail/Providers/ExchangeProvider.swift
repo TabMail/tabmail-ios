@@ -399,11 +399,11 @@ actor ExchangeProvider: EmailProvider {
                                 bodyHtml: parsed.bodyHtml
                             )
                             htmlBody = (htmlBody ?? "") + markerHtml
-                            for (index, meta) in parsed.nested.enumerated() {
+                            for meta in parsed.nested {
                                 attachments.append(AttachmentInfo(
                                     filename: meta.filename,
                                     contentType: meta.contentType,
-                                    section: EmlParsing.nestedSection(parent: att.id, index: index),
+                                    section: EmlParsing.nestedSection(parent: att.id, index: meta.index),
                                     size: meta.size,
                                     encoding: nil,
                                     parentEmlSection: att.id

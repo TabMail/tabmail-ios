@@ -211,6 +211,56 @@ struct GmailParseTests {
         #expect(GmailParse.parseMessage(json)?.hasAttachments == false)
     }
 
+    /// A signed email (RFC 1847, ios#1731): `multipart/signed` whose first child is
+    /// the content and whose second is the S/MIME signature `smime.p7s`.
+    private func signedMessage(content: [String: Any]) -> [String: Any] {
+        [
+            "id": "m1", "internalDate": "1700000000000",
+            "payload": [
+                "mimeType": "multipart/signed",
+                "headers": [],
+                "parts": [
+                    content,
+                    ["partId": "1", "mimeType": "application/pkcs7-signature", "filename": "smime.p7s",
+                     "body": ["attachmentId": "sig-att", "size": 1373]],
+                ],
+            ],
+        ]
+    }
+
+    @Test("A signed email lists the signed content's PDF and not smime.p7s (ios#1731)")
+    func signedEmailListsContentFilesOnly() {
+        let json = signedMessage(content: [
+            "partId": "0", "mimeType": "multipart/mixed",
+            "parts": [
+                ["partId": "0.0", "mimeType": "text/plain", "filename": "", "body": ["size": 10]],
+                ["partId": "0.1", "mimeType": "application/pdf", "filename": "report.pdf",
+                 "body": ["attachmentId": "pdf-att", "size": 2048]],
+            ],
+        ])
+        #expect(GmailParse.extractAttachmentRefs(from: json).map(\.filename) == ["report.pdf"])
+        #expect(GmailParse.parseMessage(json)?.hasAttachments == true)
+    }
+
+    @Test("A signed email with no files has no paperclip (ios#1731)")
+    func signedTextOnlyHasNoAttachments() {
+        let json = signedMessage(content: [
+            "partId": "0", "mimeType": "text/plain", "filename": "", "body": ["size": 10],
+        ])
+        #expect(GmailParse.extractAttachmentRefs(from: json).isEmpty)
+        #expect(GmailParse.parseMessage(json)?.hasAttachments == false)
+    }
+
+    @Test("A signature file attached to a mixed body stays an attachment")
+    func signatureFileInMixedBodyStaysAFile() {
+        var json = signedMessage(content: ["partId": "0", "mimeType": "text/plain", "filename": ""])
+        var payload = json["payload"] as! [String: Any]
+        payload["mimeType"] = "multipart/mixed"
+        json["payload"] = payload
+        #expect(GmailParse.extractAttachmentRefs(from: json).map(\.filename) == ["smime.p7s"])
+        #expect(GmailParse.parseMessage(json)?.hasAttachments == true)
+    }
+
     @Test("hasAttachments walks nested parts")
     func hasAttachmentsNested() {
         let json: [String: Any] = [

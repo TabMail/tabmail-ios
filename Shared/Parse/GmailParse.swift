@@ -265,9 +265,9 @@ enum GmailParse {
 
     // MARK: - Helpers
 
-    /// Matches the legacy `GmailProvider.hasAttachmentParts` semantics:
-    /// true if ANY part (recursively) has a non-empty filename OR has
-    /// `text/calendar` mime type. Gmail attaches `attachmentId` to many
+    /// True if any part `walkParts` visits has a non-empty filename OR has
+    /// `text/calendar` mime type; `walkParts` skips the signature of a signed
+    /// body (`isSignedBody`), as IMAP does. Gmail attaches `attachmentId` to many
     /// parts (including large bodies), so checking attachmentId is too
     /// aggressive — we keep the original filename-or-calendar rule.
     private static func hasAttachments(_ payload: [String: Any]) -> Bool {
@@ -354,9 +354,25 @@ enum GmailParse {
     private static func walkParts(_ part: [String: Any], visit: ([String: Any]) -> Void) {
         visit(part)
         if let parts = part["parts"] as? [[String: Any]] {
-            for p in parts { walkParts(p, visit: visit) }
+            let signed = isSignedBody(part["mimeType"] as? String)
+            for (index, p) in parts.enumerated() where !(signed && index == signatureIndex) {
+                walkParts(p, visit: visit)
+            }
         }
     }
+
+    /// Whether a part is a `multipart/signed` body. Its child at `signatureIndex`
+    /// is the signature over the first (RFC 1847), such as S/MIME's `smime.p7s`
+    /// or PGP/MIME's `signature.asc`: it belongs to the signing, not the content,
+    /// so no walk lists it as an attachment, while the signed content's own files
+    /// are listed as for an unsigned email. Thunderbird's MIME tree does not name
+    /// it either. `IMAPFetchMapping.isSignatureOfSignedBody` is the IMAP side.
+    static func isSignedBody(_ mimeType: String?) -> Bool {
+        (mimeType ?? "").lowercased().hasPrefix("multipart/signed")
+    }
+
+    /// The zero-based index of a `multipart/signed` body's signature child.
+    static let signatureIndex = 1
 
     /// Decode Gmail's URL-safe base64 (no padding) to a UTF-8 string.
     static func decodeBase64URL(_ b64url: String) -> String? {

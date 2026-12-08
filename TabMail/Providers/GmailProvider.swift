@@ -2068,8 +2068,9 @@ actor GmailProvider: EmailProvider {
         return (match.id, match.name)
     }
 
-    /// Recursively check all MIME parts for attachments.
-    /// Matches IMAP logic: explicit attachment disposition, files not inline, or text/calendar.
+    /// Recursively check all MIME parts for a filename or text/calendar.
+    /// Has no production caller (the paperclip comes from `GmailParse.parseMessage`),
+    /// and does not leave out a signed body's signature as that path does.
     static func hasAttachmentParts(_ parts: [GmailPart]?) -> Bool {
         guard let parts else { return false }
         for part in parts {
@@ -2324,11 +2325,11 @@ actor GmailProvider: EmailProvider {
                 do {
                     let raw = try await fetchAttachment(messageId: messageId, attachmentId: attId)
                     if let parsed = EmlParsing.parse(rawBytes: raw) {
-                        for (index, meta) in parsed.nested.enumerated() {
+                        for meta in parsed.nested {
                             results.append(AttachmentInfo(
                                 filename: meta.filename,
                                 contentType: meta.contentType,
-                                section: EmlParsing.nestedSection(parent: attId, index: index),
+                                section: EmlParsing.nestedSection(parent: attId, index: meta.index),
                                 size: meta.size,
                                 encoding: nil,
                                 parentEmlSection: attId
@@ -2361,9 +2362,12 @@ actor GmailProvider: EmailProvider {
     /// marked as "inside the .eml" — `AttachmentListView` filters them out of
     /// the top-level list and `EmlAttachmentPreview` surfaces them inside the
     /// .eml's preview, matching the IMAP path.
-    private func extractAttachments(from parts: [GmailPart], parentEmlSection: String? = nil) -> [AttachmentInfo] {
+    /// `inSignedBody`: `parts` are the children of a `multipart/signed` body,
+    /// whose signature child is skipped (`GmailParse.isSignedBody`).
+    private func extractAttachments(from parts: [GmailPart], parentEmlSection: String? = nil,
+                                    inSignedBody: Bool = false) -> [AttachmentInfo] {
         var attachments: [AttachmentInfo] = []
-        for part in parts {
+        for (index, part) in parts.enumerated() where !(inSignedBody && index == GmailParse.signatureIndex) {
             if let filename = part.filename, !filename.isEmpty,
                let mimeType = part.mimeType,
                let body = part.body,
@@ -2389,7 +2393,8 @@ actor GmailProvider: EmailProvider {
                 } else {
                     childParent = parentEmlSection
                 }
-                attachments.append(contentsOf: extractAttachments(from: nested, parentEmlSection: childParent))
+                attachments.append(contentsOf: extractAttachments(
+                    from: nested, parentEmlSection: childParent, inSignedBody: GmailParse.isSignedBody(part.mimeType)))
             }
         }
         return attachments

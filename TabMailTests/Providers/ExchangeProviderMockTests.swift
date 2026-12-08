@@ -273,8 +273,12 @@ struct ExchangeProviderMockTests {
 
     // MARK: - Test 2.5: file-uploaded .eml (filename-based, fileAttachment)
 
-    @Test("fetchMessage + fetchAttachment round-trip for file-uploaded .eml with nested PDF")
-    func fileUploadedEmlEndToEnd() async throws {
+    /// `signed`: the `.eml` body is a signed part, so its `smime.p7s` comes before
+    /// the PDF among SwiftMail's attachments; it is not listed, and the PDF keeps
+    /// the position `nestedBytes` reads (ios#1731).
+    @Test("fetchMessage + fetchAttachment round-trip for file-uploaded .eml with nested PDF",
+          arguments: [false, true])
+    func fileUploadedEmlEndToEnd(signed: Bool) async throws {
         FakeHTTP.reset()
         defer { FakeHTTP.reset() }
 
@@ -286,25 +290,12 @@ struct ExchangeProviderMockTests {
         // as base64 inside the .eml (RFC 2045) so EMLParser's own
         // transfer-decoding gets exercised too.
         let pdfPayloadText = "%%SYNTHETIC-PDF-BYTES%%"
-        let innerRfc822 = """
-        From: Uploaded <uploaded@example.com>\r
-        To: Me <me@example.com>\r
-        Subject: ENVELOPE SUBJECT\r
-        Date: Wed, 2 Oct 2025 01:50:00 +0000\r
-        MIME-Version: 1.0\r
-        Content-Type: multipart/mixed; boundary="inner-b"\r
-        \r
-        --inner-b\r
-        Content-Type: text/html; charset=utf-8\r
-        \r
-        <p>INNER BODY</p>\r
-        --inner-b\r
-        Content-Type: application/pdf\r
-        Content-Disposition: attachment; filename="nested-report.pdf"\r
-        \r
-        \(pdfPayloadText)\r
-        --inner-b--\r
-        """
+        let innerRfc822 = SignedEmlFixture.message(
+            headers: "From: Uploaded <uploaded@example.com>\r\nTo: Me <me@example.com>\r\n"
+                + "Subject: ENVELOPE SUBJECT\r\nDate: Wed, 2 Oct 2025 01:50:00 +0000",
+            bodyPart: "Content-Type: text/html; charset=utf-8\r\n\r\n<p>INNER BODY</p>",
+            filePart: "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"nested-report.pdf\"\r\n\r\n\(pdfPayloadText)",
+            signed: signed)
         let innerBytes = Data(innerRfc822.utf8)
 
         // Graph message with hasAttachments=true, then one fileAttachment
@@ -374,11 +365,12 @@ struct ExchangeProviderMockTests {
         #expect(topLevel != nil)
         #expect(topLevel?.parentEmlSection == nil)
 
+        #expect(!info.attachments.contains { $0.filename == "smime.p7s" })
         let nested = info.attachments.first { $0.filename == "nested-report.pdf" }
         let pdfAtt = try #require(nested)
         #expect(pdfAtt.parentEmlSection == emlAttId)
         #expect(pdfAtt.contentType == "application/pdf")
-        let expectedCompound = EmlParsing.nestedSection(parent: emlAttId, index: 0)
+        let expectedCompound = EmlParsing.nestedSection(parent: emlAttId, index: SignedEmlFixture.fileIndex(signed: signed))
         #expect(pdfAtt.section == expectedCompound)
 
         // === Part 2: fetchAttachment compound path returns nested bytes ===

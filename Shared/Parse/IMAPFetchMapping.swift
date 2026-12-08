@@ -152,8 +152,21 @@ enum IMAPFetchMapping {
             let isExplicitAttachment = disposition == "attachment"
             let hasFileNotInline = hasFilename && disposition != "inline" && !isRelatedPartNamedByContentID(part)
             let isCalendar = ct.hasPrefix("text/calendar")
-            return isExplicitAttachment || hasFileNotInline || isCalendar
+            return (isExplicitAttachment || hasFileNotInline || isCalendar) && !isSignatureOfSignedBody(part)
         }
+    }
+
+    /// Whether `part` is the signature of a `multipart/signed` body: its second
+    /// child (RFC 1847), the control part that signs the first, such as S/MIME's
+    /// `smime.p7s` or PGP/MIME's `signature.asc`. It belongs to the signing, not
+    /// the content, so it is never listed as an attachment; the files of the
+    /// signed content (the first child, at any depth) are listed as for an
+    /// unsigned email. Thunderbird's MIME tree does not name it either.
+    static func isSignatureOfSignedBody(_ part: MessagePart) -> Bool {
+        let components = part.section.components
+        guard components.last == 2 else { return false }
+        let parentPath = Array(components.dropLast())
+        return part.enclosingMultiparts.contains { $0.subtype == "signed" && $0.path == parentPath }
     }
 
     /// Whether `part` is an image of a `multipart/related` body, has no
@@ -218,7 +231,7 @@ enum IMAPFetchMapping {
             // disposition or filename — Outlook often omits both.
             let isCalendar = ct.hasPrefix("text/calendar")
             let isAttachment = isExplicitAttachment || hasFileNotInline || isCalendar
-            guard isAttachment else { return nil }
+            guard isAttachment, !isSignatureOfSignedBody(part) else { return nil }
             let filename = part.filename ?? part.suggestedFilename
             return AttachmentRef(
                 filename: filename,
@@ -243,11 +256,11 @@ enum IMAPFetchMapping {
                   let parsed = EmlParsing.parse(rawBytes: raw) else { continue }
             let parentSection = part.section.description
             let parentEncoding = part.encoding
-            for (index, meta) in parsed.nested.enumerated() {
+            for meta in parsed.nested {
                 out.append(AttachmentRef(
                     filename: meta.filename,
                     contentType: meta.contentType,
-                    section: EmlParsing.nestedSection(parent: parentSection, index: index),
+                    section: EmlParsing.nestedSection(parent: parentSection, index: meta.index),
                     size: meta.size,
                     encoding: parentEncoding
                 ))
