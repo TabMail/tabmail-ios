@@ -54,7 +54,8 @@ chat's field, also after the app is closed.
    newest words of a key winning, so Back and an immediate reopen never race the disk.
 5. **Lifetime: the thread's AI data rule.** A thread's words stay while any email of that thread (its
    account, its thread id: `ChatThreadKey.memberSQL`) is on the device. A row whose thread no
-   maintenance pass has seen with an email for `SyncConfig.aiCacheOrphanGraceDays` is deleted; every pass
+   maintenance pass has seen with an email for `SyncConfig.aiCacheOrphanGraceDays` (30 days since
+   2026-12-08, when the AI cache's grace went from 7 to 30, ADR-IOS-114) is deleted; every pass
    first re-stamps the rows whose thread still has an email (`ChatFieldWords.restampLive`, one row at a
    time as the AI cache re-stamps its kept entries, so no statement binds more than one key and no
    number of rows meets SQLite's bound-variable limit; 2026-11-22, later), so emails briefly gone (a UIDVALIDITY resync re-walking, a

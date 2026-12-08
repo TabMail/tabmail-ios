@@ -105,9 +105,9 @@ struct SyncConfigConstantsTests {
         #expect(SyncConfig.bodyCacheRecentPerFolder == 50)
     }
 
-    @Test("aiCacheOrphanGraceDays is 7")
+    @Test("aiCacheOrphanGraceDays is 30")
     func aiCacheOrphanGraceDaysValue() {
-        #expect(SyncConfig.aiCacheOrphanGraceDays == 7)
+        #expect(SyncConfig.aiCacheOrphanGraceDays == 30)
     }
 
     @Test("maxInlineImages is 20")
