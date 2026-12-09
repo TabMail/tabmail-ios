@@ -846,5 +846,9 @@ parent is proven to be another email (`Draft.replyTargetAddressVerdict` is `.mis
 provider id and epoch), the compose takes a key of its own, exactly as for a held row, and the old draft
 stays in Drafts. Only a key built from the email's own address is checked: a Message-ID key names the same
 email in any folder, so a different UID there is that email after a move. An unknown stored address or
-epoch is no proof and keeps the key. The parent-key formula moved from `ComposeView` to
-`ComposeDraftKey.parentKey(of:)`.
+epoch is no proof and keeps the key. A UID names a message only within its folder, and two folders can
+share a UIDVALIDITY, so for a numeric UID a row whose `replyToId` names another header is also another
+email's (Gmail and Outlook ids are not numeric: one message can sit under several label rows). The
+parent-key formula moved from `ComposeView` to `ComposeDraftKey.parentKey(of:)`. While another email's
+row sits at the per-email key, each Reply on the new email takes another key of its own; its earlier
+draft reopens from Drafts.

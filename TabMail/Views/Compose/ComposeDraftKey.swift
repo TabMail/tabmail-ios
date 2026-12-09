@@ -54,6 +54,11 @@ enum ComposeDraftKey {
     /// (`Draft.replyTargetAddressVerdict`), so such a row keeps the key, as before.
     nonisolated private static func savedDraftNamesAnotherParent(draftId: String, reply: MessageHeader, db: Database) throws -> Bool {
         guard reply.stableId == reply.messageId, let saved = try Draft.fetchOne(db, key: draftId) else { return false }
+        // A UID names a message only within its folder, and two folders can share a
+        // UIDVALIDITY; the folder is in the row's `replyToId`, not in its stamp. Gmail
+        // and Outlook ids are not numeric: one of their messages can sit under several
+        // header rows (one per label), so their `replyToId` is no proof of another email.
+        if UInt32(reply.messageId) != nil, let parentId = saved.replyToId, parentId != reply.id { return true }
         // `isEpochAddressed` only splits `.confirmed` from `.unverifiable`; `.mismatch`
         // does not depend on it, so the account row is not read.
         return Draft.replyTargetAddressVerdict(
