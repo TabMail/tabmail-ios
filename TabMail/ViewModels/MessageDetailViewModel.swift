@@ -1327,6 +1327,28 @@ final class MessageDetailViewModel {
         return false
     }
 
+    /// Whether a re-read of the opened email may show `header` (tabmail-ios #1507):
+    /// the body poll's and `loadBody`'s re-reads after a body fetch, and pull to
+    /// refresh's header resolve. Besides the open's own witness (`openAdmits`), the
+    /// email the screen shows must not refuse the row stored under its id
+    /// (`storedRowIsShownMessage`, #1138's witness): after a mailbox reset a
+    /// different email can be stored there, and the body these re-reads publish
+    /// with it was fetched under that id too, so it is that email's body. The
+    /// caller then shows the open as gone (`refuseOpen`); opening it again from the
+    /// list recovers. The shown email's witness is checked only against a row with
+    /// its own id: a reset re-seats the same id, while a different id is a row the
+    /// view followed through a move, whose epoch belongs to another folder and
+    /// proves nothing. No shown email, or one with no witness, never refuses.
+    private func rereadAdmits(_ header: MessageHeader) -> Bool {
+        guard openAdmits(header) else { return false }
+        guard let held = message, held.id == header.id else { return true }
+        if storedRowIsShownMessage(held: held, stored: header) { return true }
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[DetailRender] re-read REFUSED the open \(header.id.prefix(40)): the row stored under its id is a different message than the one shown (#1507)")
+        }
+        return false
+    }
+
     /// Field-level preserve for a locally-moved thread bubble
     /// (`localMovePins`). While the move op is in flight (pin present
     /// — see `completeLocalMove` for the window's exact bounds) the DB row
@@ -1733,7 +1755,7 @@ final class MessageDetailViewModel {
                             return (body, header)
                         }
                         guard !self.isRefetchingBody, !self.openRefused, let freshBody else { return false }
-                        if let freshHeader, !self.openAdmits(freshHeader) {
+                        if let freshHeader, !self.rereadAdmits(freshHeader) {
                             self.refuseOpen()
                             return true
                         }
@@ -2256,7 +2278,7 @@ final class MessageDetailViewModel {
                 return header
             }
             guard !openRefused else { return }
-            if let postFetchHeader, !openAdmits(postFetchHeader) {
+            if let postFetchHeader, !rereadAdmits(postFetchHeader) {
                 refuseOpen()
                 return
             }
@@ -2348,7 +2370,7 @@ final class MessageDetailViewModel {
                 return msg
             }
             guard var msg = read else { return nil }
-            guard openAdmits(msg) else {
+            guard rereadAdmits(msg) else {
                 refuseOpen()
                 return nil
             }
