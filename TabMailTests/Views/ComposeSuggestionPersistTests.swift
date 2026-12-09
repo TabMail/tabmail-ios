@@ -971,6 +971,90 @@ struct ComposeSuggestionPersistTests {
         #expect(afterControl.cachedReply == "control")
     }
 
+    /// The re-key the sync posts when a renumbering gives the email a new UID (the UID repair,
+    /// `SyncEngine` full sync): matched by its Message-ID, so no provider authority and no epoch.
+    private func renumberingRekey(from held: MessageHeader, to renumbered: MessageHeader) -> HeaderRekeyRecord {
+        HeaderRekeyRecord(
+            oldHeaderId: held.id, newHeaderId: renumbered.id,
+            newProviderMessageId: renumbered.messageId, carriesProviderAuthority: false)
+    }
+
+    /// The card was open while the email's folder was renumbered: the sync moved the email to a new
+    /// row and posted the re-key, and another email took the old number. The card's AI follows the
+    /// re-key, so its suggestion is read and stored on the email's new row, and never on the email
+    /// now at the old address.
+    @Test("After a renumbering the card's AI follows the email's re-key to its new row, never to the email at the old address", arguments: epochProviders)
+    func aiFollowsTheRenumberedEmailToItsNewRow(provider: AccountProvider) async throws {
+        let db = try epochFixture(provider, folderEpoch: 222)
+        let held = header(rfc822: "x@example.com", epoch: 111)
+        let renumbered = header(rfc822: "x@example.com", epoch: 222, uid: "9")
+        let other = replacement(rfc822: "y@example.com", epoch: 222)
+        try await db.write { db in
+            try renumbered.insert(db)
+            try other.insert(db)
+        }
+        #expect(other.id == held.id, "setup: another email sits at the reply's old address")
+
+        let followed = ComposeDraftGuards.following(held, rekeys: [renumberingRekey(from: held, to: renumbered)])
+        #expect(followed.id == renumbered.id)
+
+        // The reads: the stored suggestion and the edit's context come from the new row.
+        let shown = try storedSuggestionAtOpen(for: followed, in: db)
+        #expect(shown?.body == Self.earlier, "the email's own suggestion, read on its new row")
+        let context = try await db.read { try ComposeEditContext.relatedBodyText(of: followed, db: $0) }
+        #expect(context != nil, "an edit's context is read on the new row, not refused")
+
+        // The write: an edit is stored on the new row; the email at the old address keeps its own.
+        let outcome = await ComposeView.writeOverCurrent(
+            ReplyResult(body: "my edit", textMessage: nil, changeCommand: nil), replyTo: followed, db: db)
+        #expect(outcome == .written)
+        #expect(try row(db, renumbered.id).cachedReply == "my edit")
+        #expect(try row(db, other.id).cachedReply == Self.replacementsOwn, "the edit landed on the email now at the old address")
+    }
+
+    @Test("Following re-keys changes only the identity fields, follows a chain in order and ignores other rows")
+    func followingAppliesOnlyTheEmailsOwnRekeys() {
+        let held = header(rfc822: "x@example.com", epoch: 111)
+        let first = header(rfc822: "x@example.com", epoch: nil, uid: "9")
+        let last = header(rfc822: "x@example.com", epoch: 333, uid: "12")
+        let unrelated = HeaderRekeyRecord(oldHeaderId: "acc1:other:3", newHeaderId: "acc1:other:4", newProviderMessageId: "4")
+
+        #expect(ComposeDraftGuards.following(held, rekeys: []) == held)
+        #expect(ComposeDraftGuards.following(held, rekeys: [unrelated]) == held, "a re-key of another row changes nothing")
+
+        let chain = [
+            renumberingRekey(from: held, to: first),
+            unrelated,
+            HeaderRekeyRecord(oldHeaderId: first.id, newHeaderId: last.id, newProviderMessageId: "12", newObservedUidValidity: 333),
+        ]
+        let followed = ComposeDraftGuards.following(held, rekeys: chain)
+        #expect(followed.id == last.id)
+        #expect(followed.messageId == "12")
+        #expect(followed.observedUidValidity == 333)
+        #expect(followed.rfc822MessageId == held.rfc822MessageId && followed.subject == held.subject
+                && followed.accountId == held.accountId && followed.folderId == held.folderId,
+                "only the identity fields a re-key changes")
+
+        // Out of order, the second re-key names a row the email has not reached yet: it is not applied.
+        let reversed = ComposeDraftGuards.following(held, rekeys: [chain[2], chain[0]])
+        #expect(reversed.id == first.id)
+    }
+
+    /// Backstop for the view wiring no test can drive (a hosted card takes no posted move): the
+    /// card keeps the re-keys of its AI email's row as they are posted, and its AI email follows them.
+    @Test("The card keeps its AI email's posted re-keys and its AI email follows them")
+    func cardFollowsItsAIEmailsPostedRekeys() throws {
+        let source = try composeSource()
+        #expect(source.contains(
+            ".onReceive(NotificationCenter.default.publisher(for: Notification.Name.mailPointersMoved)) { followAIReplyEmail($0) }"))
+        let follow = try functionBody("private func followAIReplyEmail(", before: "\n    }\n", in: source)
+        #expect(follow.contains("guard let moves = MailPointerMoves.posted(in: notification), let email = aiReplyEmail,"))
+        #expect(follow.contains("let record = moves.row(movedFrom: email.id) else { return }"),
+                "only a re-key of the row the AI email is at now")
+        #expect(follow.contains("aiReplyEmailRekeys.append(record)"))
+        #expect(source.components(separatedBy: "aiReplyEmailRekeys.append(").count == 2, "one writer of the kept re-keys")
+    }
+
     // MARK: - What a reply card shows at open for the email it opened for
 
     /// The stored suggestion a reply card opened without a given one shows: `prepopulate`'s
@@ -1125,7 +1209,9 @@ struct ComposeSuggestionPersistTests {
         #expect(sendTarget.contains("composeParameter: replyTo, persistedRowClaim: persistedReplyTargetClaim)"))
         let selection = try functionBody(
             "private var aiReplyEmail: MessageHeader? {", before: "private func buildComposeEditContext(", in: source)
-        #expect(selection.contains("if case .send(let email) = sendReplyTarget { return email }"))
+        #expect(selection.contains("guard case .send(let email?) = sendReplyTarget else { return nil }"))
+        #expect(selection.contains("return ComposeDraftGuards.following(email, rekeys: aiReplyEmailRekeys)"),
+                "the Send's email, followed to its row as it is now")
         #expect(!source.contains("aiReplyTarget"), "a second target property would let the AI and Send split again")
         let edit = try functionBody("private func applyInlineEdit(", before: "struct SuggestionEdit {", in: source)
         let gate = try #require(edit.range(of: "let edit = Self.suggestionEdit("))
@@ -1136,7 +1222,8 @@ struct ComposeSuggestionPersistTests {
         let recompute = try functionBody("private func recomputeReply() {", before: "// MARK: - Agent Toast", in: source)
         #expect(recompute.contains("guard let reply = aiReplyEmail, let account = resolvedAccount,"))
         let reader = try functionBody("private func composeEditContextForRequest()", before: "\n    }\n", in: source)
-        #expect(reader.contains("guard case .send(let related) = sendReplyTarget else {"))
+        #expect(reader.contains("guard case .send = sendReplyTarget else {"))
+        #expect(reader.contains("guard let reply = aiReplyEmail else {"), "the context reads the AI's email, at its row as it is now")
         #expect(reader.contains("return buildComposeEditContext(related: reply, relatedBodyText: bodyText)"))
     }
 

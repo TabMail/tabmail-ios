@@ -168,6 +168,16 @@ struct HeaderRekeyRecord: Sendable, Equatable {
     }
 }
 
+extension MessageHeader {
+    /// Follows `record` in a held copy of a row: the identity fields a re-key changes. Every holder
+    /// of a re-keyed row (a list row, an open detail, a compose card's AI email) changes them this way.
+    mutating func follow(_ record: HeaderRekeyRecord) {
+        id = record.newHeaderId
+        messageId = record.newProviderMessageId
+        observedUidValidity = record.newObservedUidValidity
+    }
+}
+
 /// An email's stable id (`MessageHeader.stableId`) before and after a re-key,
 /// with its account. Chat sessions are keyed by it
 /// (`ChatStore.messageSessionId`). It changes when the id it is made of

@@ -400,9 +400,7 @@ final class InboxViewModel {
                 dropped.insert(index)
                 continue
             }
-            loadedMessages[index].id = record.newHeaderId
-            loadedMessages[index].messageId = record.newProviderMessageId
-            loadedMessages[index].observedUidValidity = record.newObservedUidValidity
+            loadedMessages[index].follow(record)
         }
         // Only when a row goes: any write to the list re-renders the inbox.
         if !dropped.isEmpty { loadedMessages.remove(atOffsets: dropped) }
