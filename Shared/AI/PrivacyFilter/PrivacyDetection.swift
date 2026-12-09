@@ -17,8 +17,8 @@ struct PrivacyDetection: Equatable {
     /// For a link, the site its placeholder shows; nil for no site.
     let site: String?
     /// The value also hidden wherever else it appears in the request, as read (without read-through characters,
-    /// Markdown escapes and `&` entities), or nil when the original stays local. Set for a link; for a word of a
-    /// hidden link's label only when the word is an identifier holding no email address, so a label's numbers,
+    /// Markdown escapes and `&` entities), or nil when the original stays local. Set for a code, a password and a link;
+    /// for a word of a hidden link's label only when the word is an identifier holding no email address, so a label's numbers,
     /// symbols and addresses stay local to that label. `original` keeps the written spelling for restore.
     let spread: String?
 }

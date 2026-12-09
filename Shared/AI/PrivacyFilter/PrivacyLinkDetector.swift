@@ -33,7 +33,6 @@ struct PrivacyLinkDetector {
 
     let config: PrivacyFilterConfig
     let link: PrivacyFilterConfig.Link
-    let patterns: PrivacyPlaceholderPatterns
     /// Each scheme's prefix as written before its address (`https://`, `mailto:`), lower case.
     let prefixes: [[UInt16]]
     let endUnits: Set<UInt16>
@@ -52,15 +51,13 @@ struct PrivacyLinkDetector {
 
     static let dot = UInt16(UInt8(ascii: ".")), at = UInt16(UInt8(ascii: "@"))
     static let slash = UInt16(UInt8(ascii: "/"))
-    static let space = UInt16(UInt8(ascii: " "))
     static let lessThan = UInt16(UInt8(ascii: "<")), greaterThan = UInt16(UInt8(ascii: ">"))
     static let backslash = UInt16(UInt8(ascii: "\\"))
-    static let ampersand = UInt16(UInt8(ascii: "&")), closeBracket = UInt16(UInt8(ascii: "]"))
+    static let ampersand = UInt16(UInt8(ascii: "&"))
 
-    init(config: PrivacyFilterConfig) throws {
+    init(config: PrivacyFilterConfig) {
         self.config = config
         link = config.detection.link
-        patterns = try PrivacyPlaceholderPatterns(config: config)
         prefixes = link.schemes.map { Array(($0 + "://").utf16) } + [Array((link.mailtoScheme + ":").utf16)]
         endUnits = Set(link.endCharacters.utf16)
         trailingUnits = Set(link.trailingPunctuation.utf16)
@@ -80,13 +77,13 @@ struct PrivacyLinkDetector {
         authWordPieces = link.authWords.map { $0.split(whereSeparator: separators.contains).map(String.init) }
     }
 
-    /// The hidden links of `sentText` (a text already through `PrivacyTextDeletion`), and the label words hidden with
-    /// them, as detections with spans in `sentText`, left to right. No two overlap.
-    func detect(inSentText sentText: String) -> [PrivacyDetection] {
-        let view = PrivacyReadingView(sentText: sentText, readThrough: config.detection.readThroughRanges)
+    /// The hidden links of `view` and the label words hidden with them (no two overlap), and every link's extent in
+    /// the view, kept links and every Markdown destination included: text no other kind may take.
+    func find(in view: PrivacyReadingView) -> (links: [Found], extents: [Range<Int>]) {
         let units = view.units
         var taken = [Bool](repeating: false, count: units.count)
         var found: [Found] = []
+        var extents: [Range<Int>] = []
 
         // Markdown links: a link written in the label is judged on the decoded label and replaced as written; the
         // destination is judged unescaped and with its `&` entities read as `&` (one `<...>` pair left out) and
@@ -99,6 +96,7 @@ struct PrivacyLinkDetector {
             let source = unitOffset[markdown.source.lowerBound]..<unitOffset[markdown.source.upperBound]
             let labelRange = unitOffset[markdown.label.lowerBound]..<unitOffset[markdown.label.upperBound]
             var destination = unitOffset[markdown.destination.lowerBound]..<unitOffset[markdown.destination.upperBound]
+            if !destination.isEmpty { extents.append(destination) }
             // The `[label]` is claimed whatever the destination is.
             for index in source.lowerBound..<min(labelRange.upperBound + 1, source.upperBound) { taken[index] = true }
             let label = decoded(units, labelRange, backslashEscapes: true)
@@ -106,6 +104,7 @@ struct PrivacyLinkDetector {
             // then cover them.
             func judgeLabelLinks() {
                 for range in bareLinks(label.units, taken: [Bool](repeating: false, count: label.units.count)) {
+                    extents.append(label.written(range))
                     judge(Array(label.units[range]), span: label.written(range), into: &found)
                 }
             }
@@ -136,10 +135,10 @@ struct PrivacyLinkDetector {
         // replaced as written. This also finds a `<url>` (the angle brackets end it) and an HTML `href` value (the
         // quote ends it, or is trimmed as punctuation).
         for range in bareLinks(units, taken: taken) {
+            extents.append(range)
             judge(decoded(units, range, backslashEscapes: false).units, span: range, into: &found)
         }
-
-        return resolved(found, view: view, sentText: sentText)
+        return (found, extents)
     }
 
     // MARK: - Finding one link
@@ -247,49 +246,5 @@ struct PrivacyLinkDetector {
             break
         }
         return end
-    }
-
-    // MARK: - Result
-
-    /// The found links without any that start inside text shaped like a placeholder, mapped to the sent text, left to
-    /// right. A spreading one carries its value as read: read-through characters left out, `\x` pairs and `&`
-    /// entities undone (a bare link holds no `\`).
-    private func resolved(_ found: [Found], view: PrivacyReadingView, sentText: String) -> [PrivacyDetection] {
-        // placeholderStart[i]: where the placeholder-shaped text holding offset i strictly inside it starts. A span
-        // never starts there; one that ends there ends where that text starts instead; one holding it whole is kept.
-        var placeholderStart = [Int?](repeating: nil, count: view.units.count + 1)
-        for range in placeholderRanges(view) where range.count > 1 {
-            for index in (range.lowerBound + 1)..<range.upperBound { placeholderStart[index] = range.lowerBound }
-        }
-        // Found spans never overlap: a hidden link's label is covered by its words alone, and every other form skips
-        // taken text.
-        let accepted = found.compactMap { found -> Found? in
-            guard placeholderStart[found.span.lowerBound] == nil else { return nil }
-            guard let start = placeholderStart[found.span.upperBound] else { return found }
-            let span = found.span.lowerBound..<max(found.span.lowerBound, start)
-            return Found(span: span, evidence: found.evidence.lowerBound..<max(span.upperBound, min(found.evidence.upperBound, start)), site: found.site, spreads: found.spreads)
-        }.filter { !$0.span.isEmpty }
-        let sentUnits = Array(sentText.utf16)
-        return accepted.sorted { $0.span.lowerBound < $1.span.lowerBound }.map { found in
-            let span = view.sentRange(found.span)
-            return PrivacyDetection(kind: config.siteKind, span: span, evidence: view.sentRange(found.evidence),
-                                    original: String(decoding: sentUnits[span], as: UTF16.self), site: found.site,
-                                    spread: found.spreads ? String(decoding: decoded(view.units, found.span, backslashEscapes: true).units, as: UTF16.self) : nil)
-        }
-    }
-
-    /// The view ranges of text shaped like a placeholder (`[KIND_tag]`, `[LINK_tag site]`), issued or not.
-    private func placeholderRanges(_ view: PrivacyReadingView) -> [Range<Int>] {
-        let text = String(decoding: view.units, as: UTF16.self)
-        let matches = patterns.tagShaped.matches(in: text, range: NSRange(location: 0, length: view.units.count))
-        return matches.map { match in
-            var end = match.range.location + match.range.length
-            if view.units[end - 1] == Self.space {
-                var cursor = end
-                while cursor < view.units.count, patterns.hostCharacters.contains(view.units[cursor]) { cursor += 1 }
-                if cursor < view.units.count, view.units[cursor] == Self.closeBracket { end = cursor + 1 }
-            }
-            return match.range.location..<end
-        }
     }
 }

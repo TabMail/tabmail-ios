@@ -49,6 +49,87 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         /// Closed code-point ranges of whitespace (Unicode `White_Space`).
         let whitespaceRanges: [[UInt32]]
         let link: Link
+        /// The characters that end a line, for the rules read within one line.
+        let lineBreaks: String
+        /// Which kind's span wins between two of equal length that overlap, first wins. A link is resolved before
+        /// every other kind, so it is not listed.
+        let overlapOrder: [String]
+        let code: Code
+        let password: Password
+    }
+
+    /// One-time codes: a run of digits, or of upper-case letters and digits, near a code cue.
+    struct Code: Decodable, Equatable {
+        let kind: String
+        /// Words that make a nearby candidate a code, matched with case ignored and, at an ASCII letter or digit
+        /// edge, on an ASCII word boundary.
+        let cues: [String]
+        /// Phrases holding a cue that name something else (`postal code`): a cue inside one is not a cue. Each must
+        /// hold a cue as a whole word, or it does nothing.
+        let nonCues: [String]
+        /// How far, in UTF-16 units of the read text, a cue may be from the candidate on either side.
+        let cueWindow: Int
+        /// The characters of one piece; a candidate is one piece, or two joined by one split character.
+        let pieceCharacters: String
+        /// The digits and letters every code and password rule reads (the password guard included).
+        let digits: String
+        let upperCaseLetters: String
+        let lowerCaseLetters: String
+        let splitCharacters: String
+        let digitsMinimum: Int
+        let digitsMaximum: Int
+        /// The length of a candidate of upper-case letters and digits (holding a digit), split character not counted.
+        let mixedMinimum: Int
+        let mixedMaximum: Int
+        /// Two pieces of digits only join across a hyphen only when each has at least this many digits, so a range or
+        /// a date part (`10-15 minutes`, `12-09`) is no code.
+        let hyphenDigitsMinimum: Int
+        /// A candidate with one of these and a digit on either side is part of a number (a time, an amount, a date).
+        let numberSeparators: String
+        /// A candidate directly after or before one of these is an amount.
+        let currencySymbols: String
+        /// A run of exactly four digits in this closed range is a year: a candidate holding one anywhere is never a
+        /// code.
+        let years: [Int]
+        /// App structures whose value is an identifier, never a code or a password (matched with ASCII case ignored):
+        /// the value is what follows, after any `:` and spaces, up to a character that ends a link. A prefix matches
+        /// inside a longer name too, so `event_id` also covers the translator's `new_series_event_id`.
+        let structurePrefixes: [String]
+    }
+
+    /// Passwords and other credentials given after a label.
+    struct Password: Decodable, Equatable {
+        let kind: String
+        /// Matched as code cues are. A label inside a longer code cue (`one-time password`) is not a label. A
+        /// closing bracket directly after a label gives its value as a separator does (`【パスワード】 X`).
+        let labels: [String]
+        /// Labels that count only directly before a separator character, never before `is` or in a row.
+        let separatorOnlyLabels: [String]
+        /// Characters that give the value after a label.
+        let separators: String
+        /// Words that give the value after a label (`is`), matched as labels are.
+        let separatorWords: [String]
+        /// Cell borders a row may hold around its label and value.
+        let cellBorders: String
+        /// Opening and closing characters: a value that starts with one is the text up to its closing one.
+        let quotePairs: [String]
+        /// What an unquoted value does not take at its end: the punctuation that ends its sentence.
+        let trailingPunctuation: String
+        /// A closing bracket at a value's end is not taken when its opening one is before the label.
+        let bracketPairs: [String]
+        /// The characters an unquoted value may hold (printable ASCII); any other character ends it, so a sentence
+        /// written without spaces after a label (`パスワードは2024年…に変更されました`) is never a value.
+        let valueRanges: [[UInt32]]
+        /// How many blank lines may stand between a label ending its line and the value alone on a later line.
+        let blankLinesBeforeValue: Int
+        /// A value is a password with at least this many UTF-16 units and a digit in its first `digitWithin`.
+        let minimumLength: Int
+        let digitWithin: Int
+        /// Or with at least this many letters (the code's upper- and lower-case sets) and nothing else, a lower-case
+        /// one and an upper-case one after the first.
+        let lettersOnlyMinimum: Int
+        /// The longest value, in UTF-16 units; a longer run without whitespace is hidden up to this length.
+        let maximumLength: Int
     }
 
     struct Link: Decodable, Equatable {
@@ -189,6 +270,44 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if link.authWords.isEmpty || link.authWords.contains(where: { $0.split(omittingEmptySubsequences: false, whereSeparator: separators.contains).contains(where: \.isEmpty) }) { return "link names" }
         if link.ampersandEntities.isEmpty || link.ampersandEntities.contains(where: { !$0.hasPrefix("&") || $0.utf16.count < 2 }) { return "link entities" }
         if link.mixedIdentifierMinimum < 1 || link.hexIdentifierMinimum < 1 { return "link identifier minimum" }
+        return codeAndPasswordProblem
+    }
+
+    /// The first problem with the code, password and overlap fields, or nil.
+    private var codeAndPasswordProblem: String? {
+        let code = detection.code, password = detection.password
+        // Every other kind once, so every pair of kinds has a winner.
+        if detection.overlapOrder.count != kinds.count - 1 || Set(detection.overlapOrder) != Set(kinds).subtracting([siteKind]) { return "overlap order" }
+        if !kinds.contains(code.kind) || !kinds.contains(password.kind) || code.kind == siteKind || password.kind == siteKind || code.kind == password.kind { return "detection kinds" }
+        // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
+        let unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
+                        code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation]
+        if unitSets.contains(where: { $0.isEmpty || $0.unicodeScalars.contains { $0.value > 0xFFFF } }) { return "code and password characters" }
+        // A digit or letter of a candidate must be a piece character, or a candidate could never form.
+        if !Set(code.digits + code.upperCaseLetters + code.lowerCaseLetters).isSubset(of: Set(code.pieceCharacters)) { return "code and password characters" }
+        // Values are scanned one UTF-16 unit at a time.
+        if password.valueRanges.isEmpty || !Self.areScalarRanges(password.valueRanges) || password.valueRanges.contains(where: { $0[1] > 0xFFFF }) { return "password value characters" }
+        // A split character inside a piece would join every run.
+        if !Set(code.splitCharacters).isDisjoint(with: Set(code.pieceCharacters)) { return "code and password characters" }
+        if code.cues.isEmpty || code.cues.contains(where: \.isEmpty) || code.nonCues.contains(where: \.isEmpty) { return "code cues" }
+        if password.labels.isEmpty || password.labels.contains(where: \.isEmpty) || password.separatorWords.isEmpty
+            || password.separatorWords.contains(where: \.isEmpty) { return "password labels" }
+        let folded = Set(password.labels.map(PrivacyCues.folded))
+        if password.separatorOnlyLabels.contains(where: { !folded.contains(PrivacyCues.folded($0)) }) { return "password labels" }
+        if code.structurePrefixes.isEmpty || code.structurePrefixes.contains(where: \.isEmpty) { return "code structures" }
+        let pairs = password.quotePairs + password.bracketPairs
+        if pairs.contains(where: { $0.unicodeScalars.count != 2 || $0.utf16.count != 2 }) || password.quotePairs.isEmpty || password.bracketPairs.isEmpty { return "password pairs" }
+        // Offsets add these numbers, so each stays far below where an addition could overflow.
+        let ceiling = Int(Int32.max)
+        if code.cueWindow < 1 || code.cueWindow > ceiling || code.digitsMinimum < 1 || code.digitsMaximum < code.digitsMinimum
+            || code.mixedMinimum < 1 || code.mixedMaximum < code.mixedMinimum
+            || code.hyphenDigitsMinimum < 1 || code.hyphenDigitsMinimum > code.digitsMaximum { return "code lengths" }
+        if code.years.count != 2 || code.years[0] > code.years[1] { return "code years" }
+        // The guard is what keeps an ordinary word from being a password: neither number may turn it off.
+        if password.minimumLength < 2 || password.digitWithin < 1 || password.digitWithin > password.maximumLength
+            || password.lettersOnlyMinimum < password.minimumLength || password.maximumLength < password.lettersOnlyMinimum
+            || password.maximumLength > ceiling || password.blankLinesBeforeValue < 0
+            || password.blankLinesBeforeValue > password.maximumLength { return "password lengths" }
         return nil
     }
 

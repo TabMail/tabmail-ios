@@ -54,6 +54,45 @@
       "mailtoAddressSeparator": ",",
       "ampersandEntities": ["&amp;", "&#38;", "&#038;", "&#x26;", "&#X26;"],
       "labelWordJoiners": "'’-"
+    },
+    "lineBreaks": "\n\u000b\u000c\r\u0085\u2028\u2029",
+    "overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "PHONE", "CODE", "ADDRESS"],
+    "code": {
+      "kind": "CODE",
+      "cues": ["code", "codes", "passcode", "one-time password", "one time password", "one-time passcode", "one time passcode", "one-time code", "one time code", "one-time PIN", "OTP", "verification", "verify", "security code", "sign-in code", "login code", "2FA", "two-factor", "authentication", "PIN", "confirmation code", "código", "codice", "Bestätigungscode", "Sicherheitscode", "Verifizierungscode", "Anmeldecode", "Einmalcode", "Zugangscode", "Einmalpasswort", "Einmalkennwort", "clave de verificación", "clave dinámica", "暗証番号", "パスコード", "校验码", "認證碼", "Aktivierungscode", "Freischaltcode", "Verifikationscode", "säkerhetskod", "engångskod", "bekräftelsekod", "engångslösenord", "sikkerhedskode", "sikkerhetskode", "bekreftelseskode", "engangspassord", "suojauskoodi", "beveiligingscode", "bevestigingscode", "toegangscode", "koden", "verifikationskode", "verifiseringskode", "verifikasjonskode", "verifikationskod", "inloggningskod", "koodisi", "turvakoodi", "kirjautumiskoodi", "kódja", "kódod", "Ihre TAN", "die TAN", "deine TAN", "TAN lautet", "TAN-Nummer", "SMS-TAN", "E-Mail-TAN", "mTAN", "mobileTAN", "smsTAN", "pushTAN", "photoTAN", "chipTAN", "Authentifizierungscode", "보안코드", "인증 번호", "动态码", "安全码", "mot de passe à usage unique", "contraseña de un solo uso", "senha de uso único", "password monouso", "kod", "kode", "koodi", "kód", "код", "kodu", "e-posta kodu", "kodunuz", "verificatiecode", "inlogcode", "verifieringskod", "engangskode", "bekræftelseskode", "vahvistuskoodi", "kod weryfikacyjny", "код подтверждения", "인증코드", "ワンタイムパスワード", "动态密码", "一次性密码", "コード", "認証番号", "确认码", "验证码", "驗證碼", "인증번호", "인증 코드"],
+      "nonCues": ["postal code", "post code", "zip code", "posta kodu", "code postal", "código postal", "codice postale", "kod pocztowy"],
+      "cueWindow": 100,
+      "pieceCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_",
+      "digits": "0123456789",
+      "upperCaseLetters": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      "lowerCaseLetters": "abcdefghijklmnopqrstuvwxyz",
+      "splitCharacters": " -\u00a0\u202f\u2009",
+      "digitsMinimum": 4,
+      "digitsMaximum": 8,
+      "mixedMinimum": 6,
+      "mixedMaximum": 8,
+      "hyphenDigitsMinimum": 3,
+      "numberSeparators": ".,:/",
+      "currencySymbols": "$€£¥₩₹¢₽₺₫₪฿円元원",
+      "years": [1900, 2099],
+      "structurePrefixes": ["unique_id", "contact_id", "event_id", "calendar_id", "addressbook_id", "tabmail://"]
+    },
+    "password": {
+      "kind": "PASSWORD",
+      "labels": ["password", "passcode", "temporary password", "initial password", "mot de passe temporaire", "mot de passe provisoire", "contraseña temporal", "contraseña provisional", "password temporanea", "password provvisoria", "senha temporária", "senha provisória", "hasło tymczasowe", "Initialpasswort", "Startpasswort", "parolanız", "jelszava", "jelszavad", "passordet ditt", "root password", "admin password", "login password", "passwd", "pwd", "pass", "PW", "passphrase", "token", "secret", "secret key", "secret_key", "secret-key", "secretkey", "api key", "api_key", "api-key", "apikey", "access key", "access_key", "access-key", "accesskey", "private key", "private_key", "private-key", "privatekey", "credential", "credentials", "Passwort", "Kennwort", "mot de passe", "contraseña", "clave", "clave temporal", "clave provisional", "senha", "wachtwoord", "lösenord", "lösenordet", "adgangskode", "adgangskoden", "passord", "passordet", "salasana", "salasanasi", "hasło", "heslo", "jelszó", "parola", "şifre", "şifreniz", "şifren", "ŞİFRE", "ŞİFRENİZ", "PAROLANIZ", "пароль", "パスワード", "パスコード", "密码", "密碼", "비밀번호"],
+      "separatorOnlyLabels": ["pass", "PW"],
+      "separators": ":：=—–",
+      "separatorWords": ["is", "was", "to", "ist", "war", "lautet", "est", "es", "é", "luidt", "är", "er", "on", "jest", "je", "è", "este", "は", "是", "为", "為", "는", "은"],
+      "cellBorders": "|",
+      "quotePairs": ["\"\"", "''", "``", "“”", "‘’", "「」", "«»", "„“"],
+      "trailingPunctuation": ".,;",
+      "bracketPairs": ["()", "（）", "【】", "[]"],
+      "valueRanges": [[33, 126]],
+      "blankLinesBeforeValue": 1,
+      "minimumLength": 6,
+      "digitWithin": 201,
+      "lettersOnlyMinimum": 12,
+      "maximumLength": 512
     }
   }
 }

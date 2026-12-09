@@ -6,11 +6,11 @@ import Foundation
 import Testing
 @testable import TabMail
 
-/// The pieces under link detection: the reading view's map back to the sent text, the URL splitter, and time linear
-/// in the text on hostile input. What is hidden is pinned by the shared vectors.
+/// The pieces under detection: the reading view's map back to the sent text, the URL splitter, and time linear in
+/// the text on hostile input. What is hidden is pinned by the shared vectors, HTML through the converter included.
 struct PrivacyLinkDetectorTests {
-    static func detector() throws -> PrivacyLinkDetector {
-        try PrivacyLinkDetector(config: try PrivacyFilterConfigTests.bundledConfig())
+    static func detector() throws -> PrivacyDetector {
+        try PrivacyDetector(config: try PrivacyFilterConfigTests.bundledConfig())
     }
 
     // MARK: - Reading view
@@ -174,5 +174,32 @@ private let hostileTexts: [String] = {
         "[" + repeated("https://a.example/?t=1 ", 4_300) + "](https://example.com/x?token=1)",
         "https://example.com/?r=" + repeated("a@b.", 25_000),
         "[" + repeated("https://a.example/?t=1 ", 4_300) + "](https://example.com/x)",
+        repeated("1 ", 50_000),
+        repeated("1-", 50_000),
+        repeated("code 482193 ", 8_300),
+        repeated("pin ", 25_000),
+        repeated("unique_id", 11_000),
+        repeated("password:", 11_000),
+        repeated("password ", 11_000),
+        "(" + repeated("password: Xk7mQ2) ", 5_500),
+        repeated("| password | ", 8_300),
+        repeated("password: \"", 9_000),
+        repeated("password:\n", 10_000),
+        "password: " + repeated("a1", 50_000),
+        repeated("token: AbcdefghijkLmn ", 4_500),
+        repeated("password\n", 11_000),
+        repeated("A-", 50_000),
+        repeated("パスワードは：", 14_000),
+        repeated("FY2024 Q4-2024 ", 6_700),
+        repeated("password: «", 10_000),
+        repeated("password: „", 10_000),
+        repeated("password: “", 10_000),
+        repeated("password: 「", 10_000),
+        repeated("【パスワード】", 14_000),
+        repeated("pwd:1", 20_000),
+        repeated("postal code ", 9_000),
+        repeated("password\n \n", 10_000),
+        repeated("password:\r\n\r\n", 8_000),
+        repeated("new_series_event_id", 5_000),
     ]
 }()
