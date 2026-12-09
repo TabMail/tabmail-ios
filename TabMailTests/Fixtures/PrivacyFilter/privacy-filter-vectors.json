@@ -1,5 +1,5 @@
 {
- "configSHA256": "1be2d7adc213a862f42cbc0d3e1c2b6718afee04847091a3e50323af7cad5b43",
+ "configSHA256": "cfa83203e8f27fdabafa5c1a1c458dcaff33ef2508905f93186df8a349af1c8b",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -8873,6 +8873,11 @@
    "detections": []
   },
   {
+   "name": "a section number with its short part last stays",
+   "input": "See section 482-15 of the building code",
+   "detections": []
+  },
+  {
    "name": "a postal code stays",
    "input": "Ship to: 1 Main St\nPostal code: V6B 4Y8",
    "detections": []
@@ -8900,6 +8905,16 @@
   {
    "name": "a Spanish postal code stays",
    "input": "Código postal: 28013",
+   "detections": []
+  },
+  {
+   "name": "a Turkish postal code stays",
+   "input": "Teslimat adresi: Bağdat Caddesi\nPosta kodu: 34394",
+   "detections": []
+  },
+  {
+   "name": "a two-word post code stays",
+   "input": "Post code: 3141",
    "detections": []
   },
   {
@@ -9083,13 +9098,113 @@
    ]
   },
   {
+   "name": "an informal German TAN",
+   "input": "Deine TAN: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      11,
+      17
+     ],
+     "evidence": [
+      0,
+      17
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a German TAN after an adjective",
+   "input": "Ihre neue TAN lautet 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      21,
+      27
+     ],
+     "evidence": [
+      10,
+      27
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a German mTAN",
+   "input": "Ihre mTAN: 48219375",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      11,
+      19
+     ],
+     "evidence": [
+      5,
+      19
+     ],
+     "original": "48219375",
+     "site": null,
+     "spread": "48219375"
+    }
+   ]
+  },
+  {
+   "name": "a German SMS-TAN",
+   "input": "Ihre SMS-TAN: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      14,
+      20
+     ],
+     "evidence": [
+      5,
+      20
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a German E-Mail-TAN",
+   "input": "Ihre E-Mail-TAN: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      17,
+      23
+     ],
+     "evidence": [
+      5,
+      23
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
    "name": "a surname Tan beside a booking number stays",
    "input": "Dear Ms Tan,\nYour booking 48213 is confirmed",
    "detections": []
   },
   {
-   "name": "a surname Tan in a signature beside a mobile number stays",
-   "input": "Alex Tan\nMobile: 9123 4567",
+   "name": "a surname Tan in a signature beside a ticket number stays",
+   "input": "Alex Tan\nTicket 48213",
    "detections": []
   },
   {
