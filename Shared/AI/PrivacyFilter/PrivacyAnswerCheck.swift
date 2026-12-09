@@ -54,37 +54,46 @@ struct PrivacyAnswerCheck {
     }
 
     /// Whether `answer` holds, besides the exact spellings of `carried`: (1) a tag this scope issued in any form
-    /// (bare, another kind, another case, escaped), matched after NFKC folding and lower-casing at letter-and-digit
-    /// boundaries; (2) a tag-shaped placeholder; (3) a link placeholder whose tag was dropped.
+    /// (bare, another kind, another case, escaped), matched after NFKC folding and lower-casing at ASCII
+    /// letter-and-digit boundaries; (2) a tag-shaped placeholder; (3) a link placeholder whose tag was dropped.
     func isUnresolved(_ answer: String, carried: [PrivacyPlaceholder], issuedTags: Set<String>) -> Bool {
-        var units = Array(answer.utf16)
-        for match in exactMatches(in: answer, carried: carried).reversed() {
-            units.replaceSubrange(match.range, with: [Self.matchStandIn])
+        let original = Array(answer.utf16)
+        var units: [UInt16] = []
+        var copied = 0
+        for match in exactMatches(in: answer, carried: carried) {
+            units += original[copied..<match.range.lowerBound]
+            units.append(Self.matchStandIn)
+            copied = match.range.upperBound
         }
+        units += original[copied...]
         let folded = String(decoding: units, as: UTF16.self).precomposedStringWithCompatibilityMapping
         let whole = NSRange(folded.startIndex..., in: folded)
         if patterns.tagShaped.firstMatch(in: folded, range: whole) != nil { return true }
         if patterns.holdsTagDroppedLink(folded) { return true }
-        let lowered = folded.lowercased()
-        let tags = issuedTags.union(carried.map(\.tag))
-        return tags.contains { Self.holdsBare($0.lowercased(), in: lowered) }
+        let tags = Set(issuedTags.union(carried.map(\.tag)).map { Array($0.lowercased().utf16) })
+        return Self.holdsBareTag(Array(folded.lowercased().utf16), tags: tags)
     }
 
-    /// Whether `tag` occurs in `text` with no ASCII letter or digit right before or after it.
-    static func holdsBare(_ tag: String, in text: String) -> Bool {
-        guard !tag.isEmpty else { return false }
-        var searchStart = text.startIndex
-        while let found = text.range(of: tag, options: .literal, range: searchStart..<text.endIndex) {
-            let before = found.lowerBound > text.startIndex ? text[text.index(before: found.lowerBound)] : nil
-            let after = found.upperBound < text.endIndex ? text[found.upperBound] : nil
-            if !isTagCharacter(before), !isTagCharacter(after) { return true }
-            searchStart = text.index(after: found.lowerBound)
+    /// Whether a maximal run of ASCII letters and digits in `units` equals one of `tags`, that is, a tag with no ASCII
+    /// letter or digit right before or after it (tags are ASCII letters and digits only). Read on UTF-16 code units in
+    /// one pass, never on Characters: a scalar that joins the next one into a grapheme (a Prepend mark, a combining
+    /// mark) cannot move or hide the boundary.
+    static func holdsBareTag(_ units: [UInt16], tags: Set<[UInt16]>) -> Bool {
+        var runStart: Int?
+        for index in 0...units.count {
+            if index < units.count, isTagUnit(units[index]) {
+                if runStart == nil { runStart = index }
+            } else if let start = runStart {
+                if tags.contains(Array(units[start..<index])) { return true }
+                runStart = nil
+            }
         }
         return false
     }
 
-    private static func isTagCharacter(_ character: Character?) -> Bool {
-        guard let character, character.isASCII else { return false }
-        return character.isLetter || character.isNumber
+    private static let tagUnitRanges = [("0", "9"), ("a", "z"), ("A", "Z")].map { UInt16(UInt8(ascii: $0.0))...UInt16(UInt8(ascii: $0.1)) }
+
+    private static func isTagUnit(_ unit: UInt16) -> Bool {
+        tagUnitRanges.contains { $0.contains(unit) }
     }
 }

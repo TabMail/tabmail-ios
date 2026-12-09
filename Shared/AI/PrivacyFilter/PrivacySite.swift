@@ -6,9 +6,10 @@ import Foundation
 
 /// The site a link placeholder shows: the host's last two labels, or its last three when the last two are a
 /// configured country second-level form (`co.uk`). A configured rule, not the Public Suffix List, so every app gets
-/// the same site. Written in ASCII: an internationalized label in its punycode form (`xn--`), as a browser's URL
-/// parser gives it. An IPv4 address written as four decimal numbers (each 0-255, no leading zero) is its own site.
-/// No site for any other host whose last label is a number (one number, hex, octal, fewer parts: never normalized,
+/// the same site. Written in ASCII: an internationalized label NFC-normalized, lower-cased and encoded with RFC 3492
+/// punycode (`xn--`), with no UTS #46 mapping, so a host a browser maps (full-width letters, ignorables) can get an
+/// `xn--` site where the browser shows ASCII; it never names another site. An IPv4 address written as four decimal
+/// numbers (each 0-255, no leading zero) is its own site. No site for any other host whose last label is a number (one number, hex, octal, fewer parts: never normalized,
 /// so every app agrees), an IPv6 address, a single label, a site label holding a character outside the configured
 /// set, or a label longer than DNS allows.
 enum PrivacySite {
@@ -49,8 +50,9 @@ enum PrivacySite {
         return labels.count == 4 && octets ? labels.joined(separator: ".") : nil
     }
 
-    /// A label in ASCII form: unchanged when it is ASCII, else `xn--` and its punycode.
-    static func asciiLabel(_ label: String) -> String {
+    /// A label in ASCII form: unchanged when it is ASCII, else `xn--` and its punycode. Private: `site(forHost:config:)`
+    /// bounds a label's length first, which is what keeps `punycode` inside `UInt32`.
+    private static func asciiLabel(_ label: String) -> String {
         if label.allSatisfy(\.isASCII) { return label }
         return "xn--" + punycode(Array(label.unicodeScalars.map(\.value)))
     }
@@ -58,7 +60,7 @@ enum PrivacySite {
     /// RFC 3492 punycode encoding of one label's code points. Callers pass at most the configured label length (at
     /// most DNS's 63) in code points, which keeps every step well inside `UInt32`. The numbers in here are the RFC's
     /// own parameters, not tunables.
-    static func punycode(_ input: [UInt32]) -> String {
+    private static func punycode(_ input: [UInt32]) -> String {
         let base: UInt32 = 36, tMin: UInt32 = 1, tMax: UInt32 = 26
         var output = String(String.UnicodeScalarView(input.filter { $0 < 0x80 }.compactMap(Unicode.Scalar.init)))
         let basicCount = UInt32(output.unicodeScalars.count)

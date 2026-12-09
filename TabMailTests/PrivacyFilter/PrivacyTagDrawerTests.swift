@@ -65,7 +65,17 @@ struct PrivacyTagDrawerTests {
     @Test func scriptedValuesDrawTheirTag() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig().tag
         var generator = ScriptedGenerator(values: Self.values(for: "ab12c", config: config))
-        #expect(try PrivacyTagDrawer(config: config).draw(excluding: [], using: &generator) == "ab12c")
+        let tag = try PrivacyTagDrawer(config: config).draw(excluding: [], using: &generator)
+        #expect(tag == "ab12c")
+    }
+
+    /// A tag with exactly the minimum number of digits is accepted.
+    @Test func aTagWithTheMinimumDigitsIsAccepted() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig().tag
+        #expect(config.minimumDigits == 1)
+        var generator = ScriptedGenerator(values: Self.values(for: "abc1d", config: config))
+        let tag = try PrivacyTagDrawer(config: config).draw(excluding: [], using: &generator)
+        #expect(tag == "abc1d")
     }
 
     @Test func aSourceWithNoUsableTagFailsAtTheCap() throws {

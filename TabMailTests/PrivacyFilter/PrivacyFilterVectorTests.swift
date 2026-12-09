@@ -58,7 +58,8 @@ struct PrivacyFilterVectorTests {
     @Test func vectorsMatchTheBundledConfig() throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
         let digest = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
-        #expect(digest == (try Self.vectors().configSHA256))
+        let recorded = try Self.vectors().configSHA256
+        #expect(digest == recorded)
     }
 
     @Test func deletion() throws {
@@ -110,5 +111,18 @@ struct PrivacyFilterVectorTests {
         let link = PrivacyPlaceholder(kind: "LINK", tag: "k2m9q", site: "example.com")
         let matches = check.exactMatches(in: "[LINK_k2m9q] [CODE_h318h] [LINK_k2m9q example.com]", carried: [code, link])
         #expect(matches.map(\.placeholder) == [link, code, link])
+    }
+
+    /// The `]` is looked for only as far as the longest carried spelling reaches: a long run of brackets with no
+    /// closing one costs linear time, not a scan to the end from every bracket.
+    @Test func aLongBracketRunIsReadInLinearTime() throws {
+        let check = try PrivacyAnswerCheck(config: try PrivacyFilterConfigTests.bundledConfig())
+        let code = PrivacyPlaceholder(kind: "CODE", tag: "h318h", site: nil)
+        let answer = String(repeating: "[", count: 400_000)
+        let elapsed = ContinuousClock().measure {
+            _ = check.exactMatches(in: answer, carried: [code])
+            _ = check.isUnresolved(answer, carried: [code], issuedTags: [code.tag])
+        }
+        #expect(elapsed < .seconds(10))
     }
 }

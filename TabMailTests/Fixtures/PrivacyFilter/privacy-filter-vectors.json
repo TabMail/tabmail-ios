@@ -91,6 +91,36 @@
     55296
    ],
    "output": "4"
+  },
+  {
+   "name": "backspace (the top of the first range)",
+   "input": "48\b2911",
+   "output": "482911"
+  },
+  {
+   "name": "low surrogate at the start",
+   "inputUTF16": [
+    56320,
+    52
+   ],
+   "output": "4"
+  },
+  {
+   "name": "low surrogate at the end",
+   "inputUTF16": [
+    52,
+    56320
+   ],
+   "output": "4"
+  },
+  {
+   "name": "two high surrogates then a low one",
+   "inputUTF16": [
+    55357,
+    55357,
+    56832
+   ],
+   "output": "😀"
   }
  ],
  "site": [
@@ -208,6 +238,26 @@
   },
   {
    "host": "203.0.113.1000",
+   "site": null
+  },
+  {
+   "host": "sub.example．com",
+   "site": "example.com"
+  },
+  {
+   "host": "sub.example｡com",
+   "site": "example.com"
+  },
+  {
+   "host": "bücher.example",
+   "site": "xn--bcher-kva.example"
+  },
+  {
+   "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa􏿽.example",
+   "site": null
+  },
+  {
+   "host": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé.example",
    "site": null
   }
  ],
@@ -959,6 +1009,136 @@
    ],
    "issuedTags": [
     "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a bare tag after a prepended scalar",
+   "answer": "Use x؀h318h now.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a bare tag after a prepended scalar at the start",
+   "answer": "؀h318h",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an issued tag the request did not carry",
+   "answer": "Use p4x7z now.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h",
+    "p4x7z"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an issued tag under another kind",
+   "answer": "Use [PIN_p4x7z].",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h",
+    "p4x7z"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an issued tag after a letter and before a full stop is ordinary",
+   "answer": "The word xh318h. is not a tag.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a bare tag between characters of another script",
+   "answer": "コードはh318hです",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a kind and tag with no opening bracket is ordinary",
+   "answer": "Reset it with PASSWORD_reset1 now.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a carried site-less link written with a site",
+   "answer": "Open [LINK_k2m9q example.com].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
    ],
    "exact": [],
    "unresolved": true

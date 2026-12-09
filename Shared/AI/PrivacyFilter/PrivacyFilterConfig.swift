@@ -86,11 +86,14 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if tag.minimumDigits < 1 || tag.minimumDigits >= tag.length { return "tag minimum digits" }
         if tag.maximumDraws < 1 { return "tag maximum draws" }
         if kinds.isEmpty || Set(kinds).count != kinds.count { return "kinds" }
-        if kinds.contains(where: { $0.isEmpty || !$0.allSatisfy({ ("A"..."Z").contains($0) }) }) { return "kind spelling" }
+        // Per scalar, not per Character: `B` + U+0301 is one Character that a Character range would accept.
+        let upper = UInt32(UInt8(ascii: "A"))...UInt32(UInt8(ascii: "Z"))
+        if kinds.contains(where: { $0.isEmpty || !$0.unicodeScalars.allSatisfy({ upper.contains($0.value) }) }) { return "kind spelling" }
         if !kinds.contains(siteKind) { return "site kind" }
-        if site.characters.isEmpty || site.characters.contains(".") || !site.characters.allSatisfy({ $0.isASCII }) {
-            return "site characters"
-        }
+        // Exactly D1 1.5's host characters within a label (the dot separates labels): the tag-dropped-link rule and
+        // the exact spelling of a link placeholder rely on this set, so a config may not widen or narrow it.
+        let siteSet = lower + digitSet + "-"
+        if Set(site.characters) != Set(siteSet) || site.characters.count != siteSet.count { return "site characters" }
         if site.maximumLabelLength < 1 || site.maximumLabelLength > 63 { return "site label length" }
         // Deletion reads UTF-16 code units, so a range stays below the surrogate block.
         if deletion.codePointRanges.contains(where: { $0.count != 2 || $0[0] > $0[1] || $0[1] >= 0xD800 }) { return "deletion ranges" }

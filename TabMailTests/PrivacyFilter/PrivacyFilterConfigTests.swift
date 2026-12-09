@@ -28,8 +28,9 @@ struct PrivacyFilterConfigTests {
         let letters = all - Double(tag.digits.count)
         let rest = Double(tag.length - 1)
         let space = first * (pow(all, rest) - pow(letters, rest))
+        let formatsFigure = 26 * (pow(36.0, 4) - pow(26.0, 4))
         #expect(tag.minimumDigits >= 1)
-        #expect(space >= 26 * (pow(36, 4) - pow(26, 4)))
+        #expect(space >= formatsFigure)
     }
 
     /// Each edit that would narrow the tag or break a pattern part makes the config fail to load.
@@ -37,15 +38,28 @@ struct PrivacyFilterConfigTests {
         ("tag length", #""length": 5"#, #""length": 4"#),
         ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "abcdefghijklmnopqrstuvwxyzABC0123456789""#),
         ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "abcdefghijklmnopqrstuvwxyz012345678""#),
+        ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "aabcdefghijklmnopqrstuvwxyz0123456789""#),
+        ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "aabcdefghijklmnopqrstuvwxyz""#),
+        ("tag digits", #""digits": "0123456789""#, #""digits": "00123456789""#),
+        ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 5"#),
         ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz0""#),
         ("tag digits", #""digits": "0123456789""#, #""digits": "012345678""#),
         ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 0"#),
         ("tag maximum draws", #""maximumDraws": 64"#, #""maximumDraws": 0"#),
         ("kind spelling", #""CODE", "LINK""#, #""Code", "LINK""#),
+        ("kind spelling", #""CODE", "LINK""#, #""CODE", "", "LINK""#),
+        ("kind spelling", #""CODE", "LINK""#, #""COD\u0301E", "LINK""#),
         ("kinds", #""CODE", "LINK""#, #""CODE", "CODE", "LINK""#),
         ("site kind", #""siteKind": "LINK""#, #""siteKind": "URL""#),
         ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-.""#),
+        ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789""#),
+        ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-]""#),
+        ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-_""#),
+        ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": """#),
+        ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789--""#),
         ("site label length", #""maximumLabelLength": 63"#, #""maximumLabelLength": 64"#),
+        ("site label length", #""maximumLabelLength": 63"#, #""maximumLabelLength": 0"#),
+        ("deletion ranges", #"[127, 127]"#, #"[127]"#),
         ("deletion ranges", #"[127, 127]"#, #"[127, 55296]"#),
         ("deletion ranges", #"[127, 127]"#, #"[127, 126]"#),
     ])
@@ -54,8 +68,9 @@ struct PrivacyFilterConfigTests {
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.contains(original))
         let edited = text.replacingOccurrences(of: original, with: broken)
+        let bundled = try Self.bundledConfig()
         #expect(PrivacyFilterConfig.decode(Data(edited.utf8)) == .failure(.invalidConfig(problem)))
-        #expect(PrivacyFilterConfig.decode(Data(text.utf8)) == .success(try Self.bundledConfig()))
+        #expect(PrivacyFilterConfig.decode(Data(text.utf8)) == .success(bundled))
     }
 
     @Test func undecodableConfigIsRefused() {
