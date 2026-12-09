@@ -1320,6 +1320,144 @@ struct ChatNewThreadScreenTests {
         }
     }
 
+    // MARK: - The card of a chat inside its presenter (ADR-IOS-030 amendment 2026-12-09, ios#1861)
+
+    @Test("A link's new email in its cover: the field's Send opens the card over the cover; while the card is up the chat's next request waits, and it opens once the card closes")
+    func linkCoverChatOpensItsCard() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) { try await linkCoverChatOpensItsCardBody() }
+        }
+    }
+
+    private func linkCoverChatOpensItsCardBody() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let backend = ChatComposeRoutingTests.Backend(composedSubject: "Lunch")
+        ChatPillState.shared.aiService = backend.service
+        let router = AgentToolRouter.shared
+        defer {
+            ChatPillState.shared.aiService = .shared
+            backend.http.close()
+            router.resetComposeQueueForTesting()
+        }
+        // What a contact pill or a `mailto:` link brings, opened as the list, a chat and the email
+        // screen open it: their `.fullScreenCover(item:)` of `ChatNewEmailCoverView`.
+        let model = ChatNewThreadModel(
+            account: fixture.account, request: MailtoRequest(to: ["Maria <maria@example.com>"]),
+            queueDraftSave: { _, _ in true })
+        let cover = ChatNewEmailCover(content: .chat(model))
+        let navigationStore = NavigationStore()
+        navigationStore.accounts = [fixture.account]
+        let shown = Shown()
+        let words = "Lunch on Friday?"
+        try await withWindow(LinkCoverOpen(shown: shown, cover: cover, store: navigationStore)) { window in
+            shown.open = true
+            try await Self.waitUntil { Self.presented(in: window).flatMap { Self.fieldText(in: $0.view) } != nil }
+            let up = try #require(Self.presented(in: window), "control: the new email's cover is up")
+            #expect(router.isComposeUp, "control: the cover holds the agent's compose for every other screen")
+            #expect(ThreadChatTests.type(words, in: up.view))
+            try await Self.waitUntil { model.words == words }
+            try await Self.settle()
+            #expect(HostedAccessibility.activate("chatSend", in: up.view), "Send takes a tap")
+            try await Self.waitUntil { up.presentedViewController != nil }
+            let card = try #require(up.presentedViewController,
+                                    "the card opens over the new email's chat: queued \(router.composeQueueDepth), presented \(router.composePresentationCount)")
+            #expect(HostedAccessibility.identifiers(in: card.view).contains(ComposeView.sendButtonId),
+                    "a compose: \(HostedAccessibility.identifiers(in: card.view).prefix(12))")
+            #expect(backend.bodies.count == 1, "one compose edit wrote the email")
+
+            // The card is a compose window: nothing is taken while it is up, the chat's own next
+            // request included.
+            let next = AgentToolRouter.ComposeRequest(
+                mode: .compose, replyTo: nil, to: ["sam@example.com"], cc: [], bcc: [],
+                subject: "Next", body: nil, origin: ComposeOrigin(sessionKey: model.sessionKey, screen: .chat))
+            router.enqueueCompose(next)
+            var waited = true
+            for _ in 0..<10 {
+                try await Task.sleep(for: .milliseconds(100))
+                waited = waited && router.composeQueueDepth == 1 && up.presentedViewController === card
+            }
+            #expect(waited, "the chat's next request waits while its card is up: queued \(router.composeQueueDepth)")
+
+            // The card closed unsent: only the cover's own hold is left, and its chat takes the next.
+            card.dismiss(animated: false)
+            try await Self.waitUntil { up.presentedViewController != nil && up.presentedViewController !== card }
+            let second = try #require(up.presentedViewController, "the chat's next request opens once its card closed: queued \(router.composeQueueDepth)")
+            #expect(router.composeQueueDepth == 0, "and leaves the queue")
+            second.dismiss(animated: false)
+            try await Self.waitUntil { up.presentedViewController == nil }
+            shown.open = false
+            try await Self.waitUntil { !router.isComposeUp }
+            #expect(!router.isComposeUp, "closed, the cover's hold ends")
+        }
+        try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(model.draftId) }
+        ChatPillState.shared.endSession(for: model.sessionKey)
+    }
+
+    @Test("A reopened new email's draft, in the Drafts list's cover and pushed in a message screen's navigation: the field's Send opens the card over its chat")
+    func reopenedDraftChatOpensItsCard() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await reopenedDraftChatOpensItsCardBody() }
+    }
+
+    private func reopenedDraftChatOpensItsCardBody() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let words = "Lunch on Friday?"
+        let saved = try await savedThroughTheQueue(
+            fixture, words: words, people: [ChatThread.Person(address: "maria@example.com", name: "Maria")])
+        let backend = ChatComposeRoutingTests.Backend(composedSubject: "Lunch")
+        ChatPillState.shared.aiService = backend.service
+        let router = AgentToolRouter.shared
+        defer {
+            ChatPillState.shared.aiService = .shared
+            backend.http.close()
+            router.resetComposeQueueForTesting()
+        }
+        let navigationStore = NavigationStore()
+        navigationStore.accounts = [fixture.account]
+        let shown = Shown()
+        try await withRegisteredIMAP {
+            try await Self.withChatView(true) {
+                try await withWindow(CoverOpen(shown: shown, header: saved.header, store: navigationStore)) { window in
+                    shown.open = true
+                    try await Self.sendOpensTheCard(words, in: window, backend: backend, sends: 1)
+                    shown.open = false
+                    try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(saved.draftId) }
+                }
+                try await withWindow(PushedOpen(shown: shown, header: saved.header, store: navigationStore)) { window in
+                    shown.open = true
+                    try await Self.sendOpensTheCard(words, in: window, backend: backend, sends: 2)
+                    shown.open = false
+                    try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(saved.draftId) }
+                }
+            }
+        }
+    }
+
+    /// The reopened draft's chat is up in `window` with `words` in its field: its Send opens the
+    /// card, the `sends`-th compose edit, over the chat; the card is closed unsent.
+    private static func sendOpensTheCard(
+        _ words: String, in window: UIWindow, backend: ChatComposeRoutingTests.Backend, sends: Int
+    ) async throws {
+        let router = AgentToolRouter.shared
+        try await waitUntil { fieldText(in: window) == words }
+        #expect(router.isComposeUp, "control: the draft's presenter holds the agent's compose for every other screen")
+        try await settle()
+        #expect(HostedAccessibility.activate("chatSend", in: window), "Send takes a tap")
+        func card() -> UIViewController? {
+            var top = window.rootViewController?.presentedViewController
+            while let next = top?.presentedViewController { top = next }
+            return top.flatMap { HostedAccessibility.identifiers(in: $0.view).contains(ComposeView.sendButtonId) ? $0 : nil }
+        }
+        try await waitUntil { card() != nil }
+        let shown = try #require(card(), "the card opens over the draft's chat: queued \(router.composeQueueDepth), presented \(router.composePresentationCount)")
+        #expect(backend.bodies.count == sends, "a compose edit wrote the email")
+        shown.dismiss(animated: false)
+        try await waitUntil { card() == nil && !ActiveAgentTracker.shared.anyWorking }
+    }
+
     @Test("Opened from Drafts, a new email's draft reopens as its chat only with the chat view on and signed in; signed out, with the chat view off, and for a draft compose wrote, compose opens")
     func draftOpenRoutes() async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
@@ -1455,6 +1593,21 @@ struct ChatNewThreadScreenTests {
         var open = false
     }
 
+    /// A link or a contact pill: the screen that takes it presents the new email's cover.
+    private struct LinkCoverOpen: View {
+        @Bindable var shown: Shown
+        let cover: ChatNewEmailCover
+        let store: NavigationStore
+
+        var body: some View {
+            Color.clear.fullScreenCover(isPresented: $shown.open) {
+                ChatNewEmailCoverView(cover: cover)
+                    .environment(\.hasTabMailSession, true)
+                    .environment(store)
+            }
+        }
+    }
+
     /// The Drafts list's tap: the row's header opens in a cover of its own.
     private struct CoverOpen: View {
         @Bindable var shown: Shown
@@ -1559,9 +1712,12 @@ struct ChatNewThreadScreenTests {
 
     /// A new email saved by its chat through the real queue, and the row the Drafts list shows for
     /// it (its placeholder in Drafts).
-    private func savedThroughTheQueue(_ fixture: Fixture, words: String) async throws -> (draftId: String, header: MessageHeader) {
+    private func savedThroughTheQueue(
+        _ fixture: Fixture, words: String, people: [ChatThread.Person] = []
+    ) async throws -> (draftId: String, header: MessageHeader) {
         try FolderEpochTestFixture.insertFolder(accountId: Self.accountId, path: "Drafts", role: .drafts, pool: fixture.pool)
         let model = ChatNewThreadModel(account: fixture.account)
+        model.setPeople(people)
         model.words = words
         let outcome = await model.saveIfNeeded()
         #expect(outcome == .saved, "control: saved through the real queue")
@@ -1801,6 +1957,11 @@ struct ChatNewThreadScreenTests {
     /// The TabMail panel is open over the chat: its close button shows.
     private static func panelOpen(_ screen: Screen) -> Bool {
         HostedAccessibility.identifiers(in: screen.view).contains("chatClose")
+    }
+
+    /// What the window's root presents, nil while nothing is.
+    private static func presented(in window: UIWindow) -> UIViewController? {
+        window.rootViewController?.presentedViewController
     }
 
     private static func topPresented(_ screen: Screen) -> UIViewController? {

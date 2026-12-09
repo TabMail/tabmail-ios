@@ -90,6 +90,9 @@ struct DynamicIslandChat: View {
     let composeHostShown: Bool?
     /// The pill has appeared and not disappeared since.
     @State private var composeHostAppeared = false
+    /// The presenters of a chat the pill is inside (a new email's chat cover, a draft's presenter):
+    /// their compose holds do not hold this pill's own requests (`AgentToolRouter.ComposeHost.presenters`).
+    @Environment(\.composeHoldPresenters) private var composeHoldPresenters
     @Environment(\.hasTabMailSession) var hasTabMailSession
     /// Reply field: a Send's email is being written, its words up as the user's bubble in the chat.
     @State var fieldSending = false
@@ -216,7 +219,7 @@ struct DynamicIslandChat: View {
     }
     private var composeTakeWatch: ComposeTakeWatch {
         let host = (composeHostShown ?? composeHostAppeared) && !composeHostCovered
-            ? composeScreen.map { AgentToolRouter.ComposeHost(screen: $0, sessionKeys: chatKeys) } : nil
+            ? composeScreen.map { AgentToolRouter.ComposeHost(screen: $0, sessionKeys: chatKeys, presenters: composeHoldPresenters) } : nil
         return ComposeTakeWatch(offer: AgentToolRouter.shared.composeOffer, host: host)
     }
     /// Takes the oldest compose request this screen's chat asked for and hands it to the host.

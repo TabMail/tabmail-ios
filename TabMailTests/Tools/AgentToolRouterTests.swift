@@ -598,6 +598,110 @@ struct AgentToolRouterComposeQueueTests {
         #expect(router.composeOffer == start + 2, "the last compose closed: the queue is offered again")
     }
 
+    // MARK: - A presenter of a chat (ADR-IOS-030 amendment 2026-12-09, ios#1861)
+
+    /// A new email's chat, shown by a presenter (its cover, or a draft's presenter).
+    private static let newEmailKey = "new-email:presented"
+    private static let newEmail = ComposeOrigin(sessionKey: newEmailKey, screen: .chat)
+
+    @Test("A presenter's hold does not hold the chat it presents: that chat's request is taken while every other screen's waits")
+    func presenterHoldLetsItsOwnChatTake() {
+        let router = AgentToolRouter()
+        let presenter = UUID()
+        router.composePresentationDidBegin(presenter: presenter)
+        #expect(router.isComposeUp, "control: the presenter counts as a compose up")
+        let inside = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [Self.newEmailKey], presenters: [presenter])
+
+        let listRequest = makeRequest("The list's")
+        router.enqueueCompose(listRequest)
+        #expect(router.takeCompose(for: Self.inboxHost) == nil, "the list's chat, outside the presenter, waits")
+        let elsewhere = AgentToolRouter.ComposeHost(screen: .inbox, sessionKeys: ["inbox"], presenters: [UUID()])
+        #expect(router.takeCompose(for: elsewhere) == nil, "a screen inside another presenter waits too")
+        let unnamed = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [Self.newEmailKey])
+        let own = makeRequest("The chat's own", origin: Self.newEmail)
+        router.enqueueCompose(own)
+        #expect(router.takeCompose(for: unnamed) == nil, "the same chat not inside the presenter waits")
+
+        let taken = router.takeCompose(for: inside)
+        #expect(taken?.id == own.id, "the chat inside the presenter takes its own request")
+        #expect(router.composeQueueDepth == 1, "the list's request still waits")
+        #expect(router.composeAwaitingAppear, "its card has not appeared yet")
+    }
+
+    @Test("Once the presented chat's card is up nothing is taken, that chat's next request included; when the card closes the offer moves and that chat takes its next")
+    func presentedChatsCardHoldsEverything() {
+        let router = AgentToolRouter()
+        let presenter = UUID()
+        router.composePresentationDidBegin(presenter: presenter)
+        let inside = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [Self.newEmailKey], presenters: [presenter])
+        router.enqueueCompose(makeRequest("First", origin: Self.newEmail))
+        #expect(router.takeCompose(for: inside) != nil, "control: the first is taken")
+        #expect(router.takeCompose(for: inside) == nil, "nothing more while its card has not appeared")
+
+        // The card appears: a compose window, holding every request.
+        router.composePresentationDidBegin()
+        let next = makeRequest("Next", origin: Self.newEmail)
+        router.enqueueCompose(next)
+        router.enqueueCompose(makeRequest("The list's"))
+        #expect(router.takeCompose(for: inside) == nil, "the chat's next request waits for its card")
+        #expect(router.takeCompose(for: Self.inboxHost) == nil, "and so does every other screen's")
+
+        let offer = router.composeOffer
+        router.composePresentationDidEnd()
+        #expect(router.composeOffer == offer + 1, "the card closed with only the presenter left: the queue is offered again")
+        #expect(router.takeCompose(for: Self.inboxHost) == nil, "the presenter still holds the list's")
+        #expect(router.takeCompose(for: inside)?.id == next.id, "the chat takes its next request")
+    }
+
+    @Test("A presenter that appears twice before it disappears holds twice: its own chat still takes throughout, and every other screen waits until both ends")
+    func presenterAppearingTwiceCountsBoth() {
+        let router = AgentToolRouter()
+        let presenter = UUID()
+        router.composePresentationDidBegin(presenter: presenter)
+        router.composePresentationDidBegin(presenter: presenter)
+        let inside = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [Self.newEmailKey], presenters: [presenter])
+        let own = makeRequest("Own", origin: Self.newEmail)
+        router.enqueueCompose(own)
+        #expect(router.takeCompose(for: inside)?.id == own.id, "both holds are the chat's own presenter's")
+        router.composePresentationDidBegin()
+        router.composePresentationDidEnd()
+
+        router.composePresentationDidEnd(presenter: presenter)
+        let list = makeRequest("The list's")
+        router.enqueueCompose(list)
+        let again = makeRequest("Own again", origin: Self.newEmail)
+        router.enqueueCompose(again)
+        #expect(router.takeCompose(for: Self.inboxHost) == nil, "one end: the presenter still holds the list's")
+        #expect(router.takeCompose(for: inside)?.id == again.id, "and its own chat still takes")
+        router.composePresentationDidBegin()
+        router.composePresentationDidEnd()
+
+        router.composePresentationDidEnd(presenter: presenter)
+        #expect(!router.isComposeUp, "both ends: nothing is up")
+        #expect(router.takeCompose(for: Self.inboxHost)?.id == list.id, "the list's is taken")
+    }
+
+    @Test("A presenter's hold ends with it: once it closes, every screen takes again; another presenter's hold is its own")
+    func presenterHoldEndsWithIt() {
+        let router = AgentToolRouter()
+        let outer = UUID()
+        let inner = UUID()
+        router.composePresentationDidBegin(presenter: outer)
+        router.composePresentationDidBegin(presenter: inner)
+        let request = makeRequest("Nested", origin: Self.newEmail)
+        router.enqueueCompose(request)
+        let innerOnly = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [Self.newEmailKey], presenters: [inner])
+        #expect(router.takeCompose(for: innerOnly) == nil, "the outer presenter it is not inside still holds it")
+
+        let offer = router.composeOffer
+        router.composePresentationDidEnd(presenter: inner)
+        #expect(router.composeOffer == offer + 1, "only a presenter's hold is left: the queue is offered")
+        router.composePresentationDidEnd(presenter: outer)
+        #expect(!router.isComposeUp, "control: both closed")
+        let plain = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [Self.newEmailKey])
+        #expect(router.takeCompose(for: plain)?.id == request.id, "nothing holds once both closed")
+    }
+
     @Test("Two compose windows on screen need two closes before a request is taken")
     func twoSimultaneousPresentations() {
         // E.g. two screens briefly have a ComposeView mounted during a transition.
