@@ -94,6 +94,38 @@ struct UndoableActionAccountMoveTests {
         #expect(commands[2] == ("acc2", "[Gmail]/All Mail", ["INBOX"]))
     }
 
+    /// `AccountManager.undoMove` restores a command only when its members share one source folder
+    /// and one source epoch, so a thread whose members from one folder carry different UIDVALIDITY
+    /// epochs (some rows not yet re-addressed after a reset) must undo as one command per epoch;
+    /// otherwise the whole command is refused and the thread loses its Undo (ios#1303).
+    @Test("A thread's members from one folder with different epochs undo as one command per epoch")
+    func mixedEpochThreadUndoesPerEpoch() throws {
+        var current = header("10", account: "acc1", folder: "INBOX")
+        current.observedUidValidity = 8
+        var earlier = header("11", account: "acc1", folder: "INBOX")
+        earlier.observedUidValidity = 7
+        var sameAsCurrent = header("12", account: "acc1", folder: "INBOX")
+        sameAsCurrent.observedUidValidity = 8
+        let undo = try #require(UndoableAction(
+            moves: [
+                (message: current, destinationPath: "Archive"),
+                (message: earlier, destinationPath: "Archive"),
+                (message: sameAsCurrent, destinationPath: "Archive"),
+            ],
+            timestamp: Date()))
+
+        // Every command is one undoMove accepts: one source folder, one source epoch.
+        for command in undo.commands {
+            #expect(Set(command.members.map(\.sourceFolderId)).count == 1,
+                    "a command mixes source folders: \(command.members.map(\.sourceFolderId))")
+            #expect(Set(command.members.map(\.sourceObservedUidValidity)).count == 1,
+                    "a command mixes source epochs: \(command.members.map(\.sourceObservedUidValidity))")
+        }
+        // And every member is still in the entry, in first-appearance order.
+        let members = undo.commands.map { $0.members.map(\.providerMessageId) }
+        #expect(members == [["10", "12"], ["11"]])
+    }
+
     @Test("A move with no emails records nothing")
     func emptyMoveIsNil() {
         #expect(UndoableAction.move([]) == nil)
