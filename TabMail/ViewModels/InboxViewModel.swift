@@ -1155,7 +1155,16 @@ final class InboxViewModel {
                     // re-keyed). A durable fresh row's REAL (non-empty) value
                     // always wins regardless — this only guards the
                     // fresh-is-empty case.
-                    if assigned.snippet.isEmpty && !existing.snippet.isEmpty {
+                    // Only for the SAME email (#1824): after a UIDVALIDITY reset a
+                    // different email can be stored under a shown id, and it must not
+                    // inherit the old email's snippet. Same refuse-only witness as the
+                    // detail view's per-row refresh (ADR-IOS-049 #1138), from the two
+                    // rows in hand: no read; a row with no witness keeps today's carry.
+                    let sameEmail = ExpectedMessageIdentity(
+                        capturedRfc822MessageId: existing.rfc822MessageId,
+                        capturedObservedUidValidity: existing.observedUidValidity
+                    )?.matches(rfc822MessageId: fresh.rfc822MessageId, observedUidValidity: fresh.observedUidValidity) ?? true
+                    if assigned.snippet.isEmpty && !existing.snippet.isEmpty && sameEmail {
                         assigned.snippet = existing.snippet
                     }
                     // Durable rows always have a non-empty computedThreadId —

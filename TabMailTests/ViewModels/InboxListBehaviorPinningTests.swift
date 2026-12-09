@@ -1053,6 +1053,69 @@ struct InboxListBehaviorPinningTests {
         #expect(vm.loadedMessages[0].computedThreadId == "thread-new")
     }
 
+    /// #1824: after a UIDVALIDITY reset a different email can be stored under an id
+    /// the list shows. Pass 1's empty-snippet carry-over must not give it the old
+    /// email's snippet; the same email still keeps its shown snippet.
+    private func reloadAfterRowChange(
+        shownRfc822: String?, shownEpoch: Int?, storedRfc822: String?, storedEpoch: Int?
+    ) async throws -> String? {
+        let (pool, inbox, _, dir, previous) = try makeTestDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+            clearOverlay(); resetStagedGlobal()
+        }
+        clearOverlay(); resetStagedGlobal()
+
+        var header = makeDurableHeader(folder: inbox, messageId: "42")
+        header.snippet = "old email's snippet"
+        header.rfc822MessageId = shownRfc822
+        header.observedUidValidity = shownEpoch
+        let headerId = header.id
+        let headerToInsert = header
+        try await pool.writeWithoutTransaction { db in try headerToInsert.insert(db) }
+
+        let vm = InboxViewModel(folders: [inbox])
+        guard vm.loadedMessages.count == 1 else {
+            Issue.record("expected the one shown row"); return nil
+        }
+        #expect(vm.loadedMessages[0].snippet == "old email's snippet")
+
+        try await pool.writeWithoutTransaction { db in
+            try db.execute(
+                sql: "UPDATE messageHeader SET rfc822MessageId = ?, observedUidValidity = ?, snippet = '' WHERE id = ?",
+                arguments: [storedRfc822, storedEpoch, headerId]
+            )
+        }
+        await vm.reloadMessages()
+        guard vm.loadedMessages.count == 1 else {
+            Issue.record("expected the one reloaded row"); return nil
+        }
+        return vm.loadedMessages[0].snippet
+    }
+
+    @Test("Pass-1 does not carry a shown snippet onto a different email stored under the same id (#1824)")
+    func pass1SnippetNotCarriedToDifferentEmail() async throws {
+        let byMessageId = try await reloadAfterRowChange(
+            shownRfc822: "<old@example.com>", shownEpoch: 7, storedRfc822: "<new@example.com>", storedEpoch: 8)
+        #expect(byMessageId == "", "a different Message-ID inherited the old email's snippet")
+
+        let byEpoch = try await reloadAfterRowChange(
+            shownRfc822: nil, shownEpoch: 7, storedRfc822: nil, storedEpoch: 8)
+        #expect(byEpoch == "", "a proven different epoch inherited the old email's snippet")
+    }
+
+    @Test("Pass-1 still carries a shown snippet for the same email, and when the row has no witness (#1824)")
+    func pass1SnippetStillCarriedForSameEmail() async throws {
+        let sameMessageId = try await reloadAfterRowChange(
+            shownRfc822: "<same@example.com>", shownEpoch: 7, storedRfc822: "<same@example.com>", storedEpoch: 7)
+        #expect(sameMessageId == "old email's snippet")
+
+        let noWitness = try await reloadAfterRowChange(
+            shownRfc822: nil, shownEpoch: nil, storedRfc822: nil, storedEpoch: 8)
+        #expect(noWitness == "old email's snippet")
+    }
+
     // MARK: - 17. The label filter selects the page; it never narrows it
     //
     // 🚨 EXHAUSTION IS A STATEMENT ABOUT WHAT THE SOURCE HAS LEFT, NEVER ABOUT

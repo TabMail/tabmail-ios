@@ -170,16 +170,22 @@ struct UploadedDraftSingleEntryTests {
         try #require(entries.map(\.0.id) == [serverHeaderId],
                      "precondition: the upload left \(entries.map(\.0.id))")
         #expect(try await row(fixture, draftId).serverDraftId == fixture.kind.serverId)
-        if fixture.kind == .imap {
-            // The epoch the server copy's UID was observed under, as the next
-            // Drafts sync records it on the entry.
-            try await fixture.pool.write { db in
-                try db.execute(
-                    sql: "UPDATE messageHeader SET observedUidValidity = ? WHERE id = ?",
-                    arguments: [Self.imapEpoch, serverHeaderId])
-            }
-        }
         return (draftId, cursor, serverHeaderId)
+    }
+
+    /// The Drafts entry under `headerId`, and whether an ordinary action on it
+    /// (flag, mark read, move) is admitted now, by the check every such gesture
+    /// passes (`AccountManager.admittedOrdinaryActionTargets`).
+    private func entryAndAdmission(
+        _ fixture: Fixture, headerId: String
+    ) async throws -> (entry: MessageHeader, admittedIds: [String]) {
+        try await fixture.pool.read { db in
+            let found = try MessageHeader.fetchOne(db, key: headerId)
+            let entry = try #require(found, "no Drafts entry at \(headerId)")
+            let admission = try AccountManager.admittedOrdinaryActionTargets(
+                [entry], accountId: fixture.accountId, folderPath: Self.draftsPath, db: db)
+            return (entry, admission?.providerIds ?? [])
+        }
     }
 
     /// Exactly one Drafts entry, the server copy's, showing `words`; and the next
@@ -332,6 +338,17 @@ struct UploadedDraftSingleEntryTests {
                 "the new address is not in search")
         let newBody = try await SearchIndex.shared.bodyText(contentKey: newKey)
         #expect(newBody?.contains(edited) == true, "the new search entry holds \(newBody ?? "nothing")")
+
+        // Every IMAP re-save APPENDs a new UID under the epoch the folder already
+        // holds: the new entry records that epoch, so an action on it goes through
+        // now rather than waiting for the next Drafts sync.
+        if kind == .imap {
+            let (entry, admittedIds) = try await entryAndAdmission(fixture, headerId: newKey.rawValue)
+            #expect(entry.observedUidValidity == Self.imapEpoch,
+                    "the replacement entry's epoch is \(String(describing: entry.observedUidValidity))")
+            #expect(admittedIds == [Kind.imap.replacementServerId],
+                    "an action on the replacement entry admitted \(admittedIds)")
+        }
     }
 
     /// A view or a saved chat holding the draft's Drafts entry follows each
@@ -401,6 +418,75 @@ struct UploadedDraftSingleEntryTests {
             sessionId: SavedChatFixture.sessionId(accountId: fixture.accountId, stableId: second.stableId),
             namingHeaderId: secondId)
         #expect(chat == chatFollowed)
+    }
+
+    @Test("An uploaded IMAP draft's entry records the server's UIDVALIDITY and takes an action at once")
+    func uploadRecordsTheEpochOfTheNewUid() async throws {
+        let fixture = try makeFixture(.imap)
+        defer { finish(fixture) }
+        let mock = MockEmailProvider(saveDraftResult: .created(Kind.imap.created))
+        let uploaded = try await uploadedDraft(fixture, mock: mock)
+
+        let (entry, admittedIds) = try await entryAndAdmission(fixture, headerId: uploaded.serverHeaderId)
+        #expect(entry.observedUidValidity == Self.imapEpoch,
+                "the entry's epoch is \(String(describing: entry.observedUidValidity))")
+        #expect(admittedIds == [Kind.imap.serverId], "an action on the entry admitted \(admittedIds)")
+    }
+
+    @Test("An upload into a Drafts folder that has not yet seen a UIDVALIDITY records no epoch")
+    func uploadBeforeTheFolderHasAnEpochRecordsNone() async throws {
+        let fixture = try makeFixture(.imap)
+        defer { finish(fixture) }
+        // Drafts is still in its first-sync window: no epoch observed yet.
+        try await fixture.pool.write { db in
+            try db.execute(
+                sql: "UPDATE folder SET lastKnownUidValidity = NULL WHERE accountId = ? AND path = ?",
+                arguments: [fixture.accountId, Self.draftsPath])
+        }
+        let mock = MockEmailProvider(saveDraftResult: .created(Kind.imap.created))
+        let uploaded = try await uploadedDraft(fixture, mock: mock)
+
+        // Unrecorded, so the folder's first sync records it; never a stamp the
+        // folder's first epoch could contradict.
+        let (entry, _) = try await entryAndAdmission(fixture, headerId: uploaded.serverHeaderId)
+        #expect(entry.observedUidValidity == nil,
+                "the entry's epoch is \(String(describing: entry.observedUidValidity))")
+    }
+
+    @Test("A replacement UID from a UIDVALIDITY the folder has not reached is not given the old copy's epoch")
+    func replacementUnderANewEpochRecordsNoEpoch() async throws {
+        let fixture = try makeFixture(.imap)
+        defer { finish(fixture) }
+        let mock = MockEmailProvider(saveDraftResult: .created(Kind.imap.created))
+        let uploaded = try await uploadedDraft(fixture, mock: mock)
+        let edited = "Edited before the mailbox was renumbered."
+
+        // A Drafts sync has seen the uploaded copy under the folder's epoch.
+        try await fixture.pool.write { db in
+            try db.execute(
+                sql: "UPDATE messageHeader SET observedUidValidity = ? WHERE id = ?",
+                arguments: [Self.imapEpoch, uploaded.serverHeaderId])
+        }
+        // The server renumbered Drafts and appended the new copy under the new
+        // epoch; the folder still holds the old one until its next sync.
+        let newEpoch = Self.imapEpoch + 1
+        try await write(fixture, draftId: uploaded.draftId, body: edited, cursor: uploaded.cursor)
+        #expect(await AccountManager.shared.queueDraftSave(
+            draftId: uploaded.draftId, accountId: fixture.accountId))
+        await mock.setSaveDraftResult(.created(.imap(
+            folder: Self.draftsPath, uidValidity: newEpoch, uid: 4343)))
+        #expect(try await push(fixture, draftId: uploaded.draftId, mock: mock) == .completed)
+
+        let newHeaderId = MessageIdentity.headerId(
+            accountId: fixture.accountId, folderPath: Self.draftsPath,
+            messageId: Kind.imap.replacementServerId)
+        let (entry, admittedIds) = try await entryAndAdmission(fixture, headerId: newHeaderId)
+        // Neither the old copy's epoch (UID 4343 was never in that numbering) nor
+        // the new one (the folder has not confirmed it): unrecorded, so the next
+        // Drafts sync records it and an action waits for that, never refused for good.
+        #expect(entry.observedUidValidity == nil,
+                "the entry's epoch is \(String(describing: entry.observedUidValidity))")
+        #expect(admittedIds.isEmpty, "an action on the entry admitted \(admittedIds)")
     }
 
     @Test("After a UIDVALIDITY reset, saving an uploaded draft leaves the message now at its UID unchanged")

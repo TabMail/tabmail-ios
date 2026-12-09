@@ -274,11 +274,17 @@ struct ExpectedMessageIdentity: Sendable, Equatable {
     /// The epoch arm refuses only a PRESENT, DIFFERENT current epoch — see the
     /// type doc.
     func matches(_ header: MessageHeader) -> Bool {
+        matches(rfc822MessageId: header.rfc822MessageId, observedUidValidity: header.observedUidValidity)
+    }
+
+    /// The same check on a row's two identity fields, for a caller that holds a
+    /// `MessageSnapshot` rather than a header (the inbox list's reload, #1824).
+    func matches(rfc822MessageId currentRfc822MessageId: String?, observedUidValidity currentEpoch: Int?) -> Bool {
         switch witness {
         case .rfc822(let rfc822MessageId):
-            return rfc822MessageId == MessageIdentity.comparableRfc822Identity(header.rfc822MessageId)
+            return rfc822MessageId == MessageIdentity.comparableRfc822Identity(currentRfc822MessageId)
         case .addressEpoch(let epoch):
-            guard let current = header.observedUidValidity, current > 0 else { return true }
+            guard let current = currentEpoch, current > 0 else { return true }
             return current == epoch
         }
     }
