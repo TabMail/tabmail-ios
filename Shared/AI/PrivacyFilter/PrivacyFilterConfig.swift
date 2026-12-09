@@ -40,12 +40,52 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let codePointRanges: [[UInt32]]
     }
 
+    struct Detection: Decodable, Equatable {
+        /// Closed code-point ranges detection reads through (Unicode's default-ignorable code points and U+FFFD),
+        /// written out so every app reads the same set whatever Unicode version its runtime carries.
+        let readThroughRanges: [[UInt32]]
+        /// Closed code-point ranges (the control characters) that end every candidate.
+        let candidateEndRanges: [[UInt32]]
+        /// Closed code-point ranges of whitespace (Unicode `White_Space`).
+        let whitespaceRanges: [[UInt32]]
+        let link: Link
+    }
+
+    struct Link: Decodable, Equatable {
+        /// The schemes of a web link, lower case.
+        let schemes: [String]
+        let mailtoScheme: String
+        let hrefAttribute: String
+        /// Besides whitespace and control characters, the characters that end a link outside Markdown.
+        let endCharacters: String
+        /// What a bare link does not take at its end: the punctuation that ends its sentence.
+        let trailingPunctuation: String
+        /// Opening and closing bracket pairs: a closing one at a bare link's end is not taken unless the link opens it.
+        let bracketPairs: [String]
+        /// Query or fragment parameter names that carry a credential or an identity, lower case.
+        let parameterNames: [String]
+        /// The subset of `parameterNames` whose value is an identity, which stays visible in a link's label.
+        let identityParameterNames: [String]
+        /// Path words after which any further segment or query is private.
+        let authWords: [String]
+        /// The characters of an identifier run.
+        let identifierCharacters: String
+        /// An identifier run at least this long holding a letter and a digit is an identifier.
+        let mixedIdentifierMinimum: Int
+        let hexCharacters: String
+        /// A run of hex characters at least this long holding a digit is an identifier.
+        let hexIdentifierMinimum: Int
+        /// The marks that stand for left-out text in a label that shows its link shortened.
+        let ellipses: [String]
+    }
+
     let version: Int
     let kinds: [String]
     let siteKind: String
     let tag: Tag
     let site: Site
     let deletion: Deletion
+    let detection: Detection
 
     static let resourceName = "privacy-filter-config"
 
@@ -99,6 +139,24 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         // Every app must delete the same text, and an app that deletes by UTF-16 code unit can neither address a
         // scalar above the BMP nor tell a surrogate in a pair from an unpaired one, so a range stays below 0xD800.
         if deletion.codePointRanges.contains(where: { $0.count != 2 || $0[0] > $0[1] || $0[1] >= 0xD800 }) { return "deletion ranges" }
+        for ranges in [detection.readThroughRanges, detection.candidateEndRanges, detection.whitespaceRanges] {
+            if !Self.areScalarRanges(ranges) { return "detection ranges" }
+        }
+        let link = detection.link
+        if link.schemes.isEmpty || link.mailtoScheme.isEmpty || link.hrefAttribute.isEmpty { return "link schemes" }
+        if link.bracketPairs.contains(where: { $0.unicodeScalars.count != 2 }) { return "link bracket pairs" }
+        if !Set(link.identityParameterNames).isSubset(of: Set(link.parameterNames)) { return "link identity parameters" }
+        if link.parameterNames.contains(where: { $0 != $0.lowercased() }) || link.authWords.contains(where: { $0 != $0.lowercased() }) { return "link names case" }
+        if link.mixedIdentifierMinimum < 1 || link.hexIdentifierMinimum < 1 { return "link identifier minimum" }
+        if link.ellipses.contains(where: \.isEmpty) { return "link ellipses" }
         return nil
+    }
+
+    /// Whether every range is two scalar values in order, none of them a surrogate.
+    private static func areScalarRanges(_ ranges: [[UInt32]]) -> Bool {
+        ranges.allSatisfy { range in
+            range.count == 2 && range[0] <= range[1] && range[1] <= 0x10FFFF
+                && Unicode.Scalar(range[0]) != nil && Unicode.Scalar(range[1]) != nil && !(range[0] < 0xD800 && range[1] > 0xDFFF)
+        }
     }
 }

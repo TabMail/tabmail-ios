@@ -68,6 +68,22 @@ struct PrivacyFilterConfigTests {
         ("deletion ranges", #"[127, 127]"#, #"[127]"#),
         ("deletion ranges", #"[127, 127]"#, #"[127, 55296]"#),
         ("deletion ranges", #"[127, 127]"#, #"[127, 126]"#),
+        ("detection ranges", #""candidateEndRanges": [[0, 31]"#, #""candidateEndRanges": [[31, 0]"#),
+        ("detection ranges", #"[917504, 921599]"#, #"[917504, 1114112]"#),
+        ("detection ranges", #"[65533, 65533]"#, #"[55296, 55296]"#),
+        ("detection ranges", #"[65533, 65533]"#, #"[55295, 57344]"#),
+        ("detection ranges", #""whitespaceRanges": [[9, 13]"#, #""whitespaceRanges": [[9]"#),
+        ("link schemes", #""schemes": ["http", "https"]"#, #""schemes": []"#),
+        ("link schemes", #""mailtoScheme": "mailto""#, #""mailtoScheme": """#),
+        ("link schemes", #""hrefAttribute": "href""#, #""hrefAttribute": """#),
+        ("link bracket pairs", #""bracketPairs": ["()", "[]"]"#, #""bracketPairs": ["(", "[]"]"#),
+        ("link identity parameters", #""identityParameterNames": ["#, #""identityParameterNames": ["phone", "#),
+        ("link names case", #""token", "code", "otp""#, #""Token", "code", "otp""#),
+        ("link names case", #""login", "signin""#, #""Login", "signin""#),
+        ("link identifier minimum", #""mixedIdentifierMinimum": 20"#, #""mixedIdentifierMinimum": 0"#),
+        ("link identifier minimum", #""hexIdentifierMinimum": 8"#, #""hexIdentifierMinimum": 0"#),
+        ("link ellipses", #""ellipses": ["…", "..."]"#, #""ellipses": ["…", ""]"#),
+        ("undecodable", #""hrefAttribute": "href","#, ""),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
