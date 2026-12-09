@@ -411,9 +411,11 @@ struct MessageDetailRereadIdentityTests {
         case .moved:
             found.rfc822MessageId = opened.rfc822MessageId
         }
+        let openedId = opened.id
+        let foundRow = found
         try await pool.write { db in
-            _ = try MessageHeader.deleteOne(db, key: opened.id)
-            try found.insert(db)
+            _ = try MessageHeader.deleteOne(db, key: openedId)
+            try foundRow.insert(db)
         }
         let shown = Recorder(vm, .message) { vm.message?.rfc822MessageId }
         let shownSubjects = Recorder(vm, .message) { vm.message?.subject }
