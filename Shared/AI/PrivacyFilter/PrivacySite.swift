@@ -7,8 +7,10 @@ import Foundation
 /// The site a link placeholder shows: the host's last two labels, or its last three when the last two are a
 /// configured country second-level form (`co.uk`). A configured rule, not the Public Suffix List, so every app gets
 /// the same site. Written in ASCII: an internationalized label in its punycode form (`xn--`), as a browser's URL
-/// parser gives it. No site for an IP address, a single label, or a site label holding a character outside the
-/// configured set, or a label longer than DNS allows.
+/// parser gives it. An IPv4 address written as four decimal numbers (each 0-255, no leading zero) is its own site.
+/// No site for any other host whose last label is a number (one number, hex, octal, fewer parts: never normalized,
+/// so every app agrees), an IPv6 address, a single label, a site label holding a character outside the configured
+/// set, or a label longer than DNS allows.
 enum PrivacySite {
 
     /// Label separators: the full stop and the ideographic and full-width forms a URL parser treats as one.
@@ -20,7 +22,7 @@ enum PrivacySite {
         if let last = name.last, separators.contains(last) { name.removeLast() }
         let labels = name.split(omittingEmptySubsequences: false, whereSeparator: { separators.contains($0) }).map(String.init)
         guard labels.count >= 2, !labels.contains(where: { $0.isEmpty || $0.unicodeScalars.count > config.maximumLabelLength }) else { return nil }
-        guard let top = labels.last, !top.allSatisfy(\.isNumber) else { return nil }  // an IPv4 address
+        if let top = labels.last, isNumeric(top) { return ipv4Site(labels) }
         let ascii = labels.map(asciiLabel)
         guard !ascii.contains(where: { $0.utf8.count > config.maximumLabelLength }) else { return nil }
         let lastTwo = ascii.suffix(2).joined(separator: ".")
@@ -29,6 +31,22 @@ enum PrivacySite {
         let allowed = Set(config.characters)
         guard siteLabels.allSatisfy({ label in label.allSatisfy { allowed.contains($0) } }) else { return nil }
         return siteLabels.joined(separator: ".")
+    }
+
+    /// Whether a label is a number as a URL parser reads an address's last label: digits, or `0x` and hex digits.
+    private static func isNumeric(_ label: String) -> Bool {
+        if !label.isEmpty, label.allSatisfy(\.isNumber) { return true }
+        return label.hasPrefix("0x") && label.dropFirst(2).allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
+    /// The site of a numeric host: the address itself when it is four decimal numbers, each 0-255 with no leading
+    /// zero, as written; otherwise none. The numbers are IPv4's own format, not tunables.
+    private static func ipv4Site(_ labels: [String]) -> String? {
+        let octets = labels.allSatisfy { label in
+            label.count <= 3 && label.allSatisfy { $0.isASCII && $0.isNumber }
+                && (label == "0" || label.first != "0") && (Int(label) ?? 256) <= 255
+        }
+        return labels.count == 4 && octets ? labels.joined(separator: ".") : nil
     }
 
     /// A label in ASCII form: unchanged when it is ASCII, else `xn--` and its punycode.
