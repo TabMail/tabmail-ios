@@ -50,14 +50,15 @@ enum ComposeDraftKey {
     /// Only a key built from the email's own address (`stableId == messageId`: Gmail and
     /// Outlook ids, and IMAP mail without a Message-ID) is checked. A Message-ID key
     /// names the same email in any folder, so a different UID there is that email
-    /// after a move, not another one. An unknown stored address or epoch is no proof
+    /// after a move, not another one. For a numeric UID the folder rule below is checked
+    /// first and needs no stamp. Otherwise an unknown stored address or epoch is no proof
     /// (`Draft.replyTargetAddressVerdict`), so such a row keeps the key, as before.
     nonisolated private static func savedDraftNamesAnotherParent(draftId: String, reply: MessageHeader, db: Database) throws -> Bool {
         guard reply.stableId == reply.messageId, let saved = try Draft.fetchOne(db, key: draftId) else { return false }
         // A UID names a message only within its folder, and two folders can share a
-        // UIDVALIDITY; the folder is in the row's `replyToId`, not in its stamp. Gmail
-        // and Outlook ids are not numeric: one of their messages can sit under several
-        // header rows (one per label), so their `replyToId` is no proof of another email.
+        // UIDVALIDITY; the folder is in the row's `replyToId`, not in its stamp. Gmail and
+        // Outlook ids are not numeric, so the rule skips them: one Gmail message can sit
+        // under several header rows (one per label), and an Outlook move gives a new id.
         if UInt32(reply.messageId) != nil, let parentId = saved.replyToId, parentId != reply.id { return true }
         // `isEpochAddressed` only splits `.confirmed` from `.unverifiable`; `.mismatch`
         // does not depend on it, so the account row is not read.

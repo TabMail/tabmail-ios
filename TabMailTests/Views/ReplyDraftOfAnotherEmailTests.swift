@@ -103,11 +103,29 @@ struct ReplyDraftOfAnotherEmailTests {
         #expect(try Self.resolve(s.db, reply: moved, isForward: false) == s.perEmail)
     }
 
-    @Test("Another email at the same UID and epoch in another folder takes a key of its own")
-    func sameUidAndEpochInAnotherFolderGetsAKeyOfItsOwn() throws {
+    @Test("Another email at the same UID and epoch in another folder takes a key of its own",
+          arguments: [false, true])
+    func sameUidAndEpochInAnotherFolderGetsAKeyOfItsOwn(isForward: Bool) throws {
         let inInbox = Self.header(uid: "42", epoch: 7)
         let inArchive = Self.header(uid: "42", epoch: 7, folder: "Archive")
-        let s = try Self.seeded(reply: inArchive, isForward: false, claimHeaderId: inInbox.id, claimUid: "42", claimEpoch: 7)
+        let s = try Self.seeded(reply: inArchive, isForward: isForward, claimHeaderId: inInbox.id, claimUid: "42", claimEpoch: 7)
+
+        let key = try Self.resolve(s.db, reply: inArchive, isForward: isForward)
+
+        #expect(key != s.perEmail, "an email in another folder opened the INBOX email's saved draft")
+        #expect(key.hasPrefix(isForward ? Draft.freshForwardPrefix : Draft.freshReplyPrefix))
+    }
+
+    /// The folder rule does not lean on the stamp: where an epoch or the stored address is
+    /// unknown the verdict is `.unverifiable`, and the other folder alone is the proof.
+    @Test("Another email at the same UID in another folder takes a key of its own when an epoch or the stored address is unknown",
+          arguments: [(Int?.none, Int?.some(7), String?.some("42")),
+                      (Int?.some(7), Int?.none, String?.some("42")),
+                      (Int?.none, Int?.none, String?.none)])
+    func sameUidInAnotherFolderWithAnUnknownStampGetsAKeyOfItsOwn(replyEpoch: Int?, claimEpoch: Int?, claimUid: String?) throws {
+        let inInbox = Self.header(uid: "42", epoch: 7)
+        let inArchive = Self.header(uid: "42", epoch: replyEpoch, folder: "Archive")
+        let s = try Self.seeded(reply: inArchive, isForward: false, claimHeaderId: inInbox.id, claimUid: claimUid, claimEpoch: claimEpoch)
 
         let key = try Self.resolve(s.db, reply: inArchive, isForward: false)
 
@@ -130,6 +148,8 @@ struct ReplyDraftOfAnotherEmailTests {
 
     @Test("A provider-id mismatch alone, at the same header id, takes a key of its own")
     func providerIdMismatchAloneGetsAKeyOfItsOwn() throws {
+        // A pair no production writer leaves (the header id names this email, the stamp
+        // another UID), written to isolate the verdict's provider-id check from the folder rule.
         let email = Self.header(uid: "42", epoch: 9)
         let s = try Self.seeded(reply: email, isForward: false, claimHeaderId: email.id, claimUid: "77", claimEpoch: 9)
         #expect(try Self.resolve(s.db, reply: email, isForward: false) != s.perEmail)

@@ -845,10 +845,14 @@ per-email key (one primary-key read in the same read, owner-approved 2026-12-08)
 parent is proven to be another email (`Draft.replyTargetAddressVerdict` is `.mismatch` against the email's
 provider id and epoch), the compose takes a key of its own, exactly as for a held row, and the old draft
 stays in Drafts. Only a key built from the email's own address is checked: a Message-ID key names the same
-email in any folder, so a different UID there is that email after a move. An unknown stored address or
-epoch is no proof and keeps the key. A UID names a message only within its folder, and two folders can
-share a UIDVALIDITY, so for a numeric UID a row whose `replyToId` names another header is also another
-email's (Gmail and Outlook ids are not numeric: one message can sit under several label rows). The
+email in any folder, so a different UID there is that email after a move. A UID names a message only
+within its folder, and two folders can share a UIDVALIDITY, so for a numeric UID a row whose `replyToId`
+names another header is also another email's, whatever the stamp holds (Gmail and Outlook ids are not
+numeric: one Gmail message can sit under several label rows, and an Outlook move gives a new id).
+Otherwise an unknown stored address or epoch is no proof and keeps the key. The folder rule also refuses
+the email's own draft when its `replyToId` went stale (a move without a proven destination that left the
+email at the same UID number in another folder): that fails closed, since such a row could not be sent
+anyway (its parent no longer resolves), and it still opens from Drafts. The
 parent-key formula moved from `ComposeView` to `ComposeDraftKey.parentKey(of:)`. While another email's
 row sits at the per-email key, each Reply on the new email takes another key of its own; its earlier
 draft reopens from Drafts.
