@@ -34,20 +34,32 @@ struct PrivacyLinkDetectorTests {
     @Test func theSplitterReadsEveryComponent() throws {
         let url = Array("https://user:pw@a.example.com:8443/p/q%20r?x=1&y&token=a%40b#f=2".utf16)
         let parts = try #require(PrivacyURLParts.parse(url, webSchemes: ["http", "https"], mailtoScheme: "mailto"))
-        func text(_ part: PrivacyURLParts.Part?) -> String? {
-            part.map { String(decoding: url[$0.range], as: UTF16.self) }
-        }
+        let userinfo = parts.userinfo.map { String(decoding: url[$0.range], as: UTF16.self) }
+        let host = parts.host.map { String(decoding: url[$0.range], as: UTF16.self) }
+        let query = parts.query.map { String(decoding: url[$0.range], as: UTF16.self) }
+        let fragment = parts.fragment?.decoded
         let names = parts.parameters.map { $0.name.decoded }
         let values = parts.parameters.map { $0.value.decoded }
         let segments = parts.pathSegments.map(\.decoded)
         #expect(parts.scheme == "https")
-        #expect(text(parts.userinfo) == "user:pw")
-        #expect(text(parts.host) == "a.example.com")
+        #expect(userinfo == "user:pw")
+        #expect(host == "a.example.com")
         #expect(segments == ["p", "q r"])
-        #expect(text(parts.query) == "x=1&y&token=a%40b")
+        #expect(query == "x=1&y&token=a%40b")
         #expect(names == ["x", "y", "token", "f"])
         #expect(values == ["1", "", "a@b", "2"])
-        #expect(parts.fragment == nil)
+        #expect(fragment == "f=2")
+        #expect(parts.fragmentPath == nil)
+    }
+
+    /// A hash route: its path before `?` is judged on its own, its query as parameters.
+    @Test func aHashRouteSplitsItsPathAndQuery() throws {
+        let url = Array("https://example.com/#/invite/a1b2?ref=mail".utf16)
+        let parts = try #require(PrivacyURLParts.parse(url, webSchemes: ["http", "https"], mailtoScheme: "mailto"))
+        let path = parts.fragmentPath?.decoded
+        let names = parts.parameters.map { $0.name.decoded }
+        #expect(path == "/invite/a1b2")
+        #expect(names == ["ref"])
     }
 
     @Test func aMailtoSplitsItsAddressAndHeaders() throws {
@@ -96,22 +108,9 @@ struct PrivacyLinkDetectorTests {
 
     // MARK: - Time
 
-    /// Every scan is one pass: each hostile text, about 100,000 units, finishes well inside the limit.
-    @Test(arguments: [
-        String(repeating: "[", count: 100_000),
-        String(repeating: "](", count: 50_000),
-        String(repeating: "http://", count: 14_000),
-        "http://a" + String(repeating: ")", count: 100_000),
-        "https://example.com/" + String(repeating: "%", count: 100_000),
-        "https://" + String(repeating: "@", count: 100_000),
-        "https://example.com/" + String(repeating: "?a=", count: 33_000),
-        String(repeating: "<https://", count: 11_000),
-        String(repeating: "href=\"", count: 16_000),
-        String(repeating: "[CODE_a", count: 14_000),
-        "https://" + String(repeating: "a.", count: 50_000),
-        "[" + String(repeating: "example.com/… ", count: 7_000) + "](https://example.com/?" + String(repeating: "t=1&", count: 25_000) + ")",
-        "[" + String(repeating: "7f3a9c2e11 ", count: 9_000) + "](https://example.com/?t=" + String(repeating: "7f3a9c2e11-", count: 9_000) + ")",
-    ])
+    /// Every scan is one pass: each hostile text, about 100,000 units, finishes well inside the limit (a quadratic
+    /// path at this size takes minutes).
+    @Test(arguments: hostileTexts)
     func hostileTextTakesLinearTime(_ text: String) throws {
         let detector = try Self.detector()
         let elapsed = ContinuousClock().measure {
@@ -120,3 +119,27 @@ struct PrivacyLinkDetectorTests {
         #expect(elapsed < .seconds(10))
     }
 }
+
+private let hostileTexts: [String] = {
+    let repeated = { (piece: String, count: Int) in String(repeating: piece, count: count) }
+    return [
+        repeated("[", 100_000),
+        repeated("](", 50_000),
+        repeated("http://", 14_000),
+        "http://a" + repeated(")", 100_000),
+        "https://example.com/" + repeated("%", 100_000),
+        "https://" + repeated("@", 100_000),
+        "https://example.com/" + repeated("?a=", 33_000),
+        "https://example.com/#" + repeated("?a=", 33_000),
+        repeated("<https://", 11_000),
+        repeated("href=\"", 16_000),
+        repeated("[CODE_a", 14_000),
+        "https://" + repeated("a.", 50_000),
+        "https://example.com/" + repeated("login/", 16_000),
+        "[a](https://example.com/" + repeated("login/", 16_000) + ")",
+        "https://example.com/?" + repeated("u=https%3A%2F%2Fx.example%2F%3Ft%3D1&", 2_500),
+        "[" + repeated("example.com/… ", 7_000) + "](https://example.com/?" + repeated("t=1&", 25_000) + ")",
+        "[" + repeated("7f3a9c2e11 ", 9_000) + "](https://example.com/?t=" + repeated("7f3a9c2e11-", 9_000) + ")",
+        "[" + repeated("https://a.example/?t=1 ", 4_300) + "](https://example.com/x)",
+    ]
+}()

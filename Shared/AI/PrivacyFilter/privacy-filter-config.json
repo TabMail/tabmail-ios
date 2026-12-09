@@ -43,14 +43,17 @@
         "id", "uid", "u", "e", "user", "user_id", "userid", "email", "mail", "recipient", "subscriber", "member",
         "contact"
       ],
+      "authWordSeparators": "-_.",
       "authWords": [
         "login", "signin", "sign-in", "magic", "verify", "confirm", "reset", "auth", "activate", "invite",
         "unsubscribe"
       ],
       "identifierCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+      "identifierPieceSeparators": "-_",
       "mixedIdentifierMinimum": 20,
       "hexCharacters": "0123456789abcdefABCDEF",
       "hexIdentifierMinimum": 8,
+      "sharedRunMinimum": 8,
       "ellipses": ["…", "..."]
     }
   }

@@ -66,15 +66,23 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let parameterNames: [String]
         /// The subset of `parameterNames` whose value is an identity, which stays visible in a link's label.
         let identityParameterNames: [String]
-        /// Path words after which any further segment or query is private.
+        /// Path words after which any further segment or query is private, matched as a whole segment or as a piece
+        /// of one between these separators.
         let authWords: [String]
+        let authWordSeparators: String
         /// The characters of an identifier run.
         let identifierCharacters: String
-        /// An identifier run at least this long holding a letter and a digit is an identifier.
+        /// The identifier characters that split a run into pieces.
+        let identifierPieceSeparators: String
+        /// An identifier run at least this long with a piece holding both a letter and a digit is an identifier (so
+        /// a slug of words and numbers is not).
         let mixedIdentifierMinimum: Int
         let hexCharacters: String
         /// A run of hex characters at least this long holding a digit is an identifier.
         let hexIdentifierMinimum: Int
+        /// A label word sharing a run of identifier characters at least this long, holding a digit, with a private
+        /// part of its link holds that part.
+        let sharedRunMinimum: Int
         /// The marks that stand for left-out text in a label that shows its link shortened.
         let ellipses: [String]
     }
@@ -144,10 +152,15 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         }
         let link = detection.link
         if link.schemes.isEmpty || link.mailtoScheme.isEmpty || link.hrefAttribute.isEmpty { return "link schemes" }
-        if link.bracketPairs.contains(where: { $0.unicodeScalars.count != 2 }) { return "link bracket pairs" }
+        // Matched against ASCII-lower-cased text, so an upper-case entry would silently match nothing.
+        if (link.schemes + [link.mailtoScheme, link.hrefAttribute]).contains(where: { $0 != $0.lowercased() }) { return "link schemes" }
+        // Read one UTF-16 unit per bracket.
+        if link.bracketPairs.contains(where: { $0.utf16.count != 2 }) { return "link bracket pairs" }
+        if link.identifierCharacters.isEmpty || link.hexCharacters.isEmpty { return "link identifier characters" }
+        if !Set(link.identifierPieceSeparators).isSubset(of: Set(link.identifierCharacters)) { return "link identifier characters" }
         if !Set(link.identityParameterNames).isSubset(of: Set(link.parameterNames)) { return "link identity parameters" }
         if link.parameterNames.contains(where: { $0 != $0.lowercased() }) || link.authWords.contains(where: { $0 != $0.lowercased() }) { return "link names case" }
-        if link.mixedIdentifierMinimum < 1 || link.hexIdentifierMinimum < 1 { return "link identifier minimum" }
+        if link.mixedIdentifierMinimum < 1 || link.hexIdentifierMinimum < 1 || link.sharedRunMinimum < 1 { return "link identifier minimum" }
         if link.ellipses.contains(where: \.isEmpty) { return "link ellipses" }
         return nil
     }

@@ -41,6 +41,7 @@ struct PrivacyFilterVectorTests {
                 let kind: String
                 /// UTF-16 offsets in the text after deletion.
                 let span: [Int]
+                let evidence: [Int]
                 let original: String
                 let site: String?
             }
@@ -164,7 +165,7 @@ struct PrivacyFilterVectorTests {
     }
 
     /// Each input goes through the deletion, then detection: exactly the listed spans are found, as written, with
-    /// their sites, and nothing else.
+    /// their evidence ranges and sites, and nothing else.
     @Test func detection() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let detector = try PrivacyLinkDetector(config: config)
@@ -172,10 +173,12 @@ struct PrivacyFilterVectorTests {
             let sent = PrivacyTextDeletion.delete(from: vector.input, config: config.deletion)
             let found = detector.detect(inSentText: sent)
             let kinds = found.map(\.kind), spans = found.map { [$0.span.lowerBound, $0.span.upperBound] }
+            let evidence = found.map { [$0.evidence.lowerBound, $0.evidence.upperBound] }
             let originals = found.map(\.original), sites = found.map(\.site)
             let expected = vector.detections
             #expect(kinds == expected.map(\.kind), "\(vector.name)")
             #expect(spans == expected.map(\.span), "\(vector.name)")
+            #expect(evidence == expected.map(\.evidence), "\(vector.name)")
             #expect(originals == expected.map(\.original), "\(vector.name)")
             #expect(sites == expected.map(\.site), "\(vector.name)")
         }

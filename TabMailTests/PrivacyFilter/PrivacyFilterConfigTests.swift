@@ -84,6 +84,13 @@ struct PrivacyFilterConfigTests {
         ("link identifier minimum", #""hexIdentifierMinimum": 8"#, #""hexIdentifierMinimum": 0"#),
         ("link ellipses", #""ellipses": ["…", "..."]"#, #""ellipses": ["…", ""]"#),
         ("undecodable", #""hrefAttribute": "href","#, ""),
+        ("link schemes", #""schemes": ["http", "https"]"#, #""schemes": ["http", "HTTPS"]"#),
+        ("link schemes", #""mailtoScheme": "mailto""#, #""mailtoScheme": "Mailto""#),
+        ("link schemes", #""hrefAttribute": "href""#, #""hrefAttribute": "HREF""#),
+        ("link bracket pairs", #""bracketPairs": ["()", "[]"]"#, #""bracketPairs": ["()", "[\uD83D\uDE00"]"#),
+        ("link identifier characters", #""hexCharacters": "0123456789abcdefABCDEF""#, #""hexCharacters": """#),
+        ("link identifier characters", #""identifierPieceSeparators": "-_""#, #""identifierPieceSeparators": "-_.""#),
+        ("link identifier minimum", #""sharedRunMinimum": 8"#, #""sharedRunMinimum": 0"#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))

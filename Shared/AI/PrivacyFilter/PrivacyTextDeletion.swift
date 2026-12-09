@@ -11,9 +11,7 @@ enum PrivacyTextDeletion {
     /// Reads the scalar view, which cannot hold a surrogate (an unpaired one reads as U+FFFD, which the backend keeps
     /// too), and returns a native String; every configured range is below 0xD800, so a valid pair is never touched.
     static func delete(from text: String, config: PrivacyFilterConfig.Deletion) -> String {
-        let kept = text.unicodeScalars.filter { scalar in
-            !config.codePointRanges.contains { scalar.value >= $0[0] && scalar.value <= $0[1] }
-        }
+        let kept = text.unicodeScalars.filter { !PrivacyScalarRanges.contains(config.codePointRanges, $0.value) }
         return String(String.UnicodeScalarView(kept))
     }
 }

@@ -6,10 +6,11 @@ import Foundation
 
 /// Finds the links in a sent text that carry personal data, judged on what each link carries, never on its words.
 /// A link is hidden when it has a private part: a credential- or identity-named parameter's value, an email address,
-/// an identifier-shaped component or host label, what follows an auth word in the path, or userinfo. Forms read, in
-/// this order, a later one never inside an earlier one: Markdown `[label](url)` (through `EmailFilter`'s one scanner
-/// of that grammar), `<url>`, an HTML `href` value, then bare `http(s)://` and `mailto:` links. Every scan is one
-/// pass over the text.
+/// an identifier-shaped component or host label, what follows an auth word in the path, userinfo, or a link in a
+/// parameter value that has one of these. Forms read, in this order, a later one never inside an earlier one:
+/// Markdown `[label](url)` (through `EmailFilter`'s one scanner of that grammar; a link written in the label is read
+/// with the label's escapes undone), `<url>`, an HTML `href` value, then bare `http(s)://` and `mailto:` links.
+/// Every scan is one pass over the text.
 struct PrivacyLinkDetector {
     private struct Found {
         let span: Range<Int>
@@ -24,6 +25,19 @@ struct PrivacyLinkDetector {
         let isIdentity: Bool
     }
 
+    /// Text with its writer's escapes undone (`\x` pairs in a Markdown label, `&amp;`), and for each decoded unit the
+    /// view range of what was written for it.
+    private struct DecodedText {
+        var units: [UInt16] = []
+        var writtenStart: [Int] = []
+        var writtenEnd: [Int] = []
+
+        /// The written view range of a non-empty decoded range.
+        func written(_ range: Range<Int>) -> Range<Int> {
+            writtenStart[range.lowerBound]..<writtenEnd[range.upperBound - 1]
+        }
+    }
+
     private let config: PrivacyFilterConfig
     private let link: PrivacyFilterConfig.Link
     private let patterns: PrivacyPlaceholderPatterns
@@ -32,14 +46,19 @@ struct PrivacyLinkDetector {
     private let endUnits: Set<UInt16>
     private let trailingUnits: Set<UInt16>
     private let brackets: [(open: UInt16, close: UInt16)]
+    /// What a label word is trimmed of at both ends before it is compared: brackets, end characters, punctuation.
+    private let wordTrimUnits: Set<UInt16>
     private let identifierUnits: Set<UInt16>
     private let hexUnits: Set<UInt16>
+    private let authSeparators: Set<UInt16>
+    private let pieceSeparators: Set<UInt16>
     private let ellipses: [[UInt16]]
 
     private static let dot = UInt16(UInt8(ascii: ".")), slash = UInt16(UInt8(ascii: "/")), at = UInt16(UInt8(ascii: "@"))
-    private static let plus = UInt16(UInt8(ascii: "+")), comma = UInt16(UInt8(ascii: ",")), space = UInt16(UInt8(ascii: " "))
+    private static let space = UInt16(UInt8(ascii: " "))
     private static let lessThan = UInt16(UInt8(ascii: "<")), greaterThan = UInt16(UInt8(ascii: ">"))
     private static let equals = UInt16(UInt8(ascii: "=")), tab = UInt16(UInt8(ascii: "\t"))
+    private static let backslash = UInt16(UInt8(ascii: "\\")), ampersand = UInt16(UInt8(ascii: "&"))
     private static let quotes: Set<UInt16> = [UInt16(UInt8(ascii: "\"")), UInt16(UInt8(ascii: "'"))]
     private static let closeBracket = UInt16(UInt8(ascii: "]"))
     fileprivate static let www = Array("www.".utf16)
@@ -56,8 +75,11 @@ struct PrivacyLinkDetector {
             let units = Array(pair.utf16)
             return (units[0], units[1])
         }
+        wordTrimUnits = endUnits.union(trailingUnits).union(Set(link.bracketPairs.flatMap(\.utf16))).union(Self.quotes)
         identifierUnits = Set(link.identifierCharacters.utf16)
         hexUnits = Set(link.hexCharacters.utf16)
+        authSeparators = Set(link.authWordSeparators.utf16)
+        pieceSeparators = Set(link.identifierPieceSeparators.utf16)
         ellipses = link.ellipses.map { Array($0.utf16) }
     }
 
@@ -69,22 +91,26 @@ struct PrivacyLinkDetector {
         var taken = [Bool](repeating: false, count: units.count)
         var found: [Found] = []
 
-        // Markdown links: the destination is judged unescaped and replaced as written.
+        // Markdown links: the destination is judged unescaped and replaced as written; a link written in the label is
+        // judged on the decoded label and replaced as written.
         let scalars = Array(String(decoding: units, as: UTF16.self).unicodeScalars)
         var unitOffset = [Int](repeating: 0, count: scalars.count + 1)
         for (index, scalar) in scalars.enumerated() { unitOffset[index + 1] = unitOffset[index] + scalar.utf16.count }
         for markdown in EmailFilter.markdownLinks(scalars) {
             let destination = unitOffset[markdown.destination.lowerBound]..<unitOffset[markdown.destination.upperBound]
             let source = unitOffset[markdown.source.lowerBound]..<unitOffset[markdown.source.upperBound]
-            // The whole link but its label is taken: a link written in the label ends at the label's `]`.
-            let label = unitOffset[markdown.label.lowerBound]..<unitOffset[markdown.label.upperBound]
-            for index in source where !label.contains(index) { taken[index] = true }
+            for index in source { taken[index] = true }
+            let labelRange = unitOffset[markdown.label.lowerBound]..<unitOffset[markdown.label.upperBound]
+            let label = decoded(units, labelRange, backslashEscapes: true)
+            for range in bareLinks(label.units, taken: [Bool](repeating: false, count: label.units.count)) {
+                judge(Array(label.units[range]), span: label.written(range), into: &found)
+            }
             let url = Array(EmailFilter.markdownUnescaped(scalars, markdown.destination).utf16)
             guard let parts = PrivacyURLParts.parse(url, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme) else { continue }
-            let privateParts = privateParts(of: parts, url: url)
+            let privateParts = privateParts(of: parts, url: url, readsNestedLinks: true)
             guard !privateParts.isEmpty, !destination.isEmpty else { continue }
-            let site = site(of: parts, url: url)
-            let words = labelWords(scalars, markdown.label, unitOffset: unitOffset, url: url, privateParts: privateParts)
+            let site = site(of: parts)
+            let words = labelWords(label, url: url, privateParts: privateParts)
             found.append(Found(span: destination, evidence: words.isEmpty ? destination : source, site: site))
             found += words.map { Found(span: $0, evidence: source, site: site) }
         }
@@ -107,8 +133,7 @@ struct PrivacyLinkDetector {
         index = 0
         while index + attribute.count < units.count {
             defer { index += 1 }
-            guard !taken[index], index == 0 || !isNameUnit(units[index - 1]),
-                  PrivacyURLParts.asciiLowercased(units[index..<(index + attribute.count)]) == link.hrefAttribute else { continue }
+            guard !taken[index], PrivacyURLParts.asciiLowercased(units[index..<(index + attribute.count)]) == link.hrefAttribute else { continue }
             var cursor = index + attribute.count
             while cursor < units.count, units[cursor] == Self.space || units[cursor] == Self.tab { cursor += 1 }
             guard cursor < units.count, units[cursor] == Self.equals else { continue }
@@ -120,57 +145,78 @@ struct PrivacyLinkDetector {
             var end = valueStart
             while end < units.count, units[end] != quote, !taken[end], !isControl(units[end]) { end += 1 }
             guard end < units.count, units[end] == quote, end > valueStart else { continue }
-            judge(Self.replacingAmpersandEntities(Array(units[valueStart..<end])), span: valueStart..<end, into: &found)
+            judge(decoded(units, valueStart..<end, backslashEscapes: false).units, span: valueStart..<end, into: &found)
             for marked in valueStart..<end { taken[marked] = true }
             index = end
         }
 
         // Bare links, without the punctuation that ends their sentence.
-        index = 0
-        while index < units.count {
-            defer { index += 1 }
-            guard !taken[index], index == 0 || !Self.isASCIILetterOrDigit(units[index - 1]),
-                  let prefix = prefixLength(units, at: index) else { continue }
-            var end = index + prefix
-            while end < units.count, !taken[end], !isEnd(units[end]) { end += 1 }
-            end = trimmedEnd(units, start: index, end: end)
-            guard end > index + prefix else { continue }
-            judge(Array(units[index..<end]), span: index..<end, into: &found)
-            for marked in index..<end { taken[marked] = true }
-            index = end - 1
+        for range in bareLinks(units, taken: taken) {
+            judge(Array(units[range]), span: range, into: &found)
         }
 
         return resolved(found, view: view, sentText: sentText)
     }
 
-    // MARK: - Judging one link
+    // MARK: - Finding and judging one link
+
+    /// The ranges of the bare links in `units` outside `taken`: a scheme prefix (ASCII case ignored) up to an end
+    /// character or taken text, less the punctuation that ends a sentence and closing brackets the link does not open.
+    private func bareLinks(_ units: [UInt16], taken: [Bool]) -> [Range<Int>] {
+        var links: [Range<Int>] = []
+        var index = 0
+        while index < units.count {
+            guard !taken[index], let prefix = prefixLength(units, at: index) else {
+                index += 1
+                continue
+            }
+            var end = index + prefix
+            while end < units.count, !taken[end], !isEnd(units[end]) { end += 1 }
+            end = trimmedEnd(units, start: index, end: end)
+            if end > index + prefix {
+                links.append(index..<end)
+                index = end
+            } else {
+                index += 1
+            }
+        }
+        return links
+    }
 
     /// Adds `url` (found at `span`) to `found` when it has a private part.
     private func judge(_ url: [UInt16], span: Range<Int>, into found: inout [Found]) {
         guard let parts = PrivacyURLParts.parse(url, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme),
-              !privateParts(of: parts, url: url).isEmpty else { return }
-        found.append(Found(span: span, evidence: span, site: site(of: parts, url: url)))
+              !privateParts(of: parts, url: url, readsNestedLinks: true).isEmpty else { return }
+        found.append(Found(span: span, evidence: span, site: site(of: parts)))
     }
 
-    /// The components that make the link hidden. Empty for a link that carries nothing personal.
-    private func privateParts(of parts: PrivacyURLParts, url: [UInt16]) -> [PrivatePart] {
+    /// The components that make the link hidden. Empty for a link that carries nothing personal. A parameter value
+    /// that is itself a link is private when that link has a private part, read one level deep only.
+    private func privateParts(of parts: PrivacyURLParts, url: [UInt16], readsNestedLinks: Bool) -> [PrivatePart] {
         var result: [PrivatePart] = []
         func add(_ part: PrivacyURLParts.Part, identity: Bool = false) {
             result.append(PrivatePart(range: part.range, decoded: part.decoded, isIdentity: identity))
         }
+        let names = parts.parameters.map(\.name)
+        let values = parts.parameters.map(\.value).filter { !$0.range.isEmpty }
         // A component whose percent-encoding is malformed cannot be judged, so it is private.
         let all = [parts.userinfo, parts.host, parts.query, parts.fragment, parts.mailtoAddress].compactMap { $0 }
-            + parts.pathSegments + parts.parameters.flatMap { [$0.name, $0.value] }
+            + parts.pathSegments + names + values
         for part in all where part.decoded == nil { add(part) }
         if let userinfo = parts.userinfo, !userinfo.range.isEmpty { add(userinfo) }
+        // Credential- and identity-named parameters; an identity value is private but stays visible in a label.
         let identityNames = Set(link.identityParameterNames)
+        var identityValues = Set<Range<Int>>()
         for parameter in parts.parameters where !parameter.value.range.isEmpty {
             guard let name = parameter.name.decoded.map({ PrivacyURLParts.asciiLowercased($0.utf16) }),
                   link.parameterNames.contains(name) else { continue }
-            add(parameter.value, identity: identityNames.contains(name))
+            let isIdentity = identityNames.contains(name)
+            add(parameter.value, identity: isIdentity)
+            if isIdentity { identityValues.insert(parameter.value.range) }
         }
-        let values = parts.parameters.map(\.value) + parts.pathSegments + [parts.fragment].compactMap { $0 }
-        for part in values {
+        // Email addresses and identifiers in every component a value can sit in.
+        let judged = names + values + parts.pathSegments + [parts.fragmentPath].compactMap { $0 }
+        for part in judged where !identityValues.contains(part.range) {
             guard let decoded = part.decoded else { continue }
             if Self.isEmailAddress(decoded) {
                 add(part, identity: true)
@@ -181,92 +227,135 @@ struct PrivacyLinkDetector {
         if let host = parts.host {
             var labelStart = host.range.lowerBound
             for index in host.range.lowerBound...host.range.upperBound where index == host.range.upperBound || url[index] == Self.dot {
-                let label = PrivacyURLParts.Part(range: labelStart..<index, decoded: String(decoding: url[labelStart..<index], as: UTF16.self))
-                if holdsIdentifier(label.decoded ?? "") { add(label) }
+                let label = PrivacyURLParts.Part(range: labelStart..<index, decoded: PrivacyURLParts.percentDecoded(url[labelStart..<index]))
+                if let decoded = label.decoded, holdsIdentifier(decoded) { add(label) }
                 labelStart = index + 1
             }
         }
-        if let address = parts.mailtoAddress, let atIndex = url[address.range].lastIndex(of: Self.at),
-           let plusIndex = url[address.range.lowerBound..<atIndex].firstIndex(of: Self.plus) {
-            let tag = PrivacyURLParts.Part(range: (plusIndex + 1)..<atIndex, decoded: PrivacyURLParts.percentDecoded(url[(plusIndex + 1)..<atIndex]))
-            if let decoded = tag.decoded, holdsIdentifier(decoded) { add(tag) }
+        // A `mailto:` address's `+` tag, read on the decoded address.
+        if let address = parts.mailtoAddress, let decoded = address.decoded, let atIndex = decoded.lastIndex(of: "@"),
+           let plusIndex = decoded[..<atIndex].firstIndex(of: "+"), holdsIdentifier(String(decoded[decoded.index(after: plusIndex)..<atIndex])) {
+            add(address)
         }
-        for (position, segment) in parts.pathSegments.enumerated() {
-            guard let word = segment.decoded.map({ PrivacyURLParts.asciiLowercased($0.utf16) }), link.authWords.contains(word) else { continue }
-            let after = Array(parts.pathSegments[(position + 1)...]) + [parts.query, parts.fragment].compactMap { $0 }
-                + parts.parameters.map(\.value).filter { !$0.range.isEmpty }
+        if readsNestedLinks {
+            for value in values where !identityValues.contains(value.range) {
+                guard let decoded = value.decoded else { continue }
+                let inner = Array(decoded.utf16)
+                guard prefixLength(inner, at: 0) != nil,
+                      let innerParts = PrivacyURLParts.parse(inner, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme),
+                      !privateParts(of: innerParts, url: inner, readsNestedLinks: false).isEmpty else { continue }
+                add(value)
+            }
+        }
+        // Everything after the first auth word in the path, when anything follows it; an identity value stays one.
+        for (position, segment) in parts.pathSegments.enumerated() where isAuthWord(segment) {
+            var after = Array(parts.pathSegments[(position + 1)...]) + [parts.fragmentPath].compactMap { $0 }
+                + values.filter { !identityValues.contains($0.range) }
+            if let query = parts.query, !identityValues.contains(where: { query.range.contains($0.lowerBound) }) { after.append(query) }
             after.forEach { add($0) }
+            break
         }
         return result
     }
 
-    /// The site a hidden link's placeholder shows: from the host, or for `mailto:` from the first address's domain.
-    private func site(of parts: PrivacyURLParts, url: [UInt16]) -> String? {
-        if let host = parts.host {
-            return PrivacySite.site(forHost: String(decoding: url[host.range], as: UTF16.self), config: config.site)
+    /// Whether a path segment is an auth word, as a whole or as a piece between the configured separators.
+    private func isAuthWord(_ segment: PrivacyURLParts.Part) -> Bool {
+        guard let decoded = segment.decoded else { return false }
+        let lower = Array(PrivacyURLParts.asciiLowercased(decoded.utf16).utf16)
+        if link.authWords.contains(String(decoding: lower, as: UTF16.self)) { return true }
+        return lower.split(whereSeparator: authSeparators.contains).contains { piece in
+            link.authWords.contains(String(decoding: piece, as: UTF16.self))
         }
-        guard let address = parts.mailtoAddress?.decoded else { return nil }
-        let first = address.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) ?? address
-        guard let atIndex = first.lastIndex(of: "@") else { return nil }
-        return PrivacySite.site(forHost: String(first[first.index(after: atIndex)...]), config: config.site)
+    }
+
+    /// The site a hidden link's placeholder shows: from the percent-decoded host, or for `mailto:` from the first
+    /// address's domain. No site when a label of the site is itself an identifier.
+    private func site(of parts: PrivacyURLParts) -> String? {
+        var host: String?
+        if let written = parts.host {
+            host = written.decoded
+        } else if let address = parts.mailtoAddress?.decoded {
+            let first = address.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) ?? address
+            if let atIndex = first.lastIndex(of: "@") { host = String(first[first.index(after: atIndex)...]) }
+        }
+        guard let host, let site = PrivacySite.site(forHost: host, config: config.site) else { return nil }
+        return site.split(separator: ".").contains(where: { holdsIdentifier(String($0)) }) ? nil : site
     }
 
     // MARK: - Label words
 
     /// The written view ranges of the label words that must be hidden with their link: a word that shows the
-    /// destination (in full or shortened) and reaches into a private part, or a word holding a private part that is
-    /// itself identifier-shaped. A word holding only an ordinary word or an identity value stays.
-    private func labelWords(_ scalars: [Unicode.Scalar], _ label: Range<Int>, unitOffset: [Int], url: [UInt16],
-                            privateParts: [PrivatePart]) -> [Range<Int>] {
-        // The label decoded (escape pairs and `&amp;` read as the writer meant them), with each decoded scalar's
-        // written scalar range.
-        var decoded: [(scalar: Unicode.Scalar, written: Range<Int>)] = []
-        var index = label.lowerBound
-        let ampersand = Array("&amp;".unicodeScalars)
-        while index < label.upperBound {
-            if scalars[index] == "\\", index + 1 < label.upperBound {
-                decoded.append((scalars[index + 1], index..<(index + 2)))
-                index += 2
-            } else if index + ampersand.count <= label.upperBound, Array(scalars[index..<(index + ampersand.count)]) == ampersand {
-                decoded.append(("&", index..<(index + ampersand.count)))
-                index += ampersand.count
-            } else {
-                decoded.append((scalars[index], index..<(index + 1)))
-                index += 1
-            }
-        }
-        var privateRuns = Set<[UInt16]>()
-        for part in privateParts where !part.isIdentity {
-            if let text = part.decoded { privateRuns.formUnion(identifierRuns(Array(text.utf16))) }
-        }
+    /// destination (in full or shortened) and reaches into a private part, or a word sharing an identifier run with a
+    /// private part. Each word is trimmed of surrounding brackets and punctuation first. A word holding only an
+    /// ordinary word or an identity value stays.
+    private func labelWords(_ label: DecodedText, url: [UInt16], privateParts: [PrivatePart]) -> [Range<Int>] {
         let destination = DestinationText(url: url, prefixes: prefixes, privateParts: privateParts)
+        let shared = SharedRuns(privateParts.filter { !$0.isIdentity }.compactMap(\.decoded), detector: self)
         let whitespace = config.detection.whitespaceRanges
         var words: [Range<Int>] = []
         var wordStart: Int?
-        for position in 0...decoded.count {
-            let isSpace = position == decoded.count || PrivacyScalarRanges.contains(whitespace, decoded[position].scalar.value)
+        for position in 0...label.units.count {
+            let isSpace = position == label.units.count || PrivacyScalarRanges.contains(whitespace, UInt32(label.units[position]))
             if !isSpace, wordStart == nil { wordStart = position }
             guard isSpace, let start = wordStart else { continue }
             wordStart = nil
-            var wordScalars = String.UnicodeScalarView()
-            wordScalars.append(contentsOf: decoded[start..<position].map(\.scalar))
-            let word = Array(String(wordScalars).utf16)
-            let rendersIntoPrivate = rendersDestination(word, destination)
-            let holdsPrivate = !identifierRuns(word).isDisjoint(with: privateRuns)
-            if rendersIntoPrivate || holdsPrivate {
-                words.append(unitOffset[decoded[start].written.lowerBound]..<unitOffset[decoded[position - 1].written.upperBound])
+            var lower = start, upper = position
+            while lower < upper, wordTrimUnits.contains(label.units[lower]) { lower += 1 }
+            while upper > lower, wordTrimUnits.contains(label.units[upper - 1]), !endsWithEllipsis(label.units[lower..<upper]) { upper -= 1 }
+            guard lower < upper else { continue }
+            let word = label.units[lower..<upper]
+            if rendersDestination(word, destination) || shared.isShared(by: word) {
+                words.append(label.written(lower..<upper))
             }
         }
         return words
+    }
+
+    private func endsWithEllipsis(_ text: ArraySlice<UInt16>) -> Bool {
+        ellipses.contains { text.count >= $0.count && text.suffix($0.count).elementsEqual($0) }
+    }
+
+    /// Every run of `sharedRunMinimum` identifier characters holding a digit in a link's private parts, so a label
+    /// word can be checked against all of them in time linear in the word.
+    private struct SharedRuns {
+        private var windows = Set<[UInt16]>()
+        private let length: Int
+        private let identifierUnits: Set<UInt16>
+
+        init(_ parts: [String], detector: PrivacyLinkDetector) {
+            length = detector.link.sharedRunMinimum
+            identifierUnits = detector.identifierUnits
+            for part in parts { forEachWindow(Array(part.utf16)[...]) { windows.insert(Array($0)) } }
+        }
+
+        func isShared(by word: ArraySlice<UInt16>) -> Bool {
+            var shared = false
+            forEachWindow(word) { if !shared, windows.contains(Array($0)) { shared = true } }
+            return shared
+        }
+
+        /// Calls `body` with each window of `length` identifier characters holding a digit, in one pass.
+        private func forEachWindow(_ text: ArraySlice<UInt16>, _ body: (ArraySlice<UInt16>) -> Void) {
+            var runStart = text.startIndex
+            var lastDigit: Int?
+            for index in text.startIndex..<text.endIndex {
+                let unit = text[index]
+                guard identifierUnits.contains(unit) else {
+                    runStart = index + 1
+                    continue
+                }
+                if (0x30...0x39).contains(unit) { lastDigit = index }
+                let start = index - length + 1
+                if start >= runStart, let digit = lastDigit, digit >= start { body(text[start...index]) }
+            }
+        }
     }
 
     /// A destination read once for every label word compared with it: lower-cased, where its address starts (after
     /// its scheme prefix and `www.`), and how many of its units up to each offset lie in a private part.
     private struct DestinationText {
         let lower: [UInt16]
-        let prefix: [UInt16]?
         let base: Int
-        let hasWWW: Bool
         private let privateUnitsBefore: [Int]
 
         init(url: [UInt16], prefixes: [[UInt16]], privateParts: [PrivatePart]) {
@@ -277,10 +366,8 @@ struct PrivacyLinkDetector {
             privateUnitsBefore = before
             lower = Array(PrivacyURLParts.asciiLowercased(url).utf16)
             let lower = lower
-            prefix = prefixes.first { lower.starts(with: $0) }
-            let afterPrefix = prefix?.count ?? 0
-            hasWWW = lower[afterPrefix...].starts(with: PrivacyLinkDetector.www)
-            base = afterPrefix + (hasWWW ? PrivacyLinkDetector.www.count : 0)
+            let afterPrefix = prefixes.first { lower.starts(with: $0) }?.count ?? 0
+            base = afterPrefix + (lower[afterPrefix...].starts(with: PrivacyLinkDetector.www) ? PrivacyLinkDetector.www.count : 0)
         }
 
         func touchesPrivatePart(_ range: Range<Int>) -> Bool {
@@ -288,16 +375,16 @@ struct PrivacyLinkDetector {
         }
     }
 
-    /// Whether `word` shows the destination, read from its start: the text before its first ellipsis is the
-    /// destination's start (its scheme and `www.` optional), and the text after its last ellipsis, if any, is the
-    /// destination's end, compared without ASCII case. Text between two ellipses is part of the gap. It must show a
-    /// `.` or `/` of the destination (an ordinary word never does) and reach into a private part.
-    private func rendersDestination(_ word: [UInt16], _ destination: DestinationText) -> Bool {
+    /// Whether `word` shows the destination, read from its start: with any scheme prefix and `www.` left out of both,
+    /// the text before its first ellipsis is the destination's start and the text after its last ellipsis, if any,
+    /// is the destination's end, compared without ASCII case. Text between two ellipses is part of the gap. It must
+    /// show a `.` or `/` of the destination (an ordinary word never does) and reach into a private part.
+    private func rendersDestination(_ word: ArraySlice<UInt16>, _ destination: DestinationText) -> Bool {
         let lowerURL = destination.lower
         let base = destination.base
         var shown = Array(PrivacyURLParts.asciiLowercased(word).utf16)[...]
-        if let prefix = destination.prefix, shown.starts(with: prefix) { shown = shown.dropFirst(prefix.count) }
-        if destination.hasWWW, shown.starts(with: Self.www) { shown = shown.dropFirst(Self.www.count) }
+        if let prefix = prefixes.first(where: { shown.starts(with: $0) }) { shown = shown.dropFirst(prefix.count) }
+        if shown.starts(with: Self.www) { shown = shown.dropFirst(Self.www.count) }
         var head = shown
         var tail: ArraySlice<UInt16>?
         if let first = firstEllipsis(in: shown) {
@@ -345,33 +432,43 @@ struct PrivacyLinkDetector {
 
     // MARK: - Identifiers and addresses
 
-    /// Whether `text` holds an identifier: a run of identifier characters at least the mixed minimum long holding an
-    /// ASCII letter and digit, or a run of hex characters at least the hex minimum long holding a digit.
+    /// Whether `text` holds an identifier: a run of identifier characters at least the mixed minimum long with a
+    /// piece (between the piece separators) holding both an ASCII letter and digit, or a run of hex characters at
+    /// least the hex minimum long holding a digit. A slug of words and numbers (`top-10-tips`) is not one.
     private func holdsIdentifier(_ text: String) -> Bool {
-        !identifierRuns(Array(text.utf16)).isEmpty
-    }
-
-    /// Every maximal run in `units` that passes the identifier rule, under either of its two definitions.
-    private func identifierRuns(_ units: [UInt16]) -> Set<[UInt16]> {
-        var runs = Set<[UInt16]>()
-        func collect(_ characters: Set<UInt16>, minimum: Int, needsLetter: Bool) {
-            var start: Int?
-            for index in 0...units.count {
-                if index < units.count, characters.contains(units[index]) {
-                    if start == nil { start = index }
-                    continue
+        let units = Array(text.utf16)
+        var length = 0, hasMixedPiece = false, pieceDigit = false, pieceLetter = false
+        for unit in units + [0] {
+            if identifierUnits.contains(unit) {
+                length += 1
+                if pieceSeparators.contains(unit) {
+                    pieceDigit = false
+                    pieceLetter = false
+                } else {
+                    pieceDigit = pieceDigit || Self.isASCIIDigit(unit)
+                    pieceLetter = pieceLetter || Self.isASCIILetter(unit)
+                    hasMixedPiece = hasMixedPiece || (pieceDigit && pieceLetter)
                 }
-                guard let runStart = start else { continue }
-                start = nil
-                let run = units[runStart..<index]
-                guard run.count >= minimum, run.contains(where: Self.isASCIIDigit) else { continue }
-                if needsLetter, !run.contains(where: Self.isASCIILetter) { continue }
-                runs.insert(Array(run))
+                continue
             }
+            if length >= link.mixedIdentifierMinimum, hasMixedPiece { return true }
+            length = 0
+            hasMixedPiece = false
+            pieceDigit = false
+            pieceLetter = false
         }
-        collect(identifierUnits, minimum: link.mixedIdentifierMinimum, needsLetter: true)
-        collect(hexUnits, minimum: link.hexIdentifierMinimum, needsLetter: false)
-        return runs
+        var hexLength = 0, hexDigit = false
+        for unit in units + [0] {
+            if hexUnits.contains(unit) {
+                hexLength += 1
+                hexDigit = hexDigit || Self.isASCIIDigit(unit)
+                continue
+            }
+            if hexLength >= link.hexIdentifierMinimum, hexDigit { return true }
+            hexLength = 0
+            hexDigit = false
+        }
+        return false
     }
 
     /// `local@domain`: one `@`, a local part of the address characters, and a domain of two or more ASCII labels.
@@ -386,6 +483,34 @@ struct PrivacyLinkDetector {
     }
 
     // MARK: - Scanning helpers
+
+    /// `units` in `range` with `&amp;` read as `&`, and with `backslashEscapes` each `\x` pair read as `x`.
+    private func decoded(_ units: [UInt16], _ range: Range<Int>, backslashEscapes: Bool) -> DecodedText {
+        var text = DecodedText()
+        func append(_ decoded: ArraySlice<UInt16>, written: Range<Int>) {
+            for unit in decoded {
+                text.units.append(unit)
+                text.writtenStart.append(written.lowerBound)
+                text.writtenEnd.append(written.upperBound)
+            }
+        }
+        var index = range.lowerBound
+        while index < range.upperBound {
+            if backslashEscapes, units[index] == Self.backslash, index + 1 < range.upperBound {
+                let isPair = UTF16.isLeadSurrogate(units[index + 1]) && index + 2 < range.upperBound && UTF16.isTrailSurrogate(units[index + 2])
+                let end = index + (isPair ? 3 : 2)
+                append(units[(index + 1)..<end], written: index..<end)
+                index = end
+            } else if units[index..<range.upperBound].starts(with: Self.ampersandEntity) {
+                append([Self.ampersand], written: index..<(index + Self.ampersandEntity.count))
+                index += Self.ampersandEntity.count
+            } else {
+                append(units[index..<(index + 1)], written: index..<(index + 1))
+                index += 1
+            }
+        }
+        return text
+    }
 
     /// The length of the scheme prefix starting at `index` (ASCII case ignored), or nil.
     private func prefixLength(_ units: [UInt16], at index: Int) -> Int? {
@@ -427,42 +552,35 @@ struct PrivacyLinkDetector {
         return end
     }
 
-    private func isNameUnit(_ unit: UInt16) -> Bool {
-        Self.isASCIILetterOrDigit(unit) || unit == UInt16(UInt8(ascii: "-")) || unit == UInt16(UInt8(ascii: "_"))
-    }
-
     private static func isASCIIDigit(_ unit: UInt16) -> Bool { (0x30...0x39).contains(unit) }
     private static func isASCIILetter(_ unit: UInt16) -> Bool { (0x41...0x5A).contains(unit) || (0x61...0x7A).contains(unit) }
-    private static func isASCIILetterOrDigit(_ unit: UInt16) -> Bool { isASCIIDigit(unit) || isASCIILetter(unit) }
-
-    private static func replacingAmpersandEntities(_ units: [UInt16]) -> [UInt16] {
-        var out: [UInt16] = []
-        var index = 0
-        while index < units.count {
-            if units[index...].starts(with: ampersandEntity) {
-                out.append(UInt16(UInt8(ascii: "&")))
-                index += ampersandEntity.count
-            } else {
-                out.append(units[index])
-                index += 1
-            }
-        }
-        return out
-    }
 
     // MARK: - Result
 
-    /// The found links without any that touch text shaped like a placeholder, longest first where two overlap,
-    /// mapped to the sent text, left to right.
+    /// The found links without any that start inside text shaped like a placeholder, longest first where two overlap
+    /// (the wider evidence on equal spans), mapped to the sent text, left to right.
     private func resolved(_ found: [Found], view: PrivacyReadingView, sentText: String) -> [PrivacyDetection] {
-        var blocked = [Bool](repeating: false, count: view.units.count)
-        for range in placeholderRanges(view) { for index in range { blocked[index] = true } }
-        let ordered = found.filter { !$0.span.isEmpty }.sorted {
-            $0.span.count != $1.span.count ? $0.span.count > $1.span.count : $0.span.lowerBound < $1.span.lowerBound
+        // placeholderStart[i]: where the placeholder-shaped text holding offset i strictly inside it starts. A span
+        // never starts there; one that ends there ends where that text starts instead; one holding it whole is kept.
+        var placeholderStart = [Int?](repeating: nil, count: view.units.count + 1)
+        for range in placeholderRanges(view) where range.count > 1 {
+            for index in (range.lowerBound + 1)..<range.upperBound { placeholderStart[index] = range.lowerBound }
         }
+        let ordered = found.compactMap { found -> Found? in
+            guard placeholderStart[found.span.lowerBound] == nil else { return nil }
+            guard let start = placeholderStart[found.span.upperBound] else { return found }
+            let span = found.span.lowerBound..<max(found.span.lowerBound, start)
+            return Found(span: span, evidence: found.evidence.lowerBound..<max(span.upperBound, min(found.evidence.upperBound, start)), site: found.site)
+        }.filter { !$0.span.isEmpty }
+            .sorted {
+                if $0.span.count != $1.span.count { return $0.span.count > $1.span.count }
+                if $0.span.lowerBound != $1.span.lowerBound { return $0.span.lowerBound < $1.span.lowerBound }
+                return $0.evidence.count > $1.evidence.count
+            }
+        var used = [Bool](repeating: false, count: view.units.count)
         var accepted: [Found] = []
-        for candidate in ordered where !blocked[candidate.span].contains(true) {
-            for index in candidate.span { blocked[index] = true }
+        for candidate in ordered where !used[candidate.span].contains(true) {
+            for index in candidate.span { used[index] = true }
             accepted.append(candidate)
         }
         let sentUnits = Array(sentText.utf16)
@@ -473,8 +591,7 @@ struct PrivacyLinkDetector {
         }
     }
 
-    /// The view ranges of text shaped like a placeholder (`[KIND_tag]`, `[LINK_tag site]`), issued or not: no
-    /// detection may touch one.
+    /// The view ranges of text shaped like a placeholder (`[KIND_tag]`, `[LINK_tag site]`), issued or not.
     private func placeholderRanges(_ view: PrivacyReadingView) -> [Range<Int>] {
         let text = String(decoding: view.units, as: UTF16.self)
         let matches = patterns.tagShaped.matches(in: text, range: NSRange(location: 0, length: view.units.count))
