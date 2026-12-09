@@ -46,7 +46,8 @@ struct PrivacyTagDrawerTests {
         for _ in 0..<10_000 {
             let tag = try drawer.draw(excluding: [])
             #expect(tag.wholeMatch(of: shape) != nil)
-            #expect(tag.contains(where: \.isNumber))
+            let holdsDigit = tag.contains(where: \.isNumber)
+            #expect(holdsDigit)
             seen.insert(tag)
         }
         #expect(seen.count > 9_900)
