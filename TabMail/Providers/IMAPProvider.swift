@@ -8021,7 +8021,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     // MARK: - UID Resolution
 
     /// Search the currently selected mailbox for a message by its RFC 2822 Message-ID.
-    /// Single point of resolution — all Message-ID lookups MUST use this method.
+    /// The app's single point of resolution — all its Message-ID lookups MUST use this method.
+    /// (The notification extension has its own, `NSEIMAPConnection.searchMessageId`, which
+    /// shares the exact-match check below.)
     /// Tries with angle brackets first (iCloud and other strict-match servers require them),
     /// then bare value for servers that do RFC 3501 substring matching.
     /// Each search's answer is only a candidate list: a UID counts only when its fetched

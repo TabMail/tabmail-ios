@@ -9,9 +9,10 @@ import SwiftMail
 /// IMAP pipeline. Extracted into Shared/ so they compile into BOTH the TabMail
 /// and TabMailNotificationService targets, and are reachable from TabMailTests.
 ///
-/// Every function here is deterministic on its inputs (no IO, no globals) —
+/// Every function here but one is deterministic on its inputs (no IO, no globals) —
 /// cover the invariants with unit tests that construct `MessageInfo` / `Message`
-/// directly rather than spinning up a FakeIMAPServer.
+/// directly rather than spinning up a FakeIMAPServer. The exception is
+/// `exactMessageIdMatches`, which FETCHes its candidates from the server.
 enum IMAPFetchMapping {
 
     /// Maximum bytes the IMAP response parser may buffer for a single response.

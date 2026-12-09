@@ -246,9 +246,9 @@ enum NSEIMAPConnection {
     }
 
     /// Normalize a Message-ID to bare (no angle brackets, no whitespace).
-    /// Local copy — the shared `EmailFilter.normalizeMessageId` is in the
-    /// main app target; re-implementing the 6 lines here avoids a cross-
-    /// target Shared/ refactor that would be broader than Block E warrants.
+    /// Not `EmailFilter.normalizeMessageId` (Shared/): this one also trims
+    /// whitespace inside the brackets (`< id >`), which the push's id may carry,
+    /// so the extension keeps it for its searches.
     private static func normalizeMessageId(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasPrefix("<") { s = String(s.dropFirst()) }
