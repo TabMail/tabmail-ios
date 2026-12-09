@@ -197,5 +197,9 @@ private let hostileTexts: [String] = {
         repeated("password: 「", 10_000),
         repeated("【パスワード】", 14_000),
         repeated("pwd:1", 20_000),
+        repeated("postal code ", 9_000),
+        repeated("password\n \n", 10_000),
+        repeated("password:\r\n\r\n", 8_000),
+        repeated("new_series_event_id", 5_000),
     ]
 }()

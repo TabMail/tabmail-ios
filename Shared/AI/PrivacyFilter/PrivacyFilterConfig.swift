@@ -64,7 +64,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         /// Words that make a nearby candidate a code, matched with case ignored and, at an ASCII letter or digit
         /// edge, on an ASCII word boundary.
         let cues: [String]
-        /// Phrases holding a cue that name something else (`postal code`): a cue inside one is not a cue.
+        /// Phrases holding a cue that name something else (`postal code`): a cue inside one is not a cue. Each must
+        /// hold a cue as a whole word, or it does nothing.
         let nonCues: [String]
         /// How far, in UTF-16 units of the read text, a cue may be from the candidate on either side.
         let cueWindow: Int
@@ -91,7 +92,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         /// code.
         let years: [Int]
         /// App structures whose value is an identifier, never a code or a password (matched with ASCII case ignored):
-        /// the value is what follows, after any `:` and spaces, up to a character that ends a link.
+        /// the value is what follows, after any `:` and spaces, up to a character that ends a link. A prefix matches
+        /// inside a longer name too, so `event_id` also covers the translator's `new_series_event_id`.
         let structurePrefixes: [String]
     }
 

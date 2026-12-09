@@ -814,8 +814,8 @@ actor ChatIdTranslator {
         // `this_and_following` split — the freshly-created series's id, which
         // the LLM needs to address occurrences past the split point. Treated
         // identically to `event_id` for translation.
-        // Every field name here is also a structure prefix in the privacy filter config (`structurePrefixes`), so no
-        // translated ID is read as a one-time code.
+        // Every field name here holds a structure prefix of the privacy filter config (`structurePrefixes`; `event_id`
+        // covers `new_series_event_id`), so no translated ID is read as a one-time code.
         let pattern = /(event_id|new_series_event_id|calendar_id|contact_id|addressbook_id):\s+([^\n]+?)(?=\n|$)/
         let matches = Array(output.matches(of: pattern))
         guard !matches.isEmpty else { return output }

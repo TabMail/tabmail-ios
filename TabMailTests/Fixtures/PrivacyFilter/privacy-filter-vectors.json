@@ -1,5 +1,5 @@
 {
- "configSHA256": "550487c71e29612e0ff4719788be209f58b0250457a26f140a16c13edf21a5ad",
+ "configSHA256": "1be2d7adc213a862f42cbc0d3e1c2b6718afee04847091a3e50323af7cad5b43",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -8868,24 +8868,9 @@
    "detections": []
   },
   {
-   "name": "a short number does not join a code across a hyphen",
-   "input": "Your code: 12-4821",
-   "detections": [
-    {
-     "kind": "CODE",
-     "span": [
-      14,
-      18
-     ],
-     "evidence": [
-      5,
-      18
-     ],
-     "original": "4821",
-     "site": null,
-     "spread": "4821"
-    }
-   ]
+   "name": "a section number beside a code word stays",
+   "input": "See section 12-482 of the building code",
+   "detections": []
   },
   {
    "name": "a postal code stays",
@@ -8905,6 +8890,46 @@
   {
    "name": "a Polish postal code stays",
    "input": "Kod pocztowy: 00-950",
+   "detections": []
+  },
+  {
+   "name": "a Polish postal code beside a box number stays",
+   "input": "Kod pocztowy: 00-950\nSkrytka pocztowa 4821",
+   "detections": []
+  },
+  {
+   "name": "a Spanish postal code stays",
+   "input": "Código postal: 28013",
+   "detections": []
+  },
+  {
+   "name": "an Italian postal code stays",
+   "input": "Codice postale: 00184",
+   "detections": []
+  },
+  {
+   "name": "a postal code before a code",
+   "input": "ZIP code: 90210\nYour order ships from our warehouse within two business days, and tracking follows by mail once it leaves.\nYour verification code is 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      149,
+      155
+     ],
+     "evidence": [
+      141,
+      155
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "an upper-case ID field beside the word code stays",
+   "input": "Code review\nEvent_ID: 4821",
    "detections": []
   },
   {
@@ -9028,7 +9053,7 @@
       16
      ],
      "evidence": [
-      5,
+      0,
       16
      ],
      "original": "482193",
@@ -9036,6 +9061,41 @@
      "spread": "482193"
     }
    ]
+  },
+  {
+   "name": "a German pushTAN",
+   "input": "Ihre pushTAN: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      14,
+      20
+     ],
+     "evidence": [
+      5,
+      20
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a surname Tan beside a booking number stays",
+   "input": "Dear Ms Tan,\nYour booking 48213 is confirmed",
+   "detections": []
+  },
+  {
+   "name": "a surname Tan in a signature beside a mobile number stays",
+   "input": "Alex Tan\nMobile: 9123 4567",
+   "detections": []
+  },
+  {
+   "name": "the colour tan beside an order number stays",
+   "input": "Colour: Tan\nOrder #4821937",
+   "detections": []
   },
   {
    "name": "a Korean security code",

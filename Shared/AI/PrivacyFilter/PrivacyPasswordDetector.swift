@@ -90,7 +90,8 @@ struct PrivacyPasswordDetector {
         for match in labelMatches {
             let label = match.range
             // Inside a longer cue starting earlier. A cue starting with a label (`mot de passe à usage unique`) needs no
-            // check: no configured one continues with a separator, so its label finds no value.
+            // check: no configured one continues with a separator, a separator word or a line end, and its next word
+            // is no row value, so its label finds no value.
             if reachBefore[label.lowerBound] >= label.upperBound { continue }
             let onlySeparator = separatorOnly.contains(match.word)
             guard let value = afterSeparator(label, onlySeparator: onlySeparator, in: units, lines: lines, wordEnd: wordEnd)

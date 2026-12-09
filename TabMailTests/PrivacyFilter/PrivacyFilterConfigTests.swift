@@ -140,7 +140,7 @@ struct PrivacyFilterConfigTests {
         ("password labels", #""labels": ["password", "#, #""labels": ["", "password", "#),
         ("password labels", #""separatorOnlyLabels": ["pass", "PW"]"#, #""separatorOnlyLabels": ["passe", "PW"]"#),
         ("password labels", #""separatorWords": ["is", "was","#, #""separatorWords": ["is", "","#),
-        ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "event_id", "new_series_event_id", "calendar_id", "addressbook_id", "tabmail://"]"#, #""structurePrefixes": []"#),
+        ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "event_id", "calendar_id", "addressbook_id", "tabmail://"]"#, #""structurePrefixes": []"#),
         ("password pairs", #""quotePairs": ["\"\"", "#, #""quotePairs": ["\"\"\"", "#),
         ("password pairs", #""bracketPairs": ["()", "（）", "【】", "[]"]"#, #""bracketPairs": ["()", "\uD83D\uDE00", "【】", "[]"]"#),
         ("code lengths", #""cueWindow": 100"#, #""cueWindow": 0"#),
@@ -182,7 +182,7 @@ struct PrivacyFilterConfigTests {
         ("code years", #""years": [1900, 2099]"#, #""years": [1900]"#),
         ("password pairs", #""quotePairs": ["\"\"", "#, #""quotePairs": [], "x": ["#),
         ("password pairs", #""bracketPairs": ["()", "（）", "【】", "[]"]"#, #""bracketPairs": []"#),
-        ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "event_id", "new_series_event_id", "calendar_id", "addressbook_id", "tabmail://"]"#, #""structurePrefixes": ["unique_id", ""]"#),
+        ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "event_id", "calendar_id", "addressbook_id", "tabmail://"]"#, #""structurePrefixes": ["unique_id", ""]"#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
