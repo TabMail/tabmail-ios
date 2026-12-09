@@ -21,7 +21,7 @@
   },
   "context": {
     "maximumEntries": 4096,
-    "maximumBytes": 4194304
+    "maximumBytes": 1048576
   },
   "deletion": {
     "codePointRanges": [[0, 8], [11, 12], [14, 31], [127, 127]]

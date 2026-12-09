@@ -1,5 +1,5 @@
 {
- "configSHA256": "9be3a19bc88e41e72a70b5ba55e58e5aa5d2ec16f7cf5f86c7ebdf7f61f8afee",
+ "configSHA256": "730c116616a3493729143c2d06acab198d2afd9f0b9eb8381b6c99beb8607e69",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -9666,6 +9666,126 @@
      "kind": "CODE",
      "original": "482193",
      "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a hidden link holding a known value keeps its own placeholder",
+   "texts": [
+    "Your verification code is 482193.",
+    "Open https://example.com/verify?code=482193 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Open {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/verify?code=482193",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link whose site holds a known value is hidden without its site",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://482193.example/welcome today"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} today"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://482193.example/welcome",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value across a link's path segments hides the link",
+   "texts": [
+    "Password: Xk7/mQ2p9",
+    "Docs at https://example.com/a/Xk7/mQ2p9 here"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "Docs at {2} here"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7/mQ2p9",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a/Xk7/mQ2p9",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value escaped in a Markdown destination hides the link",
+   "texts": [
+    "Password: Xk7(mQ2p9",
+    "[help](https://example.com/start?p=Xk7\\(mQ2p9)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "[help]({2})"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7(mQ2p9",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/start?p=Xk7\\(mQ2p9",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a hidden link repeated bare and as a Markdown destination keeps one placeholder",
+   "texts": [
+    "Track: https://example.com/t?uid=8f3a9c2e71b4d605",
+    "Again https://example.com/t?uid=8f3a9c2e71b4d605 and [open](https://example.com/t?uid=8f3a9c2e71b4d605)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Track: {1}",
+    "Again {1} and [open]({1})"
+   ],
+   "written": [
+    {
+     "kind": "LINK",
+     "original": "https://example.com/t?uid=8f3a9c2e71b4d605",
+     "site": "example.com"
     }
    ],
    "offsets": []

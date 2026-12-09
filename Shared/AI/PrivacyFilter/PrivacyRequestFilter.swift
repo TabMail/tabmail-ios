@@ -22,13 +22,11 @@ struct PrivacyRequestFilter {
 
     let config: PrivacyFilterConfig
     let detector: PrivacyDetector
-    let links: PrivacyLinkDetector
     let drawer: PrivacyTagDrawer
 
     init(config: PrivacyFilterConfig) throws {
         self.config = config
         detector = try PrivacyDetector(config: config)
-        links = PrivacyLinkDetector(config: config)
         drawer = PrivacyTagDrawer(config: config.tag)
     }
 
@@ -39,8 +37,14 @@ struct PrivacyRequestFilter {
     /// `draw` issues a tag not in the given set; tests inject a seeded one.
     func filter(texts: [String], scanOnly: [String], context: PrivacyFilterContext,
                 draw: (Set<String>) throws -> String) throws -> Filtered {
+        // Detection reads no map, so it runs before the context is locked; only the map work is serialized.
         let sent = texts.map { PrivacyTextDeletion.delete(from: $0, config: config.deletion) }
-        let scans = scanOnly.map { PrivacyTextDeletion.delete(from: $0, config: config.deletion) }
+        let views = sent.map { PrivacyReadingView(sentText: $0, readThrough: config.detection.readThroughRanges) }
+        let firstPass = sent.map { detector.detect(inSentText: $0) }
+        let scanned = scanOnly.flatMap { detector.detect(inSentText: PrivacyTextDeletion.delete(from: $0, config: config.deletion)) }
+        let extents = views.map { detector.links.find(in: $0).extents }
+        let placeholderRanges = views.map { detector.placeholderRanges($0) }
+
         return try context.transaction { map in
             func placeholder(_ detection: PrivacyDetection) throws -> PrivacyPlaceholder {
                 let issued: PrivacyPlaceholder
@@ -64,51 +68,51 @@ struct PrivacyRequestFilter {
             }
 
             // First pass: every text, the scan-only ones included, gives its originals to the context.
-            let views = sent.map { PrivacyReadingView(sentText: $0, readThrough: config.detection.readThroughRanges) }
-            var detections = sent.map { detector.detect(inSentText: $0) }
-            for detection in detections.joined() { _ = try placeholder(detection) }
-            for scan in scans {
-                for detection in detector.detect(inSentText: scan) { _ = try placeholder(detection) }
-            }
+            for detection in firstPass.joined() + scanned { _ = try placeholder(detection) }
 
-            // A link holding a known value is hidden whole, with that value as its private part.
-            var index = PrivacyOccurrenceIndex(map.bySpread.keys)
-            let found = views.map { links.find(in: $0) }
-            for position in sent.indices {
-                let added = linksHoldingKnownValues(view: views[position], extents: found[position].extents,
-                                                    sentText: sent[position], detections: detections[position], index: index)
-                for detection in added { _ = try placeholder(detection) }
-                detections[position] = (detections[position] + added).sorted { $0.span.lowerBound < $1.span.lowerBound }
-            }
-            index = PrivacyOccurrenceIndex(map.bySpread.keys)
+            // The values searched for again. A link is left out: wherever it appears it is a link again, hidden by
+            // its own rules, and its length would make the search the largest structure in the call.
+            let searched = map.bySpread.filter { detector.links.prefixLength($0.key, at: 0) == nil }
+            let values = searched.map(\.key), holders = searched.map(\.value)
+            let index = PrivacyOccurrenceIndex(values)
 
-            // Second pass: each sent text with its detections and every whole occurrence of a known value replaced.
             var written: [PrivacyPlaceholder] = []
             var seen: Set<PrivacyPlaceholder> = []
             var filtered: [String] = []
             var offsets: [PrivacyOffsetMap] = []
             for position in sent.indices {
                 let view = views[position]
+                let units = Array(sent[position].utf16)
+                // Sent units a replacement already takes, so each overlap test costs its own span only.
+                var taken = [Bool](repeating: false, count: units.count)
                 var replacements: [(span: Range<Int>, placeholder: PrivacyPlaceholder)] = []
-                for detection in detections[position] {
-                    guard let issued = map.byOriginal[detection.original] else { continue }
-                    replacements.append((detection.span, issued))
-                }
-                // Text an occurrence may not take: the detections, every link (whole or not at all), and
-                // placeholder-shaped text.
-                var blocked = [Bool](repeating: false, count: view.units.count)
-                for range in found[position].extents + detector.placeholderRanges(view) {
-                    for unit in range { blocked[unit] = true }
-                }
-                let taken = replacements.map(\.span)
-                for occurrence in index.wholeOccurrences(in: view.units) {
-                    guard !occurrence.range.contains(where: { blocked[$0] }) else { continue }
-                    let span = view.sentRange(occurrence.range)
-                    guard !taken.contains(where: { $0.overlaps(span) }), let issued = map.bySpread[occurrence.value] else { continue }
+                func take(_ span: Range<Int>, _ issued: PrivacyPlaceholder) {
+                    for unit in span { taken[unit] = true }
                     replacements.append((span, issued))
                 }
+                for detection in firstPass[position] { take(detection.span, try placeholder(detection)) }
+
+                // A link detection kept that holds a known value is hidden whole, with that value as its private part.
+                for extent in extents[position] where !extent.isEmpty {
+                    let span = view.sentRange(extent)
+                    guard !span.contains(where: { taken[$0] }),
+                          let link = linkHoldingKnownValue(view: view, extent: extent, span: span, units: units, index: index) else { continue }
+                    take(span, try placeholder(link))
+                }
+
+                // Second pass: every whole occurrence of a known value, outside every link (a link is hidden whole or
+                // not at all) and outside placeholder-shaped text.
+                var blocked = [Bool](repeating: false, count: view.units.count)
+                for range in extents[position] + placeholderRanges[position] {
+                    for unit in range { blocked[unit] = true }
+                }
+                for occurrence in index.wholeOccurrences(in: view.units) where !occurrence.range.contains(where: { blocked[$0] }) {
+                    let span = view.sentRange(occurrence.range)
+                    guard !span.contains(where: { taken[$0] }) else { continue }
+                    take(span, holders[occurrence.value])
+                }
+
                 replacements.sort { $0.span.lowerBound < $1.span.lowerBound }
-                let units = Array(sent[position].utf16)
                 var out: [UInt16] = []
                 out.reserveCapacity(units.count)
                 var cursor = 0
@@ -127,29 +131,23 @@ struct PrivacyRequestFilter {
         }
     }
 
-    /// The links of a text, kept by detection, that hold a whole occurrence of a known value: in the link as written,
-    /// or in a component as decoded (a percent-encoded copy). Each becomes a detection of the whole link. Its site is
-    /// left out when it holds a known value itself.
-    private func linksHoldingKnownValues(view: PrivacyReadingView, extents: [Range<Int>], sentText: String,
-                                         detections: [PrivacyDetection], index: PrivacyOccurrenceIndex) -> [PrivacyDetection] {
-        let sentUnits = Array(sentText.utf16)
-        var added: [PrivacyDetection] = []
-        for extent in extents where !extent.isEmpty {
-            let span = view.sentRange(extent)
-            guard !detections.contains(where: { $0.span.overlaps(span) }), !added.contains(where: { $0.span.overlaps(span) }) else { continue }
-            let url = links.decoded(view.units, extent, backslashEscapes: false).units
-            let parts = PrivacyURLParts.parse(url, webSchemes: config.detection.link.schemes, mailtoScheme: config.detection.link.mailtoScheme)
-            let components = parts.map(Self.decodedComponents) ?? []
-            let holdsKnown = !index.wholeOccurrences(in: Array(view.units[extent])).isEmpty
-                || components.contains { !index.wholeOccurrences(in: Array($0.utf16)).isEmpty }
-            guard holdsKnown else { continue }
-            var site = parts.flatMap { links.site(of: $0) }
-            if let shown = site, !index.wholeOccurrences(in: Array(shown.utf16)).isEmpty { site = nil }
-            added.append(PrivacyDetection(kind: config.siteKind, span: span, evidence: span,
-                                          original: String(decoding: sentUnits[span], as: UTF16.self), site: site,
-                                          spread: String(decoding: url, as: UTF16.self)))
-        }
-        return added
+    /// A link that detection kept, as a detection of the whole link when it holds a whole occurrence of a known value:
+    /// in the link read the way detection reads one (the writer's escapes undone), or in a component as decoded (a
+    /// percent-encoded copy). Its site is left out when it holds a known value itself.
+    private func linkHoldingKnownValue(view: PrivacyReadingView, extent: Range<Int>, span: Range<Int>, units: [UInt16],
+                                       index: PrivacyOccurrenceIndex) -> PrivacyDetection? {
+        let links = detector.links
+        let url = links.decoded(view.units, extent, backslashEscapes: true).units
+        let parts = PrivacyURLParts.parse(url, webSchemes: config.detection.link.schemes, mailtoScheme: config.detection.link.mailtoScheme)
+        let components = parts.map(Self.decodedComponents) ?? []
+        let holdsKnown = !index.wholeOccurrences(in: url).isEmpty
+            || components.contains { !index.wholeOccurrences(in: Array($0.utf16)).isEmpty }
+        guard holdsKnown else { return nil }
+        var site = parts.flatMap { links.site(of: $0) }
+        if let shown = site, !index.wholeOccurrences(in: Array(shown.utf16)).isEmpty { site = nil }
+        return PrivacyDetection(kind: config.siteKind, span: span, evidence: span,
+                                original: String(decoding: units[span], as: UTF16.self), site: site,
+                                spread: String(decoding: url, as: UTF16.self))
     }
 
     /// Every component of a link as decoded, where a percent-encoded copy of a value reads as the value.
@@ -174,7 +172,8 @@ struct PrivacyRequestFilter {
 /// 24 ms in debug on the same inputs. Every app that ports the filter has the same budget, so it ports the automaton
 /// too. The tests keep the plain comparison as the oracle this type must agree with.
 struct PrivacyOccurrenceIndex {
-    private let values: [[UInt16]]
+    /// Each value's length, by its position in the values given.
+    private let lengths: [Int]
     /// The automaton's edges, keyed by node and unit (`node << 16 | unit`).
     private var next: [Int: Int] = [:]
     private var fail: [Int] = [0]
@@ -183,10 +182,10 @@ struct PrivacyOccurrenceIndex {
     /// The nearest node on the failure chain where a value ends, or -1.
     private var endingLink: [Int] = [-1]
 
-    init(_ values: some Sequence<[UInt16]>) {
-        self.values = values.filter { !$0.isEmpty }
+    init(_ values: [[UInt16]]) {
+        lengths = values.map(\.count)
         var edges: [[(unit: UInt16, child: Int)]] = [[]]
-        for (number, value) in self.values.enumerated() {
+        for (number, value) in values.enumerated() where !value.isEmpty {
             var node = 0
             for unit in value {
                 if let child = next[node << 16 | Int(unit)] {
@@ -220,8 +219,9 @@ struct PrivacyOccurrenceIndex {
         }
     }
 
-    func wholeOccurrences(in units: [UInt16]) -> [(range: Range<Int>, value: [UInt16])] {
-        guard !values.isEmpty else { return [] }
+    /// Each occurrence's range and the position of its value in the values given.
+    func wholeOccurrences(in units: [UInt16]) -> [(range: Range<Int>, value: Int)] {
+        guard fail.count > 1 else { return [] }
         // For each start, the end and value of its longest whole occurrence.
         var longest = [(end: Int, value: Int)?](repeating: nil, count: units.count)
         var node = 0
@@ -233,17 +233,17 @@ struct PrivacyOccurrenceIndex {
             var match = ending[node] >= 0 ? node : endingLink[node]
             while match >= 0 {
                 let value = ending[match]
-                let start = end - values[value].count
+                let start = end - lengths[value]
                 // Ends come in rising order, so a later match at the same start is the longer one.
                 if start == 0 || !Self.isWordUnit(units[start - 1]) { longest[start] = (end, value) }
                 match = endingLink[match]
             }
         }
-        var found: [(range: Range<Int>, value: [UInt16])] = []
+        var found: [(range: Range<Int>, value: Int)] = []
         var start = 0
         while start < units.count {
             if let best = longest[start] {
-                found.append((start..<best.end, values[best.value]))
+                found.append((start..<best.end, best.value))
                 start = best.end
             } else {
                 start += 1

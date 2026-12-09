@@ -244,12 +244,17 @@ struct PrivacyFilterVectorTests {
             for (number, placeholder) in result.written.enumerated() {
                 texts = texts.map { $0.replacingOccurrences(of: placeholder.text, with: "{\(number + 1)}") }
             }
+            let kinds = result.written.map(\.kind), wantedKinds = vector.written.map(\.kind)
+            let writtenOriginals: [String?] = result.written.map { originals[$0] }
+            let wantedOriginals: [String?] = vector.written.map(\.original)
+            let sites = result.written.map(\.site), wantedSites = vector.written.map(\.site)
             #expect(texts == vector.filtered, "\(vector.name)")
-            #expect(result.written.map(\.kind) == vector.written.map(\.kind), "\(vector.name)")
-            #expect(result.written.map { originals[$0] } == vector.written.map(\.original), "\(vector.name)")
-            #expect(result.written.map(\.site) == vector.written.map(\.site), "\(vector.name)")
+            #expect(kinds == wantedKinds, "\(vector.name)")
+            #expect(writtenOriginals == wantedOriginals, "\(vector.name)")
+            #expect(sites == wantedSites, "\(vector.name)")
             for offset in vector.offsets {
-                #expect(result.offsets[offset[0]].filteredOffset(offset[1]) == offset[2], "\(vector.name) \(offset)")
+                let moved = result.offsets[offset[0]].filteredOffset(offset[1])
+                #expect(moved == offset[2], "\(vector.name) \(offset)")
             }
         }
     }
