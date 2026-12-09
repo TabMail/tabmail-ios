@@ -25,12 +25,14 @@ extension PrivacyLinkDetector {
         if let host = parts.host, host.decoded?.split(separator: ".").contains(where: { holdsIdentifier(String($0)) }) == true { return true }
         // A `mailto:` address's `+` tag, read on the decoded address.
         if let decoded = parts.mailtoAddress?.decoded, hasIdentifierTag(decoded) { return true }
-        // A parameter value that is a link: a `mailto:` naming an address carries that address; any other link counts
-        // when it has a private part of its own.
+        // A parameter value that is a link, or a relative link starting with `/`: a `mailto:` naming an address
+        // carries that address; any other link counts when it has a private part of its own.
         if readsNestedLinks {
             for value in values {
                 guard let decoded = value.decoded else { continue }
-                let inner = Array(decoded.utf16)
+                // A relative link (`/verify?code=...`) is read with the first scheme and an empty host in front.
+                var inner = Array(decoded.utf16)
+                if inner.first == Self.slash { inner = prefixes[0] + inner }
                 guard prefixLength(inner, at: 0) != nil,
                       let innerParts = PrivacyURLParts.parse(inner, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme) else { continue }
                 let addresses = innerParts.mailtoAddress?.decoded?.split(separator: Character(link.mailtoAddressSeparator)) ?? []

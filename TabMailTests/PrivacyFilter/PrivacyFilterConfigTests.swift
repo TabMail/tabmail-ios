@@ -116,6 +116,7 @@ struct PrivacyFilterConfigTests {
         ("detection ranges", #""whitespaceRanges": [[9, 13]"#, #""whitespaceRanges": [[9, 13], [65536, 65536]"#),
         ("link characters", #""emailDomainCharacters": ""#, #""emailDomainCharacters": "@"#),
         ("link characters", #""emailLocalCharacters": ""#, #""emailLocalCharacters": "@"#),
+        ("link bracket pairs", #""bracketPairs": ["()""#, #""bracketPairs": ["\uD83D\uDE00""#),
         ("detection ranges", #""candidateEndRanges": [[0, 31], [127, 159]]"#, #""candidateEndRanges": [[0, 31], [127, 159], [65536, 65536]]"#),
         ("detection ranges", #""readThroughRanges": [[173, 173]"#, #""readThroughRanges": [[1, 1], [173, 173]"#),
     ])

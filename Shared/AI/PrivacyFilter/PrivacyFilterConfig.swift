@@ -167,8 +167,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if (link.schemes + [link.mailtoScheme]).contains(where: { $0.isEmpty || $0.contains(":") || $0.contains("/") }) { return "link schemes" }
         // Matched against ASCII-lower-cased text, so an upper-case entry would silently match nothing.
         if (link.schemes + [link.mailtoScheme]).contains(where: { $0 != $0.lowercased() }) { return "link schemes" }
-        // Read one UTF-16 unit per bracket.
-        if link.bracketPairs.isEmpty || link.bracketPairs.contains(where: { $0.utf16.count != 2 }) { return "link bracket pairs" }
+        // Read one UTF-16 unit per bracket: two scalars, both in the BMP.
+        if link.bracketPairs.isEmpty || link.bracketPairs.contains(where: { $0.unicodeScalars.count != 2 || $0.utf16.count != 2 }) { return "link bracket pairs" }
         // Each set is read one UTF-16 unit per character.
         let unitSets = [link.endCharacters, link.trailingPunctuation, link.wordSeparators, link.identifierCharacters,
                         link.identifierPieceSeparators, link.hexCharacters, link.emailLocalCharacters, link.emailDomainCharacters,
