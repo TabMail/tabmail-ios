@@ -180,14 +180,13 @@ def verify
   abort("rule reconstruction byte-count mismatch") unless reconstructed.bytesize == metadata.fetch("source_bytes").to_i
   abort("rule reconstruction line-count mismatch") unless reconstructed.lines.length == metadata.fetch("source_lines").to_i
 
-  index = File.read(SOURCE_PATH)
-  missing = paths.reject { |path| index.scan("(#{path})").length == 1 }
-  abort("rule fragments missing or multiply linked: #{missing.join(", ")}") unless missing.empty?
-
-  verify_legacy_protocol(index)
+  # The fragments are no longer each linked from CLAUDE.md: since the 2026-12-06 trim (#1804) it keeps
+  # the big picture only, and a rule is found by searching Companion/. The manifest is the list of
+  # fragments, and reading each one above already proves it exists.
+  verify_legacy_protocol
 
   puts "reconstructed original CLAUDE.md: #{reconstructed.lines.length} lines, #{reconstructed.bytesize} bytes, byte-identical by SHA-256"
-  puts "rule routing: #{paths.length} detailed fragments, each linked exactly once"
+  puts "rule fragments: #{paths.length}, each present and hash-verified"
 end
 
 def legacy_protocol_source
@@ -214,7 +213,7 @@ def extract_legacy_protocol
   puts "extracted original full-ingestion protocol from #{LEGACY_REVISION}:CLAUDE.md (source #{source.lines.length} lines, #{source.bytesize} bytes)"
 end
 
-def verify_legacy_protocol(index)
+def verify_legacy_protocol
   _source, expected, end_line = legacy_protocol_source
   row = File.readlines(LEGACY_MANIFEST, chomp: true).fetch(1)
   revision, source_path, source_lines, source_sha, stored_sha, separator, relative_path = row.split("\t", 7)
@@ -224,8 +223,7 @@ def verify_legacy_protocol(index)
   reconstructed = stored + "\n"
   abort("legacy source hash mismatch") unless Digest::SHA256.hexdigest(reconstructed) == source_sha
   abort("legacy source content mismatch") unless reconstructed == expected.b
-  abort("legacy protocol is not linked exactly once") unless index.scan("(#{LEGACY_PATH})").length == 1
-  puts "legacy routing: #{LEGACY_REVISION}:CLAUDE.md lines 1-#{end_line} preserved byte-identically and linked once"
+  puts "legacy routing: #{LEGACY_REVISION}:CLAUDE.md lines 1-#{end_line} preserved byte-identically"
 end
 
 def normalize_existing_manifest
