@@ -1,5 +1,5 @@
 {
- "configSHA256": "cfa83203e8f27fdabafa5c1a1c458dcaff33ef2508905f93186df8a349af1c8b",
+ "configSHA256": "91cd27b8a349b6b122671863c08ef3d0e7880ee5d4764420dd4d3035d985d850",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -8028,7 +8028,7 @@
    ]
   },
   {
-   "name": "an inflected Turkish label",
+   "name": "an inflected Turkish password label",
    "input": "Parolanız: Xk7mQ2pL9",
    "detections": [
     {
@@ -8879,7 +8879,7 @@
   },
   {
    "name": "a postal code stays",
-   "input": "Ship to: 1 Main St\nPostal code: V6B 4Y8",
+   "input": "Postal code: V6B 4Y8",
    "detections": []
   },
   {
@@ -8909,8 +8909,28 @@
   },
   {
    "name": "a Turkish postal code stays",
-   "input": "Teslimat adresi: Bağdat Caddesi\nPosta kodu: 34394",
+   "input": "Posta kodu: 34394",
    "detections": []
+  },
+  {
+   "name": "a Turkish email code",
+   "input": "E-posta kodu: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      14,
+      20
+     ],
+     "evidence": [
+      0,
+      20
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
   },
   {
    "name": "a two-word post code stays",
