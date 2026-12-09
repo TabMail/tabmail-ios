@@ -1,0 +1,1517 @@
+{
+ "configSHA256": "0904c72242305525fcc9368d7816d66b16471f60482b4924b1f009a5d5c087e4",
+ "deletion": [
+  {
+   "name": "vertical tab inside a code",
+   "input": "48\u000b2911",
+   "output": "482911"
+  },
+  {
+   "name": "form feed",
+   "input": "48\f2911",
+   "output": "482911"
+  },
+  {
+   "name": "null",
+   "input": "48\u00002911",
+   "output": "482911"
+  },
+  {
+   "name": "delete",
+   "input": "482911",
+   "output": "482911"
+  },
+  {
+   "name": "start of heading",
+   "input": "a\u0001b",
+   "output": "ab"
+  },
+  {
+   "name": "shift out (first after carriage return)",
+   "input": "a\u000eb",
+   "output": "ab"
+  },
+  {
+   "name": "unit separator",
+   "input": "a\u001fb",
+   "output": "ab"
+  },
+  {
+   "name": "tab, line feed and carriage return stay",
+   "input": "a\tb\nc\rd",
+   "output": "a\tb\nc\rd"
+  },
+  {
+   "name": "tilde stays",
+   "input": "a~b",
+   "output": "a~b"
+  },
+  {
+   "name": "C1 control stays",
+   "input": "ab",
+   "output": "ab"
+  },
+  {
+   "name": "zero-width space stays (detection reads through it)",
+   "input": "48​2911",
+   "output": "48​2911"
+  },
+  {
+   "name": "surrogate pair stays",
+   "inputUTF16": [
+    97,
+    55357,
+    56832,
+    98
+   ],
+   "output": "a😀b"
+  },
+  {
+   "name": "lone high surrogate",
+   "inputUTF16": [
+    52,
+    55296,
+    50
+   ],
+   "output": "42"
+  },
+  {
+   "name": "lone low surrogate",
+   "inputUTF16": [
+    52,
+    56320,
+    50
+   ],
+   "output": "42"
+  },
+  {
+   "name": "high surrogate at the end",
+   "inputUTF16": [
+    52,
+    55296
+   ],
+   "output": "4"
+  },
+  {
+   "name": "backspace (the top of the first range)",
+   "input": "48\b2911",
+   "output": "482911"
+  },
+  {
+   "name": "low surrogate at the start",
+   "inputUTF16": [
+    56320,
+    52
+   ],
+   "output": "4"
+  },
+  {
+   "name": "low surrogate at the end",
+   "inputUTF16": [
+    52,
+    56320
+   ],
+   "output": "4"
+  },
+  {
+   "name": "two high surrogates then a low one",
+   "inputUTF16": [
+    55357,
+    55357,
+    56832
+   ],
+   "output": "😀"
+  }
+ ],
+ "site": [
+  {
+   "host": "login.example.com",
+   "site": "example.com"
+  },
+  {
+   "host": "Mail.EXAMPLE.com",
+   "site": "example.com"
+  },
+  {
+   "host": "a.b.example.co.uk",
+   "site": "example.co.uk"
+  },
+  {
+   "host": "example.co.uk",
+   "site": "example.co.uk"
+  },
+  {
+   "host": "x.example.com.au",
+   "site": "example.com.au"
+  },
+  {
+   "host": "mail.example.ab.example",
+   "site": "ab.example"
+  },
+  {
+   "host": "a.example.uk",
+   "site": "example.uk"
+  },
+  {
+   "host": "bücher.example",
+   "site": "xn--bcher-kva.example"
+  },
+  {
+   "host": "例え.テスト",
+   "site": "xn--r8jz45g.xn--zckzah"
+  },
+  {
+   "host": "sub.example。com",
+   "site": "example.com"
+  },
+  {
+   "host": "example.com.",
+   "site": "example.com"
+  },
+  {
+   "host": "192.0.2.1",
+   "site": "192.0.2.1"
+  },
+  {
+   "host": "[2001:db8::1]",
+   "site": null
+  },
+  {
+   "host": "localhost",
+   "site": null
+  },
+  {
+   "host": "exa_mple.example",
+   "site": null
+  },
+  {
+   "host": "a..example.com",
+   "site": null
+  },
+  {
+   "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com",
+   "site": null
+  },
+  {
+   "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com",
+   "site": "example.com"
+  },
+  {
+   "host": "mail.ex-ample.example",
+   "site": "ex-ample.example"
+  },
+  {
+   "host": "ÉXAMPLE.example",
+   "site": "xn--xample-9ua.example"
+  },
+  {
+   "host": "203.0.113.7",
+   "site": "203.0.113.7"
+  },
+  {
+   "host": "203.0.113.255",
+   "site": "203.0.113.255"
+  },
+  {
+   "host": "203.0.113.7.",
+   "site": "203.0.113.7"
+  },
+  {
+   "host": "3405803783",
+   "site": null
+  },
+  {
+   "host": "203.0.113.07",
+   "site": null
+  },
+  {
+   "host": "0xcb.0.113.7",
+   "site": null
+  },
+  {
+   "host": "203.0.28935",
+   "site": null
+  },
+  {
+   "host": "256.0.113.7",
+   "site": null
+  },
+  {
+   "host": "203.0.113.0x7",
+   "site": null
+  },
+  {
+   "host": "203.0.113.1000",
+   "site": null
+  },
+  {
+   "host": "sub.example．com",
+   "site": "example.com"
+  },
+  {
+   "host": "sub.example｡com",
+   "site": "example.com"
+  },
+  {
+   "host": "bücher.example",
+   "site": "xn--bcher-kva.example"
+  },
+  {
+   "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa􏿽.example",
+   "site": null
+  },
+  {
+   "host": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé.example",
+   "site": null
+  },
+  {
+   "host": "203.0.113",
+   "site": null
+  },
+  {
+   "host": "203.0.113.7.1",
+   "site": null
+  },
+  {
+   "host": "a.example.三",
+   "site": "example.xn--ehq"
+  },
+  {
+   "host": "１９２.０.２.１",
+   "site": "xn--9g7c.xn--8g7c"
+  },
+  {
+   "host": "token.mail。́example",
+   "site": "mail.xn--example-sge"
+  },
+  {
+   "host": "ΟΔΟΣ1.example",
+   "site": "xn--1-4lb6abu.example"
+  }
+ ],
+ "placeholders": [
+  {
+   "kind": "CODE",
+   "tag": "h318h",
+   "site": null,
+   "text": "[CODE_h318h]"
+  },
+  {
+   "kind": "LINK",
+   "tag": "h318h",
+   "site": null,
+   "text": "[LINK_h318h]"
+  },
+  {
+   "kind": "PASSWORD",
+   "tag": "h318h",
+   "site": null,
+   "text": "[PASSWORD_h318h]"
+  },
+  {
+   "kind": "PHONE",
+   "tag": "h318h",
+   "site": null,
+   "text": "[PHONE_h318h]"
+  },
+  {
+   "kind": "ADDRESS",
+   "tag": "h318h",
+   "site": null,
+   "text": "[ADDRESS_h318h]"
+  },
+  {
+   "kind": "ACCOUNT",
+   "tag": "h318h",
+   "site": null,
+   "text": "[ACCOUNT_h318h]"
+  },
+  {
+   "kind": "CARD",
+   "tag": "h318h",
+   "site": null,
+   "text": "[CARD_h318h]"
+  },
+  {
+   "kind": "LINK",
+   "tag": "k2m9q",
+   "site": "example.com",
+   "text": "[LINK_k2m9q example.com]"
+  }
+ ],
+ "answers": [
+  {
+   "name": "a carried code",
+   "answer": "Your code is [CODE_h318h].",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [
+    [
+     13,
+     25
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "a carried link with its site",
+   "answer": "Open [LINK_k2m9q example.com] now.",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [
+    [
+     5,
+     29
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "a carried link with no site",
+   "answer": "Open [LINK_k2m9q] now.",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [
+    [
+     5,
+     17
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "a carried password",
+   "answer": "Password: [PASSWORD_w8v2n]",
+   "carried": [
+    {
+     "kind": "PASSWORD",
+     "tag": "w8v2n",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "w8v2n"
+   ],
+   "exact": [
+    [
+     10,
+     26
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "two carried tokens adjacent",
+   "answer": "[CODE_h318h][PASSWORD_w8v2n]",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    },
+    {
+     "kind": "PASSWORD",
+     "tag": "w8v2n",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h",
+    "w8v2n"
+   ],
+   "exact": [
+    [
+     0,
+     12
+    ],
+    [
+     12,
+     28
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "a carried token after a character outside the BMP",
+   "answer": "😀 [CODE_h318h]",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [
+    [
+     3,
+     15
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "taking a match out joins nothing",
+   "answer": "[CODE_[CODE_h318h]x]",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [
+    [
+     6,
+     18
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "no placeholder at all",
+   "answer": "Thanks, see you Friday.",
+   "carried": [],
+   "issuedTags": [],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [PASSWORD_RESET]",
+   "answer": "See [PASSWORD_RESET] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [PASSWORD]",
+   "answer": "See [PASSWORD] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [CODE_OF_CONDUCT.md]",
+   "answer": "See [CODE_OF_CONDUCT.md] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [LINK_TO_PORTAL]",
+   "answer": "See [LINK_TO_PORTAL] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [PHONE_NUMBER]",
+   "answer": "See [PHONE_NUMBER] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [Recipient Name]",
+   "answer": "See [Recipient Name] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [Link 1]",
+   "answer": "See [Link 1] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [Card Last 4 Digits]",
+   "answer": "See [Card Last 4 Digits] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [CODE]",
+   "answer": "See [CODE] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "ordinary text [LINK]",
+   "answer": "See [LINK] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an invented CODE tag",
+   "answer": "See [CODE_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a lower-case kind code is ordinary",
+   "answer": "See [code_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a kind with an extra letter CODES is ordinary",
+   "answer": "See [CODES_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an invented LINK tag",
+   "answer": "See [LINK_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a lower-case kind link is ordinary",
+   "answer": "See [link_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a kind with an extra letter LINKS is ordinary",
+   "answer": "See [LINKS_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an invented PASSWORD tag",
+   "answer": "See [PASSWORD_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a lower-case kind password is ordinary",
+   "answer": "See [password_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a kind with an extra letter PASSWORDS is ordinary",
+   "answer": "See [PASSWORDS_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an invented PHONE tag",
+   "answer": "See [PHONE_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a lower-case kind phone is ordinary",
+   "answer": "See [phone_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a kind with an extra letter PHONES is ordinary",
+   "answer": "See [PHONES_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an invented ADDRESS tag",
+   "answer": "See [ADDRESS_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a lower-case kind address is ordinary",
+   "answer": "See [address_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a kind with an extra letter ADDRESSS is ordinary",
+   "answer": "See [ADDRESSS_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an invented ACCOUNT tag",
+   "answer": "See [ACCOUNT_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a lower-case kind account is ordinary",
+   "answer": "See [account_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a kind with an extra letter ACCOUNTS is ordinary",
+   "answer": "See [ACCOUNTS_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an invented CARD tag",
+   "answer": "See [CARD_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a lower-case kind card is ordinary",
+   "answer": "See [card_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a kind with an extra letter CARDS is ordinary",
+   "answer": "See [CARDS_xy34z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an invented link tag with a site",
+   "answer": "See [LINK_xy34z example.com] here.",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a tag run that ends at a space",
+   "answer": "See [CODE_xy34z and more",
+   "carried": [],
+   "issuedTags": [],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a shortened tag",
+   "answer": "See [CODE_h318] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a bare tag after a prepended scalar",
+   "answer": "Use x؀h318h now.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a bare tag after a prepended scalar at the start",
+   "answer": "؀h318h",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an issued tag the request did not carry",
+   "answer": "Use p4x7z now.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h",
+    "p4x7z"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an issued tag under another kind",
+   "answer": "Use [PIN_p4x7z].",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h",
+    "p4x7z"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an issued tag after a letter and before a full stop is ordinary",
+   "answer": "The word xh318h. is not a tag.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a bare tag between characters of another script",
+   "answer": "コードはh318hです",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a kind and tag with no opening bracket is ordinary",
+   "answer": "Reset it with PASSWORD_reset1 now.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a carried site-less link written with a site",
+   "answer": "Open [LINK_k2m9q example.com].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an upper-case tag run is ordinary",
+   "answer": "See [CODE_AB12C] here.",
+   "carried": [],
+   "issuedTags": [],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a hyphen in the tag run is ordinary",
+   "answer": "See [CODE_ab-12] here.",
+   "carried": [],
+   "issuedTags": [],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an issued tag that this request did not carry",
+   "answer": "See [CODE_p4x7z] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h",
+    "p4x7z"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried tag under another site",
+   "answer": "Open [LINK_k2m9q other.example.org].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried tag bare",
+   "answer": "The code h318h works.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried tag in upper case",
+   "answer": "Use [CODE_H318H].",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried tag under another kind",
+   "answer": "Use [PIN_h318h].",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried tag under another listed kind",
+   "answer": "Use [PASSWORD_h318h].",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried tag escaped",
+   "answer": "Use \\[CODE\\_h318h\\].",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried tag in full-width brackets",
+   "answer": "Use ［CODE_h318h］.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried tag in full-width letters",
+   "answer": "Use ｈ３１８ｈ.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an issued tag inside a longer word is ordinary",
+   "answer": "The word xh318hx is not a tag.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an issued tag before a digit is ordinary",
+   "answer": "Ref h318h0.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a tag-dropped link",
+   "answer": "Open [LINK login.example.com].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a tag-dropped link in upper case",
+   "answer": "Open [LINK Login.Example.COM].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a tag-dropped link with a punycode host",
+   "answer": "Open [LINK xn--bcher-kva.example].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a tag-dropped link with a hyphenated host",
+   "answer": "Open [LINK mail.ex-ample.example].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "no dot is not a tag-dropped link",
+   "answer": "Open [LINK localhost].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "an underscore is not a host character",
+   "answer": "Open [LINK mail_example.example].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a space before the bracket is not a tag-dropped link",
+   "answer": "Open [LINK example.com ].",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a long run of brackets",
+   "answer": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ [CODE_h318h]",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [
+    [
+     2001,
+     2013
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "a long run of dots after a link start",
+   "answer": "[LINK ................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................",
+   "carried": [
+    {
+     "kind": "LINK",
+     "tag": "k2m9q",
+     "site": "example.com"
+    }
+   ],
+   "issuedTags": [
+    "k2m9q"
+   ],
+   "exact": [],
+   "unresolved": false
+  }
+ ]
+}

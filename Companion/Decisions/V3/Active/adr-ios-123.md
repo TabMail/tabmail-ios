@@ -1,0 +1,38 @@
+## ADR-IOS-123: The Hidden-Value Filter Is Built on iOS First; the Other Apps Port It Against Shared Vectors
+
+**Status:** Active (2026-12-09). A stated exception to ADR-IOS-008 for this one module.
+
+**Context:** ADR-IOS-008 makes the Thunderbird add-on the reference implementation for AI processing: iOS replicates
+its flows. The hidden-value filter replaces sensitive values (codes, links, passwords) with placeholders before a
+request leaves the device and restores them in the answer, so the model never sees the value. Its contract (the
+placeholder spelling, the tag alphabet, the site a link shows, the characters deleted before detection, the answer
+check) must be identical in every app, or a placeholder one app writes could fail to restore in another, or a value
+one app hides could pass another. The iOS app is the first to implement it.
+
+**Decision:**
+1. iOS is the reference implementation of the filter. `Shared/AI/PrivacyFilter/` (compiled into the app and the
+   notification service extension) defines the behaviour; Thunderbird and TabMail Voice port it.
+2. The contract is data, not code: `privacy-filter-config.json` (kinds, tag alphabets and length, site characters,
+   country second-level forms, deletion ranges) ships byte for byte in every app, and
+   `TabMailTests/Fixtures/PrivacyFilter/privacy-filter-vectors.json` records the config's SHA-256 and the expected
+   results (deletion, site, placeholder spellings, answer check). Each app runs the same vectors against the same
+   config; a port is done when it passes them.
+3. A config that is missing or breaks a fixed point of the format is a filter failure, never replaced by built-in
+   values: the request is not sent.
+4. Where a platform's string model differs, the vectors stay the shared contract and the app's test states how it
+   reads a case it cannot represent (on iOS, an unpaired surrogate arrives as U+FFFD and is kept, as the backend
+   keeps it).
+5. Every other AI flow stays under ADR-IOS-008: the filter sits at the request builders and the restore points and
+   does not change what the flows do.
+
+**Rationale:**
+- One implementation defines the behaviour and the others port it, so there is one place where a decision is made.
+- Shared bytes and vectors make drift between apps a failing test, not a support ticket.
+- iOS holds the most request builders (app, extension, chat, dictation), so building there first exercises the
+  contract on the widest surface.
+
+**Consequences:**
+- A change to the filter's behaviour lands on iOS first, with new vectors; the other apps follow by passing them.
+- The config's SHA-256 in the vectors must be updated with any config change, and every app ships the new bytes.
+- Thunderbird is not the reference for this module; the filter in another app is checked against iOS and the
+  vectors.
