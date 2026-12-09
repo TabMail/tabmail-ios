@@ -1,0 +1,99 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+
+/// A filter step that cannot complete. The request it belongs to is not sent (fail closed), and no retry resends it.
+enum PrivacyFilterError: Error, Equatable {
+    /// `privacy-filter-config.json` is missing, does not decode, or breaks a fixed point of the placeholder format.
+    case invalidConfig(String)
+    /// The tag drawer reached its configured redraw cap without a usable tag.
+    case tagDrawExhausted
+}
+
+/// The filter's shared config, read from `privacy-filter-config.json`. Thunderbird and Voice ship the same bytes, and
+/// the shared test vectors record its SHA-256, so the apps cannot drift apart. Every number, alphabet and list the
+/// filter uses comes from here. The placeholder patterns are built from its parts (`PrivacyPlaceholder`).
+struct PrivacyFilterConfig: Decodable, Equatable {
+    struct Tag: Decodable, Equatable {
+        let length: Int
+        let firstAlphabet: String
+        let alphabet: String
+        let digits: String
+        let minimumDigits: Int
+        let maximumDraws: Int
+    }
+
+    struct Site: Decodable, Equatable {
+        /// The characters a site label may hold once the host is in ASCII form.
+        let characters: String
+        /// The longest host label, in octets (DNS's 63). A longer label gets no site.
+        let maximumLabelLength: Int
+        /// Country second-level forms (`co.uk`): a host ending in one keeps its last three labels as the site.
+        let countrySecondLevel: [String]
+    }
+
+    struct Deletion: Decodable, Equatable {
+        /// Closed code-point ranges deleted from every text before detection: the characters the backend deletes
+        /// before the model.
+        let codePointRanges: [[UInt32]]
+        let unpairedSurrogates: Bool
+    }
+
+    let version: Int
+    let kinds: [String]
+    let siteKind: String
+    let tag: Tag
+    let site: Site
+    let deletion: Deletion
+
+    static let resourceName = "privacy-filter-config"
+
+    /// The bundled config, read and checked once. A config that is missing or breaks a fixed point is an error for
+    /// every caller, never replaced by built-in values.
+    static let bundled: Result<PrivacyFilterConfig, PrivacyFilterError> = load(from: .main)
+
+    static func load(from bundle: Bundle) -> Result<PrivacyFilterConfig, PrivacyFilterError> {
+        guard let url = bundle.url(forResource: resourceName, withExtension: "json") else {
+            return .failure(.invalidConfig("missing"))
+        }
+        do {
+            return decode(try Data(contentsOf: url))
+        } catch {
+            return .failure(.invalidConfig("unreadable"))
+        }
+    }
+
+    static func decode(_ data: Data) -> Result<PrivacyFilterConfig, PrivacyFilterError> {
+        guard let config = try? JSONDecoder().decode(PrivacyFilterConfig.self, from: data) else {
+            return .failure(.invalidConfig("undecodable"))
+        }
+        if let problem = config.problem { return .failure(.invalidConfig(problem)) }
+        return .success(config)
+    }
+
+    /// The first fixed point of the placeholder format this config breaks, or nil. The tag is at least five
+    /// characters, starts with a lower-case letter and holds a digit, from lower-case letters and digits only: the
+    /// guess space and the unresolved rules rely on all of it, so a longer tag is allowed and nothing narrower is.
+    var problem: String? {
+        let lower = "abcdefghijklmnopqrstuvwxyz"
+        let digitSet = "0123456789"
+        if tag.length < 5 { return "tag length" }
+        if Set(tag.firstAlphabet) != Set(lower) || tag.firstAlphabet.count != lower.count { return "tag first alphabet" }
+        if Set(tag.alphabet) != Set(lower + digitSet) || tag.alphabet.count != lower.count + digitSet.count { return "tag alphabet" }
+        if Set(tag.digits) != Set(digitSet) || tag.digits.count != digitSet.count { return "tag digits" }
+        if tag.minimumDigits < 1 || tag.minimumDigits >= tag.length { return "tag minimum digits" }
+        if tag.maximumDraws < 1 { return "tag maximum draws" }
+        if kinds.isEmpty || Set(kinds).count != kinds.count { return "kinds" }
+        if kinds.contains(where: { $0.isEmpty || !$0.allSatisfy({ ("A"..."Z").contains($0) }) }) { return "kind spelling" }
+        if !kinds.contains(siteKind) { return "site kind" }
+        if site.characters.isEmpty || site.characters.contains(".") || !site.characters.allSatisfy({ $0.isASCII }) {
+            return "site characters"
+        }
+        if site.maximumLabelLength < 1 || site.maximumLabelLength > 63 { return "site label length" }
+        // Deletion reads UTF-16 code units, so a range stays below the surrogate block.
+        if deletion.codePointRanges.contains(where: { $0.count != 2 || $0[0] > $0[1] || $0[1] >= 0xD800 }) { return "deletion ranges" }
+        return nil
+    }
+}

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "kinds": ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD"],
+  "siteKind": "LINK",
+  "tag": {
+    "length": 5,
+    "firstAlphabet": "abcdefghijklmnopqrstuvwxyz",
+    "alphabet": "abcdefghijklmnopqrstuvwxyz0123456789",
+    "digits": "0123456789",
+    "minimumDigits": 1,
+    "maximumDraws": 64
+  },
+  "site": {
+    "characters": "abcdefghijklmnopqrstuvwxyz0123456789-",
+    "maximumLabelLength": 63,
+    "countrySecondLevel": [
+      "ac.jp", "ac.kr", "ac.nz", "ac.uk", "co.id", "co.il", "co.in", "co.jp", "co.kr", "co.nz", "co.th", "co.uk",
+      "co.za", "com.ar", "com.au", "com.br", "com.cn", "com.co", "com.hk", "com.mx", "com.my", "com.ph", "com.sg",
+      "com.tr", "com.tw", "edu.au", "gov.au", "gov.uk", "ne.jp", "net.au", "or.jp", "org.au", "org.nz", "org.uk"
+    ]
+  },
+  "deletion": {
+    "codePointRanges": [[0, 8], [11, 12], [14, 31], [127, 127]],
+    "unpairedSurrogates": true
+  }
+}

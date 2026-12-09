@@ -159,6 +159,15 @@ same vectors. Never edit by hand.
 
 ---
 
+## Hidden-value placeholder vectors (`PrivacyFilter/`)
+
+`privacy-filter-vectors.json` is shared by every TabMail app that hides values from the AI behind placeholders; each
+app runs the same bytes against the same config (`Shared/AI/PrivacyFilter/privacy-filter-config.json`, whose SHA-256
+the file records). It holds the character deletion before detection, the link site rule, the placeholder spellings
+and the answer check (exact matches and leftovers). Offsets are UTF-16 code units. Expected sites were computed with
+an encoder independent of the app's, following [RFC 3492 (Punycode)](https://www.rfc-editor.org/rfc/rfc3492). Hosts
+are `example` names and IANA's reserved test names ([IANA reserved domains](https://www.iana.org/domains/reserved)).
+
 ## Update protocol
 
 When Gmail/Graph change schemas, or a new RFC is relevant:
