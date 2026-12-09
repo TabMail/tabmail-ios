@@ -1,3 +1,14 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "- Budget enforcement is device-local — chat history is NOT synced via Device Syn":
+
+**Note (2026-11-16, ADR-IOS-114 decision 14):** an email's chat turns are stored per thread, under
+`thread:<accountId>:<threadId>` (`ChatThreadKey`); `v107_rekeyChatSessionsByThread` moved the per-email
+`msg:` turns. The history a request about an email sends is the whole thread's chat, merged by time
+from every key among the thread's emails, within the same 50-exchange budget (`ThreadChatReader`).
+Inbox chats are unchanged.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-022: Agent Chat with Persistent History
 
@@ -21,11 +32,5 @@
 - iOS agent is more limited than TB (no email operations, calendar, contacts) until client-side tools are implemented
 - `chat_converse` alias in `gen-registries.mjs` maps `chat_converse_user_message` filename → `chat_converse` registry key (critical for iOS code that sends `content: "chat_converse"`)
 - Budget enforcement is device-local — chat history is NOT synced via Device Sync (per design: stays per-device)
-
-**Note (2026-11-16, ADR-IOS-114 decision 14):** an email's chat turns are stored per thread, under
-`thread:<accountId>:<threadId>` (`ChatThreadKey`); `v107_rekeyChatSessionsByThread` moved the per-email
-`msg:` turns. The history a request about an email sends is the whole thread's chat, merged by time
-from every key among the thread's emails, within the same 50-exchange budget (`ThreadChatReader`).
-Inbox chats are unchanged.
 
 ---

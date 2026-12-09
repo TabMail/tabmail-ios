@@ -1,3 +1,27 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "---":
+
+## Amendment 2026-11-24 (#1433, ADR-IOS-119): the display cache's state is mirrored on the header by SQLite
+
+"The display cache gets NO flag" still holds for app code: no code path writes a "cached" flag.
+`messageHeader.htmlCachedAt` (v116) is the `fetchedAt` of the `messageBody` row, kept exact by
+SQLite triggers on every write to either table (the bodies cached before v116 are recorded by the
+deferred index step's fill, ADR-IOS-119 decision 7), so it cannot drift from the row's existence the way
+an app-written flag could (the failure this ADR names). The row's existence remains the cache state;
+the column is its mirror on the header, read only through `HTMLCachePair`. The three evictors still
+never touch `bodyComplete`, and deleting a `messageBody` row (any evictor) clears the column through
+the delete trigger with no code of its own.
+
+## Note 2026-12-05 (ios#1765, ADR-IOS-114 decision 9's amendment): what a cleanup of the body leaves
+
+Deleting a `messageBody` row discards the HTML, the attachment list and the calendar file, as
+before. What the chat view shows from them (its chips, "+N" and invite card) is now kept on the
+header (`messageHeader.chatExtrasJSON`, v119), written by the body writers in the body's own write,
+so no evictor changes and none of them takes it. The evictors still touch only `messageBody` (and
+never `bodyComplete`).
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-050: `bodyComplete` Is the FTS-Indexed Truth — Display-Cache Eviction Never Touches It
 
@@ -24,22 +48,3 @@ The flip conflated two independent facts:
 **Relates:** ADR-IOS-046 (abandon-on-suspend — both the evictor and the heal abandon cleanly); the backfill-stall fixes of 2026-07-02 (UID-remap re-key — the other "never reaches 100%" mechanism); PROJECT_MEMORY "Backfill / Fast Sync Completion" (`pendingBodyCount` gate).
 
 ---
-
-## Amendment 2026-11-24 (#1433, ADR-IOS-119): the display cache's state is mirrored on the header by SQLite
-
-"The display cache gets NO flag" still holds for app code: no code path writes a "cached" flag.
-`messageHeader.htmlCachedAt` (v116) is the `fetchedAt` of the `messageBody` row, kept exact by
-SQLite triggers on every write to either table (the bodies cached before v116 are recorded by the
-deferred index step's fill, ADR-IOS-119 decision 7), so it cannot drift from the row's existence the way
-an app-written flag could (the failure this ADR names). The row's existence remains the cache state;
-the column is its mirror on the header, read only through `HTMLCachePair`. The three evictors still
-never touch `bodyComplete`, and deleting a `messageBody` row (any evictor) clears the column through
-the delete trigger with no code of its own.
-
-## Note 2026-12-05 (ios#1765, ADR-IOS-114 decision 9's amendment): what a cleanup of the body leaves
-
-Deleting a `messageBody` row discards the HTML, the attachment list and the calendar file, as
-before. What the chat view shows from them (its chips, "+N" and invite card) is now kept on the
-header (`messageHeader.chatExtrasJSON`, v119), written by the body writers in the body's own write,
-so no evictor changes and none of them takes it. The evictors still touch only `messageBody` (and
-never `bodyComplete`).

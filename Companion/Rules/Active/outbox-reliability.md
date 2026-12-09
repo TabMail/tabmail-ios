@@ -2,6 +2,18 @@
 > **Current routing note:** Post-compaction amendment; this current rule extends the frozen numbered list below.
 
 11. **Provider loss after claim** — If the runtime provider disappears after the exact row is claimed but before provider I/O starts, return only that row from `sending` to `queued`, fenced by exact id, `status == sending`, and `sentAt IS NULL`, and require exactly one changed row. Never broaden or apply this rollback after provider I/O.
+
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "7. **No auto-discard, ever** — Outbox messages are NEVER automatically deleted. ":
+
+   Since #1689 (2026-11-29) the user's exit is "Move to Drafts" (or Cancel Send inside the hold), which returns the message to Drafts. Decided exception: a row whose kept draft is gone or of another generation, or that names no draft, cannot be moved; it keeps only Retry, and a queued one is still sent (the causes are tracked as #1685 and #1696).
+
+Added after the line beginning "10. **Discard guard** — Cannot discard a `sending` message. The email may have a":
+
+    Since #1689 (2026-11-29) the Outbox swipe no longer discards: Cancel Send and "Move to Drafts" both
+    cancel the row and return its kept draft to Drafts in one write (all or nothing), and the guard is
+    unchanged: a `sending` row, or one with `sentAt`, is refused.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 
@@ -14,13 +26,9 @@
 5. **No silent data corruption** — `loadAttachments()` throws if ANY file is unreadable. Never send an email with missing attachments. Mark as failed instead.
 6. **File I/O outside DB transactions** — Attachment disk ops outside `dbPool.write`. File failure inside a transaction rolls back the DB too.
 7. **No auto-discard, ever** — Outbox messages are NEVER automatically deleted. Failed messages stay visible. User always has agency.
-   Since #1689 (2026-11-29) the user's exit is "Move to Drafts" (or Cancel Send inside the hold), which returns the message to Drafts. Decided exception: a row whose kept draft is gone or of another generation, or that names no draft, cannot be moved; it keeps only Retry, and a queued one is still sent (the causes are tracked as #1685 and #1696).
 8. **Only drain `.queued`** — `.failed` messages require explicit user Retry. Prevents infinite retry loops and spam.
 9. **Auto-retry then escalate** — retryCount < 3 keeps as `queued` (auto-retry). retryCount >= 3 marks `failed` (user action). Manual Retry resets retryCount to 0.
 10. **Discard guard** — Cannot discard a `sending` message. The email may have already left the server.
-    Since #1689 (2026-11-29) the Outbox swipe no longer discards: Cancel Send and "Move to Drafts" both
-    cancel the row and return its kept draft to Drafts in one write (all or nothing), and the guard is
-    unchanged: a `sending` row, or one with `sentAt`, is refused.
 
 See `Companion/Decisions/Active/adr-ios-019.md` for the full **ADR-IOS-019** architectural context.
 

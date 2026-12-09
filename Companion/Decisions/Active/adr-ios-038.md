@@ -63,6 +63,64 @@ Added after the line beginning "memory_read never cross modes (NULL sessionId = 
 > - *Tutorial, scripted, no AI:* the seeded tags and summaries show whatever the device's AI setting; outside the
 >   tutorial `completeSetup` opens the subscription gate when the device's AI setting is on.
 > - *Consent once (dropped):* the demo-prefixed age and terms gate stands; the AI choice is the device's.
+
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "short-circuit logic ever changes.":
+
+   *Amendment 2026-12-03 (chat view):* every seeded email holds what the live AI steps would
+   store for it, nothing more: an Inbox email from a person has a tag and a full suggestion (body,
+   text message and its other reply, `changeCommand`), cached; an Inbox email from a no-reply sender
+   has a tag and the filtered sentinel, which is not cached (`AccountManager.storeSuggestion`); any
+   other folder has the chat summary only, and a draft nothing (`ActiveAIQueue.chatSummaryAllowed`).
+   Pinned per email by `DemoSeedLiveParityTests`.
+
+Added after the line beginning "switch refuses it too.":
+
+---
+
+**Amendment 2026-11-19: one AI setting for the device.** The demo no longer keeps an AI choice of its own. The AI
+setting is the device's: the AI choice and Opt Out of AI, kept in the App Group suite and read by the app for every
+AI request, demo or not, and by the notification extension (`AIConsentPolicy`, ADR-IOS-037 amendment). In the demo,
+the AI screen is shown only when the device has no AI choice yet, and its answer is the device's
+(`AIService.recordAIChoice`, which requeues nothing there); the demo Settings page's AI buttons change the same
+setting. `demo.hasSeenAIConsent` and `demo.aiEnabled` are no longer read (values left on devices are unused). The age
+and terms screen keeps its demo key, `demo.hasCompletedConsentGate`.
+
+So that an answer given while trying the demo is not applied to the person's own mail without asking again, signing
+in to TabMail on a device with no mail account clears the AI choice and Opt Out of AI, the choice first
+(`TabMailAuthService.clearAIChoiceIfNoMailAccount`, on the line before each session write: three when written, two since
+2026-11-28, when Apple sign-in moved from the web sign-in to Apple's own sheet and the id_token exchange). Mail
+accounts are counted with the sidebar's definition (`Account.sidebarRequest(demoActive: false)`: active, not
+calendar-only, not the demo's account, so a demo row left by an unfinished cleanup does not count); a count that
+cannot be read clears too. The AI screen is then shown after the first account is added, and AI stays off until it is
+answered. A real account cannot be added on a device with no mail account before sign-in, so the clear always comes
+first. Signing in with mail accounts on the device, updating the app, and refreshing a session keep the answer.
+Demo setup opens the subscription gate when the device's AI is on, or in the tutorial. The debug-menu demo and a
+tutorial replay write no session and use the device's setting as it is.
+
+---
+
+**Amendment 2026-11-25: one tutorial, in the chat view.** The guided tutorial has one version, the chat view's,
+and it runs in the chat view whatever the Chat View setting or Opt Out of AI says (`ChatViewConfig.followingTutorial`
+is `tutorialRunning || live`); the today's-view version, its message-view card and its welcome and finish texts are
+deleted. It stays scripted with no AI call. Part 2's template request moves from the chat's reply field to the
+TabMail panel: the field's hint says to drag it up, the panel opens only at that step, shows the step's card and
+the filled-in request "Save this as my template.", and its Send runs `TutorialChatScript` inside
+`sendAgentChat(_:script:)` as the inbox chat's prompts do. The reply field holds no words and sends nothing in the
+tutorial. Detail, wording and tests: ADR-IOS-114, decision 13, amendment 2026-11-25.
+
+**Amendment 2026-11-25 (later the same day): Send as it is, then Use Suggestion.** After the scripted edit, compose's
+practice reply asks first for a tap on Send, saying that Send sends the AI Suggestion as it is. In the tutorial that
+tap sends nothing: `ComposeView.trySend`'s accept-and-send branch calls `practiceSendAsIsTapped()` and returns, so no
+undo window opens and nothing reaches Sent; the card then turns ("Or make it yours." / "Tap Use Suggestion, change
+what you like, then Send."). The two cards are short and plain on purpose: the first says "Looks good? Just tap
+Send. Don't worry, this one won't go out." Only after that tap does `MailGesture.useSuggestion` unlock (`allows(...,
+sendAsIsTapped:)`), so Use Suggestion and the accept-and-send of ADR-IOS-100 item 4 wait for both the edit and that
+tap. Send's ring shows at that tap and again at the last Send; Use Suggestion's ring after it. The compose card's
+identity follows both flags (`.id([replyEdited, sendAsIsTapped])`), for the reason given in smoke-test round 3. A run
+or part start resets the flag with `replyEdited`. Why: the tutorial shows that Send alone sends the
+suggestion as it is, and that Use Suggestion lets the user edit it by hand first.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 
@@ -97,13 +155,6 @@ without creating a Supabase user. Implemented in three layers:
    round-trip. `AIService.process` carries a hard demo guard that
    returns empty results rather than running the LLM, even if upstream
    short-circuit logic ever changes.
-
-   *Amendment 2026-12-03 (chat view):* every seeded email holds what the live AI steps would
-   store for it, nothing more: an Inbox email from a person has a tag and a full suggestion (body,
-   text message and its other reply, `changeCommand`), cached; an Inbox email from a no-reply sender
-   has a tag and the filtered sentinel, which is not cached (`AccountManager.storeSuggestion`); any
-   other folder has the chat summary only, and a draft nothing (`ActiveAIQueue.chatSummaryAllowed`).
-   Pinned per email by `DemoSeedLiveParityTests`.
 
 **LLM call accounting:** the user-visible 50-call cap lives
 on iOS (`DemoModeStore.callsConsumed` in UserDefaults, persisting per
@@ -559,48 +610,3 @@ the old mode with the new counter or the reverse. (3) *Absolute deadline.* Each 
 cannot turn a waiter that ran out of time into a holder; and `hold` refuses a grant whose lease expired before its body starts (`PromptRefusal.changed`), so a body never runs under an already-expired lease. (4) The template toggle no longer returns early when the
 template already has the requested state: the call goes through the same guarded write as every other tool, so a
 switch refuses it too.
-
----
-
-**Amendment 2026-11-19: one AI setting for the device.** The demo no longer keeps an AI choice of its own. The AI
-setting is the device's: the AI choice and Opt Out of AI, kept in the App Group suite and read by the app for every
-AI request, demo or not, and by the notification extension (`AIConsentPolicy`, ADR-IOS-037 amendment). In the demo,
-the AI screen is shown only when the device has no AI choice yet, and its answer is the device's
-(`AIService.recordAIChoice`, which requeues nothing there); the demo Settings page's AI buttons change the same
-setting. `demo.hasSeenAIConsent` and `demo.aiEnabled` are no longer read (values left on devices are unused). The age
-and terms screen keeps its demo key, `demo.hasCompletedConsentGate`.
-
-So that an answer given while trying the demo is not applied to the person's own mail without asking again, signing
-in to TabMail on a device with no mail account clears the AI choice and Opt Out of AI, the choice first
-(`TabMailAuthService.clearAIChoiceIfNoMailAccount`, on the line before each session write: three when written, two since
-2026-11-28, when Apple sign-in moved from the web sign-in to Apple's own sheet and the id_token exchange). Mail
-accounts are counted with the sidebar's definition (`Account.sidebarRequest(demoActive: false)`: active, not
-calendar-only, not the demo's account, so a demo row left by an unfinished cleanup does not count); a count that
-cannot be read clears too. The AI screen is then shown after the first account is added, and AI stays off until it is
-answered. A real account cannot be added on a device with no mail account before sign-in, so the clear always comes
-first. Signing in with mail accounts on the device, updating the app, and refreshing a session keep the answer.
-Demo setup opens the subscription gate when the device's AI is on, or in the tutorial. The debug-menu demo and a
-tutorial replay write no session and use the device's setting as it is.
-
----
-
-**Amendment 2026-11-25: one tutorial, in the chat view.** The guided tutorial has one version, the chat view's,
-and it runs in the chat view whatever the Chat View setting or Opt Out of AI says (`ChatViewConfig.followingTutorial`
-is `tutorialRunning || live`); the today's-view version, its message-view card and its welcome and finish texts are
-deleted. It stays scripted with no AI call. Part 2's template request moves from the chat's reply field to the
-TabMail panel: the field's hint says to drag it up, the panel opens only at that step, shows the step's card and
-the filled-in request "Save this as my template.", and its Send runs `TutorialChatScript` inside
-`sendAgentChat(_:script:)` as the inbox chat's prompts do. The reply field holds no words and sends nothing in the
-tutorial. Detail, wording and tests: ADR-IOS-114, decision 13, amendment 2026-11-25.
-
-**Amendment 2026-11-25 (later the same day): Send as it is, then Use Suggestion.** After the scripted edit, compose's
-practice reply asks first for a tap on Send, saying that Send sends the AI Suggestion as it is. In the tutorial that
-tap sends nothing: `ComposeView.trySend`'s accept-and-send branch calls `practiceSendAsIsTapped()` and returns, so no
-undo window opens and nothing reaches Sent; the card then turns ("Or make it yours." / "Tap Use Suggestion, change
-what you like, then Send."). The two cards are short and plain on purpose: the first says "Looks good? Just tap
-Send. Don't worry, this one won't go out." Only after that tap does `MailGesture.useSuggestion` unlock (`allows(...,
-sendAsIsTapped:)`), so Use Suggestion and the accept-and-send of ADR-IOS-100 item 4 wait for both the edit and that
-tap. Send's ring shows at that tap and again at the last Send; Use Suggestion's ring after it. The compose card's
-identity follows both flags (`.id([replyEdited, sendAsIsTapped])`), for the reason given in smoke-test round 3. A run
-or part start resets the flag with `replyEdited`. Why: the tutorial shows that Send alone sends the
-suggestion as it is, and that Use Suggestion lets the user edit it by hand first.

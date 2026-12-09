@@ -27,7 +27,7 @@ Search the topic text below as subsystem keywords. Each link is mandatory when i
 | Key Files | [read in full](Companion/Memory/Current/001-key-files.md) |
 | Inbox list = ONE merged read-model (ADR-IOS-055, 2026-07-09 evening) — supersedes the same-day guard/carry-over fixes | [read in full](Companion/Memory/Current/002-inbox-list-one-merged-read-model-adr-ios-055-2026-07-09-evening-supersed.md) |
 | Summary `recipient_status` (cc detection) — 2026-07-04 | [read in full](Companion/Memory/Current/003-summary-recipient-status-cc-detection-2026-07-04.md) |
-| IMAP external-deletion blind spot — old server-deleted messages linger forever (audit 2026-07-02) ; CONDSTORE closed 2026-11-19 (#755) | [read in full](Companion/Memory/Current/004-imap-external-deletion-blind-spot-old-server-deleted-messages-linger-for.md) |
+| IMAP external-deletion blind spot — old server-deleted messages linger forever (audit 2026-07-02) | [read in full](Companion/Memory/Current/004-imap-external-deletion-blind-spot-old-server-deleted-messages-linger-for.md) |
 | CLI testing breaks with "Simulator device failed to launch / Launchd job spawn failed" → app is UNSIGNED in DerivedData (2026-06-22) | [read in full](Companion/Memory/Current/005-cli-testing-breaks-with-simulator-device-failed-to-launch-launchd-job-sp.md) |
 | Test flakiness: `UserDefaults(suiteName:)` isolation FALLS THROUGH to `.standard` — isolating a suite's WRITES is necessary but not sufficient (2026-06-22) | [read in full](Companion/Memory/Current/006-test-flakiness-userdefaults-suitename-isolation-falls-through-to-standar.md) |
 | Foreground-return UI freeze — main-actor DB ops must not block (2026-06-21) | [read in full](Companion/Memory/Current/007-foreground-return-ui-freeze-main-actor-db-ops-must-not-block-2026-06-21.md) |
@@ -44,12 +44,12 @@ Search the topic text below as subsystem keywords. Each link is mandatory when i
 | "Searchable but can't open / no snippet / not in its folder" — GRDB-side stuck headers (NOT FTS orphans), IMAP (under investigation 2026-06-22) | [read in full](Companion/Memory/Current/018-searchable-but-can-t-open-no-snippet-not-in-its-folder-grdb-side-stuck-h.md) |
 | Stale-detection window MUST match the fetch's ordering dimension — IMAP Archive "missing months" data-loss (CONFIRMED ROOT CAUSE + FIXED 2026-06-23) | [read in full](Companion/Memory/Current/019-stale-detection-window-must-match-the-fetch-s-ordering-dimension-imap-ar.md) |
 | GRDB Persistence | [read in full](Companion/Memory/Current/020-grdb-persistence.md) |
-| GRDB ValueObservation — DO NOT put on `messageHeader` (exceptions: the shown chat's summary observation, `ChatSummaryState`, a new email's send follow until the chat is the thread, `ChatNewEmailSend`; the Sending bubble's Sent-copy count, `ChatUnsentReply.filed`, was removed 2026-11-27) | [read in full](Companion/Memory/Current/021-grdb-valueobservation-do-not-put-on-messageheader.md) |
+| GRDB ValueObservation — DO NOT put on `messageHeader` | [read in full](Companion/Memory/Current/021-grdb-valueobservation-do-not-put-on-messageheader.md) |
 | AI Priority Processing (ADR-IOS-013) | [read in full](Companion/Memory/Current/022-ai-priority-processing-adr-ios-013.md) |
 | IMAP Message IDs & UID Resolution | [read in full](Companion/Memory/Current/023-imap-message-ids-uid-resolution.md) |
 | iOS Keychain Persistence | [read in full](Companion/Memory/Current/024-ios-keychain-persistence.md) |
 | Persistent Offline Action Queue (ADR-IOS-003, ADR-IOS-018) | [read in full](Companion/Memory/Current/025-persistent-offline-action-queue-adr-ios-003-adr-ios-018.md) |
-| Progressive Backfill & Storage Budget (ADR-IOS-005, ADR-IOS-006); storage prune measure: reported space less database and WAL files, plus pages less empty pages, 90/95% to 80%, walk stops at 80% (`SpaceMeter`, `WalkCheck`, #1437); the background job gives empty pages back: `auto_vacuum = INCREMENTAL`, a one-time upgrade the user starts (one `VACUUM` per database, `DatabaseUpgrade`), then `incremental_vacuum` steps (ADR-IOS-121, #1450); IMAP UID walk bounds: refused SEARCH range (`IMAPSearchRefused`, `failRangeForThisWalk`), FETCH timeout split, dropped connection, per-call decline; walk drops stored UIDs before FETCH (#1016; was re-FETCH, #1006); reply-parent marking from both sides, cc/bcc fill and `ccBccBackfillDone` deleted | [read in full](Companion/Memory/Current/026-progressive-backfill-storage-budget-adr-ios-005-adr-ios-006.md) |
+| Progressive Backfill & Storage Budget (ADR-IOS-005, ADR-IOS-006) | [read in full](Companion/Memory/Current/026-progressive-backfill-storage-budget-adr-ios-005-adr-ios-006.md) |
 | Backfill diagnostics: `backfill.log` channel (2026-07-02) | [read in full](Companion/Memory/Current/027-backfill-diagnostics-backfill-log-channel-2026-07-02.md) |
 | Backfill stall fixes (2026-07-02) — UID-remap re-key, no fast-sync cursor reset, persisted server limit | [read in full](Companion/Memory/Current/028-backfill-stall-fixes-2026-07-02-uid-remap-re-key-no-fast-sync-cursor-res.md) |
 | `bodyComplete` = FTS-indexed truth; display cache has NO flag (ADR-IOS-050, 2026-07-02) | [read in full](Companion/Memory/Current/029-bodycomplete-fts-indexed-truth-display-cache-has-no-flag-adr-ios-050-202.md) |
@@ -57,9 +57,9 @@ Search the topic text below as subsystem keywords. Each link is mandatory when i
 | Ever-Rolling FIFO Queues (ADR-IOS-027) | [read in full](Companion/Memory/Current/031-ever-rolling-fifo-queues-adr-ios-027.md) |
 | Bounded Memory (CRITICAL) | [read in full](Companion/Memory/Current/032-bounded-memory-critical.md) |
 | Optimistic UI Rollback | [read in full](Companion/Memory/Current/033-optimistic-ui-rollback.md) |
-| Gmail Label System; user-label rules in the providers (`userLabel(named:connected:)`, `userLabelCatalog` nil not `[]`, `storedUserLabelIds`, `emailProviderType`, #500); Trash/Spam exclusive membership (TRASH or SPAM = no other folder, #1066) | [read in full](Companion/Memory/Current/034-gmail-label-system.md) |
+| Gmail Label System | [read in full](Companion/Memory/Current/034-gmail-label-system.md) |
 | SwiftUI Observable Array Mutation Safety | [read in full](Companion/Memory/Current/035-swiftui-observable-array-mutation-safety.md) |
-| SwiftUI Layout Gotchas (incl. `.secondary` tinted inside a Button, Button centres wrapped text, HStack title wrap, ViewThatFits, Label icon centring, Dynamic Type, accessibility sizes, isAccessibilitySize, Display Zoom, full-width tap area, lineLimit title cut short at accessibility sizes, list row separator leading, listRowSeparatorLeading, full-screen screen scrolls at accessibility sizes, ScrollView minHeight centred; also scroll landing, a TimelineView seen not to redraw at its schedule's last date, geometry action cycling between duplicate values from per-row onGeometryChange, OSLogStore blind in hosted tests) | [read in full](Companion/Memory/Current/036-swiftui-layout-gotchas.md) |
+| SwiftUI Layout Gotchas | [read in full](Companion/Memory/Current/036-swiftui-layout-gotchas.md) |
 | HTML Email Render Pipeline (AutoSizingHTMLView) — MUST stay idempotent (ADR-IOS-039) | [read in full](Companion/Memory/Current/037-html-email-render-pipeline-autosizinghtmlview-must-stay-idempotent-adr-i.md) |
 | Swift Gotchas | [read in full](Companion/Memory/Current/038-swift-gotchas.md) |
 | Folder.== must include every UI-visible field | [read in full](Companion/Memory/Current/039-folder-must-include-every-ui-visible-field.md) |
@@ -91,8 +91,8 @@ Search the topic text below as subsystem keywords. Each link is mandatory when i
 | Agent Chat (ADR-IOS-022, ADR-IOS-023) | [read in full](Companion/Memory/Current/064-agent-chat-adr-ios-022-adr-ios-023.md) |
 | Screen Keep-Awake (chat pill) | [read in full](Companion/Memory/Current/065-screen-keep-awake-chat-pill.md) |
 | Agent Compose FIFO Queue (ADR-IOS-030) | [read in full](Companion/Memory/Current/066-agent-compose-fifo-queue-adr-ios-030.md) |
-| Outgoing Threading — reply/forward stay in-thread on every provider (ADR-IOS-043, 2026-06-23); other apps' forward copies (In-Reply-To + Fwd:/Fw:) marked forwarded, not replied (#1492) | [read in full](Companion/Memory/Current/067-outgoing-threading-reply-forward-stay-in-thread-on-every-provider-adr-io.md) |
-| Incoming Thread Detection — `ThreadDetection.findRelatedMessages` has NO subject-based fallback (by design); a forward starts its own thread on the device, nearest-ancestor probe, `excludeAcrossForwards`, forward split (#1555); the list grouping `computedThreadId` signal, own Trash/Spam folder kept (#1773) | [read in full](Companion/Memory/Current/068-incoming-thread-detection-threaddetection-findrelatedmessages-has-no-sub.md) |
+| Outgoing Threading — reply/forward stay in-thread on every provider (ADR-IOS-043, 2026-06-23) | [read in full](Companion/Memory/Current/067-outgoing-threading-reply-forward-stay-in-thread-on-every-provider-adr-io.md) |
+| Incoming Thread Detection — `ThreadDetection.findRelatedMessages` has NO subject-based fallback (by design) | [read in full](Companion/Memory/Current/068-incoming-thread-detection-threaddetection-findrelatedmessages-has-no-sub.md) |
 | Outbox — Persistent Offline Send Queue (ADR-IOS-019) | [read in full](Companion/Memory/Current/069-outbox-persistent-offline-send-queue-adr-ios-019.md) |
 | Proactive Local Notifications (ADR-IOS-026) | [read in full](Companion/Memory/Current/070-proactive-local-notifications-adr-ios-026.md) |
 | App Icon Badge Routine (NSE counter + main-app recount) | [read in full](Companion/Memory/Current/071-app-icon-badge-routine-nse-counter-main-app-recount.md) |
@@ -102,7 +102,7 @@ Search the topic text below as subsystem keywords. Each link is mandatory when i
 | Cron Reminders (ScheduledItem Architecture) | [read in full](Companion/Memory/Current/075-cron-reminders-scheduleditem-architecture.md) |
 | Banner Flash Prevention (MailNavigationView) | [read in full](Companion/Memory/Current/076-banner-flash-prevention-mailnavigationview.md) |
 | Test Isolation for `UserDefaults`-Backed State | [read in full](Companion/Memory/Current/077-test-isolation-for-userdefaults-backed-state.md) |
-| Delivered-Notification Cleanup (observer startup populate and active "Survives FG" superseded by 161, #1385) | [read in full](Companion/Memory/Current/078-delivered-notification-cleanup.md) |
+| Delivered-Notification Cleanup | [read in full](Companion/Memory/Current/078-delivered-notification-cleanup.md) |
 | Startup Data Migrations (`StartupMigrations.swift`) | [read in full](Companion/Memory/Current/079-startup-data-migrations-startupmigrations-swift.md) |
 | TextEditor/TextField Caret Jump — Never Save Per Keystroke (2026-07-02) | [read in full](Companion/Memory/Current/080-texteditor-textfield-caret-jump-never-save-per-keystroke-2026-07-02.md) |
 | Migration Splash / iOS Indeterminate Linear ProgressView Pitfall (2026-07-01) | [read in full](Companion/Memory/Current/081-migration-splash-ios-indeterminate-linear-progressview-pitfall-2026-07-0.md) |

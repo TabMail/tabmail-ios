@@ -1,3 +1,45 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "exit, because it answers no question about any individual operation.":
+
+**2026-11-12 amendment (owner ruling, GitHub #531): unsent draft saves are re-queued at the
+boundary.** The owner reversed the 2026-09-06 "no draft sweeper or automatic re-admission" acceptance
+above (kept as history). In the same transaction as the delete, the boundary admits a fresh
+`.saveDraft` (`PendingOperation.draftSave`, shared with `queueDraftSave`) for every `Draft` whose
+`serverPushStatus` is `NULL`/`dirty`/`pushing`, with a non-empty `instanceEpoch`, an existing account
+and no owning `outboxMessage`. Selection reads `Draft` state only, never the retired rows, so decision
+2 ("retire without decoding") is unchanged; every other action is still retired.
+
+**2026-11-14 amendment (owner ruling, GitHub #876): retired actions are read again.** The
+2026-09-06 text relies on the boundary's full sync to restore the server's state; a folder the change
+reader tracks gets no window listing (ADR-IOS-111), so that no longer holds there. In the same
+transaction, before the delete, `SyncEngine.recheckRetiredActions` reads each retired row's raw
+columns ONLY (account, folder path(s), kind, ids; no model decode) and, for every account holding a
+change bookmark, puts the ids of a move or read/flag change on the re-read lists of the source folder
+and (moves) the destination folder, whatever that folder's tracking or synced state (every listed
+folder's list is read, and an explicit re-read answer applies whatever the window: ADR-IOS-111,
+amendment 2026-11-14), within `SyncConfig.changeRecheckLimit` in a folder the catch-up checks (any
+other folder keeps every id: ADR-IOS-111, same amendment, rule 3; *superseded same day:* "within
+`SyncConfig.changeRecheckLimit`" for every folder); *superseded same day:* "when the change
+reader reads that folder (the syncable set, `SyncEngine.isSyncable`, tracked or not; a window
+listing's date-bounded stale sweep does not correct an older message)"
+(overflow arms that folder's catch-up). A retired draft delete arms its folder's catch-up. A row this
+release cannot decode arms its folder's catch-up, or its account's when the folder is unknown; it is
+never skipped silently. User-label and replied/forwarded changes are not corrected (no repair path
+writes them into a stored row; accepted in `IOS-ACTION-003`). Decision 2's "retire without decoding" is narrowed, not dropped: no row is re-sent, replayed
+or interpreted, nothing about any operation is decided, and an undecodable row is never an error.
+Accounts with no bookmark (IMAP today) are unchanged. Detail and the address reasoning:
+`IOS-ACTION-003` ("Retired actions read again").
+
+**2026-11-14 amendment (#903): user-label changes are read again.** Once #882 made the merge
+replace a stored row's user labels, a retired `addUserLabel`/`removeUserLabel` lists its ids on its
+source folder's re-read list like a read/flag change; the "not corrected" sentence above now holds
+only for replied/forwarded marks. 2026-11-15 (#903): every retired id is kept, whatever
+`SyncConfig.changeRecheckLimit`, and no catch-up is armed for them ("within
+`SyncConfig.changeRecheckLimit` ... overflow arms that folder's catch-up" above is superseded); the
+change passes drain the list (ADR-IOS-111 amendment 2026-11-15).
+<!-- COMPANION-CURRENT-NOTE-END -->
 ## ADR-IOS-071: No Backward Compatibility for the Action Queue
 
 **Date:** 2026-08-02
@@ -80,43 +122,6 @@ cost is registered as `IOS-ACTION-003`, which amends `IOS-ACTION-001`'s "one-tim
 lifecycle carve-out this operates under is stated in
 `Companion/Rules/Active/never-drop-user-intention.md` (2026-09-06 amendment) — it is **not** a fifth
 exit, because it answers no question about any individual operation.
-
-**2026-11-12 amendment (owner ruling, GitHub #531): unsent draft saves are re-queued at the
-boundary.** The owner reversed the 2026-09-06 "no draft sweeper or automatic re-admission" acceptance
-above (kept as history). In the same transaction as the delete, the boundary admits a fresh
-`.saveDraft` (`PendingOperation.draftSave`, shared with `queueDraftSave`) for every `Draft` whose
-`serverPushStatus` is `NULL`/`dirty`/`pushing`, with a non-empty `instanceEpoch`, an existing account
-and no owning `outboxMessage`. Selection reads `Draft` state only, never the retired rows, so decision
-2 ("retire without decoding") is unchanged; every other action is still retired.
-
-**2026-11-14 amendment (owner ruling, GitHub #876): retired actions are read again.** The
-2026-09-06 text relies on the boundary's full sync to restore the server's state; a folder the change
-reader tracks gets no window listing (ADR-IOS-111), so that no longer holds there. In the same
-transaction, before the delete, `SyncEngine.recheckRetiredActions` reads each retired row's raw
-columns ONLY (account, folder path(s), kind, ids; no model decode) and, for every account holding a
-change bookmark, puts the ids of a move or read/flag change on the re-read lists of the source folder
-and (moves) the destination folder, whatever that folder's tracking or synced state (every listed
-folder's list is read, and an explicit re-read answer applies whatever the window: ADR-IOS-111,
-amendment 2026-11-14), within `SyncConfig.changeRecheckLimit` in a folder the catch-up checks (any
-other folder keeps every id: ADR-IOS-111, same amendment, rule 3; *superseded same day:* "within
-`SyncConfig.changeRecheckLimit`" for every folder); *superseded same day:* "when the change
-reader reads that folder (the syncable set, `SyncEngine.isSyncable`, tracked or not; a window
-listing's date-bounded stale sweep does not correct an older message)"
-(overflow arms that folder's catch-up). A retired draft delete arms its folder's catch-up. A row this
-release cannot decode arms its folder's catch-up, or its account's when the folder is unknown; it is
-never skipped silently. User-label and replied/forwarded changes are not corrected (no repair path
-writes them into a stored row; accepted in `IOS-ACTION-003`). Decision 2's "retire without decoding" is narrowed, not dropped: no row is re-sent, replayed
-or interpreted, nothing about any operation is decided, and an undecodable row is never an error.
-Accounts with no bookmark (IMAP today) are unchanged. Detail and the address reasoning:
-`IOS-ACTION-003` ("Retired actions read again").
-
-**2026-11-14 amendment (#903): user-label changes are read again.** Once #882 made the merge
-replace a stored row's user labels, a retired `addUserLabel`/`removeUserLabel` lists its ids on its
-source folder's re-read list like a read/flag change; the "not corrected" sentence above now holds
-only for replied/forwarded marks. 2026-11-15 (#903): every retired id is kept, whatever
-`SyncConfig.changeRecheckLimit`, and no catch-up is armed for them ("within
-`SyncConfig.changeRecheckLimit` ... overflow arms that folder's catch-up" above is superseded); the
-change passes drain the list (ADR-IOS-111 amendment 2026-11-15).
 
 **Relates:** ADR-IOS-068, ADR-IOS-069, ADR-IOS-070 (migration immutability precedent),
 `KNOWN_ISSUES.md` (`IOS-ACTION-001`, `IOS-ACTION-003`), migrations

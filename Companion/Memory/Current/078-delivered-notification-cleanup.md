@@ -1,3 +1,10 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** The index row in `PROJECT_MEMORY.md` was edited too; it is restored to the manifest title, and its amended text, verbatim:
+
+```text
+| Delivered-Notification Cleanup (observer startup populate and active "Survives FG" superseded by 161, #1385) | [read in full](Companion/Memory/Current/078-delivered-notification-cleanup.md) |
+```
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ## Delivered-Notification Cleanup
 

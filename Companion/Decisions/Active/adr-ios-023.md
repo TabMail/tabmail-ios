@@ -1,3 +1,18 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "- Session state survives SwiftUI view recreation via `ChatPillState` singleton":
+
+**Note (2026-11-16, ADR-IOS-114 decision 14):** the Chat pill on an email no longer holds that email's
+own session: it shows and continues its thread's chat (every email of the thread, all accounts,
+merged by time, `ThreadChatReader`), and every request names the thread's newest email, also when
+the email screen shows an older one. Old thread chats are cleared by thread, and a thread with any
+Inbox email keeps its chat. Inbox sessions, their swipe pages and compose sessions are unchanged.
+*Amended 2026-11-16 (ADR-IOS-114 decision 14):* only the chat view's requests name the thread's
+newest email. The email screen's Chat pill is about the email that is open: its requests name that
+email, its top card shows it, and its turns are written under that email's thread key, so the
+thread's chat stays one chat.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-023: Mobile-Native Chat UX (Exception to TB Parity)
 
@@ -39,15 +54,5 @@
 - Sending in a past session adopts its `sessionId` and turns as the API `history` parameter
 - ChatHistoryView and Settings Chat History are unaffected — full history accessible from Settings
 - Session state survives SwiftUI view recreation via `ChatPillState` singleton
-
-**Note (2026-11-16, ADR-IOS-114 decision 14):** the Chat pill on an email no longer holds that email's
-own session: it shows and continues its thread's chat (every email of the thread, all accounts,
-merged by time, `ThreadChatReader`), and every request names the thread's newest email, also when
-the email screen shows an older one. Old thread chats are cleared by thread, and a thread with any
-Inbox email keeps its chat. Inbox sessions, their swipe pages and compose sessions are unchanged.
-*Amended 2026-11-16 (ADR-IOS-114 decision 14):* only the chat view's requests name the thread's
-newest email. The email screen's Chat pill is about the email that is open: its requests name that
-email, its top card shows it, and its turns are written under that email's thread key, so the
-thread's chat stays one chat.
 
 ---
