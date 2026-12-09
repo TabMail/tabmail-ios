@@ -517,7 +517,9 @@ final class MessageDetailViewModel {
     /// must fail open.
     /// Set at init from the opener; a re-read refusal (`rereadAdmits`) sets it to
     /// the shown email's witness, so Retry and the mark-read refuse the other
-    /// email as a witnessed open's do (#1507).
+    /// email as a witnessed open's do (#1507). Like any witnessed open, Retry still
+    /// opens a row with no Message-ID against a Message-ID witness; only its
+    /// mark-read is refused (`openAdmits`, IOS-SEARCH-003).
     private var openIdentity: ExpectedMessageIdentity?
 
     /// Whether `header` may receive this open's durable mark-read. True whenever
@@ -1340,7 +1342,9 @@ final class MessageDetailViewModel {
     /// caller then shows the open as gone (`refuseOpen`); opening it again from the
     /// list recovers. On a refusal by the shown email's witness, that witness
     /// becomes the open's (`openIdentity`), so Retry, which no longer holds the
-    /// shown email, refuses the other email through `openAdmits` as well. The same
+    /// shown email, refuses the other email through `openAdmits` as well, except a
+    /// row with no Message-ID against a Message-ID witness, which opens with its
+    /// mark-read refused, as any witnessed open of such a row does. The same
     /// check covers pull to refresh's cross-folder fallback: on IMAP the provider id
     /// is the UID, so a row found under that id in another folder is a different
     /// email, while a move the view followed re-keyed `message` and re-reads under

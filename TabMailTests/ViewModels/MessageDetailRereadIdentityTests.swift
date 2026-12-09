@@ -287,7 +287,53 @@ struct MessageDetailRereadIdentityTests {
             #expect(vm.messageNotFound, "the open shows as gone")
             #expect(vm.message == nil)
             #expect(!shownSubjects.contains("Subject other"), "shown: \(shownSubjects)")
+            // An epoch witness (no Message-ID) is kept for Retry as well.
+            guard !testCase.heldHasMessageId else { return }
+            await vm.retryLoad()
+            try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+            let shownAfterRetry = shown.values.map { $0 ?? "nil" }
+            #expect(shown.isComplete)
+            #expect(vm.messageNotFound, "Retry checks again and still shows it gone")
+            #expect(vm.message == nil)
+            #expect(!shownAfterRetry.contains("Subject other"), "shown: \(shownAfterRetry)")
         }
+    }
+
+    /// A refusal by a Message-ID witness, where the stored row has no Message-ID:
+    /// the re-read refuses it (a Message-ID that went missing), but Retry admits it,
+    /// as any witnessed open admits a row with no Message-ID (IOS-SEARCH-003). Its
+    /// mark-read is still refused by the witness the refusal kept.
+    @MainActor
+    @Test("Retry after a refusal opens a stored row with no Message-ID but never marks it read")
+    func retryNeverMarksAnUnprovenRowRead() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        let opened = openedEmail()
+        try insert(opened, into: pool)
+        try await storeBody(Self.openedBody, under: opened.id, in: pool)
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in })
+        await vm.loadBody()
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+        #expect(vm.message?.rfc822MessageId == opened.rfc822MessageId, "control: the open shows the opened email")
+
+        try await storeOtherEmail(under: opened.id, rfc822MessageId: nil, epoch: nil, in: pool)
+        try await pool.write { db in
+            try db.execute(sql: "UPDATE messageHeader SET isRead = 0 WHERE id = ?", arguments: [opened.id])
+        }
+        await vm.refetchBody()
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+        #expect(vm.messageNotFound, "the re-read refuses a row whose Message-ID went missing")
+
+        await vm.retryLoad()
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+
+        let intents = AccountManager.shared.pendingIntentCyclesForTesting().keys.filter { $0 == opened.id }
+        let stored = try await pool.read { db in try MessageHeader.fetchOne(db, key: opened.id) }
+        #expect(!vm.messageNotFound, "a row with no Message-ID opens on Retry (IOS-SEARCH-003)")
+        #expect(vm.message?.subject == "Subject other")
+        #expect(vm.message?.isRead == false, "its mark-read is refused")
+        #expect(intents.isEmpty, "no read is registered for it: \(intents)")
+        #expect(stored?.isRead == false)
     }
 
     /// A witnessed open (here from search, carrying the result's Message-ID) whose
@@ -332,13 +378,16 @@ struct MessageDetailRereadIdentityTests {
     /// moved, and it shows. On IMAP the provider id is the UID, so a row found
     /// under it in another folder is a different email, and the open shows as gone.
     @MainActor
-    @Test("pull to refresh follows a moved email found by its account-wide id, and refuses an IMAP UID collision in another folder", arguments: [false, true])
-    func refetchCrossFolderMatch(collision: Bool) async throws {
+    @Test("pull to refresh follows a moved email found by its account-wide id, and refuses an IMAP UID collision in another folder",
+          arguments: [CrossFolderMatch.moved, .collisionByMessageId, .collisionByEpoch])
+    func refetchCrossFolderMatch(_ match: CrossFolderMatch) async throws {
+        let collision = match != .moved
         let (pool, dir, previous) = try makePool()
         defer { cleanUp(pool, dir, previous) }
         let providerId = "\(collision ? "100" : "moved")-\(UUID().uuidString)"
         var opened = openedEmail(messageId: providerId)
         opened.observedUidValidity = collision ? 7 : nil
+        if match == .collisionByEpoch { opened.rfc822MessageId = nil }
         try insert(opened, into: pool)
         try await storeBody(Self.openedBody, under: opened.id, in: pool)
         let fetches = Fetches()
@@ -350,11 +399,16 @@ struct MessageDetailRereadIdentityTests {
         #expect(vm.message?.id == opened.id, "control: the open shows the opened email")
 
         var found = openedEmail(folderPath: "Archive", messageId: providerId)
-        if collision {
+        switch match {
+        case .collisionByMessageId:
             found.rfc822MessageId = "<other-\(UUID().uuidString)@example.com>"
             found.subject = "Subject other"
+            found.observedUidValidity = 7
+        case .collisionByEpoch:
+            found.rfc822MessageId = nil
+            found.subject = "Subject other"
             found.observedUidValidity = 9
-        } else {
+        case .moved:
             found.rfc822MessageId = opened.rfc822MessageId
         }
         try await pool.write { db in
@@ -362,6 +416,7 @@ struct MessageDetailRereadIdentityTests {
             try found.insert(db)
         }
         let shown = Recorder(vm, .message) { vm.message?.rfc822MessageId }
+        let shownSubjects = Recorder(vm, .message) { vm.message?.subject }
         let bodies = Recorder(vm, .messageBody) { vm.messageBody?.htmlContent }
 
         await vm.refetchBody()
@@ -369,12 +424,26 @@ struct MessageDetailRereadIdentityTests {
 
         let fetched = fetches.ids
         if collision {
+            let subjects = shownSubjects.values.map { $0 ?? "nil" }
             #expect(fetched.isEmpty, "nothing is fetched for the other email: \(fetched)")
+            #expect(shownSubjects.isComplete)
+            #expect(!subjects.contains("Subject other"), "shown: \(subjects)")
             expectOutcome(reset: true, vm: vm, opened: opened, shown: shown, bodies: bodies, body: Self.openedBody)
         } else {
             #expect(!vm.messageNotFound, "a move is not a reset: the email shows")
             #expect(vm.message?.id == found.id)
             #expect(fetched == [found.id], "its body is fetched where it is now: \(fetched)")
+        }
+    }
+
+    enum CrossFolderMatch: Sendable, CustomTestStringConvertible {
+        case moved, collisionByMessageId, collisionByEpoch
+        var testDescription: String {
+            switch self {
+            case .moved: "same email, account-wide id"
+            case .collisionByMessageId: "UID collision, different Message-ID"
+            case .collisionByEpoch: "UID collision, no Message-ID, different epoch"
+            }
         }
     }
 }
