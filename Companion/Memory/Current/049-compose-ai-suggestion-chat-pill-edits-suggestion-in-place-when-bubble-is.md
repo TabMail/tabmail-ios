@@ -66,6 +66,14 @@
 Added after the line beginning "- Subject / recipient deltas always go to compose state, regardless of whether b":
 
 - **Tried and reverted 2026-11-20: holding the bubble until the card is on screen (ADR-IOS-114 decision 16).** A `viewDidAppear` probe fired while the chat's full-screen cover was still mid-transition, and the hosted saved-draft test's missing card body turned out not to be timing. Do not reach for a presentation hold for that symptom; the bubble inserts as before. Never hold card content behind a cosmetic wait either (reverted 68ded8e).
+>
+> **Current amendment (2026-12-09, tabmail-ios #1656): compose's AI email follows re-keys.** While a reply card is open, a re-key of its AI email's row
+> posted on `.mailPointersMoved` (the sync's UID repair after a renumbering, a provider move's finish) is
+> kept (`ComposeView.followAIReplyEmail`), and `ComposeView.aiReplyEmail` follows it
+> (`ComposeDraftGuards.following`, `MessageHeader.follow`). Recompute, an edit's context read and the
+> stores of their answers then use the email's new row. Every read and write still runs
+> `AIWriteTarget.stillHolds`, so an email that took the old number is never read or written. The Send
+> keeps the row it resolved.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Compose AI Suggestion — chat pill edits suggestion in place when bubble is visible

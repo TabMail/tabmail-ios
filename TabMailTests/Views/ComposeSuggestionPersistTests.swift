@@ -1012,6 +1012,33 @@ struct ComposeSuggestionPersistTests {
         #expect(try row(db, other.id).cachedReply == Self.replacementsOwn, "the edit landed on the email now at the old address")
     }
 
+    /// An email without a Message-ID has no content witness, so its followed row is written only on a
+    /// numbering proof: a re-key that carries the new row's proven epoch (a provider move's finish) is
+    /// followed and written; one that carries none (a Message-ID-matched repair) leaves nothing to
+    /// prove the row, and the write is refused.
+    @Test("An email without a Message-ID is written on its new row only when its re-key carries the proven epoch", arguments: epochProviders)
+    func aiFollowsAMessageIDLessEmailOnlyOnAProvenEpoch(provider: AccountProvider) async throws {
+        let db = try epochFixture(provider, folderEpoch: 222)
+        let held = header(rfc822: nil, epoch: 111)
+        let moved = header(rfc822: nil, epoch: 222, uid: "9")
+        try await db.write { try moved.insert($0) }
+
+        let unproven = ComposeDraftGuards.following(held, rekeys: [renumberingRekey(from: held, to: moved)])
+        #expect(unproven.id == moved.id && unproven.observedUidValidity == nil)
+        let refused = await ComposeView.writeOverCurrent(
+            ReplyResult(body: "unproven", textMessage: nil, changeCommand: nil), replyTo: unproven, db: db)
+        #expect(refused == .dropped)
+        #expect(try row(db, moved.id).cachedReply == Self.earlier, "a row nothing proves was written")
+
+        let proven = ComposeDraftGuards.following(held, rekeys: [HeaderRekeyRecord(
+            oldHeaderId: held.id, newHeaderId: moved.id, newProviderMessageId: moved.messageId, newObservedUidValidity: 222)])
+        #expect(proven.observedUidValidity == 222)
+        let written = await ComposeView.writeOverCurrent(
+            ReplyResult(body: "my edit", textMessage: nil, changeCommand: nil), replyTo: proven, db: db)
+        #expect(written == .written)
+        #expect(try row(db, moved.id).cachedReply == "my edit")
+    }
+
     @Test("Following re-keys changes only the identity fields, follows a chain in order and ignores other rows")
     func followingAppliesOnlyTheEmailsOwnRekeys() {
         let held = header(rfc822: "x@example.com", epoch: 111)

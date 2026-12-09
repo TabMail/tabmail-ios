@@ -169,8 +169,9 @@ struct HeaderRekeyRecord: Sendable, Equatable {
 }
 
 extension MessageHeader {
-    /// Follows `record` in a held copy of a row: the identity fields a re-key changes. Every holder
-    /// of a re-keyed row (a list row, an open detail, a compose card's AI email) changes them this way.
+    /// Follows `record` in a held copy of a row: the identity fields a re-key changes, as the inbox
+    /// list changes them on its snapshots (`InboxViewModel.applyHeaderRekeys`). An open detail and a
+    /// compose card's AI email follow their re-keys through this.
     mutating func follow(_ record: HeaderRekeyRecord) {
         id = record.newHeaderId
         messageId = record.newProviderMessageId
