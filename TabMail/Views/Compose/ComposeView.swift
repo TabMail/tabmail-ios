@@ -1056,6 +1056,18 @@ enum ComposeDraftGuards {
         }
     }
 
+    /// `email` after the re-keys of its row posted while the card is open, in the order they were
+    /// posted (`ComposeView.followAIReplyEmail`), as every holder of a shown email follows them
+    /// (`MailPointerMoves`). A record names the row it moved from, so a chain of re-keys is followed
+    /// to its last row and a record of another row changes nothing.
+    static func following(_ email: MessageHeader, rekeys: [HeaderRekeyRecord]) -> MessageHeader {
+        var email = email
+        for record in rekeys where record.oldHeaderId == email.id {
+            email.follow(record)
+        }
+        return email
+    }
+
     /// ⚑ NO REFERENCE — INVENTED **shape**; the BEHAVIOUR is a PORT of
     /// `v2final:ComposeView.saveDraftAndDismiss`'s post-commit `switch saveResult`
     /// (F0d), which consumed `v2final:DraftStore.SaveResult.applied(previousDir:)`.
@@ -1205,6 +1217,9 @@ struct ComposeView: View {
     /// where it came: the stored suggestion, a recompute, an edit.
     @State private var shownSuggestion: ReplyResult?
     private var currentSuggestion: String? { shownSuggestion?.body }
+    /// The re-keys of the AI email's row posted while the card is open, in order
+    /// (`followAIReplyEmail`); `aiReplyEmail` follows them.
+    @State private var aiReplyEmailRekeys: [HeaderRekeyRecord] = []
     /// The email a writer last put in this card, with the text version written with it: the
     /// suggestion it opened with (the chat's field composition, the AI Suggestion), a recompute, an
     /// edit; or, reopened by Undo, the undone send's. Sent with exactly that body, its text version
@@ -2038,6 +2053,9 @@ struct ComposeView: View {
             .onAppear { performLifecycleAppear() }
             .onDisappear { performDisappear() }
             .onChange(of: showingSuggestion) { old, new in logShowingSuggestionChange(old, new) }
+            // The AI follows its email to a new row. The name's type is spelled out: the implicit
+            // `.mailPointersMoved` can take a long chain past the type checker's limit (memory 163).
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name.mailPointersMoved)) { followAIReplyEmail($0) }
             .onChange(of: DebugModeManager.isLoggingEnabled() ? bodyBranchKey : "", initial: true) { _, key in logBodyBranch(key) }
             .onChange(of: selectedAccount) {
                 currentSignature = selectedAccount?.signature ?? ""
@@ -2420,9 +2438,24 @@ struct ComposeView: View {
     /// (`Draft.resolveReplyQuote`), also when compose reopens it with no caller email (Undo Send).
     /// Without a row, the email compose was opened for. Nil: a new message, or a draft whose email no
     /// longer resolves (`.blocked`: its Send is blocked and every AI request is refused).
+    ///
+    /// The email's row as it is now: a re-key posted while the card is open (a provider move's
+    /// finish, the sync's UID repair after a renumbering) moves the AI with the email to its new row
+    /// (`aiReplyEmailRekeys`), as every other holder of a shown email follows it. The Send keeps the
+    /// row it resolved; this is the same email, at its new address. Each read and write still checks
+    /// the row it names is that email (`AIWriteTarget.stillHolds`), so an email that took the old
+    /// number is never read or written.
     private var aiReplyEmail: MessageHeader? {
-        if case .send(let email) = sendReplyTarget { return email }
-        return nil
+        guard case .send(let email?) = sendReplyTarget else { return nil }
+        return ComposeDraftGuards.following(email, rekeys: aiReplyEmailRekeys)
+    }
+
+    /// A posted pointer move (`.mailPointersMoved`) that re-keys the AI email's row is kept, so
+    /// `aiReplyEmail` follows it. Moves of other rows are ignored.
+    private func followAIReplyEmail(_ notification: Notification) {
+        guard let moves = MailPointerMoves.posted(in: notification), let email = aiReplyEmail,
+              let record = moves.row(movedFrom: email.id) else { return }
+        aiReplyEmailRekeys.append(record)
     }
 
     /// The compose edit context for the DynamicIslandChat inline editor, with `relatedBodyText` as
@@ -2437,16 +2470,17 @@ struct ComposeView: View {
     }
 
     /// A compose edit request's context, read after the request is admitted: the email replied to
-    /// or forwarded (`sendReplyTarget`, taken once) with its body, through the one identity-checked
-    /// read (`ComposeEditContext.relatedBodyText`); that same email is the one the context names.
-    /// Nil refuses the request: the draft's email no longer resolves, another email is seated at
-    /// its address, or the read failed, so no other email's body is ever sent with this draft.
+    /// or forwarded (`aiReplyEmail`, taken once, at its row as it is now) with its body, through the
+    /// one identity-checked read (`ComposeEditContext.relatedBodyText`); that same email is the one
+    /// the context names. Nil refuses the request: the draft's email no longer resolves, another
+    /// email is seated at its address, or the read failed, so no other email's body is ever sent
+    /// with this draft.
     private func composeEditContextForRequest() async -> ComposeEditContext? {
-        guard case .send(let related) = sendReplyTarget else {
+        guard case .send = sendReplyTarget else {
             BackgroundSyncLogger.logDebug("[ComposeView] compose edit refused: the draft's email no longer resolves")
             return nil
         }
-        guard let reply = related else { return buildComposeEditContext(related: nil, relatedBodyText: nil) }
+        guard let reply = aiReplyEmail else { return buildComposeEditContext(related: nil, relatedBodyText: nil) }
         let read = try? await dbPool.read { db in try ComposeEditContext.relatedBodyText(of: reply, db: db) }
         guard case .some(let bodyText) = read else {
             BackgroundSyncLogger.logDebug("[ComposeView] compose edit refused: the row is no longer \(reply.messageId)")

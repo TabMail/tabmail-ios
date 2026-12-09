@@ -1,3 +1,12 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Current note (2026-12-09, tabmail-ios #1656): compose's AI email follows re-keys.** While a reply card is open, a re-key of its AI email's row
+> posted on `.mailPointersMoved` (the sync's UID repair after a renumbering, a provider move's finish) is
+> kept (`ComposeView.followAIReplyEmail`), and `ComposeView.aiReplyEmail` follows it
+> (`ComposeDraftGuards.following`, `MessageHeader.follow`). Recompute, an edit's context read and the
+> stores of their answers then use the email's new row. Every read and write still runs
+> `AIWriteTarget.stillHolds`, so an email that took the old number is never read or written. The Send
+> keeps the row it resolved.
+<!-- COMPANION-CURRENT-NOTE-END -->
 # IOS-AI-005
 
 - Register classification: `resolved`

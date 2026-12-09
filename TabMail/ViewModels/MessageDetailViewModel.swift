@@ -1079,13 +1079,13 @@ final class MessageDetailViewModel {
         localChangeEpoch += 1
         if let record = moves.row(movedFrom: messageId) { messageId = record.newHeaderId }
         if var shown = message, let record = moves.row(movedFrom: shown.id) {
-            Self.rekey(&shown, to: record)
+            shown.follow(record)
             message = shown
         }
         if namesMember {
             for index in threadMessages.indices {
                 if let record = moves.row(movedFrom: threadMessages[index].id) {
-                    Self.rekey(&threadMessages[index], to: record)
+                    threadMessages[index].follow(record)
                 }
             }
             recomputeThreadSplit()
@@ -1097,14 +1097,6 @@ final class MessageDetailViewModel {
             }
         }
         loadThreadMessagesAsync()
-    }
-
-    /// The identity fields a re-key changes, as `InboxViewModel.applyHeaderRekeys`
-    /// changes them on a list row.
-    private static func rekey(_ header: inout MessageHeader, to record: HeaderRekeyRecord) {
-        header.id = record.newHeaderId
-        header.messageId = record.newProviderMessageId
-        header.observedUidValidity = record.newObservedUidValidity
     }
 
     /// Seed the focused header from the just-published staged snapshot when the
