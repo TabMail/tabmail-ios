@@ -201,8 +201,9 @@ struct UndoableAction {
     /// a thread can span accounts, each account's members going to that
     /// account's own folder, and its members can come from different source
     /// folders. `AccountManager.undoMove` restores one account, one
-    /// destination and one source folder at a time, so each such group is its
-    /// own command, as `AccountManager.move` gives each its own operation.
+    /// destination and one source folder and epoch at a time, so each such
+    /// group is its own command, as `AccountManager.move` gives each its own
+    /// operation.
     /// Commands keep the members' first-appearance order. `nil` when there is
     /// nothing to undo.
     init?(
@@ -225,6 +226,7 @@ struct UndoableAction {
                 $0.accountId == move.message.accountId
                     && $0.forwardDestinationPath == move.destinationPath
                     && $0.members.first?.sourceFolderId == member.sourceFolderId
+                    && $0.members.first?.sourceObservedUidValidity == member.sourceObservedUidValidity
             }) {
                 commands[index].members.append(member)
             } else {
