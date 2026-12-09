@@ -35,11 +35,16 @@ final class PrivacyFilterContext: Sendable {
         try map.withLock { map in
             var copy = map
             let result = try change(&copy)
-            guard copy.byOriginal.count <= bound.maximumEntries, copy.bytes <= bound.maximumBytes else {
-                throw PrivacyFilterError.contextBound
-            }
+            try checkBound(copy)
             map = copy
             return result
+        }
+    }
+
+    /// Throws when `map` is past the bound. A call checks as early as it can, before work whose size follows the map.
+    func checkBound(_ map: Map) throws {
+        guard map.byOriginal.count <= bound.maximumEntries, map.bytes <= bound.maximumBytes else {
+            throw PrivacyFilterError.contextBound
         }
     }
 

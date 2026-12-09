@@ -37,7 +37,8 @@ struct PrivacyRequestFilter {
     /// `draw` issues a tag not in the given set; tests inject a seeded one.
     func filter(texts: [String], scanOnly: [String], context: PrivacyFilterContext,
                 draw: (Set<String>) throws -> String) throws -> Filtered {
-        // Detection reads no map, so it runs before the context is locked; only the map work is serialized.
+        // Detection reads no map, so it runs before the context is locked. Everything after it (the placeholders, the
+        // search and the rewrite) runs under the lock, so a caller stays off the main actor.
         let sent = texts.map { PrivacyTextDeletion.delete(from: $0, config: config.deletion) }
         let views = sent.map { PrivacyReadingView(sentText: $0, readThrough: config.detection.readThroughRanges) }
         let firstPass = sent.map { detector.detect(inSentText: $0) }
@@ -69,6 +70,8 @@ struct PrivacyRequestFilter {
 
             // First pass: every text, the scan-only ones included, gives its originals to the context.
             for detection in firstPass.joined() + scanned { _ = try placeholder(detection) }
+            // Fail before the search is built from a map past the bound, not after: its size follows the map.
+            try context.checkBound(map)
 
             // The values searched for again. A link is left out: wherever it appears it is a link again, hidden by
             // its own rules, and its length would make the search the largest structure in the call.
@@ -93,17 +96,24 @@ struct PrivacyRequestFilter {
                 for detection in firstPass[position] { take(detection.span, try placeholder(detection)) }
 
                 // A link detection kept that holds a known value is hidden whole, with that value as its private part.
-                for extent in extents[position] where !extent.isEmpty {
+                for written in extents[position] where !written.isEmpty {
+                    // A Markdown destination written `<url>`: the link is inside the angle brackets, as detection reads it.
+                    var extent = written
+                    if extent.count >= 2, view.units[extent.lowerBound] == PrivacyLinkDetector.lessThan,
+                       view.units[extent.upperBound - 1] == PrivacyLinkDetector.greaterThan {
+                        extent = (extent.lowerBound + 1)..<(extent.upperBound - 1)
+                    }
                     let span = view.sentRange(extent)
                     guard !span.contains(where: { taken[$0] }),
                           let link = linkHoldingKnownValue(view: view, extent: extent, span: span, units: units, index: index) else { continue }
                     take(span, try placeholder(link))
                 }
 
-                // Second pass: every whole occurrence of a known value, outside every link (a link is hidden whole or
-                // not at all) and outside placeholder-shaped text.
+                // Second pass: every whole occurrence of a known value outside placeholder-shaped text. A link holding
+                // one is already taken whole above, so an occurrence left inside a link's extent is beside a hidden
+                // link that overlaps it, and is hidden on its own.
                 var blocked = [Bool](repeating: false, count: view.units.count)
-                for range in extents[position] + placeholderRanges[position] {
+                for range in placeholderRanges[position] {
                     for unit in range { blocked[unit] = true }
                 }
                 for occurrence in index.wholeOccurrences(in: view.units) where !occurrence.range.contains(where: { blocked[$0] }) {
@@ -132,15 +142,16 @@ struct PrivacyRequestFilter {
     }
 
     /// A link that detection kept, as a detection of the whole link when it holds a whole occurrence of a known value:
-    /// in the link read the way detection reads one (the writer's escapes undone), or in a component as decoded (a
-    /// percent-encoded copy). Its site is left out when it holds a known value itself.
+    /// in the link as written, as read the way detection reads one (the writer's escapes undone), or in a component as
+    /// decoded (a percent-encoded copy). Its site is left out when it holds a known value itself.
     private func linkHoldingKnownValue(view: PrivacyReadingView, extent: Range<Int>, span: Range<Int>, units: [UInt16],
                                        index: PrivacyOccurrenceIndex) -> PrivacyDetection? {
         let links = detector.links
         let url = links.decoded(view.units, extent, backslashEscapes: true).units
         let parts = PrivacyURLParts.parse(url, webSchemes: config.detection.link.schemes, mailtoScheme: config.detection.link.mailtoScheme)
         let components = parts.map(Self.decodedComponents) ?? []
-        let holdsKnown = !index.wholeOccurrences(in: url).isEmpty
+        let holdsKnown = !index.wholeOccurrences(in: Array(view.units[extent])).isEmpty
+            || !index.wholeOccurrences(in: url).isEmpty
             || components.contains { !index.wholeOccurrences(in: Array($0.utf16)).isEmpty }
         guard holdsKnown else { return nil }
         var site = parts.flatMap { links.site(of: $0) }

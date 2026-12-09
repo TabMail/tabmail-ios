@@ -8,7 +8,7 @@ import Testing
 
 /// A request filtered as a whole against one context: a value keeps one placeholder across texts and calls, a call
 /// past the bound or a failing call changes nothing, parallel calls lose no entry, and the occurrence pass stays
-/// linear on hostile input.
+/// inside its time budget on hostile input.
 struct PrivacyRequestFilterTests {
     /// The bundled config with its context bound replaced.
     static func config(maximumEntries: Int, maximumBytes: Int) throws -> PrivacyFilterConfig {
@@ -69,6 +69,37 @@ struct PrivacyRequestFilterTests {
         #expect(throws: PrivacyFilterError.contextBound) {
             _ = try PrivacyRequestFilter(config: tight).filter(texts: [Self.code("482193")], context: PrivacyFilterContext(config: tight))
         }
+    }
+
+    /// A call past the bound fails as soon as the first pass has filled the map, before the search is built from it or
+    /// a link is hidden: here a tag draw that the link pass would make fails, and the bound is what the call reports.
+    @Test func boundIsCheckedBeforeTheSearch() throws {
+        let config = try Self.config(maximumEntries: 1, maximumBytes: 1_048_576)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        var draws = 0
+        let texts = [Self.code("482193"), Self.code("739104"), "See https://example.com/page?ref=482193 today"]
+        #expect(throws: PrivacyFilterError.contextBound) {
+            _ = try filter.filter(texts: texts, scanOnly: [], context: context) { _ in
+                draws += 1
+                if draws > 2 { throw PrivacyFilterError.tagDrawExhausted }
+                return "q\(draws)zzz"
+            }
+        }
+        #expect(draws == 2)
+        #expect(context.snapshot.byOriginal.isEmpty)
+    }
+
+    /// The bound counts UTF-8 bytes: a link with a non-ASCII character counts each of its two bytes.
+    @Test func byteBoundCountsUTF8() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let context = PrivacyFilterContext(config: config)
+        let link = "https://example.com/caf\u{E9}?token=abc123def"
+        _ = try PrivacyRequestFilter(config: config).filter(texts: ["Open \(link) now"], context: context)
+        let map = context.snapshot
+        #expect(map.byOriginal[link] != nil)
+        #expect(map.bytes == 2 * link.utf8.count)
+        #expect(link.utf8.count == link.utf16.count + 1)
     }
 
     /// A value already held counts once, however often later calls see it again.
@@ -253,10 +284,21 @@ struct PrivacyRequestFilterTests {
     /// 4096 values (the bound) sharing a first character against about 100,000 characters: each finishes well
     /// inside the limit, where the plain comparison took 9 to 21 s in a debug build.
     @Test(arguments: [("a0000x ", 14_285), ("a09999 ", 14_285), ("a ", 50_000)])
-    func hostileOccurrenceScanTakesLinearTime(_ piece: String, _ count: Int) throws {
+    func hostileOccurrenceScanStaysInsideTheBudget(_ piece: String, _ count: Int) throws {
         let values = (0..<4096).map { Array(("a" + String(format: "%05d", $0)).utf16) }
         let index = PrivacyOccurrenceIndex(values)
         let text = Array(String(repeating: piece, count: count).utf16)
+        let elapsed = ContinuousClock().measure { _ = index.wholeOccurrences(in: text) }
+        #expect(elapsed < .seconds(5))
+    }
+
+    /// Values that end inside one another ("1", "1!1", "1!1!1", ...): every end in the text walks the whole chain, so
+    /// the cost is the text's length times the chain, which the values' bytes bound.
+    @Test(arguments: [256, 580])
+    func hostileSuffixChainStaysInsideTheBudget(_ chain: Int) {
+        let values = (0..<chain).map { Array((String(repeating: "1!", count: $0) + "1").utf16) }
+        let index = PrivacyOccurrenceIndex(values)
+        let text = Array(String(repeating: "1!", count: 50_000).utf16)
         let elapsed = ContinuousClock().measure { _ = index.wholeOccurrences(in: text) }
         #expect(elapsed < .seconds(5))
     }
@@ -276,11 +318,10 @@ struct PrivacyRequestFilterTests {
     }
 
     /// Whole calls on about 100,000 characters with the context one entry short of its bound (room for the value a
-    /// call detects): no value present, every value present (each a replacement), and one value detected thousands of
-    /// times. Each finishes well inside the limit; overlap
-    /// tests against every detection take minutes here.
-    @Test(arguments: [0, 1, 2])
-    func hostileRequestAtTheBoundTakesLinearTime(_ shape: Int) throws {
+    /// call detects): no value present, every value present (each a replacement), one value detected thousands of
+    /// times, and thousands of kept links. Each finishes well inside the limit.
+    @Test(arguments: [0, 1, 2, 3])
+    func hostileRequestAtTheBoundStaysInsideTheBudget(_ shape: Int) throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let values = (0..<(config.context.maximumEntries - 1)).map { "a" + String(format: "%05d", $0) }
         let context = try Self.contextAtTheBound(config, values: values)
@@ -288,7 +329,9 @@ struct PrivacyRequestFilterTests {
         switch shape {
         case 0: text = String(repeating: "a0000x ", count: 14_285)
         case 1: text = String(repeating: values.joined(separator: " ") + " ", count: 4)
-        default: text = String(repeating: "PIN 4829 ", count: 11_111)
+        case 2: text = String(repeating: "PIN 4829 ", count: 11_111)
+        // Thousands of kept links, each read, decoded and searched.
+        default: text = (0..<3_000).map { "https://example.com/docs/page-\($0) " }.joined()
         }
         let filter = try PrivacyRequestFilter(config: config)
         let elapsed = try ContinuousClock().measure { _ = try filter.filter(texts: [text], context: context) }
@@ -297,7 +340,7 @@ struct PrivacyRequestFilterTests {
 
     /// The byte bound filled with long values (4096 of 128 characters, original and value counted): one call on about
     /// 100,000 characters, every value planted, finishes inside the limit.
-    @Test func hostileRequestAtTheByteBoundTakesLinearTime() throws {
+    @Test func hostileRequestAtTheByteBoundStaysInsideTheBudget() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         var random = SplitMix64(seed: 0x5EED)
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789._-")
