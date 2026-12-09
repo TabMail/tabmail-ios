@@ -2236,7 +2236,7 @@ struct ComposeView: View {
             // whether an Outbox row holds that row and, if so, moves this compose to a
             // key of its own (`resolveDraftKeyBeforeLoad`). Once the load has started,
             // a repeated appear keeps the key it has.
-            draftId = Draft.draftKey(replyTo: Self.parentKey(of: reply), isForward: isForward, newId: nil)
+            draftId = Draft.draftKey(replyTo: ComposeDraftKey.parentKey(of: reply), isForward: isForward, newId: nil)
         }
         // PORT — mark this compose OPEN so background maintenance (draft
         // eviction, orphan compose-session cleanup) never deletes it or its
@@ -2796,38 +2796,31 @@ struct ComposeView: View {
 
     // MARK: - Draft Load / Resume
 
-    /// `{accountId}:{stableId}` of the email a reply or forward answers: the tail of its
-    /// draft keys (`Draft.draftKey`).
-    static func parentKey(of reply: MessageHeader) -> String {
-        "\(reply.accountId):\(reply.stableId)"
-    }
-
     private enum DraftKeyResolution {
         /// `draftId` is final: the per-email key, or a key of its own when an Outbox
         /// row holds the per-email row.
         case resolved
         /// The compose closed while the Outbox was being read: nothing was moved.
         case closedBeforeResolution
-        /// The Outbox could not be read. Fail closed, never guess.
+        /// The Outbox or the saved row could not be read. Fail closed, never guess.
         case readFailed
     }
 
     /// #1684: a reply or forward opened without an explicit draft never binds a draft
     /// row an Outbox row holds (`ComposeDraftKey.resolve`). The per-email key was set
-    /// and registered on appear; when the Outbox holds that row, this compose moves to
-    /// a key of its own, registering the new id and unregistering the old one in the
-    /// same main-actor step.
+    /// and registered on appear; when the Outbox holds that row, or the row saved there
+    /// replies to another email (#1602), this compose moves to a key of its own,
+    /// registering the new id and unregistering the old one in the same main-actor step.
     private func resolveDraftKeyBeforeLoad(reply: MessageHeader) async -> DraftKeyResolution {
-        let parentKey = Self.parentKey(of: reply)
         let forward = isForward
         let resolved: String
         do {
             resolved = try await AppDatabase.dbPool.read { db in
-                try ComposeDraftKey.resolve(parentKey: parentKey, isForward: forward, db: db)
+                try ComposeDraftKey.resolve(reply: reply, isForward: forward, db: db)
             }
         } catch {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ComposeView] draft key: Outbox read failed, not binding: \(error)")
+                BackgroundSyncLogger.logDebug("[ComposeView] draft key: Outbox or draft read failed, not binding: \(error)")
             }
             // A compose that closed meanwhile resets like the success path below, so a
             // later appear of the same view reads again instead of keeping the error.
@@ -2838,7 +2831,7 @@ struct ComposeView: View {
         guard !lifecycleTracker.hasDisappeared else { return .closedBeforeResolution }
         if resolved != draftId {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ComposeView] draft key: the Outbox holds the per-email row, using a key of its own")
+                BackgroundSyncLogger.logDebug("[ComposeView] draft key: the per-email row is held or replies to another email, using a key of its own")
             }
             DraftSessionRegistry.shared.register(resolved)
             DraftSessionRegistry.shared.unregister(draftId)

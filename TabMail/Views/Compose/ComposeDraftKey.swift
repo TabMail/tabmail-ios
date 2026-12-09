@@ -21,13 +21,46 @@ import GRDB
 /// presented at a time (the agent compose queue serialises the assistant's), the app
 /// has one scene, and it runs on iPhone only. A change that allows two composes at
 /// once must revisit this check.
+///
+/// #1602: a saved row at the per-email key may also belong to ANOTHER email. An email
+/// without a Message-ID is keyed by its UID, and after a UIDVALIDITY reset a different
+/// email can take that UID, and with it the old email's key. A row whose stored parent
+/// is proven to be another email is not bound either: the compose takes a key of its
+/// own and the old draft stays in Drafts.
 enum ComposeDraftKey {
-    /// The key to bind for a reply or forward of `parentKey` (`{accountId}:{stableId}`
-    /// of the email replied to). Throws when the Outbox could not be read; callers fail
-    /// closed and never guess.
-    nonisolated static func resolve(parentKey: String, isForward: Bool, db: Database) throws -> String {
+    /// `{accountId}:{stableId}` of the email a reply or forward answers: the tail of its
+    /// draft keys (`Draft.draftKey`).
+    nonisolated static func parentKey(of reply: MessageHeader) -> String {
+        "\(reply.accountId):\(reply.stableId)"
+    }
+
+    /// The key to bind for a reply or forward of `reply`. Throws when the Outbox or the
+    /// saved row could not be read; callers fail closed and never guess.
+    nonisolated static func resolve(reply: MessageHeader, isForward: Bool, db: Database) throws -> String {
+        let parentKey = parentKey(of: reply)
         let perEmail = Draft.draftKey(replyTo: parentKey, isForward: isForward, newId: nil)
-        guard try AccountManager.draftHeldByOutbox(draftId: perEmail, db: db) else { return perEmail }
-        return Draft.draftKey(replyTo: parentKey, isForward: isForward, newId: nil, fresh: true)
+        if try AccountManager.draftHeldByOutbox(draftId: perEmail, db: db)
+            || savedDraftNamesAnotherParent(draftId: perEmail, reply: reply, db: db) {
+            return Draft.draftKey(replyTo: parentKey, isForward: isForward, newId: nil, fresh: true)
+        }
+        return perEmail
+    }
+
+    /// Whether the saved row at `draftId` stored a parent that is provably not `reply`.
+    /// Only a key built from the email's own address (`stableId == messageId`: Gmail and
+    /// Outlook ids, and IMAP mail without a Message-ID) is checked. A Message-ID key
+    /// names the same email in any folder, so a different UID there is that email
+    /// after a move, not another one. An unknown stored address or epoch is no proof
+    /// (`Draft.replyTargetAddressVerdict`), so such a row keeps the key, as before.
+    nonisolated private static func savedDraftNamesAnotherParent(draftId: String, reply: MessageHeader, db: Database) throws -> Bool {
+        guard reply.stableId == reply.messageId, let saved = try Draft.fetchOne(db, key: draftId) else { return false }
+        // `isEpochAddressed` only splits `.confirmed` from `.unverifiable`; `.mismatch`
+        // does not depend on it, so the account row is not read.
+        return Draft.replyTargetAddressVerdict(
+            expectedProviderMessageId: saved.replyToProviderMessageId,
+            expectedUidValidity: saved.replyToUidValidity,
+            hitProviderMessageId: reply.messageId,
+            hitUidValidity: reply.observedUidValidity,
+            isEpochAddressed: true) == .mismatch
     }
 }

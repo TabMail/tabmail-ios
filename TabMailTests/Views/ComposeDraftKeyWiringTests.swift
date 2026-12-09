@@ -66,9 +66,10 @@ struct ComposeDraftKeyWiringTests {
     func resolverCallsTheSharedRule() throws {
         let text = try Self.source()
         let resolver = try Self.body(after: "private func resolveDraftKeyBeforeLoad(reply: MessageHeader) async -> DraftKeyResolution {", in: text)
-        #expect(resolver.contains("let parentKey = Self.parentKey(of: reply) let forward = isForward let resolved: String"),
-                "the resolver asks about this compose's own parent and kind")
-        #expect(resolver.contains("try ComposeDraftKey.resolve(parentKey: parentKey, isForward: forward, db: db)"))
+        #expect(resolver.contains("let forward = isForward let resolved: String"),
+                "the resolver asks about this compose's own kind")
+        #expect(resolver.contains("try ComposeDraftKey.resolve(reply: reply, isForward: forward, db: db)"),
+                "and about this compose's own parent")
         #expect(Self.count("ComposeDraftKey.resolve(", in: text) == 1, "the view's one production call")
         #expect(resolver.contains("} catch {"))
         let load = try Self.body(after: "private func loadDraftOrPrepopulate() async {", in: text)
@@ -174,7 +175,7 @@ struct ComposeDraftKeyWiringTests {
         let text = try Self.source()
         let appear = try Self.body(after: "private func performInitialAppear() {", in: text)
         #expect(appear.contains("} else if let reply = replyTo, !loadedDraft {"))
-        #expect(appear.contains("draftId = Draft.draftKey(replyTo: Self.parentKey(of: reply), isForward: isForward, newId: nil)"))
+        #expect(appear.contains("draftId = Draft.draftKey(replyTo: ComposeDraftKey.parentKey(of: reply), isForward: isForward, newId: nil)"))
         let assign = try #require(appear.range(of: "draftId = Draft.draftKey("))
         let register = try #require(appear.range(of: "DraftSessionRegistry.shared.register(draftId)"))
         #expect(assign.upperBound <= register.lowerBound, "the appear registers the key it set")
@@ -208,7 +209,7 @@ struct ComposeParentKeyTests {
             messageId: "42", subject: "Hello", from: "someone@example.com", fromAddress: "someone@example.com",
             to: "user@example.com", date: Date(), snippet: "", folderId: "acc1:INBOX",
             accountId: "acc1", folderPath: "INBOX", isInInbox: true)
-        let key = ComposeView.parentKey(of: header)
+        let key = ComposeDraftKey.parentKey(of: header)
         let expected = "acc1:\(header.stableId)"
         #expect(key == expected)
         let parent = Draft.replyKeyParent(draftKey: Draft.draftKey(replyTo: key, isForward: false, newId: nil), isForward: false)

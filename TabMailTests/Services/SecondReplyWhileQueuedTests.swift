@@ -59,7 +59,18 @@ struct SecondReplyWhileQueuedTests {
     nonisolated static let parentAccount = "acc1"
     nonisolated static let otherAccount = "acc2"
     nonisolated static let parentKey = "acc1:<parent-1@example.com>"
-    nonisolated static let otherParentKey = "acc1:<parent-2@example.com>"
+    /// The emails replied to; the first one's `ComposeDraftKey.parentKey` is `parentKey`.
+    nonisolated static let parent = parentHeader(uid: "101", rfc: "<parent-1@example.com>")
+    nonisolated static let otherParent = parentHeader(uid: "102", rfc: "<parent-2@example.com>")
+
+    nonisolated static func parentHeader(uid: String, rfc: String) -> MessageHeader {
+        var header = MessageHeader(
+            messageId: uid, subject: "Parent", from: "sender@example.com", fromAddress: "sender@example.com",
+            to: "user@example.com", date: Date(), snippet: "", folderId: "\(parentAccount):INBOX",
+            accountId: parentAccount, folderPath: "INBOX", isInInbox: true)
+        header.rfc822MessageId = rfc
+        return header
+    }
 
     struct Sent {
         let draftId: String
@@ -106,10 +117,10 @@ struct SecondReplyWhileQueuedTests {
     /// sent from `from` (nil: the account a bound row carries, else the parent's).
     static func composeAndSend(
         _ pool: DatabasePool, kind: SecondComposeKind, from: String?, subject: String, body: String,
-        parent: String = parentKey
+        parent: MessageHeader = SecondReplyWhileQueuedTests.parent
     ) async throws -> Sent {
         let key = try await pool.read { db in
-            try ComposeDraftKey.resolve(parentKey: parent, isForward: kind.isForward, db: db)
+            try ComposeDraftKey.resolve(reply: parent, isForward: kind.isForward, db: db)
         }
         let observed = try await pool.read { db in try Draft.fetchOne(db, key: key) }
         // The load path adopts a found row's generation; a compose with no row mints one.
@@ -177,9 +188,9 @@ struct SecondReplyWhileQueuedTests {
         }
     }
 
-    static func resolve(_ pool: DatabasePool, parent: String = parentKey, isForward: Bool) async throws -> String {
+    static func resolve(_ pool: DatabasePool, parent: MessageHeader = SecondReplyWhileQueuedTests.parent, isForward: Bool) async throws -> String {
         try await pool.read { db in
-            try ComposeDraftKey.resolve(parentKey: parent, isForward: isForward, db: db)
+            try ComposeDraftKey.resolve(reply: parent, isForward: isForward, db: db)
         }
     }
 
@@ -345,7 +356,7 @@ struct SecondReplyWhileQueuedTests {
         // A reply to another email waits in the Outbox.
         let other = try await Self.composeAndSend(
             pool, kind: .reply, from: nil, subject: "Other words", body: "other body",
-            parent: Self.otherParentKey)
+            parent: Self.otherParent)
         let otherRow = try Self.outboxRow(pool, other.outboxId)
         #expect(otherRow != nil)
 
@@ -537,7 +548,7 @@ struct SecondReplyWhileQueuedTests {
         }
         let keyRead = try await pool.read { db -> Bool in
             do {
-                _ = try ComposeDraftKey.resolve(parentKey: Self.parentKey, isForward: false, db: db)
+                _ = try ComposeDraftKey.resolve(reply: Self.parent, isForward: false, db: db)
                 return true
             } catch {
                 return false
@@ -556,7 +567,7 @@ struct SecondReplyWhileQueuedTests {
         let perEmail = Draft.draftKey(replyTo: Self.parentKey, isForward: false, newId: nil)
 
         let empty = try await pool.read { db in
-            try ComposeDraftKey.resolve(parentKey: Self.parentKey, isForward: false, db: db)
+            try ComposeDraftKey.resolve(reply: Self.parent, isForward: false, db: db)
         }
         #expect(empty == perEmail)
 
@@ -565,7 +576,7 @@ struct SecondReplyWhileQueuedTests {
             pool, kind: .reply, from: nil, subject: "First words", body: "first body")
         #expect(first.draftId == perEmail)
         let whileHeld = try await pool.read { db in
-            try ComposeDraftKey.resolve(parentKey: Self.parentKey, isForward: false, db: db)
+            try ComposeDraftKey.resolve(reply: Self.parent, isForward: false, db: db)
         }
         #expect(whileHeld != perEmail)
         #expect(whileHeld.hasPrefix(Draft.freshReplyPrefix))
@@ -573,7 +584,7 @@ struct SecondReplyWhileQueuedTests {
             try AccountManager.deleteCompletedSendAtomic(outboxId: first.outboxId, db: db)
         }
         let afterCompletion = try await pool.read { db in
-            try ComposeDraftKey.resolve(parentKey: Self.parentKey, isForward: false, db: db)
+            try ComposeDraftKey.resolve(reply: Self.parent, isForward: false, db: db)
         }
         #expect(afterCompletion == perEmail)
     }
@@ -588,7 +599,7 @@ struct SecondReplyWhileQueuedTests {
             pool, kind: .forward, from: nil, subject: "First words", body: "first body")
         try await Self.markFailed(pool, outboxId: first.outboxId)
         let key = try await pool.read { db in
-            try ComposeDraftKey.resolve(parentKey: Self.parentKey, isForward: true, db: db)
+            try ComposeDraftKey.resolve(reply: Self.parent, isForward: true, db: db)
         }
         #expect(key.hasPrefix(Draft.freshForwardPrefix))
         let parent = Draft.replyKeyParent(draftKey: key, isForward: true)
