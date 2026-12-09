@@ -1,5 +1,5 @@
 {
- "configSHA256": "91cd27b8a349b6b122671863c08ef3d0e7880ee5d4764420dd4d3035d985d850",
+ "configSHA256": "9be3a19bc88e41e72a70b5ba55e58e5aa5d2ec16f7cf5f86c7ebdf7f61f8afee",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -9442,6 +9442,267 @@
    "name": "an ordinary word in a row stays",
    "html": "<table><tr><td>Password</td><td>required</td></tr></table>",
    "detections": []
+  }
+ ],
+ "requestFilter": [
+  {
+   "name": "a value cued in one text is hidden where another repeats it bare",
+   "texts": [
+    "Your verification code is 482193.",
+    "Reminder: 482193 expires soon."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Reminder: {1} expires soon."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": [
+    [
+     0,
+     26,
+     26
+    ],
+    [
+     0,
+     28,
+     38
+    ],
+    [
+     0,
+     33,
+     39
+    ]
+   ]
+  },
+  {
+   "name": "a value in a scan-only text hides its bare copy",
+   "texts": [
+    "Use 482193 to sign in."
+   ],
+   "scanOnly": [
+    "Your verification code is 482193"
+   ],
+   "filtered": [
+    "Use {1} to sign in."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value inside a kept link hides the whole link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com/page?ref=482193 today"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} today"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/page?ref=482193",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded copy inside a link hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "Open https://example.com/help/%34%38%32%31%39%33 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Open {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/help/%34%38%32%31%39%33",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a Markdown destination holding a known value is hidden",
+   "texts": [
+    "Your verification code is 482193.",
+    "[help](https://example.com/a?x=482193)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[help]({2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a?x=482193",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "two spellings of one value are both hidden",
+   "texts": [
+    "Your code is 482193",
+    "482​193 again"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your code is {1}",
+    "{1} again"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a must-not-detect token stays visible across texts",
+   "texts": [
+    "Password: required",
+    "your password is still valid"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: required",
+    "your password is still valid"
+   ],
+   "written": [],
+   "offsets": []
+  },
+  {
+   "name": "a known value inside a word stays",
+   "texts": [
+    "Your code is 482193",
+    "Order A482193B and 482193."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your code is {1}",
+    "Order A482193B and {1}."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "the same original found as two kinds gets one placeholder",
+   "texts": [
+    "Your verification code is 48219375",
+    "Password: 48219375"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}",
+    "Password: {1}"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "48219375",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "placeholder-shaped text is left alone",
+   "texts": [
+    "Your code is 482193",
+    "See [CODE_a1b2c] and 482193"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your code is {1}",
+    "See [CODE_a1b2c] and {1}"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a deleted character inside a value moves an offset to the placeholder's end",
+   "texts": [
+    "Your code is 482\u0001193."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your code is {1}."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": [
+    [
+     0,
+     16,
+     25
+    ],
+    [
+     0,
+     20,
+     25
+    ],
+    [
+     0,
+     21,
+     26
+    ]
+   ]
   }
  ]
 }

@@ -1,0 +1,249 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import Testing
+@testable import TabMail
+
+/// A request filtered as a whole against one context: a value keeps one placeholder across texts and calls, a call
+/// past the bound or a failing call changes nothing, parallel calls lose no entry, and the occurrence pass stays
+/// linear on hostile input.
+struct PrivacyRequestFilterTests {
+    /// The bundled config with its context bound replaced.
+    static func config(maximumEntries: Int, maximumBytes: Int) throws -> PrivacyFilterConfig {
+        let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
+        var json = try #require(String(data: try Data(contentsOf: url), encoding: .utf8))
+        json = json.replacingOccurrences(of: #""maximumEntries": 4096"#, with: "\"maximumEntries\": \(maximumEntries)")
+        json = json.replacingOccurrences(of: #""maximumBytes": 4194304"#, with: "\"maximumBytes\": \(maximumBytes)")
+        return try PrivacyFilterConfig.decode(Data(json.utf8)).get()
+    }
+
+    static func code(_ value: String) -> String { "Your verification code is \(value)." }
+
+    // MARK: - The context
+
+    @Test func sameOriginalKeepsItsPlaceholderAcrossCalls() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let first = try filter.filter(texts: [Self.code("482193")], context: context)
+        let second = try filter.filter(texts: ["Again: 482193", Self.code("739104")], context: context)
+        let placeholder = try #require(first.written.first)
+        #expect(second.texts[0] == "Again: \(placeholder.text)")
+        #expect(second.written.first == placeholder)
+        // A later call writes a known placeholder it did not issue, and a new one with a tag not issued before.
+        #expect(second.written.count == 2)
+        #expect(Set(second.written.map(\.tag)).count == 2)
+        let map = context.snapshot
+        #expect(map.tags.count == 2)
+        #expect(Set(map.byOriginal.values.map(\.tag)) == map.tags)
+    }
+
+    @Test func callPastTheBoundThrowsAndKeepsNoChange() throws {
+        let config = try Self.config(maximumEntries: 2, maximumBytes: 4_194_304)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        _ = try filter.filter(texts: [Self.code("482193")], context: context)
+        let before = context.snapshot
+        #expect(throws: PrivacyFilterError.contextBound) {
+            _ = try filter.filter(texts: [Self.code("739104"), Self.code("615028")], context: context)
+        }
+        let after = context.snapshot
+        #expect(after.byOriginal == before.byOriginal)
+        #expect(after.bySpread == before.bySpread)
+        #expect(after.tags == before.tags)
+        #expect(after.bytes == before.bytes)
+        // One more entry still fits.
+        _ = try filter.filter(texts: [Self.code("739104")], context: context)
+        #expect(context.snapshot.byOriginal.count == 2)
+    }
+
+    @Test func byteBoundCountsOriginalsAndSpreadValues() throws {
+        // "482193" is 6 bytes as original and 6 as spread value: 12 fits, 11 does not.
+        let fits = try Self.config(maximumEntries: 4096, maximumBytes: 12)
+        let context = PrivacyFilterContext(config: fits)
+        _ = try PrivacyRequestFilter(config: fits).filter(texts: [Self.code("482193")], context: context)
+        #expect(context.snapshot.bytes == 12)
+        let tight = try Self.config(maximumEntries: 4096, maximumBytes: 11)
+        #expect(throws: PrivacyFilterError.contextBound) {
+            _ = try PrivacyRequestFilter(config: tight).filter(texts: [Self.code("482193")], context: PrivacyFilterContext(config: tight))
+        }
+    }
+
+    @Test func failingCallLeavesTheContextUnchanged() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        _ = try filter.filter(texts: [Self.code("482193")], context: context)
+        let before = context.snapshot
+        var draws = 0
+        #expect(throws: PrivacyFilterError.tagDrawExhausted) {
+            _ = try filter.filter(texts: [Self.code("739104"), Self.code("615028")], scanOnly: [], context: context) { _ in
+                draws += 1
+                if draws == 2 { throw PrivacyFilterError.tagDrawExhausted }
+                return "q\(draws)zzz"
+            }
+        }
+        #expect(draws == 2)
+        let after = context.snapshot
+        #expect(after.byOriginal == before.byOriginal)
+        #expect(after.bySpread == before.bySpread)
+        #expect(after.tags == before.tags)
+    }
+
+    // MARK: - Offsets
+
+    @Test func offsetsMoveThroughSeveralReplacements() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let context = PrivacyFilterContext(config: config)
+        let text = "Code 482193, again 482193 end"
+        let result = try PrivacyRequestFilter(config: config).filter(texts: ["Your code is 482193", text], context: context)
+        let filtered = try #require(result.texts.last)
+        let placeholder = try #require(result.written.first).text
+        #expect(filtered == "Code \(placeholder), again \(placeholder) end")
+        let map = try #require(result.offsets.last)
+        let grow = placeholder.utf16.count - 6
+        #expect(map.filteredOffset(0) == 0)
+        #expect(map.filteredOffset(5) == 5)
+        #expect(map.filteredOffset(8) == 5 + placeholder.utf16.count)
+        #expect(map.filteredOffset(19) == 19 + grow)
+        #expect(map.filteredOffset(22) == 19 + grow + placeholder.utf16.count)
+        #expect(map.filteredOffset(text.utf16.count) == filtered.utf16.count)
+        // Out of range offsets are held to the text.
+        #expect(map.filteredOffset(-3) == 0)
+        #expect(map.filteredOffset(text.utf16.count + 9) == filtered.utf16.count)
+    }
+
+    // MARK: - Parallel calls
+
+    /// Parallel calls on one context, each at a random moment: every original ends with one placeholder, no tag is
+    /// issued twice, and each call wrote the placeholder the context holds for its value.
+    @Test func parallelCallsLoseNoEntry() async throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let context = PrivacyFilterContext(config: config)
+        let values = (0..<40).map { String(482_100 + $0 * 7) }
+        let seed = UInt64.random(in: 1...UInt64.max)
+        let results = try await withThrowingTaskGroup(of: [(value: String, text: String)].self) { group in
+            for worker in 0..<8 {
+                group.addTask {
+                    var random = SplitMix64(seed: seed &+ UInt64(worker))
+                    let filter = try PrivacyRequestFilter(config: config)
+                    var seen: [(value: String, text: String)] = []
+                    for _ in 0..<25 {
+                        try await Task.sleep(for: .microseconds(Int.random(in: 0..<300, using: &random)))
+                        let value = values[Int.random(in: 0..<values.count, using: &random)]
+                        let result = try filter.filter(texts: [Self.code(value)], context: context)
+                        seen.append((value, result.texts[0]))
+                    }
+                    return seen
+                }
+            }
+            return try await group.reduce(into: []) { $0 += $1 }
+        }
+        let map = context.snapshot
+        #expect(Set(map.byOriginal.values.map(\.tag)).count == map.byOriginal.count, "seed \(seed)")
+        #expect(map.tags.count == map.byOriginal.count, "seed \(seed)")
+        for (value, text) in results {
+            let placeholder = try #require(map.byOriginal[value], "seed \(seed)")
+            #expect(text == Self.code(placeholder.text), "seed \(seed)")
+        }
+    }
+
+    // MARK: - The occurrence pass
+
+    /// The plain comparison the automaton replaced, kept as its oracle: at each start whose left side is not a
+    /// letter or digit, the longest value that matches and is whole there; then past it.
+    static func plainOccurrences(of values: [[UInt16]], in units: [UInt16]) -> [(range: Range<Int>, value: [UInt16])] {
+        let ordered = values.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+        var found: [(range: Range<Int>, value: [UInt16])] = []
+        var start = 0
+        while start < units.count {
+            if start == 0 || !PrivacyOccurrenceIndex.isWordUnit(units[start - 1]),
+               let value = ordered.first(where: { value in
+                   let end = start + value.count
+                   return end <= units.count && Array(units[start..<end]) == value
+                       && (end == units.count || !PrivacyOccurrenceIndex.isWordUnit(units[end]))
+               }) {
+                found.append((start..<(start + value.count), value))
+                start += value.count
+            } else {
+                start += 1
+            }
+        }
+        return found
+    }
+
+    /// Random value sets and texts from a small alphabet, so values share prefixes, overlap, and end inside one
+    /// another; the alphabet holds word and boundary characters, a non-ASCII letter and a surrogate pair.
+    @Test func automatonAgreesWithThePlainComparison() {
+        let seed = UInt64.random(in: 1...UInt64.max)
+        var random = SplitMix64(seed: seed)
+        let pieces: [[UInt16]] = ["a", "b", "1", "-", " ", ".", "é", "😀"].map { Array($0.utf16) }
+        func randomUnits(_ count: Int) -> [UInt16] {
+            (0..<count).flatMap { _ in pieces[Int.random(in: 0..<pieces.count, using: &random)] }
+        }
+        for round in 0..<600 {
+            var values = (0..<Int.random(in: 1...12, using: &random)).map { _ in randomUnits(Int.random(in: 1...5, using: &random)) }
+            // A suffix and a prefix of an existing value, so one value ends inside or starts another.
+            if let value = values.first, value.count > 1 {
+                values.append(Array(value.dropFirst()))
+                values.append(Array(value.dropLast()))
+            }
+            var text = randomUnits(Int.random(in: 0...120, using: &random))
+            // Plant some values so matches are common, not luck.
+            for _ in 0..<Int.random(in: 0...6, using: &random) {
+                let at = Int.random(in: 0...text.count, using: &random)
+                text.insert(contentsOf: values[Int.random(in: 0..<values.count, using: &random)], at: at)
+            }
+            let automaton = PrivacyOccurrenceIndex(values).wholeOccurrences(in: text)
+            let oracle = Self.plainOccurrences(of: values, in: text)
+            #expect(automaton.map(\.range) == oracle.map(\.range), "seed \(seed) round \(round)")
+            #expect(automaton.map(\.value) == oracle.map(\.value), "seed \(seed) round \(round)")
+            if automaton.map(\.range) != oracle.map(\.range) { return }
+        }
+    }
+
+    /// 4096 values (the bound) sharing a first character against about 100,000 characters: each finishes well
+    /// inside the limit, where the plain comparison took 9 to 21 s in a debug build.
+    @Test(arguments: [("a0000x ", 14_285), ("a09999 ", 14_285), ("a ", 50_000)])
+    func hostileOccurrenceScanTakesLinearTime(_ piece: String, _ count: Int) throws {
+        let values = (0..<4096).map { Array(("a" + String(format: "%05d", $0)).utf16) }
+        let index = PrivacyOccurrenceIndex(values)
+        let text = Array(String(repeating: piece, count: count).utf16)
+        let elapsed = ContinuousClock().measure { _ = index.wholeOccurrences(in: text) }
+        #expect(elapsed < .seconds(5))
+    }
+
+    /// A whole call with the context at its bound, on about 100,000 characters.
+    @Test func hostileRequestAtTheBoundTakesLinearTime() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let context = PrivacyFilterContext(config: config)
+        try context.transaction { map in
+            for number in 0..<config.context.maximumEntries {
+                let value = "a" + String(format: "%05d", number)
+                let placeholder = PrivacyPlaceholder(kind: "CODE", tag: "t\(number)", site: nil)
+                map.byOriginal[value] = placeholder
+                map.bySpread[Array(value.utf16)] = placeholder
+                map.bytes += 2 * value.utf8.count
+            }
+        }
+        let filter = try PrivacyRequestFilter(config: config)
+        let text = String(repeating: "a0000x ", count: 14_285)
+        let elapsed = try ContinuousClock().measure { _ = try filter.filter(texts: [text], context: context) }
+        #expect(elapsed < .seconds(5))
+    }
+}
+
+/// A seeded generator, so a failing random case reproduces from the seed in its message.
+struct SplitMix64: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}

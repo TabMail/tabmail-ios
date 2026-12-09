@@ -124,7 +124,7 @@ struct PrivacyDetector {
     }
 
     /// The view ranges of text shaped like a placeholder (`[KIND_tag]`, `[LINK_tag site]`), issued or not.
-    private func placeholderRanges(_ view: PrivacyReadingView) -> [Range<Int>] {
+    func placeholderRanges(_ view: PrivacyReadingView) -> [Range<Int>] {
         let text = String(decoding: view.units, as: UTF16.self)
         let matches = patterns.tagShaped.matches(in: text, range: NSRange(location: 0, length: view.units.count))
         return matches.map { match in
