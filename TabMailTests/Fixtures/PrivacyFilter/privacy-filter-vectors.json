@@ -1,5 +1,5 @@
 {
- "configSHA256": "da0640aaa33ba2ffe8774ab622630f8d01035a78ffb5930a6282f0808ef71965",
+ "configSHA256": "59cc4f25acb4baf8c8dc814c344fbe979b2adc7fa523e90653a73d8d25625b2c",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -2668,7 +2668,7 @@
      ],
      "original": "a1b2c3d4e5f6@example.com",
      "site": "example.com",
-     "spreads": true
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -4739,6 +4739,573 @@
      ],
      "original": "https://shop.example/?uid=48213",
      "site": "shop.example",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a link in typographic quotes leaves the closing quote",
+   "input": "“https://example.com/prefs?r=jane%40example.com”",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      47
+     ],
+     "evidence": [
+      1,
+      47
+     ],
+     "original": "https://example.com/prefs?r=jane%40example.com",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a link before a full stop of Japanese text",
+   "input": "確認: https://example.com/u/jane@example.com。",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      4,
+      42
+     ],
+     "evidence": [
+      4,
+      42
+     ],
+     "original": "https://example.com/u/jane@example.com",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a link in full-width parentheses",
+   "input": "（https://example.com/prefs?r=jane%40example.com）",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      47
+     ],
+     "evidence": [
+      1,
+      47
+     ],
+     "original": "https://example.com/prefs?r=jane%40example.com",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "an address glued to the following Japanese text",
+   "input": "https://example.com/u/jane@example.comから確認",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      42
+     ],
+     "evidence": [
+      0,
+      42
+     ],
+     "original": "https://example.com/u/jane@example.comから確認",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "an address glued to a following word",
+   "input": "https://example.com/u/jane@example.com—thanks",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      45
+     ],
+     "evidence": [
+      0,
+      45
+     ],
+     "original": "https://example.com/u/jane@example.com—thanks",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label word holding a digit shows the link's site",
+   "input": "[Download invoice-48213.pdf](https://files.example/d?token=Xk7mQ2)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      10,
+      27
+     ],
+     "evidence": [
+      0,
+      66
+     ],
+     "original": "invoice-48213.pdf",
+     "site": "files.example",
+     "spreads": false
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      29,
+      65
+     ],
+     "evidence": [
+      0,
+      66
+     ],
+     "original": "https://files.example/d?token=Xk7mQ2",
+     "site": "files.example",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label host holding a digit shows the link's site",
+   "input": "[bank2.example](https://evil.example/c/7f3a9c2e11aa)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      14
+     ],
+     "evidence": [
+      0,
+      52
+     ],
+     "original": "bank2.example",
+     "site": "evil.example",
+     "spreads": false
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      16,
+      51
+     ],
+     "evidence": [
+      0,
+      52
+     ],
+     "original": "https://evil.example/c/7f3a9c2e11aa",
+     "site": "evil.example",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: an address word with a numeric local part stays local",
+   "input": "[Unsubscribe 123456789@example.com](https://example.com/u?email=123456789%40example.com)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      13,
+      34
+     ],
+     "evidence": [
+      0,
+      88
+     ],
+     "original": "123456789@example.com",
+     "site": "example.com",
+     "spreads": false
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      36,
+      87
+     ],
+     "evidence": [
+      0,
+      88
+     ],
+     "original": "https://example.com/u?email=123456789%40example.com",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a link in angle brackets in a label shows its own site",
+   "input": "[Log in at <https://bank.example/login>](https://evil.example/c/7f3a9c2e11aa)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      11,
+      39
+     ],
+     "evidence": [
+      0,
+      77
+     ],
+     "original": "<https://bank.example/login>",
+     "site": "bank.example",
+     "spreads": false
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      41,
+      76
+     ],
+     "evidence": [
+      0,
+      77
+     ],
+     "original": "https://evil.example/c/7f3a9c2e11aa",
+     "site": "evil.example",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label link after a symbol is judged as a link",
+   "input": "[→https://bank.example/reset/Xk7mQ2](https://evil.example/c/7f3a9c2e11aa)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      35
+     ],
+     "evidence": [
+      0,
+      73
+     ],
+     "original": "→https://bank.example/reset/Xk7mQ2",
+     "site": "evil.example",
+     "spreads": true
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      37,
+      72
+     ],
+     "evidence": [
+      0,
+      73
+     ],
+     "original": "https://evil.example/c/7f3a9c2e11aa",
+     "site": "evil.example",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label link after letters shows its own site",
+   "input": "[xhttps://bank.example/login](https://evil.example/c/7f3a9c2e11aa)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      28
+     ],
+     "evidence": [
+      0,
+      66
+     ],
+     "original": "xhttps://bank.example/login",
+     "site": "bank.example",
+     "spreads": false
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      30,
+      65
+     ],
+     "evidence": [
+      0,
+      66
+     ],
+     "original": "https://evil.example/c/7f3a9c2e11aa",
+     "site": "evil.example",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label link private by a nested link spreads",
+   "input": "[https://a.example/?next=https%3A%2F%2Fx.example%2F%3Ftoken%3D1](https://example.com/reset/Xk7mQ2)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      63
+     ],
+     "evidence": [
+      0,
+      98
+     ],
+     "original": "https://a.example/?next=https%3A%2F%2Fx.example%2F%3Ftoken%3D1",
+     "site": "example.com",
+     "spreads": true
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      65,
+      97
+     ],
+     "evidence": [
+      0,
+      98
+     ],
+     "original": "https://example.com/reset/Xk7mQ2",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a doubled joiner is not a word",
+   "input": "[Don't re--use it](https://example.com/reset/Xk7mQ2)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      7,
+      14
+     ],
+     "evidence": [
+      0,
+      52
+     ],
+     "original": "re--use",
+     "site": "example.com",
+     "spreads": false
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      19,
+      51
+     ],
+     "evidence": [
+      0,
+      52
+     ],
+     "original": "https://example.com/reset/Xk7mQ2",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "an address under an unlisted name",
+   "input": "https://example.com/prefs?r=jane%40example.com",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      46
+     ],
+     "evidence": [
+      0,
+      46
+     ],
+     "original": "https://example.com/prefs?r=jane%40example.com",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "an identifier under an unlisted name",
+   "input": "https://example.com/p?s=550e8400-e29b-41d4-a716-446655440000",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      60
+     ],
+     "evidence": [
+      0,
+      60
+     ],
+     "original": "https://example.com/p?s=550e8400-e29b-41d4-a716-446655440000",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "an identifier fragment parameter",
+   "input": "https://example.com/#s=550e8400-e29b-41d4-a716-446655440000",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      59
+     ],
+     "evidence": [
+      0,
+      59
+     ],
+     "original": "https://example.com/#s=550e8400-e29b-41d4-a716-446655440000",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "malformed percent-encoding in a value",
+   "input": "https://example.com/blog?x=%zz",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      30
+     ],
+     "evidence": [
+      0,
+      30
+     ],
+     "original": "https://example.com/blog?x=%zz",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "malformed percent-encoding in the host",
+   "input": "https://ex%zzample.com/",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      23
+     ],
+     "evidence": [
+      0,
+      23
+     ],
+     "original": "https://ex%zzample.com/",
+     "site": null,
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "malformed percent-encoding in a fragment",
+   "input": "https://example.com/blog#%zz",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      28
+     ],
+     "evidence": [
+      0,
+      28
+     ],
+     "original": "https://example.com/blog#%zz",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "malformed percent-encoding in a mailto address",
+   "input": "mailto:a%zz@example.com",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      23
+     ],
+     "evidence": [
+      0,
+      23
+     ],
+     "original": "mailto:a%zz@example.com",
+     "site": null,
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "malformed percent-encoding in a nested link",
+   "input": "https://example.com/share?next=https%3A%2F%2Fx.example%2F%25zz",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      62
+     ],
+     "evidence": [
+      0,
+      62
+     ],
+     "original": "https://example.com/share?next=https%3A%2F%2Fx.example%2F%25zz",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "empty userinfo stays",
+   "input": "https://@example.com/blog",
+   "detections": []
+  },
+  {
+   "name": "an address with one label stays",
+   "input": "https://example.com/p?r=jane@localhost",
+   "detections": []
+  },
+  {
+   "name": "an address with no local part stays",
+   "input": "https://example.com/p?r=@example.com",
+   "detections": []
+  },
+  {
+   "name": "an address after a second @",
+   "input": "https://example.com/p?r=a@b@example.com",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      39
+     ],
+     "evidence": [
+      0,
+      39
+     ],
+     "original": "https://example.com/p?r=a@b@example.com",
+     "site": "example.com",
      "spreads": true
     }
    ]

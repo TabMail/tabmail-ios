@@ -9,17 +9,19 @@ extension PrivacyLinkDetector {
     struct LabelWord {
         /// The written view range of the word, without the punctuation around it.
         let range: Range<Int>
-        /// The site of the host the word names, with or without a scheme; nil when it names none.
+        /// The site of the host the word names, with or without a scheme, when the word holds no digit; nil otherwise.
         let site: String?
-        /// Whether the word's original is hidden elsewhere in the request too: when it is an identifier, or a link
-        /// written with its scheme that has a private part of its own.
+        /// Whether the word's original is hidden elsewhere in the request too: when it holds a link with a private part
+        /// of its own; else, for a word holding an address, when the address's `+` tag is an identifier; else when it
+        /// is an identifier.
         let spreads: Bool
     }
 
     /// The label words hidden with their link. Words are split at whitespace and control characters and trimmed of
     /// the punctuation at either end; a word stays only when what is left is letters (and marks) of any script,
     /// joined at most by single configured joiners (`don't`, `re-use`). Every other word is hidden, so no digit,
-    /// address or path in the label reaches the model.
+    /// address or path in the label reaches the model. Letters, marks and punctuation are read from the runtime's
+    /// Unicode tables; a character one app knows and another does not is hidden by the second, never shown.
     func labelWords(_ label: DecodedText) -> [LabelWord] {
         // Each scalar of the label with its decoded unit range.
         var scalars: [(scalar: Unicode.Scalar, units: Range<Int>)] = []
@@ -42,12 +44,15 @@ extension PrivacyLinkDetector {
             guard lower < upper, !isPlainWord(scalars[lower..<upper].map(\.scalar)) else { continue }
             let units = scalars[lower].units.lowerBound..<scalars[upper - 1].units.upperBound
             let text = Array(label.units[units])
-            // A word written without a scheme is read as a link with the first one in front, for the host it names.
-            let hasScheme = prefixLength(text, at: 0) != nil
-            let parts = PrivacyURLParts.parse(hasScheme ? text : prefixes[0] + text, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme)
-            let isPrivateLink = hasScheme && parts.map { hasPrivatePart($0, readsNestedLinks: true) } == true
-            words.append(LabelWord(range: label.written(units), site: parts.flatMap(site(of:)),
-                                   spreads: isPrivateLink || holdsIdentifier(String(decoding: text, as: UTF16.self))))
+            let word = String(decoding: text, as: UTF16.self)
+            // The first link inside the word (`<https://...>`, `→https://...`); a word holding none is read as a link
+            // with the first scheme in front, for the host it names.
+            let inner = bareLinks(text, taken: [Bool](repeating: false, count: text.count)).first
+            let parts = PrivacyURLParts.parse(inner.map { Array(text[$0]) } ?? prefixes[0] + text, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme)
+            let isPrivateLink = inner != nil && parts.map { hasPrivatePart($0, readsNestedLinks: true) } == true
+            let spreads = isPrivateLink || (emailAddress(in: word).map(hasIdentifierTag) ?? holdsIdentifier(word))
+            let showsSite = !word.unicodeScalars.contains { Self.isNumber($0) }
+            words.append(LabelWord(range: label.written(units), site: showsSite ? parts.flatMap(site(of:)) : nil, spreads: spreads))
         }
         return words
     }
@@ -65,6 +70,13 @@ extension PrivacyLinkDetector {
         switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
              .nonspacingMark, .spacingMark, .enclosingMark: true
+        default: false
+        }
+    }
+
+    private static func isNumber(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .decimalNumber, .letterNumber, .otherNumber: true
         default: false
         }
     }

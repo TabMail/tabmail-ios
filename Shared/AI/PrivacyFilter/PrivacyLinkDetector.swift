@@ -39,7 +39,6 @@ struct PrivacyLinkDetector {
     let endUnits: Set<UInt16>
     let trailingUnits: Set<UInt16>
     let brackets: [(open: UInt16, close: UInt16)]
-    let quoteUnits: Set<UInt16>
     let identifierUnits: Set<UInt16>
     let hexUnits: Set<UInt16>
     let wordSeparatorUnits: Set<UInt16>
@@ -52,9 +51,9 @@ struct PrivacyLinkDetector {
     let authWordPieces: [[String]]
 
     static let dot = UInt16(UInt8(ascii: ".")), at = UInt16(UInt8(ascii: "@"))
-    static let space = UInt16(UInt8(ascii: " ")), tab = UInt16(UInt8(ascii: "\t"))
+    static let space = UInt16(UInt8(ascii: " "))
     static let lessThan = UInt16(UInt8(ascii: "<")), greaterThan = UInt16(UInt8(ascii: ">"))
-    static let equals = UInt16(UInt8(ascii: "=")), backslash = UInt16(UInt8(ascii: "\\"))
+    static let backslash = UInt16(UInt8(ascii: "\\"))
     static let ampersand = UInt16(UInt8(ascii: "&")), closeBracket = UInt16(UInt8(ascii: "]"))
 
     init(config: PrivacyFilterConfig) throws {
@@ -68,7 +67,6 @@ struct PrivacyLinkDetector {
             let units = Array(pair.utf16)
             return (units[0], units[1])
         }
-        quoteUnits = Set(link.attributeQuotes.utf16)
         identifierUnits = Set(link.identifierCharacters.utf16)
         hexUnits = Set(link.hexCharacters.utf16)
         wordSeparatorUnits = Set(link.wordSeparators.utf16)
@@ -123,45 +121,9 @@ struct PrivacyLinkDetector {
             found += words.map { Found(span: $0.range, evidence: source, site: $0.site ?? site, spreads: $0.spreads) }
         }
 
-        // `<url>`: the URL between the angle brackets, judged with its `&` entities read as `&`.
-        var index = 0
-        while index < units.count {
-            defer { index += 1 }
-            guard units[index] == Self.lessThan, !taken[index], let prefix = prefixLength(units, at: index + 1) else { continue }
-            var end = index + 1 + prefix
-            while end < units.count, !taken[end], !isEnd(units[end]) { end += 1 }
-            guard end < units.count, units[end] == Self.greaterThan, end > index + 1 + prefix else { continue }
-            judge(decoded(units, (index + 1)..<end, backslashEscapes: false).units, span: (index + 1)..<end, into: &found)
-            for marked in index...end { taken[marked] = true }
-            index = end
-        }
-
-        // An HTML `href` value, judged with its `&` entities read as `&` and without surrounding spaces. A value
-        // holding a character that ends a link, or that is not a link, is left for the bare scan.
-        let attribute = Array(link.hrefAttribute.utf16)
-        index = 0
-        while index + attribute.count < units.count {
-            defer { index += 1 }
-            guard !taken[index], PrivacyURLParts.asciiLowercased(units[index..<(index + attribute.count)]) == link.hrefAttribute else { continue }
-            var cursor = skipSpaces(units, from: index + attribute.count)
-            guard cursor < units.count, units[cursor] == Self.equals else { continue }
-            cursor = skipSpaces(units, from: cursor + 1)
-            guard cursor < units.count, quoteUnits.contains(units[cursor]) else { continue }
-            let quote = units[cursor]
-            let valueStart = skipSpaces(units, from: cursor + 1)
-            var end = valueStart
-            while end < units.count, units[end] != quote, !taken[end], !isEnd(units[end]) { end += 1 }
-            let close = skipSpaces(units, from: end)
-            guard end > valueStart, close < units.count, units[close] == quote else { continue }
-            let value = decoded(units, valueStart..<end, backslashEscapes: false).units
-            guard PrivacyURLParts.parse(value, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme) != nil else { continue }
-            judge(value, span: valueStart..<end, into: &found)
-            for marked in valueStart..<end { taken[marked] = true }
-            index = end
-        }
-
-        // Bare links, without the punctuation that ends their sentence, judged with `&` entities read as `&` (an
-        // anchor's text copied from HTML) and replaced as written.
+        // Bare links, without the punctuation that ends their sentence, judged with `&` entities read as `&` and
+        // replaced as written. This also finds a `<url>` (the angle brackets end it) and an HTML `href` value (the
+        // quote ends it, or is trimmed as punctuation).
         for range in bareLinks(units, taken: taken) {
             judge(decoded(units, range, backslashEscapes: false).units, span: range, into: &found)
         }
@@ -238,12 +200,6 @@ struct PrivacyLinkDetector {
             if PrivacyURLParts.asciiLowercased(units[index..<(index + prefix.count)]).utf16.elementsEqual(prefix) { return prefix.count }
         }
         return nil
-    }
-
-    private func skipSpaces(_ units: [UInt16], from start: Int) -> Int {
-        var index = start
-        while index < units.count, units[index] == Self.space || units[index] == Self.tab { index += 1 }
-        return index
     }
 
     /// Whitespace, a control character, or a configured end character.

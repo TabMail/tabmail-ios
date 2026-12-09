@@ -41,7 +41,6 @@ struct PrivacyLinkDetectorTests {
         let names = parts.parameters.map { $0.name.decoded }
         let values = parts.parameters.map { $0.value.decoded }
         let segments = parts.pathSegments.map(\.decoded)
-        #expect(parts.scheme == "https")
         #expect(userinfo == "user:pw")
         #expect(host == "a.example.com")
         #expect(segments == ["p", "q r"])
@@ -89,7 +88,6 @@ struct PrivacyLinkDetectorTests {
         let parts = try #require(PrivacyURLParts.parse(url, webSchemes: ["http", "https"], mailtoScheme: "mailto"))
         let address = parts.mailtoAddress?.decoded
         let names = parts.parameters.map { $0.name.decoded }
-        #expect(parts.scheme == "mailto")
         #expect(address == "reply+7f3a@example.com")
         #expect(names == ["subject", "body"])
         #expect(parts.host == nil)
@@ -173,6 +171,8 @@ private let hostileTexts: [String] = {
         "[" + repeated("a/b… ", 20_000) + "](https://example.com/?t=1)",
         "[" + repeated("example.com/… ", 7_000) + "](https://example.com/?" + repeated("t=1&", 25_000) + ")",
         "[" + repeated("7f3a9c2e11 ", 9_000) + "](https://example.com/?t=" + repeated("7f3a9c2e11-", 9_000) + ")",
+        "[" + repeated("https://a.example/?t=1 ", 4_300) + "](https://example.com/x?token=1)",
+        "https://example.com/?r=" + repeated("a@b.", 25_000),
         "[" + repeated("https://a.example/?t=1 ", 4_300) + "](https://example.com/x)",
     ]
 }()

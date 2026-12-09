@@ -21,13 +21,10 @@ extension PrivacyLinkDetector {
         if parts.parameters.contains(where: { !$0.value.range.isEmpty && $0.name.decoded.map(isListedName) == true }) { return true }
         // An email address or an identifier in a component a value can sit in, or in a host label.
         let judged = names + values + parts.pathSegments + parts.routeSegments + [parts.fragmentPath].compactMap { $0 }
-        if judged.contains(where: { $0.decoded.map { isEmailAddress($0) || holdsIdentifier($0) } == true }) { return true }
+        if judged.contains(where: { $0.decoded.map { emailAddress(in: $0) != nil || holdsIdentifier($0) } == true }) { return true }
         if let host = parts.host, host.decoded?.split(separator: ".").contains(where: { holdsIdentifier(String($0)) }) == true { return true }
         // A `mailto:` address's `+` tag, read on the decoded address.
-        if let decoded = parts.mailtoAddress?.decoded, let atIndex = decoded.lastIndex(of: "@"),
-           let plusIndex = decoded[..<atIndex].firstIndex(of: "+"), holdsIdentifier(String(decoded[decoded.index(after: plusIndex)..<atIndex])) {
-            return true
-        }
+        if let decoded = parts.mailtoAddress?.decoded, hasIdentifierTag(decoded) { return true }
         // A parameter value that is a link: a `mailto:` naming an address carries that address; any other link counts
         // when it has a private part of its own.
         if readsNestedLinks {
@@ -37,7 +34,7 @@ extension PrivacyLinkDetector {
                 guard prefixLength(inner, at: 0) != nil,
                       let innerParts = PrivacyURLParts.parse(inner, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme) else { continue }
                 let addresses = innerParts.mailtoAddress?.decoded?.split(separator: Character(link.mailtoAddressSeparator)) ?? []
-                if addresses.contains(where: { isEmailAddress(String($0)) }) { return true }
+                if addresses.contains(where: { emailAddress(in: String($0)) != nil }) { return true }
                 if hasPrivatePart(innerParts, readsNestedLinks: false) { return true }
             }
         }
@@ -130,14 +127,30 @@ extension PrivacyLinkDetector {
         return false
     }
 
-    /// `local@domain`: one `@`, a non-empty local part of the configured characters, and two or more non-empty labels
-    /// of the configured domain characters.
-    func isEmailAddress(_ text: String) -> Bool {
+    /// The first email address held in `text`, with or without text glued around it (`jane@example.com。`,
+    /// `jane@example.comから`): around an `@`, the longest run of the configured local characters before it and of
+    /// domain characters and dots after it (less its final dots), when that is a non-empty local part and two or more
+    /// non-empty labels.
+    func emailAddress(in text: String) -> String? {
         let units = Array(text.utf16)
-        guard let atIndex = units.firstIndex(of: Self.at), units.lastIndex(of: Self.at) == atIndex, atIndex > 0,
-              units[..<atIndex].allSatisfy(emailLocalUnits.contains) else { return false }
-        let labels = units[(atIndex + 1)...].split(separator: Self.dot, omittingEmptySubsequences: false)
-        return labels.count >= 2 && labels.allSatisfy { !$0.isEmpty && $0.allSatisfy(emailDomainUnits.contains) }
+        for atIndex in units.indices where units[atIndex] == Self.at {
+            var start = atIndex
+            while start > 0, emailLocalUnits.contains(units[start - 1]) { start -= 1 }
+            var end = atIndex + 1
+            while end < units.count, emailDomainUnits.contains(units[end]) || units[end] == Self.dot { end += 1 }
+            while end > atIndex + 1, units[end - 1] == Self.dot { end -= 1 }
+            let labels = units[(atIndex + 1)..<end].split(separator: Self.dot, omittingEmptySubsequences: false)
+            if start < atIndex, labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }) {
+                return String(decoding: units[start..<end], as: UTF16.self)
+            }
+        }
+        return nil
+    }
+
+    /// Whether an address's `+` tag (between its first `+` and its last `@`) holds an identifier.
+    func hasIdentifierTag(_ address: String) -> Bool {
+        guard let atIndex = address.lastIndex(of: "@"), let plusIndex = address[..<atIndex].firstIndex(of: "+") else { return false }
+        return holdsIdentifier(String(address[address.index(after: plusIndex)..<atIndex]))
     }
 
     static func isASCIIDigit(_ unit: UInt16) -> Bool { (0x30...0x39).contains(unit) }

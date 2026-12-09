@@ -29,10 +29,9 @@
     "link": {
       "schemes": ["http", "https"],
       "mailtoScheme": "mailto",
-      "hrefAttribute": "href",
       "endCharacters": "\"<>\\",
-      "trailingPunctuation": ".,;:!?'",
-      "bracketPairs": ["()", "[]"],
+      "trailingPunctuation": ".,;:!?'。、，．！？；：",
+      "bracketPairs": ["()", "[]", "“”", "‘’", "«»", "「」", "『』", "（）"],
       "parameterNames": [
         "token", "code", "otp", "key", "auth", "sig", "signature", "session", "ticket", "nonce", "hash", "magic",
         "login", "verify", "confirm", "reset", "secret", "access", "access_token", "id_token", "oobcode", "authtoken", "accesstoken", "refreshtoken", "idtoken", "sessionid", "apikey", "password",
@@ -52,7 +51,6 @@
       "hexIdentifierMinimum": 8,
       "emailLocalCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.!#$%&'*+/=?^_`{|}~-",
       "emailDomainCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-",
-      "attributeQuotes": "\"'",
       "mailtoAddressSeparator": ",",
       "ampersandEntities": ["&amp;", "&#38;", "&#038;", "&#x26;", "&#X26;"],
       "labelWordJoiners": "'’-"

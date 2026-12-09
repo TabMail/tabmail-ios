@@ -20,8 +20,6 @@ struct PrivacyURLParts {
         let value: Part
     }
 
-    /// The scheme, lower case.
-    let scheme: String
     /// Up to the last `@` of the authority, when there is one.
     let userinfo: Part?
     /// The host as written, brackets of an IPv6 address included.
@@ -58,7 +56,7 @@ struct PrivacyURLParts {
             let start = colonIndex + 1
             let end = url[start...].firstIndex(where: { $0 == question || $0 == hash }) ?? url.count
             let headers = queryAndFragment(url, from: end)
-            return PrivacyURLParts(scheme: scheme, userinfo: nil, host: nil, pathSegments: [], query: headers.query,
+            return PrivacyURLParts(userinfo: nil, host: nil, pathSegments: [], query: headers.query,
                                    parameters: headers.parameters, fragment: headers.fragment,
                                    fragmentPath: headers.fragmentPath, routeSegments: headers.routeSegments,
                                    routeQuery: headers.routeQuery, mailtoAddress: part(url, start..<end))
@@ -83,7 +81,7 @@ struct PrivacyURLParts {
         let pathEnd = url[authorityEnd...].firstIndex(where: { $0 == question || $0 == hash }) ?? url.count
         let segments = segments(url, authorityEnd..<pathEnd)
         let rest = queryAndFragment(url, from: pathEnd)
-        return PrivacyURLParts(scheme: scheme, userinfo: userinfo, host: hostStart < hostEnd ? part(url, hostStart..<hostEnd) : nil,
+        return PrivacyURLParts(userinfo: userinfo, host: hostStart < hostEnd ? part(url, hostStart..<hostEnd) : nil,
                                pathSegments: segments, query: rest.query, parameters: rest.parameters,
                                fragment: rest.fragment, fragmentPath: rest.fragmentPath, routeSegments: rest.routeSegments,
                                routeQuery: rest.routeQuery, mailtoAddress: nil)

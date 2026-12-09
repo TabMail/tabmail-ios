@@ -55,7 +55,6 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         /// The schemes of a web link, lower case.
         let schemes: [String]
         let mailtoScheme: String
-        let hrefAttribute: String
         /// Besides whitespace and control characters, the characters that end a link outside Markdown.
         let endCharacters: String
         /// What a bare link does not take at its end: the punctuation that ends its sentence.
@@ -82,11 +81,9 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         /// An email address: one `@` between a local part of these characters and two or more labels of these.
         let emailLocalCharacters: String
         let emailDomainCharacters: String
-        /// The quotes around an HTML attribute value.
-        let attributeQuotes: String
         /// What separates the addresses of a `mailto:` link.
         let mailtoAddressSeparator: String
-        /// The spellings of `&` in an HTML attribute value and a Markdown label.
+        /// The spellings of `&` that a link or a Markdown label is read with as `&`.
         let ampersandEntities: [String]
         /// What may join two letters inside a label word that stays visible (`don't`, `re-use`).
         let labelWordJoiners: String
@@ -153,7 +150,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         // scalar above the BMP nor tell a surrogate in a pair from an unpaired one, so a range stays below 0xD800.
         if deletion.codePointRanges.contains(where: { $0.count != 2 || $0[0] > $0[1] || $0[1] >= 0xD800 }) { return "deletion ranges" }
         for ranges in [detection.readThroughRanges, detection.candidateEndRanges, detection.whitespaceRanges] {
-            if !Self.areScalarRanges(ranges) { return "detection ranges" }
+            // An empty list would silently turn its rule off.
+            if ranges.isEmpty || !Self.areScalarRanges(ranges) { return "detection ranges" }
         }
         // Links are scanned one UTF-16 unit at a time, so a range that ends a link must lie in the BMP.
         if (detection.candidateEndRanges + detection.whitespaceRanges).contains(where: { $0.count == 2 && $0[1] > 0xFFFF }) { return "detection ranges" }
@@ -164,21 +162,23 @@ struct PrivacyFilterConfig: Decodable, Equatable {
             }
         }
         let link = detection.link
-        if link.schemes.isEmpty || link.mailtoScheme.isEmpty || link.hrefAttribute.isEmpty { return "link schemes" }
+        if link.schemes.isEmpty || link.mailtoScheme.isEmpty { return "link schemes" }
         if (link.schemes + [link.mailtoScheme]).contains(where: { $0.isEmpty || $0.contains(":") || $0.contains("/") }) { return "link schemes" }
         // Matched against ASCII-lower-cased text, so an upper-case entry would silently match nothing.
-        if (link.schemes + [link.mailtoScheme, link.hrefAttribute]).contains(where: { $0 != $0.lowercased() }) { return "link schemes" }
+        if (link.schemes + [link.mailtoScheme]).contains(where: { $0 != $0.lowercased() }) { return "link schemes" }
         // Read one UTF-16 unit per bracket.
         if link.bracketPairs.isEmpty || link.bracketPairs.contains(where: { $0.utf16.count != 2 }) { return "link bracket pairs" }
         // Each set is read one UTF-16 unit per character.
         let unitSets = [link.endCharacters, link.trailingPunctuation, link.wordSeparators, link.identifierCharacters,
                         link.identifierPieceSeparators, link.hexCharacters, link.emailLocalCharacters, link.emailDomainCharacters,
-                        link.attributeQuotes, link.mailtoAddressSeparator, link.labelWordJoiners]
+                        link.mailtoAddressSeparator, link.labelWordJoiners]
         if unitSets.contains(where: { $0.unicodeScalars.contains { $0.value > 0xFFFF } }) { return "link characters" }
         // An empty set would silently turn its rule off.
-        let required = [link.endCharacters, link.trailingPunctuation, link.wordSeparators, link.identifierPieceSeparators, link.attributeQuotes]
+        let required = [link.endCharacters, link.trailingPunctuation, link.wordSeparators, link.identifierPieceSeparators]
         if required.contains(where: \.isEmpty) || link.mailtoAddressSeparator.utf16.count != 1 { return "link characters" }
         if link.emailLocalCharacters.isEmpty || link.emailDomainCharacters.isEmpty { return "link characters" }
+        // An address run stops at `@`, which keeps the search for addresses linear.
+        if (link.emailLocalCharacters + link.emailDomainCharacters).contains("@") { return "link characters" }
         if link.identifierCharacters.isEmpty || link.hexCharacters.isEmpty { return "link identifier characters" }
         if !Set(link.identifierPieceSeparators).isSubset(of: Set(link.identifierCharacters)) { return "link identifier characters" }
         if link.parameterNames.contains(where: { $0 != $0.lowercased() }) || link.authWords.contains(where: { $0 != $0.lowercased() }) { return "link names case" }
