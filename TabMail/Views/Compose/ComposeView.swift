@@ -1278,7 +1278,8 @@ struct ComposeView: View {
     ///   edits, and Close writes nothing: a save now would carry the not-yet-loaded
     ///   attachments as none and delete the saved files.
     /// - #1684, a reply or forward opened without an explicit draft: its key is not
-    ///   final until the load has asked whether an Outbox row holds the per-email row
+    ///   final until the load has asked whether an Outbox row holds the per-email row,
+    ///   or whether the row there replies to another email (#1602)
     ///   (`ComposeDraftKey.resolve`), so nothing may be typed, saved or sent under it.
     ///   When that read fails it stays set: the compose shows the error and only closes.
     /// While set, the fields and the attachment controls are disabled, and for #1684
@@ -2233,16 +2234,17 @@ struct ComposeView: View {
             // The per-email key for reply/forward (new compose keeps UUID). Uses
             // stableId (rfc822MessageId for IMAP, messageId for Gmail/Exchange) so the
             // draft key survives IMAP folder moves. It is provisional: the load asks
-            // whether an Outbox row holds that row and, if so, moves this compose to a
-            // key of its own (`resolveDraftKeyBeforeLoad`). Once the load has started,
+            // whether an Outbox row holds that row, or whether the row there replies to
+            // another email (#1602), and if so moves this compose to a key of its own
+            // (`resolveDraftKeyBeforeLoad`). Once the load has started,
             // a repeated appear keeps the key it has.
-            draftId = Draft.draftKey(replyTo: Self.parentKey(of: reply), isForward: isForward, newId: nil)
+            draftId = Draft.draftKey(replyTo: ComposeDraftKey.parentKey(of: reply), isForward: isForward, newId: nil)
         }
         // PORT — mark this compose OPEN so background maintenance (draft
         // eviction, orphan compose-session cleanup) never deletes it or its
         // authored chat turns while it is on screen. Refcounted; balanced by
         // the `.onDisappear` unregister. Registered AFTER `draftId` is set
-        // above. `draftId` is reassigned in one other place only, the held-row
+        // above. `draftId` is reassigned in one other place only, the key
         // move in `resolveDraftKeyBeforeLoad`, which registers the new id and
         // unregisters the old one in the same main-actor step, so the registry
         // always names the id this compose binds.
@@ -2796,38 +2798,31 @@ struct ComposeView: View {
 
     // MARK: - Draft Load / Resume
 
-    /// `{accountId}:{stableId}` of the email a reply or forward answers: the tail of its
-    /// draft keys (`Draft.draftKey`).
-    static func parentKey(of reply: MessageHeader) -> String {
-        "\(reply.accountId):\(reply.stableId)"
-    }
-
     private enum DraftKeyResolution {
         /// `draftId` is final: the per-email key, or a key of its own when an Outbox
-        /// row holds the per-email row.
+        /// row holds the per-email row or the row there replies to another email (#1602).
         case resolved
         /// The compose closed while the Outbox was being read: nothing was moved.
         case closedBeforeResolution
-        /// The Outbox could not be read. Fail closed, never guess.
+        /// The Outbox or the saved row could not be read. Fail closed, never guess.
         case readFailed
     }
 
     /// #1684: a reply or forward opened without an explicit draft never binds a draft
     /// row an Outbox row holds (`ComposeDraftKey.resolve`). The per-email key was set
-    /// and registered on appear; when the Outbox holds that row, this compose moves to
-    /// a key of its own, registering the new id and unregistering the old one in the
-    /// same main-actor step.
+    /// and registered on appear; when the Outbox holds that row, or the row saved there
+    /// replies to another email (#1602), this compose moves to a key of its own,
+    /// registering the new id and unregistering the old one in the same main-actor step.
     private func resolveDraftKeyBeforeLoad(reply: MessageHeader) async -> DraftKeyResolution {
-        let parentKey = Self.parentKey(of: reply)
         let forward = isForward
         let resolved: String
         do {
             resolved = try await AppDatabase.dbPool.read { db in
-                try ComposeDraftKey.resolve(parentKey: parentKey, isForward: forward, db: db)
+                try ComposeDraftKey.resolve(reply: reply, isForward: forward, db: db)
             }
         } catch {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ComposeView] draft key: Outbox read failed, not binding: \(error)")
+                BackgroundSyncLogger.logDebug("[ComposeView] draft key: Outbox or draft read failed, not binding: \(error)")
             }
             // A compose that closed meanwhile resets like the success path below, so a
             // later appear of the same view reads again instead of keeping the error.
@@ -2838,7 +2833,7 @@ struct ComposeView: View {
         guard !lifecycleTracker.hasDisappeared else { return .closedBeforeResolution }
         if resolved != draftId {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ComposeView] draft key: the Outbox holds the per-email row, using a key of its own")
+                BackgroundSyncLogger.logDebug("[ComposeView] draft key: the per-email row is held or replies to another email, using a key of its own")
             }
             DraftSessionRegistry.shared.register(resolved)
             DraftSessionRegistry.shared.unregister(draftId)
@@ -4267,7 +4262,7 @@ private struct AttachmentPreparationFailureAlert: ViewModifier {
     ///
     /// ⚠️ **And it must say DISCARD, not "close".** A saved,
     /// unsent forward keeps the per-email key (`forward:<accountId>:<stableId>`; only a row an
-    /// Outbox row holds makes a Forward take a key of its own, `ComposeDraftKey.resolve`), and `snapshotInitialState()` runs
+    /// Outbox row holds, or one that forwards another email, makes a Forward take a key of its own, `ComposeDraftKey.resolve`), and `snapshotInitialState()` runs
     /// synchronously at the end of `prepopulate()`, BEFORE any carry task lands. So in the mixed
     /// case this alert is most likely to describe — some attachments carried, others refused — the
     /// arrived ones make `hasChanges` true and Close prompts Save. Saving persists the INCOMPLETE
