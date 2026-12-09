@@ -69,6 +69,23 @@ struct PrivacyTagDrawerTests {
         #expect(tag == "ab12c")
     }
 
+    /// The last character of each alphabet can be drawn, so the whole alphabet is in the space.
+    @Test func theLastCharacterOfEachAlphabetIsDrawn() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig().tag
+        var generator = ScriptedGenerator(values: Self.values(for: "z9z9z", config: config))
+        let tag = try PrivacyTagDrawer(config: config).draw(excluding: [], using: &generator)
+        #expect(tag == "z9z9z")
+    }
+
+    /// The system-random draw honours the scope's issued tags: with one possible tag, already issued, it fails at the
+    /// cap rather than issuing it again.
+    @Test func theSystemRandomDrawExcludesIssuedTags() {
+        let config = PrivacyFilterConfig.Tag(length: 2, firstAlphabet: "a", alphabet: "a1", digits: "1", minimumDigits: 1, maximumDraws: 64)
+        #expect(throws: PrivacyFilterError.tagDrawExhausted) {
+            try PrivacyTagDrawer(config: config).draw(excluding: ["a1"])
+        }
+    }
+
     /// A tag with exactly the minimum number of digits is accepted.
     @Test func aTagWithTheMinimumDigitsIsAccepted() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig().tag

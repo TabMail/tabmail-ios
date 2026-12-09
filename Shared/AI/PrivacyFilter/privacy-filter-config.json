@@ -20,7 +20,6 @@
     ]
   },
   "deletion": {
-    "codePointRanges": [[0, 8], [11, 12], [14, 31], [127, 127]],
-    "unpairedSurrogates": true
+    "codePointRanges": [[0, 8], [11, 12], [14, 31], [127, 127]]
   }
 }

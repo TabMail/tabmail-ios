@@ -28,8 +28,8 @@ struct PrivacyFilterConfigTests {
         let letters = all - Double(tag.digits.count)
         let rest = Double(tag.length - 1)
         let space = first * (pow(all, rest) - pow(letters, rest))
-        let formatsFigure = 26 * (pow(36.0, 4) - pow(26.0, 4))
-        #expect(tag.minimumDigits >= 1)
+        let formatsFigure: Double = 26 * (pow(36.0, 4.0) - pow(26.0, 4.0))
+        #expect(tag.minimumDigits == 1)
         #expect(space >= formatsFigure)
     }
 
@@ -45,6 +45,12 @@ struct PrivacyFilterConfigTests {
         ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz0""#),
         ("tag digits", #""digits": "0123456789""#, #""digits": "012345678""#),
         ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 0"#),
+        ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 2"#),
+        // Same length, one character swapped: the exact-set half of each check, not the count.
+        ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "abcdefghijklmnopqrstuvwxy0""#),
+        ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "abcdefghijklmnopqrstuvwxyz012345678A""#),
+        ("tag digits", #""digits": "0123456789""#, #""digits": "012345678a""#),
+        ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789_""#),
         ("tag maximum draws", #""maximumDraws": 64"#, #""maximumDraws": 0"#),
         ("kind spelling", #""CODE", "LINK""#, #""Code", "LINK""#),
         ("kind spelling", #""CODE", "LINK""#, #""CODE", "", "LINK""#),

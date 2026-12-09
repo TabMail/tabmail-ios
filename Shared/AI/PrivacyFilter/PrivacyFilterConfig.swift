@@ -36,9 +36,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
 
     struct Deletion: Decodable, Equatable {
         /// Closed code-point ranges deleted from every text before detection: the characters the backend deletes
-        /// before the model.
+        /// before the model. Unpaired surrogates are always deleted too (not configurable).
         let codePointRanges: [[UInt32]]
-        let unpairedSurrogates: Bool
     }
 
     let version: Int
@@ -83,15 +82,17 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if Set(tag.firstAlphabet) != Set(lower) || tag.firstAlphabet.count != lower.count { return "tag first alphabet" }
         if Set(tag.alphabet) != Set(lower + digitSet) || tag.alphabet.count != lower.count + digitSet.count { return "tag alphabet" }
         if Set(tag.digits) != Set(digitSet) || tag.digits.count != digitSet.count { return "tag digits" }
-        if tag.minimumDigits < 1 || tag.minimumDigits >= tag.length { return "tag minimum digits" }
+        // Exactly one: a higher minimum removes tags from the space, which only a longer tag may grow.
+        if tag.minimumDigits != 1 { return "tag minimum digits" }
         if tag.maximumDraws < 1 { return "tag maximum draws" }
         if kinds.isEmpty || Set(kinds).count != kinds.count { return "kinds" }
         // Per scalar, not per Character: `B` + U+0301 is one Character that a Character range would accept.
         let upper = UInt32(UInt8(ascii: "A"))...UInt32(UInt8(ascii: "Z"))
         if kinds.contains(where: { $0.isEmpty || !$0.unicodeScalars.allSatisfy({ upper.contains($0.value) }) }) { return "kind spelling" }
         if !kinds.contains(siteKind) { return "site kind" }
-        // Exactly D1 1.5's host characters within a label (the dot separates labels): the tag-dropped-link rule and
-        // the exact spelling of a link placeholder rely on this set, so a config may not widen or narrow it.
+        // Exactly the host characters of a link placeholder's site within a label (the dot separates labels): the
+        // tag-dropped-link rule and the exact spelling of a link placeholder rely on this set, so a config may not
+        // widen or narrow it.
         let siteSet = lower + digitSet + "-"
         if Set(site.characters) != Set(siteSet) || site.characters.count != siteSet.count { return "site characters" }
         if site.maximumLabelLength < 1 || site.maximumLabelLength > 63 { return "site label length" }

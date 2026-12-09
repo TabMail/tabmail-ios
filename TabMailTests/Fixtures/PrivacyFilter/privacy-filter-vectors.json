@@ -1,5 +1,5 @@
 {
- "configSHA256": "bc8e48f4d425df5ec0be72eb7c73537e94aa8e19dafac511779bdf7650dd381b",
+ "configSHA256": "0904c72242305525fcc9368d7816d66b16471f60482b4924b1f009a5d5c087e4",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -145,8 +145,8 @@
    "site": "example.com.au"
   },
   {
-   "host": "mail.example.ab.uk",
-   "site": "ab.uk"
+   "host": "mail.example.ab.example",
+   "site": "ab.example"
   },
   {
    "host": "bücher.example",
@@ -177,7 +177,7 @@
    "site": null
   },
   {
-   "host": "exa_mple.com",
+   "host": "exa_mple.example",
    "site": null
   },
   {
@@ -193,12 +193,12 @@
    "site": "example.com"
   },
   {
-   "host": "mail.ex-ample.com",
-   "site": "ex-ample.com"
+   "host": "mail.ex-ample.example",
+   "site": "ex-ample.example"
   },
   {
-   "host": "ÉXAMPLE.com",
-   "site": "xn--xample-9ua.com"
+   "host": "ÉXAMPLE.example",
+   "site": "xn--xample-9ua.example"
   },
   {
    "host": "203.0.113.7",
@@ -259,6 +259,30 @@
   {
    "host": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé.example",
    "site": null
+  },
+  {
+   "host": "203.0.113",
+   "site": null
+  },
+  {
+   "host": "203.0.113.7.1",
+   "site": null
+  },
+  {
+   "host": "a.example.三",
+   "site": "example.xn--ehq"
+  },
+  {
+   "host": "１９２.０.２.１",
+   "site": "xn--9g7c.xn--8g7c"
+  },
+  {
+   "host": "token.mail。́example",
+   "site": "mail.xn--example-sge"
+  },
+  {
+   "host": "ΟΔΟΣ1.example",
+   "site": "xn--1-4lb6abu.example"
   }
  ],
  "placeholders": [
@@ -1386,7 +1410,7 @@
   },
   {
    "name": "a tag-dropped link with a hyphenated host",
-   "answer": "Open [LINK mail.ex-ample.com].",
+   "answer": "Open [LINK mail.ex-ample.example].",
    "carried": [
     {
      "kind": "LINK",
@@ -1418,7 +1442,7 @@
   },
   {
    "name": "an underscore is not a host character",
-   "answer": "Open [LINK mail_example.com].",
+   "answer": "Open [LINK mail_example.example].",
    "carried": [
     {
      "kind": "LINK",

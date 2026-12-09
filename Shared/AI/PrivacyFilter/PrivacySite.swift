@@ -15,13 +15,16 @@ import Foundation
 enum PrivacySite {
 
     /// Label separators: the full stop and the ideographic and full-width forms a URL parser treats as one.
-    static let separators: Set<Character> = [".", "\u{3002}", "\u{FF0E}", "\u{FF61}"]
+    static let separators: Set<Unicode.Scalar> = [".", "\u{3002}", "\u{FF0E}", "\u{FF61}"]
 
     static func site(forHost host: String, config: PrivacyFilterConfig.Site) -> String? {
-        var name = host.precomposedStringWithCanonicalMapping.lowercased()
-        if name.hasPrefix("[") || name.contains(":") { return nil }  // IPv6, or a host with a port
+        // Lower-cased per scalar (Swift's mapping, no final-sigma rule), then split on code points, not Characters:
+        // a separator followed by a combining mark still separates, as in every other app.
+        var name = Array(host.precomposedStringWithCanonicalMapping.lowercased().unicodeScalars)
+        if name.first == "[" || name.contains(":") { return nil }  // IPv6, or a host with a port
         if let last = name.last, separators.contains(last) { name.removeLast() }
-        let labels = name.split(omittingEmptySubsequences: false, whereSeparator: { separators.contains($0) }).map(String.init)
+        let labels = name.split(omittingEmptySubsequences: false, whereSeparator: { separators.contains($0) })
+            .map { String(String.UnicodeScalarView($0)) }
         guard labels.count >= 2, !labels.contains(where: { $0.isEmpty || $0.unicodeScalars.count > config.maximumLabelLength }) else { return nil }
         if let top = labels.last, isNumeric(top) { return ipv4Site(labels) }
         let ascii = labels.map(asciiLabel)
@@ -36,7 +39,7 @@ enum PrivacySite {
 
     /// Whether a label is a number as a URL parser reads an address's last label: digits, or `0x` and hex digits.
     private static func isNumeric(_ label: String) -> Bool {
-        if !label.isEmpty, label.allSatisfy(\.isNumber) { return true }
+        if !label.isEmpty, label.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }) { return true }
         return label.hasPrefix("0x") && label.dropFirst(2).allSatisfy { $0.isASCII && $0.isHexDigit }
     }
 

@@ -22,9 +22,8 @@ enum PrivacyTextDeletion {
                     index += 2
                     continue
                 }
-                if !config.unpairedSurrogates { kept.append(unit) }
             } else if UTF16.isTrailSurrogate(unit) {
-                if !config.unpairedSurrogates { kept.append(unit) }
+                // An unpaired surrogate: deleted.
             } else if !config.codePointRanges.contains(where: { UInt32(unit) >= $0[0] && UInt32(unit) <= $0[1] }) {
                 kept.append(unit)
             }
