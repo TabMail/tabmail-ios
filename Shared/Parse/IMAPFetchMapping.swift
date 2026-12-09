@@ -131,6 +131,24 @@ enum IMAPFetchMapping {
         info.messageId.map { EmailFilter.normalizeMessageId("\($0.localPart)@\($0.domain)") }
     }
 
+    /// The messages among `candidates` whose own Message-ID is exactly `messageId`, lowest UID first.
+    /// A Message-ID SEARCH only proposes candidates: a HEADER key matches a substring (RFC 9051
+    /// 6.4.4), so a message whose id merely contains this one is listed too, and taking it would act on
+    /// the wrong message (#993). One FETCH reads every candidate; one the FETCH does not return, or
+    /// whose Message-ID differs after normalization, is dropped. Shared by the app's and the
+    /// notification extension's Message-ID lookups.
+    static func exactMessageIdMatches(_ messageId: String, among candidates: UIDSet, server: IMAPServer) async throws -> [MessageInfo] {
+        guard !candidates.isEmpty else { return [] }
+        let target = EmailFilter.normalizeMessageId(messageId)
+        let infos = try await server.fetchMessageInfosBulk(using: candidates)
+        return infos
+            .filter { info in
+                guard let uid = info.uid, candidates.contains(uid) else { return false }
+                return rfc822MessageId(from: info) == target
+            }
+            .sorted { ($0.uid?.value ?? 0) < ($1.uid?.value ?? 0) }
+    }
+
     /// Bare `In-Reply-To` (local@domain) normalized the same way as
     /// `rfc822MessageId` — matches `IMAPProvider.buildMessageHeaderInfo`.
     static func inReplyTo(from info: MessageInfo) -> String? {

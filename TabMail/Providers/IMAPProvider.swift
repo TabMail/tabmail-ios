@@ -8031,15 +8031,25 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// Single point of resolution — all Message-ID lookups MUST use this method.
     /// Tries with angle brackets first (iCloud and other strict-match servers require them),
     /// then bare value for servers that do RFC 3501 substring matching.
+    /// Each search's answer is only a candidate list: a UID counts only when its fetched
+    /// Message-ID is exactly this one (`IMAPFetchMapping.exactMessageIdMatches`, #993).
     private func searchByMessageId(_ messageId: String, server: IMAPServer, scope: UIDSet) async throws -> UIDSet {
         let normalizedId = EmailFilter.normalizeMessageId(messageId)
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] searchByMessageId — searching for '\(normalizedId)'") }
+        func exact(_ candidates: UIDSet) async throws -> UIDSet {
+            let matches = try await IMAPFetchMapping.exactMessageIdMatches(normalizedId, among: candidates, server: server)
+            let uids = UIDSet(matches.compactMap(\.uid))
+            if DebugModeManager.isLoggingEnabled(), uids.count != candidates.count {
+                BackgroundSyncLogger.logDebug("[IMAP] searchByMessageId — \(candidates.count) listed, \(uids.count) with exactly this Message-ID")
+            }
+            return uids
+        }
         var ext: ExtendedSearchResult<UID> = try await server.extendedSearch(criteria: [.header("Message-ID", "<\(normalizedId)>")])
-        var results: UIDSet = try ext.listed(within: scope)
+        var results: UIDSet = try await exact(ext.listed(within: scope))
         if results.isEmpty {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] searchByMessageId — bracket search empty, trying bare") }
             ext = try await server.extendedSearch(criteria: [.header("Message-ID", normalizedId)])
-            results = try ext.listed(within: scope)
+            results = try await exact(ext.listed(within: scope))
         }
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] searchByMessageId — '\(normalizedId)' → \(results.isEmpty ? "NOT FOUND" : "\(results.count) UIDs")") }
         return results

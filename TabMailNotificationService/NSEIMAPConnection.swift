@@ -163,23 +163,11 @@ enum NSEIMAPConnection {
         // whitespace / existing brackets in case the IDLE proxy's Message-ID
         // header parser returned something slightly off.
         let normalized = normalizeMessageId(rfc822MessageId)
-        guard let uidSet = await searchMessageId(server: server, normalized: normalized, scope: searchScope),
-              !uidSet.isEmpty,
-              let uid = uidSet.toArray().first else {
-            NSELog.step("NSE IMAP SEARCH returned no UIDs for message id")
-            return nil
-        }
-
-        // Fetch the one message the push pointed us at.
-        let info: MessageInfo?
-        do {
-            info = try await server.fetchMessageInfo(for: uid)
-        } catch {
-            NSELog.step("NSE IMAP FETCH info failed: \(String(describing: error))")
-            return nil
-        }
-        guard let info else {
-            NSELog.step("NSE IMAP FETCH info returned nil")
+        // The one message the push pointed us at: the search's candidates are
+        // fetched, and only one whose Message-ID is exactly the push's counts
+        // (#993). None means no notification content, never a guess.
+        guard let info = await searchMessageId(server: server, normalized: normalized, scope: searchScope)?.first else {
+            NSELog.step("NSE IMAP SEARCH found no message with exactly this message id")
             return nil
         }
 
@@ -229,13 +217,17 @@ enum NSEIMAPConnection {
 
     // MARK: - Helpers
 
-    private static func searchMessageId(server: IMAPServer, normalized: String, scope: UIDSet) async -> UIDSet? {
+    /// The messages whose Message-ID is exactly `normalized`, fetched: each
+    /// search's answer is only a candidate list (a HEADER key matches a
+    /// substring), checked by `IMAPFetchMapping.exactMessageIdMatches` (#993).
+    private static func searchMessageId(server: IMAPServer, normalized: String, scope: UIDSet) async -> [MessageInfo]? {
         // Bracketed — most servers match on the canonical "<id>" form.
         do {
             let ext: ExtendedSearchResult<UID> = try await server.extendedSearch(
                 criteria: [.header("Message-ID", "<\(normalized)>")]
             )
-            let bracketed: UIDSet = try ext.listed(within: scope)
+            let bracketed = try await IMAPFetchMapping.exactMessageIdMatches(
+                normalized, among: ext.listed(within: scope), server: server)
             if !bracketed.isEmpty { return bracketed }
         } catch {
             NSELog.step("NSE IMAP SEARCH (bracketed) failed: \(String(describing: error))")
@@ -245,7 +237,8 @@ enum NSEIMAPConnection {
             let ext: ExtendedSearchResult<UID> = try await server.extendedSearch(
                 criteria: [.header("Message-ID", normalized)]
             )
-            return try ext.listed(within: scope)
+            return try await IMAPFetchMapping.exactMessageIdMatches(
+                normalized, among: ext.listed(within: scope), server: server)
         } catch {
             NSELog.step("NSE IMAP SEARCH (bare) failed: \(String(describing: error))")
             return nil
