@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import Foundation
 import Testing
 @testable import TabMail
 
@@ -107,8 +108,11 @@ struct IMAPRFCActionRefusalTests {
         let commands = server.recordedCommands().map { $0.uppercased() }
         #expect(succeeded)
         #expect(commands.contains { $0.contains("SEARCH") })
-        #expect(!commands.contains { $0.contains(" APPEND ") },
+        // The fake logs a command without its tag, so an APPEND line starts with it.
+        #expect(!commands.contains { $0.hasPrefix("APPEND ") },
                 "dedup found an existing exact Message-ID but still APPENDed: \(commands)")
+        let sentIds = server.messageIDs(in: "Sent").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "<>")) }
+        #expect(sentIds == [identity], "the Sent folder keeps its one copy: \(sentIds)")
     }
 }
 
@@ -175,7 +179,10 @@ struct MessageIdExactMatchTests {
             let commands = server.recordedCommands().map { $0.uppercased() }
             #expect(succeeded)
             #expect(commands.contains { $0.contains("UID SEARCH") }, "control: the duplicate check searched")
-            #expect(commands.contains { $0.contains(" APPEND ") }, "the decoy is not taken for the sent copy: \(commands)")
+            // The fake logs a command without its tag, so an APPEND line starts with it.
+            #expect(commands.contains { $0.hasPrefix("APPEND ") }, "the decoy is not taken for the sent copy: \(commands)")
+            let sentIds = server.messageIDs(in: "Sent").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "<>")) }
+            #expect(sentIds.contains(Self.target), "the sent copy is in the Sent folder beside the decoy: \(sentIds)")
         }
     }
 
