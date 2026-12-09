@@ -1,3 +1,13 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Amendment (2026-12-08, #993).** `messageExistsInFolder` is deleted: it had no caller outside its
+> `MessageExistenceProbe` requirement. The probe's one method is `currentUIDs`, whose empty answer means
+> not present; the backfill body queue's gone-or-remapped check is its only caller. Every IMAP
+> Message-ID lookup (`searchByMessageId`, and the notification extension's own `searchMessageId`) now
+> keeps only a listed UID whose fetched Message-ID is exactly the one asked for
+> (`IMAPFetchMapping.exactMessageIdMatches`), since a HEADER SEARCH matches a substring. The
+> `searchByMessageId` call-site census below therefore names one method fewer than its grep pin counts.
+<!-- COMPANION-CURRENT-NOTE-END -->
+
 ## ADR-IOS-068: Durable Message Actions Are Keyed by the Native Provider Id (Supersedes ADR-IOS-026B)
 
 **Date:** 2026-08-02
