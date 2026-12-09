@@ -169,6 +169,9 @@ an encoder independent of the app's, following [RFC 3492 (Punycode)](https://www
 are `example` names and IANA's reserved test names ([IANA reserved domains](https://www.iana.org/domains/reserved)).
 A Swift string cannot hold an unpaired surrogate, so the iOS test works out its own expected output for those deletion
 cases: U+FFFD kept where the shared output deletes the surrogate.
+The country second-level cases use `example` names under real country suffixes (`example.co.uk`, `example.com.au`,
+`a.example.uk`): the rule reads a configured list of real suffixes, so no reserved name can test it. They are no one's
+site or address, and no test contacts them.
 
 ## Update protocol
 
