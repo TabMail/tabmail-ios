@@ -208,8 +208,10 @@ struct PrivacyFilterVectorTests {
         for vector in vectors {
             let sent = PrivacyTextDeletion.delete(from: EmailFilter.htmlToPlainText(vector.html), config: config.deletion)
             let found = detector.detect(inSentText: sent)
-            #expect(found.map(\.kind) == vector.detections.map(\.kind), "\(vector.name)")
-            #expect(found.map(\.original) == vector.detections.map(\.original), "\(vector.name)")
+            let kinds = found.map(\.kind), wantedKinds = vector.detections.map(\.kind)
+            let originals = found.map(\.original), wantedOriginals = vector.detections.map(\.original)
+            #expect(kinds == wantedKinds, "\(vector.name)")
+            #expect(originals == wantedOriginals, "\(vector.name)")
         }
     }
 

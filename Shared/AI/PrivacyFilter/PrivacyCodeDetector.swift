@@ -75,8 +75,9 @@ struct PrivacyCodeDetector {
         var index = 0
         let colon = UInt16(UInt8(ascii: ":")), space = UInt16(UInt8(ascii: " "))
         while index < units.count {
+            // Compared unit by unit, ASCII letters folded, so no position allocates.
             guard let prefix = structurePrefixes.first(where: { index + $0.count <= units.count
-                && PrivacyURLParts.asciiLowercased(units[index..<(index + $0.count)]).utf16.elementsEqual($0) }) else {
+                && zip(units[index..<(index + $0.count)], $0).allSatisfy { unit, wanted in ((0x41...0x5A).contains(unit) ? unit + 0x20 : unit) == wanted } }) else {
                 index += 1
                 continue
             }
@@ -109,14 +110,21 @@ struct PrivacyCodeDetector {
         units[range].contains { digitUnits.contains($0) }
     }
 
-    /// Two pieces with one split character between them join when both hold a digit (`4821 9302`), or, across a
+    /// Two pieces with one split character between them, neither in a cue, join when both hold a digit (`4821 9302`;
+    /// across a hyphen, a digits-only piece needs `hyphenDigitsMinimum` digits), or, across a
     /// hyphen, when both are upper-case letters and digits, neither is in a cue, and a digits-only piece is a code's
     /// length (`KXR-T4P`, `ABCD-1234`; not `PIN-1234`'s cue, a lower-case word or `AES-256`). A space never joins a word to a code (`PIN 1234`, `CODE IS 123456`).
     private func joins(_ left: Range<Int>, _ right: Range<Int>, in units: [UInt16], cues inCue: [Bool]) -> Bool {
-        guard right.lowerBound == left.upperBound + 1, splitUnits.contains(units[left.upperBound]) else { return false }
-        if holdsDigit(left, in: units), holdsDigit(right, in: units) { return true }
-        guard units[left.upperBound] == hyphen,
-              [left, right].allSatisfy({ piece in units[piece].allSatisfy { digitUnits.contains($0) || upperUnits.contains($0) } && !piece.contains { inCue[$0] } })
+        guard right.lowerBound == left.upperBound + 1, splitUnits.contains(units[left.upperBound]),
+              // A cue never joins a code (`2FA 482193`, `PIN-1234`).
+              ![left, right].contains(where: { piece in piece.contains { inCue[$0] } }) else { return false }
+        let isHyphen = units[left.upperBound] == hyphen
+        if holdsDigit(left, in: units), holdsDigit(right, in: units) {
+            // Two short numbers across a hyphen are a range or a date part (`10-15 minutes`, `12-09`).
+            let isShortNumber = { (piece: Range<Int>) in piece.count < code.hyphenDigitsMinimum && units[piece].allSatisfy { digitUnits.contains($0) } }
+            return !(isHyphen && (isShortNumber(left) || isShortNumber(right)))
+        }
+        guard isHyphen, [left, right].allSatisfy({ piece in units[piece].allSatisfy { digitUnits.contains($0) || upperUnits.contains($0) } })
         else { return false }
         // Letters and a short number across a hyphen name a standard or a variant (`AES-256`, `COVID-19`).
         let numbers = [left, right].filter { piece in units[piece].allSatisfy { digitUnits.contains($0) } }

@@ -89,9 +89,9 @@ struct PrivacyPasswordDetector {
         var found: [(span: Range<Int>, evidence: Range<Int>)] = []
         for match in labelMatches {
             let label = match.range
-            // Inside a longer cue: one starting earlier reaches its end, or one starting with it ends later (for a
-            // configured cue that begins with a label; none does today).
-            if reachBefore[label.lowerBound] >= label.upperBound || cueEnd[label.lowerBound] > label.upperBound { continue }
+            // Inside a longer cue starting earlier. A cue starting with a label (`mot de passe à usage unique`) needs no
+            // check: no configured one continues with a separator, so its label finds no value.
+            if reachBefore[label.lowerBound] >= label.upperBound { continue }
             let onlySeparator = separatorOnly.contains(match.word)
             guard let value = afterSeparator(label, onlySeparator: onlySeparator, in: units, lines: lines, wordEnd: wordEnd)
                     ?? (onlySeparator ? nil : inRow(label, in: units, lines: lines)) else { continue }
@@ -131,7 +131,13 @@ struct PrivacyPasswordDetector {
         guard index < units.count else { return nil }
         let next = lines.end(of: index) + lines.breakLength(at: lines.end(of: index))
         guard next < units.count else { return nil }
-        let start = skipSpaces(from: next, in: units)
+        // Past up to the configured number of blank lines.
+        var start = skipSpaces(from: next, in: units)
+        var blankLines = 0
+        while start < units.count, lineBreakUnits.contains(units[start]), blankLines < password.blankLinesBeforeValue {
+            blankLines += 1
+            start = skipSpaces(from: start + lines.breakLength(at: start), in: units)
+        }
         guard start < units.count, !lineBreakUnits.contains(units[start]), let value = value(at: start, in: units, lines: lines, labelLine: nil) else { return nil }
         // Alone on its line, judged from the run's own end, so a value past the cap or before its sentence's period
         // is hidden up to the cap rather than dropped.

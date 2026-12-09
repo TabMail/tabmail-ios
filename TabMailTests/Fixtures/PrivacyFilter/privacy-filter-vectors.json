@@ -1,5 +1,5 @@
 {
- "configSHA256": "e9a319025490c1f5143ded83ccb4dba77d78afce8b3a9b5b6e9ce79b364df46b",
+ "configSHA256": "550487c71e29612e0ff4719788be209f58b0250457a26f140a16c13edf21a5ad",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -7009,6 +7009,26 @@
    ]
   },
   {
+   "name": "a password one blank line below after CR LF",
+   "input": "Password:\r\n\r\nXk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      13,
+      22
+     ],
+     "evidence": [
+      0,
+      22
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
    "name": "a sentence on the line after a label stays",
    "input": "Password:\n2-step verification is on",
    "detections": []
@@ -8123,6 +8143,11 @@
    "detections": []
   },
   {
+   "name": "a date of three spaced pieces beside a cue is not a code",
+   "input": "Verification on 09 12 24",
+   "detections": []
+  },
+  {
    "name": "a code holding a longer run than a year is a code",
    "input": "Your code is 001999",
    "detections": [
@@ -8519,12 +8544,12 @@
   },
   {
    "name": "pass at a line end stays",
-   "input": "Season pass\nAB12CD34",
+   "input": "Season pass\nZone-1-2",
    "detections": []
   },
   {
    "name": "pass in brackets stays",
-   "input": "[Pass] AB12CD34",
+   "input": "[Pass] Zone-1-2 only",
    "detections": []
   },
   {
@@ -8749,7 +8774,7 @@
   },
   {
    "name": "PW without a separator stays",
-   "input": "PW AB12CD34",
+   "input": "PW 2-for-1",
    "detections": []
   },
   {
@@ -8796,6 +8821,311 @@
      "spread": "482 193"
     }
    ]
+  },
+  {
+   "name": "a value after one blank line",
+   "input": "Your temporary password is:\n\n    Xk7mQ2pL9\n",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      33,
+      42
+     ],
+     "evidence": [
+      5,
+      42
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a value after one blank line under a bare label",
+   "input": "Password\n\nXk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      19
+     ],
+     "evidence": [
+      0,
+      19
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "an offer two blank lines below a label stays",
+   "input": "Password\n\n\n2-for-1",
+   "detections": []
+  },
+  {
+   "name": "a short number does not join a code across a hyphen",
+   "input": "Your code: 12-4821",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      14,
+      18
+     ],
+     "evidence": [
+      5,
+      18
+     ],
+     "original": "4821",
+     "site": null,
+     "spread": "4821"
+    }
+   ]
+  },
+  {
+   "name": "a postal code stays",
+   "input": "Ship to: 1 Main St\nPostal code: V6B 4Y8",
+   "detections": []
+  },
+  {
+   "name": "a ZIP code stays",
+   "input": "Billing address\nZIP code: 90210",
+   "detections": []
+  },
+  {
+   "name": "a French postal code stays",
+   "input": "Code postal : 75008",
+   "detections": []
+  },
+  {
+   "name": "a Polish postal code stays",
+   "input": "Kod pocztowy: 00-950",
+   "detections": []
+  },
+  {
+   "name": "a code and a postal code in one mail",
+   "input": "Your verification code is 482193.\nYour order ships from our warehouse within two business days, and tracking follows by mail once it leaves.\nPostal code: V6B 4Y8",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      26,
+      32
+     ],
+     "evidence": [
+      18,
+      32
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a minute range beside a code cue stays",
+   "input": "Your code is valid for 10-15 minutes",
+   "detections": []
+  },
+  {
+   "name": "a day and month beside a code cue stays",
+   "input": "Code sent on 12-09",
+   "detections": []
+  },
+  {
+   "name": "a digit-bearing cue beside a code",
+   "input": "Your 2FA 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      9,
+      15
+     ],
+     "evidence": [
+      5,
+      15
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a calendar row beside the word code stays",
+   "input": "14:00 - 15:00: Code review\tevent_id: 1234",
+   "detections": []
+  },
+  {
+   "name": "a new series id beside the word code stays",
+   "input": "Code review moved\nnew_series_event_id: 5678",
+   "detections": []
+  },
+  {
+   "name": "a calendar id beside the word code stays",
+   "input": "Code review\ncalendar_id: 4821",
+   "detections": []
+  },
+  {
+   "name": "an address book id beside the word code stays",
+   "input": "Code owners\naddressbook_id: 4821",
+   "detections": []
+  },
+  {
+   "name": "a Scandinavian definite code",
+   "input": "Använd koden 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      13,
+      19
+     ],
+     "evidence": [
+      7,
+      19
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Danish verification code",
+   "input": "Din verifikationskode: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      23,
+      29
+     ],
+     "evidence": [
+      4,
+      29
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a German TAN",
+   "input": "Ihre TAN: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      10,
+      16
+     ],
+     "evidence": [
+      5,
+      16
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Korean security code",
+   "input": "보안코드: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      6,
+      12
+     ],
+     "evidence": [
+      0,
+      12
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Chinese dynamic code",
+   "input": "动态码：482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      4,
+      10
+     ],
+     "evidence": [
+      0,
+      10
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a French one-time password",
+   "input": "Votre mot de passe à usage unique : 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      36,
+      42
+     ],
+     "evidence": [
+      6,
+      42
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "an Italian one-time password",
+   "input": "La tua password monouso è 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      26,
+      32
+     ],
+     "evidence": [
+      7,
+      32
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "an all-caps notice beside a code cue stays",
+   "input": "SECURITY NOTICE: your verification code follows",
+   "detections": []
+  },
+  {
+   "name": "a placeholder site holding digits is no code",
+   "input": "Your code: [LINK_k2m9q 48213901.example]",
+   "detections": []
   },
   {
    "name": "Markdown: a code in a hidden link's label goes with the link",
@@ -8880,6 +9210,26 @@
     {
      "kind": "PASSWORD",
      "original": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a label and value with an empty line between",
+   "html": "<div>Temporary password</div><div><br></div><div>Xk7mQ2pL9</div>",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a code cell beside its cue cell",
+   "html": "<table><tr><td>Verification code</td><td>482193</td></tr></table>",
+   "detections": [
+    {
+     "kind": "CODE",
+     "original": "482193"
     }
    ]
   },

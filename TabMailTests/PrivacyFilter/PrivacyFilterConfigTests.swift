@@ -140,7 +140,7 @@ struct PrivacyFilterConfigTests {
         ("password labels", #""labels": ["password", "#, #""labels": ["", "password", "#),
         ("password labels", #""separatorOnlyLabels": ["pass", "PW"]"#, #""separatorOnlyLabels": ["passe", "PW"]"#),
         ("password labels", #""separatorWords": ["is", "was","#, #""separatorWords": ["is", "","#),
-        ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "tabmail://"]"#, #""structurePrefixes": []"#),
+        ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "event_id", "new_series_event_id", "calendar_id", "addressbook_id", "tabmail://"]"#, #""structurePrefixes": []"#),
         ("password pairs", #""quotePairs": ["\"\"", "#, #""quotePairs": ["\"\"\"", "#),
         ("password pairs", #""bracketPairs": ["()", "（）", "【】", "[]"]"#, #""bracketPairs": ["()", "\uD83D\uDE00", "【】", "[]"]"#),
         ("code lengths", #""cueWindow": 100"#, #""cueWindow": 0"#),
@@ -152,6 +152,12 @@ struct PrivacyFilterConfigTests {
         ("password lengths", #""digitWithin": 201"#, #""digitWithin": 0"#),
         ("password lengths", #""lettersOnlyMinimum": 12"#, #""lettersOnlyMinimum": 5"#),
         ("password lengths", #""maximumLength": 512"#, #""maximumLength": 11"#),
+        ("code cues", #""nonCues": ["postal code", "#, #""nonCues": ["", "postal code", "#),
+        ("code lengths", #""hyphenDigitsMinimum": 3"#, #""hyphenDigitsMinimum": 0"#),
+        ("code lengths", #""hyphenDigitsMinimum": 3"#, #""hyphenDigitsMinimum": 9"#),
+        ("password lengths", #""blankLinesBeforeValue": 1"#, #""blankLinesBeforeValue": -1"#),
+        ("password lengths", #""blankLinesBeforeValue": 1"#, #""blankLinesBeforeValue": 513"#),
+        ("password labels", #""separatorWords": ["is", "was", "#, #""separatorWords": [], "unused": ["is", "was", "#),
         ("password lengths", #""digitWithin": 201,\#n      "lettersOnlyMinimum": 12,\#n      "maximumLength": 512"#, #""digitWithin": 10,\#n      "lettersOnlyMinimum": 12,\#n      "maximumLength": 11"#),
         ("code and password characters", #""lowerCaseLetters": "abcdefghijklmnopqrstuvwxyz""#, #""lowerCaseLetters": """#),
         ("password value characters", #""valueRanges": [[33, 126]]"#, #""valueRanges": []"#),
@@ -176,7 +182,7 @@ struct PrivacyFilterConfigTests {
         ("code years", #""years": [1900, 2099]"#, #""years": [1900]"#),
         ("password pairs", #""quotePairs": ["\"\"", "#, #""quotePairs": [], "x": ["#),
         ("password pairs", #""bracketPairs": ["()", "（）", "【】", "[]"]"#, #""bracketPairs": []"#),
-        ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "tabmail://"]"#, #""structurePrefixes": ["unique_id", ""]"#),
+        ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "event_id", "new_series_event_id", "calendar_id", "addressbook_id", "tabmail://"]"#, #""structurePrefixes": ["unique_id", ""]"#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))

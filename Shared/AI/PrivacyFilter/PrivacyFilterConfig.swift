@@ -64,6 +64,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         /// Words that make a nearby candidate a code, matched with case ignored and, at an ASCII letter or digit
         /// edge, on an ASCII word boundary.
         let cues: [String]
+        /// Phrases holding a cue that name something else (`postal code`): a cue inside one is not a cue.
+        let nonCues: [String]
         /// How far, in UTF-16 units of the read text, a cue may be from the candidate on either side.
         let cueWindow: Int
         /// The characters of one piece; a candidate is one piece, or two joined by one split character.
@@ -78,6 +80,9 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         /// The length of a candidate of upper-case letters and digits (holding a digit), split character not counted.
         let mixedMinimum: Int
         let mixedMaximum: Int
+        /// Two pieces of digits only join across a hyphen only when each has at least this many digits, so a range or
+        /// a date part (`10-15 minutes`, `12-09`) is no code.
+        let hyphenDigitsMinimum: Int
         /// A candidate with one of these and a digit on either side is part of a number (a time, an amount, a date).
         let numberSeparators: String
         /// A candidate directly after or before one of these is an amount.
@@ -113,6 +118,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         /// The characters an unquoted value may hold (printable ASCII); any other character ends it, so a sentence
         /// written without spaces after a label (`パスワードは2024年…に変更されました`) is never a value.
         let valueRanges: [[UInt32]]
+        /// How many blank lines may stand between a label ending its line and the value alone on a later line.
+        let blankLinesBeforeValue: Int
         /// A value is a password with at least this many UTF-16 units and a digit in its first `digitWithin`.
         let minimumLength: Int
         let digitWithin: Int
@@ -280,8 +287,9 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if password.valueRanges.isEmpty || !Self.areScalarRanges(password.valueRanges) || password.valueRanges.contains(where: { $0[1] > 0xFFFF }) { return "password value characters" }
         // A split character inside a piece would join every run.
         if !Set(code.splitCharacters).isDisjoint(with: Set(code.pieceCharacters)) { return "code and password characters" }
-        if code.cues.isEmpty || code.cues.contains(where: \.isEmpty) { return "code cues" }
-        if password.labels.isEmpty || password.labels.contains(where: \.isEmpty) || password.separatorWords.contains(where: \.isEmpty) { return "password labels" }
+        if code.cues.isEmpty || code.cues.contains(where: \.isEmpty) || code.nonCues.contains(where: \.isEmpty) { return "code cues" }
+        if password.labels.isEmpty || password.labels.contains(where: \.isEmpty) || password.separatorWords.isEmpty
+            || password.separatorWords.contains(where: \.isEmpty) { return "password labels" }
         let folded = Set(password.labels.map(PrivacyCues.folded))
         if password.separatorOnlyLabels.contains(where: { !folded.contains(PrivacyCues.folded($0)) }) { return "password labels" }
         if code.structurePrefixes.isEmpty || code.structurePrefixes.contains(where: \.isEmpty) { return "code structures" }
@@ -290,12 +298,14 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         // Offsets add these numbers, so each stays far below where an addition could overflow.
         let ceiling = Int(Int32.max)
         if code.cueWindow < 1 || code.cueWindow > ceiling || code.digitsMinimum < 1 || code.digitsMaximum < code.digitsMinimum
-            || code.mixedMinimum < 1 || code.mixedMaximum < code.mixedMinimum { return "code lengths" }
+            || code.mixedMinimum < 1 || code.mixedMaximum < code.mixedMinimum
+            || code.hyphenDigitsMinimum < 1 || code.hyphenDigitsMinimum > code.digitsMaximum { return "code lengths" }
         if code.years.count != 2 || code.years[0] > code.years[1] { return "code years" }
         // The guard is what keeps an ordinary word from being a password: neither number may turn it off.
         if password.minimumLength < 2 || password.digitWithin < 1 || password.digitWithin > password.maximumLength
             || password.lettersOnlyMinimum < password.minimumLength || password.maximumLength < password.lettersOnlyMinimum
-            || password.maximumLength > ceiling { return "password lengths" }
+            || password.maximumLength > ceiling || password.blankLinesBeforeValue < 0
+            || password.blankLinesBeforeValue > password.maximumLength { return "password lengths" }
         return nil
     }
 

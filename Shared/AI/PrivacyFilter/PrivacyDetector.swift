@@ -24,6 +24,7 @@ struct PrivacyDetector {
     let codes: PrivacyCodeDetector
     let passwords: PrivacyPasswordDetector
     let codeCues: PrivacyCues
+    let nonCues: PrivacyCues
 
     static let space = UInt16(UInt8(ascii: " ")), closeBracket = UInt16(UInt8(ascii: "]"))
 
@@ -34,6 +35,16 @@ struct PrivacyDetector {
         codes = PrivacyCodeDetector(config: config)
         passwords = PrivacyPasswordDetector(config: config)
         codeCues = PrivacyCues(config.detection.code.cues)
+        nonCues = PrivacyCues(config.detection.code.nonCues)
+    }
+
+    /// `cues` less each one inside a non-cue phrase (`postal code`).
+    func withoutNonCues(_ cues: [Range<Int>], in text: PrivacyScalarText, count: Int) -> [Range<Int>] {
+        // reach[i]: the furthest end of a non-cue starting at or before i.
+        var reach = [Int](repeating: -1, count: count + 1)
+        for phrase in nonCues.matches(in: text) { reach[phrase.range.lowerBound] = max(reach[phrase.range.lowerBound], phrase.range.upperBound) }
+        for index in stride(from: 1, through: count, by: 1) { reach[index] = max(reach[index], reach[index - 1]) }
+        return cues.filter { reach[$0.lowerBound] < $0.upperBound }
     }
 
     /// The detections of `sentText` (a text already through `PrivacyTextDeletion`), with spans in `sentText`, left to
@@ -53,7 +64,7 @@ struct PrivacyDetector {
             for index in range { blocked[index] = true }
         }
         let text = PrivacyScalarText(units: units)
-        let cues = codeCues.matches(in: text).map(\.range)
+        let cues = withoutNonCues(codeCues.matches(in: text).map(\.range), in: text, count: units.count)
         let candidates = codes.find(in: units, cues: cues, blocked: blocked).map {
             Finding(kind: config.detection.code.kind, span: $0.span, evidence: $0.evidence, site: nil, spreads: true)
         } + passwords.find(in: units, text: text, codeCues: cues, blocked: blocked).map {
