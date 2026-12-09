@@ -68,8 +68,10 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let cueWindow: Int
         /// The characters of one piece; a candidate is one piece, or two joined by one split character.
         let pieceCharacters: String
+        /// The digits and letters every code and password rule reads (the password guard included).
         let digits: String
         let upperCaseLetters: String
+        let lowerCaseLetters: String
         let splitCharacters: String
         let digitsMinimum: Int
         let digitsMaximum: Int
@@ -91,7 +93,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     /// Passwords and other credentials given after a label.
     struct Password: Decodable, Equatable {
         let kind: String
-        /// Matched as code cues are. A label inside a code cue (`one-time password`) is not a label.
+        /// Matched as code cues are. A label inside a longer code cue (`one-time password`) is not a label. A
+        /// closing bracket directly after a label gives its value as a separator does (`【パスワード】 X`).
         let labels: [String]
         /// Labels that count only directly before a separator character, never before `is` or in a row.
         let separatorOnlyLabels: [String]
@@ -107,11 +110,14 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let trailingPunctuation: String
         /// A closing bracket at a value's end is not taken when its opening one is before the label.
         let bracketPairs: [String]
-        /// A value is a password with at least this many UTF-16 units and an ASCII digit in its first `digitWithin`.
+        /// The characters an unquoted value may hold (printable ASCII); any other character ends it, so a sentence
+        /// written without spaces after a label (`パスワードは2024年…に変更されました`) is never a value.
+        let valueRanges: [[UInt32]]
+        /// A value is a password with at least this many UTF-16 units and a digit in its first `digitWithin`.
         let minimumLength: Int
         let digitWithin: Int
-        /// Or with at least this many ASCII letters and nothing else, a lower-case one and an upper-case one after
-        /// the first.
+        /// Or with at least this many letters (the code's upper- and lower-case sets) and nothing else, a lower-case
+        /// one and an upper-case one after the first.
         let lettersOnlyMinimum: Int
         /// The longest value, in UTF-16 units; a longer run without whitespace is hidden up to this length.
         let maximumLength: Int
@@ -265,11 +271,13 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if detection.overlapOrder.count != kinds.count - 1 || Set(detection.overlapOrder) != Set(kinds).subtracting([siteKind]) { return "overlap order" }
         if !kinds.contains(code.kind) || !kinds.contains(password.kind) || code.kind == siteKind || password.kind == siteKind || code.kind == password.kind { return "detection kinds" }
         // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
-        let unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.splitCharacters,
+        let unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
                         code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation]
         if unitSets.contains(where: { $0.isEmpty || $0.unicodeScalars.contains { $0.value > 0xFFFF } }) { return "code and password characters" }
         // A digit or letter of a candidate must be a piece character, or a candidate could never form.
-        if !Set(code.digits + code.upperCaseLetters).isSubset(of: Set(code.pieceCharacters)) { return "code and password characters" }
+        if !Set(code.digits + code.upperCaseLetters + code.lowerCaseLetters).isSubset(of: Set(code.pieceCharacters)) { return "code and password characters" }
+        // Values are scanned one UTF-16 unit at a time.
+        if password.valueRanges.isEmpty || !Self.areScalarRanges(password.valueRanges) || password.valueRanges.contains(where: { $0[1] > 0xFFFF }) { return "password value characters" }
         // A split character inside a piece would join every run.
         if !Set(code.splitCharacters).isDisjoint(with: Set(code.pieceCharacters)) { return "code and password characters" }
         if code.cues.isEmpty || code.cues.contains(where: \.isEmpty) { return "code cues" }
@@ -279,12 +287,15 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if code.structurePrefixes.isEmpty || code.structurePrefixes.contains(where: \.isEmpty) { return "code structures" }
         let pairs = password.quotePairs + password.bracketPairs
         if pairs.contains(where: { $0.unicodeScalars.count != 2 || $0.utf16.count != 2 }) || password.quotePairs.isEmpty || password.bracketPairs.isEmpty { return "password pairs" }
-        if code.cueWindow < 1 || code.digitsMinimum < 1 || code.digitsMaximum < code.digitsMinimum
+        // Offsets add these numbers, so each stays far below where an addition could overflow.
+        let ceiling = Int(Int32.max)
+        if code.cueWindow < 1 || code.cueWindow > ceiling || code.digitsMinimum < 1 || code.digitsMaximum < code.digitsMinimum
             || code.mixedMinimum < 1 || code.mixedMaximum < code.mixedMinimum { return "code lengths" }
         if code.years.count != 2 || code.years[0] > code.years[1] { return "code years" }
         // The guard is what keeps an ordinary word from being a password: neither number may turn it off.
-        if password.minimumLength < 2 || password.digitWithin < 1 || password.lettersOnlyMinimum < password.minimumLength
-            || password.maximumLength < password.lettersOnlyMinimum { return "password lengths" }
+        if password.minimumLength < 2 || password.digitWithin < 1 || password.digitWithin > password.maximumLength
+            || password.lettersOnlyMinimum < password.minimumLength || password.maximumLength < password.lettersOnlyMinimum
+            || password.maximumLength > ceiling { return "password lengths" }
         return nil
     }
 

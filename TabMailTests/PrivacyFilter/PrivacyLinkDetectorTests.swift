@@ -211,5 +211,10 @@ private let hostileTexts: [String] = {
         repeated("A-", 50_000),
         repeated("パスワードは：", 14_000),
         repeated("FY2024 Q4-2024 ", 6_700),
+        repeated("password: «", 10_000),
+        repeated("password: „", 10_000),
+        repeated("password: “", 10_000),
+        repeated("password: 「", 10_000),
+        repeated("【パスワード】", 14_000),
     ]
 }()

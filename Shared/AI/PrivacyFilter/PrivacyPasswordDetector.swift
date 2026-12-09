@@ -6,7 +6,7 @@ import Foundation
 
 /// Finds passwords and other credentials given after a label (`Password: Xk7mQ2pL9`), hiding the value and keeping
 /// the label. A value is taken only when it passes the guard (long enough with a digit near its start, or a long
-/// mixed-case run of ASCII letters), so an ordinary word after a label (`Password: required`) stays.
+/// mixed-case run of letters), so an ordinary word after a label (`Password: required`) stays.
 struct PrivacyPasswordDetector {
     let password: PrivacyFilterConfig.Password
     let labels: PrivacyCues
@@ -21,6 +21,12 @@ struct PrivacyPasswordDetector {
     /// What a number-shaped value (a time, an amount, a date) is made of, and what makes it one besides its digits.
     let digitUnits: Set<UInt16>
     let numberMarkUnits: Set<UInt16>
+    /// The letters of the letters-only rule.
+    let upperUnits: Set<UInt16>
+    let lowerUnits: Set<UInt16>
+    /// What closes a bracketed label (`【パスワード】`).
+    let closingBracketUnits: Set<UInt16>
+    let valueRanges: [[UInt32]]
     let whitespaceRanges: [[UInt32]]
     let controlRanges: [[UInt32]]
 
@@ -47,6 +53,10 @@ struct PrivacyPasswordDetector {
         lineBreakUnits = Set(config.detection.lineBreaks.utf16)
         let code = config.detection.code
         digitUnits = Set(code.digits.utf16)
+        upperUnits = Set(code.upperCaseLetters.utf16)
+        lowerUnits = Set(code.lowerCaseLetters.utf16)
+        closingBracketUnits = Set(password.bracketPairs.map { Array($0.utf16)[1] })
+        valueRanges = password.valueRanges
         numberMarkUnits = Set((code.numberSeparators + code.currencySymbols + code.splitCharacters).utf16)
         whitespaceRanges = config.detection.whitespaceRanges
         controlRanges = config.detection.candidateEndRanges
@@ -56,8 +66,8 @@ struct PrivacyPasswordDetector {
     /// value). A label inside one of `codeCues` is not a label; nothing touching a `blocked` unit is a value.
     func find(in units: [UInt16], text: PrivacyScalarText, codeCues: [Range<Int>], blocked: [Bool]) -> [(span: Range<Int>, evidence: Range<Int>)] {
         let lines = Lines(units: units, isBreak: { lineBreakUnits.contains($0) }, isClean: { isSpace($0) || borderUnits.contains($0) },
-                          isRunEnd: { isWhitespace($0) || isControl($0) }, isBorder: { borderUnits.contains($0) },
-                          isDigit: Self.isASCIIDigit, blocked: blocked, brackets: brackets)
+                          isRunEnd: { !PrivacyScalarRanges.contains(valueRanges, UInt32($0)) || isWhitespace($0) || isControl($0) },
+                          isBorder: { borderUnits.contains($0) }, isDigit: { digitUnits.contains($0) }, blocked: blocked, brackets: brackets)
         var wordEnd: [Int: Int] = [:]
         for match in separatorWords.matches(in: text) { wordEnd[match.range.lowerBound] = max(wordEnd[match.range.lowerBound] ?? 0, match.range.upperBound) }
         // Code cues by start; a label inside a longer one is part of it (`one-time password`), while a label that
@@ -75,7 +85,8 @@ struct PrivacyPasswordDetector {
         var found: [(span: Range<Int>, evidence: Range<Int>)] = []
         for match in labels.matches(in: text) {
             let label = match.range
-            // Inside a longer cue: one starting earlier reaches its end, or one starting with it ends later.
+            // Inside a longer cue: one starting earlier reaches its end, or one starting with it ends later (for a
+            // configured cue that begins with a label; none does today).
             if reachBefore[label.lowerBound] >= label.upperBound || cueEnd[label.lowerBound] > label.upperBound { continue }
             let onlySeparator = separatorOnly.contains(match.word)
             guard let value = afterSeparator(label, onlySeparator: onlySeparator, in: units, lines: lines, wordEnd: wordEnd)
@@ -93,7 +104,11 @@ struct PrivacyPasswordDetector {
     /// takes only a separator character directly after it.
     private func afterSeparator(_ label: Range<Int>, onlySeparator: Bool, in units: [UInt16], lines: Lines, wordEnd: [Int: Int]) -> Range<Int>? {
         var index = onlySeparator ? label.upperBound : skipSpaces(from: label.upperBound, in: units)
-        if index < units.count, separatorUnits.contains(units[index]) {
+        if !onlySeparator, label.upperBound < units.count, closingBracketUnits.contains(units[label.upperBound]) {
+            // A bracketed label (`【パスワード】 X`, `[Password] X`), with or without a separator after it.
+            index = skipSpaces(from: label.upperBound + 1, in: units)
+            if index < units.count, separatorUnits.contains(units[index]) { index += 1 }
+        } else if index < units.count, separatorUnits.contains(units[index]) {
             index += 1
         } else if !onlySeparator, let end = wordEnd[index] {
             // The word's own boundary keeps it apart from the label (`passwordis` holds no word).
@@ -175,8 +190,8 @@ struct PrivacyPasswordDetector {
         if characters.count >= password.minimumLength, lines.holdsDigit(value.lowerBound..<min(value.upperBound, value.lowerBound + password.digitWithin)) { return value }
         // A generated mixed-case letters-only value.
         let afterFirst = characters.dropFirst()
-        if characters.count >= password.lettersOnlyMinimum, characters.allSatisfy(Self.isASCIILetter),
-           characters.contains(where: Self.isASCIILower), afterFirst.contains(where: Self.isASCIIUpper) { return value }
+        if characters.count >= password.lettersOnlyMinimum, characters.allSatisfy({ upperUnits.contains($0) || lowerUnits.contains($0) }),
+           characters.contains(where: lowerUnits.contains), afterFirst.contains(where: upperUnits.contains) { return value }
         return nil
     }
 
@@ -201,11 +216,6 @@ struct PrivacyPasswordDetector {
         while index < units.count, isSpace(units[index]) { index += 1 }
         return index
     }
-
-    static func isASCIIDigit(_ unit: UInt16) -> Bool { (0x30...0x39).contains(unit) }
-    static func isASCIIUpper(_ unit: UInt16) -> Bool { (0x41...0x5A).contains(unit) }
-    static func isASCIILower(_ unit: UInt16) -> Bool { (0x61...0x7A).contains(unit) }
-    static func isASCIILetter(_ unit: UInt16) -> Bool { isASCIIUpper(unit) || isASCIILower(unit) }
 
     /// What the rules read about a text, computed once so each label costs constant time beyond its value's checks:
     /// where each line starts and ends, whether the line is only spaces and cell borders before or after an offset,

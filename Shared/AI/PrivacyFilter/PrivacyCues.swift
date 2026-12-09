@@ -54,6 +54,8 @@ struct PrivacyCues {
         return String(scalars)
     }
 
+    /// The word boundary is ASCII letters and digits by design: every app's matcher writes the same test, where a
+    /// regular-expression `\b` differs between engines.
     static func isASCIIWordCharacter(_ value: UInt32) -> Bool {
         (value >= 0x30 && value <= 0x39) || (value >= 0x41 && value <= 0x5A) || (value >= 0x61 && value <= 0x7A)
     }
