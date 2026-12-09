@@ -165,7 +165,8 @@ same vectors. Never edit by hand.
 app runs the same bytes against the same config (`Shared/AI/PrivacyFilter/privacy-filter-config.json`, whose SHA-256
 the file records). It holds the character deletion before detection, the link site rule, the placeholder spellings,
 the answer check (exact matches and leftovers) and detection of links, one-time codes and passwords (each input
-goes through the deletion, then detection; cases that must stay visible have no detections; every hidden span is marked by hand, and its offsets are in the text after deletion). Offsets are UTF-16 code units. Expected sites were computed with
+goes through the deletion, then detection; cases that must stay visible have no detections; `htmlDetection` holds
+HTML that each app runs through its own converter, then the deletion and detection, checking kinds and originals; every hidden span is marked by hand, and its offsets are in the text after deletion). Offsets are UTF-16 code units. Expected sites were computed with
 an encoder independent of the app's, following [RFC 3492 (Punycode)](https://www.rfc-editor.org/rfc/rfc3492). Hosts
 are `example` names and IANA's reserved test names ([IANA reserved domains](https://www.iana.org/domains/reserved)).
 A Swift string cannot hold an unpaired surrogate, so the iOS test works out its own expected output for those deletion

@@ -1,5 +1,5 @@
 {
- "configSHA256": "32ccbffee44c5d98970a0a9f013283233b2784c9ba525e0851f96e7ce6ddb006",
+ "configSHA256": "e9a319025490c1f5143ded83ccb4dba77d78afce8b3a9b5b6e9ce79b364df46b",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -8478,6 +8478,326 @@
    ]
   },
   {
+   "name": "a separator after Japanese brackets",
+   "input": "【パスワード】：Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      8,
+      17
+     ],
+     "evidence": [
+      1,
+      17
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a separator after square brackets",
+   "input": "[Password]: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      12,
+      21
+     ],
+     "evidence": [
+      1,
+      21
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "pass at a line end stays",
+   "input": "Season pass\nAB12CD34",
+   "detections": []
+  },
+  {
+   "name": "pass in brackets stays",
+   "input": "[Pass] AB12CD34",
+   "detections": []
+  },
+  {
+   "name": "a password alone on the next line without its period",
+   "input": "Password:\nXk7mQ2pL9.",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      19
+     ],
+     "evidence": [
+      0,
+      19
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a value longer than the cap alone on the next line",
+   "input": "Token:\na1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      7,
+      519
+     ],
+     "evidence": [
+      0,
+      519
+     ],
+     "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+     "site": null,
+     "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+    }
+   ]
+  },
+  {
+   "name": "a value longer than the cap in a row",
+   "input": "| API key | a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 |",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      12,
+      524
+     ],
+     "evidence": [
+      2,
+      524
+     ],
+     "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+     "site": null,
+     "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+    }
+   ]
+  },
+  {
+   "name": "a Spanish clave",
+   "input": "Tu clave temporal es: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      22,
+      31
+     ],
+     "evidence": [
+      3,
+      31
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a Spanish verification key cue",
+   "input": "Clave de verificación: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      23,
+      29
+     ],
+     "evidence": [
+      0,
+      29
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "an all-caps Turkish label",
+   "input": "ŞİFRENİZ: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      19
+     ],
+     "evidence": [
+      0,
+      19
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a Japanese PIN cue",
+   "input": "暗証番号：4821",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      5,
+      9
+     ],
+     "evidence": [
+      0,
+      9
+     ],
+     "original": "4821",
+     "site": null,
+     "spread": "4821"
+    }
+   ]
+  },
+  {
+   "name": "a Japanese passcode label",
+   "input": "パスコード：Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      6,
+      15
+     ],
+     "evidence": [
+      0,
+      15
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a Chinese check code cue",
+   "input": "校验码：482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      4,
+      10
+     ],
+     "evidence": [
+      0,
+      10
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a traditional Chinese verification cue",
+   "input": "認證碼：482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      4,
+      10
+     ],
+     "evidence": [
+      0,
+      10
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "PW directly before a separator",
+   "input": "Wi-Fi PW: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      19
+     ],
+     "evidence": [
+      6,
+      19
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "PW without a separator stays",
+   "input": "PW AB12CD34",
+   "detections": []
+  },
+  {
+   "name": "an amount in yen beside a code stays",
+   "input": "認証コード 482193 合計3980円",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      6,
+      12
+     ],
+     "evidence": [
+      2,
+      12
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "an amount in won beside a code cue stays",
+   "input": "인증번호 안내: 결제금액 12500원",
+   "detections": []
+  },
+  {
+   "name": "a code split by a no-break space",
+   "input": "Code: 482 193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      6,
+      13
+     ],
+     "evidence": [
+      0,
+      13
+     ],
+     "original": "482 193",
+     "site": null,
+     "spread": "482 193"
+    }
+   ]
+  },
+  {
    "name": "Markdown: a code in a hidden link's label goes with the link",
    "input": "[Your code 482193](https://example.com/verify?code=482193)",
    "detections": [
@@ -8510,6 +8830,73 @@
      "spread": "https://example.com/verify?code=482193"
     }
    ]
+  }
+ ],
+ "htmlDetection": [
+  {
+   "name": "a two-cell row",
+   "html": "<table><tr><td>Password</td><td>Xk7mQ2pL9</td></tr></table>",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a two-cell row with whitespace between cells",
+   "html": "<table><tr>\n  <td>Password</td>\n  <td>Xk7mQ2pL9</td>\n</tr></table>",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a row after a user name row",
+   "html": "<table><tr><th>Username</th><td>jdoe</td></tr><tr><th>Password</th><td>Xk7mQ2pL9</td></tr></table>",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a label and value in two div blocks",
+   "html": "<div>Temporary password</div><div>Xk7mQ2pL9</div>",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a label and value in two paragraphs",
+   "html": "<p>Temporary password</p><p>Xk7mQ2pL9</p>",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a bold label and a line break",
+   "html": "<b>Password</b><br>Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "an ordinary word in a row stays",
+   "html": "<table><tr><td>Password</td><td>required</td></tr></table>",
+   "detections": []
   }
  ]
 }

@@ -50,12 +50,24 @@ struct PrivacyFilterVectorTests {
             let input: String
             let detections: [Found]
         }
+        /// HTML through the app's converter, then detection: kinds and originals only, since each app's converter
+        /// writes its own text.
+        struct HTMLDetection: Decodable {
+            struct Found: Decodable {
+                let kind: String
+                let original: String
+            }
+            let name: String
+            let html: String
+            let detections: [Found]
+        }
         let configSHA256: String
         let deletion: [Deletion]
         let site: [Site]
         let placeholders: [Placeholder]
         let answers: [Answer]
         let detection: [Detection]
+        let htmlDetection: [HTMLDetection]
     }
 
     private final class Token {}
@@ -185,6 +197,19 @@ struct PrivacyFilterVectorTests {
             #expect(originals == expected.map(\.original), "\(vector.name)")
             #expect(sites == expected.map(\.site), "\(vector.name)")
             #expect(spreads == expected.map(\.spread), "\(vector.name)")
+        }
+    }
+
+    @Test func htmlDetection() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let detector = try PrivacyDetector(config: config)
+        let vectors = try Self.vectors().htmlDetection
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let sent = PrivacyTextDeletion.delete(from: EmailFilter.htmlToPlainText(vector.html), config: config.deletion)
+            let found = detector.detect(inSentText: sent)
+            #expect(found.map(\.kind) == vector.detections.map(\.kind), "\(vector.name)")
+            #expect(found.map(\.original) == vector.detections.map(\.original), "\(vector.name)")
         }
     }
 

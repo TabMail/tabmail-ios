@@ -65,9 +65,13 @@ struct PrivacyPasswordDetector {
     /// The passwords in `units` (scalars in `text`), each with its span (the value) and evidence (label through
     /// value). A label inside one of `codeCues` is not a label; nothing touching a `blocked` unit is a value.
     func find(in units: [UInt16], text: PrivacyScalarText, codeCues: [Range<Int>], blocked: [Bool]) -> [(span: Range<Int>, evidence: Range<Int>)] {
+        // Most text holds no label: nothing else is read.
+        let labelMatches = labels.matches(in: text)
+        guard !labelMatches.isEmpty else { return [] }
         let lines = Lines(units: units, isBreak: { lineBreakUnits.contains($0) }, isClean: { isSpace($0) || borderUnits.contains($0) },
                           isRunEnd: { !PrivacyScalarRanges.contains(valueRanges, UInt32($0)) || isWhitespace($0) || isControl($0) },
-                          isBorder: { borderUnits.contains($0) }, isDigit: { digitUnits.contains($0) }, blocked: blocked, brackets: brackets)
+                          isBorder: { borderUnits.contains($0) }, isDigit: { digitUnits.contains($0) }, isControl: { isControl($0) },
+                          blocked: blocked, brackets: brackets, quotes: quotes)
         var wordEnd: [Int: Int] = [:]
         for match in separatorWords.matches(in: text) { wordEnd[match.range.lowerBound] = max(wordEnd[match.range.lowerBound] ?? 0, match.range.upperBound) }
         // Code cues by start; a label inside a longer one is part of it (`one-time password`), while a label that
@@ -83,7 +87,7 @@ struct PrivacyPasswordDetector {
         }
 
         var found: [(span: Range<Int>, evidence: Range<Int>)] = []
-        for match in labels.matches(in: text) {
+        for match in labelMatches {
             let label = match.range
             // Inside a longer cue: one starting earlier reaches its end, or one starting with it ends later (for a
             // configured cue that begins with a label; none does today).
@@ -128,8 +132,12 @@ struct PrivacyPasswordDetector {
         let next = lines.end(of: index) + lines.breakLength(at: lines.end(of: index))
         guard next < units.count else { return nil }
         let start = skipSpaces(from: next, in: units)
-        guard start < units.count, !lineBreakUnits.contains(units[start]), let value = value(at: start, in: units, lines: lines, labelLine: nil),
-              skipSpaces(from: value.upperBound + closingLength(value, in: units), in: units) == lines.end(of: start) else { return nil }
+        guard start < units.count, !lineBreakUnits.contains(units[start]), let value = value(at: start, in: units, lines: lines, labelLine: nil) else { return nil }
+        // Alone on its line, judged from the run's own end, so a value past the cap or before its sentence's period
+        // is hidden up to the cap rather than dropped.
+        let closing = closingLength(value, in: units)
+        let after = closing > 0 ? value.upperBound + closing : min(lines.runEnd(from: start), lines.end(of: start))
+        guard skipSpaces(from: after, in: units) == lines.end(of: start) else { return nil }
         return guarded(value, in: units, lines: lines)
     }
 
@@ -142,10 +150,11 @@ struct PrivacyPasswordDetector {
         if index < lineEnd, separatorUnits.contains(units[index]) { index += 1 }
         let gapStart = index
         while index < lineEnd, isSpace(units[index]) || borderUnits.contains(units[index]) { index += 1 }
-        // The value is one run, up to a space or a cell border.
-        let end = min(lineEnd, index + password.maximumLength, lines.runEnd(from: index), lines.borderEnd(from: index))
+        // The value is one run, up to a space or a cell border, hidden up to the cap; only borders and spaces after
+        // the whole run.
+        let end = min(lineEnd, lines.runEnd(from: index), lines.borderEnd(from: index))
         guard index > gapStart, end > index, lines.isCleanAfter(end) else { return nil }
-        return guarded(index..<end, in: units, lines: lines)
+        return guarded(index..<min(end, index + password.maximumLength), in: units, lines: lines)
     }
 
     // MARK: - The value
@@ -156,14 +165,13 @@ struct PrivacyPasswordDetector {
     /// `labelLine`. Nil when empty.
     private func value(at start: Int, in units: [UInt16], lines: Lines, labelLine: Range<Int>?) -> Range<Int>? {
         let lineEnd = lines.end(of: start)
-        if let close = quotes[units[start]] {
-            var end = start + 1
-            while end < lineEnd, end - start - 1 < password.maximumLength, units[end] != close, !isControl(units[end]) { end += 1 }
+        // A quoted value: its closing quote on the line, within the cap, with no control character before it.
+        if let end = lines.quoteClose(after: start), end < lineEnd, end - start - 1 <= password.maximumLength, lines.controlEnd(from: start + 1) >= end {
             // The inside, less the spaces some languages write inside quotes (`« X »`).
             var inner = start + 1, innerEnd = end
             while inner < innerEnd, isSpace(units[inner]) { inner += 1 }
             while innerEnd > inner, isSpace(units[innerEnd - 1]) { innerEnd -= 1 }
-            if end < lineEnd, units[end] == close, innerEnd > inner { return inner..<innerEnd }
+            if innerEnd > inner { return inner..<innerEnd }
         }
         let end = min(lineEnd, start + password.maximumLength, lines.runEnd(from: start))
         guard end - start < password.maximumLength else { return start..<end }
@@ -236,9 +244,14 @@ struct PrivacyPasswordDetector {
         private let digits: [Int]
         /// blockedBefore[i]: how many units before i are blocked.
         private let blockedBefore: [Int]
+        /// The first control character at or after i.
+        private let controls: [Int]
+        /// For each opening quote, the offset of the first matching closing quote after it.
+        private let quoteCloses: [Int: Int]
 
         init(units: [UInt16], isBreak: (UInt16) -> Bool, isClean: (UInt16) -> Bool, isRunEnd: (UInt16) -> Bool,
-             isBorder: (UInt16) -> Bool, isDigit: (UInt16) -> Bool, blocked: [Bool], brackets: [(open: UInt16, close: UInt16)]) {
+             isBorder: (UInt16) -> Bool, isDigit: (UInt16) -> Bool, isControl: (UInt16) -> Bool, blocked: [Bool],
+             brackets: [(open: UInt16, close: UInt16)], quotes: [UInt16: UInt16]) {
             let count = units.count
             func nextOffsets(_ matches: (UInt16) -> Bool) -> [Int] {
                 var next = [Int](repeating: count, count: count + 1)
@@ -248,6 +261,16 @@ struct PrivacyPasswordDetector {
             runEnds = nextOffsets(isRunEnd)
             borderEnds = nextOffsets(isBorder)
             digits = nextOffsets(isDigit)
+            controls = nextOffsets(isControl)
+            // One backward pass: the nearest later closing quote of each kind, read at each opening quote.
+            var nextClose: [UInt16: Int] = [:]
+            var quoteCloses: [Int: Int] = [:]
+            let closers = Set(quotes.values)
+            for index in stride(from: count - 1, through: 0, by: -1) {
+                if let close = quotes[units[index]], let end = nextClose[close] { quoteCloses[index] = end }
+                if closers.contains(units[index]) { nextClose[units[index]] = index }
+            }
+            self.quoteCloses = quoteCloses
             var blockedBefore = [0]
             for flag in blocked { blockedBefore.append(blockedBefore[blockedBefore.count - 1] + (flag ? 1 : 0)) }
             self.blockedBefore = blockedBefore
@@ -297,6 +320,9 @@ struct PrivacyPasswordDetector {
         func runEnd(from index: Int) -> Int { runEnds[index] }
         func borderEnd(from index: Int) -> Int { borderEnds[index] }
         func holdsDigit(_ range: Range<Int>) -> Bool { digits[range.lowerBound] < range.upperBound }
+        func controlEnd(from index: Int) -> Int { controls[index] }
+        /// The closing quote after the opening one at `index`, or nil.
+        func quoteClose(after index: Int) -> Int? { quoteCloses[index] }
         func isBlocked(_ range: Range<Int>) -> Bool { blockedBefore[range.upperBound] > blockedBefore[range.lowerBound] }
         func isCleanAfter(_ index: Int) -> Bool { cleanAfter[index] }
         /// Opening minus closing brackets of pair `pair` in `range`.

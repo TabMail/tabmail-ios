@@ -6,9 +6,8 @@ import Foundation
 import Testing
 @testable import TabMail
 
-/// The pieces under detection: the reading view's map back to the sent text, the URL splitter, a table row as the
-/// HTML converter writes it, and time linear in the text on hostile input. What is hidden is pinned by the shared
-/// vectors.
+/// The pieces under detection: the reading view's map back to the sent text, the URL splitter, and time linear in
+/// the text on hostile input. What is hidden is pinned by the shared vectors, HTML through the converter included.
 struct PrivacyLinkDetectorTests {
     static func detector() throws -> PrivacyDetector {
         try PrivacyDetector(config: try PrivacyFilterConfigTests.bundledConfig())
@@ -134,25 +133,6 @@ struct PrivacyLinkDetectorTests {
         #expect(found.isEmpty)
     }
 
-    // MARK: - Converted mail
-
-    /// A two-cell table row, or a label and its value in two blocks, reaches detection as the HTML converter writes
-    /// it, with or without whitespace between the cells and after another row: the value is hidden and the label stays.
-    @Test(arguments: [
-        "<table><tr><td>Password</td><td>Xk7mQ2pL9</td></tr></table>",
-        "<table><tr>\n  <td>Password</td>\n  <td>Xk7mQ2pL9</td>\n</tr></table>",
-        "<table><tr><th>Username</th><td>jdoe</td></tr><tr><th>Password</th><td>Xk7mQ2pL9</td></tr></table>",
-        "<div>Temporary password</div><div>Xk7mQ2pL9</div>",
-        "<p>Temporary password</p><p>Xk7mQ2pL9</p>",
-        "<b>Password</b><br>Xk7mQ2pL9",
-    ])
-    func aLabelAndValueThroughTheHTMLConverterHideTheValue(_ html: String) throws {
-        let text = EmailFilter.htmlToPlainText(html)
-        let found = try Self.detector().detect(inSentText: text)
-        #expect(found.map(\.kind) == ["PASSWORD"])
-        #expect(found.map(\.original) == ["Xk7mQ2pL9"])
-    }
-
     // MARK: - Time
 
     /// Every scan is one pass: each hostile text, about 100,000 units, finishes well inside the limit (a quadratic
@@ -216,5 +196,6 @@ private let hostileTexts: [String] = {
         repeated("password: “", 10_000),
         repeated("password: 「", 10_000),
         repeated("【パスワード】", 14_000),
+        repeated("pwd:1", 20_000),
     ]
 }()
