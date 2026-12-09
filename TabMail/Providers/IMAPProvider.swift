@@ -6417,16 +6417,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
-    /// Check if a message exists in a folder by rfc822 Message-ID.
-    /// Used by backfill to distinguish a UID remap from a genuinely gone message.
-    func messageExistsInFolder(rfc822MessageId: String, folderPath: String) async throws -> Bool {
-        let uids = try await currentUIDs(rfc822MessageId: rfc822MessageId, folderPath: folderPath)
-        return !uids.isEmpty
-    }
-
     /// Resolve the CURRENT UID(s) for an rfc822 Message-ID (MessageExistenceProbe).
-    /// Same SEARCH as `messageExistsInFolder`, but returns the UIDs so the backfill
-    /// body queue can re-key a UID-remapped header instead of retrying a dead UID.
+    /// Empty means not present; the UIDs let the backfill body queue tell a gone
+    /// message from a UID remap, and re-key a remapped header instead of retrying a dead UID.
     func currentUIDs(rfc822MessageId: String, folderPath: String) async throws -> [String] {
         try await withFolderConnection(folder: folderPath) { server in
             // T5.3 PORT — `v2final:…:IMAPProvider.currentUIDs` tracks this SELECT.

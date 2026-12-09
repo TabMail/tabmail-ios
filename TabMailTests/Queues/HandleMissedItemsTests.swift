@@ -86,10 +86,6 @@ struct HandleMissedItemsTests {
             return try result.get()
         }
 
-        func messageExistsInFolder(rfc822MessageId: String, folderPath: String) async throws -> Bool {
-            let uids = try await currentUIDs(rfc822MessageId: rfc822MessageId, folderPath: folderPath)
-            return !uids.isEmpty
-        }
         func connect() async throws {}
         func disconnect() async throws {}
         func fetchFolders() async throws -> [FolderInfo] { [] }

@@ -28,7 +28,7 @@ struct IMAPProviderMoveIdempotencyTests {
         """
     }
 
-    @Test("messageExistsInFolder returns true when destination has the Message-ID")
+    @Test("currentUIDs finds the message when the folder has the Message-ID")
     func probeHit() async throws {
         let msg = FakeIMAPServer.makeMessage(uid: 1, rfc822Text: rfc822(messageId: "probe-hit-1@example.com"))
         let server = FakeIMAPServer(messages: [msg])
@@ -47,14 +47,14 @@ struct IMAPProviderMoveIdempotencyTests {
         try await provider.connect()
         defer { Task { try? await provider.disconnect() } }
 
-        let exists = try await provider.messageExistsInFolder(
+        let uids = try await provider.currentUIDs(
             rfc822MessageId: "probe-hit-1@example.com",
             folderPath: "INBOX"
         )
-        #expect(exists == true)
+        #expect(uids == ["1"])
     }
 
-    @Test("messageExistsInFolder returns false when destination does NOT have the Message-ID")
+    @Test("currentUIDs finds nothing when the folder does NOT have the Message-ID")
     func probeMiss() async throws {
         // Same server but searching for a Message-ID that doesn't exist.
         // A clean miss remains the backfill probe's confirmed-absent signal.
@@ -75,14 +75,14 @@ struct IMAPProviderMoveIdempotencyTests {
         try await provider.connect()
         defer { Task { try? await provider.disconnect() } }
 
-        let exists = try await provider.messageExistsInFolder(
+        let uids = try await provider.currentUIDs(
             rfc822MessageId: "missing@example.com",
             folderPath: "INBOX"
         )
-        #expect(exists == false)
+        #expect(uids.isEmpty)
     }
 
-    @Test("messageExistsInFolder normalizes Message-ID (caller passes bare, server stores bare)")
+    @Test("currentUIDs normalizes Message-ID (caller passes bare, server stores bare)")
     func probeNormalized() async throws {
         // currentUIDs normalizes through searchByMessageId.
         // The fake's header matcher strips angle brackets off the quoted SEARCH
@@ -106,18 +106,18 @@ struct IMAPProviderMoveIdempotencyTests {
         defer { Task { try? await provider.disconnect() } }
 
         // Bracketed form — what a caller might receive from IMAP raw headers.
-        let existsBracketed = try await provider.messageExistsInFolder(
+        let bracketed = try await provider.currentUIDs(
             rfc822MessageId: "<norm-test@example.com>",
             folderPath: "INBOX"
         )
         // Bare form — what we store in MessageHeader.rfc822MessageId per the
         // RFC 822 normalization rule.
-        let existsBare = try await provider.messageExistsInFolder(
+        let bare = try await provider.currentUIDs(
             rfc822MessageId: "norm-test@example.com",
             folderPath: "INBOX"
         )
-        #expect(existsBracketed == true)
-        #expect(existsBare == true)
+        #expect(bracketed == ["1"])
+        #expect(bare == ["1"])
     }
 
     @Test("IMAPProvider remains a MessageExistenceProbe after action RFC resolution is removed")
