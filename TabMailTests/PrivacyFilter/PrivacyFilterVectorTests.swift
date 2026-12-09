@@ -36,11 +36,26 @@ struct PrivacyFilterVectorTests {
             let exact: [[Int]]
             let unresolved: Bool
         }
+        struct Detection: Decodable {
+            struct Found: Decodable {
+                let kind: String
+                /// UTF-16 offsets in the text after deletion.
+                let span: [Int]
+                let evidence: [Int]
+                let original: String
+                let site: String?
+                let spread: String?
+            }
+            let name: String
+            let input: String
+            let detections: [Found]
+        }
         let configSHA256: String
         let deletion: [Deletion]
         let site: [Site]
         let placeholders: [Placeholder]
         let answers: [Answer]
+        let detection: [Detection]
     }
 
     private final class Token {}
@@ -147,6 +162,29 @@ struct PrivacyFilterVectorTests {
             #expect(exact == vector.exact, "\(vector.name)")
             let unresolved = check.isUnresolved(vector.answer, carried: carried, issuedTags: Set(vector.issuedTags))
             #expect(unresolved == vector.unresolved, "\(vector.name)")
+        }
+    }
+
+    /// Each input goes through the deletion, then detection: exactly the listed spans are found, as written, with
+    /// their evidence ranges, sites and spread values, and nothing else.
+    @Test func detection() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let detector = try PrivacyLinkDetector(config: config)
+        let vectors = try Self.vectors().detection
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let sent = PrivacyTextDeletion.delete(from: vector.input, config: config.deletion)
+            let found = detector.detect(inSentText: sent)
+            let kinds = found.map(\.kind), spans = found.map { [$0.span.lowerBound, $0.span.upperBound] }
+            let evidence = found.map { [$0.evidence.lowerBound, $0.evidence.upperBound] }
+            let originals = found.map(\.original), sites = found.map(\.site), spreads = found.map(\.spread)
+            let expected = vector.detections
+            #expect(kinds == expected.map(\.kind), "\(vector.name)")
+            #expect(spans == expected.map(\.span), "\(vector.name)")
+            #expect(evidence == expected.map(\.evidence), "\(vector.name)")
+            #expect(originals == expected.map(\.original), "\(vector.name)")
+            #expect(sites == expected.map(\.site), "\(vector.name)")
+            #expect(spreads == expected.map(\.spread), "\(vector.name)")
         }
     }
 

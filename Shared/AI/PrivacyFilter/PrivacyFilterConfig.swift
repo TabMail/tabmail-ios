@@ -40,12 +40,63 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let codePointRanges: [[UInt32]]
     }
 
+    struct Detection: Decodable, Equatable {
+        /// Closed code-point ranges detection reads through (Unicode's default-ignorable code points and U+FFFD),
+        /// written out so every app reads the same set whatever Unicode version its runtime carries.
+        let readThroughRanges: [[UInt32]]
+        /// Closed code-point ranges (the control characters) that end every candidate.
+        let candidateEndRanges: [[UInt32]]
+        /// Closed code-point ranges of whitespace (Unicode `White_Space`).
+        let whitespaceRanges: [[UInt32]]
+        let link: Link
+    }
+
+    struct Link: Decodable, Equatable {
+        /// The schemes of a web link, lower case.
+        let schemes: [String]
+        let mailtoScheme: String
+        /// Besides whitespace and control characters, the characters that end a link outside Markdown.
+        let endCharacters: String
+        /// What a bare link does not take at its end: the punctuation that ends its sentence.
+        let trailingPunctuation: String
+        /// Opening and closing bracket pairs: a closing one at a bare link's end is not taken unless the link opens it.
+        let bracketPairs: [String]
+        /// Query or fragment parameter names that carry a credential or an identity, lower case. A name matches as a
+        /// whole, or (for an entry of two or more characters) as one of its pieces between `wordSeparators` and at an
+        /// ASCII lower-case letter or digit followed by an upper-case one.
+        let parameterNames: [String]
+        /// Path words after which any further segment or query is private, matched as a run of whole pieces of a
+        /// segment, split as parameter names are.
+        let authWords: [String]
+        let wordSeparators: String
+        /// The characters of an identifier run.
+        let identifierCharacters: String
+        /// The identifier characters that split a run into pieces.
+        let identifierPieceSeparators: String
+        /// An identifier run at least this long with a piece holding both a letter and a digit is an identifier (so
+        /// a slug of words and numbers is not).
+        let mixedIdentifierMinimum: Int
+        let hexCharacters: String
+        /// A run of hex characters at least this long holding a digit is an identifier.
+        let hexIdentifierMinimum: Int
+        /// An email address: one `@` between a local part of these characters and two or more labels of these.
+        let emailLocalCharacters: String
+        let emailDomainCharacters: String
+        /// What separates the addresses of a `mailto:` link.
+        let mailtoAddressSeparator: String
+        /// The spellings of `&` that a link or a Markdown label is read with as `&`.
+        let ampersandEntities: [String]
+        /// What may join two letters inside a label word that stays visible (`don't`, `re-use`).
+        let labelWordJoiners: String
+    }
+
     let version: Int
     let kinds: [String]
     let siteKind: String
     let tag: Tag
     let site: Site
     let deletion: Deletion
+    let detection: Detection
 
     static let resourceName = "privacy-filter-config"
 
@@ -99,6 +150,53 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         // Every app must delete the same text, and an app that deletes by UTF-16 code unit can neither address a
         // scalar above the BMP nor tell a surrogate in a pair from an unpaired one, so a range stays below 0xD800.
         if deletion.codePointRanges.contains(where: { $0.count != 2 || $0[0] > $0[1] || $0[1] >= 0xD800 }) { return "deletion ranges" }
+        for ranges in [detection.readThroughRanges, detection.candidateEndRanges, detection.whitespaceRanges] {
+            // An empty list would silently turn its rule off.
+            if ranges.isEmpty || !Self.areScalarRanges(ranges) { return "detection ranges" }
+        }
+        // Links are scanned one UTF-16 unit at a time, so a range that ends a link must lie in the BMP.
+        if (detection.candidateEndRanges + detection.whitespaceRanges).contains(where: { $0.count == 2 && $0[1] > 0xFFFF }) { return "detection ranges" }
+        // A character read through may never be one that ends a candidate, or a link would read across a line.
+        for kept in detection.readThroughRanges {
+            for ending in detection.candidateEndRanges + detection.whitespaceRanges where kept.count == 2 && ending.count == 2 {
+                if kept[0] <= ending[1] && ending[0] <= kept[1] { return "detection ranges" }
+            }
+        }
+        let link = detection.link
+        if link.schemes.isEmpty || link.mailtoScheme.isEmpty { return "link schemes" }
+        if (link.schemes + [link.mailtoScheme]).contains(where: { $0.isEmpty || $0.contains(":") || $0.contains("/") }) { return "link schemes" }
+        // Matched against ASCII-lower-cased text, so an upper-case entry would silently match nothing.
+        if (link.schemes + [link.mailtoScheme]).contains(where: { $0 != $0.lowercased() }) { return "link schemes" }
+        // Read one UTF-16 unit per bracket: two scalars, both in the BMP.
+        if link.bracketPairs.isEmpty || link.bracketPairs.contains(where: { $0.unicodeScalars.count != 2 || $0.utf16.count != 2 }) { return "link bracket pairs" }
+        // Each set is read one UTF-16 unit per character.
+        let unitSets = [link.endCharacters, link.trailingPunctuation, link.wordSeparators, link.identifierCharacters,
+                        link.identifierPieceSeparators, link.hexCharacters, link.emailLocalCharacters, link.emailDomainCharacters,
+                        link.mailtoAddressSeparator, link.labelWordJoiners]
+        if unitSets.contains(where: { $0.unicodeScalars.contains { $0.value > 0xFFFF } }) { return "link characters" }
+        // An empty set would silently turn its rule off.
+        let required = [link.endCharacters, link.trailingPunctuation, link.wordSeparators, link.identifierPieceSeparators]
+        if required.contains(where: \.isEmpty) || link.mailtoAddressSeparator.utf16.count != 1 { return "link characters" }
+        if link.emailLocalCharacters.isEmpty || link.emailDomainCharacters.isEmpty { return "link characters" }
+        // An address run stops at `@`, which keeps the search for addresses linear.
+        if (link.emailLocalCharacters + link.emailDomainCharacters).contains("@") { return "link characters" }
+        if link.identifierCharacters.isEmpty || link.hexCharacters.isEmpty { return "link identifier characters" }
+        if !Set(link.identifierPieceSeparators).isSubset(of: Set(link.identifierCharacters)) { return "link identifier characters" }
+        if link.parameterNames.contains(where: { $0 != $0.lowercased() }) || link.authWords.contains(where: { $0 != $0.lowercased() }) { return "link names case" }
+        // An empty list would silently turn a rule off; an auth word with an empty piece would match any segment.
+        if link.parameterNames.isEmpty || link.parameterNames.contains(where: \.isEmpty) { return "link names" }
+        let separators = Set(link.wordSeparators)
+        if link.authWords.isEmpty || link.authWords.contains(where: { $0.split(omittingEmptySubsequences: false, whereSeparator: separators.contains).contains(where: \.isEmpty) }) { return "link names" }
+        if link.ampersandEntities.isEmpty || link.ampersandEntities.contains(where: { !$0.hasPrefix("&") || $0.utf16.count < 2 }) { return "link entities" }
+        if link.mixedIdentifierMinimum < 1 || link.hexIdentifierMinimum < 1 { return "link identifier minimum" }
         return nil
+    }
+
+    /// Whether every range is two scalar values in order, none of them a surrogate.
+    private static func areScalarRanges(_ ranges: [[UInt32]]) -> Bool {
+        ranges.allSatisfy { range in
+            range.count == 2 && range[0] <= range[1] && range[1] <= 0x10FFFF
+                && Unicode.Scalar(range[0]) != nil && Unicode.Scalar(range[1]) != nil && !(range[0] < 0xD800 && range[1] > 0xDFFF)
+        }
     }
 }

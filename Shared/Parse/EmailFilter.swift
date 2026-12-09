@@ -315,6 +315,36 @@ enum EmailFilter {
     /// input, so it takes a user's notes at full length.
     static func markdownPieces(_ text: String) -> [MarkdownPiece] {
         let s = Array(text.unicodeScalars)
+        var pieces: [MarkdownPiece] = []
+        var copied = 0
+        func scalars(_ range: Range<Int>) -> String {
+            var out = String.UnicodeScalarView()
+            out.append(contentsOf: s[range])
+            return String(out)
+        }
+        for link in markdownLinks(s) {
+            if copied < link.source.lowerBound { pieces.append(.text(scalars(copied..<link.source.lowerBound))) }
+            pieces.append(.link(
+                label: markdownUnescaped(s, link.label).replacingOccurrences(of: "&amp;", with: "&"),
+                destination: markdownUnescaped(s, link.destination),
+                source: scalars(link.source)))
+            copied = link.source.upperBound
+        }
+        if copied < s.count { pieces.append(.text(scalars(copied..<s.count))) }
+        return pieces
+    }
+
+    /// Where one Markdown link sits, in scalar offsets: the whole link as written, its label (between the
+    /// brackets) and its destination (between the parentheses), both still escaped.
+    struct MarkdownLinkRange: Equatable, Sendable {
+        let source: Range<Int>
+        let label: Range<Int>
+        let destination: Range<Int>
+    }
+
+    /// Every Markdown link in `s`, left to right, by the grammar `unwrapMarkdownLinks` documents. The one
+    /// scanner of that grammar: `markdownPieces` and the hidden-value filter both read it. Linear in the input.
+    static func markdownLinks(_ s: [Unicode.Scalar]) -> [MarkdownLinkRange] {
         let n = s.count
         let fail = -1
         // labelEnd[j]: index of the `]` a label scan starting at j stops on, or `fail`.
@@ -335,45 +365,33 @@ enum EmailFilter {
             }
             j -= 1
         }
-        /// The scalars in `range` with each escape pair's `\` dropped.
-        func unescaped(_ range: Range<Int>) -> String {
-            var out = String.UnicodeScalarView()
-            var i = range.lowerBound
-            while i < range.upperBound {
-                if s[i].value == 0x5C, i + 1 < range.upperBound { i += 1 }
-                out.append(s[i])
-                i += 1
-            }
-            return String(out)
-        }
-        var pieces: [MarkdownPiece] = []
-        var plain = String.UnicodeScalarView()
-        plain.reserveCapacity(n)
+        var links: [MarkdownLinkRange] = []
         var c = 0
         while c < n {
             if s[c].value == 0x5B {
                 let k = labelEnd[c + 1]
                 if k != fail, k + 1 < n, s[k + 1].value == 0x28, destEnd[k + 2] != fail {
                     let close = destEnd[k + 2]
-                    if !plain.isEmpty {
-                        pieces.append(.text(String(plain)))
-                        plain = String.UnicodeScalarView()
-                    }
-                    var source = String.UnicodeScalarView()
-                    source.append(contentsOf: s[c...close])
-                    pieces.append(.link(
-                        label: unescaped(c + 1 ..< k).replacingOccurrences(of: "&amp;", with: "&"),
-                        destination: unescaped(k + 2 ..< close),
-                        source: String(source)))
+                    links.append(MarkdownLinkRange(source: c..<(close + 1), label: (c + 1)..<k, destination: (k + 2)..<close))
                     c = close + 1
                     continue
                 }
             }
-            plain.append(s[c])
             c += 1
         }
-        if !plain.isEmpty { pieces.append(.text(String(plain))) }
-        return pieces
+        return links
+    }
+
+    /// The scalars of `s` in `range` with each escape pair's `\` dropped.
+    static func markdownUnescaped(_ s: [Unicode.Scalar], _ range: Range<Int>) -> String {
+        var out = String.UnicodeScalarView()
+        var i = range.lowerBound
+        while i < range.upperBound {
+            if s[i].value == 0x5C, i + 1 < range.upperBound { i += 1 }
+            out.append(s[i])
+            i += 1
+        }
+        return String(out)
     }
 
     /// ICU's line terminators — what `.` refuses and what `\v` matches: LF, VT, FF,
