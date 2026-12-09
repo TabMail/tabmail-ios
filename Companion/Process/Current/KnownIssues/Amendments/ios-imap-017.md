@@ -30,6 +30,10 @@ email view; chat; Move sheet; label sheet; ADR-IOS-115; ADR-IOS-049; IOS-EPOCH-0
    and records nothing. Rows from other folders act normally, but an action over several emails (a
    whole chat, one undo) is refused whole when any of them is in the reset folder. Nothing changes on screen: no flip, no relabelled card, and the view does not close
    (IOS-EPOCH-001 D6(a): no dialog, no toast). Reopening the email reads it again and acts normally.
+   One exception on screen: when the email view re-reads the opened email (its first load or body poll
+   after a body fetch, or pull to refresh) and finds a different email stored under its id, the view
+   shows the email as gone, and Retry keeps it gone unless that email has no Message-ID, which opens
+   with its mark-read refused (ADR-IOS-049, #1507).
 2. **A list row loaded by an incremental read** (older mail on scroll, an Undo re-insert, a staged
    arrival, an AI refresh) after a reset, but before the list's next full read, refuses the same way
    until that read. Incremental reads never raise the list's stamp, and each gesture carries the
