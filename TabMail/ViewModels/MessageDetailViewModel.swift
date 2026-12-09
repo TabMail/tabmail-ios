@@ -515,7 +515,10 @@ final class MessageDetailViewModel {
     /// `nil` — no witness, or an opener that has none to give — keeps today's
     /// behaviour exactly; see `ExpectedMessageIdentity` for why that population
     /// must fail open.
-    private let openIdentity: ExpectedMessageIdentity?
+    /// Set at init from the opener; a re-read refusal (`rereadAdmits`) sets it to
+    /// the shown email's witness, so Retry and the mark-read refuse the other
+    /// email as a witnessed open's do (#1507).
+    private var openIdentity: ExpectedMessageIdentity?
 
     /// Whether `header` may receive this open's durable mark-read. True whenever
     /// no witness was carried (fail open, by design) or the witness still agrees.
@@ -1335,14 +1338,18 @@ final class MessageDetailViewModel {
     /// different email can be stored there, and the body these re-reads publish
     /// with it was fetched under that id too, so it is that email's body. The
     /// caller then shows the open as gone (`refuseOpen`); opening it again from the
-    /// list recovers. The shown email's witness is checked only against a row with
-    /// its own id: a reset re-seats the same id, while a different id is a row the
-    /// view followed through a move, whose epoch belongs to another folder and
-    /// proves nothing. No shown email, or one with no witness, never refuses.
+    /// list recovers. On a refusal by the shown email's witness, that witness
+    /// becomes the open's (`openIdentity`), so Retry, which no longer holds the
+    /// shown email, refuses the other email through `openAdmits` as well. The same
+    /// check covers pull to refresh's cross-folder fallback: on IMAP the provider id
+    /// is the UID, so a row found under that id in another folder is a different
+    /// email, while a move the view followed re-keyed `message` and re-reads under
+    /// its new id. No shown email, or one with no witness, never refuses.
     private func rereadAdmits(_ header: MessageHeader) -> Bool {
         guard openAdmits(header) else { return false }
-        guard let held = message, held.id == header.id else { return true }
+        guard let held = message else { return true }
         if storedRowIsShownMessage(held: held, stored: header) { return true }
+        openIdentity = ExpectedMessageIdentity(header: held)
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[DetailRender] re-read REFUSED the open \(header.id.prefix(40)): the row stored under its id is a different message than the one shown (#1507)")
         }
