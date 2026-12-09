@@ -1,5 +1,5 @@
 {
- "configSHA256": "6515b7179f4f39bd37c81ecb3ce411efc5e77a22748f641df83d3944db54a452",
+ "configSHA256": "c59dfb59b6ebd15bee49fae16486481e48a0a5dfa3ce4e7d11ec143e277b1914",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -6005,6 +6005,945 @@
      "original": "https://click.example.net/r?url=https://example.com/verify?code=482193",
      "site": "example.net",
      "spread": "https://click.example.net/r?url=https://example.com/verify?code=482193"
+    }
+   ]
+  },
+  {
+   "name": "a code after its cue",
+   "input": "Your verification code is 482193.",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      26,
+      32
+     ],
+     "evidence": [
+      18,
+      32
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a code split by a space",
+   "input": "Code: 482 193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      6,
+      13
+     ],
+     "evidence": [
+      0,
+      13
+     ],
+     "original": "482 193",
+     "site": null,
+     "spread": "482 193"
+    }
+   ]
+  },
+  {
+   "name": "a code split by a hyphen",
+   "input": "Code: 482-193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      6,
+      13
+     ],
+     "evidence": [
+      0,
+      13
+     ],
+     "original": "482-193",
+     "site": null,
+     "spread": "482-193"
+    }
+   ]
+  },
+  {
+   "name": "a code split after two digits",
+   "input": "Code: 12 345678",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      6,
+      15
+     ],
+     "evidence": [
+      0,
+      15
+     ],
+     "original": "12 345678",
+     "site": null,
+     "spread": "12 345678"
+    }
+   ]
+  },
+  {
+   "name": "a code of upper-case letters and digits, nearest cue on a tie is the earlier",
+   "input": "Your sign-in code: X7K9P2",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      19,
+      25
+     ],
+     "evidence": [
+      5,
+      25
+     ],
+     "original": "X7K9P2",
+     "site": null,
+     "spread": "X7K9P2"
+    }
+   ]
+  },
+  {
+   "name": "a code of eight letters and digits",
+   "input": "OTP: AB12CD34",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      5,
+      13
+     ],
+     "evidence": [
+      0,
+      13
+     ],
+     "original": "AB12CD34",
+     "site": null,
+     "spread": "AB12CD34"
+    }
+   ]
+  },
+  {
+   "name": "a code before its cue",
+   "input": "482193 is your login code",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      0,
+      6
+     ],
+     "evidence": [
+      0,
+      25
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a cue on an earlier line",
+   "input": "Your one-time code:\n\n482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      21,
+      27
+     ],
+     "evidence": [
+      14,
+      27
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a cue word of upper-case letters does not join the code",
+   "input": "PIN 1234",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      4,
+      8
+     ],
+     "evidence": [
+      0,
+      8
+     ],
+     "original": "1234",
+     "site": null,
+     "spread": "1234"
+    }
+   ]
+  },
+  {
+   "name": "an all-caps sentence does not join the code",
+   "input": "YOUR CODE IS 123456",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      13,
+      19
+     ],
+     "evidence": [
+      5,
+      19
+     ],
+     "original": "123456",
+     "site": null,
+     "spread": "123456"
+    }
+   ]
+  },
+  {
+   "name": "a letter prefix without a digit stays",
+   "input": "code G-123456",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      7,
+      13
+     ],
+     "evidence": [
+      0,
+      13
+     ],
+     "original": "123456",
+     "site": null,
+     "spread": "123456"
+    }
+   ]
+  },
+  {
+   "name": "a code split by an invisible character",
+   "input": "code 48​2193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      5,
+      12
+     ],
+     "evidence": [
+      0,
+      12
+     ],
+     "original": "48​2193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a cue in a script written without spaces",
+   "input": "認証コード：482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      6,
+      12
+     ],
+     "evidence": [
+      2,
+      12
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a code beside a kept link whose digits stay with the link",
+   "input": "Code 482193 https://example.com/help/2024",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      5,
+      11
+     ],
+     "evidence": [
+      0,
+      11
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a one-time password label is a code cue",
+   "input": "Your one-time password: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      24,
+      30
+     ],
+     "evidence": [
+      5,
+      30
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a time is not a code",
+   "input": "Your code expires at 10:30 PM",
+   "detections": []
+  },
+  {
+   "name": "an amount with a currency sign is not a code",
+   "input": "Confirm your payment of $1250 today",
+   "detections": []
+  },
+  {
+   "name": "an amount with a decimal point is not a code",
+   "input": "Confirm the amount 1250.00 before paying",
+   "detections": []
+  },
+  {
+   "name": "a year is not a code",
+   "input": "Confirm your 2024 tax statement",
+   "detections": []
+  },
+  {
+   "name": "a date with hyphens is not a code",
+   "input": "Verification on 2024-12-09",
+   "detections": []
+  },
+  {
+   "name": "a date with slashes is not a code",
+   "input": "Verification on 09/12/2024",
+   "detections": []
+  },
+  {
+   "name": "a card number is not a code",
+   "input": "Card 4111 1111 1111 1111 verification",
+   "detections": []
+  },
+  {
+   "name": "a longer number is not a code",
+   "input": "Account 123456789 confirm",
+   "detections": []
+  },
+  {
+   "name": "a version number is not a code",
+   "input": "Verify app version 1.2.3456",
+   "detections": []
+  },
+  {
+   "name": "digits inside a kept link are not a code",
+   "input": "Code: https://example.com/a/482193",
+   "detections": []
+  },
+  {
+   "name": "an app identifier is not a code",
+   "input": "unique_id: 482193\nsubject: Your verification code",
+   "detections": []
+  },
+  {
+   "name": "a Markdown destination is not a code",
+   "input": "[Email](482193) has your verification code",
+   "detections": []
+  },
+  {
+   "name": "placeholder-shaped text is not a code",
+   "input": "Your code is [CODE_h318h]",
+   "detections": []
+  },
+  {
+   "name": "a number without a cue is not a code",
+   "input": "Order 482193 shipped",
+   "detections": []
+  },
+  {
+   "name": "a cue beyond the window is not a code's",
+   "input": "Your code arrives in a separate message. Thanks for your order. Thanks for your order. Thanks for your order. Thanks for your order. Order 482193 shipped.",
+   "detections": []
+  },
+  {
+   "name": "lower-case letters and digits are not a code",
+   "input": "code: x7k9p2",
+   "detections": []
+  },
+  {
+   "name": "an identifier joined by an underscore is not a code",
+   "input": "verification_code_482193",
+   "detections": []
+  },
+  {
+   "name": "a password after a colon",
+   "input": "Password: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      19
+     ],
+     "evidence": [
+      0,
+      19
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password after is, without the sentence's period",
+   "input": "Your password is Xk7mQ2pL9.",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      17,
+      26
+     ],
+     "evidence": [
+      5,
+      26
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password without the comma after it",
+   "input": "Password: Xk7mQ2pL9, then sign in",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      19
+     ],
+     "evidence": [
+      0,
+      19
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a quoted password is the text inside the quotes",
+   "input": "Password: \"Xk 7mQ2\"",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      11,
+      18
+     ],
+     "evidence": [
+      0,
+      18
+     ],
+     "original": "Xk 7mQ2",
+     "site": null,
+     "spread": "Xk 7mQ2"
+    }
+   ]
+  },
+  {
+   "name": "a credential in backticks",
+   "input": "token: `a1b2c3d4e5`",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      8,
+      18
+     ],
+     "evidence": [
+      0,
+      18
+     ],
+     "original": "a1b2c3d4e5",
+     "site": null,
+     "spread": "a1b2c3d4e5"
+    }
+   ]
+  },
+  {
+   "name": "a password alone on the next line",
+   "input": "Temporary password:\nXk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      20,
+      29
+     ],
+     "evidence": [
+      0,
+      29
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password in a row with spaces",
+   "input": "| Password | Xk7mQ2pL9 |",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      13,
+      22
+     ],
+     "evidence": [
+      2,
+      22
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password in a compact row",
+   "input": "|Password|Xk7mQ2pL9|",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      19
+     ],
+     "evidence": [
+      1,
+      19
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password in a row with a colon in the label cell",
+   "input": "| Password: | Xk7mQ2pL9 |",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      14,
+      23
+     ],
+     "evidence": [
+      2,
+      23
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password in a row after a tab",
+   "input": "Password\tXk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      9,
+      18
+     ],
+     "evidence": [
+      0,
+      18
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password in a table after a user name row",
+   "input": "| Username | jdoe |\n| Password | Xk7mQ2pL9 |",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      33,
+      42
+     ],
+     "evidence": [
+      22,
+      42
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a generated mixed-case letters-only password",
+   "input": "Password: kQwZpLmRtVxB",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      22
+     ],
+     "evidence": [
+      0,
+      22
+     ],
+     "original": "kQwZpLmRtVxB",
+     "site": null,
+     "spread": "kQwZpLmRtVxB"
+    }
+   ]
+  },
+  {
+   "name": "a credential after an equals sign",
+   "input": "api_key=a8f3c2e9d1b7",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      8,
+      20
+     ],
+     "evidence": [
+      0,
+      20
+     ],
+     "original": "a8f3c2e9d1b7",
+     "site": null,
+     "spread": "a8f3c2e9d1b7"
+    }
+   ]
+  },
+  {
+   "name": "a password under a German label",
+   "input": "Passwort: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      19
+     ],
+     "evidence": [
+      0,
+      19
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password under a Japanese label",
+   "input": "パスワード：Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      6,
+      15
+     ],
+     "evidence": [
+      0,
+      15
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password without a bracket opened before its label",
+   "input": "(password: Xk7mQ2pL9)",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      11,
+      20
+     ],
+     "evidence": [
+      1,
+      20
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password holding a quote and a backslash",
+   "input": "Password: Xk7\"mQ2\\p",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      19
+     ],
+     "evidence": [
+      0,
+      19
+     ],
+     "original": "Xk7\"mQ2\\p",
+     "site": null,
+     "spread": "Xk7\"mQ2\\p"
+    }
+   ]
+  },
+  {
+   "name": "pass directly before a separator",
+   "input": "Pass: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      6,
+      15
+     ],
+     "evidence": [
+      0,
+      15
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password split by an invisible character",
+   "input": "Your new password: Xk7m​Q2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      19,
+      29
+     ],
+     "evidence": [
+      9,
+      29
+     ],
+     "original": "Xk7m​Q2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a password and a code cue on one value: the password",
+   "input": "verification token: 483920",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      20,
+      26
+     ],
+     "evidence": [
+      13,
+      26
+     ],
+     "original": "483920",
+     "site": null,
+     "spread": "483920"
+    }
+   ]
+  },
+  {
+   "name": "a code inside a longer password: the password",
+   "input": "Your code and password: Q-482193",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      24,
+      32
+     ],
+     "evidence": [
+      14,
+      32
+     ],
+     "original": "Q-482193",
+     "site": null,
+     "spread": "Q-482193"
+    }
+   ]
+  },
+  {
+   "name": "an ordinary word after a password label stays",
+   "input": "Password: required",
+   "detections": []
+  },
+  {
+   "name": "a sentence about a password stays",
+   "input": "Your password is still valid",
+   "detections": []
+  },
+  {
+   "name": "a short letters-only value stays",
+   "input": "Password: NotRequired",
+   "detections": []
+  },
+  {
+   "name": "a hyphenated word in a password row stays",
+   "input": "Password Self-Service",
+   "detections": []
+  },
+  {
+   "name": "an all-caps sentence after was stays",
+   "input": "PASSWORD WAS CHANGED",
+   "detections": []
+  },
+  {
+   "name": "an all-caps heading stays",
+   "input": "PASSWORD REQUIREMENTS",
+   "detections": []
+  },
+  {
+   "name": "a capitalized word stays",
+   "input": "Password: Confidential",
+   "detections": []
+  },
+  {
+   "name": "an all-caps word stays",
+   "input": "Password: REQUIREMENTS",
+   "detections": []
+  },
+  {
+   "name": "letters outside ASCII are not the letters-only rule's",
+   "input": "Kennwort: ÜberraschungsParty",
+   "detections": []
+  },
+  {
+   "name": "a masked password stays",
+   "input": "Password: ********",
+   "detections": []
+  },
+  {
+   "name": "masking dots stay",
+   "input": "Password: •••••••",
+   "detections": []
+  },
+  {
+   "name": "a short value stays",
+   "input": "Password: v1.2",
+   "detections": []
+  },
+  {
+   "name": "a link after a password label is the link's",
+   "input": "Password: https://example.com/reset",
+   "detections": []
+  },
+  {
+   "name": "placeholder-shaped text after a password label stays",
+   "input": "Password: [PASSWORD_w8v2n]",
+   "detections": []
+  },
+  {
+   "name": "a time after a password label stays",
+   "input": "Password: 10:30",
+   "detections": []
+  },
+  {
+   "name": "an amount after a password label stays",
+   "input": "Password: $1250.00",
+   "detections": []
+  },
+  {
+   "name": "a date after a password label stays",
+   "input": "Password: 2024-12-09",
+   "detections": []
+  },
+  {
+   "name": "pass is not a row label",
+   "input": "| pass | AC8417 |",
+   "detections": []
+  },
+  {
+   "name": "pass needs a separator directly after it",
+   "input": "Your pass is AC8417",
+   "detections": []
+  },
+  {
+   "name": "a password rule in prose stays",
+   "input": "Your password must be at least 8 characters",
+   "detections": []
+  },
+  {
+   "name": "Markdown: a code in a hidden link's label goes with the link",
+   "input": "[Your code 482193](https://example.com/verify?code=482193)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      11,
+      17
+     ],
+     "evidence": [
+      0,
+      58
+     ],
+     "original": "482193",
+     "site": "example.com",
+     "spread": null
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      19,
+      57
+     ],
+     "evidence": [
+      0,
+      58
+     ],
+     "original": "https://example.com/verify?code=482193",
+     "site": "example.com",
+     "spread": "https://example.com/verify?code=482193"
     }
    ]
   }

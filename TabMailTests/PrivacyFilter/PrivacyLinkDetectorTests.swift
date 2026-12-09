@@ -6,11 +6,12 @@ import Foundation
 import Testing
 @testable import TabMail
 
-/// The pieces under link detection: the reading view's map back to the sent text, the URL splitter, and time linear
-/// in the text on hostile input. What is hidden is pinned by the shared vectors.
+/// The pieces under detection: the reading view's map back to the sent text, the URL splitter, a table row as the
+/// HTML converter writes it, and time linear in the text on hostile input. What is hidden is pinned by the shared
+/// vectors.
 struct PrivacyLinkDetectorTests {
-    static func detector() throws -> PrivacyLinkDetector {
-        try PrivacyLinkDetector(config: try PrivacyFilterConfigTests.bundledConfig())
+    static func detector() throws -> PrivacyDetector {
+        try PrivacyDetector(config: try PrivacyFilterConfigTests.bundledConfig())
     }
 
     // MARK: - Reading view
@@ -133,6 +134,22 @@ struct PrivacyLinkDetectorTests {
         #expect(found.isEmpty)
     }
 
+    // MARK: - Converted mail
+
+    /// A two-cell table row reaches detection as the HTML converter writes it, with or without whitespace between
+    /// the cells and after another row: the value is hidden and the label stays.
+    @Test(arguments: [
+        "<table><tr><td>Password</td><td>Xk7mQ2pL9</td></tr></table>",
+        "<table><tr>\n  <td>Password</td>\n  <td>Xk7mQ2pL9</td>\n</tr></table>",
+        "<table><tr><th>Username</th><td>jdoe</td></tr><tr><th>Password</th><td>Xk7mQ2pL9</td></tr></table>",
+    ])
+    func aTableRowThroughTheHTMLConverterHidesItsValue(_ html: String) throws {
+        let text = EmailFilter.htmlToPlainText(html)
+        let found = try Self.detector().detect(inSentText: text)
+        #expect(found.map(\.kind) == ["PASSWORD"])
+        #expect(found.map(\.original) == ["Xk7mQ2pL9"])
+    }
+
     // MARK: - Time
 
     /// Every scan is one pass: each hostile text, about 100,000 units, finishes well inside the limit (a quadratic
@@ -174,5 +191,18 @@ private let hostileTexts: [String] = {
         "[" + repeated("https://a.example/?t=1 ", 4_300) + "](https://example.com/x?token=1)",
         "https://example.com/?r=" + repeated("a@b.", 25_000),
         "[" + repeated("https://a.example/?t=1 ", 4_300) + "](https://example.com/x)",
+        repeated("1 ", 50_000),
+        repeated("1-", 50_000),
+        repeated("code 482193 ", 8_300),
+        repeated("pin ", 25_000),
+        repeated("unique_id", 11_000),
+        repeated("password:", 11_000),
+        repeated("password ", 11_000),
+        "(" + repeated("password: Xk7mQ2) ", 5_500),
+        repeated("| password | ", 8_300),
+        repeated("password: \"", 9_000),
+        repeated("password:\n", 10_000),
+        "password: " + repeated("a1", 50_000),
+        repeated("token: AbcdefghijkLmn ", 4_500),
     ]
 }()

@@ -169,7 +169,7 @@ struct PrivacyFilterVectorTests {
     /// their evidence ranges, sites and spread values, and nothing else.
     @Test func detection() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
-        let detector = try PrivacyLinkDetector(config: config)
+        let detector = try PrivacyDetector(config: config)
         let vectors = try Self.vectors().detection
         #expect(!vectors.isEmpty)
         for vector in vectors {
