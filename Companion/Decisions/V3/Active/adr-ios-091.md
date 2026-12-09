@@ -833,3 +833,18 @@ restores them only when it expands. For a reply or forward opened without an exp
 disabled while the gate is on, like the fields and the attachment controls, so it never shows or keeps
 another message's chat under a provisional key, and its first expansion restores the bound draft's
 history. A prepared open (#309) binds its own key from the start and keeps its pill as before.
+
+### A saved row that replies to another email is not bound either (#1602, 2026-12-09)
+
+An email without a Message-ID is keyed by its UID (`stableId == messageId`), so after a UIDVALIDITY
+reset a different email can take the old email's per-email key, and Reply on it opened the old email's
+saved draft. Send was already refused for the mismatched parent; the compose still showed the old words.
+
+**Decision.** `ComposeDraftKey.resolve` takes the email itself and also reads the saved row at the
+per-email key (one primary-key read in the same read, owner-approved 2026-12-08). When the row's stored
+parent is proven to be another email (`Draft.replyTargetAddressVerdict` is `.mismatch` against the email's
+provider id and epoch), the compose takes a key of its own, exactly as for a held row, and the old draft
+stays in Drafts. Only a key built from the email's own address is checked: a Message-ID key names the same
+email in any folder, so a different UID there is that email after a move. An unknown stored address or
+epoch is no proof and keeps the key. The parent-key formula moved from `ComposeView` to
+`ComposeDraftKey.parentKey(of:)`.
