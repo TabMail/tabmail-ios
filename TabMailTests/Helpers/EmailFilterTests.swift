@@ -161,6 +161,19 @@ struct EmailFilterTests {
         #expect(joined == text)
     }
 
+    @Test("markdownLinks gives each link's whole, label and destination ranges in scalar offsets")
+    func markdownLinkRanges() {
+        let text = "é [a\\]b](https://example.com/\\(1\\)) x [c](d)"
+        let scalars = Array(text.unicodeScalars)
+        let links = EmailFilter.markdownLinks(scalars)
+        #expect(links == [
+            EmailFilter.MarkdownLinkRange(source: 2..<35, label: 3..<7, destination: 9..<34),
+            EmailFilter.MarkdownLinkRange(source: 38..<44, label: 39..<40, destination: 42..<43),
+        ])
+        #expect(EmailFilter.markdownUnescaped(scalars, 3..<7) == "a]b")
+        #expect(EmailFilter.markdownUnescaped(scalars, 9..<34) == "https://example.com/(1)")
+    }
+
     @Test("snippetFromPlainText rejects whitespace, a trailing backslash, or an escaped newline inside a link")
     func snippetKeepsMalformedLinks() {
         // Prose that merely looks like a link — the destination has a space
