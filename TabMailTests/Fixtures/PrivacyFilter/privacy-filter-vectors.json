@@ -1,5 +1,5 @@
 {
- "configSHA256": "9f4412bab4c37084b7d7df739e3c8ac118be223a24aeb298f03722280a6fea82",
+ "configSHA256": "5433962a8bfe97ffbf38ccb7004e31a4ea6dc4983a26fc611c388def00d0e19d",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -7621,6 +7621,541 @@
      "spread": "9302"
     }
    ]
+  },
+  {
+   "name": "a Swedish code cue",
+   "input": "Din verifieringskod är 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      23,
+      29
+     ],
+     "evidence": [
+      4,
+      29
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Russian code cue",
+   "input": "Ваш код подтверждения: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      23,
+      29
+     ],
+     "evidence": [
+      4,
+      29
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Dutch code cue",
+   "input": "Je verificatiecode is 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      22,
+      28
+     ],
+     "evidence": [
+      3,
+      28
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Polish code cue",
+   "input": "Twój kod weryfikacyjny to 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      26,
+      32
+     ],
+     "evidence": [
+      5,
+      32
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Turkish code cue",
+   "input": "Doğrulama kodunuz: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      19,
+      25
+     ],
+     "evidence": [
+      10,
+      25
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Finnish code cue",
+   "input": "Vahvistuskoodi: 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      16,
+      22
+     ],
+     "evidence": [
+      0,
+      22
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Korean code cue written without a space",
+   "input": "인증코드 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      5,
+      11
+     ],
+     "evidence": [
+      0,
+      11
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a Japanese one-time password cue",
+   "input": "ワンタイムパスワード：4821",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      11,
+      15
+     ],
+     "evidence": [
+      0,
+      15
+     ],
+     "original": "4821",
+     "site": null,
+     "spread": "4821"
+    }
+   ]
+  },
+  {
+   "name": "a Chinese one-time password cue",
+   "input": "动态密码：4821",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      5,
+      9
+     ],
+     "evidence": [
+      0,
+      9
+     ],
+     "original": "4821",
+     "site": null,
+     "spread": "4821"
+    }
+   ]
+  },
+  {
+   "name": "cash on delivery is not a code cue",
+   "input": "Order 4821, pay COD",
+   "detections": []
+  },
+  {
+   "name": "a French label with its adjective after",
+   "input": "Votre mot de passe temporaire : Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      32,
+      41
+     ],
+     "evidence": [
+      6,
+      41
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a Spanish label with its adjective after",
+   "input": "Tu contraseña temporal es: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      27,
+      36
+     ],
+     "evidence": [
+      3,
+      36
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "an Italian label with its adjective after",
+   "input": "La password temporanea è: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      26,
+      35
+     ],
+     "evidence": [
+      3,
+      35
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a German compound label",
+   "input": "Ihr Initialpasswort lautet: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      28,
+      37
+     ],
+     "evidence": [
+      4,
+      37
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "Polish to",
+   "input": "Twoje hasło to: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      16,
+      25
+     ],
+     "evidence": [
+      6,
+      25
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "a dash separator",
+   "input": "Ваш пароль — Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      13,
+      22
+     ],
+     "evidence": [
+      4,
+      22
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "German low and high quotes",
+   "input": "Ihr Passwort lautet: „Xk7mQ2pL9“",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      22,
+      31
+     ],
+     "evidence": [
+      4,
+      31
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "spaces inside quotes are not the value's",
+   "input": "Password: \" Xk7mQ2pL9 \"",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      12,
+      21
+     ],
+     "evidence": [
+      0,
+      21
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "spaces inside quotes on the next line",
+   "input": "Password:\n\" Xk7mQ2pL9 \"",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      12,
+      21
+     ],
+     "evidence": [
+      0,
+      21
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "an inflected Turkish label",
+   "input": "Parolanız: Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      11,
+      20
+     ],
+     "evidence": [
+      0,
+      20
+     ],
+     "original": "Xk7mQ2pL9",
+     "site": null,
+     "spread": "Xk7mQ2pL9"
+    }
+   ]
+  },
+  {
+   "name": "to after a label with no value stays",
+   "input": "Change your password to something stronger",
+   "detections": []
+  },
+  {
+   "name": "a dash after a label with no value stays",
+   "input": "Password — see below",
+   "detections": []
+  },
+  {
+   "name": "a meeting passcode is hidden; the meeting ID and time stay",
+   "input": "Meeting ID: 241 466 395 123\nPasscode: Ux9Gy3\nStarts at 10:30 AM",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      38,
+      44
+     ],
+     "evidence": [
+      28,
+      44
+     ],
+     "original": "Ux9Gy3",
+     "site": null,
+     "spread": "Ux9Gy3"
+    }
+   ]
+  },
+  {
+   "name": "a numeric passcode is a password",
+   "input": "Passcode: 482193",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      16
+     ],
+     "evidence": [
+      0,
+      16
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a standard's name beside a cue stays",
+   "input": "Two-factor authentication uses AES-256 encryption",
+   "detections": []
+  },
+  {
+   "name": "a variant's name beside a cue stays",
+   "input": "Verification of your COVID-19 test result",
+   "detections": []
+  },
+  {
+   "name": "a longer code wins over a shorter password value",
+   "input": "verification token: AB12CD 34",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      20,
+      29
+     ],
+     "evidence": [
+      0,
+      29
+     ],
+     "original": "AB12CD 34",
+     "site": null,
+     "spread": "AB12CD 34"
+    }
+   ]
+  },
+  {
+   "name": "text before a row label keeps it from being a row",
+   "input": "Read the password policy-2024",
+   "detections": []
+  },
+  {
+   "name": "a second word after a row value keeps it from being a row",
+   "input": "Password policy-2024 update",
+   "detections": []
+  },
+  {
+   "name": "a date of three short pieces beside a cue is not a code",
+   "input": "Verification on 09-12-24",
+   "detections": []
+  },
+  {
+   "name": "a code holding a longer run than a year is a code",
+   "input": "Your code is 001999",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      13,
+      19
+     ],
+     "evidence": [
+      5,
+      19
+     ],
+     "original": "001999",
+     "site": null,
+     "spread": "001999"
+    }
+   ]
+  },
+  {
+   "name": "a sentence about a token stays",
+   "input": "Your token expires soon",
+   "detections": []
+  },
+  {
+   "name": "a secret in prose stays",
+   "input": "Keep this secret between us",
+   "detections": []
+  },
+  {
+   "name": "credentials in prose stay",
+   "input": "Your credentials were updated",
+   "detections": []
+  },
+  {
+   "name": "an API key in prose stays",
+   "input": "Create an API key in settings",
+   "detections": []
+  },
+  {
+   "name": "a passphrase rule stays",
+   "input": "Choose a passphrase of four words",
+   "detections": []
+  },
+  {
+   "name": "pwd in prose stays",
+   "input": "Type pwd to print the folder",
+   "detections": []
+  },
+  {
+   "name": "a mixed-case value with letters outside ASCII stays",
+   "input": "Kennwort: ÄnderungsHinweis",
+   "detections": []
   },
   {
    "name": "Markdown: a code in a hidden link's label goes with the link",

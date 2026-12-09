@@ -80,7 +80,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let numberSeparators: String
         /// A candidate directly after or before one of these is an amount.
         let currencySymbols: String
-        /// A lone four-digit candidate in this closed range is a year, never a code.
+        /// A run of exactly four digits in this closed range is a year: a candidate holding one anywhere is never a
+        /// code.
         let years: [Int]
         /// App structures whose value is an identifier, never a code or a password (matched with ASCII case ignored):
         /// the value is what follows, after any `:` and spaces, up to a character that ends a link.

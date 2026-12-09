@@ -60,21 +60,23 @@ struct PrivacyPasswordDetector {
                           isDigit: Self.isASCIIDigit, blocked: blocked, brackets: brackets)
         var wordEnd: [Int: Int] = [:]
         for match in separatorWords.matches(in: text) { wordEnd[match.range.lowerBound] = max(wordEnd[match.range.lowerBound] ?? 0, match.range.upperBound) }
-        // Code cues by start; a label inside one is part of it (`one-time password`).
+        // Code cues by start; a label inside a longer one is part of it (`one-time password`), while a label that
+        // is a whole cue itself (`passcode`) stays a label.
         var cueEnd = [Int](repeating: -1, count: units.count + 1)
         for cue in codeCues { cueEnd[cue.lowerBound] = max(cueEnd[cue.lowerBound], cue.upperBound) }
+        // reachBefore[i]: the furthest end of a cue starting before i.
+        var reachBefore = [Int](repeating: -1, count: units.count + 1)
         var reach = -1
-        var insideCue = [Bool](repeating: false, count: units.count + 1)
         for index in 0...units.count {
-            insideCue[index] = reach >= 0 && index < reach
+            reachBefore[index] = reach
             reach = max(reach, cueEnd[index])
         }
 
         var found: [(span: Range<Int>, evidence: Range<Int>)] = []
         for match in labels.matches(in: text) {
             let label = match.range
-            // Inside a cue: starts inside one, or starts where one starts and ends within it.
-            if insideCue[label.lowerBound] || (cueEnd[label.lowerBound] >= label.upperBound) { continue }
+            // Inside a longer cue: one starting earlier reaches its end, or one starting with it ends later.
+            if reachBefore[label.lowerBound] >= label.upperBound || cueEnd[label.lowerBound] > label.upperBound { continue }
             let onlySeparator = separatorOnly.contains(match.word)
             guard let value = afterSeparator(label, onlySeparator: onlySeparator, in: units, lines: lines, wordEnd: wordEnd)
                     ?? (onlySeparator ? nil : inRow(label, in: units, lines: lines)) else { continue }
@@ -142,7 +144,11 @@ struct PrivacyPasswordDetector {
         if let close = quotes[units[start]] {
             var end = start + 1
             while end < lineEnd, end - start - 1 < password.maximumLength, units[end] != close, !isControl(units[end]) { end += 1 }
-            if end < lineEnd, units[end] == close, end > start + 1 { return (start + 1)..<end }
+            // The inside, less the spaces some languages write inside quotes (`« X »`).
+            var inner = start + 1, innerEnd = end
+            while inner < innerEnd, isSpace(units[inner]) { inner += 1 }
+            while innerEnd > inner, isSpace(units[innerEnd - 1]) { innerEnd -= 1 }
+            if end < lineEnd, units[end] == close, innerEnd > inner { return inner..<innerEnd }
         }
         let end = min(lineEnd, start + password.maximumLength, lines.runEnd(from: start))
         guard end - start < password.maximumLength else { return start..<end }
@@ -176,9 +182,12 @@ struct PrivacyPasswordDetector {
 
     // MARK: - Helpers
 
-    /// 1 for a closing quote after a quoted value, else 0.
+    /// The length of what closes a quoted value after it (spaces and the closing quote), else 0.
     private func closingLength(_ value: Range<Int>, in units: [UInt16]) -> Int {
-        value.lowerBound > 0 && value.upperBound < units.count && quotes[units[value.lowerBound - 1]] == units[value.upperBound] ? 1 : 0
+        var open = value.lowerBound, close = value.upperBound
+        while open > 0, isSpace(units[open - 1]) { open -= 1 }
+        while close < units.count, isSpace(units[close]) { close += 1 }
+        return open > 0 && close < units.count && quotes[units[open - 1]] == units[close] ? close + 1 - value.upperBound : 0
     }
 
     private func isWhitespace(_ unit: UInt16) -> Bool { PrivacyScalarRanges.contains(whitespaceRanges, UInt32(unit)) }

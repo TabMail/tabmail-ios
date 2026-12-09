@@ -136,14 +136,17 @@ struct PrivacyLinkDetectorTests {
 
     // MARK: - Converted mail
 
-    /// A two-cell table row reaches detection as the HTML converter writes it, with or without whitespace between
-    /// the cells and after another row: the value is hidden and the label stays.
+    /// A two-cell table row, or a label and its value in two blocks, reaches detection as the HTML converter writes
+    /// it, with or without whitespace between the cells and after another row: the value is hidden and the label stays.
     @Test(arguments: [
         "<table><tr><td>Password</td><td>Xk7mQ2pL9</td></tr></table>",
         "<table><tr>\n  <td>Password</td>\n  <td>Xk7mQ2pL9</td>\n</tr></table>",
         "<table><tr><th>Username</th><td>jdoe</td></tr><tr><th>Password</th><td>Xk7mQ2pL9</td></tr></table>",
+        "<div>Temporary password</div><div>Xk7mQ2pL9</div>",
+        "<p>Temporary password</p><p>Xk7mQ2pL9</p>",
+        "<b>Password</b><br>Xk7mQ2pL9",
     ])
-    func aTableRowThroughTheHTMLConverterHidesItsValue(_ html: String) throws {
+    func aLabelAndValueThroughTheHTMLConverterHideTheValue(_ html: String) throws {
         let text = EmailFilter.htmlToPlainText(html)
         let found = try Self.detector().detect(inSentText: text)
         #expect(found.map(\.kind) == ["PASSWORD"])
