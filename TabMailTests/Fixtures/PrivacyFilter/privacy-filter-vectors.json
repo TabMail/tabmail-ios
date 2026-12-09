@@ -1,5 +1,5 @@
 {
- "configSHA256": "5961248bfbff95fc0748c757a30de49f25f5d52b00f62d04680349bcf1aa451e",
+ "configSHA256": "da0640aaa33ba2ffe8774ab622630f8d01035a78ffb5930a6282f0808ef71965",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -1530,7 +1530,8 @@
       57
      ],
      "original": "https://login.example.com/magic?token=7f3a9c2e11",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1549,7 +1550,8 @@
       35
      ],
      "original": "https://example.com/x?code=4821",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1568,7 +1570,8 @@
       51
      ],
      "original": "https://example.com/prefs?email=alice%40example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1587,7 +1590,8 @@
       48
      ],
      "original": "https://example.com/u/alice@example.com/settings",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1606,7 +1610,8 @@
       41
      ],
      "original": "https://example.com/u/alice%40example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1625,7 +1630,8 @@
       42
      ],
      "original": "https://example.com/a/ghijklmnopqrstuvwxy1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1649,7 +1655,8 @@
       30
      ],
      "original": "https://example.com/r/7f3a9c2e",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1678,7 +1685,8 @@
       31
      ],
      "original": "https://a1b2c3d4e5.example.com/",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1697,7 +1705,8 @@
       29
      ],
      "original": "https://example.com/reset/abc",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1721,7 +1730,8 @@
       41
      ],
      "original": "https://example.com/unsubscribe?list=news",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1740,7 +1750,8 @@
       30
      ],
      "original": "https://user:pass@example.com/",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1759,7 +1770,8 @@
       37
      ],
      "original": "https://example.com/#access_token=abc",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1778,7 +1790,8 @@
       34
      ],
      "original": "https://example.com/app#7f3a9c2e11",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1797,7 +1810,8 @@
       26
      ],
      "original": "https://example.com/a%zz/b",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1826,7 +1840,8 @@
       29
      ],
      "original": "HTTPS://EXAMPLE.COM/x?TOKEN=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1845,7 +1860,8 @@
       62
      ],
      "original": "https://example.com/verify/email?t=7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1864,7 +1880,8 @@
       65
      ],
      "original": "example.com/reset/7f3a",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -1877,7 +1894,8 @@
       65
      ],
      "original": "https://example.com/reset/7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1896,7 +1914,8 @@
       65
      ],
      "original": "example.com/reset/7f",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -1909,7 +1928,8 @@
       65
      ],
      "original": "https://example.com/reset/7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1928,7 +1948,8 @@
       68
      ],
      "original": "example.com/…/7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -1941,7 +1962,8 @@
       68
      ],
      "original": "https://example.com/reset/7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -1960,7 +1982,8 @@
       61
      ],
      "original": "example.com/reset",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -1973,12 +1996,13 @@
       61
      ],
      "original": "https://example.com/reset/7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
   {
-   "name": "Markdown: a label word holding the token",
+   "name": "Markdown: a label word holding the token spreads",
    "input": "[Your code 7f3a9c2e11aa](https://example.com/x?token=7f3a9c2e11aa)",
    "detections": [
     {
@@ -1992,7 +2016,8 @@
       66
      ],
      "original": "7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -2005,12 +2030,13 @@
       66
      ],
      "original": "https://example.com/x?token=7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
   {
-   "name": "Markdown: an address in the label is hidden with its link",
+   "name": "Markdown: an address in the label is hidden in its label only",
    "input": "[Unsubscribe alice@example.com](https://example.com/u?email=alice@example.com)",
    "detections": [
     {
@@ -2024,7 +2050,8 @@
       78
      ],
      "original": "alice@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -2037,7 +2064,8 @@
       78
      ],
      "original": "https://example.com/u?email=alice@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2056,7 +2084,8 @@
       40
      ],
      "original": "https://example.com/reset/a\\(1\\)",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2075,7 +2104,8 @@
       62
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -2088,7 +2118,8 @@
       62
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2112,7 +2143,8 @@
       34
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2131,7 +2163,8 @@
       47
      ],
      "original": "https://example.com/x?sig=abc&amp;id=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2160,7 +2193,8 @@
       43
      ],
      "original": "mailto:reply+7f3a9c2e11aa@reply.example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2179,7 +2213,8 @@
       31
      ],
      "original": "mailto:alice@example.com?t=7f3a",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2198,7 +2233,8 @@
       34
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2217,7 +2253,8 @@
       45
      ],
      "original": "https://en.example.org/wiki/Foo_(bar)?token=1",
-     "site": "example.org"
+     "site": "example.org",
+     "spreads": true
     }
    ]
   },
@@ -2236,7 +2273,8 @@
       30
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2255,7 +2293,8 @@
       29
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2274,7 +2313,8 @@
       32
      ],
      "original": "https://example.com/x?to​ken=abc",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2293,7 +2333,8 @@
       31
      ],
      "original": "https://example.com/r/7f3a﻿9c2e",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2312,7 +2353,8 @@
       32
      ],
      "original": "https://example.com/x?to�ken=abc",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2331,7 +2373,8 @@
       32
      ],
      "original": "https://example.com/x?token=abcd",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2350,7 +2393,8 @@
       29
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2369,7 +2413,8 @@
       58
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2388,7 +2433,8 @@
       29
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2407,7 +2453,8 @@
       55
      ],
      "original": "https://example.com/x?token=7f3a9c2e11aa&x=[CODE_a1b2c]",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2426,7 +2473,8 @@
       46
      ],
      "original": "https://example.com/auth?access\\_token=Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2445,7 +2493,8 @@
       52
      ],
      "original": "https://example.com/verify?lang=en&amp;token=4821ab",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2464,7 +2513,8 @@
       38
      ],
      "original": "https://example.com/c?a1b2c3d4e5f6a7b8",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2483,7 +2533,8 @@
       54
      ],
      "original": "https://example.com/#/invite/a1b2c3d4e5f6a7b8?ref=mail",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2502,7 +2553,8 @@
       40
      ],
      "original": "https://example.com/#/verify?code=482193",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2521,7 +2573,8 @@
       29
      ],
      "original": "http://7f3a9c2e11aa.example/x",
-     "site": null
+     "site": null,
+     "spreads": true
     }
    ]
   },
@@ -2540,7 +2593,8 @@
       33
      ],
      "original": "mailto:a@7f3a9c2e11aa.example?t=1",
-     "site": null
+     "site": null,
+     "spreads": true
     }
    ]
   },
@@ -2559,7 +2613,8 @@
       31
      ],
      "original": "https://ex%61mple.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2578,7 +2633,8 @@
       60
      ],
      "original": "7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -2591,7 +2647,8 @@
       60
      ],
      "original": "https://example.com/p?id=7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2610,7 +2667,8 @@
       102
      ],
      "original": "a1b2c3d4e5f6@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -2623,7 +2681,8 @@
       102
      ],
      "original": "https://example.com/unsubscribe?email=a1b2c3d4e5f6@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2642,7 +2701,8 @@
       74
      ],
      "original": "example.com/reset/7f3a9c",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -2655,7 +2715,8 @@
       74
      ],
      "original": "https://example.com/reset/7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2674,7 +2735,8 @@
       65
      ],
      "original": "https://bank.example/login",
-     "site": "bank.example"
+     "site": "bank.example",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -2687,7 +2749,8 @@
       65
      ],
      "original": "https://evil.example/c/7f3a9c2e11aa",
-     "site": "evil.example"
+     "site": "evil.example",
+     "spreads": true
     }
    ]
   },
@@ -2706,7 +2769,8 @@
       67
      ],
      "original": "www.example.com/reset/7f",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -2719,7 +2783,8 @@
       67
      ],
      "original": "https://example.com/reset/7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2738,7 +2803,8 @@
       56
      ],
      "original": "7f3a9c2e",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -2751,7 +2817,8 @@
       56
      ],
      "original": "https://example.com/x?token=7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2770,7 +2837,8 @@
       59
      ],
      "original": "ref7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -2783,7 +2851,8 @@
       59
      ],
      "original": "https://example.com/x?token=7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2802,7 +2871,8 @@
       55
      ],
      "original": "7f3a9c2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -2815,13 +2885,14 @@
       55
      ],
      "original": "https://example.com/x?token=7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
   {
    "name": "Markdown: a label word that is not part of the destination stays",
-   "input": "[user](https://user:pw@example.com/)",
+   "input": "[Open](https://user:pw@example.com/)",
    "detections": [
     {
      "kind": "LINK",
@@ -2834,7 +2905,8 @@
       35
      ],
      "original": "https://user:pw@example.com/",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2853,7 +2925,8 @@
       35
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2872,7 +2945,8 @@
       30
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2891,7 +2965,8 @@
       47
      ],
      "original": "mailto:reply%2B7f3a9c2e11aa%40reply.example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2925,7 +3000,8 @@
       58
      ],
      "original": "https://example.com/i/550e8400-e29b-41d4-a716-446655440000",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2944,7 +3020,8 @@
       46
      ],
      "original": "https://example.com/s/dQw4w9WgXcQ_Kp2Lm7Rt8sVx",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2963,7 +3040,8 @@
       41
      ],
      "original": "https://example.com/reset-password/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -2982,7 +3060,8 @@
       40
      ],
      "original": "https://example.com/login.php?next=/home",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3001,7 +3080,8 @@
       68
      ],
      "original": "https://example.com/how-to-reset-your-router/2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3020,7 +3100,8 @@
       82
      ],
      "original": "https://click.example.net/r?url=https%3A%2F%2Fexample.com%2Fverify%3Fcode%3D482193",
-     "site": "example.net"
+     "site": "example.net",
+     "spreads": true
     }
    ]
   },
@@ -3049,7 +3130,8 @@
       29
      ],
      "original": "https://example.com/RESET/abc",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3068,7 +3150,8 @@
       31
      ],
      "original": "https://example.com/x?%74oken=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3087,7 +3170,8 @@
       40
      ],
      "original": "mailto:a@example.com,b@other.example?t=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3106,7 +3190,8 @@
       34
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3125,7 +3210,8 @@
       36
      ],
      "original": "https://example.com/x?sig=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3144,7 +3230,8 @@
       38
      ],
      "original": "mailto:reply+7f3a9c2e11aa@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3173,7 +3260,8 @@
       37
      ],
      "original": "http://203.0.113.7/reset?token=55e1a9",
-     "site": "203.0.113.7"
+     "site": "203.0.113.7",
+     "spreads": true
     }
    ]
   },
@@ -3192,7 +3280,8 @@
       30
      ],
      "original": "http://203.0.113.255/x?token=1",
-     "site": "203.0.113.255"
+     "site": "203.0.113.255",
+     "spreads": true
     }
    ]
   },
@@ -3211,7 +3300,8 @@
       40
      ],
      "original": "http://198.51.100.23:8443/vpn?token=2b7e",
-     "site": "198.51.100.23"
+     "site": "198.51.100.23",
+     "spreads": true
     }
    ]
   },
@@ -3230,7 +3320,8 @@
       41
      ],
      "original": "http://bank.example@203.0.113.7/x?token=1",
-     "site": "203.0.113.7"
+     "site": "203.0.113.7",
+     "spreads": true
     }
    ]
   },
@@ -3249,7 +3340,8 @@
       27
      ],
      "original": "http://3405803783/x?token=1",
-     "site": null
+     "site": null,
+     "spreads": true
     }
    ]
   },
@@ -3268,7 +3360,8 @@
       29
      ],
      "original": "http://203.0.113.07/x?token=1",
-     "site": null
+     "site": null,
+     "spreads": true
     }
    ]
   },
@@ -3287,7 +3380,8 @@
       29
      ],
      "original": "http://0xcb.0.113.7/x?token=1",
-     "site": null
+     "site": null,
+     "spreads": true
     }
    ]
   },
@@ -3306,7 +3400,8 @@
       28
      ],
      "original": "http://203.0.28935/x?token=1",
-     "site": null
+     "site": null,
+     "spreads": true
     }
    ]
   },
@@ -3325,7 +3420,8 @@
       28
      ],
      "original": "http://256.0.113.7/x?token=1",
-     "site": null
+     "site": null,
+     "spreads": true
     }
    ]
   },
@@ -3344,7 +3440,8 @@
       30
      ],
      "original": "http://[2001:db8::1]/x?token=1",
-     "site": null
+     "site": null,
+     "spreads": true
     }
    ]
   },
@@ -3363,7 +3460,8 @@
       24
      ],
      "original": "mailto:a@203.0.113.7?t=1",
-     "site": "203.0.113.7"
+     "site": "203.0.113.7",
+     "spreads": true
     }
    ]
   },
@@ -3382,7 +3480,8 @@
       88
      ],
      "original": "jane1987@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3395,7 +3494,8 @@
       88
      ],
      "original": "https://example.com/unsubscribe/jane1987@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3414,7 +3514,8 @@
       92
      ],
      "original": "jane1987@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3427,7 +3528,8 @@
       92
      ],
      "original": "https://example.com/unsubscribe?r=jane1987%40example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3446,7 +3548,8 @@
       42
      ],
      "original": "https://example.com/reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3465,7 +3568,8 @@
       55
      ],
      "original": "https://example.com/reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3484,7 +3588,8 @@
       33
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3503,7 +3608,8 @@
       41
      ],
      "original": "https://example.com/x?token=1&q=",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3522,7 +3628,8 @@
       61
      ],
      "original": "7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -3535,7 +3642,8 @@
       61
      ],
      "original": "https://example.com/x?token=7f3a9c2e11aa",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3554,7 +3662,8 @@
       75
      ],
      "original": "reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3567,7 +3676,8 @@
       75
      ],
      "original": "https://example.com/account/reset/Xk7mQ2?utm_source=mail",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3586,7 +3696,8 @@
       47
      ],
      "original": "example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3599,7 +3710,8 @@
       47
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3618,7 +3730,8 @@
       49
      ],
      "original": "example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3631,7 +3744,8 @@
       49
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3650,7 +3764,8 @@
       42
      ],
      "original": "https://example.com/x?token=1",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3669,7 +3784,8 @@
       53
      ],
      "original": "reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3682,7 +3798,8 @@
       53
      ],
      "original": "https://example.com/reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3701,7 +3818,8 @@
       55
      ],
      "original": "and/or",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3714,7 +3832,8 @@
       55
      ],
      "original": "https://example.com/reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3733,7 +3852,8 @@
       49
      ],
      "original": "pw:Xk7@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3746,7 +3866,8 @@
       49
      ],
      "original": "https://pw:Xk7@example.com/",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3765,7 +3886,8 @@
       46
      ],
      "original": "example.com?t=Xk7",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3778,7 +3900,8 @@
       46
      ],
      "original": "https://example.com?t=Xk7",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3802,7 +3925,8 @@
       34
      ],
      "original": "https://example.com/#/reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3821,7 +3945,8 @@
       41
      ],
      "original": "https://app.example.com/#/invite/Xk7mQ2pL",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3840,7 +3965,8 @@
       52
      ],
      "original": "https://example.com/#/user/jane@example.com/settings",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3859,7 +3985,8 @@
       39
      ],
      "original": "https://example.com/sign-in-link/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3878,7 +4005,8 @@
       41
      ],
      "original": "https://example.com/sign-in.php?next=home",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3912,7 +4040,8 @@
       48
      ],
      "original": "https://example.com/account?auth_token=Xk7mQ2pL9",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3931,7 +4060,8 @@
       39
      ],
      "original": "https://example.com/a?refresh-token=Xk7",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3950,7 +4080,8 @@
       35
      ],
      "original": "https://example.com/a?sessionId=Xk7",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -3969,7 +4100,8 @@
       74
      ],
      "original": "jane@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -3982,7 +4114,8 @@
       74
      ],
      "original": "https://example.com/p?user_email=jane%40example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4006,7 +4139,8 @@
       56
      ],
      "original": "https://example.com/share?to=mailto%3Ajane%40example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4025,7 +4159,8 @@
       58
      ],
      "original": "https://example.com/account?a=1&#038;token=Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4044,7 +4179,8 @@
       58
      ],
      "original": "https://example.com/account?a=1&#x26;token=Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4063,7 +4199,8 @@
       60
      ],
      "original": "https://example.com/reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4087,7 +4224,8 @@
       62
      ],
      "original": "https://example.com/unsubscribe/newsletter",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4111,7 +4249,8 @@
       59
      ],
      "original": "https://example.com/verify?lang=en&amp;code=482193",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -4124,7 +4263,8 @@
       111
      ],
      "original": "https://example.com/verify?lang=en&amp;code=482193",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4143,7 +4283,8 @@
       35
      ],
      "original": "https://example.com/verify?Xk7mQ2pL",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4162,7 +4303,8 @@
       38
      ],
      "original": "https://example.com/#/verify?next=home",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4181,7 +4323,8 @@
       35
      ],
      "original": "https://example.com/verify#s=Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4200,7 +4343,8 @@
       43
      ],
      "original": "https://example.com/reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4219,7 +4363,8 @@
       43
      ],
      "original": "http://a@bank.example@203.0.113.7/x?token=1",
-     "site": "203.0.113.7"
+     "site": "203.0.113.7",
+     "spreads": true
     }
    ]
   },
@@ -4238,7 +4383,8 @@
       83
      ],
      "original": "reply+7f3a9c2e11aa@reply.example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     },
     {
      "kind": "LINK",
@@ -4251,7 +4397,8 @@
       83
      ],
      "original": "mailto:reply+7f3a9c2e11aa@reply.example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4270,7 +4417,8 @@
       72
      ],
      "original": "https://example.com/u/jane@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4289,7 +4437,8 @@
       61
      ],
      "original": "https://example.com/reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4308,7 +4457,8 @@
       66
      ],
      "original": "https://example.com/reset/Xk7mQ2",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
     }
    ]
   },
@@ -4327,7 +4477,8 @@
       77
      ],
      "original": "jane@example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -4340,7 +4491,255 @@
       77
      ],
      "original": "https://example.com/u?email=jane%40example.com",
-     "site": "example.com"
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "only the first auth word counts",
+   "input": "https://example.com/verify/login",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      32
+     ],
+     "evidence": [
+      0,
+      32
+     ],
+     "original": "https://example.com/verify/login",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a bare link running into a Markdown link stops at its label",
+   "input": "Visit https://example.com/blog[Reset](https://example.com/reset/Xk7mQ2)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      38,
+      70
+     ],
+     "evidence": [
+      38,
+      70
+     ],
+     "original": "https://example.com/reset/Xk7mQ2",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "an href value that is not a link is left to the bare scan",
+   "input": "<a href=\"xhttps://example.com/x?token=1\">x</a>",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      10,
+      39
+     ],
+     "evidence": [
+      10,
+      39
+     ],
+     "original": "https://example.com/x?token=1",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "an auth word in a hash route with a query only on the path stays",
+   "input": "https://example.com/?lang=en#/verify",
+   "detections": []
+  },
+  {
+   "name": "an angle-bracket link with an escaped ampersand",
+   "input": "<https://example.com/account?lang=en&amp;token=Xk7mQ2>",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      53
+     ],
+     "evidence": [
+      1,
+      53
+     ],
+     "original": "https://example.com/account?lang=en&amp;token=Xk7mQ2",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a destination with an escaped ampersand",
+   "input": "[Account](https://example.com/account?lang=en&amp;token=Xk7mQ2)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      10,
+      62
+     ],
+     "evidence": [
+      10,
+      62
+     ],
+     "original": "https://example.com/account?lang=en&amp;token=Xk7mQ2",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "fragment parameters before a later question mark",
+   "input": "https://app.example.com/#token=abc123&redirect=/settings?tab=security",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      69
+     ],
+     "evidence": [
+      0,
+      69
+     ],
+     "original": "https://app.example.com/#token=abc123&redirect=/settings?tab=security",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a hash route's query after an auth word in the path",
+   "input": "https://example.com/verify#/?Xk7mQ2pL",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      37
+     ],
+     "evidence": [
+      0,
+      37
+     ],
+     "original": "https://example.com/verify#/?Xk7mQ2pL",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a joined identity name",
+   "input": "https://example.com/prefs?subscriberId=48213",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      44
+     ],
+     "evidence": [
+      0,
+      44
+     ],
+     "original": "https://example.com/prefs?subscriberId=48213",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label naming another host without a scheme shows that host's site",
+   "input": "[www.bank.example/account](https://evil.example/c/7f3a9c2e11aa)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      25
+     ],
+     "evidence": [
+      0,
+      63
+     ],
+     "original": "www.bank.example/account",
+     "site": "bank.example",
+     "spreads": false
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      27,
+      62
+     ],
+     "evidence": [
+      0,
+      63
+     ],
+     "original": "https://evil.example/c/7f3a9c2e11aa",
+     "site": "evil.example",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label's numbers and symbols stay local",
+   "input": "[Get 50% off →](https://shop.example/?uid=48213)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      5,
+      7
+     ],
+     "evidence": [
+      0,
+      48
+     ],
+     "original": "50",
+     "site": "shop.example",
+     "spreads": false
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      13,
+      14
+     ],
+     "evidence": [
+      0,
+      48
+     ],
+     "original": "→",
+     "site": "shop.example",
+     "spreads": false
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      16,
+      47
+     ],
+     "evidence": [
+      0,
+      48
+     ],
+     "original": "https://shop.example/?uid=48213",
+     "site": "shop.example",
+     "spreads": true
     }
    ]
   }

@@ -9,15 +9,17 @@ extension PrivacyLinkDetector {
     struct LabelWord {
         /// The written view range of the word, without the punctuation around it.
         let range: Range<Int>
-        /// Whether the word is itself a link, which shows its own site.
-        let isLink: Bool
+        /// The site of the host the word names, with or without a scheme; nil when it names none.
         let site: String?
+        /// Whether the word's original is hidden elsewhere in the request too: when it is an identifier, or a link
+        /// written with its scheme that has a private part of its own.
+        let spreads: Bool
     }
 
     /// The label words hidden with their link. Words are split at whitespace and control characters and trimmed of
     /// the punctuation at either end; a word stays only when what is left is letters (and marks) of any script,
     /// joined at most by single configured joiners (`don't`, `re-use`). Every other word is hidden, so no digit,
-    /// address, path or token in the label reaches the model.
+    /// address or path in the label reaches the model.
     func labelWords(_ label: DecodedText) -> [LabelWord] {
         // Each scalar of the label with its decoded unit range.
         var scalars: [(scalar: Unicode.Scalar, units: Range<Int>)] = []
@@ -40,9 +42,12 @@ extension PrivacyLinkDetector {
             guard lower < upper, !isPlainWord(scalars[lower..<upper].map(\.scalar)) else { continue }
             let units = scalars[lower].units.lowerBound..<scalars[upper - 1].units.upperBound
             let text = Array(label.units[units])
-            let parts = prefixLength(text, at: 0) == nil ? nil
-                : PrivacyURLParts.parse(text, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme)
-            words.append(LabelWord(range: label.written(units), isLink: parts != nil, site: parts.flatMap(site(of:))))
+            // A word written without a scheme is read as a link with the first one in front, for the host it names.
+            let hasScheme = prefixLength(text, at: 0) != nil
+            let parts = PrivacyURLParts.parse(hasScheme ? text : prefixes[0] + text, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme)
+            let isPrivateLink = hasScheme && parts.map { hasPrivatePart($0, readsNestedLinks: true) } == true
+            words.append(LabelWord(range: label.written(units), site: parts.flatMap(site(of:)),
+                                   spreads: isPrivateLink || holdsIdentifier(String(decoding: text, as: UTF16.self))))
         }
         return words
     }

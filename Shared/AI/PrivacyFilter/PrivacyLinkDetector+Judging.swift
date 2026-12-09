@@ -9,7 +9,7 @@ import Foundation
 /// userinfo, a `mailto:` address's identifier tag, or a parameter value that is itself a link with one of these.
 extension PrivacyLinkDetector {
     /// Whether the link has a private part. A parameter value that is itself a link is read one level deep only.
-    func hasPrivatePart(_ parts: PrivacyURLParts, url: [UInt16], readsNestedLinks: Bool) -> Bool {
+    func hasPrivatePart(_ parts: PrivacyURLParts, readsNestedLinks: Bool) -> Bool {
         let names = parts.parameters.map(\.name)
         let values = parts.parameters.map(\.value).filter { !$0.range.isEmpty }
         // A component whose percent-encoding is malformed cannot be judged, so it is private.
@@ -38,17 +38,17 @@ extension PrivacyLinkDetector {
                       let innerParts = PrivacyURLParts.parse(inner, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme) else { continue }
                 let addresses = innerParts.mailtoAddress?.decoded?.split(separator: Character(link.mailtoAddressSeparator)) ?? []
                 if addresses.contains(where: { isEmailAddress(String($0)) }) { return true }
-                if hasPrivatePart(innerParts, url: inner, readsNestedLinks: false) { return true }
+                if hasPrivatePart(innerParts, readsNestedLinks: false) { return true }
             }
         }
         // Anything after the first auth word: for one in the path, a later segment (hash route segments included), the
-        // query or any parameter; for one in a hash route, a later route segment or the route's query. A plain
-        // anchor does not follow it.
+        // query, any parameter or a hash route's query; for one in a hash route, a later route segment or the route's
+        // query. A plain anchor does not follow it.
         let segments = parts.pathSegments + parts.routeSegments
         if let position = segments.firstIndex(where: isAuthSegment) {
             if position + 1 < segments.count { return true }
             if position < parts.pathSegments.count {
-                return parts.query != nil || !values.isEmpty
+                return parts.query != nil || !values.isEmpty || parts.routeQuery != nil
             }
             return parts.routeQuery != nil
         }

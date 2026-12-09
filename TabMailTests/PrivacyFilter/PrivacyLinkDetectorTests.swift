@@ -65,6 +65,15 @@ struct PrivacyLinkDetectorTests {
         #expect(names == ["ref"])
     }
 
+    /// A fragment that is not a route is read as parameters whole, before a later `?` too, and after that `?`.
+    @Test func aFragmentIsReadAsParametersBeforeALaterQuestionMark() throws {
+        let url = Array("https://example.com/#token=abc&next=/s?tab=x".utf16)
+        let parts = try #require(PrivacyURLParts.parse(url, webSchemes: ["http", "https"], mailtoScheme: "mailto"))
+        let names = parts.parameters.map { $0.name.decoded }
+        #expect(names == ["tab", "token", "next"])
+        #expect(parts.routeQuery == nil)
+    }
+
     /// A plain anchor is not a route.
     @Test func anAnchorHasNoRouteSegments() throws {
         let url = Array("https://example.com/docs/login#troubleshooting".utf16)

@@ -29,8 +29,8 @@ struct PrivacyURLParts {
     let pathSegments: [Part]
     /// Everything after `?` up to `#`.
     let query: Part?
-    /// The query's parameters, then the fragment's: those after the fragment's first `?` (a hash route's query), or
-    /// the whole fragment's when it has no `?` and holds `=`.
+    /// The query's parameters, then the fragment's: those after the fragment's first `?` when that part holds `=`,
+    /// and, for a fragment that is not a hash route, the whole fragment's when it holds `=` (before a `?` included).
     let parameters: [Parameter]
     /// Everything after `#`.
     let fragment: Part?
@@ -89,8 +89,6 @@ struct PrivacyURLParts {
                                routeQuery: rest.routeQuery, mailtoAddress: nil)
     }
 
-    /// The query (after `?`, up to `#`) and the fragment (after `#`) of `url` from `start`, where `start` is the
-    /// index of the `?` or `#` (or the end).
     /// The non-empty pieces of `range` between `/`.
     private static func segments(_ url: [UInt16], _ range: Range<Int>) -> [Part] {
         var segments: [Part] = []
@@ -102,6 +100,8 @@ struct PrivacyURLParts {
         return segments
     }
 
+    /// The query (after `?`, up to `#`) and the fragment (after `#`) of `url` from `start`, where `start` is the
+    /// index of the `?` or `#` (or the end).
     private static func queryAndFragment(_ url: [UInt16], from start: Int)
         -> (query: Part?, parameters: [Parameter], fragment: Part?, fragmentPath: Part?, routeSegments: [Part], routeQuery: Part?) {
         var query: Part?
@@ -127,6 +127,10 @@ struct PrivacyURLParts {
             let parametersStart = routeQuestion.map { $0 + 1 } ?? fragmentStart
             let readsParameters = parametersStart < url.count && url[parametersStart...].contains(equals)
             if readsParameters { parameters += splitParameters(url, parametersStart..<url.count) }
+            // A fragment that is not a route is also read whole, so parameters before a later `?` count.
+            if url[fragmentStart] != slash, let routeQuestion, url[fragmentStart..<routeQuestion].contains(equals) {
+                parameters += splitParameters(url, fragmentStart..<url.count)
+            }
             let pathEnd = readsParameters ? (routeQuestion ?? fragmentStart) : url.count
             if pathEnd > fragmentStart { fragmentPath = part(url, fragmentStart..<pathEnd) }
             if url[fragmentStart] == slash {

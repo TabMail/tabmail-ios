@@ -15,6 +15,7 @@ struct PrivacyLinkDetector {
         let span: Range<Int>
         let evidence: Range<Int>
         let site: String?
+        let spreads: Bool
     }
 
     /// Text with its writer's escapes undone (`\x` pairs in a Markdown label, `&` entities), and for each decoded unit
@@ -89,7 +90,8 @@ struct PrivacyLinkDetector {
         var found: [Found] = []
 
         // Markdown links: a link written in the label is judged on the decoded label and replaced as written; the
-        // destination is judged unescaped (one `<...>` pair left out) and replaced as written. A destination that is
+        // destination is judged unescaped and with its `&` entities read as `&` (one `<...>` pair left out) and
+        // replaced as written. A destination that is
         // not a link, or holds a character that ends a candidate, is left for the later forms.
         let scalars = Array(String(decoding: units, as: UTF16.self).unicodeScalars)
         var unitOffset = [Int](repeating: 0, count: scalars.count + 1)
@@ -105,6 +107,7 @@ struct PrivacyLinkDetector {
                 judge(Array(label.units[range]), span: label.written(range), into: &found)
             }
             var url = Array(EmailFilter.markdownUnescaped(scalars, markdown.destination).utf16)
+            url = decoded(url, 0..<url.count, backslashEscapes: false).units
             if destination.count >= 2, units[destination.lowerBound] == Self.lessThan, units[destination.upperBound - 1] == Self.greaterThan,
                url.count >= 2 {
                 destination = (destination.lowerBound + 1)..<(destination.upperBound - 1)
@@ -113,14 +116,14 @@ struct PrivacyLinkDetector {
             guard !destination.isEmpty, !units[destination].contains(where: { isControl(UInt32($0)) }),
                   let parts = PrivacyURLParts.parse(url, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme) else { continue }
             for index in source { taken[index] = true }
-            guard hasPrivatePart(parts, url: url, readsNestedLinks: true) else { continue }
+            guard hasPrivatePart(parts, readsNestedLinks: true) else { continue }
             let site = site(of: parts)
             let words = labelWords(label)
-            found.append(Found(span: destination, evidence: words.isEmpty ? destination : source, site: site))
-            found += words.map { Found(span: $0.range, evidence: source, site: $0.isLink ? $0.site : site) }
+            found.append(Found(span: destination, evidence: words.isEmpty ? destination : source, site: site, spreads: true))
+            found += words.map { Found(span: $0.range, evidence: source, site: $0.site ?? site, spreads: $0.spreads) }
         }
 
-        // `<url>`: the URL between the angle brackets.
+        // `<url>`: the URL between the angle brackets, judged with its `&` entities read as `&`.
         var index = 0
         while index < units.count {
             defer { index += 1 }
@@ -128,7 +131,7 @@ struct PrivacyLinkDetector {
             var end = index + 1 + prefix
             while end < units.count, !taken[end], !isEnd(units[end]) { end += 1 }
             guard end < units.count, units[end] == Self.greaterThan, end > index + 1 + prefix else { continue }
-            judge(Array(units[(index + 1)..<end]), span: (index + 1)..<end, into: &found)
+            judge(decoded(units, (index + 1)..<end, backslashEscapes: false).units, span: (index + 1)..<end, into: &found)
             for marked in index...end { taken[marked] = true }
             index = end
         }
@@ -194,8 +197,8 @@ struct PrivacyLinkDetector {
     /// Adds `url` (found at `span`) to `found` when it has a private part.
     func judge(_ url: [UInt16], span: Range<Int>, into found: inout [Found]) {
         guard let parts = PrivacyURLParts.parse(url, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme),
-              hasPrivatePart(parts, url: url, readsNestedLinks: true) else { return }
-        found.append(Found(span: span, evidence: span, site: site(of: parts)))
+              hasPrivatePart(parts, readsNestedLinks: true) else { return }
+        found.append(Found(span: span, evidence: span, site: site(of: parts), spreads: true))
     }
 
     // MARK: - Scanning helpers
@@ -294,7 +297,7 @@ struct PrivacyLinkDetector {
             guard placeholderStart[found.span.lowerBound] == nil else { return nil }
             guard let start = placeholderStart[found.span.upperBound] else { return found }
             let span = found.span.lowerBound..<max(found.span.lowerBound, start)
-            return Found(span: span, evidence: found.evidence.lowerBound..<max(span.upperBound, min(found.evidence.upperBound, start)), site: found.site)
+            return Found(span: span, evidence: found.evidence.lowerBound..<max(span.upperBound, min(found.evidence.upperBound, start)), site: found.site, spreads: found.spreads)
         }.filter { !$0.span.isEmpty }
             .sorted {
                 if $0.span.count != $1.span.count { return $0.span.count > $1.span.count }
@@ -311,7 +314,8 @@ struct PrivacyLinkDetector {
         return accepted.sorted { $0.span.lowerBound < $1.span.lowerBound }.map { found in
             let span = view.sentRange(found.span)
             return PrivacyDetection(kind: config.siteKind, span: span, evidence: view.sentRange(found.evidence),
-                                    original: String(decoding: sentUnits[span], as: UTF16.self), site: found.site)
+                                    original: String(decoding: sentUnits[span], as: UTF16.self), site: found.site,
+                                    spreads: found.spreads)
         }
     }
 

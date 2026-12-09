@@ -16,4 +16,8 @@ struct PrivacyDetection: Equatable {
     let original: String
     /// For a link, the site its placeholder shows; nil for no site.
     let site: String?
+    /// Whether the original is also hidden wherever else it appears in the request. True for a link; for a word of a
+    /// hidden link's label only when the word is an identifier or a link with a private part of its own, so a label's
+    /// numbers and symbols stay local to that label.
+    let spreads: Bool
 }

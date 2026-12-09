@@ -106,6 +106,13 @@ struct PrivacyFilterConfigTests {
         ("link characters", #""wordSeparators": "-_.""#, #""wordSeparators": """#),
         ("link characters", #""identifierPieceSeparators": "-_""#, #""identifierPieceSeparators": """#),
         ("link characters", #""labelWordJoiners": "'’-""#, #""labelWordJoiners": "'\uD83D\uDE00""#),
+        ("link names", #""parameterNames": ["#, #""parameterNames": [], "unused": ["#),
+        ("link names", #""authWords": ["#, #""authWords": [], "unused": ["#),
+        ("link entities", #""ampersandEntities": ["&amp;""#, #""ampersandEntities": [], "unused": ["&amp;""#),
+        ("link entities", #""ampersandEntities": ["&amp;""#, #""ampersandEntities": ["&", "&amp;""#),
+        ("link characters", #""emailLocalCharacters": "#, #""emailLocalCharacters": "", "unused": "#),
+        ("link schemes", #""schemes": ["http", "https"]"#, #""schemes": ["http", "ht/tps"]"#),
+        ("detection ranges", #""readThroughRanges": [[173, 173]"#, #""readThroughRanges": [[32, 32], [173, 173]"#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
