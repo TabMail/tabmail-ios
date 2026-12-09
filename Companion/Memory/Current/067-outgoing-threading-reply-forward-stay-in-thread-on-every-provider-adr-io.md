@@ -30,6 +30,12 @@
 > short headers unchanged, only folds in the values) and `GmailThreadHeaderFoldingTests` (also long,
 > shrinking-length and short recipient lists, a first recipient filling 998 and 78 octets, a UTF-8 recipient counted by octets, and a draft with no
 > recipients).
+
+The index row in `PROJECT_MEMORY.md` was edited too; it is restored to the manifest title, and its amended text, verbatim:
+
+```text
+| Outgoing Threading — reply/forward stay in-thread on every provider (ADR-IOS-043, 2026-06-23); other apps' forward copies (In-Reply-To + Fwd:/Fw:) marked forwarded, not replied (#1492) | [read in full](Companion/Memory/Current/067-outgoing-threading-reply-forward-stay-in-thread-on-every-provider-adr-io.md) |
+```
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Outgoing Threading — reply/forward stay in-thread on every provider (ADR-IOS-043, 2026-06-23)

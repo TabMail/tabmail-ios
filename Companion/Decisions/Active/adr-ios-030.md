@@ -1,5 +1,50 @@
 <!-- COMPANION-CURRENT-NOTE-BEGIN -->
 > **Current routing note:** **2026-11-21: the routing half is done (ADR-IOS-053 Phase 2, see its current note).** `pendingCompose` and `dispatchNextIfIdle` no longer exist. Requests carry `ComposeOrigin`, and the asking screen's pill takes them with `takeCompose(for:)` when `composeOffer` moves. The FIFO, `presentationCount`, `awaitingAppear`, the stale-skip (now a drop on take) and the `composePresentationDidBegin/End` hooks described below are unchanged. Where the body says the hosting views observe `pendingCompose`, read: the asking pill takes its own request.
+
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "---":
+
+**Amendment (2026-12-05, tabmail-ios #1747): the pill starts no dictation after an answer while its host's sheet or cover is up.**
+- *Problem:* an answer that opens a compose card left the pill expanded behind the full-screen cover; a covered view stays mounted, so the after-answer restart (`DynamicIslandChat`'s `onChange(of: isWorking)`) started the microphone 800 ms later behind the card whenever Auto-Enable Dictation was on.
+- *Decision:* the restart refuses while `composeHostCovered` (each host's own presentation state, which already gates `takeCompose(for:)`) is true: when the turn ends it reads the property, and when the delayed start fires it reads `hostCoveredNow`, the same value kept as `@State` by `onChange(of: composeHostCovered, initial: true)`, because the task's copy of the view would keep the property's value from when the task was made. It also covers the host's other sheets (Move). The compose card's own pill is never covered by itself.
+- *Considered and not taken:* collapsing the pill when the card opens, and the router's presentation count; with the asking screen's own pill taking its request on this branch, the host's covered state is the per-pill fact.
+- *Behaviour:* unchanged except that the microphone stays off; nothing restarts dictation when the card closes.
+- *Tests:* `ChatPillAutoRestartGuardTests` (source pins: both checks need the pill expanded and refuse while covered; the delayed check reads the live state).
+
+**Amendment (2026-12-05, tabmail-ios #1752): a dictation already listening ends when its host's sheet or cover comes up, in every pill.**
+- *Problem:* the #1747 checks stop an automatic start, but nothing ended a dictation already recording when `composeHostCovered` became true: one started by a tap (or the chat's drag-open) kept listening under the compose card or a sheet.
+- *Decision:* `DynamicIslandChat`'s `onChange(of: composeHostCovered)` ends a live dictation when the cover comes up, through the pill's existing stop path, the one used when the field takes focus (`dictation.finish()`, `speech.stop()`): its words still land in the input. Every pill (the inbox's, the email screen's, the chat view's). The same handler first cancels a waiting automatic start, in every pill: the start on open (and the Auto-Enable alert's start) checks no cover when its 800 ms wait ends, so a cover rising during the wait would otherwise get a microphone under it (first chat-only, ADR-IOS-085). The compose card's own pill is never covered by itself. Main has the same defect and takes the fix with the chat view's squash.
+- *Considered and not taken:* discarding the words, and a separate cover watcher.
+- *Tests:* `PillCoverStopsDictationTests` (hosted, the chat's pill and the email screen's pill on an email with a test database): the mic's tap starts a dictation, the cover ends it. The pill's dictation is made by the DEBUG-only `DynamicIslandChat._makeDictation`, a real `DictationController` whose microphone access is answered (refused) only when the test ends, so no microphone opens. On the email screen's pill, a cover rising during the on-open start's wait gives no start; the control without a cover starts once. Source pin of the handler in `ChatDragOpenDictationRuleTests`.
+
+---
+
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "**PARTIALLY SUPERSEDED (routing) by ADR-IOS-053:** the InboxView/MessageDetailVi":
+
+**Amendment (2026-11-27, tabmail-ios #1521): the request carries the account it is signed as.**
+
+- *Problem:* the AI-written body was signed by `EmailComposeTool.runComposeEdit` with the primary account's name (the edit request's `user_name`). The email went out from another account in two cases:
+  - a reply or forward, which is sent from the email's own account;
+  - a new email whose card the email screen presented, because it opened the card with the open email's account (the observer race above decides which view presents).
+- *Decision:* `runComposeEdit` takes the sending account (`sender:`) and does no account lookup of its own.
+  - A reply or forward passes the email's own account: the reply tool takes it from its existing account list, the forward tool reads it by primary key. The card sends from `replyTo`'s account, the same one.
+  - A new email: the tool reads the account once (`EmailComposeTool.sendingAccount`), signs with it, and carries it on `ComposeRequest.account`. Asked on an email's screen, it is that email's account (if active); in the inbox, the primary account, else the oldest account; in demo, the demo account either way (ADR-IOS-038). Both views open a new email's card with `req.account`, so the account no longer depends on which view wins the race, and neither view reads an account of its own for this card (the inbox's primary had no demo filter; the email screen's was a synchronous read on the main thread).
+  - The tool's one read is the sidebar's own account request (`Account.sidebarRequest`: active mail accounts, oldest first, the demo account alone in demo and never otherwise), and the account is picked from that list in memory. So a new email never goes from a calendar-only account, which has no mail to send with, even when it is the primary account.
+  - The email screen's chat tells the tool which email is open: `ToolInvocation.openEmailAccountId` (ADR-IOS-053's per-call value), set from the chat view's `message` by its one `toolInvocation` builder, nil in the inbox and for non-interactive callers. Every completion call of the chat (a fresh turn, a resumed turn, a compose edit) passes that invocation.
+  - Product decision (2026-11-27): from the open email's account on its screen, from the primary account in the inbox, rather than always the primary account.
+  - *Considered and not taken:* sending the sending account's address in the edit request as well as its name. The reference client (Thunderbird) sends only the name (`user_name`), and the backend prompt has no address variable.
+- *Accepted limitation:* if the user changes From in the card after the body was written, the sign-off keeps the first account's name. The text is on screen and editable.
+- *Tests:* `ComposeEditSenderAccountTests`, `AssistantChatOpenEmailAccountWiringTests`, `AssistantComposeCardAccountWiringTests`.
+
+**Merge note (2026-11-28, main merged into the chat view branch): the #1521 decision holds, on the chat view's carrier.** The names the amendment above uses do not exist on that branch: there is no `ComposeRequest.account`, no `ToolInvocation.openEmailAccountId` and no `toolInvocation` builder.
+
+- The open email's account is the turn's `ComposeOrigin.fromAccountId` (ADR-IOS-053 amendment 2). The pill builds it from its host's `composeFromAccountId` as each turn starts. The email screen binds the account of the email its chat is about (the highlighted email, else the screen's own), the email main's chat read the account from; the inbox binds none.
+- `email_compose` passes it to `EmailComposeTool.sendingAccount` and stamps the account it signed the body as on the request's origin. So `ComposeRequest.fromAccountId` is that account on every screen, the inbox included, and a new email asked in the inbox depends on it (`ComposeRequest.accountIds`).
+- Each screen checks the account with `AgentToolRouter.canOpen` as it takes the card, and opens it through the one presenter (`ComposeRequest.composeView(account:)`) with the account looked up by that id. A reply or forward never reads it.
+- *Tests:* the same three suites, re-pinned on these seams and run from the classic screens (the inbox's chat and the email screen's) with the chat view setting off.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-030: Agent Compose Tool FIFO Queue
@@ -69,42 +114,5 @@ ComposeView contains `.alert`, `.popover`, `.photosPicker`, `.fileImporter`, and
 - `TabMail/Views/Compose/DraftComposePresenter.swift` — same hooks on its body root, to close the loading-window race before the inner `ComposeView` renders
 
 **PARTIALLY SUPERSEDED (routing) by ADR-IOS-053:** the InboxView/MessageDetailView `pendingCompose` observer race noted in the Consequences is slated to be fixed (Phase 2) by re-homing compose routing to the owned `AgentUISink`. The cover-serialization FIFO (`composeQueue`/`presentationCount`/`awaitingAppear`) is retained — it solves the distinct "SwiftUI can't stack two fullScreenCovers" constraint, which owned routing does not address.
-
-**Amendment (2026-11-27, tabmail-ios #1521): the request carries the account it is signed as.**
-
-- *Problem:* the AI-written body was signed by `EmailComposeTool.runComposeEdit` with the primary account's name (the edit request's `user_name`). The email went out from another account in two cases:
-  - a reply or forward, which is sent from the email's own account;
-  - a new email whose card the email screen presented, because it opened the card with the open email's account (the observer race above decides which view presents).
-- *Decision:* `runComposeEdit` takes the sending account (`sender:`) and does no account lookup of its own.
-  - A reply or forward passes the email's own account: the reply tool takes it from its existing account list, the forward tool reads it by primary key. The card sends from `replyTo`'s account, the same one.
-  - A new email: the tool reads the account once (`EmailComposeTool.sendingAccount`), signs with it, and carries it on `ComposeRequest.account`. Asked on an email's screen, it is that email's account (if active); in the inbox, the primary account, else the oldest account; in demo, the demo account either way (ADR-IOS-038). Both views open a new email's card with `req.account`, so the account no longer depends on which view wins the race, and neither view reads an account of its own for this card (the inbox's primary had no demo filter; the email screen's was a synchronous read on the main thread).
-  - The tool's one read is the sidebar's own account request (`Account.sidebarRequest`: active mail accounts, oldest first, the demo account alone in demo and never otherwise), and the account is picked from that list in memory. So a new email never goes from a calendar-only account, which has no mail to send with, even when it is the primary account.
-  - The email screen's chat tells the tool which email is open: `ToolInvocation.openEmailAccountId` (ADR-IOS-053's per-call value), set from the chat view's `message` by its one `toolInvocation` builder, nil in the inbox and for non-interactive callers. Every completion call of the chat (a fresh turn, a resumed turn, a compose edit) passes that invocation.
-  - Product decision (2026-11-27): from the open email's account on its screen, from the primary account in the inbox, rather than always the primary account.
-  - *Considered and not taken:* sending the sending account's address in the edit request as well as its name. The reference client (Thunderbird) sends only the name (`user_name`), and the backend prompt has no address variable.
-- *Accepted limitation:* if the user changes From in the card after the body was written, the sign-off keeps the first account's name. The text is on screen and editable.
-- *Tests:* `ComposeEditSenderAccountTests`, `AssistantChatOpenEmailAccountWiringTests`, `AssistantComposeCardAccountWiringTests`.
-
-**Merge note (2026-11-28, main merged into the chat view branch): the #1521 decision holds, on the chat view's carrier.** The names the amendment above uses do not exist on that branch: there is no `ComposeRequest.account`, no `ToolInvocation.openEmailAccountId` and no `toolInvocation` builder.
-
-- The open email's account is the turn's `ComposeOrigin.fromAccountId` (ADR-IOS-053 amendment 2). The pill builds it from its host's `composeFromAccountId` as each turn starts. The email screen binds the account of the email its chat is about (the highlighted email, else the screen's own), the email main's chat read the account from; the inbox binds none.
-- `email_compose` passes it to `EmailComposeTool.sendingAccount` and stamps the account it signed the body as on the request's origin. So `ComposeRequest.fromAccountId` is that account on every screen, the inbox included, and a new email asked in the inbox depends on it (`ComposeRequest.accountIds`).
-- Each screen checks the account with `AgentToolRouter.canOpen` as it takes the card, and opens it through the one presenter (`ComposeRequest.composeView(account:)`) with the account looked up by that id. A reply or forward never reads it.
-- *Tests:* the same three suites, re-pinned on these seams and run from the classic screens (the inbox's chat and the email screen's) with the chat view setting off.
-
----
-
-**Amendment (2026-12-05, tabmail-ios #1747): the pill starts no dictation after an answer while its host's sheet or cover is up.**
-- *Problem:* an answer that opens a compose card left the pill expanded behind the full-screen cover; a covered view stays mounted, so the after-answer restart (`DynamicIslandChat`'s `onChange(of: isWorking)`) started the microphone 800 ms later behind the card whenever Auto-Enable Dictation was on.
-- *Decision:* the restart refuses while `composeHostCovered` (each host's own presentation state, which already gates `takeCompose(for:)`) is true: when the turn ends it reads the property, and when the delayed start fires it reads `hostCoveredNow`, the same value kept as `@State` by `onChange(of: composeHostCovered, initial: true)`, because the task's copy of the view would keep the property's value from when the task was made. It also covers the host's other sheets (Move). The compose card's own pill is never covered by itself.
-- *Considered and not taken:* collapsing the pill when the card opens, and the router's presentation count; with the asking screen's own pill taking its request on this branch, the host's covered state is the per-pill fact.
-- *Behaviour:* unchanged except that the microphone stays off; nothing restarts dictation when the card closes.
-- *Tests:* `ChatPillAutoRestartGuardTests` (source pins: both checks need the pill expanded and refuse while covered; the delayed check reads the live state).
-
-**Amendment (2026-12-05, tabmail-ios #1752): a dictation already listening ends when its host's sheet or cover comes up, in every pill.**
-- *Problem:* the #1747 checks stop an automatic start, but nothing ended a dictation already recording when `composeHostCovered` became true: one started by a tap (or the chat's drag-open) kept listening under the compose card or a sheet.
-- *Decision:* `DynamicIslandChat`'s `onChange(of: composeHostCovered)` ends a live dictation when the cover comes up, through the pill's existing stop path, the one used when the field takes focus (`dictation.finish()`, `speech.stop()`): its words still land in the input. Every pill (the inbox's, the email screen's, the chat view's). The same handler first cancels a waiting automatic start, in every pill: the start on open (and the Auto-Enable alert's start) checks no cover when its 800 ms wait ends, so a cover rising during the wait would otherwise get a microphone under it (first chat-only, ADR-IOS-085). The compose card's own pill is never covered by itself. Main has the same defect and takes the fix with the chat view's squash.
-- *Considered and not taken:* discarding the words, and a separate cover watcher.
-- *Tests:* `PillCoverStopsDictationTests` (hosted, the chat's pill and the email screen's pill on an email with a test database): the mic's tap starts a dictation, the cover ends it. The pill's dictation is made by the DEBUG-only `DynamicIslandChat._makeDictation`, a real `DictationController` whose microphone access is answered (refused) only when the test ends, so no microphone opens. On the email screen's pill, a cover rising during the on-open start's wait gives no start; the control without a cover starts once. Source pin of the handler in `ChatDragOpenDictationRuleTests`.
 
 ---

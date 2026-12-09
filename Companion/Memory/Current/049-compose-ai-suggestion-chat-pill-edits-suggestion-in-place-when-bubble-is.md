@@ -60,6 +60,12 @@
 > own while the row still holds the email (`ComposeView.storedSuggestionAtOpen`). Tests:
 > `ComposeSuggestionPersistTests`, `AITextMessageCallerTests` (Recompute),
 > `ChatFieldComposeTests.failedBodyReadWritesNothing`, `WriteTierRoutingTests`.
+
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "- Subject / recipient deltas always go to compose state, regardless of whether b":
+
+- **Tried and reverted 2026-11-20: holding the bubble until the card is on screen (ADR-IOS-114 decision 16).** A `viewDidAppear` probe fired while the chat's full-screen cover was still mid-transition, and the hosted saved-draft test's missing card body turned out not to be timing. Do not reach for a presentation hold for that symptom; the bubble inserts as before. Never hold card content behind a cosmetic wait either (reverted 68ded8e).
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Compose AI Suggestion — chat pill edits suggestion in place when bubble is visible
@@ -70,4 +76,3 @@
 - `prepopulate()` re-reads `cachedReply` fresh from DB so prior edits survive in-memory staleness of caller's `MessageHeader` snapshot.
 - Recompute (`ComposeView.swift:825`) still overwrites `cachedReply` — by design, "give me a fresh AI draft" discards edits.
 - Subject / recipient deltas always go to compose state, regardless of whether bubble is up.
-- **Tried and reverted 2026-11-20: holding the bubble until the card is on screen (ADR-IOS-114 decision 16).** A `viewDidAppear` probe fired while the chat's full-screen cover was still mid-transition, and the hosted saved-draft test's missing card body turned out not to be timing. Do not reach for a presentation hold for that symptom; the bubble inserts as before. Never hold card content behind a cosmetic wait either (reverted 68ded8e).

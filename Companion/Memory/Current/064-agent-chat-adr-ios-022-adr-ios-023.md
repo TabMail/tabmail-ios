@@ -1,3 +1,18 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Where the body below reads:
+
+>   - `InboxReadTool` (`Services/AI/Tools/InboxReadTool.swift`) — queries GRDB inbox, assigns numeric IDs via ChatIdTranslator, formats matching TB's `formatMailList`. Page size 10.
+
+it now reads:
+
+  - `InboxReadTool` (`Services/AI/Tools/InboxReadTool.swift`) — queries GRDB inbox, assigns numeric IDs via ChatIdTranslator, formats matching TB's `formatMailList`. Page size 50 (`Config.pageSize`, TB parity; this line said 10 before 2026-11-24). `readListing` counts and pages the inbox from `messageHeader_isInInbox_date` in normal mode (the demo boundary as excluded demo rowids), with the replaced count + LIMIT/OFFSET read kept as the oracle in `InboxReadListingDifferentialTests` (#1391).
+
+Added after the line beginning "- **Factory reset**: `DELETE FROM chatTurn` included in SettingsView nuke":
+
+- **Per-thread chat (2026-11-16)**: an email's chat is stored and read per thread, not per email; see [Topic 152](152-an-emails-tabmail-chat-is-its-threads.md) and ADR-IOS-114 decision 14.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Agent Chat (ADR-IOS-022, ADR-IOS-023)
 - **Mobile-native UX (ADR-IOS-023)**: iOS departs from TB's "infinite chat" UI while keeping backend architecture identical:
@@ -18,7 +33,7 @@
 - **ChatHistoryView** (`Views/Settings/ChatHistoryView.swift`) — searchable history in Settings > AI > History > Chat History. Pairs user+assistant turns into exchanges. Debounced GRDB search, expand/collapse on tap, debug stats in toolbar menu.
 - **ChatIdTranslator** (`Services/AI/ChatIdTranslator.swift`) — in-memory actor mapping numeric IDs ↔ real MessageHeader.id. Matches TB's `idTranslator.js`. `processResponseForDisplay()` resolves `[Email](N)` patterns to tappable pills with subject text. Cleared when chat history is cleared.
 - **Client-Side Tools** (registered in `ToolRegistry` at app startup via `TabMailApp.init()`):
-  - `InboxReadTool` (`Services/AI/Tools/InboxReadTool.swift`) — queries GRDB inbox, assigns numeric IDs via ChatIdTranslator, formats matching TB's `formatMailList`. Page size 50 (`Config.pageSize`, TB parity; this line said 10 before 2026-11-24). `readListing` counts and pages the inbox from `messageHeader_isInInbox_date` in normal mode (the demo boundary as excluded demo rowids), with the replaced count + LIMIT/OFFSET read kept as the oracle in `InboxReadListingDifferentialTests` (#1391).
+  - `InboxReadTool` (`Services/AI/Tools/InboxReadTool.swift`) — queries GRDB inbox, assigns numeric IDs via ChatIdTranslator, formats matching TB's `formatMailList`. Page size 10.
   - `MemorySearchTool` (`Services/AI/Tools/MemorySearchTool.swift`) — per-turn hybrid FTS5 + sqlite-vec search via `MemoryIndex` (memory.db sidecar). Role-tagged output (USER/AGENT). Page size 5. See ADR-IOS-034.
   - `MemoryReadTool` (`Services/AI/Tools/MemoryReadTool.swift`) — returns session-bounded context window (±N turns from matched timestamp, clamped to matched turn's session). TB parity.
   - Tool definitions live in the backend repo (`src/tools/ios/inbox_read-v1.0.0.json`, `memory_search-v1.0.0.json`)
@@ -40,4 +55,3 @@
 - **ChatIdTranslator persistence**: ID mappings (numeric ↔ real) persisted to GRDB `chatIdMapping` table. Lazy-loaded on first `toNumericId()` call. New mappings written on creation, deleted on eviction/sweep/clear. Ensures `[Email](N)` pill references in old chat sessions remain resolvable
 - **Event pill detail must carry notes AND attendees at every cache site**: the `[📅 Title](tabmail://event/N)` popover (`EventPillPopover` in `MarkdownChatText.swift`) renders title/time/recurrence/availability/location/**notes**/attendees/tz/calendar. `EventPillDetail.notes` ← `GCalEvent.description` (Zoom/Meet links live here). Every `cacheEventDetail` call site MUST pass real `notes` + `attendees` — NEVER hardcode `attendees: []` when the data is available. Sites: `CalendarEventCreateTool` (from tool args via `CalendarToolHelpers.eventPillAttendees(fromArguments:)` + `description` arg), both `CalendarEventReadTool` direct-lookup paths and `cacheEventDetailsForPills` (from the `GCalEvent` via `eventPillAttendees(from:)` + `event.description`). `resolveEventDetail`'s live re-fetch also reads `event.description`. Hardcoding empty attendees in the create/read cache is a bug: the in-memory cache HIT short-circuits the live re-fetch, so the pill shows empty until the entry is evicted. (Fixed 2026-05-27; regression tests in `ToolCachingTests` + `CalendarToolHelpersTests`.) Free/busy-reader events intentionally keep `notes: nil` / `attendees: []` (server strips them).
 - **Factory reset**: `DELETE FROM chatTurn` included in SettingsView nuke
-- **Per-thread chat (2026-11-16)**: an email's chat is stored and read per thread, not per email; see [Topic 152](152-an-emails-tabmail-chat-is-its-threads.md) and ADR-IOS-114 decision 14.

@@ -43,6 +43,14 @@
 > measurement (held while unknown), never NetworkMonitor's cached path or the job's synthetic Fast Sync.
 > Its scans still run every cycle. Test: `GmailCatchUpTests.workerDuringJobFollowsTheJobDecision`.
 > This note was moved above the body, which is kept as written.
+
+**Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
+
+Added after the line beginning "> picks the worker's active delay only once every walk of the account is complet":
+
+> *Amended 2026-11-19 (#1063):* Wi-Fi-only, battery and Low Power Mode hold back the walk only; the
+> catch-up always runs (ADR-IOS-107, amendment of that date). "Battery and Low Power Mode still delay
+> both" above is superseded.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-005: Progressive Background Backfill
@@ -55,9 +63,6 @@
 > *Amended 2026-11-12:* Wi-Fi-only holds back the walk only; the catch-up ignores it and keeps its own
 > network rules (ADR-IOS-107 decision 2). Battery and Low Power Mode still delay both. Catch-up progress
 > picks the worker's active delay only once every walk of the account is complete.
-> *Amended 2026-11-19 (#1063):* Wi-Fi-only, battery and Low Power Mode hold back the walk only; the
-> catch-up always runs (ADR-IOS-107, amendment of that date). "Battery and Low Power Mode still delay
-> both" above is superseded.
 > The notes below say "the full sync's catch-up"; read "the catch-up".
 >
 > **Current note (2026-11-12).** The full sync's catch-up never re-arms or otherwise writes the walk:
