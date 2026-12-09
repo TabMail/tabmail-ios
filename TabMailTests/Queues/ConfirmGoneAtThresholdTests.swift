@@ -17,7 +17,7 @@ import GRDB
 ///
 /// **Why the protocol refactor matters**: production uses `IMAPProvider` as the
 /// only prober, but actors can't be subclassed, so we can't stub
-/// `messageExistsInFolder` on a real IMAPProvider. The `MessageExistenceProbe`
+/// `currentUIDs` on a real IMAPProvider. The `MessageExistenceProbe`
 /// protocol (added alongside these tests) narrows the dependency to exactly the
 /// method needed for this classification.
 ///
@@ -87,11 +87,6 @@ struct ConfirmGoneAtThresholdTests {
         func currentUIDs(rfc822MessageId: String, folderPath: String) async throws -> [String] {
             recordedCalls.append((rfc822: rfc822MessageId, folder: folderPath))
             return try result.get()
-        }
-
-        func messageExistsInFolder(rfc822MessageId: String, folderPath: String) async throws -> Bool {
-            let uids = try await currentUIDs(rfc822MessageId: rfc822MessageId, folderPath: folderPath)
-            return !uids.isEmpty
         }
 
         // EmailProvider stubs (not exercised here)

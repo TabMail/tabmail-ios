@@ -6417,16 +6417,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
-    /// Check if a message exists in a folder by rfc822 Message-ID.
-    /// Used by backfill to distinguish a UID remap from a genuinely gone message.
-    func messageExistsInFolder(rfc822MessageId: String, folderPath: String) async throws -> Bool {
-        let uids = try await currentUIDs(rfc822MessageId: rfc822MessageId, folderPath: folderPath)
-        return !uids.isEmpty
-    }
-
     /// Resolve the CURRENT UID(s) for an rfc822 Message-ID (MessageExistenceProbe).
-    /// Same SEARCH as `messageExistsInFolder`, but returns the UIDs so the backfill
-    /// body queue can re-key a UID-remapped header instead of retrying a dead UID.
+    /// Empty means not present; the UIDs let the backfill body queue tell a gone
+    /// message from a UID remap, and re-key a remapped header instead of retrying a dead UID.
     func currentUIDs(rfc822MessageId: String, folderPath: String) async throws -> [String] {
         try await withFolderConnection(folder: folderPath) { server in
             // T5.3 PORT — `v2final:…:IMAPProvider.currentUIDs` tracks this SELECT.
@@ -8028,18 +8021,30 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     // MARK: - UID Resolution
 
     /// Search the currently selected mailbox for a message by its RFC 2822 Message-ID.
-    /// Single point of resolution — all Message-ID lookups MUST use this method.
+    /// The app's single point of resolution — all its Message-ID lookups MUST use this method.
+    /// (The notification extension has its own, `NSEIMAPConnection.searchMessageId`, which
+    /// shares the exact-match check below.)
     /// Tries with angle brackets first (iCloud and other strict-match servers require them),
     /// then bare value for servers that do RFC 3501 substring matching.
+    /// Each search's answer is only a candidate list: a UID counts only when its fetched
+    /// Message-ID is exactly this one (`IMAPFetchMapping.exactMessageIdMatches`, #993).
     private func searchByMessageId(_ messageId: String, server: IMAPServer, scope: UIDSet) async throws -> UIDSet {
         let normalizedId = EmailFilter.normalizeMessageId(messageId)
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] searchByMessageId — searching for '\(normalizedId)'") }
+        func exact(_ candidates: UIDSet) async throws -> UIDSet {
+            let matches = try await IMAPFetchMapping.exactMessageIdMatches(normalizedId, among: candidates, server: server)
+            let uids = UIDSet(matches.compactMap(\.uid))
+            if DebugModeManager.isLoggingEnabled(), uids.count != candidates.count {
+                BackgroundSyncLogger.logDebug("[IMAP] searchByMessageId — \(candidates.count) listed, \(uids.count) with exactly this Message-ID")
+            }
+            return uids
+        }
         var ext: ExtendedSearchResult<UID> = try await server.extendedSearch(criteria: [.header("Message-ID", "<\(normalizedId)>")])
-        var results: UIDSet = try ext.listed(within: scope)
+        var results: UIDSet = try await exact(ext.listed(within: scope))
         if results.isEmpty {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] searchByMessageId — bracket search empty, trying bare") }
             ext = try await server.extendedSearch(criteria: [.header("Message-ID", normalizedId)])
-            results = try ext.listed(within: scope)
+            results = try await exact(ext.listed(within: scope))
         }
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] searchByMessageId — '\(normalizedId)' → \(results.isEmpty ? "NOT FOUND" : "\(results.count) UIDs")") }
         return results

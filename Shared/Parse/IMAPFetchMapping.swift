@@ -9,9 +9,11 @@ import SwiftMail
 /// IMAP pipeline. Extracted into Shared/ so they compile into BOTH the TabMail
 /// and TabMailNotificationService targets, and are reachable from TabMailTests.
 ///
-/// Every function here is deterministic on its inputs (no IO, no globals) —
+/// Every function here but two is deterministic on its inputs (no IO, no globals) —
 /// cover the invariants with unit tests that construct `MessageInfo` / `Message`
-/// directly rather than spinning up a FakeIMAPServer.
+/// directly rather than spinning up a FakeIMAPServer. The exceptions:
+/// `exactMessageIdMatches` FETCHes its candidates from the server, and
+/// `renderBody` given a `contentKey` writes inline images to disk.
 enum IMAPFetchMapping {
 
     /// Maximum bytes the IMAP response parser may buffer for a single response.
@@ -129,6 +131,24 @@ enum IMAPFetchMapping {
     /// every other write site that normalizes before storage.
     static func rfc822MessageId(from info: MessageInfo) -> String? {
         info.messageId.map { EmailFilter.normalizeMessageId("\($0.localPart)@\($0.domain)") }
+    }
+
+    /// The messages among `candidates` whose own Message-ID is exactly `messageId`, lowest UID first.
+    /// A Message-ID SEARCH only proposes candidates: a HEADER key matches a substring (RFC 9051
+    /// 6.4.4), so a message whose id merely contains this one is listed too, and taking it would act on
+    /// the wrong message (#993). One FETCH reads every candidate; one the FETCH does not return, or
+    /// whose Message-ID differs after normalization, is dropped. Shared by the app's and the
+    /// notification extension's Message-ID lookups.
+    static func exactMessageIdMatches(_ messageId: String, among candidates: UIDSet, server: IMAPServer) async throws -> [MessageInfo] {
+        guard !candidates.isEmpty else { return [] }
+        let target = EmailFilter.normalizeMessageId(messageId)
+        let infos = try await server.fetchMessageInfosBulk(using: candidates)
+        return infos
+            .filter { info in
+                guard let uid = info.uid, candidates.contains(uid) else { return false }
+                return rfc822MessageId(from: info) == target
+            }
+            .sorted { ($0.uid?.value ?? 0) < ($1.uid?.value ?? 0) }
     }
 
     /// Bare `In-Reply-To` (local@domain) normalized the same way as
