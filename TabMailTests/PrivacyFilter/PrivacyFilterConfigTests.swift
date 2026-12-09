@@ -117,6 +117,13 @@ struct PrivacyFilterConfigTests {
         ("link characters", #""emailDomainCharacters": ""#, #""emailDomainCharacters": "@"#),
         ("link characters", #""emailLocalCharacters": ""#, #""emailLocalCharacters": "@"#),
         ("link bracket pairs", #""bracketPairs": ["()""#, #""bracketPairs": ["\uD83D\uDE00""#),
+        ("link characters", #""endCharacters": ""#, #""endCharacters": "\uD83D\uDE00"#),
+        ("link characters", #""wordSeparators": ""#, #""wordSeparators": "\uD83D\uDE00"#),
+        ("link characters", #""identifierCharacters": ""#, #""identifierCharacters": "\uD83D\uDE00"#),
+        ("link characters", #""identifierPieceSeparators": ""#, #""identifierPieceSeparators": "\uD83D\uDE00"#),
+        ("link characters", #""hexCharacters": ""#, #""hexCharacters": "\uD83D\uDE00"#),
+        ("link characters", #""emailLocalCharacters": ""#, #""emailLocalCharacters": "\uD83D\uDE00"#),
+        ("link characters", #""emailDomainCharacters": ""#, #""emailDomainCharacters": "\uD83D\uDE00"#),
         ("detection ranges", #""candidateEndRanges": [[0, 31], [127, 159]]"#, #""candidateEndRanges": [[0, 31], [127, 159], [65536, 65536]]"#),
         ("detection ranges", #""readThroughRanges": [[173, 173]"#, #""readThroughRanges": [[1, 1], [173, 173]"#),
     ])

@@ -37,7 +37,7 @@
         "login", "verify", "confirm", "reset", "secret", "access", "access_token", "id_token", "oobcode", "authtoken", "accesstoken", "refreshtoken", "idtoken", "sessionid", "apikey", "password",
         "pwd", "t", "k", "u", "e", "id", "uid", "user", "user_id", "userid", "email", "mail", "recipient",
         "subscriber", "member", "contact", "useremail", "emailaddress", "rid", "mid",
-        "subscriberid", "memberid", "contactid", "recipientid"
+        "subscriberid", "memberid", "contactid", "recipientid", "username", "customerid", "accountid", "clientid"
       ],
       "wordSeparators": "-_.[]",
       "authWords": [

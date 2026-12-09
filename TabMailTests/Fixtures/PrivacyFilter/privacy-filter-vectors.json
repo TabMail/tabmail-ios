@@ -1,5 +1,5 @@
 {
- "configSHA256": "0ed51f5fb513a3c72de6c4addbf1acd738bcc2a1642fe65f8dff4fbab9158d67",
+ "configSHA256": "6515b7179f4f39bd37c81ecb3ce411efc5e77a22748f641df83d3944db54a452",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -5905,6 +5905,106 @@
      "original": "https://evil.example/c/7f3a9c2e11aa",
      "site": "evil.example",
      "spread": "https://evil.example/c/7f3a9c2e11aa"
+    }
+   ]
+  },
+  {
+   "name": "a lower-case joined identity name",
+   "input": "https://example.com/profile?customerid=48213",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      44
+     ],
+     "evidence": [
+      0,
+      44
+     ],
+     "original": "https://example.com/profile?customerid=48213",
+     "site": "example.com",
+     "spread": "https://example.com/profile?customerid=48213"
+    }
+   ]
+  },
+  {
+   "name": "a lower-case joined user name",
+   "input": "https://example.com/profile?username=jdoe",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      41
+     ],
+     "evidence": [
+      0,
+      41
+     ],
+     "original": "https://example.com/profile?username=jdoe",
+     "site": "example.com",
+     "spread": "https://example.com/profile?username=jdoe"
+    }
+   ]
+  },
+  {
+   "name": "a lower-case joined account name",
+   "input": "https://example.com/profile?accountid=48213",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      43
+     ],
+     "evidence": [
+      0,
+      43
+     ],
+     "original": "https://example.com/profile?accountid=48213",
+     "site": "example.com",
+     "spread": "https://example.com/profile?accountid=48213"
+    }
+   ]
+  },
+  {
+   "name": "a lower-case joined client name",
+   "input": "https://example.com/profile?clientid=48213",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      42
+     ],
+     "evidence": [
+      0,
+      42
+     ],
+     "original": "https://example.com/profile?clientid=48213",
+     "site": "example.com",
+     "spread": "https://example.com/profile?clientid=48213"
+    }
+   ]
+  },
+  {
+   "name": "a raw link nested in a parameter is one detection",
+   "input": "https://click.example.net/r?url=https://example.com/verify?code=482193",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      70
+     ],
+     "evidence": [
+      0,
+      70
+     ],
+     "original": "https://click.example.net/r?url=https://example.com/verify?code=482193",
+     "site": "example.net",
+     "spread": "https://click.example.net/r?url=https://example.com/verify?code=482193"
     }
    ]
   }
