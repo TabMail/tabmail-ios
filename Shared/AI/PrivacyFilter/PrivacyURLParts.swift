@@ -37,6 +37,8 @@ struct PrivacyURLParts {
     /// The fragment less its parameters: before its first `?` (a hash route's path), or the whole fragment when it is
     /// not read as parameters. Nil when nothing is left.
     let fragmentPath: Part?
+    /// A hash route's segments: the fragment path split at `/` when it starts with one (`#/invite/a1b2`).
+    let routeSegments: [Part]
     /// A `mailto:` link's address part, up to `?` or `#`.
     let mailtoAddress: Part?
 
@@ -55,7 +57,8 @@ struct PrivacyURLParts {
             let headers = queryAndFragment(url, from: end)
             return PrivacyURLParts(scheme: scheme, userinfo: nil, host: nil, pathSegments: [], query: headers.query,
                                    parameters: headers.parameters, fragment: headers.fragment,
-                                   fragmentPath: headers.fragmentPath, mailtoAddress: part(url, start..<end))
+                                   fragmentPath: headers.fragmentPath, routeSegments: headers.routeSegments,
+                                   mailtoAddress: part(url, start..<end))
         }
         guard webSchemes.contains(scheme), colonIndex + 2 < url.count, url[colonIndex + 1] == slash, url[colonIndex + 2] == slash else {
             return nil
@@ -75,26 +78,34 @@ struct PrivacyURLParts {
             hostEnd = portColon
         }
         let pathEnd = url[authorityEnd...].firstIndex(where: { $0 == question || $0 == hash }) ?? url.count
-        var segments: [Part] = []
-        var segmentStart = authorityEnd
-        for index in authorityEnd...pathEnd where index == pathEnd || url[index] == slash {
-            if index > segmentStart { segments.append(part(url, segmentStart..<index)) }
-            segmentStart = index + 1
-        }
+        let segments = segments(url, authorityEnd..<pathEnd)
         let rest = queryAndFragment(url, from: pathEnd)
         return PrivacyURLParts(scheme: scheme, userinfo: userinfo, host: hostStart < hostEnd ? part(url, hostStart..<hostEnd) : nil,
                                pathSegments: segments, query: rest.query, parameters: rest.parameters,
-                               fragment: rest.fragment, fragmentPath: rest.fragmentPath, mailtoAddress: nil)
+                               fragment: rest.fragment, fragmentPath: rest.fragmentPath, routeSegments: rest.routeSegments,
+                               mailtoAddress: nil)
     }
 
     /// The query (after `?`, up to `#`) and the fragment (after `#`) of `url` from `start`, where `start` is the
     /// index of the `?` or `#` (or the end).
+    /// The non-empty pieces of `range` between `/`.
+    private static func segments(_ url: [UInt16], _ range: Range<Int>) -> [Part] {
+        var segments: [Part] = []
+        var segmentStart = range.lowerBound
+        for index in range.lowerBound...range.upperBound where index == range.upperBound || url[index] == slash {
+            if index > segmentStart { segments.append(part(url, segmentStart..<index)) }
+            segmentStart = index + 1
+        }
+        return segments
+    }
+
     private static func queryAndFragment(_ url: [UInt16], from start: Int)
-        -> (query: Part?, parameters: [Parameter], fragment: Part?, fragmentPath: Part?) {
+        -> (query: Part?, parameters: [Parameter], fragment: Part?, fragmentPath: Part?, routeSegments: [Part]) {
         var query: Part?
         var parameters: [Parameter] = []
         var fragment: Part?
         var fragmentPath: Part?
+        var routeSegments: [Part] = []
         var fragmentStart: Int?
         if start < url.count, url[start] == question {
             let queryEnd = url[(start + 1)...].firstIndex(of: hash) ?? url.count
@@ -114,8 +125,9 @@ struct PrivacyURLParts {
             if readsParameters { parameters += splitParameters(url, parametersStart..<url.count) }
             let pathEnd = readsParameters ? (routeQuestion ?? fragmentStart) : url.count
             if pathEnd > fragmentStart { fragmentPath = part(url, fragmentStart..<pathEnd) }
+            if pathEnd > fragmentStart, url[fragmentStart] == slash { routeSegments = segments(url, fragmentStart..<pathEnd) }
         }
-        return (query, parameters, fragment, fragmentPath)
+        return (query, parameters, fragment, fragmentPath, routeSegments)
     }
 
     private static func splitParameters(_ url: [UInt16], _ range: Range<Int>) -> [Parameter] {

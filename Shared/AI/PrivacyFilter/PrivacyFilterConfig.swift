@@ -62,14 +62,15 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let trailingPunctuation: String
         /// Opening and closing bracket pairs: a closing one at a bare link's end is not taken unless the link opens it.
         let bracketPairs: [String]
-        /// Query or fragment parameter names that carry a credential or an identity, lower case.
+        /// Query or fragment parameter names that carry a credential or an identity, lower case. A name matches as a
+        /// whole, or (for an entry of two or more characters) as one of its pieces between `wordSeparators`.
         let parameterNames: [String]
         /// The subset of `parameterNames` whose value is an identity, which stays visible in a link's label.
         let identityParameterNames: [String]
-        /// Path words after which any further segment or query is private, matched as a whole segment or as a piece
-        /// of one between these separators.
+        /// Path words after which any further segment or query is private, matched as a run of whole pieces of a
+        /// segment between `wordSeparators`.
         let authWords: [String]
-        let authWordSeparators: String
+        let wordSeparators: String
         /// The characters of an identifier run.
         let identifierCharacters: String
         /// The identifier characters that split a run into pieces.
@@ -80,10 +81,21 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let hexCharacters: String
         /// A run of hex characters at least this long holding a digit is an identifier.
         let hexIdentifierMinimum: Int
+        /// An email address: one `@` between a local part of these characters and two or more labels of these.
+        let emailLocalCharacters: String
+        let emailDomainCharacters: String
+        /// The quotes around an HTML attribute value.
+        let attributeQuotes: String
+        /// What separates the addresses of a `mailto:` link.
+        let mailtoAddressSeparator: String
+        /// The spellings of `&` in an HTML attribute value and a Markdown label.
+        let ampersandEntities: [String]
+        /// A label word of a hidden link holding one of these is hidden with it.
+        let labelWordMarks: String
         /// A label word sharing a run of identifier characters at least this long, holding a digit, with a private
         /// part of its link holds that part.
         let sharedRunMinimum: Int
-        /// The marks that stand for left-out text in a label that shows its link shortened.
+        /// The marks that stand for left-out text: a label word of a hidden link holding one and a `.` is hidden.
         let ellipses: [String]
     }
 
@@ -150,18 +162,36 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         for ranges in [detection.readThroughRanges, detection.candidateEndRanges, detection.whitespaceRanges] {
             if !Self.areScalarRanges(ranges) { return "detection ranges" }
         }
+        // A character read through may never be one that ends a candidate, or a link would read across a line.
+        for kept in detection.readThroughRanges {
+            for ending in detection.candidateEndRanges + detection.whitespaceRanges where kept.count == 2 && ending.count == 2 {
+                if kept[0] <= ending[1] && ending[0] <= kept[1] { return "detection ranges" }
+            }
+        }
         let link = detection.link
         if link.schemes.isEmpty || link.mailtoScheme.isEmpty || link.hrefAttribute.isEmpty { return "link schemes" }
         // Matched against ASCII-lower-cased text, so an upper-case entry would silently match nothing.
         if (link.schemes + [link.mailtoScheme, link.hrefAttribute]).contains(where: { $0 != $0.lowercased() }) { return "link schemes" }
         // Read one UTF-16 unit per bracket.
         if link.bracketPairs.contains(where: { $0.utf16.count != 2 }) { return "link bracket pairs" }
+        // Each set is read one UTF-16 unit per character.
+        let unitSets = [link.endCharacters, link.trailingPunctuation, link.wordSeparators, link.identifierCharacters,
+                        link.identifierPieceSeparators, link.hexCharacters, link.emailLocalCharacters, link.emailDomainCharacters,
+                        link.attributeQuotes, link.mailtoAddressSeparator, link.labelWordMarks]
+        if unitSets.contains(where: { $0.unicodeScalars.contains { $0.value > 0xFFFF } }) { return "link characters" }
+        if link.attributeQuotes.isEmpty || link.labelWordMarks.isEmpty || link.mailtoAddressSeparator.utf16.count != 1 { return "link characters" }
+        if link.emailLocalCharacters.isEmpty || link.emailDomainCharacters.isEmpty { return "link characters" }
         if link.identifierCharacters.isEmpty || link.hexCharacters.isEmpty { return "link identifier characters" }
         if !Set(link.identifierPieceSeparators).isSubset(of: Set(link.identifierCharacters)) { return "link identifier characters" }
         if !Set(link.identityParameterNames).isSubset(of: Set(link.parameterNames)) { return "link identity parameters" }
         if link.parameterNames.contains(where: { $0 != $0.lowercased() }) || link.authWords.contains(where: { $0 != $0.lowercased() }) { return "link names case" }
+        // An empty list would silently turn a rule off; an auth word with an empty piece would match any segment.
+        if link.parameterNames.isEmpty || link.parameterNames.contains(where: \.isEmpty) { return "link names" }
+        let separators = Set(link.wordSeparators)
+        if link.authWords.isEmpty || link.authWords.contains(where: { $0.split(omittingEmptySubsequences: false, whereSeparator: separators.contains).contains(where: \.isEmpty) }) { return "link names" }
+        if link.ampersandEntities.isEmpty || link.ampersandEntities.contains(where: { !$0.hasPrefix("&") || $0.utf16.count < 2 }) { return "link entities" }
         if link.mixedIdentifierMinimum < 1 || link.hexIdentifierMinimum < 1 || link.sharedRunMinimum < 1 { return "link identifier minimum" }
-        if link.ellipses.contains(where: \.isEmpty) { return "link ellipses" }
+        if link.ellipses.isEmpty || link.ellipses.contains(where: \.isEmpty) { return "link ellipses" }
         return nil
     }
 

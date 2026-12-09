@@ -52,14 +52,25 @@ struct PrivacyLinkDetectorTests {
         #expect(parts.fragmentPath == nil)
     }
 
-    /// A hash route: its path before `?` is judged on its own, its query as parameters.
+    /// A hash route: its path before `?` is judged on its own and split into segments, its query read as parameters.
     @Test func aHashRouteSplitsItsPathAndQuery() throws {
         let url = Array("https://example.com/#/invite/a1b2?ref=mail".utf16)
         let parts = try #require(PrivacyURLParts.parse(url, webSchemes: ["http", "https"], mailtoScheme: "mailto"))
         let path = parts.fragmentPath?.decoded
+        let routeSegments = parts.routeSegments.map(\.decoded)
         let names = parts.parameters.map { $0.name.decoded }
         #expect(path == "/invite/a1b2")
+        #expect(routeSegments == ["invite", "a1b2"])
         #expect(names == ["ref"])
+    }
+
+    /// A plain anchor is not a route.
+    @Test func anAnchorHasNoRouteSegments() throws {
+        let url = Array("https://example.com/docs/login#troubleshooting".utf16)
+        let parts = try #require(PrivacyURLParts.parse(url, webSchemes: ["http", "https"], mailtoScheme: "mailto"))
+        let path = parts.fragmentPath?.decoded
+        #expect(path == "troubleshooting")
+        #expect(parts.routeSegments.isEmpty)
     }
 
     @Test func aMailtoSplitsItsAddressAndHeaders() throws {
@@ -106,6 +117,13 @@ struct PrivacyLinkDetectorTests {
         }
     }
 
+    /// A text with nothing to read, or nothing but read-through characters, has no detections.
+    @Test(arguments: ["", "\u{200B}\u{FEFF}\u{FFFD}"])
+    func anEmptyViewHasNoDetections(_ sent: String) throws {
+        let found = try Self.detector().detect(inSentText: sent)
+        #expect(found.isEmpty)
+    }
+
     // MARK: - Time
 
     /// Every scan is one pass: each hostile text, about 100,000 units, finishes well inside the limit (a quadratic
@@ -116,7 +134,7 @@ struct PrivacyLinkDetectorTests {
         let elapsed = ContinuousClock().measure {
             _ = detector.detect(inSentText: text)
         }
-        #expect(elapsed < .seconds(10))
+        #expect(elapsed < .seconds(5))
     }
 }
 
@@ -138,6 +156,10 @@ private let hostileTexts: [String] = {
         "https://example.com/" + repeated("login/", 16_000),
         "[a](https://example.com/" + repeated("login/", 16_000) + ")",
         "https://example.com/?" + repeated("u=https%3A%2F%2Fx.example%2F%3Ft%3D1&", 2_500),
+        "https://example.com/?" + repeated("r=https%3A%2F%2Fx.example%2F%3Ft%3D1&", 2_500),
+        "https://example.com/?url=" + repeated("https://a.example/?url=", 4_300),
+        "https://example.com/?url=" + repeated("https%3A%2F%2Fa.example%2F%3Furl%3D", 2_800),
+        "[" + repeated("a/b… ", 20_000) + "](https://example.com/?t=1)",
         "[" + repeated("example.com/… ", 7_000) + "](https://example.com/?" + repeated("t=1&", 25_000) + ")",
         "[" + repeated("7f3a9c2e11 ", 9_000) + "](https://example.com/?t=" + repeated("7f3a9c2e11-", 9_000) + ")",
         "[" + repeated("https://a.example/?t=1 ", 4_300) + "](https://example.com/x)",

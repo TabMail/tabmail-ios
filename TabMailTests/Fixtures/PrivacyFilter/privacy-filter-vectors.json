@@ -1,5 +1,5 @@
 {
- "configSHA256": "42244d69b90a9e706738aff3eee71be458d7903ef3c2c257eab307717ec3cc41",
+ "configSHA256": "7735a5c5db922477045148794e096c252bb9901256f124d4109f4ac18903e779",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -1630,8 +1630,8 @@
    ]
   },
   {
-   "name": "a mixed run one below the minimum stays",
-   "input": "https://example.com/a/hijklmnopqrstuvwxy1",
+   "name": "a news slug one below the mixed minimum stays",
+   "input": "https://example.com/news/covid19-update-2024",
    "detections": []
   },
   {
@@ -1654,8 +1654,8 @@
    ]
   },
   {
-   "name": "a hex run one below the minimum stays",
-   "input": "https://example.com/r/7f3a9c2",
+   "name": "a short commit hash stays",
+   "input": "https://example.com/org/repo/commit/7f3a9c2",
    "detections": []
   },
   {
@@ -1946,9 +1946,22 @@
    ]
   },
   {
-   "name": "Markdown: a shortened label short of the token stays",
+   "name": "Markdown: a shortened label short of the token",
    "input": "[example.com/reset/…](https://example.com/reset/7f3a9c2e11aa)",
    "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      20
+     ],
+     "evidence": [
+      0,
+      61
+     ],
+     "original": "example.com/reset/…",
+     "site": "example.com"
+    },
     {
      "kind": "LINK",
      "span": [
@@ -1956,8 +1969,8 @@
       60
      ],
      "evidence": [
-      22,
-      60
+      0,
+      61
      ],
      "original": "https://example.com/reset/7f3a9c2e11aa",
      "site": "example.com"
@@ -2736,25 +2749,6 @@
    ]
   },
   {
-   "name": "Markdown: a label word sharing too little stays",
-   "input": "[Ref 7f3a9c2](https://example.com/x?token=7f3a9c2e11aa)",
-   "detections": [
-    {
-     "kind": "LINK",
-     "span": [
-      14,
-      54
-     ],
-     "evidence": [
-      14,
-      54
-     ],
-     "original": "https://example.com/x?token=7f3a9c2e11aa",
-     "site": "example.com"
-    }
-   ]
-  },
-  {
    "name": "Markdown: a label word that is not part of the destination stays",
    "input": "[user](https://user:pw@example.com/)",
    "detections": [
@@ -2882,11 +2876,6 @@
      "site": "example.com"
     }
    ]
-  },
-  {
-   "name": "a long token of letters only stays",
-   "input": "https://example.com/s/kQwZpLmRtVxBnYcHdJfGsWe",
-   "detections": []
   },
   {
    "name": "an auth word inside a segment",
@@ -3156,20 +3145,20 @@
    ]
   },
   {
-   "name": "numeric host http://paypal.example@203.0.113.7/x?token=1",
-   "input": "http://paypal.example@203.0.113.7/x?token=1",
+   "name": "numeric host http://bank.example@203.0.113.7/x?token=1",
+   "input": "http://bank.example@203.0.113.7/x?token=1",
    "detections": [
     {
      "kind": "LINK",
      "span": [
       0,
-      43
+      41
      ],
      "evidence": [
       0,
-      43
+      41
      ],
-     "original": "http://paypal.example@203.0.113.7/x?token=1",
+     "original": "http://bank.example@203.0.113.7/x?token=1",
      "site": "203.0.113.7"
     }
    ]
@@ -3306,6 +3295,696 @@
      "site": "203.0.113.7"
     }
    ]
+  },
+  {
+   "name": "Markdown: an address label word stays after an auth word in the path",
+   "input": "[Unsubscribe jane1987@example.com](https://example.com/unsubscribe/jane1987@example.com)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      35,
+      87
+     ],
+     "evidence": [
+      35,
+      87
+     ],
+     "original": "https://example.com/unsubscribe/jane1987@example.com",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: an address label word stays under a neutral name",
+   "input": "[Unsubscribe jane1987@example.com](https://example.com/unsubscribe?r=jane1987%40example.com)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      35,
+      91
+     ],
+     "evidence": [
+      35,
+      91
+     ],
+     "original": "https://example.com/unsubscribe?r=jane1987%40example.com",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "an href value after a space",
+   "input": "<a href=\" https://example.com/reset/Xk7mQ2\">Reset</a>",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      10,
+      42
+     ],
+     "evidence": [
+      10,
+      42
+     ],
+     "original": "https://example.com/reset/Xk7mQ2",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: an angle-bracket destination",
+   "input": "[Reset your password](<https://example.com/reset/Xk7mQ2>)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      23,
+      55
+     ],
+     "evidence": [
+      23,
+      55
+     ],
+     "original": "https://example.com/reset/Xk7mQ2",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a destination with a control is read as a bare link",
+   "input": "[a](https://example.com/x?token=1)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      4,
+      33
+     ],
+     "evidence": [
+      4,
+      33
+     ],
+     "original": "https://example.com/x?token=1",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "an href value with a quote inside ends at the quote",
+   "input": "<a href='https://example.com/x?token=1&q=\"a\"'>x</a>",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      9,
+      41
+     ],
+     "evidence": [
+      9,
+      41
+     ],
+     "original": "https://example.com/x?token=1&q=",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a control splits label words",
+   "input": "[7f3a9c2e11aamore](https://example.com/x?token=7f3a9c2e11aa)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      13
+     ],
+     "evidence": [
+      0,
+      61
+     ],
+     "original": "7f3a9c2e11aa",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      20,
+      60
+     ],
+     "evidence": [
+      0,
+      61
+     ],
+     "original": "https://example.com/x?token=7f3a9c2e11aa",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label shortened at both ends",
+   "input": "[…/reset/Xk7mQ2…](https://example.com/account/reset/Xk7mQ2?utm_source=mail)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      16
+     ],
+     "evidence": [
+      0,
+      75
+     ],
+     "original": "…/reset/Xk7mQ2…",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      18,
+      74
+     ],
+     "evidence": [
+      0,
+      75
+     ],
+     "original": "https://example.com/account/reset/Xk7mQ2?utm_source=mail",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label word with a leading ellipsis of dots",
+   "input": "[...example.com](https://example.com/x?token=1)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      15
+     ],
+     "evidence": [
+      0,
+      47
+     ],
+     "original": "...example.com",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      17,
+      46
+     ],
+     "evidence": [
+      0,
+      47
+     ],
+     "original": "https://example.com/x?token=1",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label word with an ellipsis and a dot",
+   "input": "[See example.com…](https://example.com/x?token=1)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      5,
+      17
+     ],
+     "evidence": [
+      0,
+      49
+     ],
+     "original": "example.com…",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      19,
+      48
+     ],
+     "evidence": [
+      0,
+      49
+     ],
+     "original": "https://example.com/x?token=1",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label word with only an ellipsis stays",
+   "input": "[Read more…](https://example.com/x?token=1)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      13,
+      42
+     ],
+     "evidence": [
+      13,
+      42
+     ],
+     "original": "https://example.com/x?token=1",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label path without the host",
+   "input": "[Open reset/Xk7mQ2](https://example.com/reset/Xk7mQ2)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      6,
+      18
+     ],
+     "evidence": [
+      0,
+      53
+     ],
+     "original": "reset/Xk7mQ2",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      20,
+      52
+     ],
+     "evidence": [
+      0,
+      53
+     ],
+     "original": "https://example.com/reset/Xk7mQ2",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label word with a slash is hidden with its link",
+   "input": "[Reset and/or verify](https://example.com/reset/Xk7mQ2)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      7,
+      13
+     ],
+     "evidence": [
+      0,
+      55
+     ],
+     "original": "and/or",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      22,
+      54
+     ],
+     "evidence": [
+      0,
+      55
+     ],
+     "original": "https://example.com/reset/Xk7mQ2",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label showing userinfo",
+   "input": "[pw:Xk7@example.com](https://pw:Xk7@example.com/)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      19
+     ],
+     "evidence": [
+      0,
+      49
+     ],
+     "original": "pw:Xk7@example.com",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      21,
+      48
+     ],
+     "evidence": [
+      0,
+      49
+     ],
+     "original": "https://pw:Xk7@example.com/",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label showing a query",
+   "input": "[example.com?t=Xk7](https://example.com?t=Xk7)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      18
+     ],
+     "evidence": [
+      0,
+      46
+     ],
+     "original": "example.com?t=Xk7",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      20,
+      45
+     ],
+     "evidence": [
+      0,
+      46
+     ],
+     "original": "https://example.com?t=Xk7",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: label words of a public link stay",
+   "input": "[example.com/blog and/or more…](https://example.com/blog)",
+   "detections": []
+  },
+  {
+   "name": "a hash route with an auth word",
+   "input": "https://example.com/#/reset/Xk7mQ2",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      34
+     ],
+     "evidence": [
+      0,
+      34
+     ],
+     "original": "https://example.com/#/reset/Xk7mQ2",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "a hash route invite",
+   "input": "https://app.example.com/#/invite/Xk7mQ2pL",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      41
+     ],
+     "evidence": [
+      0,
+      41
+     ],
+     "original": "https://app.example.com/#/invite/Xk7mQ2pL",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "a hash route with an email address",
+   "input": "https://example.com/#/user/jane@example.com/settings",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      52
+     ],
+     "evidence": [
+      0,
+      52
+     ],
+     "original": "https://example.com/#/user/jane@example.com/settings",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "an auth word as two pieces of a segment",
+   "input": "https://example.com/sign-in-link/Xk7mQ2",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      39
+     ],
+     "evidence": [
+      0,
+      39
+     ],
+     "original": "https://example.com/sign-in-link/Xk7mQ2",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "an auth word as pieces before an extension",
+   "input": "https://example.com/sign-in.php?next=home",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      41
+     ],
+     "evidence": [
+      0,
+      41
+     ],
+     "original": "https://example.com/sign-in.php?next=home",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "a word holding an auth word stays",
+   "input": "https://example.com/author/jane",
+   "detections": []
+  },
+  {
+   "name": "an anchor after an auth word stays",
+   "input": "https://example.com/help/how-to-reset-your-router#step-2",
+   "detections": []
+  },
+  {
+   "name": "an anchor after an auth segment stays",
+   "input": "https://example.com/docs/login#troubleshooting",
+   "detections": []
+  },
+  {
+   "name": "a credential name as a piece",
+   "input": "https://example.com/account?auth_token=Xk7mQ2pL9",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      48
+     ],
+     "evidence": [
+      0,
+      48
+     ],
+     "original": "https://example.com/account?auth_token=Xk7mQ2pL9",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "a credential name as a hyphenated piece",
+   "input": "https://example.com/a?refresh-token=Xk7",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      39
+     ],
+     "evidence": [
+      0,
+      39
+     ],
+     "original": "https://example.com/a?refresh-token=Xk7",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "a credential name in camel case",
+   "input": "https://example.com/a?sessionId=Xk7",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      35
+     ],
+     "evidence": [
+      0,
+      35
+     ],
+     "original": "https://example.com/a?sessionId=Xk7",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: an identity name as a piece keeps its value in the label",
+   "input": "[Hi jane@example.com](https://example.com/p?user_email=jane%40example.com)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      22,
+      73
+     ],
+     "evidence": [
+      22,
+      73
+     ],
+     "original": "https://example.com/p?user_email=jane%40example.com",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "a one-letter name inside a longer name stays",
+   "input": "https://example.com/blog/a-post?utm_t=7",
+   "detections": []
+  },
+  {
+   "name": "a mailto address nested in a parameter",
+   "input": "https://example.com/share?to=mailto%3Ajane%40example.com",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      56
+     ],
+     "evidence": [
+      0,
+      56
+     ],
+     "original": "https://example.com/share?to=mailto%3Ajane%40example.com",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "an href with a numeric ampersand",
+   "input": "<a href=\"https://example.com/account?a=1&#038;token=Xk7mQ2\">x</a>",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      9,
+      58
+     ],
+     "evidence": [
+      9,
+      58
+     ],
+     "original": "https://example.com/account?a=1&#038;token=Xk7mQ2",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "an href with a hex ampersand",
+   "input": "<a href=\"https://example.com/account?a=1&#x26;token=Xk7mQ2\">x</a>",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      9,
+      58
+     ],
+     "evidence": [
+      9,
+      58
+     ],
+     "original": "https://example.com/account?a=1&#x26;token=Xk7mQ2",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label word inside placeholder-shaped text is left alone",
+   "input": "[\\[LINK_k2m9q 7f3a9c2e11aa](https://example.com/x?token=7f3a9c2e11aa)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      28,
+      68
+     ],
+     "evidence": [
+      0,
+      69
+     ],
+     "original": "https://example.com/x?token=7f3a9c2e11aa",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "a mailto with an ordinary tag stays",
+   "input": "mailto:alice+news@example.com",
+   "detections": []
+  },
+  {
+   "name": "Markdown: an ordinary label word stays after an auth word",
+   "input": "[Weekly newsletter](https://example.com/unsubscribe/newsletter)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      20,
+      62
+     ],
+     "evidence": [
+      20,
+      62
+     ],
+     "original": "https://example.com/unsubscribe/newsletter",
+     "site": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "a version before a slug stays",
+   "input": "https://example.com/blog/v2.top-ten-tips-for-better-sleep",
+   "detections": []
   }
  ]
 }

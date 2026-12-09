@@ -35,15 +35,15 @@
       "bracketPairs": ["()", "[]"],
       "parameterNames": [
         "token", "code", "otp", "key", "auth", "sig", "signature", "session", "ticket", "nonce", "hash", "magic",
-        "login", "verify", "confirm", "reset", "secret", "access", "access_token", "id_token", "oobcode", "password",
+        "login", "verify", "confirm", "reset", "secret", "access", "access_token", "id_token", "oobcode", "authtoken", "accesstoken", "refreshtoken", "idtoken", "sessionid", "apikey", "password",
         "pwd", "t", "k", "u", "e", "id", "uid", "user", "user_id", "userid", "email", "mail", "recipient",
-        "subscriber", "member", "contact", "rid", "mid"
+        "subscriber", "member", "contact", "useremail", "emailaddress", "rid", "mid"
       ],
       "identityParameterNames": [
         "id", "uid", "u", "e", "user", "user_id", "userid", "email", "mail", "recipient", "subscriber", "member",
         "contact"
-      ],
-      "authWordSeparators": "-_.",
+      , "useremail", "emailaddress"],
+      "wordSeparators": "-_.",
       "authWords": [
         "login", "signin", "sign-in", "magic", "verify", "confirm", "reset", "auth", "activate", "invite",
         "unsubscribe"
@@ -53,6 +53,12 @@
       "mixedIdentifierMinimum": 20,
       "hexCharacters": "0123456789abcdefABCDEF",
       "hexIdentifierMinimum": 8,
+      "emailLocalCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.!#$%&'*+/=?^_`{|}~-",
+      "emailDomainCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-",
+      "attributeQuotes": "\"'",
+      "mailtoAddressSeparator": ",",
+      "ampersandEntities": ["&amp;", "&#38;", "&#038;", "&#x26;", "&#X26;"],
+      "labelWordMarks": "/@?=",
       "sharedRunMinimum": 8,
       "ellipses": ["…", "..."]
     }

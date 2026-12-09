@@ -91,6 +91,17 @@ struct PrivacyFilterConfigTests {
         ("link identifier characters", #""hexCharacters": "0123456789abcdefABCDEF""#, #""hexCharacters": """#),
         ("link identifier characters", #""identifierPieceSeparators": "-_""#, #""identifierPieceSeparators": "-_.""#),
         ("link identifier minimum", #""sharedRunMinimum": 8"#, #""sharedRunMinimum": 0"#),
+        ("detection ranges", #""readThroughRanges": [[173, 173]"#, #""readThroughRanges": [[10, 10], [173, 173]"#),
+        ("link characters", #""trailingPunctuation": ".,;:!?'""#, #""trailingPunctuation": ".,;:!?'\uD83D\uDE00""#),
+        ("link characters", #""mailtoAddressSeparator": ",""#, #""mailtoAddressSeparator": ",;""#),
+        ("link characters", #""labelWordMarks": "/@?=""#, #""labelWordMarks": """#),
+        ("link characters", #""attributeQuotes": "\"'""#, #""attributeQuotes": """#),
+        ("link characters", #""emailDomainCharacters": "#, #""emailDomainCharacters": "", "unused": "#),
+        ("link identifier characters", #""identifierCharacters": "#, #""identifierCharacters": "", "unused": "#),
+        ("link names", #""parameterNames": ["#, #""parameterNames": ["","#),
+        ("link names", #""authWords": ["#, #""authWords": ["sign-","#),
+        ("link entities", #""ampersandEntities": ["&amp;""#, #""ampersandEntities": ["amp;""#),
+        ("link ellipses", #""ellipses": ["…", "..."]"#, #""ellipses": []"#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
