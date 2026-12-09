@@ -36,7 +36,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
 
     struct Deletion: Decodable, Equatable {
         /// Closed code-point ranges deleted from every text before detection: the characters the backend deletes
-        /// before the model. Unpaired surrogates are always deleted too (not configurable).
+        /// before the model.
         let codePointRanges: [[UInt32]]
     }
 

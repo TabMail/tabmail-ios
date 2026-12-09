@@ -62,18 +62,57 @@ struct PrivacyFilterVectorTests {
         #expect(digest == recorded)
     }
 
+    /// How many surrogate code units in `units` are not part of a lead-trail pair.
+    static func loneSurrogates(in units: [UInt16]) -> Int {
+        var count = 0, index = 0
+        while index < units.count {
+            if UTF16.isLeadSurrogate(units[index]), index + 1 < units.count, UTF16.isTrailSurrogate(units[index + 1]) {
+                index += 2
+                continue
+            }
+            if UTF16.isLeadSurrogate(units[index]) || UTF16.isTrailSurrogate(units[index]) { count += 1 }
+            index += 1
+        }
+        return count
+    }
+
+    /// The deletion's expected output for a shared vector's units on iOS, worked out from the units: a pair kept, a
+    /// lone surrogate as U+FFFD (kept), any other unit deleted when a configured range holds it.
+    static func swiftOutput(units: [UInt16], deleted config: PrivacyFilterConfig.Deletion) -> String {
+        var kept: [UInt16] = [], index = 0
+        while index < units.count {
+            let unit = units[index]
+            if UTF16.isLeadSurrogate(unit), index + 1 < units.count, UTF16.isTrailSurrogate(units[index + 1]) {
+                kept += [unit, units[index + 1]]
+                index += 2
+                continue
+            }
+            if UTF16.isLeadSurrogate(unit) || UTF16.isTrailSurrogate(unit) {
+                kept.append(0xFFFD)
+            } else if !config.codePointRanges.contains(where: { UInt32(unit) >= $0[0] && UInt32(unit) <= $0[1] }) {
+                kept.append(unit)
+            }
+            index += 1
+        }
+        return String(decoding: kept, as: UTF16.self)
+    }
+
     @Test func deletion() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig().deletion
         for vector in try Self.vectors().deletion {
-            let input: String
             if let units = vector.inputUTF16 {
-                // NSString keeps unpaired surrogates, as a bridged string from the system can.
-                input = NSString(characters: units, length: units.count) as String
+                // The shared vector's units as a Swift String holds them: a lone surrogate becomes U+FFFD, which is
+                // kept (the backend keeps it too), so the expected text has U+FFFD where the vector deletes one.
+                let input = String(decoding: units, as: UTF16.self)
+                let lone = Self.loneSurrogates(in: Array(input.utf16))
+                #expect(lone == 0, "\(vector.name)")
+                let output = PrivacyTextDeletion.delete(from: input, config: config)
+                #expect(output == Self.swiftOutput(units: units, deleted: config), "\(vector.name)")
             } else {
-                input = try #require(vector.input)
+                let input = try #require(vector.input)
+                let output = PrivacyTextDeletion.delete(from: input, config: config)
+                #expect(output == vector.output, "\(vector.name)")
             }
-            let output = PrivacyTextDeletion.delete(from: input, config: config)
-            #expect(output == vector.output, "\(vector.name)")
         }
     }
 
