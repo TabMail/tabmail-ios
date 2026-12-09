@@ -653,6 +653,34 @@ struct AgentToolRouterComposeQueueTests {
         #expect(router.takeCompose(for: inside)?.id == next.id, "the chat takes its next request")
     }
 
+    @Test("A presenter that appears twice before it disappears holds twice: its own chat still takes throughout, and every other screen waits until both ends")
+    func presenterAppearingTwiceCountsBoth() {
+        let router = AgentToolRouter()
+        let presenter = UUID()
+        router.composePresentationDidBegin(presenter: presenter)
+        router.composePresentationDidBegin(presenter: presenter)
+        let inside = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [Self.newEmailKey], presenters: [presenter])
+        let own = makeRequest("Own", origin: Self.newEmail)
+        router.enqueueCompose(own)
+        #expect(router.takeCompose(for: inside)?.id == own.id, "both holds are the chat's own presenter's")
+        router.composePresentationDidBegin()
+        router.composePresentationDidEnd()
+
+        router.composePresentationDidEnd(presenter: presenter)
+        let list = makeRequest("The list's")
+        router.enqueueCompose(list)
+        let again = makeRequest("Own again", origin: Self.newEmail)
+        router.enqueueCompose(again)
+        #expect(router.takeCompose(for: Self.inboxHost) == nil, "one end: the presenter still holds the list's")
+        #expect(router.takeCompose(for: inside)?.id == again.id, "and its own chat still takes")
+        router.composePresentationDidBegin()
+        router.composePresentationDidEnd()
+
+        router.composePresentationDidEnd(presenter: presenter)
+        #expect(!router.isComposeUp, "both ends: nothing is up")
+        #expect(router.takeCompose(for: Self.inboxHost)?.id == list.id, "the list's is taken")
+    }
+
     @Test("A presenter's hold ends with it: once it closes, every screen takes again; another presenter's hold is its own")
     func presenterHoldEndsWithIt() {
         let router = AgentToolRouter()
