@@ -8879,7 +8879,7 @@
   },
   {
    "name": "a postal code stays",
-   "input": "Postal code: V6B 4Y8",
+   "input": "Postal code: Z9Z 9Z9",
    "detections": []
   },
   {
@@ -8969,7 +8969,7 @@
   },
   {
    "name": "a code and a postal code in one mail",
-   "input": "Your verification code is 482193.\nYour order ships from our warehouse within two business days, and tracking follows by mail once it leaves.\nPostal code: V6B 4Y8",
+   "input": "Your verification code is 482193.\nYour order ships from our warehouse within two business days, and tracking follows by mail once it leaves.\nPostal code: Z9Z 9Z9",
    "detections": [
     {
      "kind": "CODE",
