@@ -39,7 +39,7 @@
         "subscriber", "member", "contact", "useremail", "emailaddress", "rid", "mid",
         "subscriberid", "memberid", "contactid", "recipientid"
       ],
-      "wordSeparators": "-_.",
+      "wordSeparators": "-_.[]",
       "authWords": [
         "login", "signin", "sign-in", "magic", "verify", "confirm", "reset", "auth", "activate", "invite",
         "unsubscribe"

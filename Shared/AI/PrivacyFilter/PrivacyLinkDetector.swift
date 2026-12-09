@@ -7,8 +7,8 @@ import Foundation
 /// Finds the links in a sent text that carry personal data, judged on what each link carries, never on its words.
 /// Forms read, in this order, a later one never inside an earlier one: Markdown `[label](url)` (through
 /// `EmailFilter`'s one scanner of that grammar; a link written in the label is read with the label's escapes undone),
-/// `<url>`, an HTML `href` value, then bare `http(s)://` and `mailto:` links. Text that does not read as a link stays
-/// for the later forms. Every scan is one pass over the text. What makes a link hidden is in
+/// then bare `http(s)://` and `mailto:` links, which also covers a `<url>` and an HTML `href` value (a link ends at
+/// `<`, `>` and `"`). Text that does not read as a link stays for the bare scan. Every scan is one pass over the text. What makes a link hidden is in
 /// `PrivacyLinkDetector+Judging.swift`; which label words go with it, in `PrivacyLinkDetector+LabelWords.swift`.
 struct PrivacyLinkDetector {
     struct Found {
@@ -118,7 +118,7 @@ struct PrivacyLinkDetector {
             let site = site(of: parts)
             let words = labelWords(label)
             found.append(Found(span: destination, evidence: words.isEmpty ? destination : source, site: site, spreads: true))
-            found += words.map { Found(span: $0.range, evidence: source, site: $0.site ?? site, spreads: $0.spreads) }
+            found += words.map { Found(span: $0.range, evidence: source, site: site, spreads: $0.spreads) }
         }
 
         // Bare links, without the punctuation that ends their sentence, judged with `&` entities read as `&` and

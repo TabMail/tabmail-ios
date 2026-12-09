@@ -9,11 +9,8 @@ extension PrivacyLinkDetector {
     struct LabelWord {
         /// The written view range of the word, without the punctuation around it.
         let range: Range<Int>
-        /// The site of the host the word names, with or without a scheme, when the word holds no digit; nil otherwise.
-        let site: String?
-        /// Whether the word's original is hidden elsewhere in the request too: when it holds a link with a private part
-        /// of its own; else, for a word holding an address, when the address's `+` tag is an identifier; else when it
-        /// is an identifier.
+        /// Whether the word's original is hidden elsewhere in the request too: only when it is an identifier and holds
+        /// no email address. It shows its link's site.
         let spreads: Bool
     }
 
@@ -43,16 +40,8 @@ extension PrivacyLinkDetector {
             while upper > lower, Self.isPunctuation(scalars[upper - 1].scalar) { upper -= 1 }
             guard lower < upper, !isPlainWord(scalars[lower..<upper].map(\.scalar)) else { continue }
             let units = scalars[lower].units.lowerBound..<scalars[upper - 1].units.upperBound
-            let text = Array(label.units[units])
-            let word = String(decoding: text, as: UTF16.self)
-            // The first link inside the word (`<https://...>`, `→https://...`); a word holding none is read as a link
-            // with the first scheme in front, for the host it names.
-            let inner = bareLinks(text, taken: [Bool](repeating: false, count: text.count)).first
-            let parts = PrivacyURLParts.parse(inner.map { Array(text[$0]) } ?? prefixes[0] + text, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme)
-            let isPrivateLink = inner != nil && parts.map { hasPrivatePart($0, readsNestedLinks: true) } == true
-            let spreads = isPrivateLink || (emailAddress(in: word).map(hasIdentifierTag) ?? holdsIdentifier(word))
-            let showsSite = !word.unicodeScalars.contains { Self.isNumber($0) }
-            words.append(LabelWord(range: label.written(units), site: showsSite ? parts.flatMap(site(of:)) : nil, spreads: spreads))
+            let word = String(decoding: label.units[units], as: UTF16.self)
+            words.append(LabelWord(range: label.written(units), spreads: holdsIdentifier(word) && emailAddress(in: word) == nil))
         }
         return words
     }
@@ -70,13 +59,6 @@ extension PrivacyLinkDetector {
         switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
              .nonspacingMark, .spacingMark, .enclosingMark: true
-        default: false
-        }
-    }
-
-    private static func isNumber(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
-        case .decimalNumber, .letterNumber, .otherNumber: true
         default: false
         }
     }

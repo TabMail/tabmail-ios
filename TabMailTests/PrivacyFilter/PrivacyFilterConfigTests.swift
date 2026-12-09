@@ -100,7 +100,7 @@ struct PrivacyFilterConfigTests {
         ("link bracket pairs", #""bracketPairs": ["#, #""bracketPairs": [], "unused": ["#),
         ("link characters", #""trailingPunctuation": ""#, #""trailingPunctuation": "", "unused": ""#),
         ("link characters", #""endCharacters": "#, #""endCharacters": "", "unused": "#),
-        ("link characters", #""wordSeparators": "-_.""#, #""wordSeparators": """#),
+        ("link characters", #""wordSeparators": "-_.[]""#, #""wordSeparators": """#),
         ("link characters", #""identifierPieceSeparators": "-_""#, #""identifierPieceSeparators": """#),
         ("link characters", #""labelWordJoiners": "'’-""#, #""labelWordJoiners": "'\uD83D\uDE00""#),
         ("link names", #""parameterNames": ["#, #""parameterNames": [], "unused": ["#),
@@ -115,6 +115,9 @@ struct PrivacyFilterConfigTests {
         ("detection ranges", #""whitespaceRanges": ["#, #""whitespaceRanges": [], "unused": ["#),
         ("detection ranges", #""whitespaceRanges": [[9, 13]"#, #""whitespaceRanges": [[9, 13], [65536, 65536]"#),
         ("link characters", #""emailDomainCharacters": ""#, #""emailDomainCharacters": "@"#),
+        ("link characters", #""emailLocalCharacters": ""#, #""emailLocalCharacters": "@"#),
+        ("detection ranges", #""candidateEndRanges": [[0, 31], [127, 159]]"#, #""candidateEndRanges": [[0, 31], [127, 159], [65536, 65536]]"#),
+        ("detection ranges", #""readThroughRanges": [[173, 173]"#, #""readThroughRanges": [[1, 1], [173, 173]"#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))

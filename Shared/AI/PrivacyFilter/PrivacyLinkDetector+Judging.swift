@@ -53,19 +53,37 @@ extension PrivacyLinkDetector {
     }
 
     /// Whether a parameter name is listed: as a whole (ASCII case ignored) or, for an entry of two or more characters,
-    /// as one of its pieces between the word separators.
+    /// as one of its `wordPieces`.
     func isListedName(_ name: String) -> Bool {
         let lower = PrivacyURLParts.asciiLowercased(name.utf16)
-        let pieces = lower.utf16.split(whereSeparator: wordSeparatorUnits.contains).map { String(decoding: $0, as: UTF16.self) }
+        let pieces = wordPieces(name)
         return link.parameterNames.contains { entry in entry == lower || (entry.count >= 2 && pieces.contains(entry)) }
+    }
+
+    /// The non-empty pieces of a name or segment, ASCII lower-cased: split at the word separators and where an ASCII
+    /// lower-case letter or digit is followed by an ASCII upper-case one (`verificationCode`, `resetPassword`).
+    func wordPieces(_ text: String) -> [String] {
+        var pieces: [[UInt16]] = [[]]
+        var previous: UInt16?
+        for unit in text.utf16 {
+            if wordSeparatorUnits.contains(unit) {
+                pieces.append([])
+            } else {
+                if let previous, Self.isASCIIUpper(unit), Self.isASCIIDigit(previous) || (Self.isASCIILetter(previous) && !Self.isASCIIUpper(previous)) {
+                    pieces.append([])
+                }
+                pieces[pieces.count - 1].append(unit)
+            }
+            previous = wordSeparatorUnits.contains(unit) ? nil : unit
+        }
+        return pieces.filter { !$0.isEmpty }.map { PrivacyURLParts.asciiLowercased($0) }
     }
 
     /// Whether a path or route segment holds an auth word: the word's pieces as a run of whole pieces of the segment
     /// between the word separators, ASCII case ignored (`reset-password`, `sign-in-link`, `login.php`).
     func isAuthSegment(_ segment: PrivacyURLParts.Part) -> Bool {
         guard let decoded = segment.decoded else { return false }
-        let pieces = PrivacyURLParts.asciiLowercased(decoded.utf16).utf16.split(whereSeparator: wordSeparatorUnits.contains)
-            .map { String(decoding: $0, as: UTF16.self) }
+        let pieces = wordPieces(decoded)
         return authWordPieces.contains { word in
             !word.isEmpty && word.count <= pieces.count
                 && (0...(pieces.count - word.count)).contains { start in pieces[start..<(start + word.count)].elementsEqual(word) }
@@ -154,5 +172,6 @@ extension PrivacyLinkDetector {
     }
 
     static func isASCIIDigit(_ unit: UInt16) -> Bool { (0x30...0x39).contains(unit) }
+    static func isASCIIUpper(_ unit: UInt16) -> Bool { (0x41...0x5A).contains(unit) }
     static func isASCIILetter(_ unit: UInt16) -> Bool { (0x41...0x5A).contains(unit) || (0x61...0x7A).contains(unit) }
 }

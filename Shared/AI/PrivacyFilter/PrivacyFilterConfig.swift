@@ -62,10 +62,11 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         /// Opening and closing bracket pairs: a closing one at a bare link's end is not taken unless the link opens it.
         let bracketPairs: [String]
         /// Query or fragment parameter names that carry a credential or an identity, lower case. A name matches as a
-        /// whole, or (for an entry of two or more characters) as one of its pieces between `wordSeparators`.
+        /// whole, or (for an entry of two or more characters) as one of its pieces between `wordSeparators` and at an
+        /// ASCII lower-case letter or digit followed by an upper-case one.
         let parameterNames: [String]
         /// Path words after which any further segment or query is private, matched as a run of whole pieces of a
-        /// segment between `wordSeparators`.
+        /// segment, split as parameter names are.
         let authWords: [String]
         let wordSeparators: String
         /// The characters of an identifier run.

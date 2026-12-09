@@ -1,5 +1,5 @@
 {
- "configSHA256": "59cc4f25acb4baf8c8dc814c344fbe979b2adc7fa523e90653a73d8d25625b2c",
+ "configSHA256": "0ed51f5fb513a3c72de6c4addbf1acd738bcc2a1642fe65f8dff4fbab9158d67",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -2105,7 +2105,7 @@
      ],
      "original": "https://example.com/x?token=1",
      "site": "example.com",
-     "spreads": true
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -2721,7 +2721,7 @@
    ]
   },
   {
-   "name": "Markdown: a label that is a link of its own shows its own site",
+   "name": "Markdown: a label that is a link of its own shows the link's site",
    "input": "[https://bank.example/login](https://evil.example/c/7f3a9c2e11aa)",
    "detections": [
     {
@@ -2735,7 +2735,7 @@
       65
      ],
      "original": "https://bank.example/login",
-     "site": "bank.example",
+     "site": "evil.example",
      "spreads": false
     },
     {
@@ -4384,7 +4384,7 @@
      ],
      "original": "reply+7f3a9c2e11aa@reply.example.com",
      "site": "example.com",
-     "spreads": true
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -4662,7 +4662,7 @@
    ]
   },
   {
-   "name": "Markdown: a label naming another host without a scheme shows that host's site",
+   "name": "Markdown: a label naming another host without a scheme shows the link's site",
    "input": "[www.bank.example/account](https://evil.example/c/7f3a9c2e11aa)",
    "detections": [
     {
@@ -4676,7 +4676,7 @@
       63
      ],
      "original": "www.bank.example/account",
-     "site": "bank.example",
+     "site": "evil.example",
      "spreads": false
     },
     {
@@ -4946,7 +4946,7 @@
    ]
   },
   {
-   "name": "Markdown: a link in angle brackets in a label shows its own site",
+   "name": "Markdown: a link in angle brackets in a label shows the link's site",
    "input": "[Log in at <https://bank.example/login>](https://evil.example/c/7f3a9c2e11aa)",
    "detections": [
     {
@@ -4960,7 +4960,7 @@
       77
      ],
      "original": "<https://bank.example/login>",
-     "site": "bank.example",
+     "site": "evil.example",
      "spreads": false
     },
     {
@@ -4980,7 +4980,7 @@
    ]
   },
   {
-   "name": "Markdown: a label link after a symbol is judged as a link",
+   "name": "Markdown: a label link after a symbol stays local",
    "input": "[→https://bank.example/reset/Xk7mQ2](https://evil.example/c/7f3a9c2e11aa)",
    "detections": [
     {
@@ -4995,7 +4995,7 @@
      ],
      "original": "→https://bank.example/reset/Xk7mQ2",
      "site": "evil.example",
-     "spreads": true
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -5014,7 +5014,7 @@
    ]
   },
   {
-   "name": "Markdown: a label link after letters shows its own site",
+   "name": "Markdown: a label link after letters shows the link's site",
    "input": "[xhttps://bank.example/login](https://evil.example/c/7f3a9c2e11aa)",
    "detections": [
     {
@@ -5028,7 +5028,7 @@
       66
      ],
      "original": "xhttps://bank.example/login",
-     "site": "bank.example",
+     "site": "evil.example",
      "spreads": false
     },
     {
@@ -5048,7 +5048,7 @@
    ]
   },
   {
-   "name": "Markdown: a label link private by a nested link spreads",
+   "name": "Markdown: a label link private by a nested link stays local",
    "input": "[https://a.example/?next=https%3A%2F%2Fx.example%2F%3Ftoken%3D1](https://example.com/reset/Xk7mQ2)",
    "detections": [
     {
@@ -5063,7 +5063,7 @@
      ],
      "original": "https://a.example/?next=https%3A%2F%2Fx.example%2F%3Ftoken%3D1",
      "site": "example.com",
-     "spreads": true
+     "spreads": false
     },
     {
      "kind": "LINK",
@@ -5309,6 +5309,281 @@
      "spreads": true
     }
    ]
+  },
+  {
+   "name": "a listed name inside a longer name stays",
+   "input": "https://example.com/search?keyword=shoes&width=600",
+   "detections": []
+  },
+  {
+   "name": "Markdown: an address with a final dot in a destination",
+   "input": "[Open](https://example.com/p?r=jane@example.com.)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      7,
+      48
+     ],
+     "evidence": [
+      7,
+      48
+     ],
+     "original": "https://example.com/p?r=jane@example.com.",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "an address with a final dot in a path",
+   "input": "https://example.com/u/jane@example.com./x",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      41
+     ],
+     "evidence": [
+      0,
+      41
+     ],
+     "original": "https://example.com/u/jane@example.com./x",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "an address with an empty label stays",
+   "input": "https://example.com/p?r=jane@.example",
+   "detections": []
+  },
+  {
+   "name": "a twice-encoded mailto address nested in a parameter",
+   "input": "https://example.com/share?to=mailto%3Ajane%2540example.com",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      58
+     ],
+     "evidence": [
+      0,
+      58
+     ],
+     "original": "https://example.com/share?to=mailto%3Ajane%2540example.com",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: words with combining marks stay",
+   "input": "[पासवर्ड रीसेट करें](https://example.com/reset/Xk7mQ2)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      21,
+      53
+     ],
+     "evidence": [
+      21,
+      53
+     ],
+     "original": "https://example.com/reset/Xk7mQ2",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a link keeps its own closing parentheses",
+   "input": "(see https://example.org/reset/Foo_(bar))",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      5,
+      40
+     ],
+     "evidence": [
+      5,
+      40
+     ],
+     "original": "https://example.org/reset/Foo_(bar)",
+     "site": "example.org",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "Markdown: a label link under a destination that is not a link",
+   "input": "[https://example.com/x?token=1](foo)",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      1,
+      30
+     ],
+     "evidence": [
+      1,
+      30
+     ],
+     "original": "https://example.com/x?token=1",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a camel-case credential name",
+   "input": "https://example.com/account?verificationCode=482193",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      51
+     ],
+     "evidence": [
+      0,
+      51
+     ],
+     "original": "https://example.com/account?verificationCode=482193",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a camel-case invite code",
+   "input": "https://app.example.com/join?inviteCode=Xk7mQ2",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      46
+     ],
+     "evidence": [
+      0,
+      46
+     ],
+     "original": "https://app.example.com/join?inviteCode=Xk7mQ2",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a camel-case token name",
+   "input": "https://example.com/?resetToken=Xk7mQ2pL",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      40
+     ],
+     "evidence": [
+      0,
+      40
+     ],
+     "original": "https://example.com/?resetToken=Xk7mQ2pL",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a camel-case identity name",
+   "input": "https://example.com/profile?customerId=48213",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      44
+     ],
+     "evidence": [
+      0,
+      44
+     ],
+     "original": "https://example.com/profile?customerId=48213",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a camel-case auth word in the path",
+   "input": "https://example.com/resetPassword/Xk7mQ2",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      40
+     ],
+     "evidence": [
+      0,
+      40
+     ],
+     "original": "https://example.com/resetPassword/Xk7mQ2",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a camel-case auth word in a hash route",
+   "input": "https://example.com/#/verifyEmail/Xk7mQ2pL",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      42
+     ],
+     "evidence": [
+      0,
+      42
+     ],
+     "original": "https://example.com/#/verifyEmail/Xk7mQ2pL",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a bracketed credential name",
+   "input": "https://example.com/a?user[token]=Xk7mQ2",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      40
+     ],
+     "evidence": [
+      0,
+      40
+     ],
+     "original": "https://example.com/a?user[token]=Xk7mQ2",
+     "site": "example.com",
+     "spreads": true
+    }
+   ]
+  },
+  {
+   "name": "a camel-case name with no listed piece stays",
+   "input": "https://example.com/list?pageSize=20",
+   "detections": []
   }
  ]
 }
