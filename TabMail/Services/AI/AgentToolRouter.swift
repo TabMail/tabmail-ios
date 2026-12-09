@@ -93,8 +93,16 @@ final class AgentToolRouter {
     /// While > 0 the queue holds — both manually-opened and agent-opened compose windows
     /// increment the count, so a manual compose blocks queued agent compose requests. A draft's
     /// chat (`DraftComposePresenter`) and a new email's chat cover (`ChatNewEmailCoverView`)
-    /// count the same way.
+    /// count the same way, each as a hold of its own (`presenterHolds`).
     @ObservationIgnored private var presentationCount: Int = 0
+
+    /// The part of `presentationCount` begun by a presenter of a chat (a new email's chat cover, a
+    /// draft's presenter), by that presenter's id. Such a hold keeps every other screen's request
+    /// waiting, but not a request of the chat it presents: a host inside it names it
+    /// (`ComposeHost.presenters`) and `takeCompose(for:)` leaves it out of the count, so that chat
+    /// can open its own card (ADR-IOS-030 amendment 2026-12-09, ios#1861). Every other hold still
+    /// refuses, the card that chat opens included.
+    @ObservationIgnored private var presenterHolds: [UUID: Int] = [:]
 
     /// True between the moment a host takes a request (`takeCompose(for:)`) and the
     /// moment its `ComposeView` actually appears on screen (`composePresentationDidBegin`).
@@ -126,6 +134,9 @@ final class AgentToolRouter {
     struct ComposeHost: Equatable {
         let screen: ComposeOrigin.Screen
         let sessionKeys: [String]
+        /// The presenters the host's screen is inside (`\.composeHoldPresenters`): their holds do
+        /// not hold this host's requests. Empty for a screen no presenter of a chat shows.
+        var presenters: [UUID] = []
 
         /// Whether `origin` asked this host: the same kind of screen showing the chat that asked.
         func asked(_ origin: ComposeOrigin) -> Bool {
@@ -174,7 +185,8 @@ final class AgentToolRouter {
     }
 
     /// The oldest queued request `host` asked for, removed from the queue, or nil.
-    /// Nil while a compose UI is presented (`presentationCount > 0`) or a taken
+    /// Nil while a compose UI is presented (`presentationCount > 0`, leaving out the holds of the
+    /// presenters `host` is inside, `presenterHolds`) or a taken
     /// request's window has not appeared yet (`awaitingAppear`): one compose window at
     /// a time (ADR-IOS-030). Requests other screens asked for are left in place and
     /// never block this one; a request whose screen is not showing waits until it is,
@@ -188,9 +200,10 @@ final class AgentToolRouter {
     /// (`endComposeRequestsOfRemovedAccounts`), so none is handed out between the fence and
     /// its scheduled drain.
     func takeCompose(for host: ComposeHost) -> ComposeRequest? {
-        guard !awaitingAppear, presentationCount == 0 else {
+        let heldByOwnPresenters = Set(host.presenters).reduce(0) { $0 + (presenterHolds[$1] ?? 0) }
+        guard !awaitingAppear, presentationCount - heldByOwnPresenters == 0 else {
             if !composeQueue.isEmpty {
-                BackgroundSyncLogger.logDebug("[AgentCompose] take refused screen=\(host.screen) awaitingAppear=\(awaitingAppear) presented=\(presentationCount) queued=\(composeQueue.count)")
+                BackgroundSyncLogger.logDebug("[AgentCompose] take refused screen=\(host.screen) awaitingAppear=\(awaitingAppear) presented=\(presentationCount) ownPresenters=\(heldByOwnPresenters) queued=\(composeQueue.count)")
             }
             return nil
         }
@@ -224,17 +237,27 @@ final class AgentToolRouter {
     /// Called by `ComposeView.onAppear`. Marks the compose UI as busy so the queue holds
     /// any pending requests until this window dismisses, and clears the `awaitingAppear`
     /// guard so the next dispatch can proceed once this cover dismisses.
-    func composePresentationDidBegin() {
+    ///
+    /// `presenter`: the id of a presenter of a chat (a new email's chat cover, a draft's presenter),
+    /// which also puts it in its content's `\.composeHoldPresenters`; that chat's own requests are not
+    /// held by it (`presenterHolds`). Nil for a compose window, which holds every request.
+    func composePresentationDidBegin(presenter: UUID? = nil) {
         presentationCount += 1
+        if let presenter { presenterHolds[presenter, default: 0] += 1 }
         awaitingAppear = false
     }
 
     /// Called by `ComposeView.onDisappear`. When all compose UI is gone, offers the
     /// queue again so the next request presents right after the previous window's
-    /// dismissal, on the screen that asked for it.
-    func composePresentationDidEnd() {
+    /// dismissal, on the screen that asked for it. Also when only presenters' holds are
+    /// left (`presenterHolds`): a card a presented chat opened has closed, and that chat may
+    /// take its next request.
+    func composePresentationDidEnd(presenter: UUID? = nil) {
         presentationCount = max(0, presentationCount - 1)
-        if presentationCount == 0 {
+        if let presenter, let held = presenterHolds[presenter] {
+            presenterHolds[presenter] = held > 1 ? held - 1 : nil
+        }
+        if presentationCount == presenterHolds.values.reduce(0, +) {
             composeOffer += 1
         }
     }
@@ -269,6 +292,7 @@ final class AgentToolRouter {
     func resetComposeQueueForTesting() {
         composeQueue.removeAll()
         presentationCount = 0
+        presenterHolds = [:]
         awaitingAppear = false
     }
 

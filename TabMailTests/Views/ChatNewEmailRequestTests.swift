@@ -373,8 +373,10 @@ struct ChatNewEmailRequestTests {
         #expect(Self.count("AgentToolRouter.shared.isComposeUp || PreviewFreezeGate.shared.isFrozen", in: coverFile) == 1,
                 "a compose or a draft anywhere, or a preview, holds every request")
         #expect(Self.count("NavigationStack { ChatNewThreadView(model: model) } // ADR-IOS-030", in: coverFile) == 1)
-        #expect(Self.count(".onAppear { AgentToolRouter.shared.composePresentationDidBegin() } .onDisappear { AgentToolRouter.shared.composePresentationDidEnd() }", in: coverFile) == 1,
-                "the new email's chat cover holds the agent's compose as compose does")
+        #expect(Self.count("the chat inside opens its own card (amendment 2026-12-09, ios#1861). .modifier(ChatPresenterComposeHold(id: cover.id))", in: coverFile) == 1,
+                "the new email's chat cover holds every other screen's agent compose, as compose does, but not its own chat's")
+        #expect(Self.count(".onAppear { AgentToolRouter.shared.composePresentationDidBegin(presenter: id) } .onDisappear { AgentToolRouter.shared.composePresentationDidEnd(presenter: id) }", in: coverFile) == 1,
+                "the presenter's hold begins and ends with it")
         let router = try Self.source("TabMail/Services/AI/AgentToolRouter.swift")
         #expect(Self.count("var isComposeUp: Bool { presentationCount > 0 }", in: router) == 1)
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")

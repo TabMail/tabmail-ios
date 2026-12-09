@@ -196,6 +196,8 @@ struct DraftComposePresenter: View {
     @Environment(\.hasTabMailSession) private var hasTabMailSession
     /// A new email's chat, made once from the prepared draft; nil for a draft compose opens.
     @State private var newEmail: ChatNewThreadModel?
+    /// This presenter's ADR-IOS-030 hold (`ChatPresenterComposeHold`).
+    @State private var composeHold = UUID()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -235,13 +237,9 @@ struct DraftComposePresenter: View {
         // holds during the loading window before the inner ComposeView renders.
         // Without this, a queued agent compose could try to present from the same
         // source view while DraftComposePresenter is still loading and SwiftUI would
-        // silently drop the second fullScreenCover.
-        .onAppear {
-            AgentToolRouter.shared.composePresentationDidBegin()
-        }
-        .onDisappear {
-            AgentToolRouter.shared.composePresentationDidEnd()
-        }
+        // silently drop the second fullScreenCover. A new email's chat shown here opens its own
+        // card: the hold does not hold that chat's requests (ADR-IOS-030 amendment 2026-12-09, ios#1861).
+        .modifier(ChatPresenterComposeHold(id: composeHold))
     }
 
     @ViewBuilder

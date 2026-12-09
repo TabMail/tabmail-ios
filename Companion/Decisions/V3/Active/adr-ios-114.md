@@ -2832,7 +2832,9 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      - *The agent's compose waits for it.* The new email's chat cover keeps ADR-IOS-030's
        presentation count while it is up, as `DraftComposePresenter` does for a draft's chat, so an
        agent's compose finished meanwhile is queued and comes up once the cover closes, instead of
-       being sent to a screen that is already presenting (review ruling 2026-11-22).
+       being sent to a screen that is already presenting (review ruling 2026-11-22). The hold is
+       the cover's own (`ChatPresenterComposeHold`): it does not hold the chat inside it, whose
+       field's Send opens its card over the cover (ADR-IOS-030 amendment 2026-12-09, ios#1861).
      - *Logs.* Taking a request is logged without its recipients (debug logs are kept on the device
        and can be shared).
      - *A save whose push was refused (review ruling 2026-11-22).* A save writes the row on the

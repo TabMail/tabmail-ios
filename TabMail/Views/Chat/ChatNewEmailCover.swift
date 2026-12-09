@@ -101,9 +101,41 @@ struct ChatNewEmailCoverView: View {
         case .chat(let model):
             NavigationStack { ChatNewThreadView(model: model) }
                 // ADR-IOS-030: held as compose holds it (`DraftComposePresenter` does the same for
-                // a draft's chat), so an agent's compose waits until this cover closes.
-                .onAppear { AgentToolRouter.shared.composePresentationDidBegin() }
-                .onDisappear { AgentToolRouter.shared.composePresentationDidEnd() }
+                // a draft's chat), so another screen's agent compose waits until this cover closes;
+                // the chat inside opens its own card (amendment 2026-12-09, ios#1861).
+                .modifier(ChatPresenterComposeHold(id: cover.id))
         }
+    }
+}
+
+private struct ComposeHoldPresentersKey: EnvironmentKey {
+    static let defaultValue: [UUID] = []
+}
+
+extension EnvironmentValues {
+    /// The presenters of a chat this view is inside, outermost first (`ChatPresenterComposeHold`):
+    /// a pill here names them as it takes its compose requests (`AgentToolRouter.ComposeHost.presenters`),
+    /// so their holds do not hold its own chat's card.
+    var composeHoldPresenters: [UUID] {
+        get { self[ComposeHoldPresentersKey.self] }
+        set { self[ComposeHoldPresentersKey.self] = newValue }
+    }
+}
+
+/// The ADR-IOS-030 hold of a presenter of a chat (a new email's chat cover, a draft's presenter):
+/// while it is up, every other screen's agent compose waits, as behind any compose window. The chat
+/// it presents is the screen on top and asks for its own card, so that chat's requests are not held
+/// by it: its id goes into the content's `composeHoldPresenters`, which the chat's pill names as it
+/// takes (amendment 2026-12-09, ios#1861). The card that chat opens is a compose window and holds
+/// everything, that chat's next request included.
+struct ChatPresenterComposeHold: ViewModifier {
+    let id: UUID
+    @Environment(\.composeHoldPresenters) private var outer
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.composeHoldPresenters, outer + [id])
+            .onAppear { AgentToolRouter.shared.composePresentationDidBegin(presenter: id) }
+            .onDisappear { AgentToolRouter.shared.composePresentationDidEnd(presenter: id) }
     }
 }
