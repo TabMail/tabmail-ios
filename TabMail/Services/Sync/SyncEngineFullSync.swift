@@ -337,6 +337,12 @@ extension SyncEngine {
             // See `Folder.lastKnownUidValidity`'s doc comment for why that is an open
             // hazard rather than a benign one.
             try folder.delete(db)
+            // A re-created path numbers its mail afresh, so a different email can
+            // take either end of an address link into or out of this folder, the
+            // same reason a UIDVALIDITY reset forgets them (#1139, #1513). A
+            // rolled-back write leaves them forgotten, which only drops a
+            // short-lived bridge.
+            MessageHeaderRekey.forgetAddressHandoffs(accountId: account.id, folderPath: folder.path)
         }
 
         // Sync user labels from the provider's label catalog in the folder list

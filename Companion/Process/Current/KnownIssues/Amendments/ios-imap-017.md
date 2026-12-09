@@ -30,6 +30,10 @@ email view; chat; Move sheet; label sheet; ADR-IOS-115; ADR-IOS-049; IOS-EPOCH-0
    and records nothing. Rows from other folders act normally, but an action over several emails (a
    whole chat, one undo) is refused whole when any of them is in the reset folder. Nothing changes on screen: no flip, no relabelled card, and the view does not close
    (IOS-EPOCH-001 D6(a): no dialog, no toast). Reopening the email reads it again and acts normally.
+   One exception on screen: when the email view re-reads the opened email (its first load or body poll
+   after a body fetch, or pull to refresh) and finds a different email stored under its id, the view
+   shows the email as gone, and Retry keeps it gone unless that email has no Message-ID, which opens
+   with its mark-read refused (ADR-IOS-049, #1507).
 2. **A list row loaded by an incremental read** (older mail on scroll, an Undo re-insert, a staged
    arrival, an AI refresh) after a reset, but before the list's next full read, refuses the same way
    until that read. Incremental reads never raise the list's stamp, and each gesture carries the
@@ -59,11 +63,17 @@ email view; chat; Move sheet; label sheet; ADR-IOS-115; ADR-IOS-049; IOS-EPOCH-0
 7. **A label sheet open across a reset** shows the re-seated email's labels as checkmarks after a
    refused label, or when opened on a stale row, until it closes: its database reconcile reads the
    id, which now names the other email. Nothing is written.
+8. **An email view still waiting for its body across a reset** can show the re-seated email's body
+   under the shown email's header. Body adoption (`adoptReadyBody`) fills an empty body slot with
+   whatever body is stored under the id, and checks no witness (tabmail-ios #1845, parked). Display
+   only and rare: it needs a reset while the email is open with its body missing, plus a body fetch
+   for the other email in that window. The mark-read is already refused by the open stamp, and
+   reopening the email recovers.
 
 ## Why accepted
 
 Each case only refuses, never mutates the wrong email (C3 stays closed), and a reopen or the list's
-next full read recovers it; cases 5 to 7 are display only, and the chat's next thread read or the
-sheet's closing corrects them. A
+next full read recovers it; cases 5 to 8 are display only, and the chat's next thread read, the
+sheet's closing or reopening the email corrects them. A
 refusal signal for read, flag and tag (case 4) would add a notification
 and a handler in each view model for a window the reset's barrier already narrows.

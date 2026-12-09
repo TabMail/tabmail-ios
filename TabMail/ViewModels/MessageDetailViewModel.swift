@@ -515,7 +515,12 @@ final class MessageDetailViewModel {
     /// `nil` — no witness, or an opener that has none to give — keeps today's
     /// behaviour exactly; see `ExpectedMessageIdentity` for why that population
     /// must fail open.
-    private let openIdentity: ExpectedMessageIdentity?
+    /// Set at init from the opener; a re-read refusal (`rereadAdmits`) sets it to
+    /// the shown email's witness, so Retry and the mark-read refuse the other
+    /// email as a witnessed open's do (#1507). Like any witnessed open, Retry still
+    /// opens a row with no Message-ID against a Message-ID witness; only its
+    /// mark-read is refused (`openAdmits`, IOS-SEARCH-003).
+    private var openIdentity: ExpectedMessageIdentity?
 
     /// Whether `header` may receive this open's durable mark-read. True whenever
     /// no witness was carried (fail open, by design) or the witness still agrees.
@@ -1319,6 +1324,34 @@ final class MessageDetailViewModel {
         return false
     }
 
+    /// Whether a re-read of the opened email may show `header` (tabmail-ios #1507):
+    /// the body poll's and `loadBody`'s re-reads after a body fetch, and pull to
+    /// refresh's header resolve. Besides the open's own witness (`openAdmits`), the
+    /// email the screen shows must not refuse the row stored under its id
+    /// (`storedRowIsShownMessage`, #1138's witness): after a mailbox reset a
+    /// different email can be stored there, and the body these re-reads publish
+    /// with it was fetched under that id too, so it is that email's body. The
+    /// caller then shows the open as gone (`refuseOpen`); opening it again from the
+    /// list recovers. On a refusal by the shown email's witness, that witness
+    /// becomes the open's (`openIdentity`), so Retry, which no longer holds the
+    /// shown email, refuses the other email through `openAdmits` as well, except a
+    /// row with no Message-ID against a Message-ID witness, which opens with its
+    /// mark-read refused, as any witnessed open of such a row does. The same
+    /// check covers pull to refresh's cross-folder fallback: on IMAP the provider id
+    /// is the UID, so a row found under that id in another folder is a different
+    /// email, while a move the view followed re-keyed `message` and re-reads under
+    /// its new id. No shown email, or one with no witness, never refuses.
+    private func rereadAdmits(_ header: MessageHeader) -> Bool {
+        guard openAdmits(header) else { return false }
+        guard let held = message else { return true }
+        if storedRowIsShownMessage(held: held, stored: header) { return true }
+        openIdentity = ExpectedMessageIdentity(header: held)
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[DetailRender] re-read REFUSED the open \(header.id.prefix(40)): the row stored under its id is a different message than the one shown (#1507)")
+        }
+        return false
+    }
+
     /// Field-level preserve for a locally-moved thread bubble
     /// (`localMovePins`). While the move op is in flight (pin present
     /// — see `completeLocalMove` for the window's exact bounds) the DB row
@@ -1725,7 +1758,7 @@ final class MessageDetailViewModel {
                             return (body, header)
                         }
                         guard !self.isRefetchingBody, !self.openRefused, let freshBody else { return false }
-                        if let freshHeader, !self.openAdmits(freshHeader) {
+                        if let freshHeader, !self.rereadAdmits(freshHeader) {
                             self.refuseOpen()
                             return true
                         }
@@ -2248,7 +2281,7 @@ final class MessageDetailViewModel {
                 return header
             }
             guard !openRefused else { return }
-            if let postFetchHeader, !openAdmits(postFetchHeader) {
+            if let postFetchHeader, !rereadAdmits(postFetchHeader) {
                 refuseOpen()
                 return
             }
@@ -2340,7 +2373,7 @@ final class MessageDetailViewModel {
                 return msg
             }
             guard var msg = read else { return nil }
-            guard openAdmits(msg) else {
+            guard rereadAdmits(msg) else {
                 refuseOpen()
                 return nil
             }
