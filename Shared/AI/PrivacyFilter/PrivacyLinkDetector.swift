@@ -39,16 +39,13 @@ struct PrivacyLinkDetector {
     let trailingUnits: Set<UInt16>
     let brackets: [(open: UInt16, close: UInt16)]
     let quoteUnits: Set<UInt16>
-    /// What a label word is trimmed of at both ends: brackets, end characters, punctuation, quotes.
-    let wordTrimUnits: Set<UInt16>
     let identifierUnits: Set<UInt16>
     let hexUnits: Set<UInt16>
     let wordSeparatorUnits: Set<UInt16>
     let pieceSeparatorUnits: Set<UInt16>
     let emailLocalUnits: Set<UInt16>
     let emailDomainUnits: Set<UInt16>
-    let markUnits: Set<UInt16>
-    let ellipses: [[UInt16]]
+    let joinerScalars: Set<Unicode.Scalar>
     let entities: [[UInt16]]
     /// Each auth word as its pieces between the word separators.
     let authWordPieces: [[String]]
@@ -71,15 +68,13 @@ struct PrivacyLinkDetector {
             return (units[0], units[1])
         }
         quoteUnits = Set(link.attributeQuotes.utf16)
-        wordTrimUnits = endUnits.union(trailingUnits).union(Set(link.bracketPairs.flatMap(\.utf16))).union(quoteUnits)
         identifierUnits = Set(link.identifierCharacters.utf16)
         hexUnits = Set(link.hexCharacters.utf16)
         wordSeparatorUnits = Set(link.wordSeparators.utf16)
         pieceSeparatorUnits = Set(link.identifierPieceSeparators.utf16)
         emailLocalUnits = Set(link.emailLocalCharacters.utf16)
         emailDomainUnits = Set(link.emailDomainCharacters.utf16)
-        markUnits = Set(link.labelWordMarks.utf16)
-        ellipses = link.ellipses.map { Array($0.utf16) }
+        joinerScalars = Set(link.labelWordJoiners.unicodeScalars)
         entities = link.ampersandEntities.map { Array($0.utf16) }
         let separators = Set(link.wordSeparators)
         authWordPieces = link.authWords.map { $0.split(whereSeparator: separators.contains).map(String.init) }
@@ -115,15 +110,14 @@ struct PrivacyLinkDetector {
                 destination = (destination.lowerBound + 1)..<(destination.upperBound - 1)
                 url = Array(url[1..<(url.count - 1)])
             }
-            guard !destination.isEmpty, !units[destination].contains(where: isControl),
+            guard !destination.isEmpty, !units[destination].contains(where: { isControl(UInt32($0)) }),
                   let parts = PrivacyURLParts.parse(url, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme) else { continue }
             for index in source { taken[index] = true }
-            let privateParts = privateParts(of: parts, url: url, readsNestedLinks: true)
-            guard !privateParts.isEmpty else { continue }
+            guard hasPrivatePart(parts, url: url, readsNestedLinks: true) else { continue }
             let site = site(of: parts)
-            let words = labelWords(label, privateParts: privateParts)
+            let words = labelWords(label)
             found.append(Found(span: destination, evidence: words.isEmpty ? destination : source, site: site))
-            found += words.map { Found(span: $0, evidence: source, site: site) }
+            found += words.map { Found(span: $0.range, evidence: source, site: $0.isLink ? $0.site : site) }
         }
 
         // `<url>`: the URL between the angle brackets.
@@ -163,9 +157,10 @@ struct PrivacyLinkDetector {
             index = end
         }
 
-        // Bare links, without the punctuation that ends their sentence.
+        // Bare links, without the punctuation that ends their sentence, judged with `&` entities read as `&` (an
+        // anchor's text copied from HTML) and replaced as written.
         for range in bareLinks(units, taken: taken) {
-            judge(Array(units[range]), span: range, into: &found)
+            judge(decoded(units, range, backslashEscapes: false).units, span: range, into: &found)
         }
 
         return resolved(found, view: view, sentText: sentText)
@@ -199,7 +194,7 @@ struct PrivacyLinkDetector {
     /// Adds `url` (found at `span`) to `found` when it has a private part.
     func judge(_ url: [UInt16], span: Range<Int>, into found: inout [Found]) {
         guard let parts = PrivacyURLParts.parse(url, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme),
-              !privateParts(of: parts, url: url, readsNestedLinks: true).isEmpty else { return }
+              hasPrivatePart(parts, url: url, readsNestedLinks: true) else { return }
         found.append(Found(span: span, evidence: span, site: site(of: parts)))
     }
 
@@ -250,15 +245,15 @@ struct PrivacyLinkDetector {
 
     /// Whitespace, a control character, or a configured end character.
     func isEnd(_ unit: UInt16) -> Bool {
-        endUnits.contains(unit) || isControl(unit) || isWhitespace(unit)
+        endUnits.contains(unit) || isControl(UInt32(unit)) || isWhitespace(UInt32(unit))
     }
 
-    func isControl(_ unit: UInt16) -> Bool {
-        PrivacyScalarRanges.contains(config.detection.candidateEndRanges, UInt32(unit))
+    func isControl(_ value: UInt32) -> Bool {
+        PrivacyScalarRanges.contains(config.detection.candidateEndRanges, value)
     }
 
-    func isWhitespace(_ unit: UInt16) -> Bool {
-        PrivacyScalarRanges.contains(config.detection.whitespaceRanges, UInt32(unit))
+    func isWhitespace(_ value: UInt32) -> Bool {
+        PrivacyScalarRanges.contains(config.detection.whitespaceRanges, value)
     }
 
     /// `end` moved back past sentence punctuation and past closing brackets the link does not open.

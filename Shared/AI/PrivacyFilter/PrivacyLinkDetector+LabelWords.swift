@@ -4,93 +4,71 @@
 
 import Foundation
 
-/// The words of a hidden Markdown link's label that are hidden with it.
+/// The words of a hidden Markdown link's label that are hidden with it: every word that is not letters only.
 extension PrivacyLinkDetector {
-    /// The written view ranges of the label words hidden with their link, each trimmed of surrounding brackets,
-    /// quotes and punctuation (an ellipsis at either end stays): a word showing part of an address (a configured mark
-    /// such as `/` or `@`, or an ellipsis with a `.`), unless the word is an email address, which stays like every
-    /// identity value; and a word sharing an identifier run with a private part that is not an identity value.
-    func labelWords(_ label: DecodedText, privateParts: [PrivatePart]) -> [Range<Int>] {
-        let shared = SharedRuns(privateParts.filter { !$0.isIdentity }.compactMap(\.decoded), detector: self)
-        var words: [Range<Int>] = []
+    struct LabelWord {
+        /// The written view range of the word, without the punctuation around it.
+        let range: Range<Int>
+        /// Whether the word is itself a link, which shows its own site.
+        let isLink: Bool
+        let site: String?
+    }
+
+    /// The label words hidden with their link. Words are split at whitespace and control characters and trimmed of
+    /// the punctuation at either end; a word stays only when what is left is letters (and marks) of any script,
+    /// joined at most by single configured joiners (`don't`, `re-use`). Every other word is hidden, so no digit,
+    /// address, path or token in the label reaches the model.
+    func labelWords(_ label: DecodedText) -> [LabelWord] {
+        // Each scalar of the label with its decoded unit range.
+        var scalars: [(scalar: Unicode.Scalar, units: Range<Int>)] = []
+        var offset = 0
+        for scalar in String(decoding: label.units, as: UTF16.self).unicodeScalars {
+            let length = scalar.utf16.count
+            scalars.append((scalar, offset..<(offset + length)))
+            offset += length
+        }
+        var words: [LabelWord] = []
         var wordStart: Int?
-        for position in 0...label.units.count {
-            let isBreak = position == label.units.count || isWhitespace(label.units[position]) || isControl(label.units[position])
+        for position in 0...scalars.count {
+            let isBreak = position == scalars.count || isWhitespace(scalars[position].scalar.value) || isControl(scalars[position].scalar.value)
             if !isBreak, wordStart == nil { wordStart = position }
             guard isBreak, let start = wordStart else { continue }
             wordStart = nil
             var lower = start, upper = position
-            while lower < upper, wordTrimUnits.contains(label.units[lower]), ellipsis(startingAt: lower, in: label.units[..<upper]) == nil { lower += 1 }
-            while upper > lower, wordTrimUnits.contains(label.units[upper - 1]), !endsWithEllipsis(label.units[lower..<upper]) { upper -= 1 }
-            guard lower < upper else { continue }
-            let word = label.units[lower..<upper]
-            if showsAddress(word) || shared.isShared(by: word) {
-                words.append(label.written(lower..<upper))
-            }
+            while lower < upper, Self.isPunctuation(scalars[lower].scalar) { lower += 1 }
+            while upper > lower, Self.isPunctuation(scalars[upper - 1].scalar) { upper -= 1 }
+            guard lower < upper, !isPlainWord(scalars[lower..<upper].map(\.scalar)) else { continue }
+            let units = scalars[lower].units.lowerBound..<scalars[upper - 1].units.upperBound
+            let text = Array(label.units[units])
+            let parts = prefixLength(text, at: 0) == nil ? nil
+                : PrivacyURLParts.parse(text, webSchemes: link.schemes, mailtoScheme: link.mailtoScheme)
+            words.append(LabelWord(range: label.written(units), isLink: parts != nil, site: parts.flatMap(site(of:))))
         }
         return words
     }
 
-    /// Whether a word shows part of an address: it holds a configured mark, or an ellipsis and a `.` outside it. An
-    /// email address does not, so an identity value stays.
-    private func showsAddress(_ word: ArraySlice<UInt16>) -> Bool {
-        if isEmailAddress(String(decoding: word, as: UTF16.self)) { return false }
-        var hasEllipsis = false, hasDot = false
-        var index = word.startIndex
-        while index < word.endIndex {
-            if let ellipsis = ellipsis(startingAt: index, in: word) {
-                hasEllipsis = true
-                index += ellipsis.count
-                continue
-            }
-            if markUnits.contains(word[index]) { return true }
-            hasDot = hasDot || word[index] == Self.dot
-            index += 1
+    /// Letters and marks only, each configured joiner standing between two of them.
+    private func isPlainWord(_ scalars: [Unicode.Scalar]) -> Bool {
+        for (index, scalar) in scalars.enumerated() where !Self.isLetter(scalar) {
+            guard joinerScalars.contains(scalar), index > 0, index + 1 < scalars.count,
+                  Self.isLetter(scalars[index - 1]), Self.isLetter(scalars[index + 1]) else { return false }
         }
-        return hasEllipsis && hasDot
+        return true
     }
 
-    private func ellipsis(startingAt index: Int, in text: ArraySlice<UInt16>) -> [UInt16]? {
-        ellipses.first { text[index...].starts(with: $0) }
+    private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+             .nonspacingMark, .spacingMark, .enclosingMark: true
+        default: false
+        }
     }
 
-    private func endsWithEllipsis(_ text: ArraySlice<UInt16>) -> Bool {
-        ellipses.contains { text.count >= $0.count && text.suffix($0.count).elementsEqual($0) }
-    }
-
-    /// Every run of `sharedRunMinimum` identifier characters holding a digit in a link's private parts, so a label
-    /// word can be checked against all of them in time linear in the word.
-    struct SharedRuns {
-        private var windows = Set<[UInt16]>()
-        private let length: Int
-        private let identifierUnits: Set<UInt16>
-
-        init(_ parts: [String], detector: PrivacyLinkDetector) {
-            length = detector.link.sharedRunMinimum
-            identifierUnits = detector.identifierUnits
-            for part in parts { forEachWindow(Array(part.utf16)[...]) { windows.insert(Array($0)) } }
-        }
-
-        func isShared(by word: ArraySlice<UInt16>) -> Bool {
-            var shared = false
-            forEachWindow(word) { if !shared, windows.contains(Array($0)) { shared = true } }
-            return shared
-        }
-
-        /// Calls `body` with each window of `length` identifier characters holding a digit, in one pass.
-        private func forEachWindow(_ text: ArraySlice<UInt16>, _ body: (ArraySlice<UInt16>) -> Void) {
-            var runStart = text.startIndex
-            var lastDigit: Int?
-            for index in text.startIndex..<text.endIndex {
-                let unit = text[index]
-                guard identifierUnits.contains(unit) else {
-                    runStart = index + 1
-                    continue
-                }
-                if PrivacyLinkDetector.isASCIIDigit(unit) { lastDigit = index }
-                let start = index - length + 1
-                if start >= runStart, let digit = lastDigit, digit >= start { body(text[start...index]) }
-            }
+    private static func isPunctuation(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation,
+             .finalPunctuation, .otherPunctuation: true
+        default: false
         }
     }
 }

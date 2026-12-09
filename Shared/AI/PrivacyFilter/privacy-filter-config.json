@@ -39,10 +39,6 @@
         "pwd", "t", "k", "u", "e", "id", "uid", "user", "user_id", "userid", "email", "mail", "recipient",
         "subscriber", "member", "contact", "useremail", "emailaddress", "rid", "mid"
       ],
-      "identityParameterNames": [
-        "id", "uid", "u", "e", "user", "user_id", "userid", "email", "mail", "recipient", "subscriber", "member",
-        "contact"
-      , "useremail", "emailaddress"],
       "wordSeparators": "-_.",
       "authWords": [
         "login", "signin", "sign-in", "magic", "verify", "confirm", "reset", "auth", "activate", "invite",
@@ -58,9 +54,7 @@
       "attributeQuotes": "\"'",
       "mailtoAddressSeparator": ",",
       "ampersandEntities": ["&amp;", "&#38;", "&#038;", "&#x26;", "&#X26;"],
-      "labelWordMarks": "/@?=",
-      "sharedRunMinimum": 8,
-      "ellipses": ["…", "..."]
+      "labelWordJoiners": "'’-"
     }
   }
 }

@@ -61,6 +61,7 @@ struct PrivacyLinkDetectorTests {
         let names = parts.parameters.map { $0.name.decoded }
         #expect(path == "/invite/a1b2")
         #expect(routeSegments == ["invite", "a1b2"])
+        #expect(parts.routeQuery?.decoded == "ref=mail")
         #expect(names == ["ref"])
     }
 
@@ -71,6 +72,7 @@ struct PrivacyLinkDetectorTests {
         let path = parts.fragmentPath?.decoded
         #expect(path == "troubleshooting")
         #expect(parts.routeSegments.isEmpty)
+        #expect(parts.routeQuery == nil)
     }
 
     @Test func aMailtoSplitsItsAddressAndHeaders() throws {
