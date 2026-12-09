@@ -40,16 +40,16 @@ struct PrivacyFilterConfigTests {
         ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "abcdefghijklmnopqrstuvwxyz012345678""#),
         ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "aabcdefghijklmnopqrstuvwxyz0123456789""#),
         ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "aabcdefghijklmnopqrstuvwxyz""#),
-        ("tag digits", #""digits": "0123456789""#, #""digits": "00123456789""#),
+        ("tag digits", #""digits": "0123456789",\#n    "minimumDigits""#, #""digits": "00123456789",\#n    "minimumDigits""#),
         ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 5"#),
         ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz0""#),
-        ("tag digits", #""digits": "0123456789""#, #""digits": "012345678""#),
+        ("tag digits", #""digits": "0123456789",\#n    "minimumDigits""#, #""digits": "012345678",\#n    "minimumDigits""#),
         ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 0"#),
         ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 2"#),
         // Same length, one character swapped: the exact-set half of each check, not the count.
         ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "abcdefghijklmnopqrstuvwxy0""#),
         ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "abcdefghijklmnopqrstuvwxyz012345678A""#),
-        ("tag digits", #""digits": "0123456789""#, #""digits": "012345678a""#),
+        ("tag digits", #""digits": "0123456789",\#n    "minimumDigits""#, #""digits": "012345678a",\#n    "minimumDigits""#),
         ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789_""#),
         ("tag maximum draws", #""maximumDraws": 64"#, #""maximumDraws": 0"#),
         ("kind spelling", #""CODE", "LINK""#, #""Code", "LINK""#),
@@ -97,8 +97,8 @@ struct PrivacyFilterConfigTests {
         ("detection ranges", #""whitespaceRanges": [[9, 13]"#, #""whitespaceRanges": [[9, 13], [917504, 917504]"#),
         ("link schemes", #""schemes": ["http", "https"]"#, #""schemes": ["http", ""]"#),
         ("link schemes", #""schemes": ["http", "https"]"#, #""schemes": ["http", "https:"]"#),
-        ("link bracket pairs", #""bracketPairs": ["#, #""bracketPairs": [], "unused": ["#),
-        ("link characters", #""trailingPunctuation": ""#, #""trailingPunctuation": "", "unused": ""#),
+        ("link bracket pairs", #""bracketPairs": ["()", "[]""#, #""bracketPairs": [], "unused": ["()", "[]""#),
+        ("link characters", #""trailingPunctuation": ".,;:"#, #""trailingPunctuation": "", "unused": ".,;:"#),
         ("link characters", #""endCharacters": "#, #""endCharacters": "", "unused": "#),
         ("link characters", #""wordSeparators": "-_.[]""#, #""wordSeparators": """#),
         ("link characters", #""identifierPieceSeparators": "-_""#, #""identifierPieceSeparators": """#),
@@ -116,7 +116,7 @@ struct PrivacyFilterConfigTests {
         ("detection ranges", #""whitespaceRanges": [[9, 13]"#, #""whitespaceRanges": [[9, 13], [65536, 65536]"#),
         ("link characters", #""emailDomainCharacters": ""#, #""emailDomainCharacters": "@"#),
         ("link characters", #""emailLocalCharacters": ""#, #""emailLocalCharacters": "@"#),
-        ("link bracket pairs", #""bracketPairs": ["()""#, #""bracketPairs": ["\uD83D\uDE00""#),
+        ("link bracket pairs", #""bracketPairs": ["()", "[]""#, #""bracketPairs": ["\uD83D\uDE00", "[]""#),
         ("link characters", #""endCharacters": ""#, #""endCharacters": "\uD83D\uDE00"#),
         ("link characters", #""wordSeparators": ""#, #""wordSeparators": "\uD83D\uDE00"#),
         ("link characters", #""identifierCharacters": ""#, #""identifierCharacters": "\uD83D\uDE00"#),
@@ -139,7 +139,7 @@ struct PrivacyFilterConfigTests {
         ("code cues", #""cues": ["code", "#, #""cues": ["", "code", "#),
         ("password labels", #""labels": ["password", "#, #""labels": ["", "password", "#),
         ("password labels", #""separatorOnlyLabels": ["pass"]"#, #""separatorOnlyLabels": ["passe"]"#),
-        ("password labels", #""separatorWords": ["is", "was"]"#, #""separatorWords": ["is", ""]"#),
+        ("password labels", #""separatorWords": ["is", "was","#, #""separatorWords": ["is", "","#),
         ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "tabmail://"]"#, #""structurePrefixes": []"#),
         ("password pairs", #""quotePairs": ["\"\"", "#, #""quotePairs": ["\"\"\"", "#),
         ("password pairs", #""bracketPairs": ["()", "（）"]"#, #""bracketPairs": ["()", "\uD83D\uDE00"]"#),
@@ -152,11 +152,23 @@ struct PrivacyFilterConfigTests {
         ("password lengths", #""digitWithin": 201"#, #""digitWithin": 0"#),
         ("password lengths", #""lettersOnlyMinimum": 12"#, #""lettersOnlyMinimum": 5"#),
         ("password lengths", #""maximumLength": 512"#, #""maximumLength": 11"#),
+        ("code and password characters", #""pieceCharacters": "ABC"#, #""pieceCharacters": "\uD83D\uDE00ABC"#),
+        ("code and password characters", #"_",\#n      "digits": "0123456789""#, #"_",\#n      "digits": """#),
+        ("code and password characters", #""numberSeparators": ".,:/""#, #""numberSeparators": """#),
+        ("code and password characters", #""separators": ":：=""#, #""separators": """#),
+        ("code and password characters", #""cellBorders": "|""#, #""cellBorders": """#),
+        ("code and password characters", #""trailingPunctuation": ".,;。、，""#, #""trailingPunctuation": """#),
+        ("code lengths", #""mixedMinimum": 6"#, #""mixedMinimum": 0"#),
+        ("code years", #""years": [1900, 2099]"#, #""years": [1900]"#),
+        ("password pairs", #""quotePairs": ["\"\"", "#, #""quotePairs": [], "x": ["#),
+        ("password pairs", #""bracketPairs": ["()", "（）"]"#, #""bracketPairs": []"#),
+        ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "tabmail://"]"#, #""structurePrefixes": ["unique_id", ""]"#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
         let text = try String(contentsOf: url, encoding: .utf8)
-        #expect(text.contains(original))
+        // Exactly once, so the edit breaks only the field the row names.
+        #expect(text.components(separatedBy: original).count == 2)
         let edited = text.replacingOccurrences(of: original, with: broken)
         let bundled = try Self.bundledConfig()
         #expect(PrivacyFilterConfig.decode(Data(edited.utf8)) == .failure(.invalidConfig(problem)))

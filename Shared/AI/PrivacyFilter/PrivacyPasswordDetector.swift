@@ -86,13 +86,19 @@ struct PrivacyPasswordDetector {
 
     // MARK: - Value forms
 
-    /// The value after a separator character or word: on the same line, or alone on the next line.
+    /// The value after a separator character, a separator word (with or without a separator character after it,
+    /// `is:`) or the end of the label's line: on the same line, or alone on the next line. A separator-only label
+    /// takes only a separator character directly after it.
     private func afterSeparator(_ label: Range<Int>, onlySeparator: Bool, in units: [UInt16], lines: Lines, wordEnd: [Int: Int]) -> Range<Int>? {
         var index = onlySeparator ? label.upperBound : skipSpaces(from: label.upperBound, in: units)
         if index < units.count, separatorUnits.contains(units[index]) {
             index += 1
-        } else if !onlySeparator, index > label.upperBound, let end = wordEnd[index] {
-            index = end
+        } else if !onlySeparator, let end = wordEnd[index] {
+            // The word's own boundary keeps it apart from the label (`passwordis` holds no word).
+            index = skipSpaces(from: end, in: units)
+            if index < units.count, separatorUnits.contains(units[index]) { index += 1 }
+        } else if !onlySeparator, index < units.count, lineBreakUnits.contains(units[index]) {
+            // The label ends its line; the value may be alone on the next one.
         } else {
             return nil
         }
@@ -127,14 +133,15 @@ struct PrivacyPasswordDetector {
 
     // MARK: - The value
 
-    /// The value starting at `start`: the text inside matching quotes on the line, or the run up to whitespace (at
+    /// The value starting at `start`: the text inside matching quotes on the line with no control character, or the
+    /// run up to whitespace (at
     /// most the configured length) less its sentence's ending punctuation and a closing bracket opened in
     /// `labelLine`. Nil when empty.
     private func value(at start: Int, in units: [UInt16], lines: Lines, labelLine: Range<Int>?) -> Range<Int>? {
         let lineEnd = lines.end(of: start)
         if let close = quotes[units[start]] {
             var end = start + 1
-            while end < lineEnd, end - start - 1 < password.maximumLength, units[end] != close { end += 1 }
+            while end < lineEnd, end - start - 1 < password.maximumLength, units[end] != close, !isControl(units[end]) { end += 1 }
             if end < lineEnd, units[end] == close, end > start + 1 { return (start + 1)..<end }
         }
         let end = min(lineEnd, start + password.maximumLength, lines.runEnd(from: start))

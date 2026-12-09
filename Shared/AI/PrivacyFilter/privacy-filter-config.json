@@ -59,7 +59,7 @@
     "overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "PHONE", "CODE", "ADDRESS"],
     "code": {
       "kind": "CODE",
-      "cues": ["code", "codes", "passcode", "one-time", "one time", "one-time password", "one time password", "OTP", "verification", "verify", "security code", "sign-in code", "login code", "2FA", "two-factor", "authentication", "PIN", "confirm", "confirmation", "código", "codice", "Bestätigungscode", "コード", "認証番号", "确认码", "验证码", "驗證碼", "인증번호", "인증 코드"],
+      "cues": ["code", "codes", "passcode", "one-time", "one time", "one-time password", "one time password", "OTP", "verification", "verify", "security code", "sign-in code", "login code", "2FA", "two-factor", "authentication", "PIN", "confirmation code", "código", "codice", "Bestätigungscode", "Sicherheitscode", "Verifizierungscode", "Anmeldecode", "Einmalcode", "Zugangscode", "Einmalpasswort", "コード", "認証番号", "确认码", "验证码", "驗證碼", "인증번호", "인증 코드"],
       "cueWindow": 100,
       "pieceCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_",
       "digits": "0123456789",
@@ -76,10 +76,10 @@
     },
     "password": {
       "kind": "PASSWORD",
-      "labels": ["password", "temporary password", "initial password", "root password", "admin password", "login password", "passwd", "pwd", "pass", "passphrase", "token", "secret", "secret key", "secret_key", "secret-key", "secretkey", "api key", "api_key", "api-key", "apikey", "access key", "access_key", "access-key", "accesskey", "private key", "private_key", "private-key", "privatekey", "credential", "credentials", "Passwort", "Kennwort", "mot de passe", "contraseña", "senha", "wachtwoord", "lösenord", "adgangskode", "passord", "salasana", "hasło", "heslo", "jelszó", "parola", "şifre", "пароль", "パスワード", "密码", "密碼", "비밀번호"],
+      "labels": ["password", "temporary password", "initial password", "root password", "admin password", "login password", "passwd", "pwd", "pass", "passphrase", "token", "secret", "secret key", "secret_key", "secret-key", "secretkey", "api key", "api_key", "api-key", "apikey", "access key", "access_key", "access-key", "accesskey", "private key", "private_key", "private-key", "privatekey", "credential", "credentials", "Passwort", "Kennwort", "mot de passe", "contraseña", "senha", "wachtwoord", "lösenord", "lösenordet", "adgangskode", "adgangskoden", "passord", "passordet", "salasana", "salasanasi", "hasło", "heslo", "jelszó", "parola", "şifre", "şifreniz", "şifren", "пароль", "パスワード", "密码", "密碼", "비밀번호"],
       "separatorOnlyLabels": ["pass"],
       "separators": ":：=",
-      "separatorWords": ["is", "was"],
+      "separatorWords": ["is", "was", "ist", "war", "lautet", "est", "es", "é", "luidt", "är", "er", "on", "jest", "je", "è", "este", "は", "是", "为", "為", "는", "은"],
       "cellBorders": "|",
       "quotePairs": ["\"\"", "''", "``", "“”", "‘’", "「」"],
       "trailingPunctuation": ".,;。、，",

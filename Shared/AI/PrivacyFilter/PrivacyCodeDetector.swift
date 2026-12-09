@@ -14,6 +14,7 @@ struct PrivacyCodeDetector {
     let splitUnits: Set<UInt16>
     let numberSeparatorUnits: Set<UInt16>
     let currencyUnits: Set<UInt16>
+    let hyphen = UInt16(UInt8(ascii: "-"))
     /// Each structure prefix, ASCII lower case.
     let structurePrefixes: [[UInt16]]
 
@@ -44,14 +45,21 @@ struct PrivacyCodeDetector {
             pieces.append(index..<end)
             index = end
         }
-        // Chains: pieces joined by exactly one split character, each holding a digit. A chain of three or more is a
-        // longer number (a card, a date) and holds no code.
+        // Chains: pieces joined by exactly one split character (see `joins`). A chain of three or more is a longer
+        // number (a card, a date) and holds no code.
         var found: [(span: Range<Int>, evidence: Range<Int>)] = []
         let longestCue = cues.map(\.count).max() ?? 0
+        // Which units are in a cue; each unit is marked once, so overlapping cues stay linear.
+        var inCue = [Bool](repeating: false, count: units.count + 1)
+        var reach = 0
+        for cue in cues where cue.upperBound > reach {
+            for index in max(cue.lowerBound, reach)..<cue.upperBound { inCue[index] = true }
+            reach = cue.upperBound
+        }
         var first = 0
         while first < pieces.count {
             var last = first
-            while last + 1 < pieces.count, joins(pieces[last], pieces[last + 1], in: units) { last += 1 }
+            while last + 1 < pieces.count, joins(pieces[last], pieces[last + 1], in: units, cues: inCue) { last += 1 }
             if last - first < 2, let match = candidate(Array(pieces[first...last]), in: units, cues: cues, longestCue: longestCue, blocked: blocked) {
                 found.append(match)
             }
@@ -81,13 +89,34 @@ struct PrivacyCodeDetector {
         return ranges
     }
 
+    /// A run of exactly four digits in `piece` that is a year in the configured range.
+    private func holdsYear(_ piece: Range<Int>, in units: [UInt16]) -> Bool {
+        var index = piece.lowerBound
+        while index < piece.upperBound {
+            guard digitUnits.contains(units[index]) else {
+                index += 1
+                continue
+            }
+            var end = index
+            while end < piece.upperBound, digitUnits.contains(units[end]) { end += 1 }
+            if end - index == 4, let year = Int(String(decoding: units[index..<end], as: UTF16.self)), (code.years[0]...code.years[1]).contains(year) { return true }
+            index = end
+        }
+        return false
+    }
+
     private func holdsDigit(_ range: Range<Int>, in units: [UInt16]) -> Bool {
         units[range].contains { digitUnits.contains($0) }
     }
 
-    private func joins(_ left: Range<Int>, _ right: Range<Int>, in units: [UInt16]) -> Bool {
-        right.lowerBound == left.upperBound + 1 && splitUnits.contains(units[left.upperBound])
-            && holdsDigit(left, in: units) && holdsDigit(right, in: units)
+    /// Two pieces with one split character between them join when both hold a digit (`4821 9302`), or, across a
+    /// hyphen, when both are upper-case letters and digits and neither is in a cue (`KXR-T4P`, but not `PIN-1234`'s
+    /// cue or a lower-case word). A space never joins a word to a code (`PIN 1234`, `CODE IS 123456`).
+    private func joins(_ left: Range<Int>, _ right: Range<Int>, in units: [UInt16], cues inCue: [Bool]) -> Bool {
+        guard right.lowerBound == left.upperBound + 1, splitUnits.contains(units[left.upperBound]) else { return false }
+        if holdsDigit(left, in: units), holdsDigit(right, in: units) { return true }
+        return units[left.upperBound] == hyphen
+            && [left, right].allSatisfy { piece in units[piece].allSatisfy { digitUnits.contains($0) || upperUnits.contains($0) } && !piece.contains { inCue[$0] } }
     }
 
     private func candidate(_ chain: [Range<Int>], in units: [UInt16], cues: [Range<Int>], longestCue: Int, blocked: [Bool]) -> (span: Range<Int>, evidence: Range<Int>)? {
@@ -102,8 +131,8 @@ struct PrivacyCodeDetector {
         if span.upperBound + 1 < units.count, numberSeparatorUnits.contains(units[span.upperBound]), digitUnits.contains(units[span.upperBound + 1]) { return nil }
         if span.lowerBound >= 1, currencyUnits.contains(units[span.lowerBound - 1]) { return nil }
         if span.upperBound < units.count, currencyUnits.contains(units[span.upperBound]) { return nil }
-        if chain.count == 1, isDigits, characters.count == 4,
-           let year = Int(String(decoding: characters, as: UTF16.self)), (code.years[0]...code.years[1]).contains(year) { return nil }
+        // A year anywhere in it: a lone year, a quarter or month with its year (`Q4 2024`, `2024-12`), `FY2024`.
+        if chain.contains(where: { holdsYear($0, in: units) }) { return nil }
         if blocked[span].contains(true) { return nil }
         guard let cue = nearestCue(to: span, in: cues, longestCue: longestCue) else { return nil }
         return (span, min(span.lowerBound, cue.lowerBound)..<max(span.upperBound, cue.upperBound))
