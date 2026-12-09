@@ -584,11 +584,13 @@ from the pinned source, move the amendment into a LEADING
 re-pin `manifest.tsv`. Verified: the stripped body hashes back to `a4cd0ab1…`, and `verify` now
 reports both trees `byte-identical` with `grep -c "hash mismatch"` = 0.
 
-⚠️ **One trap while verifying this repair:** run the verifier from the PRIMARY checkout, or expect a
-false failure. `verify`'s Markdown-link check resolves `PROJECT_MEMORY.md`'s `../CLAUDE.md` against
-the monorepo root, which exists at `tabmail-ios/../CLAUDE.md` but NOT at
-`.worktrees/<name>/../CLAUDE.md`. In a worktree that link check fails and `rc=1` even when every hash
-is clean — so read the failure lines, never just the return code.
+⚠️ **A trap while verifying this repair, fixed 2026-12-08:** until then `verify`'s Markdown-link
+check resolved `PROJECT_MEMORY.md`'s `../CLAUDE.md` against the worktree's own parent, so in a
+worktree (`.worktrees/<name>/../CLAUDE.md`) it failed even when every hash was clean. Links and
+references that climb to the workspace root now resolve from the primary checkout's place, in any
+checkout. Since 2026-12-08 a workspace hook also runs `verify-commit` (every check but the index byte
+budgets), the rules verify and the known-issues verify before any tabmail-ios commit that touches
+these files, and blocks the commit when one fails.
 
 ## Index-line tells routed out on 2026-09-03 (companion-compact; verbatim from `MISTAKES.md`, leading/trailing separators kept)
 

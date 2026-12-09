@@ -11,6 +11,15 @@ ROOT = File.expand_path("..", __dir__)
 # tree describing an implementation that never shipped and is not this branch.
 SOURCE_REV = ENV.fetch("COMPANION_SOURCE_REV", "v1.6.38")
 COMPANION_ROOT = File.join(ROOT, "Companion")
+# A worktree sits one level deeper than the primary checkout (`.worktrees/<name>` beside `tabmail-ios`),
+# so a path that climbs out of this repository to the workspace root (`../CLAUDE.md`, the root
+# `Companion/`) resolves from where the primary checkout is, never from the worktree's own place.
+PRIMARY_ROOT = begin
+  common_dir, status = Open3.capture2("git", "rev-parse", "--path-format=absolute", "--git-common-dir", chdir: ROOT)
+  abort("git rev-parse --git-common-dir failed") unless status.success?
+  File.dirname(common_dir.strip)
+end
+WORKSPACE_ROOT = File.dirname(PRIMARY_ROOT)
 # Revision-pinned to `v1.6.38:PROJECT_MEMORY.md`: `## Architecture Patterns` is line 144 and the
 # next H2 (`## Banner Flash Prevention`) is line 858, so the nested H3 topics end at line 857.
 ARCHITECTURE_PATTERN_START_LINE = 144
@@ -675,6 +684,9 @@ def verify_markdown_links
       next if relative.empty?
 
       resolved = File.expand_path(relative, File.dirname(path))
+      unless resolved == ROOT || resolved.start_with?("#{ROOT}/")
+        resolved = File.expand_path(relative, File.dirname(path.sub(ROOT, PRIMARY_ROOT)))
+      end
       broken << "#{path.delete_prefix(ROOT + "/")}: #{target}" unless File.exist?(resolved)
     end
   end
@@ -683,13 +695,15 @@ def verify_markdown_links
   puts "Markdown links: all #{markdown_files.length} mandatory/hierarchy files checked, no missing local targets"
 end
 
-def verify_repository_companion_references
+# `commit_mode`: a check run for a commit (the workspace's commit hook) leaves out the local
+# `PLAN_*.md` files, which are gitignored private scratch and never committed.
+def verify_repository_companion_references(commit_mode: false)
   output, status = Open3.capture2("git", "ls-files", "--cached", "--others", "--exclude-standard", chdir: ROOT)
   abort("git ls-files failed") unless status.success?
 
   missing = []
   checked = 0
-  plan_paths = Dir.glob(File.join(ROOT, "PLAN_*.md")).map { |path| path.delete_prefix(ROOT + "/") }
+  plan_paths = commit_mode ? [] : Dir.glob(File.join(ROOT, "PLAN_*.md")).map { |path| path.delete_prefix(ROOT + "/") }
   (output.lines(chomp: true) + plan_paths).uniq.each do |relative_path|
     path = File.join(ROOT, relative_path)
     next unless File.file?(path)
@@ -703,7 +717,7 @@ def verify_repository_companion_references
     # prefix and resolve against the parent directory instead.
     body.scan(%r{(?:\.\./)?Companion/(?:Memory|Decisions|Process|Rules|Mistakes)/[^\s`'"\])>]+\.md}).uniq.each do |target|
       checked += 1
-      base = target.start_with?("../") ? File.dirname(ROOT) : ROOT
+      base = target.start_with?("../") ? WORKSPACE_ROOT : ROOT
       missing << "#{relative_path}: #{target}" unless File.file?(File.join(base, target.delete_prefix("../")))
     end
   end
@@ -735,7 +749,11 @@ MEASURE_SCRIPT = "../.claude/skills/companion-compact/measure.sh"
 # `Companion/` but never replaced the mandatory-load files with indexes, so both copies existed for
 # two months. `verify` could not see it: it checked fragments against `SOURCE_REV` and never
 # looks at the working-tree index. This check looks at the working tree.
-def verify_indexes_are_indexes
+#
+# `budgets: false` (a commit's check) keeps the duplicate-body check, which one commit can break, and
+# leaves out the byte budgets and measure.sh: an index grows a row at a time, and the compaction pass
+# that answers an over-budget index is its own unit of work, not a commit's.
+def verify_indexes_are_indexes(budgets: true)
   violations = []
   indexes = {}
   scope_bytes = 0
@@ -746,14 +764,14 @@ def verify_indexes_are_indexes
     body = File.binread(path)
     indexes[name] = body
     scope_bytes += body.bytesize
-    next unless body.bytesize > budget
+    next unless budgets && body.bytesize > budget
 
     violations << format(
       "%s is %d B, over its %d B budget by %d%%",
       name, body.bytesize, budget, (body.bytesize - budget) * 100 / budget
     )
   end
-  if scope_bytes > INDEX_SCOPE_BUDGET
+  if budgets && scope_bytes > INDEX_SCOPE_BUDGET
     violations << format("scope total is %d B, over the %d B budget", scope_bytes, INDEX_SCOPE_BUDGET)
   end
 
@@ -771,19 +789,22 @@ def verify_indexes_are_indexes
     end
   end
 
-  measure = File.expand_path(MEASURE_SCRIPT, ROOT)
-  if File.executable?(measure)
-    output, = Open3.capture2e(measure, File.basename(ROOT), chdir: File.dirname(ROOT))
-    output.lines.grep(/OVER|VERDICT|scope total|\[scope total\]/).each { |line| puts "  measure.sh | #{line.rstrip}" }
-  else
-    puts "  measure.sh | not present at #{MEASURE_SCRIPT} (private tooling); budgets checked natively"
+  if budgets
+    measure = File.expand_path(MEASURE_SCRIPT, ROOT)
+    if File.executable?(measure)
+      output, = Open3.capture2e(measure, File.basename(ROOT), chdir: File.dirname(ROOT))
+      output.lines.grep(/OVER|VERDICT|scope total|\[scope total\]/).each { |line| puts "  measure.sh | #{line.rstrip}" }
+    else
+      puts "  measure.sh | not present at #{MEASURE_SCRIPT} (private tooling); budgets checked natively"
+    end
   end
 
   unless violations.empty?
     abort("mandatory-load files are not indexes (#{duplicates} un-routed duplicate bodies):\n- #{violations.join("\n- ")}")
   end
 
-  puts "index discipline: #{indexes.length} mandatory-load files within budget (#{scope_bytes} B total), no routed body duplicated inline"
+  budget_note = budgets ? "within budget (#{scope_bytes} B total)" : "budgets not checked (verify-commit)"
+  puts "index discipline: #{indexes.length} mandatory-load files #{budget_note}, no routed body duplicated inline"
 end
 
 command = ARGV.fetch(0, "verify")
@@ -802,7 +823,7 @@ when "generate"
   decision_fragments = generate_decisions
   write_readme(memory_fragments, decision_fragments)
   puts "generated #{memory_fragments.length} memory fragments and #{decision_fragments.length} decision fragments"
-when "verify"
+when "verify", "verify-commit"
   verify_manifest("Companion/Memory/manifest.tsv")
   verify_manifest("Companion/Decisions/manifest.tsv")
   verify_adr_census
@@ -810,10 +831,10 @@ when "verify"
   verify_memory_links
   verify_ported_memory
   verify_markdown_links
-  verify_repository_companion_references
-  verify_indexes_are_indexes
+  verify_repository_companion_references(commit_mode: command == "verify-commit")
+  verify_indexes_are_indexes(budgets: command == "verify")
 when "verify-indexes"
   verify_indexes_are_indexes
 else
-  abort("usage: #{File.basename($PROGRAM_NAME)} [generate|verify|verify-indexes]")
+  abort("usage: #{File.basename($PROGRAM_NAME)} [generate|verify|verify-commit|verify-indexes]")
 end
