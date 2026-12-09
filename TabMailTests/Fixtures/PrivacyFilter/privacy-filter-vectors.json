@@ -149,6 +149,10 @@
    "site": "ab.example"
   },
   {
+   "host": "a.example.uk",
+   "site": "example.uk"
+  },
+  {
    "host": "bücher.example",
    "site": "xn--bcher-kva.example"
   },

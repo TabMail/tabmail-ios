@@ -79,6 +79,16 @@ struct PrivacyFilterConfigTests {
         #expect(PrivacyFilterConfig.decode(Data(text.utf8)) == .success(bundled))
     }
 
+    /// A longer tag only grows the space, so it loads.
+    @Test func aLongerTagLoads() throws {
+        let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text.contains(#""length": 5"#))
+        let edited = text.replacingOccurrences(of: #""length": 5"#, with: #""length": 6"#)
+        let config = try PrivacyFilterConfig.decode(Data(edited.utf8)).get()
+        #expect(config.tag.length == 6)
+    }
+
     @Test func undecodableConfigIsRefused() {
         #expect(PrivacyFilterConfig.decode(Data("{}".utf8)) == .failure(.invalidConfig("undecodable")))
     }
