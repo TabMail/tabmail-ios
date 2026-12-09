@@ -96,7 +96,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let siteSet = lower + digitSet + "-"
         if Set(site.characters) != Set(siteSet) || site.characters.count != siteSet.count { return "site characters" }
         if site.maximumLabelLength < 1 || site.maximumLabelLength > 63 { return "site label length" }
-        // Deletion reads UTF-16 code units, so a range stays below the surrogate block.
+        // Every app must delete the same text, and an app that deletes by UTF-16 code unit can neither address a
+        // scalar above the BMP nor tell a surrogate in a pair from an unpaired one, so a range stays below 0xD800.
         if deletion.codePointRanges.contains(where: { $0.count != 2 || $0[0] > $0[1] || $0[1] >= 0xD800 }) { return "deletion ranges" }
         return nil
     }

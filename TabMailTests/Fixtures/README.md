@@ -167,6 +167,8 @@ the file records). It holds the character deletion before detection, the link si
 and the answer check (exact matches and leftovers). Offsets are UTF-16 code units. Expected sites were computed with
 an encoder independent of the app's, following [RFC 3492 (Punycode)](https://www.rfc-editor.org/rfc/rfc3492). Hosts
 are `example` names and IANA's reserved test names ([IANA reserved domains](https://www.iana.org/domains/reserved)).
+A Swift string cannot hold an unpaired surrogate, so the iOS test works out its own expected output for those deletion
+cases: U+FFFD kept where the shared output deletes the surrogate.
 
 ## Update protocol
 

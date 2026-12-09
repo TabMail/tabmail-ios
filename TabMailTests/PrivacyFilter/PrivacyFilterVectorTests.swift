@@ -101,13 +101,20 @@ struct PrivacyFilterVectorTests {
         let config = try PrivacyFilterConfigTests.bundledConfig().deletion
         for vector in try Self.vectors().deletion {
             if let units = vector.inputUTF16 {
-                // The shared vector's units as a Swift String holds them: a lone surrogate becomes U+FFFD, which is
-                // kept (the backend keeps it too), so the expected text has U+FFFD where the vector deletes one.
-                let input = String(decoding: units, as: UTF16.self)
-                let lone = Self.loneSurrogates(in: Array(input.utf16))
-                #expect(lone == 0, "\(vector.name)")
-                let output = PrivacyTextDeletion.delete(from: input, config: config)
-                #expect(output == Self.swiftOutput(units: units, deleted: config), "\(vector.name)")
+                // The shared vector's units as a Swift String holds them: an unpaired surrogate reads as U+FFFD, which
+                // is kept (the backend keeps it too), so the expected text has U+FFFD where the vector deletes one.
+                let expected = Array(Self.swiftOutput(units: units, deleted: config).utf16)
+                // The expectation is the shared one with U+FFFD in place of each deleted unpaired surrogate.
+                let expectedWithoutReplacement = expected.filter { $0 != 0xFFFD }
+                #expect(expectedWithoutReplacement == Array(vector.output.utf16), "\(vector.name)")
+                let decoded = String(decoding: units, as: UTF16.self)
+                let bridged = NSString(characters: units, length: units.count) as String
+                for input in [decoded, bridged] {
+                    let output = Array(PrivacyTextDeletion.delete(from: input, config: config).utf16)
+                    let lone = Self.loneSurrogates(in: output)
+                    #expect(lone == 0, "\(vector.name)")
+                    #expect(output == expected, "\(vector.name)")
+                }
             } else {
                 let input = try #require(vector.input)
                 let output = PrivacyTextDeletion.delete(from: input, config: config)
