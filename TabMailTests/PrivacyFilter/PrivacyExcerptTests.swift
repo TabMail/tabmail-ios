@@ -73,9 +73,9 @@ struct PrivacyExcerptTests {
         }
     }
 
-    /// Match marks the deletion keeps (they could be read as source text), an ellipsis that is not one UTF-16 unit, or
-    /// an excerpt that is only marks is withheld; a usable one is sent as source text without its marks, with the
-    /// caller's scan-only texts before the sources.
+    /// Match marks the deletion keeps, either one of the two (they could be read as source text), an ellipsis that is
+    /// not one UTF-16 unit, or an excerpt that is only marks is withheld; a usable one is sent as source text without
+    /// its marks, with the caller's scan-only texts before the sources.
     @Test func unusableMarksOrNoTextWithhold() throws {
         let (config, filter) = try PrivacyCutTests.engine()
         let context = PrivacyFilterContext(config: config)
@@ -83,6 +83,14 @@ struct PrivacyExcerptTests {
         let visibleMarks = try filter.alignedExcerpt("[Hello] there", sources: ["[Hello] there"], marks: visible,
                                                      scanOnly: [], context: context)
         #expect(visibleMarks == nil)
+        let visibleClose = PrivacyRequestFilter.ExcerptMarks(open: "\u{1}", close: "]", ellipsis: "\u{2026}")
+        let visibleCloseMark = try filter.alignedExcerpt("\u{1}Hello] there", sources: ["Hello] there"],
+                                                         marks: visibleClose, scanOnly: [], context: context)
+        #expect(visibleCloseMark == nil)
+        let visibleOpen = PrivacyRequestFilter.ExcerptMarks(open: "[", close: "\u{2}", ellipsis: "\u{2026}")
+        let visibleOpenMark = try filter.alignedExcerpt("[Hello\u{2} there", sources: ["[Hello there"],
+                                                        marks: visibleOpen, scanOnly: [], context: context)
+        #expect(visibleOpenMark == nil)
         let wide = PrivacyRequestFilter.ExcerptMarks(open: "\u{1}", close: "\u{2}", ellipsis: "\u{1F600}")
         let wideEllipsis = try filter.alignedExcerpt("\u{1}Hello\u{2} there", sources: ["Hello there"], marks: wide,
                                                      scanOnly: [], context: context)
