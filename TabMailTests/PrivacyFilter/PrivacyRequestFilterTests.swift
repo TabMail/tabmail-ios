@@ -90,6 +90,23 @@ struct PrivacyRequestFilterTests {
         #expect(context.snapshot.byOriginal.isEmpty)
     }
 
+    /// A link hidden for the known value it holds adds its own entry after the first pass, and the call still fails
+    /// at the bound and keeps nothing.
+    @Test func boundIsCheckedWhenTheCallEnds() throws {
+        let config = try Self.config(maximumEntries: 1, maximumBytes: 1_048_576)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let before = context.snapshot
+        #expect(throws: PrivacyFilterError.contextBound) {
+            _ = try filter.filter(texts: [Self.code("482193"), "See https://example.com/page?ref=482193 today"], context: context)
+        }
+        let after = context.snapshot
+        #expect(after.byOriginal == before.byOriginal)
+        #expect(after.bySpread == before.bySpread)
+        #expect(after.tags == before.tags)
+        #expect(after.bytes == before.bytes)
+    }
+
     /// The bound counts UTF-8 bytes: a link with a non-ASCII character counts each of its two bytes.
     @Test func byteBoundCountsUTF8() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
@@ -293,14 +310,52 @@ struct PrivacyRequestFilterTests {
     }
 
     /// Values that end inside one another ("1", "1!1", "1!1!1", ...): every end in the text walks the whole chain, so
-    /// the cost is the text's length times the chain, which the values' bytes bound.
-    @Test(arguments: [256, 580])
-    func hostileSuffixChainStaysInsideTheBudget(_ chain: Int) {
+    /// the cost is the text's length times the chain. The longest chain the byte bound allows (each value counted as
+    /// original and spread value, 2k² bytes for k values) is the test's.
+    @Test func hostileSuffixChainStaysInsideTheBudget() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        var chain = 0
+        while 2 * (chain + 1) * (chain + 1) <= config.context.maximumBytes { chain += 1 }
         let values = (0..<chain).map { Array((String(repeating: "1!", count: $0) + "1").utf16) }
         let index = PrivacyOccurrenceIndex(values)
         let text = Array(String(repeating: "1!", count: 50_000).utf16)
         let elapsed = ContinuousClock().measure { _ = index.wholeOccurrences(in: text) }
         #expect(elapsed < .seconds(5))
+    }
+
+    /// Random texts of Markdown links and loose pieces (empty and unbalanced angle brackets, read-through characters
+    /// alone or inside a destination, escapes, percent-encoding, a known value) never trap, and every offset map stays
+    /// inside its filtered text and never moves backwards. Destinations draw from a few pieces, so the edge shapes come
+    /// up often. Fixed seeds, so a failure reproduces.
+    @Test(arguments: [UInt64(7), 0x5EED, 0xBADC0DE])
+    func linkEdgesNeverTrap(seed: UInt64) throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        var random = SplitMix64(seed: seed)
+        let loose = ["[", "]", "(", ")", "<", ">", "\u{200B}", "\u{FFFD}", "https://", "mailto:", "example.com", "/", "?x=",
+                     "#", "@", "482193", "%34%38", " ", "\\", "&amp;", "\u{1F600}", "a", "\n"]
+        let inner = ["<", ">", "\u{200B}", "\u{00AD}", "https://example.com/a?x=", "482193", "%34", "\\", "("]
+        func draw(_ pieces: [String], upTo count: Int) -> String {
+            (0..<Int.random(in: 0...count, using: &random)).map { _ in pieces[Int.random(in: 0..<pieces.count, using: &random)] }.joined()
+        }
+        for round in 0..<1_000 {
+            var text = ""
+            for _ in 0..<Int.random(in: 1...6, using: &random) {
+                text += Bool.random(using: &random) ? "[" + draw(inner, upTo: 2) + "](" + draw(inner, upTo: 3) + ")" : draw(loose, upTo: 4)
+            }
+            let context = PrivacyFilterContext(config: config)
+            let result = try filter.filter(texts: [Self.code("482193"), text], context: context)
+            let filtered = try #require(result.texts.last, "seed \(seed) round \(round)")
+            let map = try #require(result.offsets.last, "seed \(seed) round \(round)")
+            var previous = 0
+            for offset in 0...text.utf16.count {
+                let moved = map.filteredOffset(offset)
+                let inside = moved >= previous && moved <= filtered.utf16.count
+                #expect(inside, "seed \(seed) round \(round) offset \(offset)")
+                if !inside { return }
+                previous = moved
+            }
+        }
     }
 
     /// A context holding `values`, each as its own original and spread value.

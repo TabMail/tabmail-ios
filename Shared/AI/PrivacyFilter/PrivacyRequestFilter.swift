@@ -96,13 +96,15 @@ struct PrivacyRequestFilter {
                 for detection in firstPass[position] { take(detection.span, try placeholder(detection)) }
 
                 // A link detection kept that holds a known value is hidden whole, with that value as its private part.
-                for written in extents[position] where !written.isEmpty {
-                    // A Markdown destination written `<url>`: the link is inside the angle brackets, as detection reads it.
-                    var extent = written
+                for found in extents[position] where !found.isEmpty {
+                    // A Markdown destination written `<url>`: the link is inside the angle brackets, as detection reads it,
+                    // and an empty one holds no link.
+                    var extent = found
                     if extent.count >= 2, view.units[extent.lowerBound] == PrivacyLinkDetector.lessThan,
                        view.units[extent.upperBound - 1] == PrivacyLinkDetector.greaterThan {
                         extent = (extent.lowerBound + 1)..<(extent.upperBound - 1)
                     }
+                    guard !extent.isEmpty else { continue }
                     let span = view.sentRange(extent)
                     guard !span.contains(where: { taken[$0] }),
                           let link = linkHoldingKnownValue(view: view, extent: extent, span: span, units: units, index: index) else { continue }
@@ -154,8 +156,10 @@ struct PrivacyRequestFilter {
             || !index.wholeOccurrences(in: url).isEmpty
             || components.contains { !index.wholeOccurrences(in: Array($0.utf16)).isEmpty }
         guard holdsKnown else { return nil }
+        // No site when the host as written, or the site derived from it (lower-cased), holds a known value.
         var site = parts.flatMap { links.site(of: $0) }
-        if let shown = site, !index.wholeOccurrences(in: Array(shown.utf16)).isEmpty { site = nil }
+        let hosts = [parts?.host?.decoded, parts?.mailtoAddress?.decoded, site].compactMap { $0 }
+        if hosts.contains(where: { !index.wholeOccurrences(in: Array($0.utf16)).isEmpty }) { site = nil }
         return PrivacyDetection(kind: config.siteKind, span: span, evidence: span,
                                 original: String(decoding: units[span], as: UTF16.self), site: site,
                                 spread: String(decoding: url, as: UTF16.self))

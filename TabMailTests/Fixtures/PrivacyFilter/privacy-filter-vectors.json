@@ -9913,6 +9913,93 @@
    "offsets": []
   },
   {
+   "name": "an empty angle-bracket destination with a read-through character is left as written",
+   "texts": [
+    "[x](<​>)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "[x](<​>)"
+   ],
+   "written": [],
+   "offsets": []
+  },
+  {
+   "name": "an unbalanced angle-bracket destination holding a known value is hidden",
+   "texts": [
+    "Your verification code is 482193.",
+    "[x](<https://example.com/a?x=482193)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[x]({2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "<https://example.com/a?x=482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link whose host as written holds a mixed-case known value is hidden without its site",
+   "texts": [
+    "Your verification code is K7XR2P.",
+    "See https://K7XR2P.example/welcome"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2}"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "K7XR2P",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://K7XR2P.example/welcome",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "an escaped known value across a link's path segments hides the link",
+   "texts": [
+    "Password: Xk7(/mQ2p9",
+    "[help](https://example.com/a/Xk7\\(/mQ2p9)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "[help]({2})"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7(/mQ2p9",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a/Xk7\\(/mQ2p9",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
    "name": "a deleted character inside a value moves an offset to the placeholder's end",
    "texts": [
     "Your code is 482\u0001193."
