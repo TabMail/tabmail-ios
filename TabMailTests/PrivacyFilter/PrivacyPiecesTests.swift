@@ -106,20 +106,21 @@ struct PrivacyPiecesTests {
         #expect(oneCall.withheld == [false])
     }
 
-    /// Pieces under a structural key are assembled plainly and never read: a credential the uncut text would show is
-    /// sent as it is, and nothing of it reaches the context.
+    /// Pieces under a structural key, directly or at any depth below one, are assembled plainly and never read: a
+    /// credential the uncut text would show is sent as it is, and nothing of it reaches the context.
     @Test func structuralPiecesStayOutOfTheContext() throws {
         let (config, filter) = try PrivacyCutTests.engine()
         let context = PrivacyFilterContext(config: config)
         let pieces = PrivacyRequestFilter.Pieces(pieces: [.text("token: "), .cut("Ab3dE9fK2q77", limit: 30, keepingEnd: false)])
-        let tree: [String: Any] = ["uniqueId": pieces, "body": "plain"]
-        let result = try filter.filter(parts: [.json(tree, structural: ["uniqueId"])], context: context)
+        let deeper = PrivacyRequestFilter.Pieces(pieces: [.text("password: "), .cut("Xk7mQ2p9Lw", limit: 30, keepingEnd: false)])
+        let tree: [String: Any] = ["uniqueId": pieces, "meta": ["inner": [["value": deeper]]], "body": "plain"]
+        let result = try filter.filter(parts: [.json(tree, structural: ["uniqueId", "meta"])], context: context)
         let after = context.snapshot
         let sent = result.filtered.texts
         #expect(after.byOriginal.isEmpty)
         #expect(after.bySpread.isEmpty)
         #expect(sent == ["plain"])
-        #expect(result.cuts == [0..<12])
+        #expect(result.cuts == [0..<10, 0..<12])
     }
 
     /// Every limit, keeping the start or the end, of a cut beside a text piece, with the value or its cue on either

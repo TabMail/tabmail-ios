@@ -12773,6 +12773,201 @@
    "cuts": [],
    "withheld": [],
    "absent": []
+  },
+  {
+   "name": "a value cued only in the caller's scan-only texts is hidden in a text sent beside a cut",
+   "contextTexts": [],
+   "parts": [
+    {
+     "text": "Bring 482193 today."
+    },
+    {
+     "pieces": [
+      {
+       "cut": "Note: more text here.",
+       "limit": 100,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [
+    "Your verification code is 482193."
+   ],
+   "filtered": [
+    {
+     "text": "Bring {1} today."
+    },
+    {
+     "text": "Note: more text here."
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     21
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a structural excerpt is withheld and a structural cut keeping the end is cut after deletion",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "id": {
+       "$pieces": [
+        {
+         "excerpt": "…x \u0001y\u0002…",
+         "sources": [
+          "w x y z"
+         ],
+         "withheld": "(w)"
+        },
+        {
+         "text": "/"
+        },
+        {
+         "cut": "ab\u0001cdef",
+         "limit": 3,
+         "keepingEnd": true
+        }
+       ]
+      },
+      "body": "plain"
+     },
+     "structural": [
+      "id"
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "id": "(w)/def",
+      "body": "plain"
+     },
+     "structural": [
+      "id"
+     ]
+    }
+   ],
+   "cuts": [
+    [
+     3,
+     6
+    ]
+   ],
+   "withheld": [
+    true
+   ],
+   "absent": []
+  },
+  {
+   "name": "each excerpt is found only in its own sources",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "excerpt": "\u0001Alpha\u0002 one.",
+       "sources": [
+        "Alpha one.",
+        "Your verification code is 482193 and beta two."
+       ],
+       "withheld": "(none)"
+      }
+     ]
+    },
+    {
+     "pieces": [
+      {
+       "excerpt": "\u0001482193\u0002 and beta two.",
+       "sources": [
+        "482193 and beta two."
+       ],
+       "withheld": "(none)"
+      }
+     ]
+    },
+    {
+     "pieces": [
+      {
+       "excerpt": "\u0001Alpha\u0002 one.",
+       "sources": [
+        "Gamma three."
+       ],
+       "withheld": "(none)"
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Alpha one."
+    },
+    {
+     "text": "{1} and beta two."
+    },
+    {
+     "text": "(none)"
+    }
+   ],
+   "cuts": [],
+   "withheld": [
+    false,
+    false,
+    true
+   ],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a cue in an excerpt beside a cut makes the value the cut would split known",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "excerpt": "…your \u0001verification\u0002 code is",
+       "sources": [
+        "Please note your verification code is"
+       ],
+       "withheld": "(none)"
+      },
+      {
+       "cut": " 482193 more",
+       "limit": 4,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "…your verification code is "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     1
+    ]
+   ],
+   "withheld": [
+    false
+   ],
+   "absent": [
+    "482"
+   ]
   }
  ]
 }
