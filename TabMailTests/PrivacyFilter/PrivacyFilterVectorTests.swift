@@ -87,6 +87,17 @@ struct PrivacyFilterVectorTests {
         }
         let htmlDetection: [HTMLDetection]
         let requestFilter: [RequestFilter]
+        /// A request's texts through the filter, then a model answer written with `{n}` for placeholder n's written
+        /// spelling, `{n-}` for its site-less spelling, `{n:k}` for its first k UTF-16 units and `{n@site}` for its tag
+        /// under another site; `restored` is nil for an unresolved answer. A JSON answer is compared decoded.
+        struct Restore: Decodable {
+            let name: String
+            let texts: [String]
+            let answer: String
+            let restored: String?
+            let json: Bool?
+        }
+        let restore: [Restore]
     }
 
     private final class Token {}
@@ -292,4 +303,71 @@ struct PrivacyFilterVectorTests {
         }
         #expect(elapsed < .seconds(10))
     }
+
+    /// Restore end to end: the texts go through the filter, the answer is spelled from what it wrote, and the result
+    /// is the restored text (or decoded JSON), or unresolved.
+    @Test func restore() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let restore = try PrivacyRestore(config: config)
+        let vectors = try Self.vectors().restore
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let context = PrivacyFilterContext(config: config)
+            let written = try filter.filter(texts: vector.texts, context: context).written
+            let answer = try Self.spell(vector.answer, written: written)
+            let carried = try PrivacyRestore.Carried(Set(written), context: context)
+            if vector.json == true {
+                let object = try JSONSerialization.jsonObject(with: Data(answer.utf8))
+                let restored = try? restore.restore(jsonObject: object, answer: answer, carried: carried)
+                let wanted = try vector.restored.map { try JSONSerialization.jsonObject(with: Data($0.utf8)) }
+                #expect((restored as? NSObject) == (wanted as? NSObject), "\(vector.name)")
+                if let restored {
+                    // The caller encodes the result again; it must stay valid JSON.
+                    #expect(JSONSerialization.isValidJSONObject(restored), "\(vector.name)")
+                }
+            } else {
+                let restored = try? restore.restore(text: answer, carried: carried)
+                let units = restored.map { Array($0.utf16) }, wanted = vector.restored.map { Array($0.utf16) }
+                #expect(units == wanted, "\(vector.name)")
+            }
+        }
+    }
+
+    /// Writes `{n}`, `{n-}`, `{n:k}` and `{n@site}` in `answer` with placeholder n of `written`. A `{` not followed by
+    /// a digit is the answer's own text (a JSON answer's braces).
+    static func spell(_ answer: String, written: [PrivacyPlaceholder]) throws -> String {
+        var result = ""
+        var rest = Substring(answer)
+        func tokenStart(_ text: Substring) -> Substring.Index? {
+            text.indices.first { text[$0] == "{" && text.index(after: $0) < text.endIndex && text[text.index(after: $0)].isASCII && text[text.index(after: $0)].isNumber }
+        }
+        while let open = tokenStart(rest), let close = rest[open...].firstIndex(of: "}") {
+            result += rest[..<open]
+            let token = rest[rest.index(after: open)..<close]
+            let digits = token.prefix { $0.isASCII && $0.isNumber }
+            let number = try #require(Int(digits))
+            guard written.indices.contains(number - 1) else {
+                Issue.record("\(answer): no placeholder \(number)")
+                return answer
+            }
+            let placeholder = written[number - 1]
+            let form = token.dropFirst(digits.count)
+            if form.isEmpty {
+                result += placeholder.text
+            } else if form == "-" {
+                result += "[\(placeholder.kind)_\(placeholder.tag)]"
+            } else if form.hasPrefix(":") {
+                let count = try #require(Int(form.dropFirst()))
+                result += String(decoding: Array(placeholder.text.utf16).prefix(count), as: UTF16.self)
+            } else if form.hasPrefix("@") {
+                result += "[\(placeholder.kind)_\(placeholder.tag) \(form.dropFirst())]"
+            } else {
+                Issue.record("\(answer): unknown form \(form)")
+            }
+            rest = rest[rest.index(after: close)...]
+        }
+        return result + rest
+    }
+
 }
