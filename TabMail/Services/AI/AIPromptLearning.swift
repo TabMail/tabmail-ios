@@ -89,7 +89,8 @@ extension AIService {
         BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: sending request to backend (prompt=system_prompt_action_refine)")
 
         do {
-            let response = try await backend.sendCompletionsDirect(request)
+            let response = try await backend.sendCompletionsDirect(
+                request, privacy: try PrivacyExchange.fresh(.json { AIService.patchJSONObject($0) }))
             BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: backend responded, assistant=\(response.assistant?.prefix(200) ?? "nil")")
 
             guard let assistantText = response.assistant, !assistantText.isEmpty else {
@@ -232,7 +233,8 @@ extension AIService {
             // longTimeout: compacting a large user_action.md (20K+ chars observed)
             // legitimately runs for minutes — the default 120s resource cap killed
             // it with NSURLError -1001.
-            let response = try await backend.sendCompletionsDirect(request, longTimeout: true)
+            let response = try await backend.sendCompletionsDirect(
+                request, longTimeout: true, privacy: try PrivacyExchange.fresh(.json { AIService.patchJSONObject($0) }))
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[AIService] compactActionRules: backend responded, assistant=\(response.assistant?.prefix(200) ?? "nil")")
             }
@@ -317,16 +319,23 @@ extension AIService {
         }
     }
 
+    /// A patch answer's JSON text: trimmed, markdown code fences stripped. The one decode step both patch readers
+    /// share, so the privacy filter restores through the same reader (`patchJSONObject`).
+    static func patchJSONText(_ text: String) -> String {
+        let jsonString = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard jsonString.hasPrefix("```") else { return jsonString }
+        let lines = jsonString.components(separatedBy: "\n")
+        return lines.filter { !$0.hasPrefix("```") }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The JSON object a patch answer holds, read as the patch readers read it, else nil.
+    static func patchJSONObject(_ text: String) -> Any? {
+        try? JSONSerialization.jsonObject(with: Data(patchJSONText(text).utf8))
+    }
+
     /// Parse the backend response for a patch JSON: { "patch": "..." }
     static func parsePatchResponse(_ text: String) -> String? {
-        var jsonString = text.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Strip markdown code fences
-        if jsonString.hasPrefix("```") {
-            let lines = jsonString.components(separatedBy: "\n")
-            let filtered = lines.filter { !$0.hasPrefix("```") }
-            jsonString = filtered.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        let jsonString = patchJSONText(text)
 
         guard let data = jsonString.data(using: .utf8) else { return nil }
 
@@ -348,14 +357,7 @@ extension AIService {
     /// (guard trip / non-applying ops / model failure). Extra keys are ignored
     /// by older parsers, so this stays backward/forward compatible.
     static func parseCompactResponse(_ text: String) -> (patch: String, reason: String?)? {
-        var jsonString = text.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Strip markdown code fences (same handling as parsePatchResponse)
-        if jsonString.hasPrefix("```") {
-            let lines = jsonString.components(separatedBy: "\n")
-            let filtered = lines.filter { !$0.hasPrefix("```") }
-            jsonString = filtered.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        let jsonString = patchJSONText(text)
 
         guard let data = jsonString.data(using: .utf8) else { return nil }
 

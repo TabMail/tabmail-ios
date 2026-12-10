@@ -36,3 +36,16 @@ one app hides could pass another. The iOS app is the first to implement it.
 - The config's SHA-256 in the vectors must be updated with any config change, and every app ships the new bytes.
 - Thunderbird is not the reference for this module; the filter in another app is checked against iOS and the
   vectors.
+
+**Amendment (2026-12-10) — the single requests.** The summary, the action vote, the knowledge base refine and the
+action-rule updates (app and notification extension) send through the filter. Each request makes its own
+`PrivacyExchange`, which owns a fresh context and states how the caller reads the answer (text, or JSON by the
+caller's own reader); each notification-extension vote makes its own. The builder (`makeCompletionsRequest`,
+`BackendNSEClient.sendCompletions`) filters every non-structural string variable of the request in one call, off the
+client actor, as its last step, and flags the request (`redacted_placeholders`) only when it carries a placeholder.
+The answer is restored as the first step after decoding; a JSON answer is decoded by the caller's reader, its strings
+restored, and re-encoded, so a value holding `"` or `\` keeps its characters; one the reader cannot decode reaches the
+caller as no answer. A filter failure or an unresolved answer is an error, never an empty answer: the queue retires
+that job for the process (AI re-enable asks again), and the extension's summary loop stops. The tool loop, dictation
+and the reply and compose requests pass no exchange and send nothing filtered until their own change. Trade-off: one
+unresolved answer costs the user that email's summary or tag for the process, rather than a model call every backoff.

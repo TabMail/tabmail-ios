@@ -1,0 +1,114 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+
+/// One request's privacy filter and restore, made fresh by the operation that sends the request and reads its answer
+/// (a summary, an action vote, a knowledge base refine, a rule update). It owns a fresh context, so it is never
+/// shared between requests: each vote of a multi-vote action makes its own.
+struct PrivacyExchange: Sendable {
+    /// How the caller reads the answer. A JSON answer is decoded first, by the caller's own reader, and each decoded
+    /// string is restored, so a value holding `"` or `\` keeps its exact characters.
+    enum Reader: Sendable {
+        case text
+        /// The caller's own decode of the answer text into a JSON object or array, nil when it is not one.
+        case json(@Sendable (String) -> Any?)
+    }
+
+    /// What a request sent, which its answer is restored against.
+    struct Sent: Sendable {
+        let carried: PrivacyRestore.Carried
+        /// Whether the request carries a placeholder this exchange issued: the request's flag (one request is flagged
+        /// only when it carries one).
+        var flagged: Bool { !carried.placeholders.isEmpty }
+    }
+
+    /// The filter and restore built once from the bundled config, shared by every exchange.
+    struct Engine: Sendable {
+        let config: PrivacyFilterConfig
+        let filter: PrivacyRequestFilter
+        let restore: PrivacyRestore
+
+        init(config: PrivacyFilterConfig) throws {
+            self.config = config
+            filter = try PrivacyRequestFilter(config: config)
+            restore = try PrivacyRestore(config: config)
+        }
+
+        static let bundled: Result<Engine, PrivacyFilterError> = PrivacyFilterConfig.bundled.flatMap { config in
+            Result { try Engine(config: config) }.mapError { $0 as? PrivacyFilterError ?? .invalidConfig("engine") }
+        }
+    }
+
+    let reader: Reader
+    let engine: Engine
+    let context: PrivacyFilterContext
+
+    init(reader: Reader, engine: Engine) {
+        self.reader = reader
+        self.engine = engine
+        context = PrivacyFilterContext(config: engine.config)
+    }
+
+    /// A fresh exchange on the bundled engine. A bundled config that cannot be read fails every request.
+    static func fresh(_ reader: Reader) throws -> PrivacyExchange {
+        PrivacyExchange(reader: reader, engine: try Engine.bundled.get())
+    }
+
+    /// Filters a request's string variables, every one in a single filter call so that a value cued in one is hidden
+    /// in all. `variables` maps a key to its text; the caller leaves out structural keys (`PrivacyRequestFields`).
+    func filter(_ variables: [(key: String, text: String)]) throws -> (texts: [String], sent: Sent) {
+        let filtered = try engine.filter.filter(texts: variables.map(\.text), context: context)
+        return (filtered.texts, Sent(carried: try PrivacyRestore.Carried(Set(filtered.written), context: context)))
+    }
+
+    /// Every message's variables with each string variable filtered, structural keys (`PrivacyRequestFields`) and
+    /// non-string values untouched, all messages in one filter call.
+    func filter<Value>(messages: [[String: Value]], string: (Value) -> String?, value: (String) -> Value) throws
+        -> (messages: [[String: Value]], sent: Sent) {
+        var slots: [(message: Int, key: String, text: String)] = []
+        for (index, variables) in messages.enumerated() {
+            for key in variables.keys.sorted() where !PrivacyRequestFields.structural.contains(key) {
+                if let text = variables[key].flatMap(string) { slots.append((index, key, text)) }
+            }
+        }
+        let (texts, sent) = try filter(slots.map { (key: $0.key, text: $0.text) })
+        var filtered = messages
+        for (slot, text) in zip(slots, texts) { filtered[slot.message][slot.key] = value(text) }
+        return (filtered, sent)
+    }
+
+    /// A text answer restored, or `unresolvedAnswer`.
+    func restore(text answer: String, sent: Sent) throws -> String {
+        try engine.restore.restore(text: answer, carried: sent.carried)
+    }
+
+    /// The answer as the caller's reader reads it, restored. A JSON answer comes back re-encoded for the caller's
+    /// parser; one the caller's own reader cannot decode comes back nil (no answer), so its placeholders never reach
+    /// the caller.
+    func restore(answer: String, sent: Sent) throws -> String? {
+        switch reader {
+        case .text:
+            return try restore(text: answer, sent: sent)
+        case .json(let read):
+            guard let object = read(answer) else { return nil }
+            let restored = try engine.restore.restore(jsonObject: object, answer: answer, carried: sent.carried)
+            guard JSONSerialization.isValidJSONObject(restored),
+                  let data = try? JSONSerialization.data(withJSONObject: restored) else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        }
+    }
+}
+
+/// The request variables the filter never touches: the structure the backend reads, never a value from the
+/// user's mail. Every other string variable is filtered, so a new plain variable is covered without being listed.
+enum PrivacyRequestFields {
+    static let structural: Set<String> = [
+        "role", "content", "mode", "email_date", "email_day_of_week", "is_noreply_address", "has_unsubscribe_link",
+        "recipient_status", "time_stamp", "current_time", "related_date",
+    ]
+
+    /// The request flag's key: the request carries placeholders the backend's instruction explains.
+    static let flagKey = "redacted_placeholders"
+}

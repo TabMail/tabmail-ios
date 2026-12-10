@@ -73,8 +73,9 @@ enum AIResponseParser {
                            changeCommand: (object["change_command"] as? String).flatMap(nonEmpty))
     }
 
-    /// The JSON object `text` holds, else nil.
-    private static func jsonObject(_ text: String) -> [String: Any]? {
+    /// The JSON object `text` holds, else nil. The summary's and the precache reply's one reader: the privacy filter
+    /// restores an answer through it (`PrivacyExchange.Reader.json`).
+    static func jsonObject(_ text: String) -> [String: Any]? {
         guard let data = text.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
