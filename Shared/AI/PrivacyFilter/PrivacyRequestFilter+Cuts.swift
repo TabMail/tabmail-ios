@@ -21,23 +21,25 @@ extension PrivacyRequestFilter {
     /// suffix of the text after deletion, which the filter makes anyway. `scanOnly` holds the texts the cut text is
     /// sent with and any source the caller names, so a value cued there is protected here too.
     ///
-    /// The result is filtered as `filter(texts: [cut.text], scanOnly: cut.scanOnly, context:)` on the same context,
-    /// with no other filter call on that context in between: the cut protects the values the context holds now. The
-    /// context is read, never changed.
+    /// The cut protects the values the context holds now. The context is read, never changed. A seam never calls
+    /// this: `filter(parts:scanOnly:context:)` cuts a `.cut` piece and filters it in one context transaction. This is
+    /// the step that call composes, tested on its own by the shared vectors.
     func safeCut(_ text: String, limit: Int, keepingEnd: Bool = false, scanOnly: [String] = [],
                  context: PrivacyFilterContext) throws -> Cut {
         let sent = PrivacyTextDeletion.delete(from: text, config: config.deletion)
         guard sent.utf16.count > limit else { return Cut(text: sent, scanOnly: scanOnly) }
-        let protected = try protectedRanges(prepare(texts: [text], scanOnly: scanOnly), context: context)[0]
+        let protected = try protectedRanges(prepare(texts: [text], scanOnly: scanOnly), map: context.snapshot,
+                                            context: context)[0]
         let kept = Self.cut(sent, limit: limit, keepingEnd: keepingEnd, outside: protected)
         return Cut(text: String(decoding: Array(sent.utf16)[kept], as: UTF16.self), scanOnly: scanOnly + [text])
     }
 
     /// Per prepared text, the ranges of its sent text a cut keeps whole or drops whole: every span the filter would
-    /// replace (a rewrite on a copy of the context, which is not changed), every detection's evidence, and every
-    /// Markdown link's whole source.
-    func protectedRanges(_ prepared: Prepared, context: PrivacyFilterContext) throws -> [[Range<Int>]] {
-        var map = context.snapshot
+    /// replace (a rewrite on a copy of `map`, which is not changed), every detection's evidence, and every Markdown
+    /// link's whole source.
+    func protectedRanges(_ prepared: Prepared, map: PrivacyFilterContext.Map, context: PrivacyFilterContext) throws
+        -> [[Range<Int>]] {
+        var map = map
         let replaced = try rewrite(prepared, map: &map, context: context) { try drawer.draw(excluding: $0) }.replaced
         // A Markdown link is kept or dropped whole: its destination read without its `[label](` reads differently.
         return prepared.views.indices.map {

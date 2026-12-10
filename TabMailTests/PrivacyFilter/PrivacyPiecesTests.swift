@@ -1,0 +1,150 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import Testing
+@testable import TabMail
+
+/// Cut texts and search excerpts resolved and filtered in one call: `filter(parts:)` with `.pieces` parts and `Pieces`
+/// JSON values, and the shared `pieceParts` vectors. Serialized, so the timing runs on its own.
+@Suite(.serialized)
+struct PrivacyPiecesTests {
+    static func piece(_ raw: Any) throws -> PrivacyRequestFilter.Piece {
+        let object = try #require(raw as? [String: Any])
+        if let text = object["text"] as? String { return .text(text) }
+        if let text = object["cut"] as? String {
+            let limit = try #require(object["limit"] as? Int)
+            let keepingEnd = try #require(object["keepingEnd"] as? Bool)
+            return .cut(text, limit: limit, keepingEnd: keepingEnd)
+        }
+        let excerpt = try #require(object["excerpt"] as? String)
+        let sources = try #require(object["sources"] as? [String])
+        let withheld = try #require(object["withheld"] as? String)
+        return .excerpt(excerpt, sources: sources, marks: PrivacyExcerptTests.marks, withheld: withheld)
+    }
+
+    /// A vector's JSON tree with each `{"$pieces": [...]}` object read as a `Pieces` value.
+    static func tree(_ raw: Any) throws -> Any {
+        switch raw {
+        case let array as [Any]:
+            return try array.map(tree)
+        case let object as [String: Any]:
+            if let pieces = object["$pieces"] as? [Any] { return PrivacyRequestFilter.Pieces(pieces: try pieces.map(piece)) }
+            return try object.mapValues(tree)
+        default:
+            return raw
+        }
+    }
+
+    static func part(_ raw: Any) throws -> PrivacyRequestFilter.Part {
+        let object = try #require(raw as? [String: Any])
+        if let text = object["text"] as? String { return .text(text) }
+        if let pieces = object["pieces"] as? [Any] { return .pieces(try pieces.map(piece)) }
+        let structural = try #require(object["structural"] as? [String])
+        return .json(try tree(try #require(object["json"])), structural: Set(structural))
+    }
+
+    /// Each vector: the parts sent, the range kept of each cut, which excerpts were withheld, and no value left.
+    @Test func piecePartsVectors() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let vectors = try PrivacyFilterChainTests.section("pieceParts")
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let name = vector["name"] as? String ?? "?"
+            let contextTexts = try #require(vector["contextTexts"] as? [String], "\(name)")
+            let parts = try #require(vector["parts"] as? [Any], "\(name)").map(Self.part)
+            let scanOnly = try #require(vector["scanOnly"] as? [String], "\(name)")
+            let wanted = try #require(vector["filtered"] as? [Any], "\(name)").map(PrivacyFilterChainTests.normalized)
+            let wantedCuts = try #require(vector["cuts"] as? [[Int]], "\(name)")
+            let wantedWithheld = try #require(vector["withheld"] as? [Bool], "\(name)")
+            let absent = try #require(vector["absent"] as? [String], "\(name)")
+            let context = PrivacyFilterContext(config: config)
+            if !contextTexts.isEmpty { _ = try filter.filter(texts: contextTexts, context: context) }
+            let result = try filter.filter(parts: parts, scanOnly: scanOnly, context: context)
+            var numbering = PrivacyFilterChainTests.Numbering()
+            numbering.add(result.filtered.written)
+            let spelled = result.parts.map(numbering.spell)
+            let same = (spelled as NSArray).isEqual(to: wanted)
+            #expect(same, "\(name): \(spelled)")
+            let cuts = result.cuts.map { [$0.lowerBound, $0.upperBound] }
+            #expect(cuts == wantedCuts, "\(name)")
+            #expect(result.withheld == wantedWithheld, "\(name)")
+            for text in result.filtered.texts {
+                for value in absent { #expect(!text.contains(value), "\(name): \(value)") }
+            }
+        }
+    }
+
+    /// The call cuts and aligns exactly as `safeCut` and `alignedExcerpt` do, and filters the result as a second call
+    /// on an unchanged context would, with the sources as scan-only texts.
+    @Test func oneCallMatchesItsSteps() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let text = "Your verification code is 482193. Use 482193 now."
+        let source = "Your verification code is 482193. Thanks."
+        let excerpt = "…\u{1}482193\u{2}. Thanks."
+        let sibling = "Reminder: the code 482193 expires soon."
+        let steps = PrivacyFilterContext(config: config)
+        let cut = try filter.safeCut(text, limit: 12, keepingEnd: true, scanOnly: [sibling, source], context: steps)
+        let aligned = try #require(try filter.alignedExcerpt(excerpt, sources: [source], marks: PrivacyExcerptTests.marks,
+                                                             scanOnly: [sibling, text], context: steps))
+        let stepped = try filter.filter(texts: [sibling, cut.text + aligned.text], scanOnly: [text, source], context: steps)
+        let oneCall = try filter.filter(parts: [.text(sibling), .pieces([
+            .cut(text, limit: 12, keepingEnd: true),
+            .excerpt(excerpt, sources: [source], marks: PrivacyExcerptTests.marks, withheld: ""),
+        ])], context: PrivacyFilterContext(config: config))
+        var stepNumbers = PrivacyFilterChainTests.Numbering()
+        stepNumbers.add(stepped.written)
+        var callNumbers = PrivacyFilterChainTests.Numbering()
+        callNumbers.add(oneCall.filtered.written)
+        #expect(oneCall.filtered.texts.map(callNumbers.spell) == stepped.texts.map(stepNumbers.spell))
+        #expect(oneCall.withheld == [false])
+    }
+
+    /// A call past the context's bound throws and leaves the context as it was, its pieces included.
+    @Test func failureLeavesTheContextUnchanged() throws {
+        let config = try PrivacyRequestFilterTests.config(maximumEntries: 1, maximumBytes: 1 << 20)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        _ = try filter.filter(texts: ["Your verification code is 482193."], context: context)
+        let before = context.snapshot
+        #expect(throws: PrivacyFilterError.contextBound) {
+            try filter.filter(parts: [.pieces([.cut("Password: Xk7/mQ2p9 and the code 482193.", limit: 30,
+                                                    keepingEnd: false)])], context: context)
+        }
+        let after = context.snapshot
+        #expect(after.byOriginal == before.byOriginal)
+        #expect(after.bySpread == before.bySpread)
+        #expect(after.tags == before.tags)
+        #expect(after.bytes == before.bytes)
+    }
+
+    /// One search page in one call: 20 results with seven sources each, every body 100,000 units that share a long
+    /// prefix with the context's values, each result's excerpt found at every place of its body, and the context one
+    /// entry short of its bound. One prepare and one dry run serve the page.
+    @Test func searchPageStaysInsideTheBudget() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let values = (0..<(config.context.maximumEntries - 1)).map { "a" + String(format: "%05d", $0) }
+        let context = try PrivacyRequestFilterTests.contextAtTheBound(config, values: values)
+        let body = String(repeating: "a09999 ", count: 14_285)
+        let excerpt = "\u{2026}a09999 a09999 \u{1}a09999\u{2} a09999 a09999 a09999 a09999 a09999\u{2026}"
+        let results = (0..<20).map { number -> PrivacyRequestFilter.Piece in
+            let sources = ["msg\(number)@example.com", "Notes \(number)", "Sam <sam@example.com>", "Alex <alex@example.com>",
+                           "", "invoice.pdf", body]
+            return .excerpt(excerpt, sources: sources, marks: PrivacyExcerptTests.marks, withheld: "")
+        }
+        var result: PrivacyRequestFilter.FilteredParts?
+        let elapsed = try ContinuousClock().measure {
+            result = try filter.filter(parts: results.map { .json(PrivacyRequestFilter.Pieces(pieces: [$0]), structural: []) },
+                                       context: context)
+        }
+        #if DEBUG
+        let budget = Duration.seconds(60)
+        #else
+        let budget = Duration.seconds(5)
+        #endif
+        let withheld = result?.withheld
+        #expect(elapsed < budget)
+        #expect(withheld == Array(repeating: false, count: 20))
+    }
+}

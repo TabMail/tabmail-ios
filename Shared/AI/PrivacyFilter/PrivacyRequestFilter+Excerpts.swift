@@ -21,18 +21,46 @@ extension PrivacyRequestFilter {
     /// in every source, counts when it agrees with the producer's ellipses: an excerpt with no leading ellipsis starts
     /// its source, one with no trailing ellipsis ends it. The result is source text with the producer's ellipses.
     /// `scanOnly` holds every other text of the request (the other excerpts' sources, the texts sent with it), so a
-    /// value labelled there and cut here is protected. The result is filtered as
-    /// `filter(texts: [cut.text], scanOnly: cut.scanOnly, context:)` on the same context with no other filter call in
-    /// between; its scan-only texts hold the sources too, so a whole value whose cue lies outside the excerpt is
-    /// replaced. Nil withholds the excerpt whole: its match marks are not ones the deletion removes, its ellipsis is not
-    /// one UTF-16 unit, it holds no text, is found nowhere, or nothing of it lies outside the protected ranges. The
-    /// context is read, never changed.
+    /// value labelled there and cut here is protected. Nil withholds the excerpt whole: its match marks are not ones the
+    /// deletion removes, its ellipsis is not one UTF-16 unit or is one the deletion removes, it holds no text, is found
+    /// nowhere, or nothing of it lies outside the protected ranges. The context is read, never changed.
+    ///
+    /// A seam never calls this: `filter(parts:scanOnly:context:)` aligns an `.excerpt` piece and filters it in one
+    /// context transaction. This is the step that call composes, tested on its own by the shared vectors.
     func alignedExcerpt(_ excerpt: String, sources: [String], marks: ExcerptMarks, scanOnly: [String],
                         context: PrivacyFilterContext) throws -> Cut? {
+        let prepared = prepare(texts: sources, scanOnly: scanOnly)
+        let protected = ProtectedRanges(try protectedRanges(prepared, map: context.snapshot, context: context))
+        guard let text = aligned(excerpt, in: Array(prepared.sent.indices), of: prepared, protected: protected,
+                                 marks: marks) else { return nil }
+        return Cut(text: text, scanOnly: scanOnly + sources)
+    }
+
+    /// Each prepared text's protected ranges sorted by start, with their starts and the running farthest end, so the
+    /// ranges about any place are found by binary search.
+    struct ProtectedRanges {
+        let ranges: [[Range<Int>]]
+        let starts: [[Int]]
+        let reach: [[Int]]
+
+        init(_ unsorted: [[Range<Int>]]) {
+            ranges = unsorted.map { $0.sorted { $0.lowerBound < $1.lowerBound } }
+            starts = ranges.map { $0.map(\.lowerBound) }
+            reach = ranges.map { ranges in ranges.reduce(into: [Int]()) { $0.append(max($0.last ?? Int.min, $1.upperBound)) } }
+        }
+    }
+
+    /// `excerpt` aligned with the prepared texts at `sources` (indices into `prepared`), whose protected ranges are
+    /// `protected`: source text with the producer's ellipses, or nil to withhold it, as `alignedExcerpt` says.
+    func aligned(_ excerpt: String, in sources: [Int], of prepared: Prepared, protected: ProtectedRanges,
+                 marks: ExcerptMarks) -> String? {
         let deleted = [marks.open, marks.close].allSatisfy {
             PrivacyTextDeletion.delete(from: String($0), config: config.deletion).isEmpty
         }
-        guard deleted, marks.ellipsis.utf16.count == 1, let ellipsis = marks.ellipsis.utf16.first else { return nil }
+        let ellipsisKept = !PrivacyTextDeletion.delete(from: String(marks.ellipsis), config: config.deletion).isEmpty
+        guard deleted, ellipsisKept, marks.ellipsis.utf16.count == 1, let ellipsis = marks.ellipsis.utf16.first else {
+            return nil
+        }
         var core = Array(PrivacyTextDeletion.delete(from: excerpt, config: config.deletion).utf16)
         let leading = core.first == ellipsis
         if leading { core.removeFirst() }
@@ -40,11 +68,10 @@ extension PrivacyRequestFilter {
         if trailing { core.removeLast() }
         guard !core.isEmpty else { return nil }
 
-        let prepared = prepare(texts: sources, scanOnly: scanOnly)
         // Every place the excerpt is found that agrees with its ellipses: its source and where it starts there.
         var places: [(source: Int, start: Int)] = []
-        for (index, sent) in prepared.sent.enumerated() {
-            let units = Array(sent.utf16)
+        for index in sources {
+            let units = Array(prepared.sent[index].utf16)
             for start in Self.occurrences(of: core, in: units)
             where (leading || start == 0) && (trailing || start + core.count == units.count) {
                 places.append((index, start))
@@ -53,16 +80,15 @@ extension PrivacyRequestFilter {
         guard !places.isEmpty else { return nil }
 
         // The protected ranges of every place, in the excerpt's coordinates.
-        let protected = try protectedRanges(prepared, context: context).map { $0.sorted { $0.lowerBound < $1.lowerBound } }
-        let starts = protected.map { $0.map(\.lowerBound) }
-        let reach = protected.map { ranges in ranges.reduce(into: [Int]()) { $0.append(max($0.last ?? Int.min, $1.upperBound)) } }
         var outside = Set<Range<Int>>()
         for (source, start) in places {
-            let ranges = protected[source]
+            let ranges = protected.ranges[source]
             let end = start + core.count
-            let first = Self.firstIndex(notBelow: start, in: starts[source])
+            let first = Self.firstIndex(notBelow: start, in: protected.starts[source])
             // Ranges that begin before the excerpt and reach into it cover its start up to the farthest end.
-            if first > 0, reach[source][first - 1] > start { outside.insert(-1..<(reach[source][first - 1] - start)) }
+            if first > 0, protected.reach[source][first - 1] > start {
+                outside.insert(-1..<(protected.reach[source][first - 1] - start))
+            }
             for range in ranges[first...] {
                 guard range.lowerBound < end else { break }
                 if !range.isEmpty { outside.insert((range.lowerBound - start)..<(range.upperBound - start)) }
@@ -74,7 +100,7 @@ extension PrivacyRequestFilter {
         var units: [UInt16] = leading ? [ellipsis] : []
         units += core[kept]
         if trailing { units.append(ellipsis) }
-        return Cut(text: String(decoding: units, as: UTF16.self), scanOnly: scanOnly + sources)
+        return String(decoding: units, as: UTF16.self)
     }
 
     /// The start of every occurrence of `pattern` (not empty) in `text`, overlapping ones included (Knuth-Morris-Pratt).

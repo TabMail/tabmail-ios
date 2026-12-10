@@ -77,8 +77,8 @@ struct PrivacyCutTests {
         }
     }
 
-    /// Wherever the limit falls, keeping the start or the end, the cut text filtered as `safeCut` says (with no other
-    /// source) holds no piece of four or more characters of any value the whole text hides, outside its placeholders.
+    /// Wherever the limit falls, keeping the start or the end, the text cut and filtered in one call as a `.cut` piece
+    /// (with no other source) holds no piece of four or more characters of any value the whole text hides, outside its placeholders.
     @Test func noCutLeavesPartOfAValue() throws {
         let (config, filter) = try Self.engine()
         let text = "Hello there. Your verification code is 482193. Later: 482193 again. See "
@@ -97,13 +97,14 @@ struct PrivacyCutTests {
         for keepingEnd in [false, true] {
             for limit in 0...text.utf16.count {
                 let context = PrivacyFilterContext(config: config)
-                let cut = try filter.safeCut(text, limit: limit, keepingEnd: keepingEnd, context: context)
-                let filtered = try filter.filter(texts: [cut.text], scanOnly: cut.scanOnly, context: context)
-                var rest = try #require(filtered.texts.first)
-                for placeholder in filtered.written { rest = rest.replacingOccurrences(of: placeholder.text, with: "\u{0}") }
+                let result = try filter.filter(parts: [.pieces([.cut(text, limit: limit, keepingEnd: keepingEnd)])],
+                                               context: context)
+                var rest = try #require(result.filtered.texts.first)
+                for placeholder in result.filtered.written { rest = rest.replacingOccurrences(of: placeholder.text, with: "\u{0}") }
                 let left = pieces.filter { rest.contains($0) }
                 #expect(left.isEmpty, "limit \(limit) keepingEnd \(keepingEnd): \(rest)")
-                #expect(cut.text.utf16.count <= limit)
+                let kept = try #require(result.cuts.first)
+                #expect(kept.count <= limit)
             }
         }
     }

@@ -182,7 +182,13 @@ a source; it counts wherever it is found and agrees with the ellipses (with no l
 with no trailing one only at its end); its start moves forward and its end back out of every value, cue, replaced
 span and Markdown link of every such place, and `result` is the excerpt sent (source text with an ellipsis where it was cut), or null when it
 is withheld whole. The result is then filtered with the vector's `scanOnly` texts plus the sources, and holds none of
-the `absent` values. JSON values are read with object keys
+the `absent` values. `pieceParts` sends parts holding pieces (`{"pieces": [...]}`, or a JSON string value written
+`{"$pieces": [...]}`): a `text`, a `cut` with its `limit` and `keepingEnd`, or an `excerpt` with its `sources` (marked as
+in `excerpts`) and the `withheld` text sent in its place when it is withheld. One call cuts, aligns and filters them,
+after the `contextTexts` were filtered into the same context. Each piece is read with every other text of the call,
+and the assembled texts are filtered with the sources. `filtered` is the parts sent, `cuts` the range kept of each
+cut's text after deletion, `withheld` whether each excerpt was withheld, and no sent text holds an `absent` value.
+JSON values are read with object keys
 sorted by their UTF-16 code units. Placeholders are
 written `{n}` in first-written order, and JSON is compared decoded. Offsets are UTF-16 code units. Expected sites were computed with
 an encoder independent of the app's, following [RFC 3492 (Punycode)](https://www.rfc-editor.org/rfc/rfc3492). Hosts

@@ -210,6 +210,9 @@ struct PrivacyFilterChainTests {
                 let strings = PrivacyJSONValues.strings(in: tree, structural: []).map(spell)
                 return ["json": PrivacyJSONValues.replacing(in: tree, structural: [], with: strings),
                         "structural": structural.sorted()]
+            case .pieces:
+                Issue.record("a filtered part holds no pieces")
+                return [:]
             }
         }
     }
