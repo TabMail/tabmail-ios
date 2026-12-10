@@ -10428,8 +10428,8 @@
   {
    "name": "a known value running into a fresh detection is hidden whole with it",
    "texts": [
-    "Password: Xk7/48219",
-    "your code Xk7/48219"
+    "Password: Xk7#48219",
+    "your code Xk7#48219"
    ],
    "scanOnly": [],
    "filtered": [
@@ -10439,7 +10439,7 @@
    "written": [
     {
      "kind": "PASSWORD",
-     "original": "Xk7/48219",
+     "original": "Xk7#48219",
      "site": null
     }
    ],

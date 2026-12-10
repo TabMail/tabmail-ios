@@ -103,8 +103,9 @@ struct PrivacyRequestFilterTests {
     /// placeholder, and the answer restores the text exactly.
     @Test(arguments: [("tok3n\"Zq9xY2", "Open https://example.com/verify?token=tok3n\"Zq9xY2 now", "Open  now"),
                       ("Kq7:https", "Open Kq7:https://example.com/verify?token=abc now", "Open  now"),
-                      ("Xk7/48219", "your code Xk7/48219", "your code "),
-                      ("Xk7/48219", "Your verification code is Xk7/48219.", "Your verification code is .")])
+                      ("Xk7#48219", "your code Xk7#48219", "your code "),
+                      ("Xk7#48219", "Your verification code is Xk7#48219.", "Your verification code is ."),
+                      ("Pw#4821", "your code Pw#4821 9302 today", "your code  today")])
     func occurrenceRunningIntoAHiddenSpanIsHiddenWithIt(_ password: String, _ text: String, _ bare: String) throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let context = PrivacyFilterContext(config: config)
@@ -135,11 +136,11 @@ struct PrivacyRequestFilterTests {
         var random = SplitMix64(seed: seed)
         func pick(_ choices: [String]) -> String { choices[Int.random(in: 0..<choices.count, using: &random)] }
         for round in 0..<150 {
-            let password = pick(["Xk7/", "Kq7:", "Zq7-", "tok3n\""]) + pick(["48219", "482193", "73910462", "Pw9k"])
+            let password = pick(["Xk7/", "Kq7:", "Zq7-", "tok3n\"", "Pw#"]) + pick(["48219", "482193", "73910462", "Pw9k"])
                 + pick(["", "/x", "-9q"])
             let text = pick(["your code ", "Your verification code is ", "Open ", "code: ", "see "])
                 + pick(["", "https://example.com/verify?token=", "https://example.com/a/"]) + password
-                + pick(["", " now", "\"tail", "/739104", ". Code 615028"])
+                + pick(["", " now", "\"tail", "/739104", ". Code 615028", " 93", " 9302"])
             let context = PrivacyFilterContext(config: config)
             let texts = ["Password: \(password)", text]
             let prepared = filter.prepare(texts: texts, scanOnly: [])
