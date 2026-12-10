@@ -74,7 +74,7 @@ extension PrivacyRequestFilter {
         // A range past the text's ends would never let the edge out: keep only its part inside the text.
         let ranges = outside.map { $0.clamped(to: 0..<count) }
         let boundaries = characterBoundaries(text)
-        func firstBoundary(notBelow offset: Int) -> Int { Self.firstBoundary(notBelow: offset, in: boundaries) }
+        func firstBoundary(notBelow offset: Int) -> Int { Self.firstIndex(notBelow: offset, in: boundaries) }
         if keepingEnd {
             // The suffix starts at `edge`; an edge inside a range moves to its end, then up to a boundary.
             var edge = count - max(limit, 0)
@@ -101,12 +101,12 @@ extension PrivacyRequestFilter {
         text.indices.map { $0.utf16Offset(in: text) } + [text.utf16.count]
     }
 
-    /// The position in `boundaries` (ascending) of the first boundary not below `offset`.
-    static func firstBoundary(notBelow offset: Int, in boundaries: [Int]) -> Int {
-        var low = 0, high = boundaries.count
+    /// The position in `values` (ascending) of the first value not below `offset`.
+    static func firstIndex(notBelow offset: Int, in values: [Int]) -> Int {
+        var low = 0, high = values.count
         while low < high {
             let middle = (low + high) / 2
-            if boundaries[middle] < offset { low = middle + 1 } else { high = middle }
+            if values[middle] < offset { low = middle + 1 } else { high = middle }
         }
         return low
     }

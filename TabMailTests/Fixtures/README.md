@@ -174,11 +174,13 @@ structural keys kept; `cuts` cuts a text to a limit in UTF-16 units, keeping its
 `contextTexts` were filtered into the same context, and gives the cut text. The cut lands on a character boundary
 (an extended grapheme cluster's edge, as `Intl.Segmenter` gives it) of the text after deletion. The cut text is then
 filtered with the vector's `scanOnly` texts plus the uncut text, and holds none of the `absent` values. `excerpts`
-aligns an `excerpt` cut and marked by SQLite's `snippet()` (`[` and `]` around a matched term, `…` where it cut) with
-the `sources` it came from, after the `contextTexts` were filtered into the same context: its start moves forward and
-its end back out of every value, cue, replaced span and Markdown link, a pair of marks is kept only when neither
-falls inside one, and `result` is the excerpt sent, or null when it is withheld whole. The result is then filtered
-with the vector's `scanOnly` texts plus the sources, and holds none of the `absent` values. JSON values are read with object keys
+aligns an `excerpt` cut and marked as SQLite's `snippet()` does (`[` and `]` around a matched term, `…` where it cut;
+most are its output with small token counts, a few are shaped by hand) with the `sources` it came from, after the
+`contextTexts` were filtered into the same context, the vector's `scanOnly` texts standing for the rest of the
+request: its start moves forward and its end back out of every value, cue, replaced span and Markdown link, the match
+marks are dropped, and `result` is the excerpt sent (source text with an ellipsis where it was cut), or null when it
+is withheld whole. The result is then filtered with the vector's `scanOnly` texts plus the sources, and holds none of
+the `absent` values. JSON values are read with object keys
 sorted by their UTF-16 code units. Placeholders are
 written `{n}` in first-written order, and JSON is compared decoded. Offsets are UTF-16 code units. Expected sites were computed with
 an encoder independent of the app's, following [RFC 3492 (Punycode)](https://www.rfc-editor.org/rfc/rfc3492). Hosts

@@ -11548,7 +11548,7 @@
    ],
    "excerpt": "…When you sign in later, type 739104 on the [console] screen.",
    "scanOnly": [],
-   "result": "…When you sign in later, type 739104 on the [console] screen.",
+   "result": "…When you sign in later, type 739104 on the console screen.",
    "absent": [
     "739104"
    ]
@@ -11561,7 +11561,7 @@
    ],
    "excerpt": "…The root password is Xk7mQ2p9 and the verification code is 482193 for the [console]. Open https…",
    "scanOnly": [],
-   "result": "…The root password is Xk7mQ2p9 and the verification code is 482193 for the [console]. Open …",
+   "result": "…The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open …",
    "absent": [
     "Xk7mQ2p9",
     "482193",
@@ -11583,7 +11583,21 @@
    ]
   },
   {
-   "name": "a highlighted host in a link the window cuts: the link goes with its marks",
+   "name": "a marked phrase across a link's scheme is sent unmarked",
+   "contextTexts": [],
+   "sources": [
+    "Hi. Open https://example.com/t?uid=8f3a9c2e71b4d605 here to see the new reports."
+   ],
+   "excerpt": "Hi. [Open https]://example.com/t?uid=8f3a9c2e71b4d605…",
+   "scanOnly": [],
+   "result": "Hi. Open https://example.com/t?uid=8f3a9c2e71b4d605…",
+   "absent": [
+    "8f3a9c2e71b4d605",
+    "[Open"
+   ]
+  },
+  {
+   "name": "a highlighted host in a link the window cuts",
    "contextTexts": [],
    "sources": [
     "Open https://example.com/f/a/b/c/d/e?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
@@ -11604,9 +11618,62 @@
    ],
    "excerpt": "…8f3a9c2e71b4d605 to [finish] the setup of…",
    "scanOnly": [],
-   "result": "… to [finish] the setup of…",
+   "result": "… to finish the setup of…",
    "absent": [
     "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "a start inside a Markdown link moves forward to the link's end",
+   "contextTexts": [],
+   "sources": [
+    "Please [Open your file](https://example.com/f?uid=8f3a9c2e71b4d605) before the meeting on Friday."
+   ],
+   "excerpt": "…8f3a9c2e71b4d605) before the [meeting] on Friday.",
+   "scanOnly": [],
+   "result": "… before the meeting on Friday.",
+   "absent": [
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "a start inside a code and its cue moves forward to the code's end",
+   "contextTexts": [],
+   "sources": [
+    "Code: 482 193 expires in ten minutes, so use it soon."
+   ],
+   "excerpt": "…482 193 expires in ten [minutes]…",
+   "scanOnly": [],
+   "result": "… expires in ten minutes…",
+   "absent": [
+    "482",
+    "193"
+   ]
+  },
+  {
+   "name": "an end inside a code moves back to its cue's start",
+   "contextTexts": [],
+   "sources": [
+    "Your new code is 482 193 and it works once."
+   ],
+   "excerpt": "Your [new] code is 482…",
+   "scanOnly": [],
+   "result": "Your new …",
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "an end inside a password moves back to its label's start",
+   "contextTexts": [],
+   "sources": [
+    "Your new password is Xk7/mQ2p9 and it works once."
+   ],
+   "excerpt": "Your [new] password is Xk7…",
+   "scanOnly": [],
+   "result": "Your new …",
+   "absent": [
+    "Xk7"
    ]
   },
   {
@@ -11617,7 +11684,20 @@
    ],
    "excerpt": "…mQ2p9 and [it] expires when you…",
    "scanOnly": [],
-   "result": "… and [it] expires when you…",
+   "result": "… and it expires when you…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "a start moved to a password's end before a combining mark moves on past the mark",
+   "contextTexts": [],
+   "sources": [
+    "The temporary password is Xk7/mQ2p9́ and it expires when you finish the setup."
+   ],
+   "excerpt": "…mQ2p9́ and [it] expires when…",
+   "scanOnly": [],
+   "result": "… and it expires when…",
    "absent": [
     "mQ2p9"
    ]
@@ -11635,6 +11715,21 @@
     "Xk7/mQ2p9",
     "mQ2p9",
     "[Xk7]"
+   ]
+  },
+  {
+   "name": "a value known only from a scan-only text is not cut to a fragment",
+   "contextTexts": [],
+   "sources": [
+    "Please use Xk7/mQ2p9 to sign in to the portal today."
+   ],
+   "excerpt": "…mQ2p9 to [sign] in…",
+   "scanOnly": [
+    "Password: Xk7/mQ2p9"
+   ],
+   "result": "… to sign in…",
+   "absent": [
+    "mQ2p9"
    ]
   },
   {
@@ -11656,13 +11751,38 @@
    ],
    "excerpt": "…f?uid=8f3a9c2e71b4d605 today for the [form]…",
    "scanOnly": [],
-   "result": "… today for the [form]…",
+   "result": "… today for the form…",
    "absent": [
     "8f3a9c2e71b4d605"
    ]
   },
   {
-   "name": "an excerpt from a second source",
+   "name": "an excerpt that aligns at two overlapping places is protected at both",
+   "contextTexts": [],
+   "sources": [
+    "Your co co code is 482193."
+   ],
+   "excerpt": "…co co…",
+   "scanOnly": [],
+   "result": "…co …",
+   "absent": []
+  },
+  {
+   "name": "an excerpt from the second source is protected there",
+   "contextTexts": [],
+   "sources": [
+    "Password reset",
+    "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
+   ],
+   "excerpt": "…mQ2p9 and [it] expires when you…",
+   "scanOnly": [],
+   "result": "… and it expires when you…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "an excerpt from the first source",
    "contextTexts": [],
    "sources": [
     "Your code is 482193 for sign in",
@@ -11670,20 +11790,31 @@
    ],
    "excerpt": "Your code is 482193 for [sign] in",
    "scanOnly": [],
-   "result": "Your code is 482193 for [sign] in",
+   "result": "Your code is 482193 for sign in",
    "absent": [
     "482193"
    ]
   },
   {
-   "name": "a bracket of the source beside a highlighted term",
+   "name": "a bracket of the source beside a highlighted term, before the longest unmarked run",
    "contextTexts": [],
    "sources": [
     "Notes [draft] for the quarterly review are attached here."
    ],
    "excerpt": "Notes [[draft]] for the quarterly review are attached here.",
    "scanOnly": [],
-   "result": "Notes [[draft]] for the quarterly review are attached here.",
+   "result": "Notes [draft] for the quarterly review are attached here.",
+   "absent": []
+  },
+  {
+   "name": "a bracket of the source beside a highlighted term, after the longest unmarked run",
+   "contextTexts": [],
+   "sources": [
+    "Quarterly review notes are attached [draft]."
+   ],
+   "excerpt": "Quarterly review notes are attached [[draft]].",
+   "scanOnly": [],
+   "result": "Quarterly review notes are attached [draft].",
    "absent": []
   },
   {
@@ -11694,9 +11825,35 @@
    ],
    "excerpt": "[Hello] Sam. Your new server is ready and waiting for you to log in today. The…",
    "scanOnly": [],
-   "result": "[Hello] Sam. Your new server is ready and waiting for you to log in today. The…",
+   "result": "Hello Sam. Your new server is ready and waiting for you to log in today. The…",
    "absent": [
     "Xk7mQ2p9"
+   ]
+  },
+  {
+   "name": "a start moved where the excerpt had no ellipsis gets one",
+   "contextTexts": [],
+   "sources": [
+    "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
+   ],
+   "excerpt": "mQ2p9 and it expires",
+   "scanOnly": [],
+   "result": "… and it expires",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "an end moved where the excerpt had no ellipsis gets one",
+   "contextTexts": [],
+   "sources": [
+    "Open https://example.com/f/a/b/c/d/e?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
+   ],
+   "excerpt": "Open https://example.com/f/a/b",
+   "scanOnly": [],
+   "result": "Open …",
+   "absent": [
+    "example.com"
    ]
   },
   {
@@ -11709,7 +11866,7 @@
    ],
    "excerpt": "…bring 615204 to the front [desk]…",
    "scanOnly": [],
-   "result": "…bring 615204 to the front [desk]…",
+   "result": "…bring 615204 to the front desk…",
    "absent": [
     "615204"
    ]
@@ -11722,7 +11879,7 @@
    ],
    "excerpt": "Please sign\u0001 in [today] to confirm the order.",
    "scanOnly": [],
-   "result": "Please sign in [today] to confirm the order.",
+   "result": "Please sign in today to confirm the order.",
    "absent": []
   },
   {
@@ -11742,7 +11899,7 @@
    "sources": [
     "Plan x[y zeta. Plan xy zeta."
    ],
-   "excerpt": "x[y zeta",
+   "excerpt": "…x[[y] zeta…",
    "scanOnly": [],
    "result": null,
    "absent": []

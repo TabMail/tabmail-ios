@@ -6,7 +6,8 @@ import Foundation
 
 extension PrivacyRequestFilter {
     /// The marks a producer adds to an excerpt it cuts where the detectors do not run (SQLite's `snippet()`: a mark
-    /// before and after each matched term, an ellipsis where it cut). Each is one UTF-16 unit.
+    /// before and after each matched term, an ellipsis where it cut). Each is one UTF-16 unit. The match marks are read
+    /// to find the excerpt in its source and never sent; the ellipses are.
     struct ExcerptMarks {
         let open: Unicode.Scalar
         let close: Unicode.Scalar
@@ -15,13 +16,16 @@ extension PrivacyRequestFilter {
 
     /// `excerpt`, cut by its producer from one of `sources` and decorated with `marks`, protected as if the source had
     /// been sent: aligned with the source, its start moved forward and its end back out of every range `safeCut` keeps
-    /// whole (a value and its cue, a span the filter would replace, a Markdown link), and its marks put back only where
-    /// neither of a pair falls inside one. Every place the excerpt aligns, in every source, counts. The result is
-    /// filtered as `filter(texts: [cut.text], scanOnly: cut.scanOnly, context:)` on the same context with no other
-    /// filter call in between; its scan-only texts hold the sources, so a whole value whose cue lies outside the
-    /// excerpt is replaced. Nil withholds the excerpt whole: it aligns nowhere, reads differently at two places, or
-    /// nothing of it lies outside the protected ranges. The context is read, never changed.
-    func alignedExcerpt(_ excerpt: String, sources: [String], marks: ExcerptMarks, scanOnly: [String] = [],
+    /// whole (a value and its cue, a span the filter would replace, a Markdown link). Every place the excerpt aligns,
+    /// in every source, counts. The result is source text with the producer's ellipses where it was cut and no match
+    /// marks: a mark kept beside source text can make syntax the filter reads differently (a `]` before a `(` makes a
+    /// Markdown link). `scanOnly` holds every other text of the request (the other excerpts' sources, the texts sent
+    /// with it), so a value labelled there and cut here is protected. The result is filtered as
+    /// `filter(texts: [cut.text], scanOnly: cut.scanOnly, context:)` on the same context with no other filter call in
+    /// between; its scan-only texts hold the sources too, so a whole value whose cue lies outside the excerpt is
+    /// replaced. Nil withholds the excerpt whole: it aligns nowhere, reads differently at two places, or nothing of it
+    /// lies outside the protected ranges. The context is read, never changed.
+    func alignedExcerpt(_ excerpt: String, sources: [String], marks: ExcerptMarks, scanOnly: [String],
                         context: PrivacyFilterContext) throws -> Cut? {
         guard let open = Self.unit(marks.open), let close = Self.unit(marks.close),
               let ellipsis = Self.unit(marks.ellipsis) else { return nil }
@@ -53,12 +57,13 @@ extension PrivacyRequestFilter {
 
         // The protected ranges of every place, in the excerpt's coordinates (its text without marks).
         let protected = try protectedRanges(prepared, context: context).map { $0.sorted { $0.lowerBound < $1.lowerBound } }
+        let starts = protected.map { $0.map(\.lowerBound) }
         let reach = protected.map { ranges in ranges.reduce(into: [Int]()) { $0.append(max($0.last ?? Int.min, $1.upperBound)) } }
         var outside = Set<Range<Int>>()
         for (source, start) in places {
             let ranges = protected[source]
             let end = start + plainCount
-            let first = Self.firstRange(notBelow: start, in: ranges)
+            let first = Self.firstIndex(notBelow: start, in: starts[source])
             // Ranges that begin before the excerpt and reach into it cover its start up to the farthest end.
             if first > 0, reach[source][first - 1] > start { outside.insert(-1..<(reach[source][first - 1] - start)) }
             for range in ranges[first...] {
@@ -71,30 +76,8 @@ extension PrivacyRequestFilter {
         let plain = core.indices.filter { !markSet.contains($0) }.map { core[$0] }
         let text = String(decoding: plain, as: UTF16.self)
         guard let kept = Self.inward(text, outside: Array(outside)) else { return nil }
-
-        // A mark sits before the plain unit it precedes; a pair is put back only when both marks stay outside.
-        let positions = markUnits.map { unit in (position: unit - markUnits.filter { $0 < unit }.count, unit: core[unit]) }
-        func keeps(_ position: Int) -> Bool {
-            (kept.lowerBound...kept.upperBound).contains(position)
-                && !outside.contains { $0.lowerBound < position && position < $0.upperBound }
-        }
-        var put: [Int: [UInt16]] = [:]
-        var pending: (position: Int, unit: UInt16)?
-        for mark in positions {
-            if mark.unit == open { pending = mark; continue }
-            guard let opening = pending else { continue }
-            pending = nil
-            if keeps(opening.position) && keeps(mark.position) {
-                put[opening.position, default: []].append(opening.unit)
-                put[mark.position, default: []].append(mark.unit)
-            }
-        }
         var units: [UInt16] = leading || kept.lowerBound > 0 ? [ellipsis] : []
-        for position in kept {
-            units += put[position] ?? []
-            units.append(plain[position])
-        }
-        units += put[kept.upperBound] ?? []
+        units += plain[kept]
         if trailing || kept.upperBound < plain.count { units.append(ellipsis) }
         return Cut(text: String(decoding: units, as: UTF16.self), scanOnly: scanOnly + sources)
     }
@@ -172,24 +155,14 @@ extension PrivacyRequestFilter {
         return (offset, end, marks.sorted())
     }
 
-    /// The position in `ranges` (sorted by start) of the first range starting at or after `offset`.
-    private static func firstRange(notBelow offset: Int, in ranges: [Range<Int>]) -> Int {
-        var low = 0, high = ranges.count
-        while low < high {
-            let middle = (low + high) / 2
-            if ranges[middle].lowerBound < offset { low = middle + 1 } else { high = middle }
-        }
-        return low
-    }
-
     /// The part of `text` left when its start moves forward and its end back, each to a character boundary and out of
     /// every range in `outside` it falls in, until both are outside; nil when nothing is left.
     private static func inward(_ text: String, outside: [Range<Int>]) -> Range<Int>? {
         let boundaries = characterBoundaries(text)
         var start = 0, end = text.utf16.count
         while start < end {
-            start = boundaries[firstBoundary(notBelow: start, in: boundaries)]
-            end = boundaries[firstBoundary(notBelow: end + 1, in: boundaries) - 1]
+            start = boundaries[firstIndex(notBelow: start, in: boundaries)]
+            end = boundaries[firstIndex(notBelow: end + 1, in: boundaries) - 1]
             guard start < end else { break }
             if let range = outside.first(where: { $0.lowerBound < start && start < $0.upperBound }) {
                 start = range.upperBound
