@@ -590,9 +590,9 @@ def preserved_block(body)
   body.byteslice(begins.first.end(0)...ends.first.begin(0))
 end
 
-def verify_preserved_blocks
-  PRESERVED_BLOCK_MANIFESTS.each do |manifest_path|
-    header, *rows = File.readlines(File.join(ROOT, manifest_path), chomp: true).reject(&:empty?)
+def verify_preserved_blocks(root = ROOT, manifests = PRESERVED_BLOCK_MANIFESTS)
+  manifests.each do |manifest_path|
+    header, *rows = File.readlines(File.join(root, manifest_path), chomp: true).reject(&:empty?)
     columns = header.split("\t")
     status_col, sha_col, path_col = %w[status sha256_preserved_block path].map do |name|
       columns.index(name) || abort("#{manifest_path}: no #{name} column")
@@ -602,12 +602,12 @@ def verify_preserved_blocks
       cells = row.split("\t", -1)
       abort("#{manifest_path}: a row has #{cells.length} columns, the header #{columns.length}") unless cells.length == columns.length
       relative_path = cells[path_col]
-      abort("#{manifest_path}: missing #{relative_path}") unless File.file?(File.join(ROOT, relative_path))
+      abort("#{manifest_path}: missing #{relative_path}") unless File.file?(File.join(root, relative_path))
       next if cells[status_col] == "provenance"
 
-      block = preserved_block(File.binread(File.join(ROOT, relative_path)))
+      block = preserved_block(File.binread(File.join(root, relative_path)))
       abort("#{relative_path}: needs exactly one preserved-block-begin line followed by one preserved-block-end line") unless block
-      abort("preserved block hash mismatch: #{relative_path}") unless Digest::SHA256.hexdigest(block) == cells[sha_col]
+      abort("preserved block hash mismatch: #{relative_path} (an amendment goes outside the markers; re-pin only a deliberate change to the preserved text)") unless Digest::SHA256.hexdigest(block) == cells[sha_col]
       checked += 1
     end
     puts "#{manifest_path}: #{checked} preserved blocks hash-verified, #{rows.length - checked} provenance rows present"
@@ -848,6 +848,9 @@ def verify_indexes_are_indexes(budgets: true)
   budget_note = budgets ? "within budget (#{scope_bytes} B total)" : "budgets not checked (verify-commit)"
   puts "index discipline: #{indexes.length} mandatory-load files #{budget_note}, no routed body duplicated inline"
 end
+
+# Loaded by its tests, the script defines its checks and runs no command.
+return unless File.expand_path($PROGRAM_NAME) == File.expand_path(__FILE__)
 
 command = ARGV.fetch(0, "verify")
 case command
