@@ -170,7 +170,11 @@ HTML that each app runs through its own converter, then the deletion and detecti
 both passes; `chain` runs a first round and later rounds of tool outputs (each with its own scan-only texts when listed)
 against one context, a round listed with no outputs being one the filter refuses to send, and a JSON tool output
 being sent as the values the filter read; `requestParts` filters plain texts and JSON values together, a JSON value's
-structural keys kept. JSON values are read with object keys sorted by their UTF-16 code units. Placeholders are
+structural keys kept; `cuts` cuts a text to a limit in UTF-16 units, keeping its start or its end, after the
+`contextTexts` were filtered into the same context, and gives the cut text. The cut lands on a character boundary
+(an extended grapheme cluster's edge, as `Intl.Segmenter` gives it) of the text after deletion. The cut text is then
+filtered with the vector's `scanOnly` texts plus the uncut text, and holds none of the `absent` values. JSON values are read with object keys
+sorted by their UTF-16 code units. Placeholders are
 written `{n}` in first-written order, and JSON is compared decoded. Offsets are UTF-16 code units. Expected sites were computed with
 an encoder independent of the app's, following [RFC 3492 (Punycode)](https://www.rfc-editor.org/rfc/rfc3492). Hosts
 are `example` names and IANA's reserved test names ([IANA reserved domains](https://www.iana.org/domains/reserved)).

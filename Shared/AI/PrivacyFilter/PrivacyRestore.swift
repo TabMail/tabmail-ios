@@ -118,7 +118,7 @@ struct PrivacyRestore {
         let units = Array(answer.utf16)
         var filled: [UInt16] = []
         var copied = 0
-        for match in check.exactMatches(in: answer, carried: carried.placeholders) {
+        for match in PrivacyAnswerCheck.exactMatches(in: answer, carried: carried.placeholders) {
             guard let original = carried.originals[match.placeholder] else { throw PrivacyFilterError.unresolvedAnswer }
             filled += units[copied..<match.range.lowerBound]
             filled += original.utf16

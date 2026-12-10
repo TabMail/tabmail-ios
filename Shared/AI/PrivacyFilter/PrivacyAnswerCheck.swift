@@ -27,7 +27,7 @@ struct PrivacyAnswerCheck {
     /// Every exact fillable spelling of a carried placeholder in `answer`, left to right. A spelling runs from a `[`
     /// to the next `]` and holds no other bracket, so matches never overlap. The `]` is looked for only as far as the
     /// longest carried spelling reaches, so a long run of brackets costs linear time.
-    func exactMatches(in answer: String, carried: [PrivacyPlaceholder]) -> [Match] {
+    static func exactMatches(in answer: String, carried: [PrivacyPlaceholder]) -> [Match] {
         var spellings: [[UInt16]: PrivacyPlaceholder] = [:]
         for placeholder in carried {
             for spelling in placeholder.fillableSpellings { spellings[Array(spelling.utf16)] = placeholder }
@@ -60,7 +60,7 @@ struct PrivacyAnswerCheck {
         let original = Array(answer.utf16)
         var units: [UInt16] = []
         var copied = 0
-        for match in exactMatches(in: answer, carried: carried) {
+        for match in Self.exactMatches(in: answer, carried: carried) {
             units += original[copied..<match.range.lowerBound]
             units.append(Self.matchStandIn)
             copied = match.range.upperBound

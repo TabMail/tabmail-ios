@@ -11143,5 +11143,330 @@
     }
    ]
   }
+ ],
+ "cuts": [
+  {
+   "name": "a cut inside a code moves before its cue",
+   "contextTexts": [],
+   "text": "Hello. Your verification code is 482193. Bye.",
+   "scanOnly": [],
+   "limit": 36,
+   "keepingEnd": false,
+   "cut": "Hello. Your verification ",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a cut inside a bare repeat of a known value moves before it",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "Reminder: 482193 expires soon.",
+   "scanOnly": [],
+   "limit": 13,
+   "keepingEnd": false,
+   "cut": "Reminder: ",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a cut inside a value a scan-only text cues moves before it",
+   "contextTexts": [],
+   "text": "Reminder: 482193 expires soon.",
+   "scanOnly": [
+    "Your verification code is 482193"
+   ],
+   "limit": 13,
+   "keepingEnd": false,
+   "cut": "Reminder: ",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a cut inside a kept link holding a known value moves before the link",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "See https://example.com/page?ref=482193 today",
+   "scanOnly": [],
+   "limit": 20,
+   "keepingEnd": false,
+   "cut": "See ",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a cut inside a hidden link moves before the link",
+   "contextTexts": [],
+   "text": "Track https://example.com/t?uid=8f3a9c2e71b4d605 now",
+   "scanOnly": [],
+   "limit": 20,
+   "keepingEnd": false,
+   "cut": "Track ",
+   "absent": [
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "keeping the end, a cut inside a known value moves after it",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "Reminder: 482193 expires soon.",
+   "scanOnly": [],
+   "limit": 17,
+   "keepingEnd": true,
+   "cut": " expires soon.",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "keeping the end, a cut inside a code's cue moves after the code",
+   "contextTexts": [],
+   "text": "Hello. Your verification code is 482193. Bye.",
+   "scanOnly": [],
+   "limit": 18,
+   "keepingEnd": true,
+   "cut": ". Bye.",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a text within the limit is kept whole",
+   "contextTexts": [],
+   "text": "Hello. Your verification code is 482193. Bye.",
+   "scanOnly": [],
+   "limit": 45,
+   "keepingEnd": false,
+   "cut": "Hello. Your verification code is 482193. Bye.",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a cut outside every protected range stays where it is",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "Reminder: 482193 expires soon.",
+   "scanOnly": [],
+   "limit": 20,
+   "keepingEnd": false,
+   "cut": "Reminder: 482193 exp",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "keeping the end, a value whose only cue is cut away is still hidden: the uncut text goes as scan-only",
+   "contextTexts": [],
+   "text": "Your verification code is 482193. Open https://example.com/c/482193 to continue.",
+   "scanOnly": [],
+   "limit": 47,
+   "keepingEnd": true,
+   "cut": " Open https://example.com/c/482193 to continue.",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "keeping the end, a cut moves through a value and then out of the next value's evidence",
+   "contextTexts": [],
+   "text": "Your code: 482193 and 739104.",
+   "scanOnly": [],
+   "limit": 15,
+   "keepingEnd": true,
+   "cut": ".",
+   "absent": [
+    "482193",
+    "739104"
+   ]
+  },
+  {
+   "name": "keeping the end, a cut inside a value a scan-only text cues moves after it",
+   "contextTexts": [],
+   "text": "Reminder: 482193 expires soon.",
+   "scanOnly": [
+    "Your verification code is 482193"
+   ],
+   "limit": 17,
+   "keepingEnd": true,
+   "cut": " expires soon.",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "keeping the end, a cut inside a kept link holding a known value moves after the link",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "See https://example.com/page?ref=482193 today",
+   "scanOnly": [],
+   "limit": 10,
+   "keepingEnd": true,
+   "cut": " today",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "keeping the end, a cut inside a hidden link moves after the link",
+   "contextTexts": [],
+   "text": "Track https://example.com/t?uid=8f3a9c2e71b4d605 now",
+   "scanOnly": [],
+   "limit": 10,
+   "keepingEnd": true,
+   "cut": " now",
+   "absent": [
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "a cut inside a surrogate pair moves to the character's start",
+   "contextTexts": [],
+   "text": "ab😀cd",
+   "scanOnly": [],
+   "limit": 3,
+   "keepingEnd": false,
+   "cut": "ab",
+   "absent": []
+  },
+  {
+   "name": "keeping the end, a cut inside a surrogate pair moves to the character's end",
+   "contextTexts": [],
+   "text": "ab😀cd",
+   "scanOnly": [],
+   "limit": 3,
+   "keepingEnd": true,
+   "cut": "cd",
+   "absent": []
+  },
+  {
+   "name": "a cut inside an emoji sequence joined by zero-width joiners keeps or drops it whole",
+   "contextTexts": [],
+   "text": "a👨‍👩‍👧b",
+   "scanOnly": [],
+   "limit": 5,
+   "keepingEnd": false,
+   "cut": "a",
+   "absent": []
+  },
+  {
+   "name": "keeping the end, a cut inside an emoji sequence moves to its end",
+   "contextTexts": [],
+   "text": "a👨‍👩‍👧b",
+   "scanOnly": [],
+   "limit": 5,
+   "keepingEnd": true,
+   "cut": "b",
+   "absent": []
+  },
+  {
+   "name": "a cut between a letter and its combining mark drops both",
+   "contextTexts": [],
+   "text": "éxyz",
+   "scanOnly": [],
+   "limit": 1,
+   "keepingEnd": false,
+   "cut": "",
+   "absent": []
+  },
+  {
+   "name": "keeping the end, a cut between a letter and its combining mark keeps neither",
+   "contextTexts": [],
+   "text": "éxyz",
+   "scanOnly": [],
+   "limit": 4,
+   "keepingEnd": true,
+   "cut": "xyz",
+   "absent": []
+  },
+  {
+   "name": "a cut between CR and LF drops both",
+   "contextTexts": [],
+   "text": "ab\r\ncd",
+   "scanOnly": [],
+   "limit": 3,
+   "keepingEnd": false,
+   "cut": "ab",
+   "absent": []
+  },
+  {
+   "name": "keeping the end, a cut between CR and LF keeps neither",
+   "contextTexts": [],
+   "text": "ab\r\ncd",
+   "scanOnly": [],
+   "limit": 3,
+   "keepingEnd": true,
+   "cut": "cd",
+   "absent": []
+  },
+  {
+   "name": "a deleted character is not counted against the limit",
+   "contextTexts": [],
+   "text": "a\u0001bcd",
+   "scanOnly": [],
+   "limit": 3,
+   "keepingEnd": false,
+   "cut": "abc",
+   "absent": []
+  },
+  {
+   "name": "keeping the end, a cut inside a Markdown link's label moves after the whole link",
+   "contextTexts": [],
+   "text": "Hello. [Your account](https://example.com/account\\;jsessionid=1A2B3C?uid=8f3a9c2e71b4d605) Thanks.",
+   "scanOnly": [],
+   "limit": 88,
+   "keepingEnd": true,
+   "cut": " Thanks.",
+   "absent": [
+    "jsessionid=1A2B3C",
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "a cut at a Markdown link destination's end moves before the whole link",
+   "contextTexts": [],
+   "text": "Hello. [Your account](https://example.com/account\\;jsessionid=1A2B3C?uid=8f3a9c2e71b4d605) Thanks.",
+   "scanOnly": [],
+   "limit": 89,
+   "keepingEnd": false,
+   "cut": "Hello. ",
+   "absent": [
+    "jsessionid=1A2B3C",
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "a text within the limit after deletion is kept whole, without the deleted character",
+   "contextTexts": [],
+   "text": "a\u0001bc",
+   "scanOnly": [],
+   "limit": 3,
+   "keepingEnd": false,
+   "cut": "abc",
+   "absent": []
+  },
+  {
+   "name": "keeping the end, a cut moved to a value's end before a combining mark moves on to the character's end",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "Reminder: 482193́ expires soon.",
+   "scanOnly": [],
+   "limit": 18,
+   "keepingEnd": true,
+   "cut": " expires soon.",
+   "absent": [
+    "482193"
+   ]
+  }
  ]
 }
