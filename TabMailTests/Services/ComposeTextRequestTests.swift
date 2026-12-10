@@ -6,8 +6,31 @@ import Testing
 import Foundation
 @testable import TabMail
 
-/// The chat view's closed field's request (ADR-IOS-114 decision 10, amended 2026-11-26), read at
-/// `POST /completions/chat` as the backend receives it.
+/// The compose-text answer as the backend sends it: the email alone. `extra` adds keys the reader
+/// must ignore (a stray recipient change); `drop` removes one.
+enum ComposeTextJSON {
+    static func make(
+        subject: Any = "Re: Offsite", body: Any = "Hi Sam,\n\nCount me in.\n\nBest,\nAlex",
+        textMessage: Any = "Count me in.", changeCommand: Any = "decline instead",
+        drop: String? = nil, extra: [String: Any] = [:]
+    ) -> String {
+        var object: [String: Any] = ["subject": subject, "body": body, "text_message": textMessage, "change_command": changeCommand]
+        if let drop { object[drop] = nil }
+        object.merge(extra) { $1 }
+        let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Every recipient change a compose edit can carry, each one non-empty.
+    static var strayRecipients: [String: Any] { [
+        "add_to": [["name": "Dana Example", "email": "dana@example.org"]], "remove_to": ["*"],
+        "add_cc": [["name": "Priya Example", "email": "priya@example.org"]], "remove_cc": ["chris@example.net"],
+        "add_bcc": [["name": "", "email": "pat@example.com"]], "remove_bcc": ["*"],
+    ] }
+}
+
+/// The chat view's closed field's request (ADR-IOS-114 decision 10, amended 2026-11-26 and
+/// 2026-12-09), read at `POST /completions/chat` as the backend receives it.
 ///
 /// THE SYSTEM PROPERTIES pinned here:
 ///  1. The words the user sent reach the backend exactly as sent, as `user_text`, never wrapped in
@@ -17,7 +40,8 @@ import Foundation
 ///  2. One system message, `system_prompt_compose_text`, with no tools; the variables are the
 ///     compose-text set for its mode and nothing of the compose edit's (no draft body, edit
 ///     request, edit history or recipient list).
-///  3. The answer is the compose edit JSON, read by the one reader; one that writes no email fails.
+///  3. The answer is the email alone (`parseComposeTextResponse`); one that writes no email fails,
+///     and a recipient change in it is never read: the words never change who the email goes to.
 ///
 /// `.processGlobalState`: `AIService` reads the App Group opt-out flag; the test pins it off.
 @Suite(.serialized, .processGlobalState)
@@ -27,8 +51,8 @@ struct ComposeTextRequestTests {
     static let words = "Hey, this is an additional message asking if the first test went through"
 
     /// The backend's answer to the followup fixture.
-    static let fixtureAnswer = ComposeEditJSON.make(
-        response: "Wrote a follow-up asking whether the first test arrived.", subject: "Re: Test",
+    static let fixtureAnswer = ComposeTextJSON.make(
+        subject: "Re: Test",
         body: "Hi Sam,\n\nA quick follow-up: did my first test email come through?\n\nBest,\nAlex Kim",
         textMessage: "Did my first test email come through?", changeCommand: "No rush, reply whenever you can")
 
@@ -86,8 +110,8 @@ struct ComposeTextRequestTests {
     func followupRequestMatchesTheContract() async throws {
         try await AITestSetting.with(aiOff: false) {
             let backend = Backend(assistant: Self.fixtureAnswer)
-            let result = try await Self.service(backend).performComposeText(
-                .followup, userText: Self.words, subject: "Re: Test", context: Self.followupContext())
+            let result = try #require(await Self.service(backend).performComposeText(
+                .followup, userText: Self.words, subject: "Re: Test", context: Self.followupContext()))
 
             let requests = backend.requests
             #expect(requests.count == 1, "one request")
@@ -126,12 +150,11 @@ struct ComposeTextRequestTests {
             let wire = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
             #expect(!wire.contains("with request:") && !wire.contains("Reply to email with subject"), "no instruction around the words")
 
-            // The answer, read by the one compose edit reader.
+            // The answer, read as the email alone.
             #expect(result.body == "Hi Sam,\n\nA quick follow-up: did my first test email come through?\n\nBest,\nAlex Kim")
             #expect(result.textMessage == "Did my first test email come through?")
             #expect(result.changeCommand == "No rush, reply whenever you can", "the alternative the field offers next")
             #expect(result.subject == "Re: Test")
-            #expect(result.toDelta == nil && result.ccDelta == nil && result.bccDelta == nil, "no recipient change")
         }
     }
 
@@ -168,8 +191,10 @@ struct ComposeTextRequestTests {
     /// error. Each throws, so the field writes nothing and keeps the words.
     static let failures: [(String, String?)] = [
         ("no JSON", "Did my first test email come through?"),
-        ("no body", ComposeEditJSON.make(response: "Done.", subject: "Re: Test", body: "", textMessage: "Hi", changeCommand: "")),
-        ("blank text message", ComposeEditJSON.make(response: "Done.", subject: "Re: Test", body: "Hi Sam", textMessage: "  ", changeCommand: "")),
+        ("no body", ComposeTextJSON.make(subject: "Re: Test", body: "", textMessage: "Hi", changeCommand: "")),
+        ("blank text message", ComposeTextJSON.make(subject: "Re: Test", body: "Hi Sam", textMessage: "  ", changeCommand: "")),
+        ("body missing", ComposeTextJSON.make(drop: "body")),
+        ("text message not a string", ComposeTextJSON.make(textMessage: 7)),
         ("HTTP error", nil),
     ]
 
@@ -183,5 +208,21 @@ struct ComposeTextRequestTests {
             }
             #expect(backend.requests.count == 1, "control: \(name) was asked once")
         }
+    }
+
+    @Test("A recipient change in the answer is never read: the email alone comes through, whatever else it holds")
+    func strayRecipientsAreIgnored() throws {
+        let plain = try #require(AIService.parseComposeTextResponse(ComposeTextJSON.make()))
+        let stray = try #require(AIService.parseComposeTextResponse(
+            ComposeTextJSON.make(extra: ComposeTextJSON.strayRecipients.merging(["response": "Added Priya to Cc."]) { $1 })))
+        #expect(stray == plain, "the same email, nothing more")
+        #expect(plain == ComposeTextResult(subject: "Re: Offsite", body: "Hi Sam,\n\nCount me in.\n\nBest,\nAlex",
+                                           textMessage: "Count me in.", changeCommand: "decline instead"))
+    }
+
+    @Test("A blank subject or alternative is none: the draft keeps its subject, and no alternative is offered")
+    func blankSubjectAndAlternativeAreNone() throws {
+        let result = try #require(AIService.parseComposeTextResponse(ComposeTextJSON.make(subject: " ", changeCommand: "")))
+        #expect(result.subject == nil && result.changeCommand == nil)
     }
 }

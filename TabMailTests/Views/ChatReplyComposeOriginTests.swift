@@ -239,8 +239,8 @@ struct ChatReplyComposeOriginTests {
         ChatFieldCompose(
             context: ToolContext(db: chat.pool, translator: chat.translator, router: AgentToolRouter.shared),
             composeText: { _, _, _, _ in
-                guard let written = AIService.parseInlineEditResponse(ComposeEditJSON.make(
-                    response: "Done.", subject: "Re: Plans", body: "Hi,\n\nFriday works.\n\nMe",
+                guard let written = AIService.parseComposeTextResponse(ComposeTextJSON.make(
+                    subject: "Re: Plans", body: "Hi,\n\nFriday works.\n\nMe",
                     textMessage: "Friday works", changeCommand: "")) else {
                     throw InlineEditFailure(message: "control: the stand-in answer parses")
                 }

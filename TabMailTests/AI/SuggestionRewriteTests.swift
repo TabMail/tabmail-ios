@@ -1027,7 +1027,9 @@ struct FieldReplyCardWordsTests {
         let invocation = ToolInvocation(
             fieldReply: ChatFieldReply(email: shownEmail, onlyTo: nil),
             composeOrigin: SuggestionRewriteRouteTests.asked, fieldWordsKey: key)
-        let answer = SuggestionRewriteRouteTests.edit(subject: "Re: Offsite")
+        let answer = AIService.parseComposeTextResponse(ComposeTextJSON.make(
+            subject: "Re: Offsite", body: SuggestionRewriteRouteTests.editedBody,
+            textMessage: SuggestionRewriteRouteTests.editedText, changeCommand: SuggestionRewriteRouteTests.editedCommand))
         let compose = ChatFieldCompose(context: fixture.ctx, composeText: { _, _, _, _ in answer })
         let task = Task { @MainActor in await compose.reply(sent, invocation: invocation) }
         let request = try #require(await routes.waitForCard(fixture.router), "control: the reply card opened")

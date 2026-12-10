@@ -289,7 +289,7 @@ struct AISettingAppliesToEveryRequestTests {
     }
 
     /// The chat view's closed field's request (ADR-IOS-114 decision 10, amended 2026-11-26).
-    private func composeText(_ service: AIService) async throws -> InlineEditResult {
+    private func composeText(_ service: AIService) async throws -> ComposeTextResult? {
         let context = ComposeEditContext(
             recipients: ["recipient@example.com"], toRecipients: ["recipient@example.com"], ccRecipients: [], bccRecipients: [],
             toDisplayNames: [:], ccDisplayNames: [:], bccDisplayNames: [:], senderName: "Sender", senderEmail: "sender@company.com",
@@ -371,13 +371,12 @@ struct AISettingAppliesToEveryRequestTests {
         try await withRealSetting(aiOff: false) {
             setting.turnOff()
             let refused = try await composeText(service)
-            #expect(refused.response == AIService.inlineEditWithAIOff.response)
-            #expect(refused.subject == nil && refused.body == nil, "no email written")
+            #expect(refused == nil, "no email written")
             #expect(http.recordedCalls().isEmpty)
 
             setting.turnOn()
             let written = try await composeText(service)
-            #expect(written.subject == "Planning" && written.body == "Thursday?")
+            #expect(written?.subject == "Planning" && written?.body == "Thursday?")
             #expect(http.recordedCalls().count == 1)
         }
     }
@@ -422,7 +421,7 @@ struct AISettingAppliesToEveryRequestTests {
         case .send: return try await service.sendChatMessage(userText: "What is on my calendar tomorrow?", history: []) == nil
         case .resume: return try await service.resumeChatMessage(request: Self.request) == nil
         case .edit: return try await inlineEdit(service).response == AIService.inlineEditWithAIOff.response
-        case .composeText: return try await composeText(service).response == AIService.inlineEditWithAIOff.response
+        case .composeText: return try await composeText(service) == nil
         }
     }
 

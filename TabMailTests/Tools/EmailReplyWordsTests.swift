@@ -97,6 +97,17 @@ struct EmailReplyWordsTests {
         }
     }
 
+    /// The same answers from the field's compose-text request: the email alone, nil for no email.
+    nonisolated static func textResult(_ answer: Answer) throws -> ComposeTextResult? {
+        switch answer {
+        case .writes:
+            return AIService.parseComposeTextResponse(ComposeTextJSON.make(
+                subject: "Re: Offsite", body: written, textMessage: writtenText, changeCommand: writtenCommand))!
+        case .fails: throw InlineEditFailure(message: "The email could not be read. Please try again.")
+        case .noEmail: return nil
+        }
+    }
+
     func row(_ db: DatabaseQueue, _ id: MessageHeader.ID) async throws -> MessageHeader {
         let fetched = try await db.read { try MessageHeader.fetchOne($0, key: id) }
         return try #require(fetched)
@@ -117,7 +128,7 @@ struct EmailReplyWordsTests {
     ) async throws -> AgentToolRouter.ComposeRequest {
         let compose = ChatFieldCompose(context: fixture.ctx, composeText: { _, words, subject, context in
             calls.add(.init(context: context, subject: subject, body: "", request: words))
-            return try Self.result(answer)
+            return try Self.textResult(answer)
         })
         let invocation = ToolInvocation(
             fieldReply: ChatFieldReply(email: fixture.header, onlyTo: onlyTo), composeOrigin: Self.asked)

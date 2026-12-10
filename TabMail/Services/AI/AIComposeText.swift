@@ -26,25 +26,39 @@ enum ComposeTextMode: String, Sendable, CaseIterable {
     var hasEmail: Bool { self != .new }
 }
 
+/// The email the compose-text request wrote (`AIService.performComposeText`): the email alone. It
+/// has no recipients: in the closed field the words are a text message to the people of the email,
+/// and the recipients never change there (ADR-IOS-114 decision 10, amended 2026-12-09).
+struct ComposeTextResult: Sendable, Equatable {
+    /// The subject written; nil when the model wrote none (the draft keeps its own).
+    let subject: String?
+    let body: String
+    /// The email as a short text message (`text_message`).
+    let textMessage: String
+    /// A one-line alternative message in the user's voice (`change_command`), shown under the AI
+    /// Suggestion (`ChatAlternativeLink`).
+    let changeCommand: String?
+}
+
 extension AIService {
-    /// The chat view's closed field's request (ADR-IOS-114 decision 10, amended 2026-11-26): the
-    /// email that says `userText`, the user's own message exactly as sent, in the user's style. One
-    /// system message, `system_prompt_compose_text`, with no tools: the email says only what the
-    /// words say. The draft it is written for is `context` (its recipients by role, the sending
-    /// account, and for a reply or follow-up the email shown with its body) with `subject`. The
-    /// answer is the compose edit JSON, read as every compose edit's (`runComposeEditRequest`);
-    /// its `change_command` is the one-line alternative offered next, under the AI Suggestion
-    /// (`ChatAlternativeLink`).
+    /// The chat view's closed field's request (ADR-IOS-114 decision 10, amended 2026-11-26 and
+    /// 2026-12-09): the email that says `userText`, the user's own message exactly as sent, in the
+    /// user's style. One system message, `system_prompt_compose_text`, with no tools: the email
+    /// says only what the words say. The draft it is written for is `context` (its recipients by
+    /// role, the sending account, and for a reply or follow-up the email shown with its body) with
+    /// `subject`. The answer is the email alone (`parseComposeTextResponse`); its `change_command`
+    /// is the one-line alternative offered next, under the AI Suggestion (`ChatAlternativeLink`).
+    /// Nil when AI is off, at the start or while it runs.
     ///
     /// The words are never wrapped in an instruction, and no AI Suggestion, edit history or
     /// request goes with them.
     func performComposeText(
         _ mode: ComposeTextMode, userText: String, subject: String, context: ComposeEditContext,
         invocation: ToolInvocation = .noninteractive
-    ) async throws -> InlineEditResult {
+    ) async throws -> ComposeTextResult? {
         guard !disableLLMCalls else {
             BackgroundSyncLogger.logDebug("[AIService] performComposeText: SKIP — LLM calls disabled")
-            return Self.inlineEditWithAIOff
+            return nil
         }
         let request = CompletionsRequest(
             messages: [Self.composeTextMessage(mode, userText: userText, subject: subject, context: context)],
@@ -53,7 +67,42 @@ extension AIService {
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[AIService] performComposeText: mode=\(mode.rawValue) wordsLen=\(userText.count) subjectLen=\(subject.count)")
         }
-        return try await runComposeEditRequest(request, label: "performComposeText", invocation: invocation)
+        guard let text = try await runComposeRequest(request, label: "performComposeText", invocation: invocation) else {
+            return nil
+        }
+        guard let result = Self.parseComposeTextResponse(text) else {
+            BackgroundSyncLogger.logDebug("[AIService] performComposeText: response is not the compose text JSON (\(text.count) chars)")
+            throw InlineEditFailure(message: "The email could not be read. Please try again.")
+        }
+        return result
+    }
+
+    /// Read the compose-text answer as the backend sends it: one JSON object with `subject`,
+    /// `body`, `text_message` and `change_command`. Any other key is ignored, recipient changes
+    /// included: this answer never changes who the email goes to. A body or text message that is
+    /// missing or blank, or a wrong type, is an error (nil).
+    static func parseComposeTextResponse(_ rawText: String) -> ComposeTextResult? {
+        struct Email: Decodable {
+            let subject: String
+            let body: String
+            let text_message: String
+            let change_command: String
+        }
+        func nonBlank(_ value: String) -> String? {
+            value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let data = rawText.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+              let email = try? JSONDecoder().decode(Email.self, from: data),
+              nonBlank(email.body) != nil,
+              let textMessage = nonBlank(email.text_message)
+        else { return nil }
+        return ComposeTextResult(
+            // A blank subject is no subject from the model: the draft keeps its own.
+            subject: nonBlank(email.subject) == nil ? nil : email.subject,
+            // The body as the backend sends it.
+            body: email.body,
+            textMessage: textMessage,
+            changeCommand: nonBlank(email.change_command))
     }
 
     /// The compose-text request's one system message. Internal so tests read its variables.

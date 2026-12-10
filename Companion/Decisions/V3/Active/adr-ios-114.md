@@ -806,12 +806,31 @@ same AI result, kept as long as the email itself is shown.
      `text_new` in a new email's chat (`ComposeTextMode`). The thread modes carry that email
      (`message` and `quotes_section` from `EmailFilter.splitMessageAndQuotes`, and its date,
      subject and people); every mode carries the sender's name, the user's composition prompt and
-     knowledge base, the time, the subject and the draft's recipients by role. The answer is the
-     compose edit JSON, read by the code every compose edit uses
-     (`AIService.runComposeEditRequest`, shared with `performInlineEdit`;
-     `parseInlineEditResponse`): recipient changes apply only when the answer gives them
-     (`ChatFieldCompose.envelope`), a thread's subject stays, a new email takes the chat's subject
-     or the one written.
+     knowledge base, the time, the subject and the draft's recipients by role. A thread's subject
+     stays, a new email takes the chat's subject or the one written.
+     *Superseded 2026-12-09 (the next amendment):* "The answer is the compose edit JSON, read by the
+     code every compose edit uses (`AIService.runComposeEditRequest`, shared with
+     `performInlineEdit`; `parseInlineEditResponse`): recipient changes apply only when the answer
+     gives them (`ChatFieldCompose.envelope`)."
+     *Amended 2026-12-09 (owner: in the text message compose, recipients never change; "Thanks, CC
+     Priya" becomes something like "Thanks for letting me know. Can you CC Priya?"; "No tools, fix
+     the form, but benchmark so that the system prompt is clear enough that the agent never even
+     requests it or tries to do it"):* the words are a text message TO the people of the email,
+     never an instruction to the app, so they never change who it goes to. The request stays
+     one-shot with no tools. Its answer is the email alone, `{subject, body, text_message,
+     change_command}` (backend `compose_text` schema, no recipient field, its prompt saying the
+     recipients cannot change and a name to copy, add or drop is a request to these people), read
+     by its own reader (`AIService.parseComposeTextResponse`, `ComposeTextResult`, which has no
+     recipient fields; any other key, a stray recipient change included, is ignored) over the
+     shared run (`AIService.runComposeRequest`). The card goes to the suggestion's envelope, or the
+     people chosen in Reply to, or for a new email the people picked in the chat, and no one else;
+     `ChatFieldCompose.envelope` is deleted. The agent (the open panel) still changes recipients
+     when asked. A behaviour bench on Sam's thread ("Thanks, CC Priya", "drop Chris", "add Dana
+     here") went from 28/30 runs changing recipients on the compose edit form to 0/30, every body
+     asking Sam (backend#267). Tests: `ComposeTextRequestTests.strayRecipientsAreIgnored`,
+     `ChatFieldComposeTests.cardEnvelope` (stray recipient changes), `onlyToIgnoresStrayRecipients`,
+     `ownOnlyKeepsItsAudience`, `newEmailWritesTheWords`, and end to end from a backend answer in
+     the compose edit's form, `ChatFieldNoRecipientChangeTests`.
      *Amended 2026-11-26 (on the simulator: "it starts pulsing too quickly ...
      so that it doesn't seem like blinking. perhaps make it pulse a bit less strongly. also,
      shouldn't writing your email be at where the "sent" is? aligned more with the bubble?"):* the
@@ -856,7 +875,7 @@ same AI result, kept as long as the email itself is shown.
      is held until the card's send shows.
    Tests: `ComposeTextRequestTests` (the request's variables per mode, no tools, the words
    verbatim), `ChatFieldComposeTests` (each mode, the hold before the card, the text version,
-   nothing stored, a failure or a changed email opens nothing, Reply to and recipient changes),
+   nothing stored, a failure or a changed email opens nothing, Reply to, and no recipient change from the answer),
    `AISettingAppliesToEveryRequestTests` (compose text with AI off), `ChatReplyFieldTests` (the
    placeholder, the alternative line, `ChatFieldMessage`), `ChatNewThreadTests`.
    **The AI Reply shows only while the field holds no words of the user's, and never on the user's
@@ -1247,20 +1266,21 @@ same AI result, kept as long as the email itself is shown.
    agent's reply tool (`EmailReplyTool.reply`) builds its card's envelope with the same
    `ChatReplyCompose.suggestionEnvelope`, on every screen, so its card for an email that went only to
    the user's own addresses now opens with those addresses in To where it opened with none. The To
-   shows on the card before Send, and a change from the reply tool or the field's words keeps it
+   shows on the card before Send, and a change from the reply tool keeps it
    only while the change adds nobody else: a change that adds anyone who is not one of the user's
-   addresses (the reply tool's `add_recipients`, `add_cc` or `add_bcc`, or a change the field's
-   words ask for; an entry that names no sendable address counts, as someone the user still has to
-   name) applies to the email's Reply All without them, which is nobody, so the card opens to the
+   addresses (the reply tool's `add_recipients`, `add_cc` or `add_bcc`; an entry that names no
+   sendable address counts, as someone the user still has to name) applies to the email's Reply All without them, which is nobody, so the card opens to the
    people added alone and never shows the user's other addresses to them, as it did before this
    fallback. It stays a Reply All. An address of the user's that the change itself adds stays, and
-   people the user chose in Reply to stay as chosen. One step applies a change for both the reply
-   tool and the field's Send (`ChatReplyCompose.applying`, tabmail-ios #1627). An edit on the card
+   people the user chose in Reply to stay as chosen. One step applies the reply tool's change
+   (`ChatReplyCompose.applying`, tabmail-ios #1627). *Amended 2026-12-09 (decision 10):* the
+   field's Send changes no recipient, so its card keeps the user's own addresses as they are. An edit on the card
    itself (`ComposeView.applyInlineEdit`), or typing, changes the fields as they show, the user's
    addresses among them in plain view. (Reworded 2026-11-27; it read "The To shows on the card
    before Send and only the user's own mailboxes are involved, so it is kept.", which stops holding
    once someone else is added.) Tests: `EmailReplyToolTests.ownOnlyFallbackWithAChange`,
-   `ChatFieldComposeTests.ownOnlyFallbackWithTheWordsChange`.
+   `ChatFieldComposeTests.ownOnlyKeepsItsAudience` (*was* `ownOnlyFallbackWithTheWordsChange`
+   until 2026-12-09).
    (`ComposeView.suggestionEditTarget` reads the envelope too, but such an email has no AI
    Suggestion: the AI Reply skips self-sent mail.) A copy one of the user's accounts sent to another,
    opened where it was received (a forward from A, received at B), went from B to B alone: the
