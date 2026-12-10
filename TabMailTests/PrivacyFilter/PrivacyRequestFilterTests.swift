@@ -413,7 +413,14 @@ struct PrivacyRequestFilterTests {
         var result: PrivacyRequestFilter.Filtered?
         let elapsed = try ContinuousClock().measure { result = try filter.filter(texts: [text], context: context) }
         let texts = result?.texts
-        #expect(elapsed < .seconds(5))
+        // Debug builds get 10 s: this shape runs 3 to 4 s in debug alone and went past 5 s with two simulators
+        // running at once. Optimized builds keep 5 s; the input stays at the longest chain detection allows.
+        #if DEBUG
+        let budget = Duration.seconds(10)
+        #else
+        let budget = Duration.seconds(5)
+        #endif
+        #expect(elapsed < budget)
         #expect(texts == [text])
     }
 
