@@ -20,7 +20,11 @@ struct ChatFieldNoRecipientChangeTests {
 
     @Test("An answer adding Priya to Cc and dropping a To: the card still goes to the suggestion's people alone")
     func strayRecipientChangeFromTheBackendChangesNothing() async throws {
-        try await AITestSetting.with(aiOff: false) {
+        // AITestSetting.with's body is not Sendable, so a main-actor test sets and restores by hand.
+        let restore = AITestSetting.save()
+        defer { restore() }
+        AITestSetting.set(aiOff: false)
+        do {
             let field = ChatFieldComposeTests()
             let fixture = try await field.fixture()
             let answer = ComposeEditJSON.make(
