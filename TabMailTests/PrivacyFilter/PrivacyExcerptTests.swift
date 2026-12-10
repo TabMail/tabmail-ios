@@ -1,0 +1,166 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import Testing
+@testable import TabMail
+
+/// An excerpt cut and marked where the detectors do not run (SQLite's `snippet()`), aligned with the source it came
+/// from: `alignedExcerpt` and the shared `excerpts` vectors. Serialized, so the timing runs on its own.
+@Suite(.serialized)
+struct PrivacyExcerptTests {
+    static let marks = PrivacyRequestFilter.ExcerptMarks(open: "[", close: "]", ellipsis: "\u{2026}")
+
+    /// Each vector: the excerpt sent (or withheld), the scan-only texts it is filtered with (the sources join them),
+    /// and the result filtered that way holds none of the vector's values.
+    @Test func excerptsVectors() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let url = try #require(Bundle(for: Token.self).url(forResource: "privacy-filter-vectors", withExtension: "json"))
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+        let root = try #require(json as? [String: Any])
+        let vectors = try #require(root["excerpts"] as? [[String: Any]])
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let name = vector["name"] as? String ?? "?"
+            let contextTexts = try #require(vector["contextTexts"] as? [String], "\(name)")
+            let sources = try #require(vector["sources"] as? [String], "\(name)")
+            let excerpt = try #require(vector["excerpt"] as? String, "\(name)")
+            let scanOnly = try #require(vector["scanOnly"] as? [String], "\(name)")
+            let wanted = vector["result"] as? String
+            let absent = try #require(vector["absent"] as? [String], "\(name)")
+            let context = PrivacyFilterContext(config: config)
+            if !contextTexts.isEmpty { _ = try filter.filter(texts: contextTexts, context: context) }
+            let cut = try filter.alignedExcerpt(excerpt, sources: sources, marks: Self.marks, scanOnly: scanOnly,
+                                                context: context)
+            #expect(cut?.text == wanted, "\(name)")
+            guard let cut else { continue }
+            #expect(cut.scanOnly == scanOnly + sources, "\(name)")
+            let filtered = try filter.filter(texts: [cut.text], scanOnly: cut.scanOnly, context: context)
+            let sent = try #require(filtered.texts.first, "\(name)")
+            for value in absent { #expect(!sent.contains(value), "\(name): \(value)") }
+        }
+    }
+
+    private final class Token {}
+
+    /// The alignment reads the context and leaves it as it was.
+    @Test func excerptChangesNoContext() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let context = PrivacyFilterContext(config: config)
+        _ = try filter.filter(texts: [PrivacyCutTests.cue], context: context)
+        let before = context.snapshot
+        let cut = try filter.alignedExcerpt("…Reminder: 739104 [expires] soon.",
+                                            sources: ["Password: Xk7/mQ2p9 and Reminder: 739104 expires soon."],
+                                            marks: Self.marks, scanOnly: ["Your code is 739104."], context: context)
+        #expect(cut != nil)
+        let after = context.snapshot
+        #expect(after.byOriginal == before.byOriginal)
+        #expect(after.bySpread == before.bySpread)
+        #expect(after.tags == before.tags)
+        #expect(after.bytes == before.bytes)
+    }
+
+    /// An alignment over the context's bound fails closed with the filter's error.
+    @Test func excerptPastTheBoundThrows() throws {
+        let config = try PrivacyRequestFilterTests.config(maximumEntries: 1, maximumBytes: 1 << 20)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        #expect(throws: PrivacyFilterError.contextBound) {
+            try filter.alignedExcerpt("…your verification code is [482193].",
+                                      sources: ["Password: Xk7/mQ2p9 and your verification code is 482193."],
+                                      marks: Self.marks, context: context)
+        }
+    }
+
+    /// A mark that is not one UTF-16 unit, or an excerpt that is only marks, is withheld.
+    @Test func unusableMarksOrNoTextWithhold() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let context = PrivacyFilterContext(config: config)
+        let wide = PrivacyRequestFilter.ExcerptMarks(open: "[", close: "]", ellipsis: "\u{1F600}")
+        #expect(try filter.alignedExcerpt("[Hello] there", sources: ["Hello there"], marks: wide, context: context) == nil)
+        #expect(try filter.alignedExcerpt("…[]…", sources: ["Hello there"], marks: Self.marks, context: context) == nil)
+        #expect(try filter.alignedExcerpt("[Hello] there", sources: ["Hello there"], marks: Self.marks, context: context)
+            == PrivacyRequestFilter.Cut(text: "[Hello] there", scanOnly: ["Hello there"]))
+    }
+
+    /// Every window SQLite could cut from a text with codes, passwords and links (each run of up to its token count,
+    /// from a token's start to a token's end or the text's end, with the first, middle or last token marked), aligned
+    /// and filtered as `alignedExcerpt` says, holds no piece of four or more characters of any value the whole text
+    /// hides, outside its placeholders.
+    @Test func noExcerptLeavesPartOfAValue() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let text = "Hello there. Your verification code is 482193. Later: 482193 again. See "
+            + "https://example.com/page?ref=482193 and https://example.com/t?uid=8f3a9c2e71b4d605 here. "
+            + "[Open your file](https://example.com/f\\;jsessionid=1A2B3C?uid=8f3a9c2e71b4d605) then. "
+            + "Password: Xk7/mQ2p9 done. Password: QzKmbTrwPLsx end."
+        let whole = PrivacyFilterContext(config: config)
+        _ = try filter.filter(texts: [text], context: whole)
+        let originals = whole.snapshot.byOriginal.keys.map { String(decoding: $0, as: UTF16.self) }
+        #expect(originals.count >= 6)
+        let pieces = Set(originals.flatMap { original -> [String] in
+            let units = Array(original.utf16)
+            guard units.count >= 4 else { return [original] }
+            return (0...(units.count - 4)).map { String(decoding: units[$0..<($0 + 4)], as: UTF16.self) }
+        })
+        // Tokens as SQLite's unicode61 tokenizer reads them: runs of letters and digits.
+        let units = Array(text.utf16)
+        var tokens: [Range<Int>] = []
+        var offset = 0
+        for scalar in text.unicodeScalars {
+            let width = scalar.utf16.count
+            if scalar.properties.isAlphabetic || scalar.properties.numericType != nil {
+                if let last = tokens.last, last.upperBound == offset { tokens[tokens.count - 1] = last.lowerBound..<(offset + width) }
+                else { tokens.append(offset..<(offset + width)) }
+            }
+            offset += width
+        }
+        func string(_ range: Range<Int>) -> String { String(decoding: units[range], as: UTF16.self) }
+        var sentCount = 0
+        for first in tokens.indices {
+            for last in first..<min(first + SearchConfig.snippetTokens, tokens.count) {
+                for marked in Set([first, (first + last) / 2, last]) {
+                    let start = first == 0 ? 0 : tokens[first].lowerBound
+                    let end = last == tokens.count - 1 ? units.count : tokens[last].upperBound
+                    let excerpt = (first == 0 ? "" : "\u{2026}") + string(start..<tokens[marked].lowerBound) + "["
+                        + string(tokens[marked]) + "]" + string(tokens[marked].upperBound..<end)
+                        + (last == tokens.count - 1 ? "" : "\u{2026}")
+                    let context = PrivacyFilterContext(config: config)
+                    guard let cut = try filter.alignedExcerpt(excerpt, sources: [text], marks: Self.marks, context: context)
+                    else { continue }
+                    sentCount += 1
+                    let filtered = try filter.filter(texts: [cut.text], scanOnly: cut.scanOnly, context: context)
+                    var rest = try #require(filtered.texts.first)
+                    for placeholder in filtered.written { rest = rest.replacingOccurrences(of: placeholder.text, with: "\u{0}") }
+                    let left = pieces.filter { rest.contains($0) }
+                    #expect(left.isEmpty, "\(excerpt) -> \(rest)")
+                }
+            }
+        }
+        // Most windows are sent: withholding is for an excerpt with nothing outside a protected range.
+        #expect(sentCount > tokens.count * 2)
+    }
+
+    /// An alignment and its filter call with the context one entry short of its bound, against about 100,000
+    /// characters that hold no value but share a long prefix with thousands, with an excerpt that aligns at every
+    /// one of them: both finish inside the limit.
+    @Test func hostileExcerptAndFilterStayInsideTheBudget() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let values = (0..<(config.context.maximumEntries - 1)).map { "a" + String(format: "%05d", $0) }
+        let context = try PrivacyRequestFilterTests.contextAtTheBound(config, values: values)
+        let source = String(repeating: "a09999 ", count: 14_285)
+        let excerpt = "\u{2026}a09999 a09999 [a09999] a09999 a09999 a09999 a09999 a09999\u{2026}"
+        var sent: [String] = []
+        let elapsed = try ContinuousClock().measure {
+            let cut = try #require(try filter.alignedExcerpt(excerpt, sources: [source], marks: Self.marks, context: context))
+            sent = try filter.filter(texts: [cut.text], scanOnly: cut.scanOnly, context: context).texts
+        }
+        #if DEBUG
+        let budget = Duration.seconds(10)
+        #else
+        let budget = Duration.seconds(5)
+        #endif
+        #expect(elapsed < budget)
+        #expect(sent.first == excerpt)
+    }
+}
