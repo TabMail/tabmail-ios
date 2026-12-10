@@ -7,11 +7,14 @@ import Foundation
 extension PrivacyRequestFilter {
     /// The marks a producer adds to an excerpt it cuts where the detectors do not run (SQLite's `snippet()`: a mark
     /// before and after each matched term, an ellipsis where it cut). Each is one UTF-16 unit. The match marks are read
-    /// to find the excerpt in its source and never sent; the ellipses are.
+    /// to find the excerpt in its source and never sent; the ellipses are. `maximumMarks` is the most match marks the
+    /// producer writes into one excerpt (SQLite: two per highlighted phrase, at most twice its token count); a reading
+    /// that needs more is not one the producer wrote, so a long run of source brackets is never walked as marks.
     struct ExcerptMarks {
         let open: Unicode.Scalar
         let close: Unicode.Scalar
         let ellipsis: Unicode.Scalar
+        let maximumMarks: Int
     }
 
     /// `excerpt`, cut by its producer from one of `sources` and decorated with `marks`, protected as if the source had
@@ -25,8 +28,8 @@ extension PrivacyRequestFilter {
     /// `filter(texts: [cut.text], scanOnly: cut.scanOnly, context:)` on the same context with no other filter call in
     /// between; its scan-only texts hold the sources too, so a whole value whose cue lies outside the excerpt is
     /// replaced. Nil withholds the excerpt whole: a mark is not one UTF-16 unit, the excerpt holds no text, aligns
-    /// nowhere, reads differently at two places, or nothing of it lies outside the protected ranges. The context is
-    /// read, never changed.
+    /// nowhere (a reading needing more than `marks.maximumMarks` marks counts as none), reads differently at two
+    /// places, or nothing of it lies outside the protected ranges. The context is read, never changed.
     func alignedExcerpt(_ excerpt: String, sources: [String], marks: ExcerptMarks, scanOnly: [String],
                         context: PrivacyFilterContext) throws -> Cut? {
         guard let open = Self.unit(marks.open), let close = Self.unit(marks.close),
@@ -47,7 +50,8 @@ extension PrivacyRequestFilter {
         for (index, sent) in prepared.sent.enumerated() {
             let units = Array(sent.utf16)
             for position in Self.occurrences(of: core[anchor], in: units) {
-                guard let place = Self.align(core, anchor: anchor, at: position, in: units, isMark: isMark),
+                guard let place = Self.align(core, anchor: anchor, at: position, in: units, isMark: isMark,
+                                             maximumMarks: marks.maximumMarks),
                       leading || place.start == 0, trailing || place.end == units.count else { continue }
                 // Two places that read the excerpt differently would protect different texts.
                 if let markUnits, markUnits != place.marks { return nil }
@@ -128,16 +132,17 @@ extension PrivacyRequestFilter {
     /// The excerpt `core` read as `source` from where its `anchor` run lies at `position`, every mark unit either the
     /// source's own or an inserted mark: the source range it covers and the units taken as marks, ascending. Greedy (a
     /// unit equal to the source's is the source's): if any reading exists, so does one where each such unit is the
-    /// source's, by exchanging it with the equal mark next to it (after it reading forward, before it reading back).
-    /// Nil when the excerpt does not read as the source there.
+    /// source's, by exchanging it with the equal unit the other reading takes from the source next (only marks lie
+    /// between). So greedy also takes the fewest marks of any reading there. Nil when the excerpt does not read as the
+    /// source there, or only with more than `maximumMarks` marks.
     private static func align(_ core: [UInt16], anchor: Range<Int>, at position: Int, in source: [UInt16],
-                              isMark: (UInt16) -> Bool) -> (start: Int, end: Int, marks: [Int])? {
+                              isMark: (UInt16) -> Bool, maximumMarks: Int) -> (start: Int, end: Int, marks: [Int])? {
         var marks: [Int] = []
         var unit = anchor.upperBound, offset = position + anchor.count
         while unit < core.count {
             if offset < source.count && core[unit] == source[offset] {
                 offset += 1
-            } else if isMark(core[unit]) {
+            } else if isMark(core[unit]) && marks.count < maximumMarks {
                 marks.append(unit)
             } else {
                 return nil
@@ -150,7 +155,7 @@ extension PrivacyRequestFilter {
         while unit > 0 {
             if offset > 0 && core[unit - 1] == source[offset - 1] {
                 offset -= 1
-            } else if isMark(core[unit - 1]) {
+            } else if isMark(core[unit - 1]) && marks.count < maximumMarks {
                 marks.append(unit - 1)
             } else {
                 return nil

@@ -10,7 +10,8 @@ import Testing
 /// from: `alignedExcerpt` and the shared `excerpts` vectors. Serialized, so the timing runs on its own.
 @Suite(.serialized)
 struct PrivacyExcerptTests {
-    static let marks = PrivacyRequestFilter.ExcerptMarks(open: "[", close: "]", ellipsis: "\u{2026}")
+    static let marks = PrivacyRequestFilter.ExcerptMarks(open: "[", close: "]", ellipsis: "\u{2026}",
+                                                         maximumMarks: 2 * SearchConfig.snippetTokens)
 
     /// Each vector: the excerpt sent (or withheld), the scan-only texts it is filtered with (the sources join them),
     /// and the result filtered that way holds none of the vector's values.
@@ -78,7 +79,8 @@ struct PrivacyExcerptTests {
     @Test func unusableMarksOrNoTextWithhold() throws {
         let (config, filter) = try PrivacyCutTests.engine()
         let context = PrivacyFilterContext(config: config)
-        let wide = PrivacyRequestFilter.ExcerptMarks(open: "[", close: "]", ellipsis: "\u{1F600}")
+        let wide = PrivacyRequestFilter.ExcerptMarks(open: "[", close: "]", ellipsis: "\u{1F600}",
+                                                     maximumMarks: Self.marks.maximumMarks)
         let wideMarks = try filter.alignedExcerpt("[Hello] there", sources: ["Hello there"], marks: wide, scanOnly: [],
                                                   context: context)
         #expect(wideMarks == nil)
@@ -210,5 +212,30 @@ struct PrivacyExcerptTests {
         #expect(elapsed < budget)
         #expect(text == "\u{2026}. Code: 482 193. \u{2026}")
         #expect(!leaked)
+    }
+
+    /// The same with an excerpt holding a long run of brackets, as SQLite copies the text between two tokens whole,
+    /// against a source that repeats the excerpt's first term after the run: no reading of a later occurrence walks
+    /// the run as marks, and the excerpt is sent as its source text.
+    @Test func hostileBracketRunStaysInsideTheBudget() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let values = (0..<(config.context.maximumEntries - 1)).map { "a" + String(format: "%05d", $0) }
+        let context = try PrivacyRequestFilterTests.contextAtTheBound(config, values: values)
+        let run = String(repeating: "[", count: 30_000)
+        let source = "invoice" + run + String(repeating: " invoice", count: 8_750)
+        let excerpt = "[invoice]" + run + String(repeating: " [invoice]", count: SearchConfig.snippetTokens - 1) + "\u{2026}"
+        var cut: PrivacyRequestFilter.Cut?
+        let elapsed = try ContinuousClock().measure {
+            cut = try filter.alignedExcerpt(excerpt, sources: [source], marks: Self.marks, scanOnly: [], context: context)
+        }
+        #if DEBUG
+        let budget = Duration.seconds(10)
+        #else
+        let budget = Duration.seconds(5)
+        #endif
+        let wanted = "invoice" + run + String(repeating: " invoice", count: SearchConfig.snippetTokens - 1) + "\u{2026}"
+        let text = cut?.text
+        #expect(elapsed < budget)
+        #expect(text == wanted)
     }
 }

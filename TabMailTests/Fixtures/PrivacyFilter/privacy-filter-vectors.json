@@ -11760,6 +11760,21 @@
    ]
   },
   {
+   "name": "a value known only from the context is not cut to a fragment",
+   "contextTexts": [
+    "Password: Xk7/mQ2p9"
+   ],
+   "sources": [
+    "Please use Xk7/mQ2p9 to sign in to the portal today."
+   ],
+   "excerpt": "…mQ2p9 to [sign] in…",
+   "scanOnly": [],
+   "result": "… to sign in…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
    "name": "an excerpt inside one link is withheld",
    "contextTexts": [],
    "sources": [
