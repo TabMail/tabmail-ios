@@ -254,6 +254,9 @@ final class SyncScheduler {
     /// When set, `startImapIdle`'s task awaits it before reading the accounts,
     /// so a test can let `stopPolling` land between the start and the IDLE starts.
     var idleAccountsReadHook: (@MainActor @Sendable () async -> Void)?
+    /// When set, `startIdle(for:)` awaits it after finding the provider and before
+    /// its polling check, so a test can let `stopPolling` land during the lookup.
+    var idleProviderFoundHook: (@MainActor @Sendable () async -> Void)?
     /// When set, a foreground start (`startForegroundPolling`) and the IDLE
     /// start and stop offer each piece of work to the test first ("staged merge",
     /// "mirrors", "stage 1", "push", "poll", "background tasks",
@@ -908,6 +911,9 @@ final class SyncScheduler {
     /// at its claim (`IMAPProvider.claimIdleServerSlot`).
     private func startIdle(for account: Account) async {
         guard let provider = await manager.provider(for: account) as? IMAPProvider else { return }
+        #if DEBUG
+        if let idleProviderFoundHook { await idleProviderFoundHook() }
+        #endif
         guard timer != nil else { return }
         guard !testTakes("IDLE \(account.id)") else { return }
         // Sync trigger: an IDLE event's read gives an account another pass

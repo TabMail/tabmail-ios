@@ -119,8 +119,9 @@ struct ForegroundStartEffectTests {
         }
     }
 
-    /// Holds `startImapIdle`'s task before its account read until the test releases it
-    /// (bounded, so a failed test never strands the task).
+    /// Holds an IDLE start at a scheduler seam (`idleAccountsReadHook`,
+    /// `idleProviderFoundHook`) until the test releases it (bounded, so a failed
+    /// test never strands the task).
     @MainActor final class IdleReadGate {
         private(set) var isHolding = false
         private(set) var didPass = false
@@ -375,14 +376,19 @@ struct ForegroundStartEffectTests {
             let started = await eventually { world.count("poll") == 1 && world.idleStarts(account) == 1 }
             try #require(started, "precondition: the start gave the account its IDLE")
 
-            // The hand-off passes its own check, then waits on the provider lookup;
-            // the yield lets it reach that wait before the app leaves.
+            // The hand-off passes its own check and finds the provider; it is held
+            // there, before the polling check, while the app leaves.
+            let gate = IdleReadGate()
+            defer { gate.release() }
+            world.scheduler.idleProviderFoundHook = { await gate.hold() }
             let handOff = Task { @MainActor in await world.scheduler.accountConnected(account) }
-            await Task.yield()
+            let held = await eventually { gate.isHolding }
+            try #require(held, "precondition: the hand-off passed its own check and found the provider")
             if stops {
                 state.phase = .background
                 world.scheduler.stopPolling()
             }
+            gate.release()
             await handOff.value
             let starts = world.idleStarts(account)
             if stops {
@@ -835,7 +841,8 @@ struct ForegroundStartEffectTests {
         let world = World(pool: pool, dir: dir, previous: previous, server: server, realIdle: realIdle)
         let scheduler = world.scheduler
         let saved = (scheduler.applicationStateForTesting, scheduler.foregroundReadinessHook,
-                     scheduler.stageTwoHook, scheduler.foregroundWorkHook, scheduler.idleAccountsReadHook)
+                     scheduler.stageTwoHook, scheduler.foregroundWorkHook, scheduler.idleAccountsReadHook,
+                     scheduler.idleProviderFoundHook)
         scheduler.applicationStateForTesting = .active
         scheduler.foregroundReadinessHook = { true }
         scheduler.stageTwoHook = { trigger in world.works.append("stage 2: \(trigger)") }
@@ -863,6 +870,7 @@ struct ForegroundStartEffectTests {
             scheduler.stageTwoHook = saved.2
             scheduler.foregroundWorkHook = saved.3
             scheduler.idleAccountsReadHook = saved.4
+            scheduler.idleProviderFoundHook = saved.5
             manager.setIMAPUseTLSOverrideForTesting(nil)
             server.stop()
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir)
