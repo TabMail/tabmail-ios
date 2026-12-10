@@ -138,6 +138,20 @@ struct PrivacyRestoreTests {
         }
     }
 
+    /// A tag the scope issued but this request did not carry is still refused in any form: bare in a text answer,
+    /// and as a tree's key.
+    @Test func aTagIssuedButNotCarriedRefusesTheAnswer() throws {
+        let context = try Self.context(["482193": Self.code, "551234": Self.other])
+        let carried = try PrivacyRestore.Carried([Self.code], context: context)
+        let restore = try Self.restore()
+        #expect(throws: PrivacyFilterError.unresolvedAnswer) {
+            _ = try restore.restore(text: "Code \(Self.code.text), see \(Self.other.tag)", carried: carried)
+        }
+        #expect(throws: PrivacyFilterError.unresolvedAnswer) {
+            _ = try restore.restore(jsonObject: [Self.code.tag: 1], answer: "", carried: carried)
+        }
+    }
+
     /// The trim needs a carried token's start, at the last `[` of the answer.
     @Test func theTrimNeedsACarriedTokenStart() throws {
         let restore = try Self.restore()

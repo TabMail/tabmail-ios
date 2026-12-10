@@ -10594,6 +10594,14 @@
    ],
    "answer": "{1:8}",
    "restored": null
+  },
+  {
+   "name": "a trim that leaves only white space is unresolved",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "\n {1:8}",
+   "restored": null
   }
  ]
 }
