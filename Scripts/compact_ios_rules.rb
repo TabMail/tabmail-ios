@@ -18,7 +18,7 @@ ROUTES = {
   "__preamble__" => ["historical", "Companion/Process/History/000-pre-compaction-preamble.md"],
   "Companion Routing (MANDATORY BEFORE EVERY TASK)" => ["historical", "Companion/Process/History/001-pre-compaction-routing.md"],
   "Development Rules" => ["active", "Companion/Rules/Active/development-rules.md"],
-  "Cross-Model Audit Workflow — STANDARD (current owner-directed role assignment 2026-07-27)" => ["current", "Companion/Process/Current/audit-workflow.md"],
+  "Cross-Model Audit Workflow — STANDARD (current owner-directed role assignment 2026-07-27)" => ["historical", "Companion/Archive/Process/audit-workflow-cross-model-2026-07-27.md"],
   "Core Philosophy: Never Drop User Intention" => ["active", "Companion/Rules/Active/never-drop-user-intention.md"],
   "Data Integrity Rules — ABSOLUTE" => ["active", "Companion/Rules/Active/data-integrity.md"],
   "Resilience Rules" => ["active", "Companion/Rules/Active/resilience.md"],
@@ -54,12 +54,11 @@ COMPACT_CLAUDE = <<~'MARKDOWN'
 
   - The global secret-exposure halt overrides everything. Never inspect or send secret-bearing files to an external reviewer.
   - This is production-critical. Prefer minimal diffs, reuse existing functions, add no fallback without approval, preserve debug code, and resolve every warning.
-  - Codex coordinates, authors plans/specs, verifies evidence, and makes the final call. A fresh high-reasoning Codex implementation subagent and a separate builder handle source/test work. Claude Opus is read-only independent review through `$ask-claude` and `$claude-review`. Never push or release.
+  - Reviews run through the `tabmail-review` skill: each round is one fresh-context reviewer on the session's own model, carrying every angle, and one clean round closes the gate. Model, effort, role and delegation route only through the root `model-tier-and-agent-role-routing.md`. Never push or release.
   - For every fix, search `v1.6.38` first and quote the owning operation's exact sequence. Restore shipped behavior when applicable; author only when the shipped architecture is inapplicable or nonexistent. The release bar is **no worse than v1.6.38**, not “no known defects.”
   - Ask **“instance or class?”** and enumerate the complete invariant class mechanically before fixing a named site.
   - At most **five** plan-vet rounds. Fold confirmed findings into the checklist, freeze the plan, then implement with red-first invariant tests; resolve later uncertainty against code, tests, and exact-diff review.
   - Every audit-found bug gets a test that proves the violated system property red on pre-fix behavior. Run the relevant suite/coverage, build with zero warnings, run an inversion sweep, and review the exact current candidate after every fix round.
-  - One confined job per fresh implementation agent; never resume an implementation agent across review rounds. Briefs require self-stall reporting and honest DONE / IN PROGRESS / NOT STARTED state.
 
   ## Always-load intention invariant
 
