@@ -11538,5 +11538,452 @@
     "482193"
    ]
   }
+ ],
+ "excerpts": [
+  {
+   "name": "a code whose cue lies outside the excerpt is hidden through the source",
+   "contextTexts": [],
+   "sources": [
+    "Your verification code is 739104. Please keep it safe and do not share it with anyone at all, even support staff who call you. When you sign in later, type 739104 on the console screen."
+   ],
+   "excerpt": "…When you sign in later, type 739104 on the \u0001console\u0002 screen.",
+   "scanOnly": [],
+   "result": "…When you sign in later, type 739104 on the console screen.",
+   "absent": [
+    "739104"
+   ]
+  },
+  {
+   "name": "an end inside a personalized link moves back to the link's start",
+   "contextTexts": [],
+   "sources": [
+    "Hello Sam. Your new server is ready and waiting for you to log in today. The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
+   ],
+   "excerpt": "…The root password is Xk7mQ2p9 and the verification code is 482193 for the \u0001console\u0002. Open https…",
+   "scanOnly": [],
+   "result": "…The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open …",
+   "absent": [
+    "Xk7mQ2p9",
+    "482193",
+    "https"
+   ]
+  },
+  {
+   "name": "marks inside a personalized link are deleted and the link is sent whole",
+   "contextTexts": [],
+   "sources": [
+    "Hello Sam. Your new server is ready and waiting for you to log in today. The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
+   ],
+   "excerpt": "…Open https://example.com/\u0001account\u0002?uid=8f3a9c2e71b4d605 to finish the setup of the new server before…",
+   "scanOnly": [],
+   "result": "…Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before…",
+   "absent": [
+    "8f3a9c2e71b4d605",
+    "[account]"
+   ]
+  },
+  {
+   "name": "a marked phrase across a link's scheme is sent unmarked",
+   "contextTexts": [],
+   "sources": [
+    "Hi. Open https://example.com/t?uid=8f3a9c2e71b4d605 here to see the new reports."
+   ],
+   "excerpt": "Hi. \u0001Open https\u0002://example.com/t?uid=8f3a9c2e71b4d605…",
+   "scanOnly": [],
+   "result": "Hi. Open https://example.com/t?uid=8f3a9c2e71b4d605…",
+   "absent": [
+    "8f3a9c2e71b4d605",
+    "[Open"
+   ]
+  },
+  {
+   "name": "a highlighted host in a link the window cuts",
+   "contextTexts": [],
+   "sources": [
+    "Open https://example.com/f/a/b/c/d/e?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
+   ],
+   "excerpt": "Open https://\u0001example\u0002.com/f/a/b/c…",
+   "scanOnly": [],
+   "result": "Open …",
+   "absent": [
+    "example.com",
+    "[example]"
+   ]
+  },
+  {
+   "name": "a start inside a personalized link moves forward to the link's end",
+   "contextTexts": [],
+   "sources": [
+    "Open https://example.com/f/a/b/c/d/e?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
+   ],
+   "excerpt": "…8f3a9c2e71b4d605 to \u0001finish\u0002 the setup of…",
+   "scanOnly": [],
+   "result": "… to finish the setup of…",
+   "absent": [
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "a start inside a Markdown link moves forward to the link's end",
+   "contextTexts": [],
+   "sources": [
+    "Please [Open your file](https://example.com/f?uid=8f3a9c2e71b4d605) before the meeting on Friday."
+   ],
+   "excerpt": "…8f3a9c2e71b4d605) before the \u0001meeting\u0002 on Friday.",
+   "scanOnly": [],
+   "result": "… before the meeting on Friday.",
+   "absent": [
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "a start inside a code and its cue moves forward to the code's end",
+   "contextTexts": [],
+   "sources": [
+    "Code: 482 193 expires in ten minutes, so use it soon."
+   ],
+   "excerpt": "…482 193 expires in ten \u0001minutes\u0002…",
+   "scanOnly": [],
+   "result": "… expires in ten minutes…",
+   "absent": [
+    "482",
+    "193"
+   ]
+  },
+  {
+   "name": "an end inside a code moves back to its cue's start",
+   "contextTexts": [],
+   "sources": [
+    "Your new code is 482 193 and it works once."
+   ],
+   "excerpt": "Your \u0001new\u0002 code is 482…",
+   "scanOnly": [],
+   "result": "Your new …",
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "an end moved to a cue's start after a prepended character moves on before it",
+   "contextTexts": [],
+   "sources": [
+    "Your new ؀code is 482 193 and it works once."
+   ],
+   "excerpt": "Your \u0001new\u0002 ؀code is 482…",
+   "scanOnly": [],
+   "result": "Your new …",
+   "absent": [
+    "482",
+    "؀"
+   ]
+  },
+  {
+   "name": "an end inside a password moves back to its label's start",
+   "contextTexts": [],
+   "sources": [
+    "Your new password is Xk7/mQ2p9 and it works once."
+   ],
+   "excerpt": "Your \u0001new\u0002 password is Xk7…",
+   "scanOnly": [],
+   "result": "Your new …",
+   "absent": [
+    "Xk7"
+   ]
+  },
+  {
+   "name": "a start inside a password moves forward to its end",
+   "contextTexts": [],
+   "sources": [
+    "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
+   ],
+   "excerpt": "…mQ2p9 and \u0001it\u0002 expires when you…",
+   "scanOnly": [],
+   "result": "… and it expires when you…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "a start at a password label's start stays",
+   "contextTexts": [],
+   "sources": [
+    "Your new Password: Xk7/mQ2p9 and it expires soon."
+   ],
+   "excerpt": "…Password: Xk7/mQ2p9 and \u0001it\u0002 expires…",
+   "scanOnly": [],
+   "result": "…Password: Xk7/mQ2p9 and it expires…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "a start moved to a password's end before a combining mark moves on past the mark",
+   "contextTexts": [],
+   "sources": [
+    "The temporary password is Xk7/mQ2p9́ and it expires when you finish the setup."
+   ],
+   "excerpt": "…mQ2p9́ and \u0001it\u0002 expires when…",
+   "scanOnly": [],
+   "result": "… and it expires when…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "a highlighted part of a password loses its marks",
+   "contextTexts": [],
+   "sources": [
+    "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
+   ],
+   "excerpt": "The temporary password is \u0001Xk7\u0002/mQ2p9 and it…",
+   "scanOnly": [],
+   "result": "The temporary password is Xk7/mQ2p9 and it…",
+   "absent": [
+    "Xk7/mQ2p9",
+    "mQ2p9",
+    "[Xk7]"
+   ]
+  },
+  {
+   "name": "a value known only from a scan-only text is not cut to a fragment",
+   "contextTexts": [],
+   "sources": [
+    "Please use Xk7/mQ2p9 to sign in to the portal today."
+   ],
+   "excerpt": "…mQ2p9 to \u0001sign\u0002 in…",
+   "scanOnly": [
+    "Password: Xk7/mQ2p9"
+   ],
+   "result": "… to sign in…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "a value known only from the context is not cut to a fragment",
+   "contextTexts": [
+    "Password: Xk7/mQ2p9"
+   ],
+   "sources": [
+    "Please use Xk7/mQ2p9 to sign in to the portal today."
+   ],
+   "excerpt": "…mQ2p9 to \u0001sign\u0002 in…",
+   "scanOnly": [],
+   "result": "… to sign in…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "an excerpt inside one link is withheld",
+   "contextTexts": [],
+   "sources": [
+    "https://example.com/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w?uid=8f3a9c2e71b4d605"
+   ],
+   "excerpt": "…m/n/o/\u0001p\u0002/q/r/s/t…",
+   "scanOnly": [],
+   "result": null,
+   "absent": []
+  },
+  {
+   "name": "an excerpt that aligns at two places is protected at both",
+   "contextTexts": [],
+   "sources": [
+    "Ref f?uid=8f3a9c2e71b4d605 today for the form. Visit https://example.com/f?uid=8f3a9c2e71b4d605 today for the form."
+   ],
+   "excerpt": "…f?uid=8f3a9c2e71b4d605 today for the \u0001form\u0002…",
+   "scanOnly": [],
+   "result": "… today for the form…",
+   "absent": [
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "an excerpt that aligns at two overlapping places is protected at both",
+   "contextTexts": [],
+   "sources": [
+    "Your co co code is 482193."
+   ],
+   "excerpt": "…co co…",
+   "scanOnly": [],
+   "result": "…co …",
+   "absent": []
+  },
+  {
+   "name": "an excerpt from the second source is protected there",
+   "contextTexts": [],
+   "sources": [
+    "Password reset",
+    "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
+   ],
+   "excerpt": "…mQ2p9 and \u0001it\u0002 expires when you…",
+   "scanOnly": [],
+   "result": "… and it expires when you…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "an excerpt from the first source",
+   "contextTexts": [],
+   "sources": [
+    "Your code is 482193 for sign in",
+    "Thanks."
+   ],
+   "excerpt": "Your code is 482193 for \u0001sign\u0002 in",
+   "scanOnly": [],
+   "result": "Your code is 482193 for sign in",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "an excerpt with no leading ellipsis is found only at a source's start",
+   "contextTexts": [],
+   "sources": [
+    "Sign in today to read the note.",
+    "Use Password: Xk7/Sign in today"
+   ],
+   "excerpt": "\u0001Sign\u0002 in today…",
+   "scanOnly": [],
+   "result": "Sign in today…",
+   "absent": []
+  },
+  {
+   "name": "a subject excerpt that also starts the body keeps its words",
+   "contextTexts": [],
+   "sources": [
+    "Your verification code",
+    "Your verification code is 482193."
+   ],
+   "excerpt": "Your \u0001verification\u0002 \u0001code\u0002",
+   "scanOnly": [],
+   "result": "Your verification code",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a subject excerpt that the body holds inside a Markdown link is sent",
+   "contextTexts": [],
+   "sources": [
+    "Reset your password",
+    "Please [Reset your password](https://example.com/r?token=8f3a9c2e71b4d605) today."
+   ],
+   "excerpt": "\u0001Reset\u0002 your \u0001password\u0002",
+   "scanOnly": [],
+   "result": "Reset your password",
+   "absent": [
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "an excerpt that aligns in two sources is protected in both",
+   "contextTexts": [],
+   "sources": [
+    "Your code 482",
+    "Your code 482 193 and it works once."
+   ],
+   "excerpt": "Your \u0001code\u0002 482…",
+   "scanOnly": [],
+   "result": "Your …",
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "a bracket of the source before a marked term stays",
+   "contextTexts": [],
+   "sources": [
+    "Notes [draft] for the quarterly review are attached here."
+   ],
+   "excerpt": "Notes [\u0001draft\u0002] for the quarterly review are attached here.",
+   "scanOnly": [],
+   "result": "Notes [draft] for the quarterly review are attached here.",
+   "absent": []
+  },
+  {
+   "name": "a bracket of the source after a marked term stays",
+   "contextTexts": [],
+   "sources": [
+    "Quarterly review notes are attached [draft]."
+   ],
+   "excerpt": "Quarterly review notes are attached [\u0001draft\u0002].",
+   "scanOnly": [],
+   "result": "Quarterly review notes are attached [draft].",
+   "absent": []
+  },
+  {
+   "name": "an excerpt from the column's start has no leading ellipsis",
+   "contextTexts": [],
+   "sources": [
+    "Hello Sam. Your new server is ready and waiting for you to log in today. The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
+   ],
+   "excerpt": "\u0001Hello\u0002 Sam. Your new server is ready and waiting for you to log in today. The…",
+   "scanOnly": [],
+   "result": "Hello Sam. Your new server is ready and waiting for you to log in today. The…",
+   "absent": [
+    "Xk7mQ2p9"
+   ]
+  },
+  {
+   "name": "an excerpt with no leading ellipsis that does not start its source is withheld",
+   "contextTexts": [],
+   "sources": [
+    "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
+   ],
+   "excerpt": "mQ2p9 and it expires",
+   "scanOnly": [],
+   "result": null,
+   "absent": []
+  },
+  {
+   "name": "an excerpt with no trailing ellipsis that does not end its source is withheld",
+   "contextTexts": [],
+   "sources": [
+    "Open https://example.com/f/a/b/c/d/e?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
+   ],
+   "excerpt": "Open https://example.com/f/a/b",
+   "scanOnly": [],
+   "result": null,
+   "absent": []
+  },
+  {
+   "name": "a value the context holds is hidden in the excerpt",
+   "contextTexts": [
+    "Your verification code is 615204."
+   ],
+   "sources": [
+    "Remember to bring 615204 to the front desk on Friday."
+   ],
+   "excerpt": "…bring 615204 to the front \u0001desk\u0002…",
+   "scanOnly": [],
+   "result": "…bring 615204 to the front desk…",
+   "absent": [
+    "615204"
+   ]
+  },
+  {
+   "name": "deleted characters are deleted from the excerpt and its source alike",
+   "contextTexts": [],
+   "sources": [
+    "Please sign\u0001 in today to confirm the order."
+   ],
+   "excerpt": "Please sign\u0001 in \u0001today\u0002 to confirm the order.",
+   "scanOnly": [],
+   "result": "Please sign in today to confirm the order.",
+   "absent": []
+  },
+  {
+   "name": "an excerpt not in its source is withheld",
+   "contextTexts": [],
+   "sources": [
+    "Hello Sam. Your new server is ready and waiting for you to log in today. The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
+   ],
+   "excerpt": "…nothing like this \u0001text\u0002 here…",
+   "scanOnly": [],
+   "result": null,
+   "absent": []
+  }
  ]
 }

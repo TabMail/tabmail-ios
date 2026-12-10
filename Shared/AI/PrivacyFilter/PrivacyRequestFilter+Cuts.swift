@@ -5,8 +5,9 @@
 import Foundation
 
 extension PrivacyRequestFilter {
-    /// A text cut by `safeCut`, with the scan-only texts its filter call takes: the caller's, plus the uncut text when
-    /// it was cut, so a value whose cue was cut away is still known when the cut text is filtered.
+    /// A text cut by `safeCut` or aligned by `alignedExcerpt`, with the scan-only texts its filter call takes: the
+    /// caller's, plus the uncut text or the excerpt's sources, so a value whose cue was cut away is still known when the
+    /// cut text is filtered.
     struct Cut: Equatable {
         let text: String
         let scanOnly: [String]
@@ -27,13 +28,21 @@ extension PrivacyRequestFilter {
                  context: PrivacyFilterContext) throws -> Cut {
         let sent = PrivacyTextDeletion.delete(from: text, config: config.deletion)
         guard sent.utf16.count > limit else { return Cut(text: sent, scanOnly: scanOnly) }
-        let prepared = prepare(texts: [text], scanOnly: scanOnly)
-        var map = context.snapshot
-        let replaced = try rewrite(prepared, map: &map, context: context) { try drawer.draw(excluding: $0) }.replaced[0]
-        // A Markdown link is kept or dropped whole: its destination read without its `[label](` reads differently.
-        let protected = replaced + prepared.detections[0].map(\.evidence) + Self.markdownSources(in: prepared.views[0])
+        let protected = try protectedRanges(prepare(texts: [text], scanOnly: scanOnly), context: context)[0]
         let kept = Self.cut(sent, limit: limit, keepingEnd: keepingEnd, outside: protected)
         return Cut(text: String(decoding: Array(sent.utf16)[kept], as: UTF16.self), scanOnly: scanOnly + [text])
+    }
+
+    /// Per prepared text, the ranges of its sent text a cut keeps whole or drops whole: every span the filter would
+    /// replace (a rewrite on a copy of the context, which is not changed), every detection's evidence, and every
+    /// Markdown link's whole source.
+    func protectedRanges(_ prepared: Prepared, context: PrivacyFilterContext) throws -> [[Range<Int>]] {
+        var map = context.snapshot
+        let replaced = try rewrite(prepared, map: &map, context: context) { try drawer.draw(excluding: $0) }.replaced
+        // A Markdown link is kept or dropped whole: its destination read without its `[label](` reads differently.
+        return prepared.views.indices.map {
+            replaced[$0] + prepared.detections[$0].map(\.evidence) + Self.markdownSources(in: prepared.views[$0])
+        }
     }
 
     /// The `[label](destination)` source of every Markdown link in `view`, as ranges of the sent text.
@@ -64,18 +73,8 @@ extension PrivacyRequestFilter {
         guard count > limit else { return 0..<count }
         // A range past the text's ends would never let the edge out: keep only its part inside the text.
         let ranges = outside.map { $0.clamped(to: 0..<count) }
-        // Character boundaries as UTF-16 offsets, ascending, both ends included (the text is not empty here).
-        var boundaries = text.indices.map { $0.utf16Offset(in: text) }
-        boundaries.append(count)
-        // The position of the first boundary not below `offset`.
-        func firstBoundary(notBelow offset: Int) -> Int {
-            var low = 0, high = boundaries.count
-            while low < high {
-                let middle = (low + high) / 2
-                if boundaries[middle] < offset { low = middle + 1 } else { high = middle }
-            }
-            return low
-        }
+        let boundaries = characterBoundaries(text)
+        func firstBoundary(notBelow offset: Int) -> Int { Self.firstIndex(notBelow: offset, in: boundaries) }
         if keepingEnd {
             // The suffix starts at `edge`; an edge inside a range moves to its end, then up to a boundary.
             var edge = count - max(limit, 0)
@@ -94,5 +93,21 @@ extension PrivacyRequestFilter {
             edge = inside.lowerBound
         }
         return 0..<edge
+    }
+
+    /// The character boundaries (extended grapheme cluster edges) of `text` as UTF-16 offsets, ascending, both ends
+    /// included.
+    static func characterBoundaries(_ text: String) -> [Int] {
+        text.indices.map { $0.utf16Offset(in: text) } + [text.utf16.count]
+    }
+
+    /// The position in `values` (ascending) of the first value not below `offset`.
+    static func firstIndex(notBelow offset: Int, in values: [Int]) -> Int {
+        var low = 0, high = values.count
+        while low < high {
+            let middle = (low + high) / 2
+            if values[middle] < offset { low = middle + 1 } else { high = middle }
+        }
+        return low
     }
 }
