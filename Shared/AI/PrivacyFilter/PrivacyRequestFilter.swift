@@ -41,10 +41,10 @@ struct PrivacyRequestFilter {
         // search and the rewrite) runs under the lock, so a caller stays off the main actor.
         let sent = texts.map { PrivacyTextDeletion.delete(from: $0, config: config.deletion) }
         let views = sent.map { PrivacyReadingView(sentText: $0, readThrough: config.detection.readThroughRanges) }
-        let firstPass = sent.map { detector.detect(inSentText: $0) }
+        let detected = zip(views, sent).map { detector.detect(in: $0, sentText: $1) }
+        let firstPass = detected.map(\.detections), extents = detected.map(\.linkExtents)
+        let placeholderRanges = detected.map(\.placeholders)
         let scanned = scanOnly.flatMap { detector.detect(inSentText: PrivacyTextDeletion.delete(from: $0, config: config.deletion)) }
-        let extents = views.map { detector.links.find(in: $0).extents }
-        let placeholderRanges = views.map { detector.placeholderRanges($0) }
 
         return try context.transaction { map in
             func placeholder(_ detection: PrivacyDetection) throws -> PrivacyPlaceholder {
@@ -164,19 +164,27 @@ struct PrivacyRequestFilter {
     }
 
     /// A kept link as a detection of the whole link when it holds a whole occurrence of a known value: in the link as
-    /// written, as read (escapes undone), or in a component as decoded (a percent-encoded copy). A reading equal to one
-    /// already searched is skipped: a component sits between characters that are not letters or digits, so one that
-    /// decodes to its own text holds no occurrence the link as read does not.
+    /// written, as read (escapes undone), or in a component as decoded (a percent-encoded copy). A component sits
+    /// between characters that are not letters or digits, so one that decodes to its own text holds no occurrence the
+    /// link as read does not, and one inside a component already decoded (a parameter in its query) none that
+    /// component does not: neither is searched again, so each unit of the link is searched at most three times.
     private func linkHoldingKnownValue(_ candidate: LinkCandidate, view: PrivacyReadingView, span: Range<Int>, units: [UInt16],
                                        index: PrivacyOccurrenceIndex) -> PrivacyDetection? {
         let written = Array(view.units[candidate.extent])
         let url = candidate.url
         var readings = [written]
         if url != written { readings.append(url) }
+        // Every component is bounded by `/ ? # & = @ :` or the link's end, none a letter or digit, and an escape never
+        // spans one of them. So a component inside one already decoded reads the same there, between the same kind of
+        // neighbours: a whole occurrence in it is whole in the enclosing reading too, and it is not searched again.
+        var decodedRanges: [Range<Int>] = []
         for part in candidate.parts.map(Self.components) ?? [] {
-            guard let decoded = part.decoded else { continue }
-            let units = Array(decoded.utf16)
-            if units[...] != url[part.range] { readings.append(units) }
+            guard let decoded = part.decoded,
+                  !decodedRanges.contains(where: { $0.lowerBound <= part.range.lowerBound && part.range.upperBound <= $0.upperBound })
+            else { continue }
+            decodedRanges.append(part.range)
+            let decodedUnits = Array(decoded.utf16)
+            if decodedUnits[...] != url[part.range] { readings.append(decodedUnits) }
         }
         guard readings.contains(where: { !index.wholeOccurrences(in: $0).isEmpty }) else { return nil }
         // No site when the host as written, the mailto address, or the site derived from them holds a known value.
@@ -189,10 +197,11 @@ struct PrivacyRequestFilter {
                                 spread: String(decoding: url, as: UTF16.self))
     }
 
-    /// Every component of a link, each with its percent-decoded text.
+    /// Every component of a link, each with its percent-decoded text, those that hold others (the query, the fragment)
+    /// before the ones inside them.
     private static func components(_ parts: PrivacyURLParts) -> [PrivacyURLParts.Part] {
-        var all: [PrivacyURLParts.Part?] = [parts.userinfo, parts.host, parts.query, parts.fragment, parts.fragmentPath,
-                                            parts.routeQuery, parts.mailtoAddress]
+        var all: [PrivacyURLParts.Part?] = [parts.userinfo, parts.host, parts.query, parts.fragment, parts.mailtoAddress,
+                                            parts.fragmentPath, parts.routeQuery]
         all += parts.pathSegments.map(Optional.some) + parts.routeSegments.map(Optional.some)
         all += parts.parameters.flatMap { [Optional.some($0.name), Optional.some($0.value)] }
         return all.compactMap { $0 }

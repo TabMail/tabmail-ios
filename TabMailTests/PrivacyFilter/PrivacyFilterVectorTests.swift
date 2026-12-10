@@ -255,6 +255,10 @@ struct PrivacyFilterVectorTests {
             #expect(writtenOriginals == wantedOriginals, "\(vector.name)")
             #expect(sites == wantedSites, "\(vector.name)")
             for offset in vector.offsets {
+                guard result.offsets.indices.contains(offset[0]) else {
+                    Issue.record("\(vector.name) \(offset): no such text")
+                    continue
+                }
                 let moved = result.offsets[offset[0]].filteredOffset(offset[1])
                 #expect(moved == offset[2], "\(vector.name) \(offset)")
             }

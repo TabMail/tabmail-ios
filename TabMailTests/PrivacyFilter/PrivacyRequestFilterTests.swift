@@ -30,7 +30,8 @@ struct PrivacyRequestFilterTests {
         let first = try filter.filter(texts: [Self.code("482193")], context: context)
         let second = try filter.filter(texts: ["Again: 482193", Self.code("739104")], context: context)
         let placeholder = try #require(first.written.first)
-        #expect(second.texts[0] == "Again: \(placeholder.text)")
+        let again = try #require(second.texts.first)
+        #expect(again == "Again: \(placeholder.text)")
         #expect(second.written.first == placeholder)
         // A later call writes a known placeholder it did not issue, and a new one with a tag not issued before.
         #expect(second.written.count == 2)
@@ -229,7 +230,8 @@ struct PrivacyRequestFilterTests {
                         try await Task.sleep(for: .microseconds(Int.random(in: 0..<300, using: &random)))
                         let value = values[Int.random(in: 0..<values.count, using: &random)]
                         let result = try filter.filter(texts: [Self.code(value)], context: context)
-                        seen.append((value, result.texts[0]))
+                        guard let text = result.texts.first else { throw PrivacyFilterError.contextBound }
+                        seen.append((value, text))
                     }
                     return seen
                 }
@@ -250,15 +252,17 @@ struct PrivacyRequestFilterTests {
     /// The plain comparison the automaton replaced, kept as its oracle: at each start whose left side is not a
     /// letter or digit, the longest value that matches and is whole there; then past it.
     static func plainOccurrences(of values: [[UInt16]], in units: [UInt16]) -> [(range: Range<Int>, value: [UInt16])] {
+        // Its own letter-or-digit test, so a boundary slip in the automaton's is caught.
+        let wordUnits = Set("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".utf16)
         let ordered = values.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
         var found: [(range: Range<Int>, value: [UInt16])] = []
         var start = 0
         while start < units.count {
-            if start == 0 || !PrivacyOccurrenceIndex.isWordUnit(units[start - 1]),
+            if start == 0 || !wordUnits.contains(units[start - 1]),
                let value = ordered.first(where: { value in
                    let end = start + value.count
                    return end <= units.count && Array(units[start..<end]) == value
-                       && (end == units.count || !PrivacyOccurrenceIndex.isWordUnit(units[end]))
+                       && (end == units.count || !wordUnits.contains(units[end]))
                }) {
                 found.append((start..<(start + value.count), value))
                 start += value.count
@@ -331,7 +335,8 @@ struct PrivacyRequestFilterTests {
     /// The whole call with known values that end inside one another (`!1!1!1`, ... as long as a password runs), none
     /// of them whole in the text, inside one kept link of about 100,000 characters: the link is searched in each
     /// of its readings and then by the second pass, and finishes inside the limit.
-    @Test(arguments: ["https://example.com/?q=", "https://example.com/"])
+    @Test(arguments: ["https://example.com/?q=", "https://example.com/", "https://example.com/?q=%2D",
+                      "https://example.com/#a=%21?q=%21&amp;b=1", "https://example.com/#/x?q=%21&amp;b=1"])
     func hostileChainInsideAKeptLinkStaysInsideTheBudget(_ prefix: String) throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let values = (3...(config.detection.password.maximumLength / 2)).map { String(repeating: "!1", count: $0) }

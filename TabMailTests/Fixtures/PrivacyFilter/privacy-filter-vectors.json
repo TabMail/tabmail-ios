@@ -9614,12 +9614,12 @@
    "name": "a known value inside a word stays",
    "texts": [
     "Your code is 482193",
-    "Order A482193B and 482193."
+    "Order A482193B, a482193b, 1482193 and 482193."
    ],
    "scanOnly": [],
    "filtered": [
     "Your code is {1}",
-    "Order A482193B and {1}."
+    "Order A482193B, a482193b, 1482193 and {1}."
    ],
    "written": [
     {
@@ -9945,6 +9945,106 @@
      "kind": "LINK",
      "original": "https://example.com/a?x=482193",
      "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a link's host hides the link without its site",
+   "texts": [
+    "Your verification code is 482193.",
+    "Open https://%34%38%32%31%39%33.example/welcome now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Open {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://%34%38%32%31%39%33.example/welcome",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a link's fragment hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com/help#%34%38%32%31%39%33 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/help#%34%38%32%31%39%33",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a hash route hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com/app#/invite/%34%38%32%31%39%33 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/app#/invite/%34%38%32%31%39%33",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a mailto address hides the link without its site",
+   "texts": [
+    "Your verification code is 482193.",
+    "Write to mailto:%34%38%32%31%39%33@example.com now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Write to {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "mailto:%34%38%32%31%39%33@example.com",
+     "site": null
     }
    ],
    "offsets": []
