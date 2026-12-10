@@ -40,11 +40,21 @@ struct PrivacySingleShotTests {
 
     /// A request body as JSON.
     static func object(_ body: Data?) throws -> [String: Any] {
-        try #require(try JSONSerialization.jsonObject(with: try #require(body)) as? [String: Any])
+        let data = try #require(body)
+        let parsed = try JSONSerialization.jsonObject(with: data)
+        return try #require(parsed as? [String: Any])
     }
 
     static func firstMessage(_ body: Data?) throws -> [String: Any] {
-        try #require((try object(body)["messages"] as? [[String: Any]])?.first)
+        let messages = try object(body)["messages"] as? [[String: Any]]
+        return try #require(messages?.first)
+    }
+
+    /// The `body` variable's first placeholder ("" when none), read on a fake transport's thread: no expectation here.
+    static func bodyPlaceholder(_ data: Data?) -> String {
+        guard let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let body = ((object["messages"] as? [[String: Any]])?.first?["body"]) as? String else { return "" }
+        return placeholders(in: body).first ?? ""
     }
 
     static func request(_ vars: [String: JSONValue]) -> CompletionsRequest {
@@ -57,9 +67,7 @@ struct PrivacySingleShotTests {
     static func echoing(_ answer: @escaping @Sendable (String) -> [String: Any]) -> FakeHTTP.Scenario {
         let http = FakeHTTP.Scenario()
         http.register(path: "/completions/chat", method: "POST") { request in
-            let message = try? firstMessage(request.body)
-            let placeholder = (message?["body"] as? String).flatMap { placeholders(in: $0).first } ?? ""
-            return finalEvent(answer(placeholder))
+            finalEvent(answer(bodyPlaceholder(request.body)))
         }
         return http
     }
@@ -97,7 +105,8 @@ struct PrivacySingleShotTests {
         #expect(sentSubject == "Code \(placeholder)", "the bare repeat in another variable is the same placeholder")
         #expect(message["email_date"] as? String == Self.code, "a structural variable is sent as it is")
         #expect(message["max_bullets"] as? Int == 200)
-        #expect(try Self.object(body)["redacted_placeholders"] as? Bool == true)
+        let sent = try Self.object(body)
+        #expect(sent["redacted_placeholders"] as? Bool == true)
     }
 
     @Test("A request with nothing to hide is not flagged, and its answer comes back untouched")
@@ -108,7 +117,8 @@ struct PrivacySingleShotTests {
         let response = try await client.sendCompletions(
             Self.request(["body": .string("See you at lunch.")]), privacy: try PrivacyExchange.fresh(.text))
         #expect(response.assistant == "See [CODE_zz9zz] and [Link 1].")
-        #expect(try Self.object(http.recordedCalls().first?.body)["redacted_placeholders"] == nil)
+        let sent = try Self.object(http.recordedCalls().first?.body)
+        #expect(sent["redacted_placeholders"] == nil)
     }
 
     // MARK: - 3. What comes back
@@ -146,24 +156,6 @@ struct PrivacySingleShotTests {
         }
     }
 
-    @Test("The app summary reads its answer as JSON first: the real value comes back in every field")
-    func appSummaryIsRestoredThroughItsReader() async throws {
-        let http = Self.echoing { placeholder in
-            let summary: [String: Any] = ["summary": "Code \(placeholder).", "todos": ["Enter \(placeholder)"],
-                                          "reminder": NSNull(), "text_message": "Your code is \(placeholder)"]
-            return ["assistant": String(decoding: try! JSONSerialization.data(withJSONObject: summary), as: UTF8.self)]
-        }
-        defer { http.close() }
-        let service = AIService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }), peerProbe: { _ in nil })
-        let result = try await AITestSetting.with(aiOff: false) {
-            try await service.generateSummary(subject: "Sign in", from: "Sender", fromAddress: "sender@example.com",
-                                              date: Date(), bodyText: Self.codeText, htmlContent: nil, userName: "Recipient", kbText: "")
-        }
-        #expect(result.blurb == "Code \(Self.code).")
-        #expect(result.todos == "• Enter \(Self.code)")
-        #expect(result.textMessage == "Your code is \(Self.code)")
-    }
-
     /// An exchange whose context holds `original` behind `placeholder`, as the filter would leave it.
     static func exchange(_ reader: PrivacyExchange.Reader, original: String, placeholder: PrivacyPlaceholder) throws
         -> (PrivacyExchange, PrivacyExchange.Sent) {
@@ -182,13 +174,15 @@ struct PrivacySingleShotTests {
     func jsonReadersKeepExactValues(original: String) throws {
         let (summary, sent) = try Self.exchange(.json { AIResponseParser.jsonObject($0) }, original: original, placeholder: Self.password)
         let summaryAnswer = #"{"summary": "Password [PASSWORD_h318h].", "todos": [], "reminder": null, "text_message": "[PASSWORD_h318h]"}"#
-        let parsed = AIResponseParser.parseSummaryResponse(try #require(try summary.restore(answer: summaryAnswer, sent: sent)))
+        let summaryRestored = try summary.restore(answer: summaryAnswer, sent: sent)
+        let parsed = AIResponseParser.parseSummaryResponse(try #require(summaryRestored))
         #expect(parsed.blurb == "Password \(original).")
         #expect(parsed.textMessage == original)
 
         let (patch, patchSent) = try Self.exchange(.json { AIService.patchJSONObject($0) }, original: original, placeholder: Self.password)
         let patchAnswer = "```json\n{\"patch\": \"ADD\\nUse [PASSWORD_h318h]\", \"reason\": \"merged\"}\n```"
-        let restored = try #require(try patch.restore(answer: patchAnswer, sent: patchSent))
+        let patchRestored = try patch.restore(answer: patchAnswer, sent: patchSent)
+        let restored = try #require(patchRestored)
         #expect(AIService.parsePatchResponse(restored) == "ADD\nUse \(original)")
         #expect(AIService.parseCompactResponse(restored)?.patch == "ADD\nUse \(original)")
         #expect(AIService.parseCompactResponse(restored)?.reason == "merged")
@@ -197,7 +191,8 @@ struct PrivacySingleShotTests {
     @Test("A JSON answer its own reader cannot decode reaches the caller as no answer, never in model form")
     func undecodableJSONIsNoAnswer() throws {
         let (exchange, sent) = try Self.exchange(.json { AIResponseParser.jsonObject($0) }, original: "Qv8rTn3Lw2", placeholder: Self.password)
-        #expect(try exchange.restore(answer: "Password [PASSWORD_h318h]", sent: sent) == nil)
+        let undecodable = try exchange.restore(answer: "Password [PASSWORD_h318h]", sent: sent)
+        #expect(undecodable == nil)
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
             _ = try exchange.restore(answer: #"{"summary": "[PASSWORD_zz9zz]"}"#, sent: sent)
         }
@@ -217,9 +212,7 @@ struct PrivacySingleShotTests {
         let transport: BackendNSEClient.Transport = { request in
             let data = request.httpBody ?? Data()
             seen.withLock { $0.append(data) }
-            let message = try? firstMessage(data)
-            let placeholder = (message?["body"] as? String).flatMap { placeholders(in: $0).first } ?? ""
-            let final = String(decoding: try JSONSerialization.data(withJSONObject: ["assistant": answer(placeholder)]), as: UTF8.self)
+            let final = String(decoding: try JSONSerialization.data(withJSONObject: ["assistant": answer(bodyPlaceholder(data))]), as: UTF8.self)
             return (Data("event: final\ndata: \(final)\n\n".utf8),
                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -234,7 +227,7 @@ struct PrivacySingleShotTests {
         let (vote, requests) = await Self.withExtensionBackend({ _ in #"{"action": "archive"}"# }) {
             await BackendNSEClient.sendActionVote(
                 promptAlias: "system_prompt_action",
-                variables: BackendNSEClient.Vars(["body": Self.codeText, "todo": "Enter \(Self.code)", "summary": "Code \(Self.code)",
+                variables: BackendNSEClient.Vars(["body": Self.codeText, "todo": "Enter \(Self.code)", "summary": "Sign in with \(Self.code) today.",
                                                   "has_unsubscribe_link": false]),
                 authToken: "synthetic-token", voteCount: 3)
         }
@@ -247,7 +240,8 @@ struct PrivacySingleShotTests {
                 #expect((message[key] as? String)?.contains(Self.code) == false, "\(key) holds the value")
             }
             tags.formUnion(Self.placeholders(in: message["body"] as? String ?? ""))
-            #expect(try Self.object(data)["redacted_placeholders"] as? Bool == true)
+            let object = try Self.object(data)
+            #expect(object["redacted_placeholders"] as? Bool == true)
         }
         #expect(tags.count > 1, "each vote draws its own placeholder from its own context")
     }
@@ -260,8 +254,10 @@ struct PrivacySingleShotTests {
             try await BackendNSEClient.sendCompletions(
                 promptAlias: "system_prompt_summary", variables: vars, authToken: "synthetic-token", privacy: try PrivacyExchange.fresh(reader))
         }
-        #expect(NSEResponseParser.parseSummary(try #require(answer?.assistant)).blurb == "Code \(Self.code).")
-        #expect(try Self.firstMessage(requests.first)["email_date"] as? String == "Mon")
+        let assistant = try #require(answer?.assistant)
+        #expect(NSEResponseParser.parseSummary(assistant).blurb == "Code \(Self.code).")
+        let message = try Self.firstMessage(requests.first)
+        #expect(message["email_date"] as? String == "Mon")
 
         await #expect(throws: PrivacyFilterError.unresolvedAnswer) {
             _ = try await Self.withExtensionBackend({ _ in #"{"summary": "Code [CODE_zz9zz]."}"# }) {

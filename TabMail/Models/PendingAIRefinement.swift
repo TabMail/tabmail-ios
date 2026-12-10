@@ -36,6 +36,27 @@ struct ActionRefineSnapshot: Codable, Sendable {
     let summaryTodos: String?
     let originalAction: String
     let userManualTag: String?   // nil means user untagged
+    /// The email's content key, minted at the gesture: the drain reads the email's body under it as a scan source for
+    /// the privacy filter.
+    var contentKey: String? = nil
+
+    /// The snapshot of a manual tag change on `message`, taken before the tag is written; `space` is the account's
+    /// content-key space.
+    init(tagged message: MessageHeader, space: ContentKeySpace, originalAction: String, userManualTag: String?) {
+        self.init(
+            messageStableId: message.stableId,
+            accountId: message.accountId,
+            subject: message.subject,
+            from: message.from,
+            summaryBlurb: message.summaryBlurb,
+            summaryTodos: message.summaryTodos,
+            originalAction: originalAction,
+            userManualTag: userManualTag,
+            contentKey: ContentKey.forHeader(
+                accountId: message.accountId, folderPath: message.folderPath, providerMessageId: message.messageId,
+                rfc822MessageId: message.rfc822MessageId, space: space).rawValue
+        )
+    }
 
     /// Dedup key for the `pendingAIRefinement` PK.
     /// Collapses re-teaches of the same (message, tag) into one row via UPSERT.

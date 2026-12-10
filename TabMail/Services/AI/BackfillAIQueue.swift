@@ -437,6 +437,11 @@ actor BackfillAIQueue {
             BackgroundSyncLogger.logBackfillAI("skip actionRefine dedupKey=\(s.dedupKey) reason=\(read)")
             return
         }
+        // The email's body, read here as a scan source for the privacy filter.
+        var emailBody: String?
+        if let key = s.contentKey {
+            emailBody = try? await SearchIndex.shared.bodyText(contentKey: ContentKey(rawValue: key))
+        }
         await ai.autoUpdateUserPromptOnTag(
             subject: s.subject,
             from: s.from,
@@ -444,7 +449,8 @@ actor BackfillAIQueue {
             summaryTodos: s.summaryTodos,
             originalAction: s.originalAction,
             userManualTag: s.userManualTag ?? "",
-            actionCapture: actionCapture
+            actionCapture: actionCapture,
+            emailBody: emailBody
         )
     }
 

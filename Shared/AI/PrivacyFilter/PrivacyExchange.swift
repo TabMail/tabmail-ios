@@ -44,22 +44,26 @@ struct PrivacyExchange: Sendable {
     let reader: Reader
     let engine: Engine
     let context: PrivacyFilterContext
+    /// Texts the request does not send but whose cued values it hides wherever the request repeats them: the email
+    /// a request's stored summary was written from, when the summary repeats a value without its label.
+    let scanOnly: [String]
 
-    init(reader: Reader, engine: Engine) {
+    init(reader: Reader, engine: Engine, scanOnly: [String] = []) {
         self.reader = reader
         self.engine = engine
+        self.scanOnly = scanOnly
         context = PrivacyFilterContext(config: engine.config)
     }
 
     /// A fresh exchange on the bundled engine. A bundled config that cannot be read fails every request.
-    static func fresh(_ reader: Reader) throws -> PrivacyExchange {
-        PrivacyExchange(reader: reader, engine: try Engine.bundled.get())
+    static func fresh(_ reader: Reader, scanOnly: [String] = []) throws -> PrivacyExchange {
+        PrivacyExchange(reader: reader, engine: try Engine.bundled.get(), scanOnly: scanOnly)
     }
 
-    /// Filters a request's string variables, every one in a single filter call so that a value cued in one is hidden
-    /// in all. `variables` maps a key to its text; the caller leaves out structural keys (`PrivacyRequestFields`).
-    func filter(_ variables: [(key: String, text: String)]) throws -> (texts: [String], sent: Sent) {
-        let filtered = try engine.filter.filter(texts: variables.map(\.text), context: context)
+    /// Filters a request's texts, every one in a single filter call so that a value cued in one is hidden in all,
+    /// with this exchange's scan-only texts as further cue sources.
+    func filter(texts: [String]) throws -> (texts: [String], sent: Sent) {
+        let filtered = try engine.filter.filter(texts: texts, scanOnly: scanOnly, context: context)
         return (filtered.texts, Sent(carried: try PrivacyRestore.Carried(Set(filtered.written), context: context)))
     }
 
@@ -73,7 +77,7 @@ struct PrivacyExchange: Sendable {
                 if let text = variables[key].flatMap(string) { slots.append((index, key, text)) }
             }
         }
-        let (texts, sent) = try filter(slots.map { (key: $0.key, text: $0.text) })
+        let (texts, sent) = try filter(texts: slots.map(\.text))
         var filtered = messages
         for (slot, text) in zip(slots, texts) { filtered[slot.message][slot.key] = value(text) }
         return (filtered, sent)

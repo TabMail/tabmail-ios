@@ -491,6 +491,7 @@ struct CompletionsResponse: Decodable, Sendable {
     let error_detail: String?
     let retry_after_seconds: Int?
 
+    /// A new field is also passed through in `BackendClient.restored`, which rebuilds a flagged answer field by field.
     init(
         assistant: String?,
         token_usage: TokenUsage?,
@@ -907,7 +908,11 @@ extension BackendClient {
         let jsonData = try await readSSEStreamIncremental(urlRequest, onSSEEvent: nil, session: longTimeout ? llmLongOpSession : nil)
 
         do {
-            let response = try JSONDecoder().decode(CompletionsResponse.self, from: jsonData)
+            var response = try JSONDecoder().decode(CompletionsResponse.self, from: jsonData)
+            // The first step after decoding: a flagged request's answer gets its real values back.
+            if let privacy, let sent, sent.flagged {
+                response = try Self.restored(response, privacy: privacy, sent: sent)
+            }
             #if DEBUG
             let assistantLen = response.assistant?.count ?? 0
             let thinkingLen = response.thinking?.count ?? 0
@@ -917,8 +922,7 @@ extension BackendClient {
                 BackgroundSyncLogger.logDebug("[BackendClient] FULL assistant: \(assistant)")
             }
             #endif
-            guard let privacy, let sent, sent.flagged else { return response }
-            return try Self.restored(response, privacy: privacy, sent: sent)
+            return response
         } catch let error as PrivacyFilterError {
             throw error
         } catch {

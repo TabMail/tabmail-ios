@@ -244,8 +244,9 @@ actor ActiveAIQueue {
     private(set) var privacyRefusedJobs: Set<AIJob> = []
 
     /// Whether `job` is retired for this process: its write-back is structurally
-    /// refused (`unattributableJobs`) or it is a chat job the model answered
-    /// without a text message (`textlessChatJobs`). Every admission skips such a job.
+    /// refused (`unattributableJobs`), it is a chat job the model answered
+    /// without a text message (`textlessChatJobs`), or the privacy filter refused
+    /// it (`privacyRefusedJobs`). Every admission skips such a job.
     func retiredForProcess(_ job: AIJob) -> Bool {
         unattributableJobs.contains(job) || textlessChatJobs.contains(job) || privacyRefusedJobs.contains(job)
     }

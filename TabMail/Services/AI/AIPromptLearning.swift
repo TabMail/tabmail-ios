@@ -18,7 +18,8 @@ extension AIService {
         summaryTodos: String?,
         originalAction: String,
         userManualTag: String,
-        actionCapture: PromptCapture
+        actionCapture: PromptCapture,
+        emailBody: String?
     ) async {
         // user_action.md as read before the backend call, and the labels it shows: the patch deletes
         // only those whose text it removes (DS-CAPTURE).
@@ -90,7 +91,8 @@ extension AIService {
 
         do {
             let response = try await backend.sendCompletionsDirect(
-                request, privacy: try PrivacyExchange.fresh(.json { AIService.patchJSONObject($0) }))
+                request, privacy: try PrivacyExchange.fresh(
+                    .json { AIService.patchJSONObject($0) }, scanOnly: emailBody.map { [$0] } ?? []))
             BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: backend responded, assistant=\(response.assistant?.prefix(200) ?? "nil")")
 
             guard let assistantText = response.assistant, !assistantText.isEmpty else {
