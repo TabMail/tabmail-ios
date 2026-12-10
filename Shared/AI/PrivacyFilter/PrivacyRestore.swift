@@ -38,17 +38,18 @@ struct PrivacyRestore {
         }
     }
 
-    /// A text answer: the end trim of a cut answer, the check on the trimmed model form and on each of the caller's
-    /// `projections` of it, then one left-to-right fill. The caller's normalizer and renderer run on the result, as
-    /// they do on an answer today.
-    func restore(text answer: String, carried: Carried, projections: [String] = []) throws -> String {
+    /// A text answer: the end trim of a cut answer, the check on the trimmed model form and on the caller's
+    /// `projection` of that trimmed form (its normalizer, say), then one left-to-right fill. The caller's normalizer
+    /// and renderer run on the result, as they do on an answer today.
+    func restore(text answer: String, carried: Carried, projection: ((String) -> String)? = nil) throws -> String {
         let trimmed = trimCutToken(answer, carried: carried.placeholders)
-        // A trim that leaves no text is an error, never an empty answer an empty-answer retry would resend.
+        // A trim that leaves no text is an error, never an empty answer an empty-answer retry would resend. An answer
+        // that was empty before any trim keeps today's empty-answer path.
         if trimmed != answer, trimmed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw PrivacyFilterError.unresolvedAnswer
         }
-        try requireResolved([trimmed] + projections, carried: carried)
-        return fill(trimmed, carried: carried)
+        try requireResolved([trimmed] + (projection.map { [$0(trimmed)] } ?? []), carried: carried)
+        return try fill(trimmed, carried: carried)
     }
 
     /// One string a caller's JSON reader decoded from the answer. `answer` is the raw answer as received: the check
@@ -56,24 +57,27 @@ struct PrivacyRestore {
     /// trim: a cut JSON answer fails its reader as it does today.
     func restore(decoded string: String, answer: String, carried: Carried) throws -> String {
         try requireResolved([answer, string], carried: carried)
-        return fill(string, carried: carried)
+        return try fill(string, carried: carried)
     }
 
-    /// A `JSONSerialization` tree decoded from `answer`: every key and string is checked, every string value is
-    /// filled; keys are the reader's structure and stay as they are. The caller encodes the result again.
+    /// A `JSONSerialization` tree decoded from `answer`: the raw answer and every string value are checked, and every
+    /// string value is filled. Keys are the reader's structure and are never filled, so a key holding anything
+    /// placeholder-like, a carried placeholder included, refuses the answer. The caller encodes the result again.
     func restore(jsonObject object: Any, answer: String, carried: Carried) throws -> Any {
         try requireResolved([answer], carried: carried)
         func walk(_ value: Any) throws -> Any {
             switch value {
             case let string as String:
                 try requireResolved([string], carried: carried)
-                return fill(string, carried: carried)
+                return try fill(string, carried: carried)
             case let array as [Any]:
                 return try array.map(walk)
             case let dictionary as [String: Any]:
                 var restored: [String: Any] = [:]
                 for (key, member) in dictionary {
-                    try requireResolved([key], carried: carried)
+                    if check.isUnresolved(key, carried: [], issuedTags: carried.issuedTags) {
+                        throw PrivacyFilterError.unresolvedAnswer
+                    }
                     restored[key] = try walk(member)
                 }
                 return restored
@@ -85,12 +89,11 @@ struct PrivacyRestore {
     }
 
     /// Drops an unclosed `[` run at the very end when it is the start of a carried token's fillable spelling: the
-    /// provider cut the answer inside a token. A request that carried nothing trims nothing, and a complete token is
-    /// never touched (a run holding `]` is closed).
+    /// provider cut the answer inside a token. A request that carried nothing trims nothing (no spelling to start),
+    /// and a complete token is never touched (a proper prefix of a spelling holds no `]`).
     func trimCutToken(_ answer: String, carried: [PrivacyPlaceholder]) -> String {
         let units = Array(answer.utf16)
-        let open = UInt16(UInt8(ascii: "[")), close = UInt16(UInt8(ascii: "]"))
-        guard !carried.isEmpty, let start = units.lastIndex(of: open), !units[start...].contains(close) else { return answer }
+        guard let start = units.lastIndex(of: UInt16(UInt8(ascii: "["))) else { return answer }
         let tail = Array(units[start...])
         let cut = carried.contains { placeholder in
             placeholder.fillableSpellings.contains { spelling in
@@ -108,13 +111,15 @@ struct PrivacyRestore {
         }
     }
 
-    /// Every exact match of a carried spelling, replaced with its original in one left-to-right pass.
-    private func fill(_ answer: String, carried: Carried) -> String {
+    /// Every exact match of a carried spelling, replaced with its original in one left-to-right pass. `Carried` holds
+    /// an original for every carried placeholder, so the refusal never runs; it keeps a placeholder from ever staying
+    /// in an answer called resolved.
+    private func fill(_ answer: String, carried: Carried) throws -> String {
         let units = Array(answer.utf16)
         var filled: [UInt16] = []
         var copied = 0
         for match in check.exactMatches(in: answer, carried: carried.placeholders) {
-            guard let original = carried.originals[match.placeholder] else { continue }
+            guard let original = carried.originals[match.placeholder] else { throw PrivacyFilterError.unresolvedAnswer }
             filled += units[copied..<match.range.lowerBound]
             filled += original.utf16
             copied = match.range.upperBound

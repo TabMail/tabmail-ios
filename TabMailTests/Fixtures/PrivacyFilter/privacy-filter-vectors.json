@@ -10470,8 +10470,8 @@
   {
    "name": "another spelling of a value is filled with the spelling its placeholder replaced",
    "texts": [
-    "Your code is 482193",
-    "482​193 again"
+    "482​193 again",
+    "Your code is 482193"
    ],
    "answer": "Codes: {1}",
    "restored": "Codes: 482193"
@@ -10484,6 +10484,26 @@
    ],
    "answer": "{1}{2}",
    "restored": "482193Xk7/mQ2p9"
+  },
+  {
+   "name": "a link holding a known value is filled whole",
+   "texts": [
+    "Your verification code is 482193.",
+    "Open https://example.com/verify?code=482193 now"
+   ],
+   "answer": "{1} {2}",
+   "restored": "482193 https://example.com/verify?code=482193"
+  },
+  {
+   "name": "a value from a scan-only text is filled",
+   "texts": [
+    "Reminder: 482193 expires soon."
+   ],
+   "scanOnly": [
+    "Your verification code is 482193."
+   ],
+   "answer": "Code {1}",
+   "restored": "Code 482193"
   },
   {
    "name": "a token after a character outside the BMP is filled",
@@ -10534,6 +10554,14 @@
    ],
    "answer": "Open {1:15}",
    "restored": "Open "
+  },
+  {
+   "name": "a cut token after a complete one is trimmed at the last bracket",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "Code {1}, again {1:9}",
+   "restored": "Code 482193, again "
   },
   {
    "name": "a bracket run that starts no carried token is kept",

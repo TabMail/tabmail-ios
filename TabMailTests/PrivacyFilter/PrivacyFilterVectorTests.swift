@@ -93,6 +93,8 @@ struct PrivacyFilterVectorTests {
         struct Restore: Decodable {
             let name: String
             let texts: [String]
+            /// Texts read for values but not sent; none when absent.
+            let scanOnly: [String]?
             let answer: String
             let restored: String?
             let json: Bool?
@@ -314,7 +316,7 @@ struct PrivacyFilterVectorTests {
         #expect(!vectors.isEmpty)
         for vector in vectors {
             let context = PrivacyFilterContext(config: config)
-            let written = try filter.filter(texts: vector.texts, context: context).written
+            let written = try filter.filter(texts: vector.texts, scanOnly: vector.scanOnly ?? [], context: context).written
             let answer = try Self.spell(vector.answer, written: written)
             let carried = try PrivacyRestore.Carried(Set(written), context: context)
             if vector.json == true {
