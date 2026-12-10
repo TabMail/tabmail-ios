@@ -16,7 +16,7 @@ struct PrivacyRequestFilterTests {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
         var json = try #require(String(data: try Data(contentsOf: url), encoding: .utf8))
         json = json.replacingOccurrences(of: #""maximumEntries": 4096"#, with: "\"maximumEntries\": \(maximumEntries)")
-        json = json.replacingOccurrences(of: #""maximumBytes": 1048576"#, with: "\"maximumBytes\": \(maximumBytes)")
+        json = json.replacingOccurrences(of: #""maximumBytes": 524288"#, with: "\"maximumBytes\": \(maximumBytes)")
         return try PrivacyFilterConfig.decode(Data(json.utf8)).get()
     }
 
@@ -82,9 +82,9 @@ struct PrivacyRequestFilterTests {
         #expect(after.bytes == before.bytes)
     }
 
-    /// A link the filter itself hides keeps the link as read (the writer's escapes undone) as its spread value, and the
-    /// bound counts its original and that value.
-    @Test func linkHiddenByTheFilterStoresItsReadingAndItsBytes() throws {
+    /// A link the filter itself hides keeps the link as read (the writer's escapes undone) as its spread value. The
+    /// bound counts the password's value, which the search is built from, and nothing for the link.
+    @Test func linkHiddenByTheFilterStoresItsReadingAndCountsNoBytes() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let context = PrivacyFilterContext(config: config)
         let password = "Xk7(mQ2p9", written = "https://example.com/start?p=Xk7\\(mQ2p9", read = "https://example.com/start?p=Xk7(mQ2p9"
@@ -95,7 +95,7 @@ struct PrivacyRequestFilterTests {
         #expect(link.kind == config.siteKind)
         #expect(map.byOriginal[Array(written.utf16)] == link)
         #expect(map.bySpread[Array(read.utf16)] == link)
-        #expect(map.bytes == 2 * password.utf8.count + written.utf8.count + read.utf8.count)
+        #expect(map.bytes == password.utf8.count)
     }
 
     /// An occurrence of a known value that runs into a span already hidden (starting inside it, or starting before it
@@ -132,13 +132,13 @@ struct PrivacyRequestFilterTests {
         #expect(context.snapshot.byOriginal.count == 2)
     }
 
-    @Test func byteBoundCountsOriginalsAndSpreadValues() throws {
-        // "482193" is 6 bytes as original and 6 as spread value: 12 fits, 11 does not.
-        let fits = try Self.config(maximumEntries: 4096, maximumBytes: 12)
+    @Test func byteBoundCountsTheSearchedValueOnce() throws {
+        // "482193" is searched for again as 6 bytes; its original does not count: 6 fits, 5 does not.
+        let fits = try Self.config(maximumEntries: 4096, maximumBytes: 6)
         let context = PrivacyFilterContext(config: fits)
         _ = try PrivacyRequestFilter(config: fits).filter(texts: [Self.code("482193")], context: context)
-        #expect(context.snapshot.bytes == 12)
-        let tight = try Self.config(maximumEntries: 4096, maximumBytes: 11)
+        #expect(context.snapshot.bytes == 6)
+        let tight = try Self.config(maximumEntries: 4096, maximumBytes: 5)
         #expect(throws: PrivacyFilterError.contextBound) {
             _ = try PrivacyRequestFilter(config: tight).filter(texts: [Self.code("482193")], context: PrivacyFilterContext(config: tight))
         }
@@ -180,27 +180,60 @@ struct PrivacyRequestFilterTests {
         #expect(after.bytes == before.bytes)
     }
 
-    /// The bound counts UTF-8 bytes: a link with a non-ASCII character counts each of its two bytes.
+    /// The bound counts UTF-8 bytes: a searched value with a non-ASCII character (an identifier word in a hidden
+    /// link's label) counts each of its two bytes.
     @Test func byteBoundCountsUTF8() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let context = PrivacyFilterContext(config: config)
-        let link = "https://example.com/caf\u{E9}?token=abc123def"
-        _ = try PrivacyRequestFilter(config: config).filter(texts: ["Open \(link) now"], context: context)
+        let word = "caf\u{E9}-a1b2c3d4"
+        _ = try PrivacyRequestFilter(config: config).filter(texts: ["Open [\(word)](https://example.com/start?token=abc123def) now"],
+                                                            context: context)
         let map = context.snapshot
-        #expect(map.byOriginal[Array(link.utf16)] != nil)
-        #expect(map.bytes == 2 * link.utf8.count)
-        #expect(link.utf8.count == link.utf16.count + 1)
+        #expect(map.bySpread[Array(word.utf16)] != nil)
+        #expect(map.bytes == word.utf8.count)
+        #expect(word.utf8.count == word.utf16.count + 1)
+    }
+
+    /// Links cost the byte bound nothing: a session holding many long hidden links (click-tracking URLs of hundreds of
+    /// characters) stays inside a bound sized for the values the search is built from. The search is built from
+    /// exactly the counted values (a code and an identifier word in a link's label), never from a link.
+    @Test func hiddenLinksCountNoBytes() throws {
+        let word = "caf\u{E9}-a1b2c3d4"
+        let config = try Self.config(maximumEntries: 4096, maximumBytes: 6 + word.utf8.count)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let links = (0..<50).map { "https://example.com/track?token=\(String(repeating: "a1b2c3d4", count: 40))\($0)" }
+        _ = try filter.filter(texts: [Self.code("482193"), "Open [\(word)](https://example.com/start?token=abc123def) now",
+                                      links.joined(separator: " ")], context: context)
+        let map = context.snapshot
+        // The code, the label word, its link and the 50 links.
+        #expect(map.byOriginal.count == 53)
+        #expect(map.bytes == 6 + word.utf8.count)
+        let searched = filter.searchedValues(in: map)
+        #expect(Set(searched.keys) == Set([Array("482193".utf16), Array(word.utf16)]))
+        #expect(map.bytes == searched.keys.reduce(0) { $0 + String(decoding: $1, as: UTF16.self).utf8.count })
+    }
+
+    /// The bound counts the value as searched, not as written: a code written with a character read through
+    /// (U+200B, 3 bytes) counts its 6 digits.
+    @Test func byteBoundCountsTheValueAsRead() throws {
+        let config = try Self.config(maximumEntries: 4096, maximumBytes: 6)
+        let context = PrivacyFilterContext(config: config)
+        _ = try PrivacyRequestFilter(config: config).filter(texts: [Self.code("482\u{200B}193")], context: context)
+        let map = context.snapshot
+        #expect(map.byOriginal[Array("482\u{200B}193".utf16)] != nil)
+        #expect(map.bytes == 6)
     }
 
     /// A value already held counts once, however often later calls see it again.
     @Test func repeatedValueAddsNoBytes() throws {
-        let config = try Self.config(maximumEntries: 4096, maximumBytes: 12)
+        let config = try Self.config(maximumEntries: 4096, maximumBytes: 6)
         let filter = try PrivacyRequestFilter(config: config)
         let context = PrivacyFilterContext(config: config)
         _ = try filter.filter(texts: [Self.code("482193")], context: context)
         _ = try filter.filter(texts: [Self.code("482193"), "Again 482193"], context: context)
         let bytes = context.snapshot.bytes
-        #expect(bytes == 12)
+        #expect(bytes == 6)
     }
 
     /// Text shaped like a placeholder is never rewritten, even where it holds a known value whole.
@@ -385,13 +418,13 @@ struct PrivacyRequestFilterTests {
     }
 
     /// Values that end inside one another ("1", "1!1", "1!1!1", ...): every end in the text walks the whole chain, so
-    /// the cost is the text's length times the chain. The test takes the longest chain the byte bound allows (each
-    /// value counted as original and spread value, 2k² bytes for k values), longer than detection can produce (a
-    /// password is capped in length), so it bounds the search alone.
+    /// the cost is the text's length times the chain. The test takes the longest chain the byte bound allows (about k²
+    /// bytes for k values), longer than detection can produce (a password is capped in length), so it bounds the
+    /// search alone.
     @Test func hostileSuffixChainStaysInsideTheBudget() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         var chain = 0
-        while 2 * (chain + 1) * (chain + 1) <= config.context.maximumBytes { chain += 1 }
+        while (chain + 1) * (chain + 1) <= config.context.maximumBytes { chain += 1 }
         let values = (0..<chain).map { Array((String(repeating: "1!", count: $0) + "1").utf16) }
         let index = PrivacyOccurrenceIndex(values)
         let text = Array(String(repeating: "1!", count: 50_000).utf16)
@@ -475,7 +508,7 @@ struct PrivacyRequestFilterTests {
         }
     }
 
-    /// A context holding `values`, each as its own original and spread value.
+    /// A context holding `values`, each as its own original and spread value, counted once as the search counts it.
     static func contextAtTheBound(_ config: PrivacyFilterConfig, values: [String]) throws -> PrivacyFilterContext {
         let context = PrivacyFilterContext(config: config)
         try context.transaction { map in
@@ -483,7 +516,7 @@ struct PrivacyRequestFilterTests {
                 let placeholder = PrivacyPlaceholder(kind: "CODE", tag: "t\(number)", site: nil)
                 map.byOriginal[Array(value.utf16)] = placeholder
                 map.bySpread[Array(value.utf16)] = placeholder
-                map.bytes += 2 * value.utf8.count
+                map.bytes += value.utf8.count
             }
         }
         return context
@@ -510,13 +543,38 @@ struct PrivacyRequestFilterTests {
         #expect(elapsed < .seconds(5))
     }
 
-    /// The byte bound filled with long values (4096 of 128 characters, original and value counted): one call on about
-    /// 100,000 characters, every value planted, finishes inside the limit.
+    /// The context one entry short of its bound with long hidden links (4095 of 6,000 characters, as written and as
+    /// read, each its own after the shared start), which cost the byte bound nothing: the search is never built from
+    /// them, so one call on about 100,000 characters finishes inside the limit and the count stays 0. A search built
+    /// from them would hold about 24 million states.
+    @Test func hostileRequestWithHeldLinksStaysInsideTheBudget() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filler = String(repeating: "a", count: 6_000)
+        let links = (0..<(config.context.maximumEntries - 1)).map { number in
+            String(("https://example.com/track?token=\(number)-" + filler).prefix(6_000))
+        }
+        let context = PrivacyFilterContext(config: config)
+        try context.transaction { map in
+            for (number, link) in links.enumerated() {
+                let placeholder = PrivacyPlaceholder(kind: config.siteKind, tag: "t\(number)", site: "example.com")
+                map.byOriginal[Array(link.utf16)] = placeholder
+                map.bySpread[Array(link.utf16)] = placeholder
+            }
+        }
+        let text = String(repeating: "a0000x ", count: 14_285)
+        let filter = try PrivacyRequestFilter(config: config)
+        let elapsed = try ContinuousClock().measure { _ = try filter.filter(texts: [text], context: context) }
+        #expect(elapsed < .seconds(5))
+        #expect(context.snapshot.bytes == 0)
+    }
+
+    /// The byte bound filled with long values (4096 of 128 characters): one call on about 100,000 characters, every
+    /// value planted, finishes inside the limit.
     @Test func hostileRequestAtTheByteBoundStaysInsideTheBudget() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         var random = SplitMix64(seed: 0x5EED)
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789._-")
-        let length = config.context.maximumBytes / 2 / config.context.maximumEntries
+        let length = config.context.maximumBytes / config.context.maximumEntries
         let values = (0..<config.context.maximumEntries).map { _ in
             String((0..<length).map { _ in alphabet[Int.random(in: 0..<alphabet.count, using: &random)] })
         }

@@ -1,5 +1,5 @@
 {
- "configSHA256": "730c116616a3493729143c2d06acab198d2afd9f0b9eb8381b6c99beb8607e69",
+ "configSHA256": "d501d9264da034151496288e53f60b203470587ed42c2a21e5a9c3829cf42f1b",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -10398,6 +10398,32 @@
      26
     ]
    ]
+  },
+  {
+   "name": "a hidden link costs the context no bytes; a code counts its value",
+   "texts": [
+    "Your verification code is 482193.",
+    "Track https://example.com/track?token=a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Track {2}"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/track?token=a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8",
+     "site": "example.com"
+    }
+   ],
+   "offsets": [],
+   "contextBytes": 6
   }
  ]
 }

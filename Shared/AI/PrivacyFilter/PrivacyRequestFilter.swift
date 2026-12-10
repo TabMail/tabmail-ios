@@ -30,6 +30,18 @@ struct PrivacyRequestFilter {
         drawer = PrivacyTagDrawer(config: config.tag)
     }
 
+    /// Whether a value the context holds is searched for again in every text. A link is not: wherever it appears it
+    /// is a link again, hidden by its own rules, and its length would make the search the largest structure in the
+    /// call. The context's byte bound counts exactly these values, the ones the search is built from.
+    func searchedAgain(_ value: [UInt16]) -> Bool {
+        detector.links.prefixLength(value, at: 0) == nil
+    }
+
+    /// The held values the occurrence search is built from, with the placeholder each one takes.
+    func searchedValues(in map: PrivacyFilterContext.Map) -> [[UInt16]: PrivacyPlaceholder] {
+        map.bySpread.filter { searchedAgain($0.key) }
+    }
+
     func filter(texts: [String], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> Filtered {
         try filter(texts: texts, scanOnly: scanOnly, context: context) { try drawer.draw(excluding: $0) }
     }
@@ -57,13 +69,12 @@ struct PrivacyRequestFilter {
                     map.tags.insert(tag)
                     issued = PrivacyPlaceholder(kind: detection.kind, tag: tag, site: detection.kind == config.siteKind ? detection.site : nil)
                     map.byOriginal[original] = issued
-                    map.bytes += detection.original.utf8.count
                 }
                 if let spread = detection.spread, !spread.isEmpty {
                     let units = Array(spread.utf16)
                     if map.bySpread[units] == nil {
                         map.bySpread[units] = issued
-                        map.bytes += spread.utf8.count
+                        if searchedAgain(units) { map.bytes += spread.utf8.count }
                     }
                 }
                 return issued
@@ -74,9 +85,7 @@ struct PrivacyRequestFilter {
             // Fail before the search is built from a map past the bound, not after: its size follows the map.
             try context.checkBound(map)
 
-            // The values searched for again. A link is left out: wherever it appears it is a link again, hidden by
-            // its own rules, and its length would make the search the largest structure in the call.
-            let searched = map.bySpread.filter { detector.links.prefixLength($0.key, at: 0) == nil }
+            let searched = searchedValues(in: map)
             let values = searched.map(\.key), holders = searched.map(\.value)
             let index = PrivacyOccurrenceIndex(values)
 
