@@ -10,9 +10,9 @@ import Synchronization
 /// serialized: each filter call runs as one transaction on it.
 final class PrivacyFilterContext: Sendable {
     struct Map {
-        /// The original as written (its code units) to its placeholder: the same original always gets the same
-        /// placeholder in the scope, whichever kind found it first.
-        var byOriginal: [String: PrivacyPlaceholder] = [:]
+        /// The original as written, by its code units (two spellings that only render alike are two originals), to its
+        /// placeholder: the same original always gets the same placeholder in the scope, whichever kind found it first.
+        var byOriginal: [[UInt16]: PrivacyPlaceholder] = [:]
         /// A value as read (`PrivacyDetection.spread`) to the placeholder that hides its other whole occurrences.
         var bySpread: [[UInt16]: PrivacyPlaceholder] = [:]
         /// Every tag the scope issued, so no tag is issued twice.

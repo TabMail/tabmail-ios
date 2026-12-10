@@ -49,13 +49,14 @@ struct PrivacyRequestFilter {
         return try context.transaction { map in
             func placeholder(_ detection: PrivacyDetection) throws -> PrivacyPlaceholder {
                 let issued: PrivacyPlaceholder
-                if let existing = map.byOriginal[detection.original] {
+                let original = Array(detection.original.utf16)
+                if let existing = map.byOriginal[original] {
                     issued = existing
                 } else {
                     let tag = try draw(map.tags)
                     map.tags.insert(tag)
                     issued = PrivacyPlaceholder(kind: detection.kind, tag: tag, site: detection.kind == config.siteKind ? detection.site : nil)
-                    map.byOriginal[detection.original] = issued
+                    map.byOriginal[original] = issued
                     map.bytes += detection.original.utf8.count
                 }
                 if let spread = detection.spread, !spread.isEmpty {
@@ -96,6 +97,9 @@ struct PrivacyRequestFilter {
                 for detection in firstPass[position] { take(detection.span, try placeholder(detection)) }
 
                 // A link detection kept that holds a known value is hidden whole, with that value as its private part.
+                // Extents that read as links go first, so a destination that does not (`<https://...` left unclosed)
+                // is hidden whole only when no link inside it was.
+                var candidates: [LinkCandidate] = []
                 for found in extents[position] where !found.isEmpty {
                     // A Markdown destination written `<url>`: the link is inside the angle brackets, as detection reads it,
                     // and an empty one holds no link.
@@ -105,9 +109,12 @@ struct PrivacyRequestFilter {
                         extent = (extent.lowerBound + 1)..<(extent.upperBound - 1)
                     }
                     guard !extent.isEmpty else { continue }
-                    let span = view.sentRange(extent)
+                    candidates.append(linkCandidate(view: view, extent: extent))
+                }
+                for candidate in candidates.filter({ $0.parts != nil }) + candidates.filter({ $0.parts == nil }) {
+                    let span = view.sentRange(candidate.extent)
                     guard !span.contains(where: { taken[$0] }),
-                          let link = linkHoldingKnownValue(view: view, extent: extent, span: span, units: units, index: index) else { continue }
+                          let link = linkHoldingKnownValue(candidate, view: view, span: span, units: units, index: index) else { continue }
                     take(span, try placeholder(link))
                 }
 
@@ -143,21 +150,38 @@ struct PrivacyRequestFilter {
         }
     }
 
-    /// A link that detection kept, as a detection of the whole link when it holds a whole occurrence of a known value:
-    /// in the link as written, as read the way detection reads one (the writer's escapes undone), or in a component as
-    /// decoded (a percent-encoded copy). Its site is left out when it holds a known value itself.
-    private func linkHoldingKnownValue(view: PrivacyReadingView, extent: Range<Int>, span: Range<Int>, units: [UInt16],
-                                       index: PrivacyOccurrenceIndex) -> PrivacyDetection? {
-        let links = detector.links
-        let url = links.decoded(view.units, extent, backslashEscapes: true).units
+    /// A kept link's extent with the link read the way detection reads one (the writer's escapes undone) and parsed.
+    struct LinkCandidate {
+        let extent: Range<Int>
+        let url: [UInt16]
+        let parts: PrivacyURLParts?
+    }
+
+    private func linkCandidate(view: PrivacyReadingView, extent: Range<Int>) -> LinkCandidate {
+        let url = detector.links.decoded(view.units, extent, backslashEscapes: true).units
         let parts = PrivacyURLParts.parse(url, webSchemes: config.detection.link.schemes, mailtoScheme: config.detection.link.mailtoScheme)
-        let components = parts.map(Self.decodedComponents) ?? []
-        let holdsKnown = !index.wholeOccurrences(in: Array(view.units[extent])).isEmpty
-            || !index.wholeOccurrences(in: url).isEmpty
-            || components.contains { !index.wholeOccurrences(in: Array($0.utf16)).isEmpty }
-        guard holdsKnown else { return nil }
-        // No site when the host as written, or the site derived from it (lower-cased), holds a known value.
-        var site = parts.flatMap { links.site(of: $0) }
+        return LinkCandidate(extent: extent, url: url, parts: parts)
+    }
+
+    /// A kept link as a detection of the whole link when it holds a whole occurrence of a known value: in the link as
+    /// written, as read (escapes undone), or in a component as decoded (a percent-encoded copy). A reading equal to one
+    /// already searched is skipped: a component sits between characters that are not letters or digits, so one that
+    /// decodes to its own text holds no occurrence the link as read does not.
+    private func linkHoldingKnownValue(_ candidate: LinkCandidate, view: PrivacyReadingView, span: Range<Int>, units: [UInt16],
+                                       index: PrivacyOccurrenceIndex) -> PrivacyDetection? {
+        let written = Array(view.units[candidate.extent])
+        let url = candidate.url
+        var readings = [written]
+        if url != written { readings.append(url) }
+        for part in candidate.parts.map(Self.components) ?? [] {
+            guard let decoded = part.decoded else { continue }
+            let units = Array(decoded.utf16)
+            if units[...] != url[part.range] { readings.append(units) }
+        }
+        guard readings.contains(where: { !index.wholeOccurrences(in: $0).isEmpty }) else { return nil }
+        // No site when the host as written, the mailto address, or the site derived from them holds a known value.
+        let parts = candidate.parts
+        var site = parts.flatMap { detector.links.site(of: $0) }
         let hosts = [parts?.host?.decoded, parts?.mailtoAddress?.decoded, site].compactMap { $0 }
         if hosts.contains(where: { !index.wholeOccurrences(in: Array($0.utf16)).isEmpty }) { site = nil }
         return PrivacyDetection(kind: config.siteKind, span: span, evidence: span,
@@ -165,13 +189,13 @@ struct PrivacyRequestFilter {
                                 spread: String(decoding: url, as: UTF16.self))
     }
 
-    /// Every component of a link as decoded, where a percent-encoded copy of a value reads as the value.
-    private static func decodedComponents(_ parts: PrivacyURLParts) -> [String] {
+    /// Every component of a link, each with its percent-decoded text.
+    private static func components(_ parts: PrivacyURLParts) -> [PrivacyURLParts.Part] {
         var all: [PrivacyURLParts.Part?] = [parts.userinfo, parts.host, parts.query, parts.fragment, parts.fragmentPath,
                                             parts.routeQuery, parts.mailtoAddress]
         all += parts.pathSegments.map(Optional.some) + parts.routeSegments.map(Optional.some)
         all += parts.parameters.flatMap { [Optional.some($0.name), Optional.some($0.value)] }
-        return all.compactMap { $0?.decoded }
+        return all.compactMap { $0 }
     }
 }
 

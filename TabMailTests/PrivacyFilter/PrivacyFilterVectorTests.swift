@@ -245,10 +245,12 @@ struct PrivacyFilterVectorTests {
                 texts = texts.map { $0.replacingOccurrences(of: placeholder.text, with: "{\(number + 1)}") }
             }
             let kinds = result.written.map(\.kind), wantedKinds = vector.written.map(\.kind)
-            let writtenOriginals: [String?] = result.written.map { originals[$0] }
-            let wantedOriginals: [String?] = vector.written.map(\.original)
+            // Compared by code units: two spellings that only render alike are two originals.
+            let writtenOriginals: [[UInt16]?] = result.written.map { originals[$0] }
+            let wantedOriginals: [[UInt16]?] = vector.written.map { Array($0.original.utf16) }
+            let units = texts.map { Array($0.utf16) }, wantedUnits = vector.filtered.map { Array($0.utf16) }
             let sites = result.written.map(\.site), wantedSites = vector.written.map(\.site)
-            #expect(texts == vector.filtered, "\(vector.name)")
+            #expect(units == wantedUnits, "\(vector.name)")
             #expect(kinds == wantedKinds, "\(vector.name)")
             #expect(writtenOriginals == wantedOriginals, "\(vector.name)")
             #expect(sites == wantedSites, "\(vector.name)")

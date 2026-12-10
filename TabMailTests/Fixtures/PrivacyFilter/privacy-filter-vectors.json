@@ -9925,7 +9925,7 @@
    "offsets": []
   },
   {
-   "name": "an unbalanced angle-bracket destination holding a known value is hidden",
+   "name": "an unbalanced angle-bracket destination hides the link inside it with its site",
    "texts": [
     "Your verification code is 482193.",
     "[x](<https://example.com/a?x=482193)"
@@ -9933,7 +9933,7 @@
    "scanOnly": [],
    "filtered": [
     "Your verification code is {1}.",
-    "[x]({2})"
+    "[x](<{2})"
    ],
    "written": [
     {
@@ -9943,10 +9943,99 @@
     },
     {
      "kind": "LINK",
-     "original": "<https://example.com/a?x=482193",
+     "original": "https://example.com/a?x=482193",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "two spellings of one link that only render alike are two originals",
+   "texts": [
+    "Open https://example.com/café?token=abc123def now",
+    "Or https://example.com/café?token=abc123def later"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Open {1} now",
+    "Or {2} later"
+   ],
+   "written": [
+    {
+     "kind": "LINK",
+     "original": "https://example.com/café?token=abc123def",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/café?token=abc123def",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link whose mailto address holds a known value is hidden without its site",
+   "texts": [
+    "Your verification code is K7XR2P.",
+    "Write to mailto:help@K7XR2P.example?subject=Hi now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Write to {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "K7XR2P",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "mailto:help@K7XR2P.example?subject=Hi",
      "site": null
     }
    ],
+   "offsets": []
+  },
+  {
+   "name": "a link whose lower-cased site holds a known value is hidden without its site",
+   "texts": [
+    "Password: pass1234word",
+    "See https://PASS1234WORD.example/a/pass1234word today"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "See {2} today"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "pass1234word",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://PASS1234WORD.example/a/pass1234word",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a scan-only value no sent text holds writes no placeholder",
+   "texts": [
+    "Nothing to hide here."
+   ],
+   "scanOnly": [
+    "Your verification code is 482193"
+   ],
+   "filtered": [
+    "Nothing to hide here."
+   ],
+   "written": [],
    "offsets": []
   },
   {
