@@ -73,16 +73,24 @@ struct PrivacySingleShotCallerTests {
         "fx" + String((0..<8).map { _ in "abcdefghijklmnopqrstuvwxyz".randomElement()! })
     }
 
-    /// A header for the search index and the queue.
-    static func header(_ id: String) -> MessageHeader {
+    /// A header for the search index and the queue, in `folder` of the account `id`.
+    static func header(_ id: String, folder: String = "Archive") -> MessageHeader {
         var email = MessageHeader(
             messageId: id, subject: "Sign in", from: "Sender", fromAddress: "sender@example.com",
-            to: "other@example.com", date: Date(), snippet: "", folderId: "\(id):Archive",
-            accountId: id, folderPath: "Archive", isInInbox: false)
+            to: "other@example.com", date: Date(), snippet: "", folderId: "\(id):\(folder)",
+            accountId: id, folderPath: folder, isInInbox: folder == "INBOX")
         email.rfc822MessageId = "<\(id)@example.com>"
         email.headerComplete = true
         email.bodyComplete = true
         return email
+    }
+
+    /// AI on for `body`; on the main actor, so a closure reading this suite's state never crosses an isolation boundary.
+    private func withAIOn<T>(_ body: () async throws -> T) async rethrows -> T {
+        let restore = AITestSetting.save()
+        defer { restore() }
+        AITestSetting.set(aiOff: false)
+        return try await body()
     }
 
     static func service(_ http: FakeHTTP.Scenario) -> AIService {
@@ -98,7 +106,7 @@ struct PrivacySingleShotCallerTests {
         }
         defer { http.close() }
         let service = Self.service(http)
-        let result = try await AITestSetting.with(aiOff: false) {
+        let result = try await withAIOn {
             try await service.generateSummary(subject: "Sign in", from: "Sender", fromAddress: "sender@example.com",
                                               date: Date(), bodyText: Self.passwordText, htmlContent: nil, userName: "Recipient", kbText: "")
         }
@@ -113,7 +121,7 @@ struct PrivacySingleShotCallerTests {
         let http = Self.echoing { _ in ["assistant": #"{"action": "archive"}"#] }
         defer { http.close() }
         let service = Self.service(http)
-        _ = try await AITestSetting.with(aiOff: false) {
+        _ = try await withAIOn {
             try await service.classifyAction(
                 subject: "Sign in", from: "Sender", fromAddress: "sender@example.com", bodyText: Shot.codeText, htmlContent: nil,
                 summary: SummaryResult(blurb: "Code \(Shot.code).", todos: nil, reminderDate: nil, reminderTime: nil,
@@ -133,7 +141,7 @@ struct PrivacySingleShotCallerTests {
         let http = Self.echoing { _ in ["refined_kb": "- Door code [CODE_zz9zz]"] }
         defer { http.close() }
         let before = store.rawKB
-        await AITestSetting.with(aiOff: false) {
+        await withAIOn {
             let service = KBRefinementService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }))
             func turn(_ role: String) -> ChatTurn {
                 ChatTurn(id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000, role: role,
@@ -173,6 +181,45 @@ struct PrivacySingleShotCallerTests {
         #expect(old.dedupKey == "actionRefine:m1:delete")
     }
 
+    @Test("A manual tag change queues its rule update with the email's content key")
+    func tagGestureQueuesTheContentKey() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        _ = try FolderEpochTestFixture.makeAccount(id: "privacy-tag", provider: .imap, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: "privacy-tag", path: "INBOX", role: .inbox, pool: pool)
+        var email = MessageHeader(
+            messageId: "4022", subject: "Sign in", from: "Sender", fromAddress: "sender@example.com",
+            to: "other@example.com", date: Date(), snippet: "", folderId: "privacy-tag:INBOX",
+            accountId: "privacy-tag", folderPath: "INBOX", isInInbox: true)
+        email.rfc822MessageId = "<privacy-tag@example.com>"
+        email.summaryBlurb = "Planning notes."
+        email.setActionTag(.archive)
+        try await pool.write { [email] in try email.insert($0) }
+        let captured = try await pool.read { [email] in try MessageContentStore.capture(email, db: $0) }
+        let expected = try #require(captured).contentKey.rawValue
+
+        // The queue drains its row soon after the insert, so the row is read as it is committed.
+        let queued = Mutex<[ActionRefineSnapshot]>([])
+        let observation = DatabaseRegionObservation(tracking: Table("pendingAIRefinement")).start(
+            in: pool, onError: { Issue.record("observation failed: \($0)") },
+            onChange: { db in
+                let rows = (try? PendingAIRefinement.fetchAll(db)) ?? []
+                let snapshots = rows.filter { $0.jobType == .actionRefine }.compactMap { try? $0.decodeActionRefine() }
+                queued.withLock { $0.append(contentsOf: snapshots) }
+            })
+        defer { observation.cancel() }
+        let restore = AITestSetting.save()
+        defer { restore() }
+        AITestSetting.set(aiOff: true)
+        await AccountManager.shared.applyManualTag(email, tag: .delete)
+        for _ in 0..<400 where !queued.withLock({ $0.contains { $0.messageStableId == email.stableId } }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let snapshot = queued.withLock { $0.first { $0.messageStableId == email.stableId } }
+        #expect(snapshot?.contentKey == expected)
+        try? await pool.write { try $0.execute(sql: "DELETE FROM pendingAIRefinement") }
+    }
+
     @Test("The rule update, drained from its row, hides a value the stored summary repeats without its label, cued by the email's body")
     func ruleUpdateScansTheEmail() async throws {
         let restore = quiet()
@@ -189,12 +236,13 @@ struct PrivacySingleShotCallerTests {
         defer { http.close() }
         let row = try PendingAIRefinement.make(
             ActionRefineSnapshot(tagged: email, space: .stableProviderId, originalAction: "archive", userManualTag: "delete"), now: 0)
-        try await AITestSetting.with(aiOff: false) {
+        try await withAIOn {
             try await BackfillAIQueue(ai: Self.service(http)).dispatch(row, jobType: .actionRefine)
         }
         #expect(http.recordedCalls().count == 1)
         #expect(Self.sentText(http).contains("Sign in with"), "control: the stored summary is sent")
         #expect(!Self.sentText(http).contains(Self.password), "the stored summary's password leaves in the clear")
+        #expect(!Self.sentText(http).contains("Password:"), "the email's body is scanned, never sent")
         let isFlagged = try Self.flagged(http)
         #expect(isFlagged)
         #expect(persisted().contains("\(tag) welcome \(Self.password)"), "the patch is read as JSON and stored with the exact value")
@@ -211,7 +259,7 @@ struct PrivacySingleShotCallerTests {
         #expect(await store.edit("seed rule") { try $0.addBullet("\(tag) \(Self.passwordText)", to: .deleteRules) } == .saved)
         let http = Self.echoing { p in ["assistant": #"{"patch": "ADD\ndelete\n\#(tag) merged \#(p)", "reason": "merged"}"#] }
         defer { http.close() }
-        let result = await AITestSetting.with(aiOff: false) { await Self.service(http).compactActionRulesNow() }
+        let result = await withAIOn { await Self.service(http).compactActionRulesNow() }
         guard case .applied = result else {
             Issue.record("not applied: \(result)")
             await PromptStoreTestCleanup.remove(tag: tag, from: store)
@@ -223,7 +271,7 @@ struct PrivacySingleShotCallerTests {
         let before = persisted()
         let bad = Self.echoing { _ in ["assistant": #"{"patch": "ADD\ndelete\n\#(tag) wrong [PASSWORD_zz9zz]"}"#] }
         defer { bad.close() }
-        let refused = await AITestSetting.with(aiOff: false) { await Self.service(bad).compactActionRulesNow() }
+        let refused = await withAIOn { await Self.service(bad).compactActionRulesNow() }
         if case .applied = refused { Issue.record("an unresolved patch was applied") }
         #expect(persisted() == before, "the rules are unchanged")
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
@@ -248,7 +296,7 @@ struct PrivacySingleShotCallerTests {
     // MARK: - The notification extension
 
     @Test("An extension request with nothing to hide is not flagged, and its answer comes back untouched")
-    func extensionUnflaggedRequestIsUntouched() async throws {
+    nonisolated func extensionUnflaggedRequestIsUntouched() async throws {
         let (answer, requests) = try await Shot.withExtensionBackend({ _ in "See [CODE_zz9zz]." }) {
             try await BackendNSEClient.sendCompletions(
                 promptAlias: "system_prompt_action", variables: BackendNSEClient.Vars(["body": "See you at lunch."]),
@@ -325,8 +373,9 @@ struct PrivacySingleShotCallerTests {
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
         _ = try FolderEpochTestFixture.makeAccount(id: "privacy-action", provider: .gmail, pool: pool)
-        try FolderEpochTestFixture.insertFolder(accountId: "privacy-action", path: "Archive", role: .archive, pool: pool)
-        var email = Self.header("privacy-action")
+        try FolderEpochTestFixture.insertFolder(accountId: "privacy-action", path: "INBOX", role: .inbox, pool: pool)
+        // An Inbox email: an action job runs only there.
+        var email = Self.header("privacy-action", folder: "INBOX")
         email.summaryBlurb = "Code \(Shot.code)."
         try await pool.write { [email] in try email.insert($0) }
         let keys = [ContentKey(rawValue: email.id)]
@@ -336,7 +385,7 @@ struct PrivacySingleShotCallerTests {
         let http = Self.echoing { _ in ["assistant": "[CODE_zz9zz]"] }
         defer { http.close() }
         let job = ActiveAIQueue.AIJob(headerId: email.id, accountId: email.accountId, jobType: .action, windowExempt: true)
-        try await AITestSetting.with(aiOff: false) {
+        try await withAIOn {
             let service = AIService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }), peerProbe: { _ in nil })
             let queue = ActiveAIQueue()
             await queue.setDispatchSuppressedForTesting(true)
@@ -352,7 +401,8 @@ struct PrivacySingleShotCallerTests {
             #expect(written?.actionTag == nil, "nothing is written")
             #expect(http.recordedCalls().count == 1, "one model call in this process: \(http.recordedCalls().count)")
 
-            await queue.aiReenabled(chatViewActive: true)
+            // No chat view: the re-enable walk adds no chat jobs for this Inbox email.
+            await queue.aiReenabled(chatViewActive: false)
             for _ in 0..<3 { await askAndDrain() }
             #expect(http.recordedCalls().count == 2, "one more call after AI re-enable: \(http.recordedCalls().count)")
         }

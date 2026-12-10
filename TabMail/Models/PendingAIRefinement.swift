@@ -40,6 +40,21 @@ struct ActionRefineSnapshot: Codable, Sendable {
     /// the privacy filter.
     var contentKey: String? = nil
 
+    /// Dedup key for the `pendingAIRefinement` PK.
+    /// Collapses re-teaches of the same (message, tag) into one row via UPSERT.
+    var dedupKey: String {
+        "actionRefine:\(messageStableId):\(userManualTag ?? "nil")"
+    }
+
+    /// A re-tag of a demo sample message (ADR-IOS-038). It must never teach
+    /// the user's action prompt: drains are deferred while the demo runs, so
+    /// a queued demo row would otherwise drain after exit against the REAL
+    /// `user_action.md`, with demo content.
+    var isDemoSample: Bool { accountId == DemoSeed.demoAccountId }
+}
+
+// In an extension, so the struct keeps its memberwise initializer.
+extension ActionRefineSnapshot {
     /// The snapshot of a manual tag change on `message`, taken before the tag is written; `space` is the account's
     /// content-key space.
     init(tagged message: MessageHeader, space: ContentKeySpace, originalAction: String, userManualTag: String?) {
@@ -57,18 +72,6 @@ struct ActionRefineSnapshot: Codable, Sendable {
                 rfc822MessageId: message.rfc822MessageId, space: space).rawValue
         )
     }
-
-    /// Dedup key for the `pendingAIRefinement` PK.
-    /// Collapses re-teaches of the same (message, tag) into one row via UPSERT.
-    var dedupKey: String {
-        "actionRefine:\(messageStableId):\(userManualTag ?? "nil")"
-    }
-
-    /// A re-tag of a demo sample message (ADR-IOS-038). It must never teach
-    /// the user's action prompt: drains are deferred while the demo runs, so
-    /// a queued demo row would otherwise drain after exit against the REAL
-    /// `user_action.md`, with demo content.
-    var isDemoSample: Bool { accountId == DemoSeed.demoAccountId }
 }
 
 /// Snapshot for `.kbRefine` — session turns in dereferenced plain-text form.
