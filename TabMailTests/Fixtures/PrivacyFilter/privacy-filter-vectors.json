@@ -11985,5 +11985,989 @@
    "result": null,
    "absent": []
   }
+ ],
+ "pieceParts": [
+  {
+   "name": "a value cued in a sibling text is kept whole at a cut's edge",
+   "contextTexts": [],
+   "parts": [
+    {
+     "text": "Your verification code is 482193."
+    },
+    {
+     "pieces": [
+      {
+       "text": "Note: "
+      },
+      {
+       "cut": "Reminder: 482193 expires soon.",
+       "limit": 13,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}."
+    },
+    {
+     "text": "Note: Reminder: "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     10
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "a value whose cue was cut away is still hidden",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Your verification code is 482193. This note is long. This note is long. This note is long. This note is long. This note is long. This note is long. Use 482193 now.",
+       "limit": 12,
+       "keepingEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": " {1} now."
+    }
+   ],
+   "cuts": [
+    [
+     151,
+     163
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a value labelled in one search result and cut in another is hidden in both",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "results": [
+       {
+        "$pieces": [
+         {
+          "excerpt": "…\u0001482193\u0002. Thanks.",
+          "sources": [
+           "Your verification code is 482193. Thanks."
+          ],
+          "withheld": ""
+         }
+        ]
+       },
+       {
+        "$pieces": [
+         {
+          "excerpt": "…482193 \u0001expires\u0002 soon.",
+          "sources": [
+           "Reminder: 482193 expires soon."
+          ],
+          "withheld": ""
+         }
+        ]
+       }
+      ]
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "results": [
+       "…. Thanks.",
+       "…{1} expires soon."
+      ]
+     },
+     "structural": []
+    }
+   ],
+   "cuts": [],
+   "withheld": [
+    false,
+    false
+   ],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a withheld excerpt is sent as its replacement text",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Result: "
+      },
+      {
+       "excerpt": "…nothing like this \u0001text\u0002 here…",
+       "sources": [
+        "Some other body."
+       ],
+       "withheld": "(no excerpt)"
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Result: (no excerpt)"
+    }
+   ],
+   "cuts": [],
+   "withheld": [
+    true
+   ],
+   "absent": []
+  },
+  {
+   "name": "a cut within its limit is its text after deletion",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Hi\u0001 there",
+       "limit": 100,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Hi there"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     8
+    ]
+   ],
+   "withheld": [],
+   "absent": []
+  },
+  {
+   "name": "a value the context holds is hidden in a cut",
+   "contextTexts": [
+    "Your verification code is 615204."
+   ],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Bring 615204 to the desk.",
+       "limit": 9,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Bring "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     6
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "615"
+   ]
+  },
+  {
+   "name": "a cue in a text piece before a cut makes the value the cut would split known",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Your verification code is "
+      },
+      {
+       "cut": "482193 expires soon.",
+       "limit": 3,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     0
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "a cue in a text piece before a cut keeping the end makes the value it would split known",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Your verification code is "
+      },
+      {
+       "cut": "Note 482193",
+       "limit": 3,
+       "keepingEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is "
+    }
+   ],
+   "cuts": [
+    [
+     11,
+     11
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "193"
+   ]
+  },
+  {
+   "name": "a value cued only in the caller's scan-only texts is kept whole at a cut's edge",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Reminder: 482193 expires soon.",
+       "limit": 13,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [
+    "Your verification code is 482193."
+   ],
+   "filtered": [
+    {
+     "text": "Reminder: "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     10
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "a value cued in a plain JSON string beside a cut is kept whole at its edge",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "note": "Your verification code is 482193.",
+      "page": {
+       "$pieces": [
+        {
+         "cut": "Reminder: 482193 expires soon.",
+         "limit": 13,
+         "keepingEnd": false
+        }
+       ]
+      }
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "note": "Your verification code is {1}.",
+      "page": "Reminder: "
+     },
+     "structural": []
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     10
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "a value cued in another part's text piece is kept whole at a cut's edge",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Your verification code is 482193."
+      }
+     ]
+    },
+    {
+     "pieces": [
+      {
+       "cut": "Reminder: 482193 expires soon.",
+       "limit": 13,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}."
+    },
+    {
+     "text": "Reminder: "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     10
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "pieces in one JSON object are resolved in key order, at any depth",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "d": {
+       "$pieces": [
+        {
+         "cut": "dddd dddd",
+         "limit": 2,
+         "keepingEnd": false
+        }
+       ]
+      },
+      "a": {
+       "$pieces": [
+        {
+         "cut": "aaaa aaaa",
+         "limit": 1,
+         "keepingEnd": false
+        }
+       ]
+      },
+      "c": [
+       {
+        "x": {
+         "$pieces": [
+          {
+           "cut": "cccc",
+           "limit": 3,
+           "keepingEnd": false
+          }
+         ]
+        }
+       }
+      ],
+      "b": {
+       "$pieces": [
+        {
+         "cut": "bbbbbbb",
+         "limit": 4,
+         "keepingEnd": false
+        }
+       ]
+      },
+      "e": "plain"
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "a": "a",
+      "b": "bbbb",
+      "c": [
+       {
+        "x": "ccc"
+       }
+      ],
+      "d": "dd",
+      "e": "plain"
+     },
+     "structural": []
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     2
+    ]
+   ],
+   "withheld": [],
+   "absent": []
+  },
+  {
+   "name": "pieces under a structural key are assembled plainly and sent unfiltered",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "id": {
+       "$pieces": [
+        {
+         "text": "msg-"
+        },
+        {
+         "cut": "12345678",
+         "limit": 4,
+         "keepingEnd": false
+        }
+       ]
+      },
+      "body": "plain"
+     },
+     "structural": [
+      "id"
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "id": "msg-1234",
+      "body": "plain"
+     },
+     "structural": [
+      "id"
+     ]
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     4
+    ]
+   ],
+   "withheld": [],
+   "absent": []
+  },
+  {
+   "name": "two cuts in one text keep their order",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "one two three",
+       "limit": 3,
+       "keepingEnd": false
+      },
+      {
+       "text": " / "
+      },
+      {
+       "cut": "four five",
+       "limit": 4,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "one / four"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ]
+   ],
+   "withheld": [],
+   "absent": []
+  },
+  {
+   "name": "a value in a text piece is hidden when its cue is in the part of a neighbouring cut that was cut away",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "482193 "
+      },
+      {
+       "cut": "is your verification code. More text.",
+       "limit": 2,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "{1} is"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     2
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a value in a text piece is hidden when its cue is in the part of a neighbouring cut keeping the end that was cut away",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Your verification code is",
+       "limit": 2,
+       "keepingEnd": true
+      },
+      {
+       "text": " 482193"
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "is {1}"
+    }
+   ],
+   "cuts": [
+    [
+     23,
+     25
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a withheld excerpt's replacement text cues a value a cut keeps whole",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "excerpt": "…nowhere \u0001x\u0002…",
+       "sources": [
+        "y"
+       ],
+       "withheld": "Your verification code is 482193."
+      }
+     ]
+    },
+    {
+     "pieces": [
+      {
+       "cut": "Reminder: 482193 expires soon.",
+       "limit": 13,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}."
+    },
+    {
+     "text": "Reminder: "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     10
+    ]
+   ],
+   "withheld": [
+    true
+   ],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "an excerpt with no source is withheld",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "snippet": {
+       "$pieces": [
+        {
+         "excerpt": "…x \u0001y\u0002…",
+         "sources": [],
+         "withheld": "(withheld)"
+        }
+       ]
+      }
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "snippet": "(withheld)"
+     },
+     "structural": []
+    }
+   ],
+   "cuts": [],
+   "withheld": [
+    true
+   ],
+   "absent": []
+  },
+  {
+   "name": "a text made only of text pieces is filtered as one text",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Your verification "
+      },
+      {
+       "text": "code is 482193."
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}."
+    }
+   ],
+   "cuts": [],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a JSON value made only of text pieces is assembled",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "a": {
+       "$pieces": [
+        {
+         "text": "Hello"
+        },
+        {
+         "text": " there"
+        }
+       ]
+      }
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "a": "Hello there"
+     },
+     "structural": []
+    }
+   ],
+   "cuts": [],
+   "withheld": [],
+   "absent": []
+  },
+  {
+   "name": "a value cued only in the caller's scan-only texts is hidden in a text sent beside a cut",
+   "contextTexts": [],
+   "parts": [
+    {
+     "text": "Bring 482193 today."
+    },
+    {
+     "pieces": [
+      {
+       "cut": "Note: more text here.",
+       "limit": 100,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [
+    "Your verification code is 482193."
+   ],
+   "filtered": [
+    {
+     "text": "Bring {1} today."
+    },
+    {
+     "text": "Note: more text here."
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     21
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a structural excerpt is withheld and a structural cut keeping the end is cut after deletion",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "id": {
+       "$pieces": [
+        {
+         "excerpt": "…x \u0001y\u0002…",
+         "sources": [
+          "w x y z"
+         ],
+         "withheld": "(w)"
+        },
+        {
+         "text": "/"
+        },
+        {
+         "cut": "ab\u0001cdef",
+         "limit": 3,
+         "keepingEnd": true
+        }
+       ]
+      },
+      "body": "plain"
+     },
+     "structural": [
+      "id"
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "id": "(w)/def",
+      "body": "plain"
+     },
+     "structural": [
+      "id"
+     ]
+    }
+   ],
+   "cuts": [
+    [
+     3,
+     6
+    ]
+   ],
+   "withheld": [
+    true
+   ],
+   "absent": []
+  },
+  {
+   "name": "each excerpt is found only in its own sources",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "excerpt": "\u0001Alpha\u0002 one.",
+       "sources": [
+        "Alpha one.",
+        "Your verification code is 482193 and beta two."
+       ],
+       "withheld": "(none)"
+      }
+     ]
+    },
+    {
+     "pieces": [
+      {
+       "excerpt": "\u0001482193\u0002 and beta two.",
+       "sources": [
+        "482193 and beta two."
+       ],
+       "withheld": "(none)"
+      }
+     ]
+    },
+    {
+     "pieces": [
+      {
+       "excerpt": "\u0001Alpha\u0002 one.",
+       "sources": [
+        "Gamma three."
+       ],
+       "withheld": "(none)"
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Alpha one."
+    },
+    {
+     "text": "{1} and beta two."
+    },
+    {
+     "text": "(none)"
+    }
+   ],
+   "cuts": [],
+   "withheld": [
+    false,
+    false,
+    true
+   ],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a cue in an excerpt beside a cut makes the value the cut would split known",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "excerpt": "…your \u0001verification\u0002 code is",
+       "sources": [
+        "Please note your verification code is"
+       ],
+       "withheld": "(none)"
+      },
+      {
+       "cut": " 482193 more",
+       "limit": 4,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "…your verification code is "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     1
+    ]
+   ],
+   "withheld": [
+    false
+   ],
+   "absent": [
+    "482"
+   ]
+  }
  ]
 }

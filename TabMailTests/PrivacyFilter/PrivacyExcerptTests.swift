@@ -74,7 +74,7 @@ struct PrivacyExcerptTests {
     }
 
     /// Match marks the deletion keeps, either one of the two (they could be read as source text), an ellipsis that is
-    /// not one UTF-16 unit, or an excerpt that is only marks is withheld; a usable one is sent as source text without
+    /// not one UTF-16 unit or that the deletion removes (the cut edges would be lost), or an excerpt that is only marks is withheld; a usable one is sent as source text without
     /// its marks, with the caller's scan-only texts before the sources.
     @Test func unusableMarksOrNoTextWithhold() throws {
         let (config, filter) = try PrivacyCutTests.engine()
@@ -95,6 +95,10 @@ struct PrivacyExcerptTests {
         let wideEllipsis = try filter.alignedExcerpt("\u{1}Hello\u{2} there", sources: ["Hello there"], marks: wide,
                                                      scanOnly: [], context: context)
         #expect(wideEllipsis == nil)
+        let deletedEllipsis = PrivacyRequestFilter.ExcerptMarks(open: "\u{1}", close: "\u{2}", ellipsis: "\u{3}")
+        let deletedEllipsisMark = try filter.alignedExcerpt("\u{1}Hello\u{2} there", sources: ["Hello there"],
+                                                            marks: deletedEllipsis, scanOnly: [], context: context)
+        #expect(deletedEllipsisMark == nil)
         let onlyMarks = try filter.alignedExcerpt("…\u{1}\u{2}…", sources: ["Hello there"], marks: Self.marks,
                                                   scanOnly: [], context: context)
         #expect(onlyMarks == nil)
@@ -106,7 +110,7 @@ struct PrivacyExcerptTests {
     /// Every window SQLite could cut from a text with codes, passwords and links (each run of up to its token count,
     /// from a token's start to a token's end or the text's end, with the first, middle or last token marked and every
     /// other token of the same text, or with a two-token phrase marked), aligned
-    /// and filtered as `alignedExcerpt` says, holds no piece of four or more characters of any value the whole text
+    /// and filtered in one call as an `.excerpt` piece, holds no piece of four or more characters of any value the whole text
     /// hides, outside its placeholders.
     @Test func noExcerptLeavesPartOfAValue() throws {
         let (config, filter) = try PrivacyCutTests.engine()
@@ -156,13 +160,12 @@ struct PrivacyExcerptTests {
                     }
                     excerpt += string(offset..<end) + (last == tokens.count - 1 ? "" : "\u{2026}")
                     let context = PrivacyFilterContext(config: config)
-                    guard let cut = try filter.alignedExcerpt(excerpt, sources: [text], marks: Self.marks, scanOnly: [],
-                                                              context: context)
-                    else { continue }
+                    let piece = PrivacyRequestFilter.Piece.excerpt(excerpt, sources: [text], marks: Self.marks, withheld: "")
+                    let result = try filter.filter(parts: [.pieces([piece])], context: context)
+                    guard result.withheld == [false] else { continue }
                     sentCount += 1
-                    let filtered = try filter.filter(texts: [cut.text], scanOnly: cut.scanOnly, context: context)
-                    var rest = try #require(filtered.texts.first)
-                    for placeholder in filtered.written { rest = rest.replacingOccurrences(of: placeholder.text, with: "\u{0}") }
+                    var rest = try #require(result.filtered.texts.first)
+                    for placeholder in result.filtered.written { rest = rest.replacingOccurrences(of: placeholder.text, with: "\u{0}") }
                     let left = pieces.filter { rest.contains($0) }
                     #expect(left.isEmpty, "\(excerpt) -> \(rest)")
                 }
