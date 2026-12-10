@@ -10469,6 +10469,31 @@
     }
    ],
    "offsets": []
+  },
+  {
+   "name": "a known value running into a link from before it is hidden with the link as one link",
+   "texts": [
+    "Password: Kq7:https",
+    "Open Kq7:https://example.com/verify?token=abc now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "Open {2} now"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Kq7:https",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "Kq7:https://example.com/verify?token=abc",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
   }
  ],
  "restore": [

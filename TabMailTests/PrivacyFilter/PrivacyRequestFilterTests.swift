@@ -108,7 +108,14 @@ struct PrivacyRequestFilterTests {
     func occurrenceRunningIntoAHiddenSpanIsHiddenWithIt(_ password: String, _ text: String, _ bare: String) throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let context = PrivacyFilterContext(config: config)
-        let result = try PrivacyRequestFilter(config: config).filter(texts: ["Password: \(password)", text], context: context)
+        let filter = try PrivacyRequestFilter(config: config)
+        // The fixture reaches the overlap: detection in the second text finds a span that runs into the password's
+        // occurrence without being it.
+        let at = try #require(text.range(of: password)).lowerBound.utf16Offset(in: text)
+        let occurrence = at..<(at + password.utf16.count)
+        let detections = try #require(filter.prepare(texts: ["Password: \(password)", text], scanOnly: []).detections.last)
+        #expect(detections.contains { $0.span.overlaps(occurrence) && $0.span != occurrence })
+        let result = try filter.filter(texts: ["Password: \(password)", text], context: context)
         let filtered = try #require(result.texts.last)
         var rest = filtered
         for placeholder in result.written { rest = rest.replacingOccurrences(of: placeholder.text, with: "") }
@@ -118,8 +125,8 @@ struct PrivacyRequestFilterTests {
         #expect(try PrivacyRestore(config: config).restore(text: filtered, carried: carried) == text)
     }
 
-    /// Random texts where a known password and a fresh detection (a cued code, a link) overlap in every way: no known
-    /// value's occurrence is ever split by a replaced span's edge (each lies inside one span or outside all), replaced
+    /// Random texts where a known password and a fresh detection (a cued code, a link) overlap in every way: every
+    /// known value's occurrence lies inside exactly one replaced span (never split by an edge, never left bare), replaced
     /// spans never overlap, and every text restores exactly. Fixed seeds, so a failure reproduces.
     @Test(arguments: [UInt64(7), 0xBADC0DE, 0x0DDBA11])
     func knownValuesAreNeverSplitByAReplacedSpan(seed: UInt64) throws {
@@ -149,8 +156,8 @@ struct PrivacyRequestFilterTests {
                 let view = prepared.views[position]
                 for occurrence in index.wholeOccurrences(in: view.units) {
                     let span = view.sentRange(occurrence.range)
-                    let split = spans.contains { $0.overlaps(span) && !($0.lowerBound <= span.lowerBound && span.upperBound <= $0.upperBound) }
-                    #expect(!split, "\(label): \(span) split")
+                    let holding = spans.filter { $0.lowerBound <= span.lowerBound && span.upperBound <= $0.upperBound }
+                    #expect(holding.count == 1, "\(label): \(span) not inside exactly one replaced span")
                 }
             }
             // The same request through the context, restored.
