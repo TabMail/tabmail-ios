@@ -399,7 +399,7 @@ struct PrivacySingleShotCallerTests {
                 }
             }
             for _ in 0..<3 { await askAndDrain() }
-            let written = try await pool.read { try MessageHeader.fetchOne($0, key: email.id) }
+            let written = try await pool.read { [email] in try MessageHeader.fetchOne($0, key: email.id) }
             #expect(written?.actionTag == nil, "nothing is written")
             #expect(http.recordedCalls().count == 1, "one model call in this process: \(http.recordedCalls().count)")
 
