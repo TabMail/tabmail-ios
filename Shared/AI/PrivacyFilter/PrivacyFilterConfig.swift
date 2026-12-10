@@ -36,8 +36,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let countrySecondLevel: [String]
     }
 
-    /// The bound on one filter context's map: its entries, and the UTF-8 bytes of the originals and spread values
-    /// it holds. It limits the map only, never what is stored or sent.
+    /// The bound on one filter context's map: its entries, and the UTF-8 bytes of the values the occurrence search is
+    /// built from (`PrivacyFilterContext.Map.bytes`). It limits the map only, never what is stored or sent.
     struct Context: Decodable, Equatable {
         let maximumEntries: Int
         let maximumBytes: Int

@@ -81,6 +81,9 @@ struct PrivacyFilterVectorTests {
             let filtered: [String]
             let written: [Written]
             let offsets: [[Int]]
+            /// The context's byte count after the call, where a vector pins it: the UTF-8 bytes of the values the
+            /// search is built from (links and originals do not count).
+            let contextBytes: Int?
         }
         let htmlDetection: [HTMLDetection]
         let requestFilter: [RequestFilter]
@@ -254,6 +257,9 @@ struct PrivacyFilterVectorTests {
             #expect(kinds == wantedKinds, "\(vector.name)")
             #expect(writtenOriginals == wantedOriginals, "\(vector.name)")
             #expect(sites == wantedSites, "\(vector.name)")
+            if let wantedBytes = vector.contextBytes {
+                #expect(context.snapshot.bytes == wantedBytes, "\(vector.name)")
+            }
             for offset in vector.offsets {
                 guard offset.count == 3, result.offsets.indices.contains(offset[0]) else {
                     Issue.record("\(vector.name) \(offset): not a row of text, offset in and offset out")

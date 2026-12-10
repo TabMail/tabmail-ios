@@ -17,7 +17,9 @@ final class PrivacyFilterContext: Sendable {
         var bySpread: [[UInt16]: PrivacyPlaceholder] = [:]
         /// Every tag the scope issued, so no tag is issued twice.
         var tags: Set<String> = []
-        /// UTF-8 bytes of the originals and spread values held, for the bound.
+        /// UTF-8 bytes of the spread values the occurrence search is built from (`PrivacyRequestFilter.searchedAgain`),
+        /// for the bound: the memory and time of the search follow them. Originals and links are not counted; the
+        /// entry bound limits those.
         var bytes = 0
     }
 
