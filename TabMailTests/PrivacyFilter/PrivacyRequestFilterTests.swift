@@ -230,8 +230,7 @@ struct PrivacyRequestFilterTests {
                         try await Task.sleep(for: .microseconds(Int.random(in: 0..<300, using: &random)))
                         let value = values[Int.random(in: 0..<values.count, using: &random)]
                         let result = try filter.filter(texts: [Self.code(value)], context: context)
-                        guard let text = result.texts.first else { throw PrivacyFilterError.contextBound }
-                        seen.append((value, text))
+                        seen.append((value, try #require(result.texts.first, "seed \(seed)")))
                     }
                     return seen
                 }
@@ -348,6 +347,22 @@ struct PrivacyRequestFilterTests {
         let texts = result?.texts
         #expect(elapsed < .seconds(5))
         #expect(texts == [text])
+    }
+
+    /// One kept link of about 100,000 characters made of thousands of components (path segments, or parameters):
+    /// each component is read once, so the call finishes inside the limit.
+    @Test(arguments: [String(repeating: "a/", count: 50_000), "?" + String(repeating: "a=b&", count: 25_000)])
+    func linkWithThousandsOfComponentsStaysInsideTheBudget(_ tail: String) throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let text = "https://example.com/" + tail
+        var result: PrivacyRequestFilter.Filtered?
+        let elapsed = try ContinuousClock().measure {
+            result = try filter.filter(texts: [Self.code("482193"), text], context: PrivacyFilterContext(config: config))
+        }
+        let kept = result?.texts.last
+        #expect(elapsed < .seconds(5))
+        #expect(kept == text)
     }
 
     /// Random texts of Markdown links and loose pieces (empty and unbalanced angle brackets, read-through characters

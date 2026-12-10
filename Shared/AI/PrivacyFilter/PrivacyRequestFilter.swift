@@ -175,14 +175,15 @@ struct PrivacyRequestFilter {
         var readings = [written]
         if url != written { readings.append(url) }
         // Every component is bounded by `/ ? # & = @ :` or the link's end, none a letter or digit, and an escape never
-        // spans one of them. So a component inside one already decoded reads the same there, between the same kind of
-        // neighbours: a whole occurrence in it is whole in the enclosing reading too, and it is not searched again.
-        var decodedRanges: [Range<Int>] = []
-        for part in candidate.parts.map(Self.components) ?? [] {
-            guard let decoded = part.decoded,
-                  !decodedRanges.contains(where: { $0.lowerBound <= part.range.lowerBound && part.range.upperBound <= $0.upperBound })
-            else { continue }
-            decodedRanges.append(part.range)
+        // spans one of them. So a component inside a decoded query or fragment reads the same there, between the same
+        // kind of neighbours: a whole occurrence in it is whole in that reading too, and it is not searched again. Two
+        // containers at most, so the test per component stays constant.
+        let containers = [candidate.parts?.query, candidate.parts?.fragment].compactMap { $0 }.filter { $0.decoded != nil }
+        let leaves = (candidate.parts.map(Self.leafComponents) ?? []).filter { part in
+            !containers.contains { $0.range.lowerBound <= part.range.lowerBound && part.range.upperBound <= $0.range.upperBound }
+        }
+        for part in containers + leaves {
+            guard let decoded = part.decoded else { continue }
             let decodedUnits = Array(decoded.utf16)
             if decodedUnits[...] != url[part.range] { readings.append(decodedUnits) }
         }
@@ -197,11 +198,9 @@ struct PrivacyRequestFilter {
                                 spread: String(decoding: url, as: UTF16.self))
     }
 
-    /// Every component of a link, each with its percent-decoded text, those that hold others (the query, the fragment)
-    /// before the ones inside them.
-    private static func components(_ parts: PrivacyURLParts) -> [PrivacyURLParts.Part] {
-        var all: [PrivacyURLParts.Part?] = [parts.userinfo, parts.host, parts.query, parts.fragment, parts.mailtoAddress,
-                                            parts.fragmentPath, parts.routeQuery]
+    /// Every component of a link but the query and the fragment that hold others, each with its percent-decoded text.
+    private static func leafComponents(_ parts: PrivacyURLParts) -> [PrivacyURLParts.Part] {
+        var all: [PrivacyURLParts.Part?] = [parts.userinfo, parts.host, parts.mailtoAddress, parts.fragmentPath, parts.routeQuery]
         all += parts.pathSegments.map(Optional.some) + parts.routeSegments.map(Optional.some)
         all += parts.parameters.flatMap { [Optional.some($0.name), Optional.some($0.value)] }
         return all.compactMap { $0 }

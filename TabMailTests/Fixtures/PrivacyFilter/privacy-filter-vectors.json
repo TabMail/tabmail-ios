@@ -10003,7 +10003,7 @@
    "name": "a percent-encoded known value in a hash route hides the link",
    "texts": [
     "Your verification code is 482193.",
-    "See https://example.com/app#/invite/%34%38%32%31%39%33 now"
+    "See https://example.com/app#/docs/%34%38%32%31%39%33 now"
    ],
    "scanOnly": [],
    "filtered": [
@@ -10018,7 +10018,32 @@
     },
     {
      "kind": "LINK",
-     "original": "https://example.com/app#/invite/%34%38%32%31%39%33",
+     "original": "https://example.com/app#/docs/%34%38%32%31%39%33",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a hash route's query hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com/app#/docs?x=%34%38%32%31%39%33 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/app#/docs?x=%34%38%32%31%39%33",
      "site": "example.com"
     }
    ],
