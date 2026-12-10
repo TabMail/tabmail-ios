@@ -174,6 +174,31 @@ struct PrivacyCutTests {
         #expect(within.kept == [Self.placeholder])
     }
 
+    /// A placeholder at the very start or end of the kept text is carried.
+    @Test func placeholderAtTheWindowEdgeIsCarried() {
+        let within = "\(Self.placeholder.text) and \(Self.other.text)"
+        let whole = PrivacyRequestFilter.placeholderSafeCut(within, limit: 1000, written: [Self.placeholder, Self.other])
+        #expect(whole.kept == [Self.placeholder, Self.other])
+        let adjacent = Self.placeholder.text + Self.other.text + " end"
+        let start = PrivacyRequestFilter.placeholderSafeCut(adjacent, limit: Self.placeholder.text.utf16.count + 3,
+                                                            written: [Self.placeholder, Self.other])
+        #expect(start.text == Self.placeholder.text)
+        #expect(start.kept == [Self.placeholder])
+        let mirrored = "start " + Self.placeholder.text + Self.other.text
+        let end = PrivacyRequestFilter.placeholderSafeCut(mirrored, limit: Self.other.text.utf16.count + 3, keepingEnd: true,
+                                                          written: [Self.placeholder, Self.other])
+        #expect(end.text == Self.other.text)
+        #expect(end.kept == [Self.other])
+    }
+
+    /// Keeping the end, a cut moved to a placeholder's end before a combining mark moves on past the mark.
+    @Test func placeholderCutKeepingTheEndSnapsPastACombiningMark() {
+        let text = "pre \(Self.placeholder.text)\u{301} more"
+        let result = PrivacyRequestFilter.placeholderSafeCut(text, limit: 10, keepingEnd: true, written: [Self.placeholder])
+        #expect(result.text == " more")
+        #expect(result.kept.isEmpty)
+    }
+
     /// A placeholder written twice and kept twice is carried once.
     @Test func placeholderKeptTwiceIsCarriedOnce() {
         let text = "A \(Self.placeholder.text) then B \(Self.placeholder.text) end"

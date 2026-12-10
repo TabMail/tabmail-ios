@@ -11453,6 +11453,20 @@
    "keepingEnd": false,
    "cut": "abc",
    "absent": []
+  },
+  {
+   "name": "keeping the end, a cut moved to a value's end before a combining mark moves on to the character's end",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "Reminder: 482193́ expires soon.",
+   "scanOnly": [],
+   "limit": 18,
+   "keepingEnd": true,
+   "cut": " expires soon.",
+   "absent": [
+    "482193"
+   ]
   }
  ]
 }
