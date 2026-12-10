@@ -27,7 +27,8 @@ extension PrivacyRequestFilter {
     }
 
     /// A piece of a text a seam assembles. A cut or an excerpt is resolved against the context in the same transaction
-    /// that filters the assembled text, so no seam filters cut text as a second step.
+    /// that filters the assembled text, so no seam filters cut text as a second step. A piece boundary never falls
+    /// inside content: each piece is a whole field, label or text, never part of a value split across two pieces.
     enum Piece {
         case text(String)
         /// `text` cut to at most `limit` UTF-16 units, as `safeCut` cuts it.
@@ -39,7 +40,8 @@ extension PrivacyRequestFilter {
 
     /// A JSON string value assembled from pieces (a tool output's field holding cut text). Only `filter(parts:)` reads
     /// it: any other walker (`PrivacyJSONValues`, `Part.strings`) skips it, and `JSONSerialization` cannot encode it.
-    /// Under a structural key it is resolved like any other, then sent unfiltered as every structural value is.
+    /// Under a structural key it is assembled plainly and never read, as no structural value is: its cuts are cut at
+    /// their limit with no range kept whole, its excerpts are withheld, and nothing in it reaches the context.
     struct Pieces {
         let pieces: [Piece]
     }
@@ -64,8 +66,8 @@ extension PrivacyRequestFilter {
     ///   text holding a cut also uncut (its cuts whole), so a cue next to a cut protects the value the cut would split;
     /// - the assembled texts are filtered with the sources and those uncut texts as scan-only, so a value whose cue
     ///   was cut away is still hidden.
-    /// A call with no cut and no excerpt reads its texts before the context is locked, as `filter(texts:)` does. Any
-    /// failure throws and leaves the context as it was.
+    /// A call whose read pieces are all texts reads its texts before the context is locked, as `filter(texts:)` does.
+    /// Any failure throws and leaves the context as it was.
     func filter(parts: [Part], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> FilteredParts {
         try filter(parts: parts, scanOnly: scanOnly, context: context) { try drawer.draw(excluding: $0) }
     }
@@ -73,16 +75,16 @@ extension PrivacyRequestFilter {
     /// `draw` issues a tag not in the given set; tests inject a seeded one.
     func filter(parts: [Part], scanOnly: [String], context: PrivacyFilterContext,
                 draw: (Set<String>) throws -> String) throws -> FilteredParts {
-        // Each assembled text's pieces, in the order the parts hold them.
-        let groups = parts.flatMap { part -> [[Piece]] in
+        // Each assembled text's pieces, in the order the parts hold them, and whether the filter reads it: a `Pieces`
+        // value under a structural key is assembled plainly and never read, as no structural value is.
+        let groups = parts.flatMap { part -> [PieceGroup] in
             switch part {
             case .text: return []
-            case .json(let tree, _): return Self.pieces(in: tree).map(\.pieces)
-            case .pieces(let pieces): return [pieces]
+            case .json(let tree, let structural): return Self.pieceGroups(in: tree, structural: structural, under: false)
+            case .pieces(let pieces): return [PieceGroup(pieces: pieces, read: true)]
             }
         }
-        let pieces = Array(groups.joined())
-        // The sources: every cut's text and every excerpt's sources. The other texts: everything else the call sends.
+        // The sources: every read cut's text and excerpt's sources. The other texts: everything else the call sends.
         var sources: [String] = []
         var others: [String] = []
         var replacements: [String] = []
@@ -93,34 +95,36 @@ extension PrivacyRequestFilter {
             case .pieces: break
             }
         }
-        for piece in pieces {
-            switch piece {
-            case .text(let text): others.append(text)
-            case .cut(let text, _, _): sources.append(text)
-            case .excerpt(_, let excerptSources, _, let replacement):
-                sources += excerptSources
-                replacements.append(replacement)
+        for group in groups where group.read {
+            for piece in group.pieces {
+                switch piece {
+                case .text(let text): others.append(text)
+                case .cut(let text, _, _): sources.append(text)
+                case .excerpt(_, let excerptSources, _, let replacement):
+                    sources += excerptSources
+                    replacements.append(replacement)
+                }
             }
         }
         let callerScanned = scanned(scanOnly)
 
-        // Detection reads no map, so a call with no cut and no excerpt reads its texts before the context is locked.
-        guard !sources.isEmpty else {
-            let assembled = pieces.map { piece -> String in
-                if case .text(let text) = piece { return text }
-                preconditionFailure("a call with no source holds only text pieces")
+        // Detection reads no map, so a call whose read pieces are all texts reads its texts before the context is
+        // locked. An excerpt with no source takes the other path, where it is withheld.
+        guard groups.contains(where: \.resolvesAgainstTheMap) else {
+            let (assembled, cuts, withheld) = resolving(groups) { _ in
+                preconditionFailure("a call whose read pieces are all texts resolves nothing against the map")
             }
             let resolved = Self.assembling(parts, from: assembled)
             let prepared = prepare(texts: Array(resolved.map(\.strings).joined()), scanned: callerScanned)
             let filtered = try context.transaction { map in try rewrite(prepared, map: &map, context: context, draw: draw).filtered }
-            return Self.rebuilding(resolved, with: filtered, cuts: [], withheld: [])
+            return Self.rebuilding(resolved, with: filtered, cuts: cuts, withheld: withheld)
         }
 
-        // Each assembled text holding a cut, read uncut: a cue in a neighbouring piece makes a value the cut would split
-        // known. An excerpt stands as its text: it has no uncut form.
-        let uncut = groups.filter { group in group.contains { if case .cut = $0 { return true } else { return false } } }
+        // Each read assembled text holding a cut, read uncut: a cue in a neighbouring piece makes a value the cut would
+        // split known. An excerpt stands as its text: it has no uncut form.
+        let uncut = groups.filter { $0.read && $0.pieces.contains { if case .cut = $0 { return true } else { return false } } }
             .map { group in
-                group.map { piece -> String in
+                group.pieces.map { piece -> String in
                     switch piece {
                     case .text(let text), .cut(let text, _, _), .excerpt(let text, _, _, _): return text
                     }
@@ -134,26 +138,21 @@ extension PrivacyRequestFilter {
         let (assembled, cuts, withheld, filtered) = try context.transaction { map in
             let protected = try protectedRanges(preparedSources, map: map, context: context)
             let sorted = ProtectedRanges(protected)
-            var assembled: [String] = []
-            var cuts: [Range<Int>] = []
-            var withheld: [Bool] = []
             var source = 0
-            for piece in pieces {
+            let (assembled, cuts, withheld) = resolving(groups) { piece in
                 switch piece {
                 case .text(let text):
-                    assembled.append(text)
+                    return (text, nil, nil)
                 case .cut(_, let limit, let keepingEnd):
                     let sent = preparedSources.sent[source]
                     let kept = Self.cut(sent, limit: limit, keepingEnd: keepingEnd, outside: protected[source])
                     source += 1
-                    cuts.append(kept)
-                    assembled.append(String(decoding: Array(sent.utf16)[kept], as: UTF16.self))
+                    return (String(decoding: Array(sent.utf16)[kept], as: UTF16.self), kept, nil)
                 case .excerpt(let excerpt, let excerptSources, let marks, let replacement):
                     let indices = Array(source..<(source + excerptSources.count))
                     source += excerptSources.count
                     let text = aligned(excerpt, in: indices, of: preparedSources, protected: sorted, marks: marks)
-                    withheld.append(text == nil)
-                    assembled.append(text ?? replacement)
+                    return (text ?? replacement, nil, text == nil)
                 }
             }
             let texts = Array(Self.assembling(parts, from: assembled).map(\.strings).joined())
@@ -162,6 +161,49 @@ extension PrivacyRequestFilter {
             return (assembled, cuts, withheld, filtered)
         }
         return Self.rebuilding(Self.assembling(parts, from: assembled), with: filtered, cuts: cuts, withheld: withheld)
+    }
+
+    /// The pieces of one assembled text, and whether the filter reads them (false under a structural key).
+    private struct PieceGroup {
+        let pieces: [Piece]
+        let read: Bool
+
+        /// Whether a piece needs the protected ranges: a read cut or excerpt.
+        var resolvesAgainstTheMap: Bool {
+            read && pieces.contains { if case .text = $0 { return false } else { return true } }
+        }
+    }
+
+    /// Each piece's text, every cut's kept range and every excerpt's withheld flag, in order. A read group's cut or
+    /// excerpt is resolved by `resolve` (its text, and its kept range or withheld flag); a structural group's plainly:
+    /// a cut at its limit with no range kept whole, an excerpt withheld.
+    private func resolving(_ groups: [PieceGroup],
+                            resolve: (Piece) -> (text: String, cut: Range<Int>?, withheld: Bool?))
+        -> (texts: [String], cuts: [Range<Int>], withheld: [Bool]) {
+        var texts: [String] = []
+        var cuts: [Range<Int>] = []
+        var withheld: [Bool] = []
+        for group in groups {
+            for piece in group.pieces {
+                let resolved: (text: String, cut: Range<Int>?, withheld: Bool?)
+                switch (piece, group.read) {
+                case (.text(let text), _):
+                    resolved = (text, nil, nil)
+                case (.cut(let text, let limit, let keepingEnd), false):
+                    let sent = PrivacyTextDeletion.delete(from: text, config: config.deletion)
+                    let kept = Self.cut(sent, limit: limit, keepingEnd: keepingEnd, outside: [])
+                    resolved = (String(decoding: Array(sent.utf16)[kept], as: UTF16.self), kept, nil)
+                case (.excerpt(_, _, _, let replacement), false):
+                    resolved = (replacement, nil, true)
+                case (_, true):
+                    resolved = resolve(piece)
+                }
+                texts.append(resolved.text)
+                if let cut = resolved.cut { cuts.append(cut) }
+                if let flag = resolved.withheld { withheld.append(flag) }
+            }
+        }
+        return (texts, cuts, withheld)
     }
 
     /// The assembled parts with their strings replaced by `filtered`'s texts, in order.
@@ -198,18 +240,21 @@ extension PrivacyRequestFilter {
         }
     }
 
-    /// The `Pieces` values of a JSON tree, at any key (a structural key's included), in `PrivacyJSONValues` order.
-    private static func pieces(in tree: Any) -> [Pieces] {
+    /// The `Pieces` values of a JSON tree, at any key, in `PrivacyJSONValues` order, each read unless it sits under a
+    /// structural key at any depth.
+    private static func pieceGroups(in tree: Any, structural: Set<String>, under: Bool) -> [PieceGroup] {
         switch tree {
-        case let pieces as Pieces: return [pieces]
-        case let array as [Any]: return array.flatMap(pieces(in:))
+        case let pieces as Pieces: return [PieceGroup(pieces: pieces.pieces, read: !under)]
+        case let array as [Any]: return array.flatMap { pieceGroups(in: $0, structural: structural, under: under) }
         case let object as [String: Any]:
-            return PrivacyJSONValues.sortedKeys(object).flatMap { key in object[key].map(pieces(in:)) ?? [] }
+            return PrivacyJSONValues.sortedKeys(object).flatMap { key in
+                object[key].map { pieceGroups(in: $0, structural: structural, under: under || structural.contains(key)) } ?? []
+            }
         default: return []
         }
     }
 
-    /// `tree` with each `Pieces` value, in `pieces(in:)` order, replaced by the string `assemble` gives it.
+    /// `tree` with each `Pieces` value, in `pieceGroups(in:)` order, replaced by the string `assemble` gives it.
     private static func replacingPieces(in tree: Any, _ assemble: (Pieces) -> String) -> Any {
         switch tree {
         case let pieces as Pieces: return assemble(pieces)

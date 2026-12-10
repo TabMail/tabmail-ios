@@ -106,6 +106,57 @@ struct PrivacyPiecesTests {
         #expect(oneCall.withheld == [false])
     }
 
+    /// Pieces under a structural key are assembled plainly and never read: a credential the uncut text would show is
+    /// sent as it is, and nothing of it reaches the context.
+    @Test func structuralPiecesStayOutOfTheContext() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let context = PrivacyFilterContext(config: config)
+        let pieces = PrivacyRequestFilter.Pieces(pieces: [.text("token: "), .cut("Ab3dE9fK2q77", limit: 30, keepingEnd: false)])
+        let tree: [String: Any] = ["uniqueId": pieces, "body": "plain"]
+        let result = try filter.filter(parts: [.json(tree, structural: ["uniqueId"])], context: context)
+        let after = context.snapshot
+        let sent = result.filtered.texts
+        #expect(after.byOriginal.isEmpty)
+        #expect(after.bySpread.isEmpty)
+        #expect(sent == ["plain"])
+        #expect(result.cuts == [0..<12])
+    }
+
+    /// Every limit, keeping the start or the end, of a cut beside a text piece, with the value or its cue on either
+    /// side: wherever the text the call reads uncut hides the value, no piece of three or more of its characters is
+    /// sent.
+    @Test func noNeighbourPieceLeavesPartOfAValue() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let value = Array("482193")
+        let fragments = (0...(value.count - 3)).map { String(value[$0..<($0 + 3)]) }
+        let shapes: [(Int, Bool) -> [PrivacyRequestFilter.Piece]] = [
+            { [.text("Your verification code is "), .cut("482193 expires in ten minutes.", limit: $0, keepingEnd: $1)] },
+            { [.cut("Please note: 482193", limit: $0, keepingEnd: $1), .text(" is your verification code.")] },
+            { [.text("482193 "), .cut("is your verification code. More text follows.", limit: $0, keepingEnd: $1)] },
+            { [.cut("More text first. Your verification code is", limit: $0, keepingEnd: $1), .text(" 482193")] },
+        ]
+        for (index, shape) in shapes.enumerated() {
+            let uncut = shape(Int.max, false).map { piece -> String in
+                switch piece {
+                case .text(let text), .cut(let text, _, _), .excerpt(let text, _, _, _): return text
+                }
+            }.joined()
+            let whole = try filter.filter(texts: [uncut], context: PrivacyFilterContext(config: config))
+            let hidden = whole.texts.allSatisfy { !$0.contains(String(value)) }
+            #expect(hidden, "shape \(index) is hidden when sent uncut")
+            for keepingEnd in [false, true] {
+                for limit in 0...uncut.utf16.count {
+                    let result = try filter.filter(parts: [.pieces(shape(limit, keepingEnd))],
+                                                   context: PrivacyFilterContext(config: config))
+                    var rest = try #require(result.filtered.texts.first)
+                    for placeholder in result.filtered.written { rest = rest.replacingOccurrences(of: placeholder.text, with: "\u{0}") }
+                    let left = fragments.filter { rest.contains($0) }
+                    #expect(left.isEmpty, "shape \(index) limit \(limit) keepingEnd \(keepingEnd): \(rest)")
+                }
+            }
+        }
+    }
+
     /// A call past the context's bound throws and leaves the context as it was, its pieces included.
     @Test func failureLeavesTheContextUnchanged() throws {
         let config = try PrivacyRequestFilterTests.config(maximumEntries: 1, maximumBytes: 1 << 20)

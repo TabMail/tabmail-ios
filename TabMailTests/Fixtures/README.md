@@ -187,7 +187,8 @@ the `absent` values. `pieceParts` sends parts holding pieces (`{"pieces": [...]}
 in `excerpts`) and the `withheld` text sent in its place when it is withheld. One call cuts, aligns and filters them,
 after the `contextTexts` were filtered into the same context. Each piece is read with every other text of the call,
 an assembled text holding a cut is also read uncut (so a cue beside the cut counts), and the assembled texts are
-filtered with the sources. `filtered` is the parts sent, `cuts` the range kept of each
+filtered with the sources and those uncut texts. Pieces under a structural key are assembled plainly and never read
+(a cut at its limit, an excerpt withheld). `filtered` is the parts sent, `cuts` the range kept of each
 cut's text after deletion, `withheld` whether each excerpt was withheld, and no sent text holds an `absent` value.
 JSON values are read with object keys
 sorted by their UTF-16 code units. Placeholders are

@@ -12390,30 +12390,52 @@
    ]
   },
   {
-   "name": "pieces in one JSON object are resolved in key order",
+   "name": "pieces in one JSON object are resolved in key order, at any depth",
    "contextTexts": [],
    "parts": [
     {
      "json": {
-      "c": {
+      "d": {
        "$pieces": [
         {
-         "cut": "Good morning all",
+         "cut": "dddd dddd",
+         "limit": 2,
+         "keepingEnd": false
+        }
+       ]
+      },
+      "a": {
+       "$pieces": [
+        {
+         "cut": "aaaa aaaa",
+         "limit": 1,
+         "keepingEnd": false
+        }
+       ]
+      },
+      "c": [
+       {
+        "x": {
+         "$pieces": [
+          {
+           "cut": "cccc",
+           "limit": 3,
+           "keepingEnd": false
+          }
+         ]
+        }
+       }
+      ],
+      "b": {
+       "$pieces": [
+        {
+         "cut": "bbbbbbb",
          "limit": 4,
          "keepingEnd": false
         }
        ]
       },
-      "b": "plain",
-      "a": {
-       "$pieces": [
-        {
-         "cut": "Hello there friend",
-         "limit": 5,
-         "keepingEnd": false
-        }
-       ]
-      }
+      "e": "plain"
      },
      "structural": []
     }
@@ -12422,9 +12444,15 @@
    "filtered": [
     {
      "json": {
-      "a": "Hello",
-      "b": "plain",
-      "c": "Good"
+      "a": "a",
+      "b": "bbbb",
+      "c": [
+       {
+        "x": "ccc"
+       }
+      ],
+      "d": "dd",
+      "e": "plain"
      },
      "structural": []
     }
@@ -12432,18 +12460,26 @@
    "cuts": [
     [
      0,
-     5
+     1
     ],
     [
      0,
      4
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     2
     ]
    ],
    "withheld": [],
    "absent": []
   },
   {
-   "name": "pieces under a structural key are assembled and sent unfiltered",
+   "name": "pieces under a structural key are assembled plainly and sent unfiltered",
    "contextTexts": [],
    "parts": [
     {
@@ -12526,6 +12562,215 @@
      4
     ]
    ],
+   "withheld": [],
+   "absent": []
+  },
+  {
+   "name": "a value in a text piece is hidden when its cue is in the part of a neighbouring cut that was cut away",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "482193 "
+      },
+      {
+       "cut": "is your verification code. More text.",
+       "limit": 2,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "{1} is"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     2
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a value in a text piece is hidden when its cue is in the part of a neighbouring cut keeping the end that was cut away",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Your verification code is",
+       "limit": 2,
+       "keepingEnd": true
+      },
+      {
+       "text": " 482193"
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "is {1}"
+    }
+   ],
+   "cuts": [
+    [
+     23,
+     25
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a withheld excerpt's replacement text cues a value a cut keeps whole",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "excerpt": "…nowhere \u0001x\u0002…",
+       "sources": [
+        "y"
+       ],
+       "withheld": "Your verification code is 482193."
+      }
+     ]
+    },
+    {
+     "pieces": [
+      {
+       "cut": "Reminder: 482193 expires soon.",
+       "limit": 13,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}."
+    },
+    {
+     "text": "Reminder: "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     10
+    ]
+   ],
+   "withheld": [
+    true
+   ],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "an excerpt with no source is withheld",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "snippet": {
+       "$pieces": [
+        {
+         "excerpt": "…x \u0001y\u0002…",
+         "sources": [],
+         "withheld": "(withheld)"
+        }
+       ]
+      }
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "snippet": "(withheld)"
+     },
+     "structural": []
+    }
+   ],
+   "cuts": [],
+   "withheld": [
+    true
+   ],
+   "absent": []
+  },
+  {
+   "name": "a text made only of text pieces is filtered as one text",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Your verification "
+      },
+      {
+       "text": "code is 482193."
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}."
+    }
+   ],
+   "cuts": [],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a JSON value made only of text pieces is assembled",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "a": {
+       "$pieces": [
+        {
+         "text": "Hello"
+        },
+        {
+         "text": " there"
+        }
+       ]
+      }
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "a": "Hello there"
+     },
+     "structural": []
+    }
+   ],
+   "cuts": [],
    "withheld": [],
    "absent": []
   }
