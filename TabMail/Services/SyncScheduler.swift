@@ -901,7 +901,9 @@ final class SyncScheduler {
     /// accounts it read, one added after the app left included. A stop that lands
     /// after the check still reaches the provider after this start: the start's
     /// call to the provider actor is made in this same main-actor turn, and the
-    /// stop's `stopIdle` only after its own account read and provider lookup.
+    /// stop's `stopIdle` only after its own account read and provider lookup
+    /// (the provider actor runs jobs of equal priority in order; both tasks are
+    /// made on the main actor at the same priority).
     /// `stopIdle` clears `idleEnabled`, so a launch still connecting is refused
     /// at its claim (`IMAPProvider.claimIdleServerSlot`).
     private func startIdle(for account: Account) async {
