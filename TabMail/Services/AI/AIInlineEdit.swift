@@ -292,16 +292,39 @@ extension AIService {
         }.joined(separator: "\n")
     }
 
-    /// THE run of a compose edit request, for the compose edit (`performInlineEdit`) and the chat
-    /// view field's compose-text request (`performComposeText`) alike: one Demo Mode call, the
-    /// request, and the answer read as the compose edit JSON (`parseInlineEditResponse`). AI turned
-    /// off while it runs ends it as with AI off at the start (`inlineEditWithAIOff`); no answer, or
-    /// one that is not the compose edit JSON, throws `InlineEditFailure`. `label` names the request
-    /// in debug logs.
+    /// The run of a compose edit request (`performInlineEdit`): the answer text of the request
+    /// (`runComposeRequest`) read as the compose edit JSON (`parseInlineEditResponse`). AI turned
+    /// off ends it as with AI off at the start (`inlineEditWithAIOff`); an answer that is not the
+    /// compose edit JSON throws `InlineEditFailure`. `label` names the request in debug logs.
     func runComposeEditRequest(
         _ request: CompletionsRequest, label: String,
         onSSEEvent: BackendClient.SSEEventHandler? = nil, invocation: ToolInvocation = .noninteractive
     ) async throws -> InlineEditResult {
+        guard let text = try await runComposeRequest(request, label: label, onSSEEvent: onSSEEvent, invocation: invocation) else {
+            return Self.inlineEditWithAIOff
+        }
+        guard let result = Self.parseInlineEditResponse(text) else {
+            // Not the compose edit JSON: the edit failed, and the draft stays as it was.
+            BackgroundSyncLogger.logDebug("[AIService] \(label): response is not the compose edit JSON (\(text.count) chars)")
+            throw InlineEditFailure(message: "The edit could not be read. Please try again.")
+        }
+        if DebugModeManager.isLoggingEnabled() {
+            let toDesc = result.toDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
+            let ccDesc = result.ccDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
+            let bccDesc = result.bccDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
+            BackgroundSyncLogger.logDebug("[AIService] \(label) PARSED: response=\(result.response?.prefix(60) ?? "nil") subject=\(result.subject?.prefix(40) ?? "nil") bodyLen=\(result.body?.count ?? 0) to=\(toDesc) cc=\(ccDesc) bcc=\(bccDesc)")
+        }
+        return result
+    }
+
+    /// THE run of a compose request, for the compose edit (`runComposeEditRequest`) and the chat
+    /// view field's compose-text request (`performComposeText`) alike: one Demo Mode call, the
+    /// request, and the answer's text. AI turned off while it runs gives nil, with no Demo Mode
+    /// call used; no answer throws `InlineEditFailure`. `label` names the request in debug logs.
+    func runComposeRequest(
+        _ request: CompletionsRequest, label: String,
+        onSSEEvent: BackendClient.SSEEventHandler? = nil, invocation: ToolInvocation = .noninteractive
+    ) async throws -> String? {
         // Demo Mode budget. One request = one count.
         let inDemo = await MainActor.run { DemoModeStore.shared.isActive }
         if inDemo {
@@ -335,7 +358,7 @@ extension AIService {
                 await MainActor.run { DemoModeStore.shared.refundCall() }
             }
             BackgroundSyncLogger.logDebug("[AIService] \(label): stopped — AI turned off")
-            return Self.inlineEditWithAIOff
+            return nil
         } catch {
             if inDemo, DemoModeStore.shouldRefund(for: error) {
                 await MainActor.run { DemoModeStore.shared.refundCall() }
@@ -351,19 +374,7 @@ extension AIService {
 
         BackgroundSyncLogger.logDebug("[AIService] \(label): raw response length=\(text.count)")
         BackgroundSyncLogger.logDebug("[AIService]   response preview: \(text.prefix(200))")
-
-        guard let result = Self.parseInlineEditResponse(text) else {
-            // Not the compose edit JSON: the edit failed, and the draft stays as it was.
-            BackgroundSyncLogger.logDebug("[AIService] \(label): response is not the compose edit JSON (\(text.count) chars)")
-            throw InlineEditFailure(message: "The edit could not be read. Please try again.")
-        }
-        if DebugModeManager.isLoggingEnabled() {
-            let toDesc = result.toDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
-            let ccDesc = result.ccDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
-            let bccDesc = result.bccDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
-            BackgroundSyncLogger.logDebug("[AIService] \(label) PARSED: response=\(result.response?.prefix(60) ?? "nil") subject=\(result.subject?.prefix(40) ?? "nil") bodyLen=\(result.body?.count ?? 0) to=\(toDesc) cc=\(ccDesc) bcc=\(bccDesc)")
-        }
-        return result
+        return text
     }
 
     /// Read a compose edit as the backend sends it to a client at the JSON protocol

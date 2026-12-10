@@ -8,7 +8,7 @@ import os
 import Testing
 @testable import TabMail
 
-/// The chat view's closed field's Send (ADR-IOS-114 decision 10, amended 2026-11-26), through
+/// The chat view's closed field's Send (ADR-IOS-114 decision 10, amended 2026-11-26 and 2026-12-09), through
 /// `ChatFieldCompose` with the compose-text request answered as the backend would.
 ///
 /// THE SYSTEM PROPERTIES pinned here:
@@ -21,9 +21,10 @@ import Testing
 ///     the Send came to.
 ///  4. Nothing written opens nothing: a failed request, an answer with no email, or a row that is
 ///     no longer the email shown (a UIDVALIDITY reset), which is never even asked about.
-///  5. The card goes to whom the field's reply goes: the suggestion's envelope, or only the people
-///     chosen in Reply to, with the changes the answer gives; it saves to a draft of its own. An
-///     own-only email's addresses stay on it only while the answer adds nobody else.
+///  5. The card goes to whom the field's reply goes, and no one else: the suggestion's envelope, or
+///     only the people chosen in Reply to; a new email to the people picked in the chat. The words
+///     are a message to those people, so a recipient change in the answer changes nothing ("Thanks,
+///     CC Priya" asks Sam to cc Priya). Each card saves to a draft of its own.
 @Suite("The closed field's words are the user's own message")
 @MainActor
 struct ChatFieldComposeTests {
@@ -85,20 +86,36 @@ struct ChatFieldComposeTests {
                        ctx: ToolContext(db: db, translator: MockChatIdTranslator(), router: router))
     }
 
-    nonisolated static func answer(
-        subject: String = "Re: Offsite", addTo: [[String: Any]] = [], addCc: [[String: Any]] = [], removeTo: [String] = []
-    ) -> InlineEditResult {
-        AIService.parseInlineEditResponse(ComposeEditJSON.make(
-            response: "Wrote it.", addTo: addTo, removeTo: removeTo, addCc: addCc, subject: subject, body: writtenBody,
-            textMessage: "Did my first test email come through?", changeCommand: alternative))!
+    /// The backend's answer, read by the app's one reader. `stray`: every recipient change a
+    /// compose edit can carry, which this answer never applies.
+    nonisolated static func answer(subject: String = "Re: Offsite", stray: Bool = false) -> ComposeTextResult {
+        AIService.parseComposeTextResponse(ComposeTextJSON.make(
+            subject: subject, body: writtenBody, textMessage: "Did my first test email come through?",
+            changeCommand: alternative, extra: stray ? ComposeTextJSON.strayRecipients : [:]))!
+    }
+
+    /// How the compose-text request answers.
+    enum Reply: Sendable {
+        case email(ComposeTextResult)
+        /// AI turned off: no email.
+        case aiOff
+        /// The request fails.
+        case fails
     }
 
     /// The field's compose, the request answered with `answer` (nil: it fails).
-    func compose(_ fixture: Fixture, asked: Asked, answer: InlineEditResult?) -> ChatFieldCompose {
+    func compose(_ fixture: Fixture, asked: Asked, answer: ComposeTextResult?) -> ChatFieldCompose {
+        compose(fixture, asked: asked, reply: answer.map(Reply.email) ?? .fails)
+    }
+
+    func compose(_ fixture: Fixture, asked: Asked, reply: Reply) -> ChatFieldCompose {
         ChatFieldCompose(context: fixture.ctx, composeText: { mode, words, subject, context in
             asked.add(.init(mode: mode, words: words, subject: subject, context: context))
-            if let answer { return answer }
-            throw InlineEditFailure(message: "The edit could not be read. Please try again.")
+            switch reply {
+            case .email(let answer): return answer
+            case .aiOff: return nil
+            case .fails: throw InlineEditFailure(message: "The email could not be read. Please try again.")
+            }
         })
     }
 
@@ -223,7 +240,7 @@ struct ChatFieldComposeTests {
     func failureOpensNothing(answersWithNoEmail: Bool) async throws {
         let fixture = try await fixture()
         let asked = Asked()
-        let compose = compose(fixture, asked: asked, answer: answersWithNoEmail ? AIService.inlineEditWithAIOff : nil)
+        let compose = compose(fixture, asked: asked, reply: answersWithNoEmail ? .aiOff : .fails)
         let hold = Hold()
         let invocation = invocation(fixture.header, fieldWritten: { hold.queuedAtHold.append(0) })
         let written = await compose.reply(Self.words, invocation: invocation)
@@ -335,33 +352,25 @@ struct ChatFieldComposeTests {
     /// What the card for one answer holds.
     struct Envelope: Sendable, CustomTestStringConvertible {
         let name: String
-        let answer: InlineEditResult
+        let answer: ComposeTextResult
         let subject: String
-        let to: [String]
-        let cc: [String]
-        let isReplyAll: Bool
         var testDescription: String { name }
     }
 
+    /// Every card goes to the suggestion's envelope, its kind as it is: a Reply All to both.
     nonisolated static let envelopes: [Envelope] = [
-        Envelope(name: "unchanged", answer: answer(), subject: "Re: Offsite",
-                 to: ["sender@example.com", "recipient@example.com"], cc: [], isReplyAll: true),
+        Envelope(name: "unchanged", answer: answer(), subject: "Re: Offsite"),
         // No subject from the model (blank): the card keeps the draft's "Re:" subject.
-        Envelope(name: "no subject", answer: answer(subject: ""), subject: "Re: Offsite",
-                 to: ["sender@example.com", "recipient@example.com"], cc: [], isReplyAll: true),
-        // A subject written with no recipient change: the card takes it, its people and kind as they are.
-        Envelope(name: "subject only", answer: answer(subject: "Plans for Friday"), subject: "Plans for Friday",
-                 to: ["sender@example.com", "recipient@example.com"], cc: [], isReplyAll: true),
-        Envelope(name: "added", answer: answer(addCc: [["name": "Pat", "email": "pat@example.com"]]), subject: "Re: Offsite",
-                 to: ["sender@example.com", "recipient@example.com"], cc: ["pat@example.com"], isReplyAll: true),
-        // Narrowed to one person: a plain reply, so the send records a reply on the original.
-        Envelope(name: "narrowed", answer: answer(removeTo: ["recipient@example.com"]), subject: "Re: Offsite",
-                 to: ["sender@example.com"], cc: [], isReplyAll: false),
-        Envelope(name: "To emptied", answer: answer(addCc: [["name": "Pat", "email": "pat@example.com"]], removeTo: ["*"]),
-                 subject: "Re: Offsite", to: [], cc: ["pat@example.com"], isReplyAll: false),
+        Envelope(name: "no subject", answer: answer(subject: ""), subject: "Re: Offsite"),
+        // A subject written: the card takes it, its people and kind as they are.
+        Envelope(name: "subject only", answer: answer(subject: "Plans for Friday"), subject: "Plans for Friday"),
+        // An answer carrying recipient changes ("Thanks, CC Priya"): none of them reaches the card.
+        Envelope(name: "stray recipient changes", answer: answer(stray: true), subject: "Re: Offsite"),
+        Envelope(name: "stray recipient changes, subject written", answer: answer(subject: "Plans for Friday", stray: true),
+                 subject: "Plans for Friday"),
     ]
 
-    @Test("The card goes to the suggestion's envelope with the changes the answer gives, on a draft of its own each time",
+    @Test("The card goes to the suggestion's envelope and no one else, whatever the answer holds, on a draft of its own each time",
           arguments: envelopes)
     func cardEnvelope(_ expected: Envelope) async throws {
         let fixture = try await fixture()
@@ -374,16 +383,29 @@ struct ChatFieldComposeTests {
             // Through the presenter every host uses.
             let view = card.composeView(account: nil, onOutcome: { _ in })
             #expect(view.prefillSubject == expected.subject)
-            #expect(RecipientEntry(view.prefillTo ?? []).addresses.map { $0.lowercased() } == expected.to)
-            #expect(RecipientEntry(view.prefillCc ?? []).addresses.map { $0.lowercased() } == expected.cc)
+            #expect(RecipientEntry(view.prefillTo ?? []).addresses.map { $0.lowercased() } == ["sender@example.com", "recipient@example.com"])
+            #expect(RecipientEntry(view.prefillCc ?? []).addresses.isEmpty)
             #expect(view.prefillBcc == [])
-            #expect(view.isReplyAll == expected.isReplyAll && card.isReplyAll == expected.isReplyAll)
+            #expect(view.isReplyAll && card.isReplyAll)
             keys.append(try #require(view.prefillDraftId))
             card.onOutcome(.cancelled)
             _ = await task.value
             fixture.router.resetComposeQueueForTesting()
         }
         #expect(Set(keys).count == 2, "each card has its own draft: \(keys)")
+    }
+
+    @Test("Only the people chosen in Reply to, whatever recipient changes the answer holds: a plain reply to them")
+    func onlyToIgnoresStrayRecipients() async throws {
+        let fixture = try await fixture()
+        let compose = compose(fixture, asked: Asked(), answer: Self.answer(stray: true))
+        let invocation = invocation(fixture.header, onlyTo: ["sender@example.com"])
+        let task = Task { @MainActor in await compose.reply(Self.words, invocation: invocation) }
+        let card = try #require(await waitForCard(fixture.router))
+        #expect(RecipientEntry(card.to).addresses.map { $0.lowercased() } == ["sender@example.com"])
+        #expect(card.cc.isEmpty && card.bcc.isEmpty && !card.isReplyAll)
+        card.onOutcome(.cancelled)
+        _ = await task.value
     }
 
     @Test("A Reply-To that is the user's own address with an outside Cc: the request's draft keeps To empty, never refilled")
@@ -406,42 +428,13 @@ struct ChatFieldComposeTests {
         #expect(card?.to == [] && card?.cc == ["pat@example.com"])
     }
 
-    /// One answer on the field's reply to an own-only email, and the card it opens.
-    struct OwnOnly: Sendable, CustomTestStringConvertible {
-        let name: String
-        let onlyTo: [String]?
-        let answer: InlineEditResult
-        let to: [String]
-        let cc: [String]
-        let isReplyAll: Bool
-        /// The subject the card opens with: the one the answer wrote.
-        var subject = "Re: Offsite"
-        var testDescription: String { name }
-    }
-
-    nonisolated static let ownOnly: [OwnOnly] = [
-        OwnOnly(name: "the words add someone else to To, under a subject they wrote", onlyTo: nil,
-                answer: answer(subject: "Plans for Friday", addTo: [["name": "Bob", "email": "bob@example.com"]]),
-                to: ["bob@example.com"], cc: [], isReplyAll: true, subject: "Plans for Friday"),
-        OwnOnly(name: "the words add someone else to Cc", onlyTo: nil,
-                answer: answer(addCc: [["name": "Bob", "email": "bob@example.com"]]),
-                to: [], cc: ["bob@example.com"], isReplyAll: true),
-        // Controls: with nobody else added, the user's own addresses are the reply's audience; and
-        // the people the user chose in Reply to stay as chosen when someone is added.
-        OwnOnly(name: "no change", onlyTo: nil, answer: answer(),
-                to: ["b@example.com", "test@example.com"], cc: [], isReplyAll: true),
-        OwnOnly(name: "chosen in Reply to, then someone else added", onlyTo: ["b@example.com"],
-                answer: answer(addTo: [["name": "Bob", "email": "bob@example.com"]]),
-                to: ["b@example.com", "bob@example.com"], cc: [], isReplyAll: false),
-    ]
-
     /// The user forwards an email from their other account (b@) to this one and writes in the field
     /// on the copy this account received. Its Reply All holds nobody, so the field's reply goes to
-    /// b@, then this account (`ChatThread.replyAllAudience`). Once the words add someone else, the
-    /// card opens to them alone: the person added is never shown the user's other addresses.
-    @Test("An own-only email's field reply keeps the user's addresses only while nobody else is added",
-          arguments: ownOnly)
-    func ownOnlyFallbackWithTheWordsChange(_ expected: OwnOnly) async throws {
+    /// b@, then this account (`ChatThread.replyAllAudience`), and stays so: an answer carrying a
+    /// recipient change adds nobody who would be shown the user's other addresses.
+    @Test("An own-only email's field reply goes to the user's own addresses, whatever recipient changes the answer holds",
+          arguments: [false, true])
+    func ownOnlyKeepsItsAudience(stray: Bool) async throws {
         let fixture = try await fixture()
         try TestDatabase.insertAccount(fixture.db, id: "acc2", email: "b@example.com")
         try await fixture.db.write { db in
@@ -449,31 +442,32 @@ struct ChatFieldComposeTests {
                            arguments: [fixture.header.id])
         }
         let email = try await row(fixture.db, fixture.header.id)
-        let compose = compose(fixture, asked: Asked(), answer: expected.answer)
-        let invocation = invocation(email, onlyTo: expected.onlyTo)
+        let compose = compose(fixture, asked: Asked(), answer: Self.answer(stray: stray))
+        let invocation = invocation(email)
         let task = Task { @MainActor in await compose.reply(Self.words, invocation: invocation) }
         let card = try #require(await waitForCard(fixture.router))
         let to = RecipientEntry(card.to).addresses.map { $0.lowercased() }
         let cc = RecipientEntry(card.cc).addresses.map { $0.lowercased() }
-        #expect(to == expected.to && cc == expected.cc && card.bcc.isEmpty, "To \(to), Cc \(cc), Bcc \(card.bcc)")
-        #expect(card.isReplyAll == expected.isReplyAll)
-        #expect(card.subject == expected.subject)
+        #expect(to == ["b@example.com", "test@example.com"] && cc.isEmpty && card.bcc.isEmpty, "To \(to), Cc \(cc), Bcc \(card.bcc)")
+        #expect(card.isReplyAll)
         card.onOutcome(.cancelled)
         _ = await task.value
     }
 
     // MARK: - A new email's chat
 
-    @Test("A new email: the words written into a new email to the people picked, from the account bound, under the chat's subject or the one written",
+    @Test("A new email: the words written into a new email to the people picked and no one else, from the account bound, under the chat's subject or the one written",
           arguments: ["", "Friday plans"])
     func newEmailWritesTheWords(subject: String) async throws {
         let fixture = try await fixture()
         try TestDatabase.insertAccount(fixture.db, id: "acc2", email: "second@example.com")
         let asked = Asked()
-        let written = ComposeEditJSON.make(
-            response: "Wrote it.", subject: subject.isEmpty ? "Quick question" : subject, body: Self.writtenBody,
-            textMessage: "Did my first test email come through?", changeCommand: Self.alternative)
-        let compose = compose(fixture, asked: asked, answer: AIService.parseInlineEditResponse(written))
+        // The answer carries recipient changes too: the card still goes to the people picked alone.
+        let written = ComposeTextJSON.make(
+            subject: subject.isEmpty ? "Quick question" : subject, body: Self.writtenBody,
+            textMessage: "Did my first test email come through?", changeCommand: Self.alternative,
+            extra: ComposeTextJSON.strayRecipients)
+        let compose = compose(fixture, asked: asked, answer: AIService.parseComposeTextResponse(written))
         let origin = ComposeOrigin(sessionKey: "new:chat", screen: .chat, fromAccountId: "acc2")
         let host = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [origin.sessionKey])
         let hold = Hold()
@@ -491,6 +485,7 @@ struct ChatFieldComposeTests {
         #expect(call.context.toRecipients == ["pat@example.com"] && call.context.toDisplayNames["pat@example.com"] == "Pat Lee")
         #expect(call.context.bodyText.isEmpty && call.context.relatedSubject.isEmpty, "no email")
         #expect(card.mode == .compose && card.replyTo == nil && card.to == ["Pat Lee <pat@example.com>"])
+        #expect(card.cc.isEmpty && card.bcc.isEmpty, "no recipient change from the answer")
         #expect(card.subject == (subject.isEmpty ? "Quick question" : subject))
         #expect(card.suggestion == ReplyResult(body: Self.writtenBody, textMessage: Self.words, changeCommand: Self.alternative))
         #expect(card.fromAccountId == "acc2")
@@ -502,7 +497,7 @@ struct ChatFieldComposeTests {
     func newEmailFailureOpensNothing(answersWithNoEmail: Bool) async throws {
         let fixture = try await fixture()
         let asked = Asked()
-        let compose = compose(fixture, asked: asked, answer: answersWithNoEmail ? AIService.inlineEditWithAIOff : nil)
+        let compose = compose(fixture, asked: asked, reply: answersWithNoEmail ? .aiOff : .fails)
         let hold = Hold()
         let invocation = ToolInvocation(
             composeOrigin: ComposeOrigin(sessionKey: "new:chat", screen: .chat), fieldWritten: { hold.queuedAtHold.append(0) })

@@ -806,12 +806,30 @@ same AI result, kept as long as the email itself is shown.
      `text_new` in a new email's chat (`ComposeTextMode`). The thread modes carry that email
      (`message` and `quotes_section` from `EmailFilter.splitMessageAndQuotes`, and its date,
      subject and people); every mode carries the sender's name, the user's composition prompt and
-     knowledge base, the time, the subject and the draft's recipients by role. The answer is the
-     compose edit JSON, read by the code every compose edit uses
-     (`AIService.runComposeEditRequest`, shared with `performInlineEdit`;
-     `parseInlineEditResponse`): recipient changes apply only when the answer gives them
-     (`ChatFieldCompose.envelope`), a thread's subject stays, a new email takes the chat's subject
-     or the one written.
+     knowledge base, the time, the subject and the draft's recipients by role. A thread's subject
+     stays, a new email takes the chat's subject or the one written.
+     *Superseded 2026-12-09 (the next amendment):* "The answer is the compose edit JSON, read by the
+     code every compose edit uses (`AIService.runComposeEditRequest`, shared with
+     `performInlineEdit`; `parseInlineEditResponse`): recipient changes apply only when the answer
+     gives them (`ChatFieldCompose.envelope`)."
+     *Amended 2026-12-09 (owner: in the text message compose, recipients never change; "Thanks, CC
+     Priya" becomes something like "Thanks for letting me know. Can you CC Priya?"; "No tools, fix
+     the form, but benchmark so that the system prompt is clear enough that the agent never even
+     requests it or tries to do it"):* the words are a text message TO the people of the email,
+     never an instruction to the app, so they never change who it goes to. The request stays
+     one-shot with no tools. Its answer is the email alone, `{subject, body, text_message,
+     change_command}` (backend `compose_text` schema, no recipient field, its prompt saying the
+     recipients cannot change and a name to copy, add or drop is a request to these people), read
+     by its own reader (`AIService.parseComposeTextResponse`, `ComposeTextResult`, which has no
+     recipient fields; any other key, a stray recipient change included, is ignored) over the
+     shared run (`AIService.runComposeRequest`). The card goes to the suggestion's envelope, or the
+     people chosen in Reply to, or for a new email the people picked in the chat, and no one else;
+     `ChatFieldCompose.envelope` is deleted. The agent (the open panel) still changes recipients
+     when asked. A behaviour bench on Sam's thread ("Thanks, CC Priya", "drop Chris", "add Dana
+     here") went from 28/30 runs changing recipients on the compose edit form to 0/30, every body
+     asking Sam (backend#267). Tests: `ComposeTextRequestTests.strayRecipientsAreIgnored`,
+     `ChatFieldComposeTests.cardEnvelope` (stray recipient changes), `onlyToIgnoresStrayRecipients`,
+     `ownOnlyKeepsItsAudience`, `newEmailWritesTheWords`.
      *Amended 2026-11-26 (on the simulator: "it starts pulsing too quickly ...
      so that it doesn't seem like blinking. perhaps make it pulse a bit less strongly. also,
      shouldn't writing your email be at where the "sent" is? aligned more with the bubble?"):* the
@@ -856,7 +874,7 @@ same AI result, kept as long as the email itself is shown.
      is held until the card's send shows.
    Tests: `ComposeTextRequestTests` (the request's variables per mode, no tools, the words
    verbatim), `ChatFieldComposeTests` (each mode, the hold before the card, the text version,
-   nothing stored, a failure or a changed email opens nothing, Reply to and recipient changes),
+   nothing stored, a failure or a changed email opens nothing, Reply to, and no recipient change from the answer),
    `AISettingAppliesToEveryRequestTests` (compose text with AI off), `ChatReplyFieldTests` (the
    placeholder, the alternative line, `ChatFieldMessage`), `ChatNewThreadTests`.
    **The AI Reply shows only while the field holds no words of the user's, and never on the user's

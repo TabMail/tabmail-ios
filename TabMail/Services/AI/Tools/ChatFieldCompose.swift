@@ -5,9 +5,10 @@
 import Foundation
 import GRDB
 
-/// Send in the chat view's closed field (ADR-IOS-114 decision 10, amended 2026-11-26): the words,
-/// typed or said, are the user's own message, never a request to the agent and never an edit
-/// instruction. The email that says them is written by the compose-text request
+/// Send in the chat view's closed field (ADR-IOS-114 decision 10, amended 2026-11-26 and
+/// 2026-12-09): the words, typed or said, are the user's own message to the people of the email,
+/// never a request to the agent and never an edit instruction, so they never change who the email
+/// goes to. The email that says them is written by the compose-text request
 /// (`AIService.performComposeText`), the user's bubble having gone up with the words at once; once
 /// written, the bubble stays to be read (`ToolInvocation.fieldWritten`) and the compose card opens
 /// with the email, its text version the words themselves. Nothing is stored: the AI Suggestion the
@@ -18,7 +19,7 @@ struct ChatFieldCompose: Sendable {
     /// Tests answer it as the backend would (precedent: `ToolContext`'s injected database).
     typealias ComposeText = @Sendable (
         _ mode: ComposeTextMode, _ words: String, _ subject: String, _ context: ComposeEditContext
-    ) async throws -> InlineEditResult
+    ) async throws -> ComposeTextResult?
     private let composeText: ComposeText
 
     init(context: ToolContext? = nil, composeText: ComposeText? = nil) {
@@ -80,8 +81,8 @@ struct ChatFieldCompose: Sendable {
     /// it to someone else, a follow-up to the same people when it is the user's own
     /// (`ComposeTextMode.thread`). It goes to whom the field's reply goes as it was sent: everyone on
     /// that email (the AI Suggestion's envelope, `ChatReplyCompose.suggestionEnvelope`), or only the
-    /// people chosen in Reply to (`ChatReplyCompose.onlyTo`); a change the words clearly ask for
-    /// applies by the one step the reply tool shares (`ChatReplyCompose.applying`). The card saves to a draft of its
+    /// people chosen in Reply to (`ChatReplyCompose.onlyTo`), and no one else: the answer carries no
+    /// recipient change. The card saves to a draft of its
     /// own, as every chat card does, never over a reply draft already saved for this email.
     ///
     /// The row the field showed is bound to the email it showed: a UIDVALIDITY reset can seat another
@@ -117,7 +118,8 @@ struct ChatFieldCompose: Sendable {
         guard let written = await write(words, mode: mode, subject: start.subject, context: context) else {
             return .failed("the reply could not be written; nothing was done")
         }
-        let envelope = Self.envelope(start, after: written.result, accounts: shown.accounts)
+        // The people stay as they started; only a subject the model wrote replaces the start's.
+        let envelope = start.with(subject: written.result.subject ?? start.subject)
         await held(invocation)
         let outcome = await ctx.router.enqueueComposeAndAwaitOutcome(fieldWordsKey: invocation.fieldWordsKey) { onOutcome, state in
             AgentToolRouter.ComposeRequest(
@@ -130,19 +132,6 @@ struct ChatFieldCompose: Sendable {
                 onOutcome: onOutcome, outcomeState: state)
         }
         return .card(outcome)
-    }
-
-    /// The draft `start` after the email written: its recipient changes applied by the one step the
-    /// reply tool shares (`ChatReplyCompose.applying`, with the user's `accounts`), and a subject it wrote in
-    /// place of the start's (none, the model's blank subject, keeps the start's). With no recipient
-    /// change the envelope keeps its kind as it is.
-    static func envelope(_ start: ChatReplyCompose, after result: InlineEditResult, accounts: [Account]) -> ChatReplyCompose {
-        let subject = result.subject ?? start.subject
-        guard result.toDelta != nil || result.ccDelta != nil || result.bccDelta != nil else {
-            return start.with(subject: subject)
-        }
-        return start.applying(
-            to: result.toDelta, cc: result.ccDelta, bcc: result.bccDelta, subject: subject, accounts: accounts)
     }
 
     // MARK: - A new email's chat
@@ -182,7 +171,7 @@ struct ChatFieldCompose: Sendable {
     /// The request's answer and the email it wrote: its body, the words as its text version (the
     /// bubble the user sent, so the chat shows the sent email as exactly that), and its alternative.
     private struct WrittenEmail {
-        let result: InlineEditResult
+        let result: ComposeTextResult
         let email: ReplyResult
     }
 
@@ -190,16 +179,17 @@ struct ChatFieldCompose: Sendable {
     private func write(
         _ words: String, mode: ComposeTextMode, subject: String, context: ComposeEditContext
     ) async -> WrittenEmail? {
-        let result: InlineEditResult
+        let answer: ComposeTextResult?
         do {
-            result = try await composeText(mode, words, subject, context)
+            answer = try await composeText(mode, words, subject, context)
         } catch {
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ChatFieldCompose] \(mode.rawValue) failed: \(error)")
             }
             return nil
         }
-        guard let body = result.body else { return nil }
+        guard let result = answer else { return nil }
+        let body = result.body
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ChatFieldCompose] \(mode.rawValue) wrote bodyLen=\(body.count) alt=\(result.changeCommand != nil)")
         }

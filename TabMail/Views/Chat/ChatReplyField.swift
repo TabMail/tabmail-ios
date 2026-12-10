@@ -469,7 +469,8 @@ struct ChatReplyCompose: Equatable {
     /// The envelope with a recipient change applied by the card's own operation
     /// (`Recipients.applying`) and `subject`, its kind following the final audience
     /// (`with(recipients:subject:)`): the one step with which the agent's reply tool
-    /// (`EmailReplyTool.reply`) and the field's Send (`ChatFieldCompose.reply`) apply a change.
+    /// (`EmailReplyTool.reply`) applies a change. The field's Send (`ChatFieldCompose.reply`) never
+    /// changes recipients.
     /// An own-only email's audience (`ChatThread.replyAllAudience`: the user's own addresses, when
     /// its Reply All holds nobody else) stays through a change only while the change adds nobody
     /// else: a change that adds anyone who is not one of the user's addresses (`accounts`), an entry
