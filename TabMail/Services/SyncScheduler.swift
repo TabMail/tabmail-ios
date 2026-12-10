@@ -251,6 +251,9 @@ final class SyncScheduler {
     var applicationStateForTesting: UIApplication.State?
     var foregroundReadinessHook: (@MainActor @Sendable () async -> Bool)?
     var stageTwoHook: (@MainActor @Sendable (_ trigger: String) async -> Void)?
+    /// When set, `startImapIdle`'s task awaits it before reading the accounts,
+    /// so a test can let `stopPolling` land between the start and the IDLE starts.
+    var idleAccountsReadHook: (@MainActor @Sendable () async -> Void)?
     /// When set, a foreground start (`startForegroundPolling`) and the IDLE
     /// start and stop offer each piece of work to the test first ("staged merge",
     /// "mirrors", "stage 1", "push", "poll", "background tasks",
@@ -839,6 +842,9 @@ final class SyncScheduler {
         // 27's Swift warns when the `[weak self]` IDLE handler below differs
         // from an outer capture that is only implicit.
         Task { [self] in
+            #if DEBUG
+            if let idleAccountsReadHook { await idleAccountsReadHook() }
+            #endif
             let accounts: [Account]
             do {
                 accounts = try await AppDatabase.dbPool.read { db in
@@ -876,16 +882,27 @@ final class SyncScheduler {
     /// account added after the last was removed, a reconnect after a re-sign-in
     /// or a settings change) does not wait for the next return to the app for
     /// its IDLE (sync timing promise 6). A connect in the background (no timer)
-    /// starts nothing. A provider whose IDLE already runs keeps its one IDLE
-    /// connection (`IMAPProvider.launchIdleConnection`).
+    /// starts nothing (`startIdle(for:)` checks). A provider whose IDLE already
+    /// runs keeps its one IDLE connection (`IMAPProvider.launchIdleConnection`).
     func accountConnected(_ account: Account) async {
-        guard timer != nil else { return }
         await startIdle(for: account)
     }
 
-    /// Starts IDLE on the account's provider when it is an IMAP one.
+    /// Starts IDLE on the account's provider when it is an IMAP one, only while
+    /// foreground polling is on. The check sits here, after the provider lookup's
+    /// await and just before the start, because both callers can be overtaken by
+    /// `stopPolling`: `startImapIdle`'s task reads the accounts and loops over
+    /// them after `startForegroundPolling` returns, so the app can leave in
+    /// between. Without it that task started IDLE in the background, on the
+    /// accounts it read, one added after the app left included. A stop that lands
+    /// after the check still reaches the provider after this start: the start's
+    /// call to the provider actor is made in this same main-actor turn, and the
+    /// stop's `stopIdle` only after its own account read and provider lookup.
+    /// `stopIdle` clears `idleEnabled`, so a launch still connecting is refused
+    /// at its claim (`IMAPProvider.claimIdleServerSlot`).
     private func startIdle(for account: Account) async {
         guard let provider = await manager.provider(for: account) as? IMAPProvider else { return }
+        guard timer != nil else { return }
         guard !testTakes("IDLE \(account.id)") else { return }
         // Sync trigger: an IDLE event's read gives an account another pass
         // holds a follow-up flag, never a wait. Siblings: silent push, the
