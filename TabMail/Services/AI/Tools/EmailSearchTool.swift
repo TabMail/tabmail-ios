@@ -128,6 +128,8 @@ struct EmailSearchTool: AgentTool, Sendable {
             var lines: [String] = []
             lines.append("unique_id: \(numericId)")
 
+            // The match marks are dropped: the output is JSON, which would send them as escape text.
+            let snippet = SearchSnippet.plain(hit.snippet)
             if let header {
                 lines.append("date: \(ToolFormatters.formatDate(header.date))")
                 lines.append("from: \(ToolFormatters.formatFrom(header))")
@@ -136,14 +138,14 @@ struct EmailSearchTool: AgentTool, Sendable {
                 lines.append("currently_tagged_for: \(header.actionTag?.rawValue ?? "")")
                 lines.append("replied: \(header.isReplied ? "yes" : "no")")
                 // TB formatMailList: search results use FTS snippet, not blurb/todos
-                if !hit.snippet.trimmingCharacters(in: .whitespaces).isEmpty {
-                    lines.append("search snippet: \(hit.snippet)")
+                if !snippet.trimmingCharacters(in: .whitespaces).isEmpty {
+                    lines.append("search snippet: \(snippet)")
                 }
             } else {
                 // Fallback to FTS data when header missing
                 let date = Date(timeIntervalSince1970: Double(hit.dateMs) / 1000)
                 lines.append("date: \(ToolFormatters.formatDate(date))")
-                lines.append("search snippet: \(hit.snippet)")
+                lines.append("search snippet: \(snippet)")
             }
 
             blocks.append(lines.joined(separator: "\n\n"))

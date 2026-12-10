@@ -202,6 +202,29 @@ struct MemorySearchToolTests {
     /// A blank query is no query, for its pages too: page one asked with a
     /// line break and later pages with no query come from the one listing,
     /// every turn once, a turn written between pages left out.
+    /// A query's hit carries match marks from the index; the tool sends its snippet without them, raw or escaped.
+    @Test("A query's snippet is sent without its match marks")
+    func querySnippetIsSentPlain() async throws {
+        let (memPool, memDir) = try await installMemoryIndex()
+        defer { Task { await cleanupMemoryIndex(pool: memPool, dir: memDir) } }
+        await MemoryIndex.shared.indexTurn(chatHistoryId: "k1", sessionId: "s1", role: "user", dateMs: noonUTCThreeDaysAgo(),
+                                           text: "Plan [draft] kinkajou")
+        let hits = await MemoryIndex.shared.search(query: "kinkajou", limit: 10, demoActive: false)
+        let snippets = hits.map(\.snippet)
+        let marked = "Plan [draft] \(SearchConfig.snippetMarkOpen)kinkajou\(SearchConfig.snippetMarkClose)"
+        #expect(snippets == [marked])
+
+        await MemorySearchCache.shared.reset()
+        let output = try await makeTool().execute(arguments: ["query": .string("kinkajou")])
+        let data = try #require(output.data(using: .utf8))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let results = try #require(object["results"] as? String)
+        let lines = results.components(separatedBy: "\n").filter { !$0.hasPrefix("1. [timestamp:") }
+        #expect(lines == ["Plan [draft] kinkajou"])
+        #expect(!output.contains("\\u0001"))
+        #expect(!output.contains("\\u0002"))
+    }
+
     @Test("A blank query and no query page one listing", arguments: ["\n", "\r\n", " \t\n"])
     func blankQueryPagesTheOneListing(blank: String) async throws {
         let (memPool, memDir) = try await installMemoryIndex()

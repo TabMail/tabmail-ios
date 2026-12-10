@@ -2278,7 +2278,7 @@ actor SearchIndex {
                 let table = ftsTableName(year: year)
                 var sq = """
                     SELECT fts.rowid, meta.headerId, fts.msgId, meta.dateMs,
-                        snippet(\(table), -1, '[', ']', '\u{2026}', \(SearchConfig.snippetTokens)) AS snippet,
+                        snippet(\(table), -1, '\(SearchConfig.snippetMarkOpen)', '\(SearchConfig.snippetMarkClose)', '\u{2026}', \(SearchConfig.snippetTokens)) AS snippet,
                         bm25(\(table), \(SearchConfig.bm25Weights)) AS rank
                     FROM \(table) fts
                     JOIN message_meta meta ON fts.rowid = meta.rowid
@@ -2479,7 +2479,7 @@ actor SearchIndex {
             // returned text is the text the one-phase query produced.
             let sql = """
                 SELECT rowid AS ftsRowid,
-                    snippet(\(table), -1, '[', ']', '\u{2026}', \(SearchConfig.snippetTokens)) AS snippet
+                    snippet(\(table), -1, '\(SearchConfig.snippetMarkOpen)', '\(SearchConfig.snippetMarkClose)', '\u{2026}', \(SearchConfig.snippetTokens)) AS snippet
                 FROM \(table)
                 WHERE \(table) MATCH ? AND rowid IN (\(placeholders))
                 """

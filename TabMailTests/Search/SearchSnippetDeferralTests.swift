@@ -125,7 +125,7 @@ struct SearchSnippetDeferralTests {
                 #expect(!result.snippet.contains(marker(other)),
                         "row \(result.contentKey.rawValue) got row \(other)'s snippet: \(result.snippet)")
             }
-            #expect(result.snippet.contains("[") && result.snippet.contains("]"),
+            #expect(result.snippet.contains(SearchConfig.snippetMarkOpen) && result.snippet.contains(SearchConfig.snippetMarkClose),
                     "highlight delimiters were dropped: \(result.snippet)")
         }
     }
