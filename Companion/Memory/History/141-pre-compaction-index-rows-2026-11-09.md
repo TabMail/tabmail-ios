@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 # Pre-compaction index rows (2026-11-09)
 
 **Status:** Historical (preserved source text) · **Routed:** 2026-11-09 `companion-compact` · **Source:** `tabmail-ios/PROJECT_MEMORY.md` at `6597c3a7`
@@ -295,3 +296,4 @@ from this directory. The linked detail files are unchanged, and none of the 91 f
 ```
 
 <!-- END VERBATIM LINES 186-186 -->
+<!-- preserved-block-end -->

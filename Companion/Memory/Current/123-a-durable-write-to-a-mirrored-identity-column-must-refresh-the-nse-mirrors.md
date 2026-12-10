@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 ## A durable write to a mirrored identity column must refresh the NSE identity mirrors (2026-09-02)
 
 **The invariant.** The notification service extension cannot read the main GRDB database. Two App
@@ -428,3 +429,4 @@ requiring a refresh.
   — the other half of "the extension addresses accounts by data the main app mirrored".
 - `ADR-IOS-041` — why the extension's staging database is a separate non-WAL shared file, i.e. why
   it cannot simply read the main database and make these mirrors unnecessary.
+<!-- preserved-block-end -->

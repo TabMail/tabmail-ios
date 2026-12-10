@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 # Pre-compaction catalog bullets — `DECISIONS.md` v3 records
 
 **Status:** Historical (preserved source text) · **Routed:** 2026-08-13 `companion-compact` ·
@@ -43,3 +44,4 @@ bytes exactly rather than rewriting the paths to suit this directory (`MIS-IOS-0
 ```
 
 <!-- END VERBATIM BULLET ADR-IOS-077 -->
+<!-- preserved-block-end -->

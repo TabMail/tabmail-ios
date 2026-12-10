@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 ## Retained inline — no byte-identical routed twin
 
 Everything below is kept **verbatim** because its `Companion/Decisions/` twin is not byte-identical
@@ -5,3 +6,4 @@ Everything below is kept **verbatim** because its `Companion/Decisions/` twin is
 are the compaction drift list: check the routed twin before editing one.
 
 
+<!-- preserved-block-end -->

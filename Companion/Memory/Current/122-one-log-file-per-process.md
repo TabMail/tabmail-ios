@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 ## The main app writes ONE persistent log file, and the NSE writes ONE — never a new file per subsystem (issue #83, 2026-08-25)
 
 **The rule.** A new persistent diagnostic channel is a new `AppLogChannel` case and a tag. It is
@@ -417,3 +418,4 @@ destination and their reader moved. Citations are by quoted phrase, not line num
 further routed file cites a per-subsystem log file, or a future change moves `tabmail.log` itself.
 It does **not** cover `Companion/Memory/History/` or `Companion/Process/History/`, which are
 snapshots and are supposed to read as of their date.
+<!-- preserved-block-end -->

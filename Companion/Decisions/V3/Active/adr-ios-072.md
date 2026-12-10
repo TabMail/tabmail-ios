@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 ## ADR-IOS-072: Content Is Addressed by the Message It Belongs To, Never by the Slot It Occupies
 
 **Date:** 2026-08-02
@@ -110,3 +111,4 @@ BLESSED the old drop-silently behaviour**, with an unregistered control in every
 **Relates:** ADR-IOS-068 §7 (the two keying schemes), ADR-IOS-050 (`bodyComplete` is the FTS-indexed
 truth), ADR-IOS-047, ADR-IOS-070 (066's disposition), global `CLAUDE.md` rule 11 (never truncate
 user content), migration `v79`.
+<!-- preserved-block-end -->

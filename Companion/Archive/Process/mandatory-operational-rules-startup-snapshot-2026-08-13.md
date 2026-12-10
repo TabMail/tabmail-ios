@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 # Mandatory operational-rules startup snapshot — 2026-08-13
 
 > Routed from `CLAUDE.md` on 2026-08-13. The fenced block is the former startup block, preserved byte-for-byte and in order. `CLAUDE.md` retains a keyword-bearing route to every authoritative rule; fencing keeps the snapshot's old root-relative links inert at this deeper path.
@@ -99,3 +100,4 @@ See **ADR-IOS-019** in `DECISIONS.md` for full architectural context.
 
 ---
 ```
+<!-- preserved-block-end -->

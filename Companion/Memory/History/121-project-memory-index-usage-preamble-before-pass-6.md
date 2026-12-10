@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 # `PROJECT_MEMORY.md` index-usage preamble before companion-compact pass 6
 
 Routed byte-for-byte from `744977a6d:PROJECT_MEMORY.md` lines 9–17 on 2026-08-21. The compact index
@@ -17,3 +18,4 @@ Current entries govern; Historical entries preserve evidence but never override 
 
 ```
 <!-- END VERBATIM LINES 9-17 (pass 6) -->
+<!-- preserved-block-end -->

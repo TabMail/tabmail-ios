@@ -195,7 +195,8 @@ There are **two** pinning conventions in this tree, and the required repair is o
 | manifest | hashes | on amendment |
 |---|---|---|
 | `Companion/{Memory,Decisions}/manifest.tsv` | `exact_body` — wrapper **stripped** | **NEVER re-pin.** The row also asserts `preserved_body == source.lines[start..end]` and the concatenation must reproduce `v1.6.38:PROJECT_MEMORY.md` / `DECISIONS.md`. Re-pinning the sha just moves the abort to `source-range mismatch`. Prepend a wrapper — the only legal repair. |
-| `Companion/{Memory,Decisions}/ported-manifest.tsv`, `Companion/**/amendments-manifest.tsv`, `Companion/Decisions/V3/manifest.tsv` | the **raw** file, wrapper included | **Re-pin.** These pin provenance, not a reconstruction; six ported files already carry wrappers *inside* their hash. |
+| `Companion/{Memory,Decisions}/ported-manifest.tsv` | the **raw** file, wrapper included | **Re-pin.** These pin provenance, not a reconstruction; six ported files already carry wrappers *inside* their hash. |
+| `Companion/{Process,Memory,Rules}/amendments-manifest.tsv`, `Companion/Decisions/V3/manifest.tsv` (since 2026-12-10) | the text between the `<!-- preserved-block-begin -->` and `<!-- preserved-block-end -->` lines (`sha256_preserved_block`); a `provenance` row checks only that its file exists | **Edit outside the markers; never re-pin for an amendment.** A current note or dated addendum goes above the begin line or below the end line. Only a deliberate change to the preserved text itself re-pins its row. |
 
 ⚠️ **I nearly "fixed" that as a bug.** `verify_ported_decisions` hashes the raw `body` while calling
 `exact_body(body)` on the very next line for its ADR-id scan — which reads exactly like an oversight. It is
@@ -204,9 +205,11 @@ hash, so applying `exact_body` there would have broken six green rows. **The reg
 "does any row this change touches already depend on the current behaviour?" — is what caught it, and it
 cost one command.** A consistency argument about two lines of code is not evidence about the data.
 
-Also note `Companion/Decisions/V3/manifest.tsv` and `Companion/Memory/amendments-manifest.tsv` are
-**tracked, documented in `Companion/README.md`, and read by NO verifier.** Their drift is invisible to
-`verify` by construction; only this entry's sweep sees it.
+Also note `Companion/Decisions/V3/manifest.tsv` and `Companion/Memory/amendments-manifest.tsv` were
+**tracked, documented in `Companion/README.md`, and read by NO verifier.** Their drift was invisible to
+`verify` by construction; only this entry's sweep saw it. Since 2026-12-10 `verify` and `verify-commit`
+check them and the Process and Rules amendments manifests (`verify_preserved_blocks`); the rows edited
+before that are `provenance` rows.
 
 ## Instance 4 (2026-08-08) — byte-faithful routing preserved a broken root-relative link
 

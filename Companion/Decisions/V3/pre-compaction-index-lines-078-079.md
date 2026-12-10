@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 # Pre-compaction catalog bullets — ADR-IOS-078 and ADR-IOS-079
 
 **Status:** Historical (preserved source text) · **Routed:** 2026-08-28 `companion-compact` ·
@@ -30,3 +31,4 @@ ignores links inside code fences, preserving the source bytes without rewriting 
 ```
 
 <!-- END VERBATIM BULLET ADR-IOS-079 -->
+<!-- preserved-block-end -->
