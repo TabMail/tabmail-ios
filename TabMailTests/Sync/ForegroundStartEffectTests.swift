@@ -314,6 +314,7 @@ struct ForegroundStartEffectTests {
             let before = try await world.addAccount(connect: true)
             await settle()
             let gate = IdleReadGate()
+            defer { gate.release() }
             world.scheduler.idleAccountsReadHook = { await gate.hold() }
 
             let state = ScreenState(accounts: 1)
@@ -337,6 +338,58 @@ struct ForegroundStartEffectTests {
             #expect(idleBefore == 0, "the start's IDLE task started IDLE after the app left")
             let idleAfter = world.idleStarts(after)
             #expect(idleAfter == 0, "the start's IDLE task started IDLE for an account connected after the app left")
+        }
+    }
+
+    @Test("A start whose IDLE task is held and then released while polling is still on starts IDLE (the control for the test above)")
+    func heldIdleTaskReleasedWhileOn() async throws {
+        try await withWorld { world in
+            let before = try await world.addAccount(connect: true)
+            await settle()
+            let gate = IdleReadGate()
+            defer { gate.release() }
+            world.scheduler.idleAccountsReadHook = { await gate.hold() }
+
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let held = await eventually { world.count("poll") == 1 && gate.isHolding }
+            try #require(held, "precondition: the start ran and its IDLE task waits before its account read")
+            #expect(world.idleStarts(before) == 0, "precondition: no IDLE start while the task waits")
+
+            gate.release()
+            let started = await eventually { world.idleStarts(before) == 1 }
+            #expect(started, "released with polling on, the start's IDLE task started IDLE")
+        }
+    }
+
+    @Test("A hand-off that passed its check while polling was on starts no IDLE when the app leaves during its provider lookup", arguments: [true, false])
+    func handOffOvertakenByStop(stops: Bool) async throws {
+        try await withWorld { world in
+            // Connected while polling is off: the start's own IDLE task gives it its one start.
+            let account = try await world.addAccount(connect: true)
+            await settle()
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let started = await eventually { world.count("poll") == 1 && world.idleStarts(account) == 1 }
+            try #require(started, "precondition: the start gave the account its IDLE")
+
+            // The hand-off passes its own check, then waits on the provider lookup;
+            // the yield lets it reach that wait before the app leaves.
+            let handOff = Task { @MainActor in await world.scheduler.accountConnected(account) }
+            await Task.yield()
+            if stops {
+                state.phase = .background
+                world.scheduler.stopPolling()
+            }
+            await handOff.value
+            let starts = world.idleStarts(account)
+            if stops {
+                #expect(starts == 1, "a hand-off whose provider lookup the stop overtook started IDLE after the app left")
+            } else {
+                #expect(starts == 2, "control: with polling still on, the hand-off starts IDLE")
+            }
         }
     }
 
