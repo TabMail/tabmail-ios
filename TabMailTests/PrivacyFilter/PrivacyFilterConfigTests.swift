@@ -52,6 +52,8 @@ struct PrivacyFilterConfigTests {
         ("tag digits", #""digits": "0123456789",\#n    "minimumDigits""#, #""digits": "012345678a",\#n    "minimumDigits""#),
         ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789_""#),
         ("tag maximum draws", #""maximumDraws": 64"#, #""maximumDraws": 0"#),
+        ("context bound", #""maximumEntries": 4096"#, #""maximumEntries": 0"#),
+        ("context bound", #""maximumBytes": 1048576"#, #""maximumBytes": 0"#),
         ("kind spelling", #""CODE", "LINK""#, #""Code", "LINK""#),
         ("kind spelling", #""CODE", "LINK""#, #""CODE", "", "LINK""#),
         ("kind spelling", #""CODE", "LINK""#, #""COD\u0301E", "LINK""#),

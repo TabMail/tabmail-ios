@@ -160,21 +160,35 @@ struct PrivacyURLParts {
     /// `units` with each `%XX` read as a byte and the bytes read as UTF-8; nil when an escape is malformed or the
     /// bytes are not UTF-8.
     static func percentDecoded(_ units: ArraySlice<UInt16>) -> String? {
+        let read = percentBytes(units)
+        return read.malformed ? nil : String(bytes: read.bytes, encoding: .utf8)
+    }
+
+    /// `units` percent-decoded whatever they hold: a `%` not followed by two hex digits stays as written, and bytes
+    /// that are not UTF-8 read as U+FFFD.
+    static func percentDecodedLeniently(_ units: ArraySlice<UInt16>) -> String {
+        String(decoding: percentBytes(units).bytes, as: UTF8.self)
+    }
+
+    /// The UTF-8 bytes of `units` with each `%XX` read as its byte; a `%` not followed by two hex digits stays as
+    /// written, and `malformed` says whether one did.
+    private static func percentBytes(_ units: ArraySlice<UInt16>) -> (bytes: [UInt8], malformed: Bool) {
         let text = String(decoding: units, as: UTF16.self)
         var bytes: [UInt8] = []
+        var malformed = false
         var scalars = Array(text.unicodeScalars)[...]
         while let scalar = scalars.first {
             scalars = scalars.dropFirst()
-            if scalar == "%" {
-                guard scalars.count >= 2, let high = hexValue(scalars[scalars.startIndex]),
-                      let low = hexValue(scalars[scalars.startIndex + 1]) else { return nil }
+            if scalar == "%", scalars.count >= 2, let high = hexValue(scalars[scalars.startIndex]),
+               let low = hexValue(scalars[scalars.startIndex + 1]) {
                 bytes.append(high << 4 | low)
                 scalars = scalars.dropFirst(2)
             } else {
+                malformed = malformed || scalar == "%"
                 bytes += Array(String(scalar).utf8)
             }
         }
-        return String(bytes: bytes, encoding: .utf8)
+        return (bytes, malformed)
     }
 
     private static func hexValue(_ scalar: Unicode.Scalar) -> UInt8? {

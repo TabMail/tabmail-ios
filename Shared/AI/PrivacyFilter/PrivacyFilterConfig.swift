@@ -10,6 +10,8 @@ enum PrivacyFilterError: Error, Equatable {
     case invalidConfig(String)
     /// The tag drawer reached its configured redraw cap without a usable tag.
     case tagDrawExhausted
+    /// A filter call would take its context past the configured bound; the context keeps no change from it.
+    case contextBound
 }
 
 /// The filter's shared config, read from `privacy-filter-config.json`. Thunderbird and Voice ship the same bytes, and
@@ -32,6 +34,13 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let maximumLabelLength: Int
         /// Country second-level forms (`co.uk`): a host ending in one keeps its last three labels as the site.
         let countrySecondLevel: [String]
+    }
+
+    /// The bound on one filter context's map: its entries, and the UTF-8 bytes of the originals and spread values
+    /// it holds. It limits the map only, never what is stored or sent.
+    struct Context: Decodable, Equatable {
+        let maximumEntries: Int
+        let maximumBytes: Int
     }
 
     struct Deletion: Decodable, Equatable {
@@ -176,6 +185,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     let siteKind: String
     let tag: Tag
     let site: Site
+    let context: Context
     let deletion: Deletion
     let detection: Detection
 
@@ -217,6 +227,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         // Exactly one: a higher minimum removes tags from the space, which only a longer tag may grow.
         if tag.minimumDigits != 1 { return "tag minimum digits" }
         if tag.maximumDraws < 1 { return "tag maximum draws" }
+        if context.maximumEntries < 1 || context.maximumBytes < 1 { return "context bound" }
         if kinds.isEmpty || Set(kinds).count != kinds.count { return "kinds" }
         // Per scalar, not per Character: `B` + U+0301 is one Character that a Character range would accept.
         let upper = UInt32(UInt8(ascii: "A"))...UInt32(UInt8(ascii: "Z"))

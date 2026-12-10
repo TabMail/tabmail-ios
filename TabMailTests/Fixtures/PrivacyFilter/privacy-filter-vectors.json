@@ -1,5 +1,5 @@
 {
- "configSHA256": "91cd27b8a349b6b122671863c08ef3d0e7880ee5d4764420dd4d3035d985d850",
+ "configSHA256": "730c116616a3493729143c2d06acab198d2afd9f0b9eb8381b6c99beb8607e69",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -9442,6 +9442,962 @@
    "name": "an ordinary word in a row stays",
    "html": "<table><tr><td>Password</td><td>required</td></tr></table>",
    "detections": []
+  }
+ ],
+ "requestFilter": [
+  {
+   "name": "a value cued in one text is hidden where another repeats it bare",
+   "texts": [
+    "Your verification code is 482193.",
+    "Reminder: 482193 expires soon."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Reminder: {1} expires soon."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": [
+    [
+     0,
+     26,
+     26
+    ],
+    [
+     0,
+     28,
+     38
+    ],
+    [
+     0,
+     33,
+     39
+    ]
+   ]
+  },
+  {
+   "name": "a value in a scan-only text hides its bare copy",
+   "texts": [
+    "Use 482193 to sign in."
+   ],
+   "scanOnly": [
+    "Your verification code is 482193"
+   ],
+   "filtered": [
+    "Use {1} to sign in."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value inside a kept link hides the whole link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com/page?ref=482193 today"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} today"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/page?ref=482193",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded copy inside a link hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "Open https://example.com/help/%34%38%32%31%39%33 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Open {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/help/%34%38%32%31%39%33",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a Markdown destination holding a known value is hidden",
+   "texts": [
+    "Your verification code is 482193.",
+    "[help](https://example.com/a?x=482193)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[help]({2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a?x=482193",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "two spellings of one value are both hidden",
+   "texts": [
+    "Your code is 482193",
+    "482​193 again"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your code is {1}",
+    "{1} again"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a must-not-detect token stays visible across texts",
+   "texts": [
+    "Password: required",
+    "your password is still valid"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: required",
+    "your password is still valid"
+   ],
+   "written": [],
+   "offsets": []
+  },
+  {
+   "name": "a known value inside a word stays",
+   "texts": [
+    "Your code is 482193",
+    "Order A482193B, a482193b, 1482193 and 482193."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your code is {1}",
+    "Order A482193B, a482193b, 1482193 and {1}."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "the same original found as two kinds gets one placeholder",
+   "texts": [
+    "Your verification code is 48219375",
+    "Password: 48219375"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}",
+    "Password: {1}"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "48219375",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "placeholder-shaped text is left alone",
+   "texts": [
+    "Your code is 482193",
+    "See [CODE_a1b2c] and 482193"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your code is {1}",
+    "See [CODE_a1b2c] and {1}"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a hidden link holding a known value keeps its own placeholder",
+   "texts": [
+    "Your verification code is 482193.",
+    "Open https://example.com/verify?code=482193 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Open {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/verify?code=482193",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link whose site holds a known value is hidden without its site",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://482193.example/welcome today"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} today"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://482193.example/welcome",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value across a link's path segments hides the link",
+   "texts": [
+    "Password: Xk7/mQ2p9",
+    "Docs at https://example.com/a/Xk7/mQ2p9 here"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "Docs at {2} here"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7/mQ2p9",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a/Xk7/mQ2p9",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value escaped in a Markdown destination hides the link",
+   "texts": [
+    "Password: Xk7(mQ2p9",
+    "[help](https://example.com/start?p=Xk7\\(mQ2p9)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "[help]({2})"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7(mQ2p9",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/start?p=Xk7\\(mQ2p9",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a hidden link repeated bare and as a Markdown destination keeps one placeholder",
+   "texts": [
+    "Track: https://example.com/t?uid=8f3a9c2e71b4d605",
+    "Again https://example.com/t?uid=8f3a9c2e71b4d605 and [open](https://example.com/t?uid=8f3a9c2e71b4d605)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Track: {1}",
+    "Again {1} and [open]({1})"
+   ],
+   "written": [
+    {
+     "kind": "LINK",
+     "original": "https://example.com/t?uid=8f3a9c2e71b4d605",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a deleted character in a scan-only value is deleted before detection",
+   "texts": [
+    "Use 482193 to sign in."
+   ],
+   "scanOnly": [
+    "Your verification code is 482\u0001193"
+   ],
+   "filtered": [
+    "Use {1} to sign in."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "two spellings detected keep their own placeholders and a bare repeat takes the first",
+   "texts": [
+    "Your code is 482​193",
+    "Your verification code is 482193",
+    "Again 482193"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your code is {1}",
+    "Your verification code is {2}",
+    "Again {1}"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482​193",
+     "site": null
+    },
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value written with an escape in a Markdown destination hides the link",
+   "texts": [
+    "Password: Ab1\\cd9x",
+    "[portal](https://example.com/start?p=Ab1\\cd9x)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "[portal]({2})"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Ab1\\cd9x",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/start?p=Ab1\\cd9x",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value in an angle-bracket Markdown destination hides the link inside the brackets",
+   "texts": [
+    "Your verification code is 482193.",
+    "[help](<https://example.com/a?x=%34%38%32%31%39%33>)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[help](<{2}>)"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a?x=%34%38%32%31%39%33",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value beside a hidden link in a Markdown destination is hidden",
+   "texts": [
+    "Your verification code is 482193.",
+    "[x](482193:https://a.example/?token=abc)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[x]({1}:{2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://a.example/?token=abc",
+     "site": "a.example"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "an empty angle-bracket destination with a read-through character is left as written",
+   "texts": [
+    "[x](<​>)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "[x](<​>)"
+   ],
+   "written": [],
+   "offsets": []
+  },
+  {
+   "name": "an unbalanced angle-bracket destination hides the link inside it with its site",
+   "texts": [
+    "Your verification code is 482193.",
+    "[x](<https://example.com/a?x=482193)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[x](<{2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a?x=482193",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a link's host hides the link without its site",
+   "texts": [
+    "Your verification code is 482193.",
+    "Open https://%34%38%32%31%39%33.example/welcome now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Open {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://%34%38%32%31%39%33.example/welcome",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a link's fragment hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com/help#%34%38%32%31%39%33 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/help#%34%38%32%31%39%33",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a hash route hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com/app#/docs/%34%38%32%31%39%33 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/app#/docs/%34%38%32%31%39%33",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a hash route's query hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com/app#/docs?x=%34%38%32%31%39%33 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/app#/docs?x=%34%38%32%31%39%33",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a mailto address hides the link without its site",
+   "texts": [
+    "Your verification code is 482193.",
+    "Write to mailto:%34%38%32%31%39%33@example.com now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Write to {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "mailto:%34%38%32%31%39%33@example.com",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a destination detection leaves unjudged hides the destination",
+   "texts": [
+    "Your verification code is 482193.",
+    "[help](https://example.com/a?z=&p=%34%38%32%31%39%33&q=%zz)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[help]({2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a?z=&p=%34%38%32%31%39%33&q=%zz",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value across a link's path segments hides the link",
+   "texts": [
+    "Password: Xk7/mQ2p9",
+    "See https://example.com/a/X%6B7/mQ2p9 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7/mQ2p9",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a/X%6B7/mQ2p9",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a link's port hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com:%34%38%32%31%39%33/ now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com:%34%38%32%31%39%33/",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a relative destination hides the destination",
+   "texts": [
+    "Your verification code is 482193.",
+    "[x](/help/%34%38%32%31%39%33)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[x]({2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "/help/%34%38%32%31%39%33",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value after bytes that are not UTF-8 in a relative destination hides the destination",
+   "texts": [
+    "Your verification code is 482193.",
+    "[x](/help/%E2%80/%34%38%32%31%39%33)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[x]({2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "/help/%E2%80/%34%38%32%31%39%33",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "each repeated value takes its own placeholder",
+   "texts": [
+    "Your verification code is 482193.",
+    "Your code is 739104.",
+    "Reminder: 482193 and 739104 expire soon."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Your code is {2}.",
+    "Reminder: {1} and {2} expire soon."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "CODE",
+     "original": "739104",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "two spellings of one link that only render alike are two originals",
+   "texts": [
+    "Open https://example.com/café?token=abc123def now",
+    "Or https://example.com/café?token=abc123def later"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Open {1} now",
+    "Or {2} later"
+   ],
+   "written": [
+    {
+     "kind": "LINK",
+     "original": "https://example.com/café?token=abc123def",
+     "site": "example.com"
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/café?token=abc123def",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link whose mailto address holds a known value is hidden without its site",
+   "texts": [
+    "Your verification code is K7XR2P.",
+    "Write to mailto:help@K7XR2P.example?subject=Hi now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Write to {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "K7XR2P",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "mailto:help@K7XR2P.example?subject=Hi",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link whose lower-cased site holds a known value is hidden without its site",
+   "texts": [
+    "Password: pass1234word",
+    "See https://PASS1234WORD.example/a/pass1234word today"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "See {2} today"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "pass1234word",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://PASS1234WORD.example/a/pass1234word",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a scan-only value no sent text holds writes no placeholder",
+   "texts": [
+    "Nothing to hide here."
+   ],
+   "scanOnly": [
+    "Your verification code is 482193"
+   ],
+   "filtered": [
+    "Nothing to hide here."
+   ],
+   "written": [],
+   "offsets": []
+  },
+  {
+   "name": "a link whose host as written holds a mixed-case known value is hidden without its site",
+   "texts": [
+    "Your verification code is K7XR2P.",
+    "See https://K7XR2P.example/welcome"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2}"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "K7XR2P",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://K7XR2P.example/welcome",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "an escaped known value across a link's path segments hides the link",
+   "texts": [
+    "Password: Xk7(/mQ2p9",
+    "[help](https://example.com/a/Xk7\\(/mQ2p9)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "[help]({2})"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7(/mQ2p9",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a/Xk7\\(/mQ2p9",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a deleted character inside a value moves an offset to the placeholder's end",
+   "texts": [
+    "Your code is 482\u0001193."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your code is {1}."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "offsets": [
+    [
+     0,
+     16,
+     25
+    ],
+    [
+     0,
+     20,
+     25
+    ],
+    [
+     0,
+     21,
+     26
+    ]
+   ]
   }
  ]
 }

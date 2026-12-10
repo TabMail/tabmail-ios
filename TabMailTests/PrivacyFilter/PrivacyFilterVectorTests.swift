@@ -67,7 +67,23 @@ struct PrivacyFilterVectorTests {
         let placeholders: [Placeholder]
         let answers: [Answer]
         let detection: [Detection]
+        /// A whole request through the filter: each written placeholder appears as `{n}`, n counting placeholders in
+        /// first-written order; offsets are `[text, offset in, offset out]`.
+        struct RequestFilter: Decodable {
+            struct Written: Decodable {
+                let kind: String
+                let original: String
+                let site: String?
+            }
+            let name: String
+            let texts: [String]
+            let scanOnly: [String]
+            let filtered: [String]
+            let written: [Written]
+            let offsets: [[Int]]
+        }
         let htmlDetection: [HTMLDetection]
+        let requestFilter: [RequestFilter]
     }
 
     private final class Token {}
@@ -212,6 +228,40 @@ struct PrivacyFilterVectorTests {
             let originals = found.map(\.original), wantedOriginals = vector.detections.map(\.original)
             #expect(kinds == wantedKinds, "\(vector.name)")
             #expect(originals == wantedOriginals, "\(vector.name)")
+        }
+    }
+
+    @Test func requestFilter() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let vectors = try Self.vectors().requestFilter
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let context = PrivacyFilterContext(config: config)
+            let result = try filter.filter(texts: vector.texts, scanOnly: vector.scanOnly, context: context)
+            let originals = Dictionary(uniqueKeysWithValues: context.snapshot.byOriginal.map { ($0.value, $0.key) })
+            var texts = result.texts
+            for (number, placeholder) in result.written.enumerated() {
+                texts = texts.map { $0.replacingOccurrences(of: placeholder.text, with: "{\(number + 1)}") }
+            }
+            let kinds = result.written.map(\.kind), wantedKinds = vector.written.map(\.kind)
+            // Compared by code units: two spellings that only render alike are two originals.
+            let writtenOriginals: [[UInt16]?] = result.written.map { originals[$0] }
+            let wantedOriginals: [[UInt16]?] = vector.written.map { Array($0.original.utf16) }
+            let units = texts.map { Array($0.utf16) }, wantedUnits = vector.filtered.map { Array($0.utf16) }
+            let sites = result.written.map(\.site), wantedSites = vector.written.map(\.site)
+            #expect(units == wantedUnits, "\(vector.name)")
+            #expect(kinds == wantedKinds, "\(vector.name)")
+            #expect(writtenOriginals == wantedOriginals, "\(vector.name)")
+            #expect(sites == wantedSites, "\(vector.name)")
+            for offset in vector.offsets {
+                guard offset.count == 3, result.offsets.indices.contains(offset[0]) else {
+                    Issue.record("\(vector.name) \(offset): not a row of text, offset in and offset out")
+                    continue
+                }
+                let moved = result.offsets[offset[0]].filteredOffset(offset[1])
+                #expect(moved == offset[2], "\(vector.name) \(offset)")
+            }
         }
     }
 

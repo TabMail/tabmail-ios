@@ -50,7 +50,13 @@ struct PrivacyDetector {
     /// The detections of `sentText` (a text already through `PrivacyTextDeletion`), with spans in `sentText`, left to
     /// right. No two overlap.
     func detect(inSentText sentText: String) -> [PrivacyDetection] {
-        let view = PrivacyReadingView(sentText: sentText, readThrough: config.detection.readThroughRanges)
+        detect(in: PrivacyReadingView(sentText: sentText, readThrough: config.detection.readThroughRanges), sentText: sentText).detections
+    }
+
+    /// The same on the reading view of `sentText`, with what detection read on the way, in view units: the extent of
+    /// every link found (kept links included) and the placeholder-shaped ranges.
+    func detect(in view: PrivacyReadingView, sentText: String)
+        -> (detections: [PrivacyDetection], linkExtents: [Range<Int>], placeholders: [Range<Int>]) {
         let units = view.units
         let placeholders = placeholderRanges(view)
         let found = links.find(in: view)
@@ -72,7 +78,7 @@ struct PrivacyDetector {
         }
 
         let sentUnits = Array(sentText.utf16)
-        return (linkFindings + resolved(candidates, count: units.count)).sorted { $0.span.lowerBound < $1.span.lowerBound }.map { finding in
+        let detections = (linkFindings + resolved(candidates, count: units.count)).sorted { $0.span.lowerBound < $1.span.lowerBound }.map { finding in
             let span = view.sentRange(finding.span)
             // A link's value is read with its writer's escapes undone; any other value as written (a password may
             // hold a backslash).
@@ -82,6 +88,7 @@ struct PrivacyDetector {
                                     original: String(decoding: sentUnits[span], as: UTF16.self), site: finding.site,
                                     spread: finding.spreads ? String(decoding: value, as: UTF16.self) : nil)
         }
+        return (detections, found.extents, placeholders)
     }
 
     /// The candidates left when overlaps are resolved: longest first, then by the config's kind order, then the

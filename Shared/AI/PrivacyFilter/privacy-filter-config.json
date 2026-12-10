@@ -19,6 +19,10 @@
       "com.tr", "com.tw", "edu.au", "gov.au", "gov.uk", "ne.jp", "net.au", "or.jp", "org.au", "org.nz", "org.uk"
     ]
   },
+  "context": {
+    "maximumEntries": 4096,
+    "maximumBytes": 1048576
+  },
   "deletion": {
     "codePointRanges": [[0, 8], [11, 12], [14, 31], [127, 127]]
   },
