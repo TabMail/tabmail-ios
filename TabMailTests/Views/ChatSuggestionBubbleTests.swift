@@ -305,8 +305,8 @@ struct ChatSuggestionBubbleTests {
         init() {
             http.register(path: "/completions/chat", method: "POST") { [release] _ in
                 _ = release.wait(timeout: .now() + 10)
-                let final: [String: Any] = ["assistant": ComposeEditJSON.make(
-                    response: "Done.", subject: "", body: HeldComposeText.written.body,
+                let final: [String: Any] = ["assistant": ComposeTextJSON.make(
+                    subject: "", body: HeldComposeText.written.body,
                     textMessage: HeldComposeText.written.textMessage ?? "", changeCommand: HeldComposeText.written.changeCommand ?? "")]
                 let text = String(decoding: try! JSONSerialization.data(withJSONObject: final), as: UTF8.self)
                 return .bytes(Data("event: final\ndata: \(text)\n\n".utf8), contentType: "text/event-stream")

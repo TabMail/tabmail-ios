@@ -22,11 +22,11 @@ enum ComposeTextJSON {
     }
 
     /// Every recipient change a compose edit can carry, each one non-empty.
-    static let strayRecipients: [String: Any] = [
+    static var strayRecipients: [String: Any] { [
         "add_to": [["name": "Dana Example", "email": "dana@example.org"]], "remove_to": ["*"],
         "add_cc": [["name": "Priya Example", "email": "priya@example.org"]], "remove_cc": ["chris@example.net"],
         "add_bcc": [["name": "", "email": "pat@example.com"]], "remove_bcc": ["*"],
-    ]
+    ] }
 }
 
 /// The chat view's closed field's request (ADR-IOS-114 decision 10, amended 2026-11-26 and
@@ -110,8 +110,8 @@ struct ComposeTextRequestTests {
     func followupRequestMatchesTheContract() async throws {
         try await AITestSetting.with(aiOff: false) {
             let backend = Backend(assistant: Self.fixtureAnswer)
-            let result = try await Self.service(backend).performComposeText(
-                .followup, userText: Self.words, subject: "Re: Test", context: Self.followupContext())
+            let result = try #require(await Self.service(backend).performComposeText(
+                .followup, userText: Self.words, subject: "Re: Test", context: Self.followupContext()))
 
             let requests = backend.requests
             #expect(requests.count == 1, "one request")

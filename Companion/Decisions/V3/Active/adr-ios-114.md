@@ -829,7 +829,8 @@ same AI result, kept as long as the email itself is shown.
      here") went from 28/30 runs changing recipients on the compose edit form to 0/30, every body
      asking Sam (backend#267). Tests: `ComposeTextRequestTests.strayRecipientsAreIgnored`,
      `ChatFieldComposeTests.cardEnvelope` (stray recipient changes), `onlyToIgnoresStrayRecipients`,
-     `ownOnlyKeepsItsAudience`, `newEmailWritesTheWords`.
+     `ownOnlyKeepsItsAudience`, `newEmailWritesTheWords`, and end to end from a backend answer in
+     the compose edit's form, `ChatFieldNoRecipientChangeTests`.
      *Amended 2026-11-26 (on the simulator: "it starts pulsing too quickly ...
      so that it doesn't seem like blinking. perhaps make it pulse a bit less strongly. also,
      shouldn't writing your email be at where the "sent" is? aligned more with the bubble?"):* the
@@ -1265,20 +1266,21 @@ same AI result, kept as long as the email itself is shown.
    agent's reply tool (`EmailReplyTool.reply`) builds its card's envelope with the same
    `ChatReplyCompose.suggestionEnvelope`, on every screen, so its card for an email that went only to
    the user's own addresses now opens with those addresses in To where it opened with none. The To
-   shows on the card before Send, and a change from the reply tool or the field's words keeps it
+   shows on the card before Send, and a change from the reply tool keeps it
    only while the change adds nobody else: a change that adds anyone who is not one of the user's
-   addresses (the reply tool's `add_recipients`, `add_cc` or `add_bcc`, or a change the field's
-   words ask for; an entry that names no sendable address counts, as someone the user still has to
-   name) applies to the email's Reply All without them, which is nobody, so the card opens to the
+   addresses (the reply tool's `add_recipients`, `add_cc` or `add_bcc`; an entry that names no
+   sendable address counts, as someone the user still has to name) applies to the email's Reply All without them, which is nobody, so the card opens to the
    people added alone and never shows the user's other addresses to them, as it did before this
    fallback. It stays a Reply All. An address of the user's that the change itself adds stays, and
-   people the user chose in Reply to stay as chosen. One step applies a change for both the reply
-   tool and the field's Send (`ChatReplyCompose.applying`, tabmail-ios #1627). An edit on the card
+   people the user chose in Reply to stay as chosen. One step applies the reply tool's change
+   (`ChatReplyCompose.applying`, tabmail-ios #1627). *Amended 2026-12-09 (decision 10):* the
+   field's Send changes no recipient, so its card keeps the user's own addresses as they are. An edit on the card
    itself (`ComposeView.applyInlineEdit`), or typing, changes the fields as they show, the user's
    addresses among them in plain view. (Reworded 2026-11-27; it read "The To shows on the card
    before Send and only the user's own mailboxes are involved, so it is kept.", which stops holding
    once someone else is added.) Tests: `EmailReplyToolTests.ownOnlyFallbackWithAChange`,
-   `ChatFieldComposeTests.ownOnlyFallbackWithTheWordsChange`.
+   `ChatFieldComposeTests.ownOnlyKeepsItsAudience` (*was* `ownOnlyFallbackWithTheWordsChange`
+   until 2026-12-09).
    (`ComposeView.suggestionEditTarget` reads the envelope too, but such an email has no AI
    Suggestion: the AI Reply skips self-sent mail.) A copy one of the user's accounts sent to another,
    opened where it was received (a forward from A, received at B), went from B to B alone: the
