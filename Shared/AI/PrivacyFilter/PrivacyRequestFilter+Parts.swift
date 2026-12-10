@@ -37,7 +37,9 @@ extension PrivacyRequestFilter {
         case excerpt(String, sources: [String], marks: ExcerptMarks, withheld: String)
     }
 
-    /// A JSON string value assembled from pieces (a tool output's field holding cut text).
+    /// A JSON string value assembled from pieces (a tool output's field holding cut text). Only `filter(parts:)` reads
+    /// it: any other walker (`PrivacyJSONValues`, `Part.strings`) skips it, and `JSONSerialization` cannot encode it.
+    /// Under a structural key it is resolved like any other, then sent unfiltered as every structural value is.
     struct Pieces {
         let pieces: [Piece]
     }
@@ -48,17 +50,22 @@ extension PrivacyRequestFilter {
         let parts: [Part]
         /// Every part's strings, filtered, in the order given.
         let filtered: Filtered
-        /// Per `.cut` piece, in the order the parts hold them, the range of its text after deletion that was kept: a
-        /// caller keeping the end moves its offsets by the start.
+        /// Per `.cut` piece, in the order the parts hold them, the range kept of its text after deletion (UTF-16
+        /// offsets into the deleted text, not the caller's): a caller keeping the end maps its offsets through the
+        /// deletion, then moves them by the start.
         let cuts: [Range<Int>]
         /// Per `.excerpt` piece, in the order the parts hold them, whether it was withheld.
         let withheld: [Bool]
     }
 
     /// Filters every part in one call, so a value cued in one part is hidden in all of them. The pieces are resolved
-    /// in the same context transaction that filters the assembled texts: every cut text and excerpt source is read with
-    /// every other text of the call as scan-only, and the assembled texts are filtered with the sources as scan-only,
-    /// so a value whose cue was cut away is still hidden. Any failure throws and leaves the context as it was.
+    /// in the same context transaction that filters the assembled texts:
+    /// - every cut text and excerpt source is read with every other text of the call as scan-only, and each assembled
+    ///   text holding a cut also uncut (its cuts whole), so a cue next to a cut protects the value the cut would split;
+    /// - the assembled texts are filtered with the sources and those uncut texts as scan-only, so a value whose cue
+    ///   was cut away is still hidden.
+    /// A call with no cut and no excerpt reads its texts before the context is locked, as `filter(texts:)` does. Any
+    /// failure throws and leaves the context as it was.
     func filter(parts: [Part], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> FilteredParts {
         try filter(parts: parts, scanOnly: scanOnly, context: context) { try drawer.draw(excluding: $0) }
     }
@@ -66,16 +73,19 @@ extension PrivacyRequestFilter {
     /// `draw` issues a tag not in the given set; tests inject a seeded one.
     func filter(parts: [Part], scanOnly: [String], context: PrivacyFilterContext,
                 draw: (Set<String>) throws -> String) throws -> FilteredParts {
-        let pieces = parts.flatMap { part -> [Piece] in
+        // Each assembled text's pieces, in the order the parts hold them.
+        let groups = parts.flatMap { part -> [[Piece]] in
             switch part {
             case .text: return []
-            case .json(let tree, _): return Self.pieces(in: tree).flatMap(\.pieces)
-            case .pieces(let pieces): return pieces
+            case .json(let tree, _): return Self.pieces(in: tree).map(\.pieces)
+            case .pieces(let pieces): return [pieces]
             }
         }
-        // The sources: every cut's text and every excerpt's sources, read with every other text of the call.
+        let pieces = Array(groups.joined())
+        // The sources: every cut's text and every excerpt's sources. The other texts: everything else the call sends.
         var sources: [String] = []
-        var others = scanOnly
+        var others: [String] = []
+        var replacements: [String] = []
         for part in parts {
             switch part {
             case .text(let text): others.append(text)
@@ -87,14 +97,42 @@ extension PrivacyRequestFilter {
             switch piece {
             case .text(let text): others.append(text)
             case .cut(let text, _, _): sources.append(text)
-            case .excerpt(_, let excerptSources, _, _): sources += excerptSources
+            case .excerpt(_, let excerptSources, _, let replacement):
+                sources += excerptSources
+                replacements.append(replacement)
             }
         }
-        // Detection reads no map, so the sources are read before the context is locked. A call with no cut and no
-        // excerpt reads no source and runs no dry run.
-        let preparedSources = prepare(texts: sources, scanOnly: sources.isEmpty ? [] : others)
+        let callerScanned = scanned(scanOnly)
+
+        // Detection reads no map, so a call with no cut and no excerpt reads its texts before the context is locked.
+        guard !sources.isEmpty else {
+            let assembled = pieces.map { piece -> String in
+                if case .text(let text) = piece { return text }
+                preconditionFailure("a call with no source holds only text pieces")
+            }
+            let resolved = Self.assembling(parts, from: assembled)
+            let prepared = prepare(texts: Array(resolved.map(\.strings).joined()), scanned: callerScanned)
+            let filtered = try context.transaction { map in try rewrite(prepared, map: &map, context: context, draw: draw).filtered }
+            return Self.rebuilding(resolved, with: filtered, cuts: [], withheld: [])
+        }
+
+        // Each assembled text holding a cut, read uncut: a cue in a neighbouring piece makes a value the cut would split
+        // known. An excerpt stands as its text: it has no uncut form.
+        let uncut = groups.filter { group in group.contains { if case .cut = $0 { return true } else { return false } } }
+            .map { group in
+                group.map { piece -> String in
+                    switch piece {
+                    case .text(let text), .cut(let text, _, _), .excerpt(let text, _, _, _): return text
+                    }
+                }.joined()
+            }
+        let uncutScanned = scanned(uncut)
+        let preparedSources = prepare(texts: sources,
+                                      scanned: callerScanned + scanned(others + replacements) + uncutScanned)
+        // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
+        let sourceScanned = Array(preparedSources.detections.joined())
         let (assembled, cuts, withheld, filtered) = try context.transaction { map in
-            let protected = sources.isEmpty ? [] : try protectedRanges(preparedSources, map: map, context: context)
+            let protected = try protectedRanges(preparedSources, map: map, context: context)
             let sorted = ProtectedRanges(protected)
             var assembled: [String] = []
             var cuts: [Range<Int>] = []
@@ -119,12 +157,16 @@ extension PrivacyRequestFilter {
                 }
             }
             let texts = Array(Self.assembling(parts, from: assembled).map(\.strings).joined())
-            let prepared = prepare(texts: texts, scanOnly: scanOnly + sources)
+            let prepared = prepare(texts: texts, scanned: callerScanned + sourceScanned + uncutScanned)
             let filtered = try rewrite(prepared, map: &map, context: context, draw: draw).filtered
             return (assembled, cuts, withheld, filtered)
         }
+        return Self.rebuilding(Self.assembling(parts, from: assembled), with: filtered, cuts: cuts, withheld: withheld)
+    }
 
-        let resolved = Self.assembling(parts, from: assembled)
+    /// The assembled parts with their strings replaced by `filtered`'s texts, in order.
+    private static func rebuilding(_ resolved: [Part], with filtered: Filtered, cuts: [Range<Int>], withheld: [Bool])
+        -> FilteredParts {
         var rebuilt: [Part] = []
         var start = 0
         for part in resolved {

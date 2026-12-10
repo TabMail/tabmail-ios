@@ -68,10 +68,19 @@ struct PrivacyRequestFilter {
     }
 
     func prepare(texts: [String], scanOnly: [String]) -> Prepared {
+        prepare(texts: texts, scanned: scanned(scanOnly))
+    }
+
+    /// The detections of scan-only texts, as `prepare` reads them.
+    func scanned(_ scanOnly: [String]) -> [PrivacyDetection] {
+        scanOnly.flatMap { detector.detect(inSentText: PrivacyTextDeletion.delete(from: $0, config: config.deletion)) }
+    }
+
+    /// `prepare` with the scan-only texts' detections already read (a text read once serves two prepares).
+    func prepare(texts: [String], scanned: [PrivacyDetection]) -> Prepared {
         let sent = texts.map { PrivacyTextDeletion.delete(from: $0, config: config.deletion) }
         let views = sent.map { PrivacyReadingView(sentText: $0, readThrough: config.detection.readThroughRanges) }
         let detected = zip(views, sent).map { detector.detect(in: $0, sentText: $1) }
-        let scanned = scanOnly.flatMap { detector.detect(inSentText: PrivacyTextDeletion.delete(from: $0, config: config.deletion)) }
         return Prepared(texts: texts, sent: sent, views: views, detections: detected.map(\.detections),
                         extents: detected.map(\.linkExtents), placeholders: detected.map(\.placeholders), scanned: scanned)
     }

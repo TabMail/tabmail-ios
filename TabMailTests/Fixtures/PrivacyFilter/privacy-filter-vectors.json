@@ -12205,6 +12205,329 @@
    "absent": [
     "615"
    ]
+  },
+  {
+   "name": "a cue in a text piece before a cut makes the value the cut would split known",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Your verification code is "
+      },
+      {
+       "cut": "482193 expires soon.",
+       "limit": 3,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     0
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "a cue in a text piece before a cut keeping the end makes the value it would split known",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Your verification code is "
+      },
+      {
+       "cut": "Note 482193",
+       "limit": 3,
+       "keepingEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is "
+    }
+   ],
+   "cuts": [
+    [
+     11,
+     11
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "193"
+   ]
+  },
+  {
+   "name": "a value cued only in the caller's scan-only texts is kept whole at a cut's edge",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Reminder: 482193 expires soon.",
+       "limit": 13,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [
+    "Your verification code is 482193."
+   ],
+   "filtered": [
+    {
+     "text": "Reminder: "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     10
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "a value cued in a plain JSON string beside a cut is kept whole at its edge",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "note": "Your verification code is 482193.",
+      "page": {
+       "$pieces": [
+        {
+         "cut": "Reminder: 482193 expires soon.",
+         "limit": 13,
+         "keepingEnd": false
+        }
+       ]
+      }
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "note": "Your verification code is {1}.",
+      "page": "Reminder: "
+     },
+     "structural": []
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     10
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "a value cued in another part's text piece is kept whole at a cut's edge",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Your verification code is 482193."
+      }
+     ]
+    },
+    {
+     "pieces": [
+      {
+       "cut": "Reminder: 482193 expires soon.",
+       "limit": 13,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}."
+    },
+    {
+     "text": "Reminder: "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     10
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482"
+   ]
+  },
+  {
+   "name": "pieces in one JSON object are resolved in key order",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "c": {
+       "$pieces": [
+        {
+         "cut": "Good morning all",
+         "limit": 4,
+         "keepingEnd": false
+        }
+       ]
+      },
+      "b": "plain",
+      "a": {
+       "$pieces": [
+        {
+         "cut": "Hello there friend",
+         "limit": 5,
+         "keepingEnd": false
+        }
+       ]
+      }
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "a": "Hello",
+      "b": "plain",
+      "c": "Good"
+     },
+     "structural": []
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     4
+    ]
+   ],
+   "withheld": [],
+   "absent": []
+  },
+  {
+   "name": "pieces under a structural key are assembled and sent unfiltered",
+   "contextTexts": [],
+   "parts": [
+    {
+     "json": {
+      "id": {
+       "$pieces": [
+        {
+         "text": "msg-"
+        },
+        {
+         "cut": "12345678",
+         "limit": 4,
+         "keepingEnd": false
+        }
+       ]
+      },
+      "body": "plain"
+     },
+     "structural": [
+      "id"
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "id": "msg-1234",
+      "body": "plain"
+     },
+     "structural": [
+      "id"
+     ]
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     4
+    ]
+   ],
+   "withheld": [],
+   "absent": []
+  },
+  {
+   "name": "two cuts in one text keep their order",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "one two three",
+       "limit": 3,
+       "keepingEnd": false
+      },
+      {
+       "text": " / "
+      },
+      {
+       "cut": "four five",
+       "limit": 4,
+       "keepingEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "one / four"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ]
+   ],
+   "withheld": [],
+   "absent": []
   }
  ]
 }

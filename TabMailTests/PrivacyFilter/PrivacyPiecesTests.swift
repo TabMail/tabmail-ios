@@ -86,8 +86,9 @@ struct PrivacyPiecesTests {
         let sibling = "Reminder: the code 482193 expires soon."
         let steps = PrivacyFilterContext(config: config)
         let cut = try filter.safeCut(text, limit: 12, keepingEnd: true, scanOnly: [sibling, source], context: steps)
-        let aligned = try #require(try filter.alignedExcerpt(excerpt, sources: [source], marks: PrivacyExcerptTests.marks,
-                                                             scanOnly: [sibling, text], context: steps))
+        let alignment = try filter.alignedExcerpt(excerpt, sources: [source], marks: PrivacyExcerptTests.marks,
+                                                  scanOnly: [sibling, text], context: steps)
+        let aligned = try #require(alignment)
         let stepped = try filter.filter(texts: [sibling, cut.text + aligned.text], scanOnly: [text, source], context: steps)
         let oneCall = try filter.filter(parts: [.text(sibling), .pieces([
             .cut(text, limit: 12, keepingEnd: true),
@@ -97,7 +98,11 @@ struct PrivacyPiecesTests {
         stepNumbers.add(stepped.written)
         var callNumbers = PrivacyFilterChainTests.Numbering()
         callNumbers.add(oneCall.filtered.written)
-        #expect(oneCall.filtered.texts.map(callNumbers.spell) == stepped.texts.map(stepNumbers.spell))
+        let callTexts = oneCall.filtered.texts.map(callNumbers.spell)
+        let stepTexts = stepped.texts.map(stepNumbers.spell)
+        let cutCount = oneCall.cuts.first?.count
+        #expect(callTexts == stepTexts)
+        #expect(cutCount == cut.text.utf16.count)
         #expect(oneCall.withheld == [false])
     }
 
