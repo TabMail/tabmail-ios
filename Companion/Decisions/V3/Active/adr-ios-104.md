@@ -339,9 +339,10 @@ skips an account in `authFailedAccounts`, so IDLE never sends a refused password
 network error and a dropped stream keep the retry. Accepted: a server that wrongly refuses a correct password
 leaves IDLE off until the next return to the app or a password update (an accepted login clears
 `authFailedAccounts` but does not restart IDLE). Accepted: a server that wrongly refuses the sign-in at a cold launch and accepts the same password
-later gets IDLE at the next return. A provider that goes live in the background (no timer) starts nothing. A background transition that lands between the timer check and
-the provider's IDLE start can leave that IDLE on until the app is suspended, the same window
-`startImapIdle` has; it is harmless extra work and the next return and background transition put it right. A provider started twice keeps one IDLE connection: `launchIdleConnection` returns
+later gets IDLE at the next return. A provider that goes live in the background (no timer) starts nothing. Amended 2026-12-10: `startIdle(for:)` checks the timer
+again after the provider lookup, just before the provider's IDLE start, for the hand-off and for each account of
+`startImapIdle`'s loop, whose task reads the accounts after the start returns. A background transition before that
+check starts nothing; one after it reaches the provider after the start, and `stopIdle` ends it. A provider started twice keeps one IDLE connection: `launchIdleConnection` returns
 when its IDLE connection is live, and a second start during a launch replaces that launch, whose
 connection is then logged out as surplus.
 

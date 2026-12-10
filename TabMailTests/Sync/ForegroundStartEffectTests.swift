@@ -15,7 +15,8 @@ import UIKit
 /// - a foreground start begins stage 1, then the poll's pass, and installs the poll timer;
 /// - every IMAP provider gets IDLE while foreground polling is on, whether it went live
 ///   before the start or after it (IDLE follows the provider);
-/// - a connect while foreground polling is off starts no IDLE;
+/// - a connect while foreground polling is off starts no IDLE, nor does a start's IDLE
+///   task that reads the accounts only after the app left (`idleAccountsReadHook`);
 /// - a cold launch's first connect that fails for now still gets IDLE, which comes up
 ///   once the server answers; a refused password gets none;
 /// - a password refused while the app is open gets one IDLE sign-in and no retry, a
@@ -116,6 +117,26 @@ struct ForegroundStartEffectTests {
             }
             return Set(uids ?? [])
         }
+    }
+
+    /// Holds an IDLE start at a scheduler seam (`idleAccountsReadHook`,
+    /// `idleProviderFoundHook`) until the test releases it (bounded, so a failed
+    /// test never strands the task).
+    @MainActor final class IdleReadGate {
+        private(set) var isHolding = false
+        private(set) var didPass = false
+        private var released = false
+
+        func hold() async {
+            isHolding = true
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !released, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            didPass = true
+        }
+
+        func release() { released = true }
     }
 
     @MainActor @Observable
@@ -285,6 +306,96 @@ struct ForegroundStartEffectTests {
             await settle()
             let idleAfter = world.idleStarts(after)
             #expect(idleAfter == 0, "a connect after the app left started IDLE")
+        }
+    }
+
+    @Test("A start whose IDLE task reads the accounts only after the app left starts no IDLE, for an account connected before the stop or after it")
+    func idleTaskOvertakenByStop() async throws {
+        try await withWorld { world in
+            let before = try await world.addAccount(connect: true)
+            await settle()
+            let gate = IdleReadGate()
+            defer { gate.release() }
+            world.scheduler.idleAccountsReadHook = { await gate.hold() }
+
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let started = await eventually { world.count("poll") == 1 }
+            try #require(started)
+            let held = await eventually { gate.isHolding }
+            try #require(held, "precondition: the start's IDLE task waits before its account read")
+
+            // The app leaves while that task still waits, and an account connects after.
+            state.phase = .background
+            world.scheduler.stopPolling()
+            let after = try await world.addAccount(connect: true)
+            gate.release()
+            let readAfterStop = await eventually { gate.didPass }
+            try #require(readAfterStop, "precondition: the start's IDLE task read the accounts after the stop")
+            await settle()
+
+            let idleBefore = world.idleStarts(before)
+            #expect(idleBefore == 0, "the start's IDLE task started IDLE after the app left")
+            let idleAfter = world.idleStarts(after)
+            #expect(idleAfter == 0, "the start's IDLE task started IDLE for an account connected after the app left")
+        }
+    }
+
+    @Test("A start whose IDLE task is held and then released while polling is still on starts IDLE (the control for the test above)")
+    func heldIdleTaskReleasedWhileOn() async throws {
+        try await withWorld { world in
+            let before = try await world.addAccount(connect: true)
+            await settle()
+            let gate = IdleReadGate()
+            defer { gate.release() }
+            world.scheduler.idleAccountsReadHook = { await gate.hold() }
+
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let held = await eventually { world.count("poll") == 1 && gate.isHolding }
+            try #require(held, "precondition: the start ran and its IDLE task waits before its account read")
+            #expect(world.idleStarts(before) == 0, "precondition: no IDLE start while the task waits")
+
+            gate.release()
+            let started = await eventually { world.idleStarts(before) == 1 }
+            #expect(started, "released with polling on, the start's IDLE task started IDLE")
+        }
+    }
+
+    @Test("A hand-off that passed its check while polling was on starts no IDLE when the app leaves during its provider lookup", arguments: [true, false])
+    func handOffOvertakenByStop(stops: Bool) async throws {
+        try await withWorld { world in
+            // Connected while polling is off: the start's own IDLE task gives it its one start.
+            let account = try await world.addAccount(connect: true)
+            await settle()
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let started = await eventually { world.count("poll") == 1 && world.idleStarts(account) == 1 }
+            try #require(started, "precondition: the start gave the account its IDLE")
+
+            // The hand-off passes its own check and finds the provider; it is held
+            // there, before the polling check, while the app leaves.
+            let gate = IdleReadGate()
+            defer { gate.release() }
+            world.scheduler.idleProviderFoundHook = { await gate.hold() }
+            let handOff = Task { @MainActor in await world.scheduler.accountConnected(account) }
+            let held = await eventually { gate.isHolding }
+            try #require(held, "precondition: the hand-off passed its own check and found the provider")
+            if stops {
+                state.phase = .background
+                world.scheduler.stopPolling()
+            }
+            gate.release()
+            await handOff.value
+            let starts = world.idleStarts(account)
+            if stops {
+                #expect(starts == 1, "a hand-off whose provider lookup the stop overtook started IDLE after the app left")
+            } else {
+                #expect(starts == 2, "control: with polling still on, the hand-off starts IDLE")
+            }
         }
     }
 
@@ -730,7 +841,8 @@ struct ForegroundStartEffectTests {
         let world = World(pool: pool, dir: dir, previous: previous, server: server, realIdle: realIdle)
         let scheduler = world.scheduler
         let saved = (scheduler.applicationStateForTesting, scheduler.foregroundReadinessHook,
-                     scheduler.stageTwoHook, scheduler.foregroundWorkHook)
+                     scheduler.stageTwoHook, scheduler.foregroundWorkHook, scheduler.idleAccountsReadHook,
+                     scheduler.idleProviderFoundHook)
         scheduler.applicationStateForTesting = .active
         scheduler.foregroundReadinessHook = { true }
         scheduler.stageTwoHook = { trigger in world.works.append("stage 2: \(trigger)") }
@@ -757,6 +869,8 @@ struct ForegroundStartEffectTests {
             scheduler.foregroundReadinessHook = saved.1
             scheduler.stageTwoHook = saved.2
             scheduler.foregroundWorkHook = saved.3
+            scheduler.idleAccountsReadHook = saved.4
+            scheduler.idleProviderFoundHook = saved.5
             manager.setIMAPUseTLSOverrideForTesting(nil)
             server.stop()
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir)
