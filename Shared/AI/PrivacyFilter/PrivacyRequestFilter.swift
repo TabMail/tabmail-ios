@@ -164,25 +164,19 @@ struct PrivacyRequestFilter {
     }
 
     /// A kept link as a detection of the whole link when it holds a whole occurrence of a known value: in the link as
-    /// written, as read (escapes undone), or in a component as decoded (a percent-encoded copy). A component sits
-    /// between characters that are not letters or digits, so one that decodes to its own text holds no occurrence the
-    /// link as read does not, and one inside a component already decoded (a parameter in its query) none that
-    /// component does not: neither is searched again, so each unit of the link is searched at most three times.
+    /// written, as read (escapes undone), or as read and percent-decoded (a percent-encoded copy). A reading equal to
+    /// the one before it is not searched again, so each unit of the link is searched at most three times.
     private func linkHoldingKnownValue(_ candidate: LinkCandidate, view: PrivacyReadingView, span: Range<Int>, units: [UInt16],
                                        index: PrivacyOccurrenceIndex) -> PrivacyDetection? {
         let written = Array(view.units[candidate.extent])
         let url = candidate.url
         var readings = [written]
         if url != written { readings.append(url) }
-        // The components that hold no other (a parameter sits in the query, a hash route in the fragment), so each unit
-        // is read once. Every component is bounded by `/ ? # & = @ :` or the link's end, none a letter or digit, and an
-        // escape never spans one of them, so a whole occurrence in a component inside these is whole in them too. Every
-        // one decodes: detection hides a link with a component whose percent-encoding is malformed.
-        for part in candidate.parts.map(Self.outerComponents) ?? [] {
-            guard let decoded = part.decoded else { continue }
-            let decodedUnits = Array(decoded.utf16)
-            if decodedUnits[...] != url[part.range] { readings.append(decodedUnits) }
-        }
+        // The whole link percent-decoded: every component's decoded text sits in it between the same separators, and
+        // a value across components or in the port is read too. Lenient, so a link that detection did not judge (or
+        // one with a malformed escape) is still read.
+        let decoded = Array(PrivacyURLParts.percentDecodedLeniently(url[...]).utf16)
+        if decoded != url { readings.append(decoded) }
         guard readings.contains(where: { !index.wholeOccurrences(in: $0).isEmpty }) else { return nil }
         // No site when the host as written, the mailto address, or the site derived from them holds a known value.
         let parts = candidate.parts
@@ -192,11 +186,6 @@ struct PrivacyRequestFilter {
         return PrivacyDetection(kind: config.siteKind, span: span, evidence: span,
                                 original: String(decoding: units[span], as: UTF16.self), site: site,
                                 spread: String(decoding: url, as: UTF16.self))
-    }
-
-    /// The components of a link that hold no other, each with its percent-decoded text.
-    private static func outerComponents(_ parts: PrivacyURLParts) -> [PrivacyURLParts.Part] {
-        [parts.userinfo, parts.host, parts.mailtoAddress, parts.query, parts.fragment].compactMap { $0 } + parts.pathSegments
     }
 }
 

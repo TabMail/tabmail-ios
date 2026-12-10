@@ -401,19 +401,6 @@ struct PrivacyRequestFilterTests {
         #expect(kept == text)
     }
 
-    /// The link check searches a kept link's query and fragment as decoded and nothing inside them, which holds only
-    /// because detection hides a link whose percent-encoding is malformed: no kept link holds a query or fragment that
-    /// does not decode. Hidden here with no known value at all.
-    @Test(arguments: ["See https://example.com/a?q=%zz now", "See https://example.com/a#%zz now",
-                      "See https://example.com/a?q=%E2%80 now", "See https://example.com/a#/x?y=% now",
-                      "See [docs](https://example.com/a?q=%zz) now"])
-    func linkThatDoesNotDecodeIsNeverKept(_ text: String) throws {
-        let config = try PrivacyFilterConfigTests.bundledConfig()
-        let result = try PrivacyRequestFilter(config: config).filter(texts: [text], context: PrivacyFilterContext(config: config))
-        let kinds = result.written.map(\.kind)
-        #expect(kinds == [config.siteKind])
-    }
-
     /// Random texts of Markdown links and loose pieces (empty and unbalanced angle brackets, read-through characters
     /// alone or inside a destination, escapes, percent-encoding, a known value) never trap, and every offset map stays
     /// inside its filtered text and never moves backwards. Destinations draw from a few pieces, so the edge shapes come

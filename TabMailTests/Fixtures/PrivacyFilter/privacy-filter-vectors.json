@@ -10075,6 +10075,106 @@
    "offsets": []
   },
   {
+   "name": "a percent-encoded known value in a destination detection leaves unjudged hides the destination",
+   "texts": [
+    "Your verification code is 482193.",
+    "[help](https://example.com/a?z=&p=%34%38%32%31%39%33&q=%zz)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[help]({2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a?z=&p=%34%38%32%31%39%33&q=%zz",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value across a link's path segments hides the link",
+   "texts": [
+    "Password: Xk7/mQ2p9",
+    "See https://example.com/a/X%6B7/mQ2p9 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7/mQ2p9",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/a/X%6B7/mQ2p9",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a link's port hides the link",
+   "texts": [
+    "Your verification code is 482193.",
+    "See https://example.com:%34%38%32%31%39%33/ now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "See {2} now"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com:%34%38%32%31%39%33/",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a percent-encoded known value in a relative destination hides the destination",
+   "texts": [
+    "Your verification code is 482193.",
+    "[x](/help/%34%38%32%31%39%33)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[x]({2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "/help/%34%38%32%31%39%33",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
    "name": "two spellings of one link that only render alike are two originals",
    "texts": [
     "Open https://example.com/café?token=abc123def now",
