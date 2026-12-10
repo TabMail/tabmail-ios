@@ -79,13 +79,15 @@ struct PrivacyExcerptTests {
         let (config, filter) = try PrivacyCutTests.engine()
         let context = PrivacyFilterContext(config: config)
         let wide = PrivacyRequestFilter.ExcerptMarks(open: "[", close: "]", ellipsis: "\u{1F600}")
-        #expect(try filter.alignedExcerpt("[Hello] there", sources: ["Hello there"], marks: wide, scanOnly: [],
-                                          context: context) == nil)
-        #expect(try filter.alignedExcerpt("…[]…", sources: ["Hello there"], marks: Self.marks, scanOnly: [],
-                                          context: context) == nil)
-        #expect(try filter.alignedExcerpt("[Hello] there", sources: ["Hello there"], marks: Self.marks, scanOnly: ["Hi"],
-                                          context: context)
-            == PrivacyRequestFilter.Cut(text: "Hello there", scanOnly: ["Hi", "Hello there"]))
+        let wideMarks = try filter.alignedExcerpt("[Hello] there", sources: ["Hello there"], marks: wide, scanOnly: [],
+                                                  context: context)
+        #expect(wideMarks == nil)
+        let onlyMarks = try filter.alignedExcerpt("…[]…", sources: ["Hello there"], marks: Self.marks, scanOnly: [],
+                                                  context: context)
+        #expect(onlyMarks == nil)
+        let sent = try filter.alignedExcerpt("[Hello] there", sources: ["Hello there"], marks: Self.marks, scanOnly: ["Hi"],
+                                             context: context)
+        #expect(sent == PrivacyRequestFilter.Cut(text: "Hello there", scanOnly: ["Hi", "Hello there"]))
     }
 
     /// Every window SQLite could cut from a text with codes, passwords and links (each run of up to its token count,
@@ -168,8 +170,9 @@ struct PrivacyExcerptTests {
         let excerpt = "\u{2026}a09999 a09999 [a09999] a09999 a09999 a09999 a09999 a09999\u{2026}"
         var sent: [String] = []
         let elapsed = try ContinuousClock().measure {
-            let cut = try #require(try filter.alignedExcerpt(excerpt, sources: [source], marks: Self.marks, scanOnly: [],
-                                                             context: context))
+            let aligned = try filter.alignedExcerpt(excerpt, sources: [source], marks: Self.marks, scanOnly: [],
+                                                    context: context)
+            let cut = try #require(aligned)
             sent = try filter.filter(texts: [cut.text], scanOnly: cut.scanOnly, context: context).texts
         }
         #if DEBUG
@@ -177,7 +180,35 @@ struct PrivacyExcerptTests {
         #else
         let budget = Duration.seconds(5)
         #endif
+        let unmarked = excerpt.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
         #expect(elapsed < budget)
-        #expect(sent.first == excerpt.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: ""))
+        #expect(sent.first == unmarked)
+    }
+
+    /// The same against about 100,000 characters where every period holds a code and its cue, with an excerpt that
+    /// aligns at every period and starts and ends inside one: the union of the places' ranges and the edge moves
+    /// finish inside the limit, and the excerpt keeps only what lies between two codes.
+    @Test func hostileExcerptWithRangesStaysInsideTheBudget() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let values = (0..<(config.context.maximumEntries - 1)).map { "a" + String(format: "%05d", $0) }
+        let context = try PrivacyRequestFilterTests.contextAtTheBound(config, values: values)
+        let source = String(repeating: "Code: 482 193. ", count: 6_666)
+        let excerpt = "\u{2026}482 193. [Code]: 482 193. [Code]: 482\u{2026}"
+        var cut: PrivacyRequestFilter.Cut?
+        var sent: [String] = []
+        let elapsed = try ContinuousClock().measure {
+            cut = try filter.alignedExcerpt(excerpt, sources: [source], marks: Self.marks, scanOnly: [], context: context)
+            if let cut { sent = try filter.filter(texts: [cut.text], scanOnly: cut.scanOnly, context: context).texts }
+        }
+        #if DEBUG
+        let budget = Duration.seconds(10)
+        #else
+        let budget = Duration.seconds(5)
+        #endif
+        let text = cut?.text
+        let leaked = sent.contains { $0.contains("482") }
+        #expect(elapsed < budget)
+        #expect(text == "\u{2026}. Code: 482 193. \u{2026}")
+        #expect(!leaked)
     }
 }

@@ -11664,6 +11664,20 @@
    ]
   },
   {
+   "name": "an end moved to a cue's start after a prepended character moves on before it",
+   "contextTexts": [],
+   "sources": [
+    "Your new ؀code is 482 193 and it works once."
+   ],
+   "excerpt": "Your [new] ؀code is 482…",
+   "scanOnly": [],
+   "result": "Your new …",
+   "absent": [
+    "482",
+    "؀"
+   ]
+  },
+  {
    "name": "an end inside a password moves back to its label's start",
    "contextTexts": [],
    "sources": [
@@ -11685,6 +11699,19 @@
    "excerpt": "…mQ2p9 and [it] expires when you…",
    "scanOnly": [],
    "result": "… and it expires when you…",
+   "absent": [
+    "mQ2p9"
+   ]
+  },
+  {
+   "name": "a start at a password label's start stays",
+   "contextTexts": [],
+   "sources": [
+    "Your new Password: Xk7/mQ2p9 and it expires soon."
+   ],
+   "excerpt": "…Password: Xk7/mQ2p9 and [it] expires…",
+   "scanOnly": [],
+   "result": "…Password: Xk7/mQ2p9 and it expires…",
    "absent": [
     "mQ2p9"
    ]
@@ -11796,6 +11823,48 @@
    ]
   },
   {
+   "name": "a subject excerpt that also starts the body keeps its words",
+   "contextTexts": [],
+   "sources": [
+    "Your verification code",
+    "Your verification code is 482193."
+   ],
+   "excerpt": "Your [verification] [code]",
+   "scanOnly": [],
+   "result": "Your verification code",
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a subject excerpt that the body holds inside a Markdown link is sent",
+   "contextTexts": [],
+   "sources": [
+    "Reset your password",
+    "Please [Reset your password](https://example.com/r?token=8f3a9c2e71b4d605) today."
+   ],
+   "excerpt": "[Reset] your [password]",
+   "scanOnly": [],
+   "result": "Reset your password",
+   "absent": [
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "an excerpt that aligns in two sources is protected in both",
+   "contextTexts": [],
+   "sources": [
+    "Your code 482",
+    "Your code 482 193 and it works once."
+   ],
+   "excerpt": "Your [code] 482…",
+   "scanOnly": [],
+   "result": "Your …",
+   "absent": [
+    "482"
+   ]
+  },
+  {
    "name": "a bracket of the source beside a highlighted term, before the longest unmarked run",
    "contextTexts": [],
    "sources": [
@@ -11831,30 +11900,26 @@
    ]
   },
   {
-   "name": "a start moved where the excerpt had no ellipsis gets one",
+   "name": "an excerpt with no leading ellipsis that does not start its source is withheld",
    "contextTexts": [],
    "sources": [
     "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
    ],
    "excerpt": "mQ2p9 and it expires",
    "scanOnly": [],
-   "result": "… and it expires",
-   "absent": [
-    "mQ2p9"
-   ]
+   "result": null,
+   "absent": []
   },
   {
-   "name": "an end moved where the excerpt had no ellipsis gets one",
+   "name": "an excerpt with no trailing ellipsis that does not end its source is withheld",
    "contextTexts": [],
    "sources": [
     "Open https://example.com/f/a/b/c/d/e?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
    ],
    "excerpt": "Open https://example.com/f/a/b",
    "scanOnly": [],
-   "result": "Open …",
-   "absent": [
-    "example.com"
-   ]
+   "result": null,
+   "absent": []
   },
   {
    "name": "a value the context holds is hidden in the excerpt",

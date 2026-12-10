@@ -17,14 +17,16 @@ extension PrivacyRequestFilter {
     /// `excerpt`, cut by its producer from one of `sources` and decorated with `marks`, protected as if the source had
     /// been sent: aligned with the source, its start moved forward and its end back out of every range `safeCut` keeps
     /// whole (a value and its cue, a span the filter would replace, a Markdown link). Every place the excerpt aligns,
-    /// in every source, counts. The result is source text with the producer's ellipses where it was cut and no match
+    /// in every source, counts when it agrees with the producer's ellipses: an excerpt with no leading ellipsis starts
+    /// its source, one with no trailing ellipsis ends it. The result is source text with the producer's ellipses where it was cut and no match
     /// marks: a mark kept beside source text can make syntax the filter reads differently (a `]` before a `(` makes a
     /// Markdown link). `scanOnly` holds every other text of the request (the other excerpts' sources, the texts sent
     /// with it), so a value labelled there and cut here is protected. The result is filtered as
     /// `filter(texts: [cut.text], scanOnly: cut.scanOnly, context:)` on the same context with no other filter call in
     /// between; its scan-only texts hold the sources too, so a whole value whose cue lies outside the excerpt is
-    /// replaced. Nil withholds the excerpt whole: it aligns nowhere, reads differently at two places, or nothing of it
-    /// lies outside the protected ranges. The context is read, never changed.
+    /// replaced. Nil withholds the excerpt whole: a mark is not one UTF-16 unit, the excerpt holds no text, aligns
+    /// nowhere, reads differently at two places, or nothing of it lies outside the protected ranges. The context is
+    /// read, never changed.
     func alignedExcerpt(_ excerpt: String, sources: [String], marks: ExcerptMarks, scanOnly: [String],
                         context: PrivacyFilterContext) throws -> Cut? {
         guard let open = Self.unit(marks.open), let close = Self.unit(marks.close),
@@ -45,7 +47,8 @@ extension PrivacyRequestFilter {
         for (index, sent) in prepared.sent.enumerated() {
             let units = Array(sent.utf16)
             for position in Self.occurrences(of: core[anchor], in: units) {
-                guard let place = Self.align(core, anchor: anchor, at: position, in: units, isMark: isMark) else { continue }
+                guard let place = Self.align(core, anchor: anchor, at: position, in: units, isMark: isMark),
+                      leading || place.start == 0, trailing || place.end == units.count else { continue }
                 // Two places that read the excerpt differently would protect different texts.
                 if let markUnits, markUnits != place.marks { return nil }
                 markUnits = place.marks
@@ -76,9 +79,10 @@ extension PrivacyRequestFilter {
         let plain = core.indices.filter { !markSet.contains($0) }.map { core[$0] }
         let text = String(decoding: plain, as: UTF16.self)
         guard let kept = Self.inward(text, outside: Array(outside)) else { return nil }
-        var units: [UInt16] = leading || kept.lowerBound > 0 ? [ellipsis] : []
+        // An edge with no ellipsis is its source's edge, inside no range, so only an edge that had one moves.
+        var units: [UInt16] = leading ? [ellipsis] : []
         units += plain[kept]
-        if trailing || kept.upperBound < plain.count { units.append(ellipsis) }
+        if trailing { units.append(ellipsis) }
         return Cut(text: String(decoding: units, as: UTF16.self), scanOnly: scanOnly + sources)
     }
 
@@ -124,7 +128,8 @@ extension PrivacyRequestFilter {
     /// The excerpt `core` read as `source` from where its `anchor` run lies at `position`, every mark unit either the
     /// source's own or an inserted mark: the source range it covers and the units taken as marks, ascending. Greedy (a
     /// unit equal to the source's is the source's): if any reading exists, so does one where each such unit is the
-    /// source's, by exchanging it with the equal mark after it. Nil when the excerpt does not read as the source there.
+    /// source's, by exchanging it with the equal mark next to it (after it reading forward, before it reading back).
+    /// Nil when the excerpt does not read as the source there.
     private static func align(_ core: [UInt16], anchor: Range<Int>, at position: Int, in source: [UInt16],
                               isMark: (UInt16) -> Bool) -> (start: Int, end: Int, marks: [Int])? {
         var marks: [Int] = []

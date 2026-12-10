@@ -177,7 +177,9 @@ filtered with the vector's `scanOnly` texts plus the uncut text, and holds none 
 aligns an `excerpt` cut and marked as SQLite's `snippet()` does (`[` and `]` around a matched term, `…` where it cut;
 most are its output with small token counts, a few are shaped by hand) with the `sources` it came from, after the
 `contextTexts` were filtered into the same context, the vector's `scanOnly` texts standing for the rest of the
-request: its start moves forward and its end back out of every value, cue, replaced span and Markdown link, the match
+request. It is found wherever it reads as a source and agrees with the ellipses (with no leading one only at a
+source's start, with no trailing one only at its end); its start moves forward and its end back out of every value,
+cue, replaced span and Markdown link of every such place, the match
 marks are dropped, and `result` is the excerpt sent (source text with an ellipsis where it was cut), or null when it
 is withheld whole. The result is then filtered with the vector's `scanOnly` texts plus the sources, and holds none of
 the `absent` values. JSON values are read with object keys
