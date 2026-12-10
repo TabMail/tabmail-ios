@@ -10424,6 +10424,76 @@
    ],
    "offsets": [],
    "contextBytes": 6
+  },
+  {
+   "name": "a known value running into a fresh detection is hidden whole with it",
+   "texts": [
+    "Password: Xk7#48219",
+    "your code Xk7#48219"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "your code {1}"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Xk7#48219",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value running out of a hidden link is hidden together with the link",
+   "texts": [
+    "Password: tok3n\"Zq9xY2",
+    "Open https://example.com/verify?token=tok3n\"Zq9xY2 now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "Open {2} now"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "tok3n\"Zq9xY2",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "https://example.com/verify?token=tok3n\"Zq9xY2",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a known value running into a link from before it is hidden with the link as one link",
+   "texts": [
+    "Password: Kq7:https",
+    "Open Kq7:https://example.com/verify?token=abc now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Password: {1}",
+    "Open {2} now"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "Kq7:https",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "Kq7:https://example.com/verify?token=abc",
+     "site": "example.com"
+    }
+   ],
+   "offsets": []
   }
  ],
  "restore": [

@@ -136,7 +136,39 @@ struct PrivacyRequestFilter {
                 }
             }
 
-            replacements.sort { $0.span.lowerBound < $1.span.lowerBound }
+            // Spans that overlap (a known value running into a detection or a hidden link) are hidden as one: their
+            // union takes the placeholder of a span that covers it, or else one of its own, of the widest span's kind,
+            // so no part of either value is left bare beside the other's placeholder. Ties keep the order found, so on
+            // one span a detection or link keeps its placeholder over a known value's.
+            replacements = replacements.enumerated()
+                .sorted { ($0.element.span.lowerBound, $0.offset) < ($1.element.span.lowerBound, $1.offset) }
+                .map(\.element)
+            var merged: [(span: Range<Int>, placeholder: PrivacyPlaceholder)] = []
+            var group: [(span: Range<Int>, placeholder: PrivacyPlaceholder)] = []
+            var groupEnd = 0
+            func closeGroup() throws {
+                defer { group.removeAll() }
+                guard let first = group.first else { return }
+                let union = first.span.lowerBound..<groupEnd
+                if let covering = group.first(where: { $0.span == union }) {
+                    merged.append(covering)
+                    return
+                }
+                var widest = first
+                for member in group where member.span.count > widest.span.count { widest = member }
+                let kind = widest.placeholder.kind
+                merged.append((union, try placeholder(PrivacyDetection(
+                    kind: kind, span: union, evidence: union, original: String(decoding: units[union], as: UTF16.self),
+                    site: kind == config.siteKind ? widest.placeholder.site : nil, spread: nil))))
+            }
+            for replacement in replacements {
+                if !group.isEmpty, replacement.span.lowerBound >= groupEnd { try closeGroup() }
+                groupEnd = group.isEmpty ? replacement.span.upperBound : max(groupEnd, replacement.span.upperBound)
+                group.append(replacement)
+            }
+            try closeGroup()
+            replacements = merged
+
             var out: [UInt16] = []
             out.reserveCapacity(units.count)
             var cursor = 0
@@ -163,10 +195,10 @@ struct PrivacyRequestFilter {
         case occurrence(Range<Int>, value: Int)
     }
 
-    /// The second pass over one sent text: every kept link holding a known value, then every whole occurrence of a
-    /// known value outside placeholder-shaped text, each in sent units no earlier span took. `taken` holds the units
-    /// detection already replaced and gains each span found. The filter and the frozen-prefix check both read a text
-    /// through this one step.
+    /// The second pass over one sent text: every kept link holding a known value, in sent units no earlier span took,
+    /// then every whole occurrence of a known value outside placeholder-shaped text, including one that runs into a
+    /// span already taken (the filter hides the two as one). `taken` holds the units detection already replaced and
+    /// gains each span found. The filter and the frozen-prefix check both read a text through this one step.
     func knownValues(view: PrivacyReadingView, units: [UInt16], extents: [Range<Int>], placeholders: [Range<Int>],
                      index: PrivacyOccurrenceIndex, taken: inout [Bool]) -> [KnownValue] {
         var found: [KnownValue] = []
@@ -194,15 +226,14 @@ struct PrivacyRequestFilter {
         }
 
         // Every whole occurrence of a known value outside placeholder-shaped text. A link holding one is already taken
-        // whole above, so an occurrence left inside a link's extent is beside a hidden link that overlaps it, and is
-        // hidden on its own.
+        // whole above, so an occurrence left inside a link's extent is beside a hidden link that overlaps it; one that
+        // overlaps a taken span is kept, and the filter hides it together with that span.
         var blocked = [Bool](repeating: false, count: view.units.count)
         for range in placeholders {
             for unit in range { blocked[unit] = true }
         }
         for occurrence in index.wholeOccurrences(in: view.units) where !occurrence.range.contains(where: { blocked[$0] }) {
             let span = view.sentRange(occurrence.range)
-            guard !span.contains(where: { taken[$0] }) else { continue }
             for unit in span { taken[unit] = true }
             found.append(.occurrence(span, value: occurrence.value))
         }
