@@ -174,15 +174,11 @@ struct PrivacyRequestFilter {
         let url = candidate.url
         var readings = [written]
         if url != written { readings.append(url) }
-        // Every component is bounded by `/ ? # & = @ :` or the link's end, none a letter or digit, and an escape never
-        // spans one of them. So a component inside a decoded query or fragment reads the same there, between the same
-        // kind of neighbours: a whole occurrence in it is whole in that reading too, and it is not searched again. Two
-        // containers at most, so the test per component stays constant.
-        let containers = [candidate.parts?.query, candidate.parts?.fragment].compactMap { $0 }.filter { $0.decoded != nil }
-        let leaves = (candidate.parts.map(Self.leafComponents) ?? []).filter { part in
-            !containers.contains { $0.range.lowerBound <= part.range.lowerBound && part.range.upperBound <= $0.range.upperBound }
-        }
-        for part in containers + leaves {
+        // The components that hold no other (a parameter sits in the query, a hash route in the fragment), so each unit
+        // is read once. Every component is bounded by `/ ? # & = @ :` or the link's end, none a letter or digit, and an
+        // escape never spans one of them, so a whole occurrence in a component inside these is whole in them too. Every
+        // one decodes: detection hides a link with a component whose percent-encoding is malformed.
+        for part in candidate.parts.map(Self.outerComponents) ?? [] {
             guard let decoded = part.decoded else { continue }
             let decodedUnits = Array(decoded.utf16)
             if decodedUnits[...] != url[part.range] { readings.append(decodedUnits) }
@@ -198,12 +194,9 @@ struct PrivacyRequestFilter {
                                 spread: String(decoding: url, as: UTF16.self))
     }
 
-    /// Every component of a link but the query and the fragment that hold others, each with its percent-decoded text.
-    private static func leafComponents(_ parts: PrivacyURLParts) -> [PrivacyURLParts.Part] {
-        var all: [PrivacyURLParts.Part?] = [parts.userinfo, parts.host, parts.mailtoAddress, parts.fragmentPath, parts.routeQuery]
-        all += parts.pathSegments.map(Optional.some) + parts.routeSegments.map(Optional.some)
-        all += parts.parameters.flatMap { [Optional.some($0.name), Optional.some($0.value)] }
-        return all.compactMap { $0 }
+    /// The components of a link that hold no other, each with its percent-decoded text.
+    private static func outerComponents(_ parts: PrivacyURLParts) -> [PrivacyURLParts.Part] {
+        [parts.userinfo, parts.host, parts.mailtoAddress, parts.query, parts.fragment].compactMap { $0 } + parts.pathSegments
     }
 }
 
@@ -276,13 +269,13 @@ struct PrivacyOccurrenceIndex {
             while node != 0, next[node << 16 | Int(unit)] == nil { node = fail[node] }
             node = next[node << 16 | Int(unit)] ?? 0
             let end = index + 1
-            guard end == units.count || !Self.isWordUnit(units[end]) else { continue }
+            guard end == units.count || !PrivacyCues.isASCIIWordCharacter(UInt32(units[end])) else { continue }
             var match = ending[node] >= 0 ? node : endingLink[node]
             while match >= 0 {
                 let value = ending[match]
                 let start = end - lengths[value]
                 // Ends come in rising order, so a later match at the same start is the longer one.
-                if start == 0 || !Self.isWordUnit(units[start - 1]) { longest[start] = (end, value) }
+                if start == 0 || !PrivacyCues.isASCIIWordCharacter(UInt32(units[start - 1])) { longest[start] = (end, value) }
                 match = endingLink[match]
             }
         }
@@ -297,11 +290,6 @@ struct PrivacyOccurrenceIndex {
             }
         }
         return found
-    }
-
-    /// An ASCII letter or digit.
-    static func isWordUnit(_ unit: UInt16) -> Bool {
-        (0x30...0x39).contains(unit) || (0x41...0x5A).contains(unit) || (0x61...0x7A).contains(unit)
     }
 }
 

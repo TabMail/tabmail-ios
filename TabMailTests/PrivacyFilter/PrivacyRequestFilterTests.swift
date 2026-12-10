@@ -45,6 +45,42 @@ struct PrivacyRequestFilterTests {
         #expect(third.texts == ["Nothing to hide here."])
     }
 
+    /// The tags the context has issued reach the drawer, in one call and across calls, so no two originals in the
+    /// scope share a tag. The drawer here repeats a tag unless it is told it is taken.
+    @Test func issuedTagsReachTheDrawer() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let draw: (Set<String>) throws -> String = { used in used.contains("q1zzz") ? "q2zzz" : "q1zzz" }
+        let together = PrivacyFilterContext(config: config)
+        _ = try filter.filter(texts: [Self.code("482193"), Self.code("739104")], scanOnly: [], context: together, draw: draw)
+        let apart = PrivacyFilterContext(config: config)
+        _ = try filter.filter(texts: [Self.code("482193")], scanOnly: [], context: apart, draw: draw)
+        _ = try filter.filter(texts: [Self.code("739104")], scanOnly: [], context: apart, draw: draw)
+        for context in [together, apart] {
+            let map = context.snapshot
+            let tags = Set(map.byOriginal.values.map(\.tag))
+            #expect(tags == ["q1zzz", "q2zzz"])
+            #expect(map.tags.count == 2)
+        }
+    }
+
+    /// The entry bound counts originals, not spread values: two spellings of one code are two originals that share one
+    /// spread value, and with room for one entry the call fails and keeps nothing.
+    @Test func entryBoundCountsOriginals() throws {
+        let config = try Self.config(maximumEntries: 1, maximumBytes: 1_048_576)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let before = context.snapshot
+        #expect(throws: PrivacyFilterError.contextBound) {
+            _ = try filter.filter(texts: ["Your code is 482\u{200B}193", "Your verification code is 482193"], context: context)
+        }
+        let after = context.snapshot
+        #expect(after.byOriginal == before.byOriginal)
+        #expect(after.bySpread == before.bySpread)
+        #expect(after.tags == before.tags)
+        #expect(after.bytes == before.bytes)
+    }
+
     @Test func callPastTheBoundThrowsAndKeepsNoChange() throws {
         let config = try Self.config(maximumEntries: 2, maximumBytes: 1_048_576)
         let filter = try PrivacyRequestFilter(config: config)
@@ -363,6 +399,19 @@ struct PrivacyRequestFilterTests {
         let kept = result?.texts.last
         #expect(elapsed < .seconds(5))
         #expect(kept == text)
+    }
+
+    /// The link check searches a kept link's query and fragment as decoded and nothing inside them, which holds only
+    /// because detection hides a link whose percent-encoding is malformed: no kept link holds a query or fragment that
+    /// does not decode. Hidden here with no known value at all.
+    @Test(arguments: ["See https://example.com/a?q=%zz now", "See https://example.com/a#%zz now",
+                      "See https://example.com/a?q=%E2%80 now", "See https://example.com/a#/x?y=% now",
+                      "See [docs](https://example.com/a?q=%zz) now"])
+    func linkThatDoesNotDecodeIsNeverKept(_ text: String) throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let result = try PrivacyRequestFilter(config: config).filter(texts: [text], context: PrivacyFilterContext(config: config))
+        let kinds = result.written.map(\.kind)
+        #expect(kinds == [config.siteKind])
     }
 
     /// Random texts of Markdown links and loose pieces (empty and unbalanced angle brackets, read-through characters
