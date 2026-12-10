@@ -142,3 +142,32 @@ class VerifyPreservedBlocksTest < Minitest::Test
     assert_match(/no sha256_preserved_block column/, failure)
   end
 end
+
+# The check runs, in script mode, over every manifest of its kind in this checkout.
+class PreservedBlocksLiveTest < Minitest::Test
+  def summary_lines(text)
+    text.scan(/^(Companion\/\S+\.tsv): (\d+) preserved blocks hash-verified, (\d+) provenance rows present$/)
+  end
+
+  def test_the_live_manifests_pass_and_each_is_reported
+    out, _err = capture_io { verify_preserved_blocks }
+    assert_equal PRESERVED_BLOCK_MANIFESTS.sort, summary_lines(out).map(&:first).sort
+  rescue SystemExit => e
+    flunk(e.message)
+  end
+
+  def test_the_manifest_list_is_every_tracked_manifest_with_a_preserved_block_hash
+    tracked, status = Open3.capture2("git", "ls-files", "Companion", chdir: ROOT)
+    assert status.success?
+    with_column = tracked.split("\n").select do |path|
+      path.end_with?(".tsv") && File.open(File.join(ROOT, path), &:readline).split("\t").include?("sha256_preserved_block")
+    end
+    assert_equal with_column.sort, PRESERVED_BLOCK_MANIFESTS.sort
+  end
+
+  def test_verify_commit_runs_the_check_when_run_as_a_script
+    out, status = Open3.capture2e("ruby", "Scripts/compact_companion_docs.rb", "verify-commit", chdir: ROOT)
+    assert status.success?, out
+    assert_equal PRESERVED_BLOCK_MANIFESTS.sort, summary_lines(out).map(&:first).sort
+  end
+end
