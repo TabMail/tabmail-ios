@@ -10425,5 +10425,183 @@
    "offsets": [],
    "contextBytes": 6
   }
+ ],
+ "restore": [
+  {
+   "name": "a carried code is filled",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "Use {1} to sign in.",
+   "restored": "Use 482193 to sign in."
+  },
+  {
+   "name": "a carried link is filled with its site",
+   "texts": [
+    "Sign in: https://login.example.com/magic?token=7f3a9c2e11. Thanks"
+   ],
+   "answer": "Open {1}.",
+   "restored": "Open https://login.example.com/magic?token=7f3a9c2e11."
+  },
+  {
+   "name": "a carried link is filled with no site",
+   "texts": [
+    "Sign in: https://login.example.com/magic?token=7f3a9c2e11. Thanks"
+   ],
+   "answer": "Open {1-}.",
+   "restored": "Open https://login.example.com/magic?token=7f3a9c2e11."
+  },
+  {
+   "name": "a carried link under another site is unresolved",
+   "texts": [
+    "Sign in: https://login.example.com/magic?token=7f3a9c2e11. Thanks"
+   ],
+   "answer": "Open {1@example.net}.",
+   "restored": null
+  },
+  {
+   "name": "a carried password is filled",
+   "texts": [
+    "Password: Xk7/mQ2p9"
+   ],
+   "answer": "Your password is {1}.",
+   "restored": "Your password is Xk7/mQ2p9."
+  },
+  {
+   "name": "another spelling of a value is filled with the spelling its placeholder replaced",
+   "texts": [
+    "482​193 again",
+    "Your code is 482193"
+   ],
+   "answer": "Codes: {1}",
+   "restored": "Codes: 482193"
+  },
+  {
+   "name": "two adjacent tokens are both filled",
+   "texts": [
+    "Your verification code is 482193.",
+    "Password: Xk7/mQ2p9"
+   ],
+   "answer": "{1}{2}",
+   "restored": "482193Xk7/mQ2p9"
+  },
+  {
+   "name": "a link holding a known value is filled whole",
+   "texts": [
+    "Your verification code is 482193.",
+    "Open https://example.com/verify?code=482193 now"
+   ],
+   "answer": "{1} {2}",
+   "restored": "482193 https://example.com/verify?code=482193"
+  },
+  {
+   "name": "a value from a scan-only text is filled",
+   "texts": [
+    "Reminder: 482193 expires soon."
+   ],
+   "scanOnly": [
+    "Your verification code is 482193."
+   ],
+   "answer": "Code {1}",
+   "restored": "Code 482193"
+  },
+  {
+   "name": "a token after a character outside the BMP is filled",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "😀{1}",
+   "restored": "😀482193"
+  },
+  {
+   "name": "a password holding a quote and a backslash is filled exactly",
+   "texts": [
+    "Password: Xk7\"mQ2\\p"
+   ],
+   "answer": "Password: {1}",
+   "restored": "Password: Xk7\"mQ2\\p"
+  },
+  {
+   "name": "a JSON answer gets the exact password back",
+   "texts": [
+    "Password: Xk7\"mQ2\\p"
+   ],
+   "answer": "{\"summary\": \"Password: {1}\"}",
+   "restored": "{\"summary\": \"Password: Xk7\\\"mQ2\\\\p\"}",
+   "json": true
+  },
+  {
+   "name": "a JSON escape that decodes into a tag-shaped run is unresolved",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "{\"summary\": \"Code \\u005bCODE_zz9zz]\"}",
+   "restored": null,
+   "json": true
+  },
+  {
+   "name": "a cut code token at the end is trimmed",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "Your code is {1:9}",
+   "restored": "Your code is "
+  },
+  {
+   "name": "a cut link token after its site starts is trimmed",
+   "texts": [
+    "Sign in: https://login.example.com/magic?token=7f3a9c2e11. Thanks"
+   ],
+   "answer": "Open {1:15}",
+   "restored": "Open "
+  },
+  {
+   "name": "a cut token after a complete one is trimmed at the last bracket",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "Code {1}, again {1:9}",
+   "restored": "Code 482193, again "
+  },
+  {
+   "name": "a bracket run that starts no carried token is kept",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "Dear [Recipient",
+   "restored": "Dear [Recipient"
+  },
+  {
+   "name": "a complete token at the end is filled, not trimmed",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "Code {1}",
+   "restored": "Code 482193"
+  },
+  {
+   "name": "a request that carried nothing trims nothing",
+   "texts": [
+    "Hello there."
+   ],
+   "answer": "See [CODE_",
+   "restored": "See [CODE_"
+  },
+  {
+   "name": "a trim that leaves no text is unresolved",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "{1:8}",
+   "restored": null
+  },
+  {
+   "name": "a trim that leaves only white space is unresolved",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "answer": "\n {1:8}",
+   "restored": null
+  }
  ]
 }

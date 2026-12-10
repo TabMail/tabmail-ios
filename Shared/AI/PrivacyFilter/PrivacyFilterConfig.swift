@@ -12,6 +12,9 @@ enum PrivacyFilterError: Error, Equatable {
     case tagDrawExhausted
     /// A filter call would take its context past the configured bound; the context keeps no change from it.
     case contextBound
+    /// An answer holds a placeholder-like run its request did not carry, or a carried one in an altered form: it is not
+    /// shown, stored or acted on, and it is an error, never an empty answer.
+    case unresolvedAnswer
 }
 
 /// The filter's shared config, read from `privacy-filter-config.json`. Thunderbird and Voice ship the same bytes, and
