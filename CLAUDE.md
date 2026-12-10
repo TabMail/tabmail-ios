@@ -111,7 +111,7 @@ Search the keywords in every row and read each matched rule in full.
 
 | Keywords | Mandatory rule |
 |---|---|
-| audit, review, plan, vet, agent, delegation, supervision, stall, exact diff, shipped release, secret | [Current audit/review/supervision rules](Companion/Process/Current/audit-review-and-agent-supervision-rules.md) and [predecessor workflow](Companion/Process/Current/audit-workflow.md) |
+| audit, review, plan, vet, agent, delegation, supervision, stall, exact diff, shipped release, secret | [Current audit/review/supervision rules](Companion/Process/Current/audit-review-and-agent-supervision-rules.md) and [review workflow](Companion/Process/Current/audit-workflow.md) |
 | resilience, main thread, connection loss, idempotency, `Mutex`, isolation | [Resilience](Companion/Rules/Active/resilience.md) |
 | sync, new sync mechanism, backfill, catch-up, folder reads, work queue, priority tier, `headerFetch`, `bodyFetch`, account turn, chunk, slice | [Every sync mechanism rides the existing pipe](Companion/Rules/Active/sync-work-rides-the-existing-pipe.md) |
 | Outbox, SMTP, send, `sentAt`, retry, discard, double-send | [Outbox reliability](Companion/Rules/Active/outbox-reliability.md) |
