@@ -15,6 +15,9 @@ enum PrivacyFilterError: Error, Equatable {
     /// An answer holds a placeholder-like run its request did not carry, or a carried one in an altered form: it is not
     /// shown, stored or acted on, and it is an error, never an empty answer.
     case unresolvedAnswer
+    /// A text a request chain sent in an earlier round holds bare a value the context holds now: the round is not
+    /// sent. The values stay in the context, so the next request in the scope hides them from its first round.
+    case frozenPrefix
 }
 
 /// The filter's shared config, read from `privacy-filter-config.json`. Thunderbird and Voice ship the same bytes, and

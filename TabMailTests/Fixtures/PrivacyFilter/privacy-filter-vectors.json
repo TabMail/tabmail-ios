@@ -10603,5 +10603,545 @@
    "answer": "\n {1:8}",
    "restored": null
   }
+ ],
+ "chain": [
+  {
+   "name": "a value cued in a later tool output and bare in a first-round text fails the round",
+   "parts": [
+    {
+     "text": "Reminder: 482193 expires soon."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Reminder: 482193 expires soon."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Your verification code is 482193."
+     ],
+     "outputs": null
+    }
+   ]
+  },
+  {
+   "name": "a round whose output repeats a value the first round hid passes",
+   "parts": [
+    {
+     "text": "Your verification code is 482193."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Your verification code is {1}."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Reminder: 482193 expires soon."
+     ],
+     "outputs": [
+      "Reminder: {1} expires soon."
+     ]
+    }
+   ]
+  },
+  {
+   "name": "an earlier round's output holding a later value bare fails",
+   "parts": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Reminder: 482193 expires soon."
+     ],
+     "outputs": [
+      "Reminder: 482193 expires soon."
+     ]
+    },
+    {
+     "toolOutputs": [
+      "Your verification code is 482193."
+     ],
+     "outputs": null
+    }
+   ]
+  },
+  {
+   "name": "a known value inside a kept link in a first-round text fails",
+   "parts": [
+    {
+     "text": "See https://example.com/page?ref=482193 today"
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "See https://example.com/page?ref=482193 today"
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Your verification code is 482193."
+     ],
+     "outputs": null
+    }
+   ]
+  },
+  {
+   "name": "a value cued in a later tool output and held in a structural key passes",
+   "parts": [
+    {
+     "json": {
+      "content": "Call back",
+      "messageId": "482193"
+     },
+     "structural": [
+      "messageId"
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "json": {
+      "content": "Call back",
+      "messageId": "482193"
+     },
+     "structural": [
+      "messageId"
+     ]
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Your verification code is 482193."
+     ],
+     "outputs": [
+      "Your verification code is {1}."
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a value cued in a JSON tool output and bare in a first-round text fails",
+   "parts": [
+    {
+     "text": "Reminder: 482193 expires soon."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Reminder: 482193 expires soon."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "{\"body\": \"Your verification code is 482193.\"}"
+     ],
+     "outputs": null
+    }
+   ]
+  },
+  {
+   "name": "a value bare in a first-round JSON value fails when a later output cues it",
+   "parts": [
+    {
+     "json": [
+      {
+       "content": "Reminder: 482193 expires soon."
+      }
+     ],
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "json": [
+      {
+       "content": "Reminder: 482193 expires soon."
+      }
+     ],
+     "structural": []
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Your verification code is 482193."
+     ],
+     "outputs": null
+    }
+   ]
+  },
+  {
+   "name": "a link a JSON tool output escapes is read decoded and hidden",
+   "parts": [],
+   "scanOnly": [],
+   "first": [],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "{\"url\":\"https:\\/\\/example.com\\/t?uid=8f3a9c2e71b4d605\"}"
+     ],
+     "outputs": [
+      "{\"url\":\"{1}\"}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a cue in one JSON value hides the repeat in another",
+   "parts": [],
+   "scanOnly": [],
+   "first": [],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "{\"a\": \"Your verification code is 482193.\", \"b\": \"Reminder: 482193\"}"
+     ],
+     "outputs": [
+      "{\"a\": \"Your verification code is {1}.\", \"b\": \"Reminder: {1}\"}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a tool output that is a bare number is a text",
+   "parts": [],
+   "scanOnly": [],
+   "first": [],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Your verification code is 482193.",
+      "482193"
+     ],
+     "outputs": [
+      "Your verification code is {1}.",
+      "{1}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a first-round scan-only text hides its value in the round's texts",
+   "parts": [
+    {
+     "text": "Use 482193 to sign in."
+    }
+   ],
+   "scanOnly": [
+    "Your verification code is 482193"
+   ],
+   "first": [
+    {
+     "text": "Use {1} to sign in."
+    }
+   ],
+   "rounds": []
+  },
+  {
+   "name": "a later round's scan-only text hides its value in the round's outputs",
+   "parts": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Use 482193 to sign in."
+     ],
+     "scanOnly": [
+      "Your verification code is 482193"
+     ],
+     "outputs": [
+      "Use {1} to sign in."
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a placeholder-shaped run holding a later value passes",
+   "parts": [
+    {
+     "text": "Ref [LINK_k2m9q 482193.example] here"
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Ref [LINK_k2m9q 482193.example] here"
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Your verification code is 482193."
+     ],
+     "outputs": [
+      "Your verification code is {1}."
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a percent-encoded later value inside a kept link in a first-round text fails",
+   "parts": [
+    {
+     "text": "Open https://example.com/help/%34%38%32%31%39%33 now"
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Open https://example.com/help/%34%38%32%31%39%33 now"
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Your verification code is 482193."
+     ],
+     "outputs": null
+    }
+   ]
+  },
+  {
+   "name": "a later value beside a placeholder in a first-round text fails",
+   "parts": [
+    {
+     "text": "Your verification code is 482193."
+    },
+    {
+     "text": "Reminder: 482193 expires soon; order 739104 ships today"
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Your verification code is {1}."
+    },
+    {
+     "text": "Reminder: {1} expires soon; order 739104 ships today"
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Your code is 739104."
+     ],
+     "outputs": null
+    }
+   ]
+  },
+  {
+   "name": "a JSON tool output is sent as the values the filter read, a duplicated key's dropped value included",
+   "parts": [],
+   "scanOnly": [],
+   "first": [],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Your verification code is 482193.",
+      "{\"a\":\"x\",\"a\":\"Reminder: 482193 expires soon.\",\"a\":\"x\"}"
+     ],
+     "outputs": [
+      "Your verification code is {1}.",
+      "{\"a\":\"x\"}"
+     ]
+    }
+   ]
+  }
+ ],
+ "requestParts": [
+  {
+   "name": "a packed value is filtered with the plain texts and its structural keys are kept",
+   "parts": [
+    {
+     "text": "Your verification code is 482193."
+    },
+    {
+     "json": [
+      {
+       "content": "Enter 482193 at sign-in",
+       "messageId": "482193",
+       "type": "reminder",
+       "dueTime": "09:30"
+      }
+     ],
+     "structural": [
+      "dueDate",
+      "dueTime",
+      "type",
+      "source",
+      "uniqueId",
+      "messageId"
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}."
+    },
+    {
+     "json": [
+      {
+       "content": "Enter {1} at sign-in",
+       "messageId": "482193",
+       "type": "reminder",
+       "dueTime": "09:30"
+      }
+     ],
+     "structural": [
+      "dueDate",
+      "dueTime",
+      "type",
+      "source",
+      "uniqueId",
+      "messageId"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a value cued in a packed value is hidden in a plain text",
+   "parts": [
+    {
+     "text": "Sign in with Xk7/mQ2p9 today."
+    },
+    {
+     "json": [
+      {
+       "name": "",
+       "email": "Password: Xk7/mQ2p9"
+      }
+     ],
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Sign in with {1} today."
+    },
+    {
+     "json": [
+      {
+       "name": "",
+       "email": "Password: {1}"
+      }
+     ],
+     "structural": []
+    }
+   ]
+  },
+  {
+   "name": "a link inside a nested JSON value is hidden",
+   "parts": [
+    {
+     "json": {
+      "items": [
+       {
+        "note": {
+         "text": "Open https://example.com/t?uid=8f3a9c2e71b4d605 now"
+        }
+       }
+      ]
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "items": [
+       {
+        "note": {
+         "text": "Open {1} now"
+        }
+       }
+      ]
+     },
+     "structural": []
+    }
+   ]
+  },
+  {
+   "name": "object keys are read in sorted order",
+   "parts": [
+    {
+     "json": {
+      "b": "Your verification code is 482193.",
+      "a": "Password: Xk7/mQ2p9"
+     },
+     "structural": []
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "json": {
+      "b": "Your verification code is {2}.",
+      "a": "Password: {1}"
+     },
+     "structural": []
+    }
+   ]
+  },
+  {
+   "name": "a scan-only text hides its value in a JSON value",
+   "parts": [
+    {
+     "json": [
+      {
+       "content": "Use 482193 to sign in."
+      }
+     ],
+     "structural": []
+    }
+   ],
+   "scanOnly": [
+    "Your verification code is 482193"
+   ],
+   "filtered": [
+    {
+     "json": [
+      {
+       "content": "Use {1} to sign in."
+      }
+     ],
+     "structural": []
+    }
+   ]
+  }
  ]
 }

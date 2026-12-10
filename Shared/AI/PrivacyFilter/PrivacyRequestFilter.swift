@@ -105,39 +105,13 @@ struct PrivacyRequestFilter {
                 }
                 for detection in firstPass[position] { take(detection.span, try placeholder(detection)) }
 
-                // A link detection kept that holds a known value is hidden whole, with that value as its private part.
-                // Extents that read as links go first, so a destination that does not (`<https://...` left unclosed)
-                // is hidden whole only when no link inside it was.
-                var candidates: [LinkCandidate] = []
-                for found in extents[position] where !found.isEmpty {
-                    // A Markdown destination written `<url>`: the link is inside the angle brackets, as detection reads it,
-                    // and an empty one holds no link.
-                    var extent = found
-                    if extent.count >= 2, view.units[extent.lowerBound] == PrivacyLinkDetector.lessThan,
-                       view.units[extent.upperBound - 1] == PrivacyLinkDetector.greaterThan {
-                        extent = (extent.lowerBound + 1)..<(extent.upperBound - 1)
+                // Second pass: kept links holding a known value, then whole occurrences of known values.
+                for found in knownValues(view: view, units: units, extents: extents[position],
+                                         placeholders: placeholderRanges[position], index: index, taken: &taken) {
+                    switch found {
+                    case .link(let link): replacements.append((link.span, try placeholder(link)))
+                    case .occurrence(let span, let value): replacements.append((span, holders[value]))
                     }
-                    guard !extent.isEmpty else { continue }
-                    candidates.append(linkCandidate(view: view, extent: extent))
-                }
-                for candidate in candidates.filter({ $0.parts != nil }) + candidates.filter({ $0.parts == nil }) {
-                    let span = view.sentRange(candidate.extent)
-                    guard !span.contains(where: { taken[$0] }),
-                          let link = linkHoldingKnownValue(candidate, view: view, span: span, units: units, index: index) else { continue }
-                    take(span, try placeholder(link))
-                }
-
-                // Second pass: every whole occurrence of a known value outside placeholder-shaped text. A link holding
-                // one is already taken whole above, so an occurrence left inside a link's extent is beside a hidden
-                // link that overlaps it, and is hidden on its own.
-                var blocked = [Bool](repeating: false, count: view.units.count)
-                for range in placeholderRanges[position] {
-                    for unit in range { blocked[unit] = true }
-                }
-                for occurrence in index.wholeOccurrences(in: view.units) where !occurrence.range.contains(where: { blocked[$0] }) {
-                    let span = view.sentRange(occurrence.range)
-                    guard !span.contains(where: { taken[$0] }) else { continue }
-                    take(span, holders[occurrence.value])
                 }
 
                 replacements.sort { $0.span.lowerBound < $1.span.lowerBound }
@@ -157,6 +131,81 @@ struct PrivacyRequestFilter {
             }
             return Filtered(texts: filtered, written: written, offsets: offsets)
         }
+    }
+
+    /// A span the second pass replaces in one text.
+    enum KnownValue {
+        /// A kept link holding a known value, hidden whole with that value as its private part.
+        case link(PrivacyDetection)
+        /// A whole occurrence of the known value at this position in the search's values.
+        case occurrence(Range<Int>, value: Int)
+    }
+
+    /// The second pass over one sent text: every kept link holding a known value, then every whole occurrence of a
+    /// known value outside placeholder-shaped text, each in sent units no earlier span took. `taken` holds the units
+    /// detection already replaced and gains each span found. The filter and the frozen-prefix check both read a text
+    /// through this one step.
+    func knownValues(view: PrivacyReadingView, units: [UInt16], extents: [Range<Int>], placeholders: [Range<Int>],
+                     index: PrivacyOccurrenceIndex, taken: inout [Bool]) -> [KnownValue] {
+        var found: [KnownValue] = []
+        // A link detection kept that holds a known value is hidden whole, with that value as its private part.
+        // Extents that read as links go first, so a destination that does not (`<https://...` left unclosed)
+        // is hidden whole only when no link inside it was.
+        var candidates: [LinkCandidate] = []
+        for extent in extents where !extent.isEmpty {
+            // A Markdown destination written `<url>`: the link is inside the angle brackets, as detection reads it,
+            // and an empty one holds no link.
+            var inner = extent
+            if inner.count >= 2, view.units[inner.lowerBound] == PrivacyLinkDetector.lessThan,
+               view.units[inner.upperBound - 1] == PrivacyLinkDetector.greaterThan {
+                inner = (inner.lowerBound + 1)..<(inner.upperBound - 1)
+            }
+            guard !inner.isEmpty else { continue }
+            candidates.append(linkCandidate(view: view, extent: inner))
+        }
+        for candidate in candidates.filter({ $0.parts != nil }) + candidates.filter({ $0.parts == nil }) {
+            let span = view.sentRange(candidate.extent)
+            guard !span.contains(where: { taken[$0] }),
+                  let link = linkHoldingKnownValue(candidate, view: view, span: span, units: units, index: index) else { continue }
+            for unit in span { taken[unit] = true }
+            found.append(.link(link))
+        }
+
+        // Every whole occurrence of a known value outside placeholder-shaped text. A link holding one is already taken
+        // whole above, so an occurrence left inside a link's extent is beside a hidden link that overlaps it, and is
+        // hidden on its own.
+        var blocked = [Bool](repeating: false, count: view.units.count)
+        for range in placeholders {
+            for unit in range { blocked[unit] = true }
+        }
+        for occurrence in index.wholeOccurrences(in: view.units) where !occurrence.range.contains(where: { blocked[$0] }) {
+            let span = view.sentRange(occurrence.range)
+            guard !span.contains(where: { taken[$0] }) else { continue }
+            for unit in span { taken[unit] = true }
+            found.append(.occurrence(span, value: occurrence.value))
+        }
+        return found
+    }
+
+    /// Whether any of `texts`, each a text this filter produced earlier, holds a value the context now holds: a whole
+    /// occurrence outside placeholder-shaped text, or a kept link holding one. Filtering such a text again would replace
+    /// it. Reads a snapshot of the context and never changes it. A later round of a request
+    /// chain runs this over every text the chain sent before, because a value found since may stand bare in one.
+    func holdsKnownValue(in texts: [String], context: PrivacyFilterContext) -> Bool {
+        let index = PrivacyOccurrenceIndex(Array(searchedValues(in: context.snapshot).keys))
+        for text in texts {
+            let sent = PrivacyTextDeletion.delete(from: text, config: config.deletion)
+            let view = PrivacyReadingView(sentText: sent, readThrough: config.detection.readThroughRanges)
+            let detected = detector.detect(in: view, sentText: sent)
+            let units = Array(sent.utf16)
+            // Nothing is taken: every detection in a text the filter wrote was replaced when it was written, so a
+            // known value detection finds there now stands bare and is flagged like any other occurrence.
+            var taken = [Bool](repeating: false, count: units.count)
+            let found = knownValues(view: view, units: units, extents: detected.linkExtents, placeholders: detected.placeholders,
+                                    index: index, taken: &taken)
+            if !found.isEmpty { return true }
+        }
+        return false
     }
 
     /// A kept link's extent with the link read the way detection reads one (the writer's escapes undone) and parsed.
