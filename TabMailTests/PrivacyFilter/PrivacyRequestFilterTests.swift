@@ -543,16 +543,15 @@ struct PrivacyRequestFilterTests {
         #expect(elapsed < .seconds(5))
     }
 
-    /// The context one entry short of its bound with long hidden links (4095 of 2,000 characters, as written and as
-    /// read), which cost the byte bound nothing: the search is never built from them, so one call on about 100,000
-    /// characters finishes inside the limit and the count stays 0.
+    /// The context one entry short of its bound with long hidden links (4095 of 6,000 characters, as written and as
+    /// read, each its own after the shared start), which cost the byte bound nothing: the search is never built from
+    /// them, so one call on about 100,000 characters finishes inside the limit and the count stays 0. A search built
+    /// from them would hold about 24 million states.
     @Test func hostileRequestWithHeldLinksStaysInsideTheBudget() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
-        var random = SplitMix64(seed: 0x11AC)
-        let alphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789")
-        let prefix = "https://example.com/track?token="
-        let links = (0..<(config.context.maximumEntries - 1)).map { _ in
-            prefix + String((0..<(2_000 - prefix.count)).map { _ in alphabet[Int.random(in: 0..<alphabet.count, using: &random)] })
+        let filler = String(repeating: "a", count: 6_000)
+        let links = (0..<(config.context.maximumEntries - 1)).map { number in
+            String(("https://example.com/track?token=\(number)-" + filler).prefix(6_000))
         }
         let context = PrivacyFilterContext(config: config)
         try context.transaction { map in
