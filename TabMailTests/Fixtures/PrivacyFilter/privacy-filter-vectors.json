@@ -11143,5 +11143,98 @@
     }
    ]
   }
+ ],
+ "cuts": [
+  {
+   "name": "a cut inside a code moves before its cue",
+   "contextTexts": [],
+   "text": "Hello. Your verification code is 482193. Bye.",
+   "scanOnly": [],
+   "limit": 36,
+   "keepingEnd": false,
+   "cut": "Hello. Your verification "
+  },
+  {
+   "name": "a cut inside a bare repeat of a known value moves before it",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "Reminder: 482193 expires soon.",
+   "scanOnly": [],
+   "limit": 13,
+   "keepingEnd": false,
+   "cut": "Reminder: "
+  },
+  {
+   "name": "a cut inside a value a scan-only text cues moves before it",
+   "contextTexts": [],
+   "text": "Reminder: 482193 expires soon.",
+   "scanOnly": [
+    "Your verification code is 482193"
+   ],
+   "limit": 13,
+   "keepingEnd": false,
+   "cut": "Reminder: "
+  },
+  {
+   "name": "a cut inside a kept link holding a known value moves before the link",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "See https://example.com/page?ref=482193 today",
+   "scanOnly": [],
+   "limit": 20,
+   "keepingEnd": false,
+   "cut": "See "
+  },
+  {
+   "name": "a cut inside a hidden link moves before the link",
+   "contextTexts": [],
+   "text": "Track https://example.com/t?uid=8f3a9c2e71b4d605 now",
+   "scanOnly": [],
+   "limit": 20,
+   "keepingEnd": false,
+   "cut": "Track "
+  },
+  {
+   "name": "keeping the end, a cut inside a known value moves after it",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "Reminder: 482193 expires soon.",
+   "scanOnly": [],
+   "limit": 17,
+   "keepingEnd": true,
+   "cut": " expires soon."
+  },
+  {
+   "name": "keeping the end, a cut inside a code's cue moves after the code",
+   "contextTexts": [],
+   "text": "Hello. Your verification code is 482193. Bye.",
+   "scanOnly": [],
+   "limit": 18,
+   "keepingEnd": true,
+   "cut": ". Bye."
+  },
+  {
+   "name": "a text within the limit is kept whole",
+   "contextTexts": [],
+   "text": "Hello. Your verification code is 482193. Bye.",
+   "scanOnly": [],
+   "limit": 45,
+   "keepingEnd": false,
+   "cut": "Hello. Your verification code is 482193. Bye."
+  },
+  {
+   "name": "a cut outside every protected range stays where it is",
+   "contextTexts": [
+    "Your verification code is 482193."
+   ],
+   "text": "Reminder: 482193 expires soon.",
+   "scanOnly": [],
+   "limit": 20,
+   "keepingEnd": false,
+   "cut": "Reminder: 482193 exp"
+  }
  ]
 }

@@ -51,86 +51,108 @@ struct PrivacyRequestFilter {
                 draw: (Set<String>) throws -> String) throws -> Filtered {
         // Detection reads no map, so it runs before the context is locked. Everything after it (the placeholders, the
         // search and the rewrite) runs under the lock, so a caller stays off the main actor.
+        let prepared = prepare(texts: texts, scanOnly: scanOnly)
+        return try context.transaction { map in try rewrite(prepared, map: &map, context: context, draw: draw).filtered }
+    }
+
+    /// A request's texts read for detection: the sent texts (after deletion), their reading views and detections, and
+    /// the scan-only texts' detections. Reads no map.
+    struct Prepared {
+        let texts: [String]
+        let sent: [String]
+        let views: [PrivacyReadingView]
+        let detections: [[PrivacyDetection]]
+        let extents: [[Range<Int>]]
+        let placeholders: [[Range<Int>]]
+        let scanned: [PrivacyDetection]
+    }
+
+    func prepare(texts: [String], scanOnly: [String]) -> Prepared {
         let sent = texts.map { PrivacyTextDeletion.delete(from: $0, config: config.deletion) }
         let views = sent.map { PrivacyReadingView(sentText: $0, readThrough: config.detection.readThroughRanges) }
         let detected = zip(views, sent).map { detector.detect(in: $0, sentText: $1) }
-        let firstPass = detected.map(\.detections), extents = detected.map(\.linkExtents)
-        let placeholderRanges = detected.map(\.placeholders)
         let scanned = scanOnly.flatMap { detector.detect(inSentText: PrivacyTextDeletion.delete(from: $0, config: config.deletion)) }
+        return Prepared(texts: texts, sent: sent, views: views, detections: detected.map(\.detections),
+                        extents: detected.map(\.linkExtents), placeholders: detected.map(\.placeholders), scanned: scanned)
+    }
 
-        return try context.transaction { map in
-            func placeholder(_ detection: PrivacyDetection) throws -> PrivacyPlaceholder {
-                let issued: PrivacyPlaceholder
-                let original = Array(detection.original.utf16)
-                if let existing = map.byOriginal[original] {
-                    issued = existing
-                } else {
-                    let tag = try draw(map.tags)
-                    map.tags.insert(tag)
-                    issued = PrivacyPlaceholder(kind: detection.kind, tag: tag, site: detection.kind == config.siteKind ? detection.site : nil)
-                    map.byOriginal[original] = issued
-                }
-                if let spread = detection.spread, !spread.isEmpty {
-                    let units = Array(spread.utf16)
-                    if map.bySpread[units] == nil {
-                        map.bySpread[units] = issued
-                        if searchedAgain(units) { map.bytes += spread.utf8.count }
-                    }
-                }
-                return issued
+    /// Both passes over prepared texts against `map`, which gains the placeholders issued: the filtered texts, and per
+    /// sent text the spans replaced, in order. The filter runs this on the context's map in a transaction; a cut runs it
+    /// on a copy and keeps nothing.
+    func rewrite(_ prepared: Prepared, map: inout PrivacyFilterContext.Map, context: PrivacyFilterContext,
+                 draw: (Set<String>) throws -> String) throws -> (filtered: Filtered, replaced: [[Range<Int>]]) {
+        func placeholder(_ detection: PrivacyDetection) throws -> PrivacyPlaceholder {
+            let issued: PrivacyPlaceholder
+            let original = Array(detection.original.utf16)
+            if let existing = map.byOriginal[original] {
+                issued = existing
+            } else {
+                let tag = try draw(map.tags)
+                map.tags.insert(tag)
+                issued = PrivacyPlaceholder(kind: detection.kind, tag: tag, site: detection.kind == config.siteKind ? detection.site : nil)
+                map.byOriginal[original] = issued
             }
-
-            // First pass: every text, the scan-only ones included, gives its originals to the context.
-            for detection in firstPass.joined() + scanned { _ = try placeholder(detection) }
-            // Fail before the search is built from a map past the bound, not after: its size follows the map.
-            try context.checkBound(map)
-
-            let searched = searchedValues(in: map)
-            let values = searched.map(\.key), holders = searched.map(\.value)
-            let index = PrivacyOccurrenceIndex(values)
-
-            var written: [PrivacyPlaceholder] = []
-            var seen: Set<PrivacyPlaceholder> = []
-            var filtered: [String] = []
-            var offsets: [PrivacyOffsetMap] = []
-            for position in sent.indices {
-                let view = views[position]
-                let units = Array(sent[position].utf16)
-                // Sent units a replacement already takes, so each overlap test costs its own span only.
-                var taken = [Bool](repeating: false, count: units.count)
-                var replacements: [(span: Range<Int>, placeholder: PrivacyPlaceholder)] = []
-                func take(_ span: Range<Int>, _ issued: PrivacyPlaceholder) {
-                    for unit in span { taken[unit] = true }
-                    replacements.append((span, issued))
+            if let spread = detection.spread, !spread.isEmpty {
+                let units = Array(spread.utf16)
+                if map.bySpread[units] == nil {
+                    map.bySpread[units] = issued
+                    if searchedAgain(units) { map.bytes += spread.utf8.count }
                 }
-                for detection in firstPass[position] { take(detection.span, try placeholder(detection)) }
-
-                // Second pass: kept links holding a known value, then whole occurrences of known values.
-                for found in knownValues(view: view, units: units, extents: extents[position],
-                                         placeholders: placeholderRanges[position], index: index, taken: &taken) {
-                    switch found {
-                    case .link(let link): replacements.append((link.span, try placeholder(link)))
-                    case .occurrence(let span, let value): replacements.append((span, holders[value]))
-                    }
-                }
-
-                replacements.sort { $0.span.lowerBound < $1.span.lowerBound }
-                var out: [UInt16] = []
-                out.reserveCapacity(units.count)
-                var cursor = 0
-                for replacement in replacements {
-                    out += units[cursor..<replacement.span.lowerBound]
-                    out += replacement.placeholder.text.utf16
-                    cursor = replacement.span.upperBound
-                    if seen.insert(replacement.placeholder).inserted { written.append(replacement.placeholder) }
-                }
-                out += units[cursor...]
-                filtered.append(String(decoding: out, as: UTF16.self))
-                offsets.append(PrivacyOffsetMap(original: texts[position], deletion: config.deletion,
-                                                replacements: replacements.map { ($0.span, $0.placeholder.text.utf16.count) }))
             }
-            return Filtered(texts: filtered, written: written, offsets: offsets)
+            return issued
         }
+
+        // First pass: every text, the scan-only ones included, gives its originals to the context.
+        for detection in prepared.detections.joined() + prepared.scanned { _ = try placeholder(detection) }
+        // Fail before the search is built from a map past the bound, not after: its size follows the map.
+        try context.checkBound(map)
+
+        let searched = searchedValues(in: map)
+        let values = searched.map(\.key), holders = searched.map(\.value)
+        let index = PrivacyOccurrenceIndex(values)
+
+        var written: [PrivacyPlaceholder] = []
+        var seen: Set<PrivacyPlaceholder> = []
+        var filtered: [String] = []
+        var offsets: [PrivacyOffsetMap] = []
+        var replaced: [[Range<Int>]] = []
+        for position in prepared.sent.indices {
+            let view = prepared.views[position]
+            let units = Array(prepared.sent[position].utf16)
+            // Sent units a replacement already takes, so each overlap test costs its own span only.
+            var taken = [Bool](repeating: false, count: units.count)
+            var replacements: [(span: Range<Int>, placeholder: PrivacyPlaceholder)] = []
+            for detection in prepared.detections[position] {
+                for unit in detection.span { taken[unit] = true }
+                replacements.append((detection.span, try placeholder(detection)))
+            }
+
+            // Second pass: kept links holding a known value, then whole occurrences of known values.
+            for found in knownValues(view: view, units: units, extents: prepared.extents[position],
+                                     placeholders: prepared.placeholders[position], index: index, taken: &taken) {
+                switch found {
+                case .link(let link): replacements.append((link.span, try placeholder(link)))
+                case .occurrence(let span, let value): replacements.append((span, holders[value]))
+                }
+            }
+
+            replacements.sort { $0.span.lowerBound < $1.span.lowerBound }
+            var out: [UInt16] = []
+            out.reserveCapacity(units.count)
+            var cursor = 0
+            for replacement in replacements {
+                out += units[cursor..<replacement.span.lowerBound]
+                out += replacement.placeholder.text.utf16
+                cursor = replacement.span.upperBound
+                if seen.insert(replacement.placeholder).inserted { written.append(replacement.placeholder) }
+            }
+            out += units[cursor...]
+            filtered.append(String(decoding: out, as: UTF16.self))
+            offsets.append(PrivacyOffsetMap(original: prepared.texts[position], deletion: config.deletion,
+                                            replacements: replacements.map { ($0.span, $0.placeholder.text.utf16.count) }))
+            replaced.append(replacements.map(\.span))
+        }
+        return (Filtered(texts: filtered, written: written, offsets: offsets), replaced)
     }
 
     /// A span the second pass replaces in one text.
@@ -198,8 +220,8 @@ struct PrivacyRequestFilter {
             let view = PrivacyReadingView(sentText: sent, readThrough: config.detection.readThroughRanges)
             let detected = detector.detect(in: view, sentText: sent)
             let units = Array(sent.utf16)
-            // Nothing is taken: every detection in a text the filter wrote was replaced when it was written, so a
-            // known value detection finds there now stands bare and is flagged like any other occurrence.
+            // Nothing is taken: detection may now find spans that were not there when the text was written (a
+            // placeholder is itself a code cue), and a known value inside one was sent bare, so it is flagged too.
             var taken = [Bool](repeating: false, count: units.count)
             let found = knownValues(view: view, units: units, extents: detected.linkExtents, placeholders: detected.placeholders,
                                     index: index, taken: &taken)
