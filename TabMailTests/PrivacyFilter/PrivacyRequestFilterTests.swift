@@ -99,18 +99,68 @@ struct PrivacyRequestFilterTests {
     }
 
     /// An occurrence of a known value that runs into a span already hidden (starting inside it, or starting before it
-    /// and ending inside it) is not replaced: the filter writes the hidden span's placeholder once and never traps.
-    @Test(arguments: [("tok3n\"Zq9xY2", "Open https://example.com/verify?token=tok3n\"Zq9xY2 now"),
-                      ("Kq7:https", "Open Kq7:https://example.com/verify?token=abc now")])
-    func occurrenceRunningIntoAHiddenSpanIsLeftToIt(_ password: String, _ text: String) throws {
+    /// and ending inside it) is hidden together with that span: no part of either value is left bare beside a
+    /// placeholder, and the answer restores the text exactly.
+    @Test(arguments: [("tok3n\"Zq9xY2", "Open https://example.com/verify?token=tok3n\"Zq9xY2 now", "Open  now"),
+                      ("Kq7:https", "Open Kq7:https://example.com/verify?token=abc now", "Open  now"),
+                      ("Xk7/48219", "your code Xk7/48219", "your code "),
+                      ("Xk7/48219", "Your verification code is Xk7/48219.", "Your verification code is .")])
+    func occurrenceRunningIntoAHiddenSpanIsHiddenWithIt(_ password: String, _ text: String, _ bare: String) throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
-        let result = try PrivacyRequestFilter(config: config).filter(texts: ["Password: \(password)", text],
-                                                                     context: PrivacyFilterContext(config: config))
-        let kinds = result.written.map(\.kind)
-        let link = try #require(result.written.last)
+        let context = PrivacyFilterContext(config: config)
+        let result = try PrivacyRequestFilter(config: config).filter(texts: ["Password: \(password)", text], context: context)
         let filtered = try #require(result.texts.last)
-        #expect(kinds == [config.detection.password.kind, config.siteKind])
-        #expect(filtered.components(separatedBy: link.text).count == 2)
+        var rest = filtered
+        for placeholder in result.written { rest = rest.replacingOccurrences(of: placeholder.text, with: "") }
+        #expect(rest == bare)
+        #expect(result.written.filter { filtered.contains($0.text) }.count == 1)
+        let carried = try PrivacyRestore.Carried(Set(result.written), context: context)
+        #expect(try PrivacyRestore(config: config).restore(text: filtered, carried: carried) == text)
+    }
+
+    /// Random texts where a known password and a fresh detection (a cued code, a link) overlap in every way: no known
+    /// value's occurrence is ever split by a replaced span's edge (each lies inside one span or outside all), replaced
+    /// spans never overlap, and every text restores exactly. Fixed seeds, so a failure reproduces.
+    @Test(arguments: [UInt64(7), 0xBADC0DE, 0x0DDBA11])
+    func knownValuesAreNeverSplitByAReplacedSpan(seed: UInt64) throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        var random = SplitMix64(seed: seed)
+        func pick(_ choices: [String]) -> String { choices[Int.random(in: 0..<choices.count, using: &random)] }
+        for round in 0..<150 {
+            let password = pick(["Xk7/", "Kq7:", "Zq7-", "tok3n\""]) + pick(["48219", "482193", "73910462", "Pw9k"])
+                + pick(["", "/x", "-9q"])
+            let text = pick(["your code ", "Your verification code is ", "Open ", "code: ", "see "])
+                + pick(["", "https://example.com/verify?token=", "https://example.com/a/"]) + password
+                + pick(["", " now", "\"tail", "/739104", ". Code 615028"])
+            let context = PrivacyFilterContext(config: config)
+            let texts = ["Password: \(password)", text]
+            let prepared = filter.prepare(texts: texts, scanOnly: [])
+            var map = context.snapshot
+            let rewritten = try filter.rewrite(prepared, map: &map, context: context) { used in
+                var tag: String
+                repeat { tag = String(format: "t%04x", Int.random(in: 0..<0xFFFF, using: &random)) } while used.contains(tag)
+                return tag
+            }
+            let index = PrivacyOccurrenceIndex(Array(filter.searchedValues(in: map).keys))
+            for (position, spans) in rewritten.replaced.enumerated() {
+                let label = "seed \(seed) round \(round) text \(position): \(texts[position])"
+                for (left, right) in zip(spans, spans.dropFirst()) { #expect(left.upperBound <= right.lowerBound, "\(label)") }
+                let view = prepared.views[position]
+                for occurrence in index.wholeOccurrences(in: view.units) {
+                    let span = view.sentRange(occurrence.range)
+                    let split = spans.contains { $0.overlaps(span) && !($0.lowerBound <= span.lowerBound && span.upperBound <= $0.upperBound) }
+                    #expect(!split, "\(label): \(span) split")
+                }
+            }
+            // The same request through the context, restored.
+            let result = try filter.filter(texts: texts, context: context)
+            let carried = try PrivacyRestore.Carried(Set(result.written), context: context)
+            let restore = try PrivacyRestore(config: config)
+            for (sent, original) in zip(result.texts, texts) {
+                #expect(try restore.restore(text: sent, carried: carried) == original, "seed \(seed) round \(round)")
+            }
+        }
     }
 
     @Test func callPastTheBoundThrowsAndKeepsNoChange() throws {
