@@ -204,7 +204,7 @@ struct PrivacySingleShotCallerTests {
             in: pool, onError: { Issue.record("observation failed: \($0)") },
             onChange: { db in
                 let rows = (try? PendingAIRefinement.fetchAll(db)) ?? []
-                let snapshots = rows.filter { $0.jobType == .actionRefine }.compactMap { try? $0.decodeActionRefine() }
+                let snapshots = rows.filter { $0.jobType == BackfillAIJobType.actionRefine.rawValue }.compactMap { try? $0.decodeActionRefine() }
                 queued.withLock { $0.append(contentsOf: snapshots) }
             })
         defer { observation.cancel() }
@@ -377,6 +377,8 @@ struct PrivacySingleShotCallerTests {
         // An Inbox email: an action job runs only there.
         var email = Self.header("privacy-action", folder: "INBOX")
         email.summaryBlurb = "Code \(Shot.code)."
+        // A stored reply: the drain's repopulation then asks for nothing but the action.
+        email.cachedReply = ""
         try await pool.write { [email] in try email.insert($0) }
         let keys = [ContentKey(rawValue: email.id)]
         try await ChatSummaryExecutionTests.index(email, body: Shot.codeText)
@@ -401,7 +403,7 @@ struct PrivacySingleShotCallerTests {
             #expect(written?.actionTag == nil, "nothing is written")
             #expect(http.recordedCalls().count == 1, "one model call in this process: \(http.recordedCalls().count)")
 
-            // No chat view: the re-enable walk adds no chat jobs for this Inbox email.
+            // No chat view: the re-enable walk adds no chat jobs.
             await queue.aiReenabled(chatViewActive: false)
             for _ in 0..<3 { await askAndDrain() }
             #expect(http.recordedCalls().count == 2, "one more call after AI re-enable: \(http.recordedCalls().count)")
