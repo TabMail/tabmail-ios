@@ -882,18 +882,22 @@ final class SyncScheduler {
     /// account added after the last was removed, a reconnect after a re-sign-in
     /// or a settings change) does not wait for the next return to the app for
     /// its IDLE (sync timing promise 6). A connect in the background (no timer)
-    /// starts nothing (`startIdle(for:)` checks). A provider whose IDLE already
-    /// runs keeps its one IDLE connection (`IMAPProvider.launchIdleConnection`).
+    /// starts nothing. A provider whose IDLE already runs keeps its one IDLE
+    /// connection (`IMAPProvider.launchIdleConnection`). The check here is made at
+    /// the hand-off, before any await: a connect made while polling was off is
+    /// left to the next start's `startImapIdle`, even if that start lands while
+    /// this hand-off is still finding the provider (else both would start it).
     func accountConnected(_ account: Account) async {
+        guard timer != nil else { return }
         await startIdle(for: account)
     }
 
     /// Starts IDLE on the account's provider when it is an IMAP one, only while
-    /// foreground polling is on. The check sits here, after the provider lookup's
-    /// await and just before the start, because both callers can be overtaken by
-    /// `stopPolling`: `startImapIdle`'s task reads the accounts and loops over
-    /// them after `startForegroundPolling` returns, so the app can leave in
-    /// between. Without it that task started IDLE in the background, on the
+    /// foreground polling is still on. The check sits here, after the provider
+    /// lookup's await and just before the start, because both callers can be
+    /// overtaken by `stopPolling`: `startImapIdle`'s task reads the accounts and
+    /// loops over them after `startForegroundPolling` returns, so the app can leave
+    /// in between. Without it that task started IDLE in the background, on the
     /// accounts it read, one added after the app left included. A stop that lands
     /// after the check still reaches the provider after this start: the start's
     /// call to the provider actor is made in this same main-actor turn, and the
