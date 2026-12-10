@@ -10175,6 +10175,58 @@
    "offsets": []
   },
   {
+   "name": "a percent-encoded known value after bytes that are not UTF-8 in a relative destination hides the destination",
+   "texts": [
+    "Your verification code is 482193.",
+    "[x](/help/%E2%80/%34%38%32%31%39%33)"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "[x]({2})"
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "original": "/help/%E2%80/%34%38%32%31%39%33",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "each repeated value takes its own placeholder",
+   "texts": [
+    "Your verification code is 482193.",
+    "Your code is 739104.",
+    "Reminder: 482193 and 739104 expire soon."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Your code is {2}.",
+    "Reminder: {1} and {2} expire soon."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    },
+    {
+     "kind": "CODE",
+     "original": "739104",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
    "name": "two spellings of one link that only render alike are two originals",
    "texts": [
     "Open https://example.com/café?token=abc123def now",

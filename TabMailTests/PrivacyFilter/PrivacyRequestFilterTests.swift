@@ -8,7 +8,8 @@ import Testing
 
 /// A request filtered as a whole against one context: a value keeps one placeholder across texts and calls, a call
 /// past the bound or a failing call changes nothing, parallel calls lose no entry, and the occurrence pass stays
-/// inside its time budget on hostile input.
+/// inside its time budget on hostile input. Serialized, so each hostile timing runs on its own.
+@Suite(.serialized)
 struct PrivacyRequestFilterTests {
     /// The bundled config with its context bound replaced.
     static func config(maximumEntries: Int, maximumBytes: Int) throws -> PrivacyFilterConfig {
@@ -79,6 +80,37 @@ struct PrivacyRequestFilterTests {
         #expect(after.bySpread == before.bySpread)
         #expect(after.tags == before.tags)
         #expect(after.bytes == before.bytes)
+    }
+
+    /// A link the filter itself hides keeps the link as read (the writer's escapes undone) as its spread value, and the
+    /// bound counts its original and that value.
+    @Test func linkHiddenByTheFilterStoresItsReadingAndItsBytes() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let context = PrivacyFilterContext(config: config)
+        let password = "Xk7(mQ2p9", written = "https://example.com/start?p=Xk7\\(mQ2p9", read = "https://example.com/start?p=Xk7(mQ2p9"
+        let result = try PrivacyRequestFilter(config: config).filter(texts: ["Password: \(password)", "[help](\(written))"],
+                                                                     context: context)
+        let link = try #require(result.written.last)
+        let map = context.snapshot
+        #expect(link.kind == config.siteKind)
+        #expect(map.byOriginal[Array(written.utf16)] == link)
+        #expect(map.bySpread[Array(read.utf16)] == link)
+        #expect(map.bytes == 2 * password.utf8.count + written.utf8.count + read.utf8.count)
+    }
+
+    /// An occurrence of a known value that runs into a span already hidden (starting inside it, or starting before it
+    /// and ending inside it) is not replaced: the filter writes the hidden span's placeholder once and never traps.
+    @Test(arguments: [("tok3n\"Zq9xY2", "Open https://example.com/verify?token=tok3n\"Zq9xY2 now"),
+                      ("Kq7:https", "Open Kq7:https://example.com/verify?token=abc now")])
+    func occurrenceRunningIntoAHiddenSpanIsLeftToIt(_ password: String, _ text: String) throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let result = try PrivacyRequestFilter(config: config).filter(texts: ["Password: \(password)", text],
+                                                                     context: PrivacyFilterContext(config: config))
+        let kinds = result.written.map(\.kind)
+        let link = try #require(result.written.last)
+        let filtered = try #require(result.texts.last)
+        #expect(kinds == [config.detection.password.kind, config.siteKind])
+        #expect(filtered.components(separatedBy: link.text).count == 2)
     }
 
     @Test func callPastTheBoundThrowsAndKeepsNoChange() throws {
