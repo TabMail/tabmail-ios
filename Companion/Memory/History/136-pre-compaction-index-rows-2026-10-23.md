@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 # Pre-compaction index rows (2026-10-23)
 
 The `companion-compact` pass of 2026-10-23 shortened these rows of the post-`v1.6.38` table in
@@ -20,3 +21,4 @@ the linked detail files are unchanged.
 | Current | Age and terms screen (COPPA, 2026-10-08, root ADR-034) — neutral date-of-birth `ConsentGateView`, pass/fail only (no DOB stored), under-18 → `POST /account/age-ineligible` + sign-out once billing answers (deletion handshake, `deletionHandshake`, retry on no answer or transient token failure, `AgeIneligibleDeletionTokenTests`) + 30-day device block; simulated App Store answers via `AppStoreAgeCheck.decide` (`AppStoreAgeCheckSimulationTests`, no device smoke); `AppStoreAgeCheck` Declared Age Range in regulated regions (TX/UT/LA); significant update notice on every major.minor bump (`acknowledgeSignificantUpdate`, `significantUpdateVersion`); push + Device Sync wait for `AgeAndTermsConsent.isComplete()`; no text-wrap balance in SwiftUI | [read in full](Companion/Memory/Current/134-age-and-terms-screen-and-app-store-age-check.md) |
 | Current | A URLError prints its failing URL (NSURLErrorFailingURLErrorKey, query and token included) into `\(error)` and so the exportable queue log: strip to `URLError(error.code)` at the throw when the URL holds a credential (Graph upload-session `authtoken`, #217 R1; DeviceSync `redactedTransportError`); FakeHTTP transportError carries the URL | [read in full](Companion/Memory/Current/135-a-urlerror-prints-its-failing-url-strip-it-when-the-url-holds-a-credential.md) |
 ```
+<!-- preserved-block-end -->

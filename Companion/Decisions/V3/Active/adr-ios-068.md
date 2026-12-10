@@ -7,6 +7,7 @@
 > (`IMAPFetchMapping.exactMessageIdMatches`), since a HEADER SEARCH matches a substring. The
 > `searchByMessageId` call-site census below therefore names one method fewer than its grep pin counts.
 <!-- COMPANION-CURRENT-NOTE-END -->
+<!-- preserved-block-begin -->
 
 ## ADR-IOS-068: Durable Message Actions Are Keyed by the Native Provider Id (Supersedes ADR-IOS-026B)
 
@@ -235,3 +236,4 @@ backward compatibility), ADR-IOS-072 (the content side of the two keying schemes
 (`IOS-IMAP-002` under *Fixed by D4*), the v3 refactor design§3.6.
 
 ---
+<!-- preserved-block-end -->

@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 ## ADR-IOS-026B: PendingOperation Uses Stable IDs (rfc822MessageId) — SUPERSEDED by ADR-IOS-068
 
 > **SUPERSEDED 2026-08-02 by ADR-IOS-068.** Retained verbatim below as evidence and history; it is
@@ -31,3 +32,4 @@
 
 ---
 
+<!-- preserved-block-end -->

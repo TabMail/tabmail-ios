@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 # Pre-compaction index lines — `DECISIONS.md` (2026-11-09 pass)
 
 **Status:** Historical (preserved source text) · **Routed:** 2026-11-09 `companion-compact` · **Source:** `tabmail-ios/DECISIONS.md` at `6597c3a7`
@@ -209,3 +210,4 @@ Authored after `v1.6.38`, so they have no byte-identical twin: their bodies live
 ```
 
 <!-- END VERBATIM LINES 172-172 -->
+<!-- preserved-block-end -->

@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 # Pre-compaction catalog bullets — `DECISIONS.md` post-`v1.6.38` records (2026-09-06 pass)
 
 **Status:** Historical (preserved source text) · **Routed:** 2026-09-06 `companion-compact` ·
@@ -104,3 +105,4 @@ the bytes exactly rather than rewriting the paths to suit this directory (`MIS-I
 ```
 
 <!-- END VERBATIM FRAGMENT Numbering note -->
+<!-- preserved-block-end -->

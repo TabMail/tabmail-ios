@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 # Audit, Review, and Agent-Supervision Rules — full routed text (A1–A13)
 
 **Status:** Current. Routed out of `CLAUDE.md` (working tree, 2026-08-05 companion-compact pass),
@@ -96,3 +97,8 @@ this text lived in `tabmail-ios/CLAUDE.md`.
 - **Judge findings on mechanism, never on a severity label.** A reviewer's severity classifications are not reliable (one train returned 8/8 "BLOCKING", 0 of which held), and a reviewer may report the held side of a two-sided invariant as a defect.
 
 The Codex-specific detection and recovery text this rule held until 2026-12-10 is archived in [`../../Archive/Process/codex-review-rules-removed-2026-12-10.md`](../../Archive/Process/codex-review-rules-removed-2026-12-10.md).
+<!-- preserved-block-end -->
+
+Note (2026-12-10): `Companion/Process/amendments-manifest.tsv` now pins only the text between the preserved-block
+markers above, so the "re-pinned on amendment" sentence inside them no longer applies: an amendment goes below this
+file's end marker and needs no re-pin.

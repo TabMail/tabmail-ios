@@ -1,3 +1,4 @@
+<!-- preserved-block-begin -->
 ## T4.S6 follow-up — SUPERSEDED v3 intermediate; retain for history, never implement from it (2026-07-31)
 
 ⛔ **CURRENT FORWARD-PORT RULING (2026-08-01) supersedes the two implementation prescriptions
@@ -53,3 +54,4 @@ re-materializes; that fail-closed residue is the owner-approved simplification.
 
 ---
 
+<!-- preserved-block-end -->

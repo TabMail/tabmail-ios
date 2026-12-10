@@ -40,6 +40,7 @@ only for replied/forwarded marks. 2026-11-15 (#903): every retired id is kept, w
 `SyncConfig.changeRecheckLimit` ... overflow arms that folder's catch-up" above is superseded); the
 change passes drain the list (ADR-IOS-111 amendment 2026-11-15).
 <!-- COMPANION-CURRENT-NOTE-END -->
+<!-- preserved-block-begin -->
 ## ADR-IOS-071: No Backward Compatibility for the Action Queue
 
 **Date:** 2026-08-02
@@ -130,3 +131,4 @@ exit, because it answers no question about any individual operation.
 
 ---
 
+<!-- preserved-block-end -->

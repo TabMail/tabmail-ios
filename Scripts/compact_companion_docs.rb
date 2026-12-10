@@ -28,6 +28,15 @@ CURRENT_NOTE_BEGIN = "<!-- COMPANION-CURRENT-NOTE-BEGIN -->"
 CURRENT_NOTE_END = "<!-- COMPANION-CURRENT-NOTE-END -->"
 PORTED_MANIFEST = "Companion/Decisions/ported-manifest.tsv"
 PORTED_MEMORY_MANIFEST = "Companion/Memory/ported-manifest.tsv"
+# Manifests whose rows pin the text between a `<!-- preserved-block-begin -->` line and a `<!-- preserved-block-end -->`
+# line in each file. Text outside the markers (a current note, a dated addendum) is meant to be edited and is not
+# pinned. A `provenance` row, edited before the markers existed, keeps its hash as a record; only its file must exist.
+PRESERVED_BLOCK_MANIFESTS = [
+  "Companion/Process/amendments-manifest.tsv",
+  "Companion/Memory/amendments-manifest.tsv",
+  "Companion/Decisions/V3/manifest.tsv",
+  "Companion/Rules/amendments-manifest.tsv"
+].freeze
 
 # `v1.6.38:DECISIONS.md` defines `## ADR-IOS-026` twice: "Proactive Local Notifications" and
 # "PendingOperation Uses Stable IDs (rfc822MessageId)". The second occurrence routes as
@@ -572,6 +581,39 @@ def verify_manifest(manifest_path)
   puts "#{manifest_path}: #{rows.length} fragments hash-verified"
 end
 
+def preserved_block(body)
+  # Whole marker lines only: the marker text quoted inside prose, or an indented copy, is not a marker.
+  begins = body.enum_for(:scan, /^<!-- preserved-block-begin -->\n/).map { Regexp.last_match }
+  ends = body.enum_for(:scan, /^<!-- preserved-block-end -->$/).map { Regexp.last_match }
+  return nil unless begins.length == 1 && ends.length == 1 && begins.first.end(0) <= ends.first.begin(0)
+
+  body.byteslice(begins.first.end(0)...ends.first.begin(0))
+end
+
+def verify_preserved_blocks(root = ROOT, manifests = PRESERVED_BLOCK_MANIFESTS)
+  manifests.each do |manifest_path|
+    header, *rows = File.readlines(File.join(root, manifest_path), chomp: true).reject(&:empty?)
+    columns = header.split("\t")
+    status_col, sha_col, path_col = %w[status sha256_preserved_block path].map do |name|
+      columns.index(name) || abort("#{manifest_path}: no #{name} column")
+    end
+    checked = 0
+    rows.each do |row|
+      cells = row.split("\t", -1)
+      abort("#{manifest_path}: a row has #{cells.length} columns, the header #{columns.length}") unless cells.length == columns.length
+      relative_path = cells[path_col]
+      abort("#{manifest_path}: missing #{relative_path}") unless File.file?(File.join(root, relative_path))
+      next if cells[status_col] == "provenance"
+
+      block = preserved_block(File.binread(File.join(root, relative_path)))
+      abort("#{relative_path}: needs exactly one preserved-block-begin line followed by one preserved-block-end line") unless block
+      abort("preserved block hash mismatch: #{relative_path} (an amendment goes outside the markers; re-pin only a deliberate change to the preserved text)") unless Digest::SHA256.hexdigest(block) == cells[sha_col]
+      checked += 1
+    end
+    puts "#{manifest_path}: #{checked} preserved blocks hash-verified, #{rows.length - checked} provenance rows present"
+  end
+end
+
 def verify_ported_decisions
   ported = ported_decisions
   return puts("ported decisions: none recorded") if ported.empty?
@@ -807,6 +849,9 @@ def verify_indexes_are_indexes(budgets: true)
   puts "index discipline: #{indexes.length} mandatory-load files #{budget_note}, no routed body duplicated inline"
 end
 
+# Loaded by its tests, the script defines its checks and runs no command.
+return unless File.expand_path($PROGRAM_NAME) == File.expand_path(__FILE__)
+
 command = ARGV.fetch(0, "verify")
 case command
 when "generate"
@@ -826,6 +871,7 @@ when "generate"
 when "verify", "verify-commit"
   verify_manifest("Companion/Memory/manifest.tsv")
   verify_manifest("Companion/Decisions/manifest.tsv")
+  verify_preserved_blocks
   verify_adr_census
   verify_ported_decisions
   verify_memory_links

@@ -13,6 +13,7 @@ it now reads:
      the v3 rebuild removed the prompt, and an unchanged undo-reopened draft closed silently without
      reaching Drafts. #1086 fixes it by saving the draft when Undo Send is confirmed (see ADR-IOS-065).
 <!-- COMPANION-CURRENT-NOTE-END -->
+<!-- preserved-block-begin -->
 ## ADR-IOS-070: Withdrawal Record — the Post-`v1.6.38` Intention/Identity Line Is Withdrawn, Not Superseded
 
 **Date:** 2026-08-02
@@ -86,3 +87,4 @@ withdrawn — see 068, 072, 069), ADR-IOS-064 (precedent), ADR-IOS-068, ADR-IOS-
 
 ---
 
+<!-- preserved-block-end -->

@@ -14,6 +14,7 @@ Added after the line beginning "original operation unchanged and stop.":
    signal: still no dialog and no toast. It replaces the 2026-11-11 contract in `ios-move-002.md`
    that only a move refused before admission is reported.
 <!-- COMPANION-CURRENT-NOTE-END -->
+<!-- preserved-block-begin -->
 ## ADR-IOS-069: An Id Reset Invalidates the Affected Queued Ops — They Are Dropped, Not Rebound
 
 **Date:** 2026-08-02
@@ -86,3 +87,4 @@ ADR-IOS-027 / ADR-IOS-018 / ADR-IOS-003 (the FIFO charter), ADR-IOS-070, `KNOWN_
 
 ---
 
+<!-- preserved-block-end -->

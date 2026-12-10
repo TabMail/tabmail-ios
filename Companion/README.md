@@ -32,6 +32,12 @@ manifests pin only the fragments cut from the `v1.6.38` documents. Such material
   `508e0e468:DECISIONS.md` lines 123–162 and 173–667: the ADR-IOS-026B supersession record and
   **ADR-IOS-068 … ADR-IOS-072**.
 
+These two manifests, and `Companion/Process/amendments-manifest.tsv` and `Companion/Rules/amendments-manifest.tsv`, pin
+the text between a `<!-- preserved-block-begin -->` line and a `<!-- preserved-block-end -->` line in each file
+(`sha256_preserved_block`), checked by `Scripts/compact_companion_docs.rb verify` and `verify-commit`. A current note or
+dated addendum goes outside the markers and needs no re-pin. A `provenance` row was edited before the markers existed:
+its hash is a record and only its file is checked.
+
 **`Companion/Decisions/V3/` deliberately sits outside `Companion/Decisions/{Active,Superseded,Deferred}/`.**
 That triple is the ADR *census surface*: `verify_adr_census` requires the set of `## ADR-IOS-…`
 definitions found there to equal the set defined by `v1.6.38:DECISIONS.md`. ADR-IOS-068–072 are not in

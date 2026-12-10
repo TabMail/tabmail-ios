@@ -1,4 +1,4 @@
-order	source_rev	status	source_lines	sha256	path	title
+order	source_rev	status	source_lines	sha256_preserved_block	path	title
 0	508e0e4682116f4c03c95da48981e4d2bef2df03	historical	123-129	887bc2940ef3b0d1c0702fad7fd8dd3ccea7faa674fd727dcedc9a056afa5059	Companion/Decisions/V3/retained-inline-no-byte-identical-routed-twin.md	Retained inline — no byte-identical routed twin
 1	508e0e4682116f4c03c95da48981e4d2bef2df03	superseded	130-162	abdf79690b6434f7c95c4266ee251248fdc1e283ea53b0dd28b264e9fd9ef635	Companion/Decisions/V3/Superseded/adr-ios-026b-v3-superseded-by-068.md	ADR-IOS-026B: PendingOperation Uses Stable IDs (rfc822MessageId) — SUPERSEDED by ADR-IOS-068
 2	508e0e4682116f4c03c95da48981e4d2bef2df03	active	173-347	5f66e7ad23b46879eac70a46906cf1392318826db0fd1a8feb6e6823dc3488ed	Companion/Decisions/V3/Active/adr-ios-068.md	ADR-IOS-068: Durable Message Actions Are Keyed by the Native Provider Id (Supersedes ADR-IOS-026B)
