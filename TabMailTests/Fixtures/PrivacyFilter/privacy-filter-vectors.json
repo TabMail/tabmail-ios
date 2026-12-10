@@ -11417,6 +11417,42 @@
    "keepingEnd": false,
    "cut": "abc",
    "absent": []
+  },
+  {
+   "name": "keeping the end, a cut inside a Markdown link's label moves after the whole link",
+   "contextTexts": [],
+   "text": "Hello. [Your account](https://example.com/account\\;jsessionid=1A2B3C?uid=8f3a9c2e71b4d605) Thanks.",
+   "scanOnly": [],
+   "limit": 88,
+   "keepingEnd": true,
+   "cut": " Thanks.",
+   "absent": [
+    "jsessionid=1A2B3C",
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "a cut at a Markdown link destination's end moves before the whole link",
+   "contextTexts": [],
+   "text": "Hello. [Your account](https://example.com/account\\;jsessionid=1A2B3C?uid=8f3a9c2e71b4d605) Thanks.",
+   "scanOnly": [],
+   "limit": 89,
+   "keepingEnd": false,
+   "cut": "Hello. ",
+   "absent": [
+    "jsessionid=1A2B3C",
+    "8f3a9c2e71b4d605"
+   ]
+  },
+  {
+   "name": "a text within the limit after deletion is kept whole, without the deleted character",
+   "contextTexts": [],
+   "text": "a\u0001bc",
+   "scanOnly": [],
+   "limit": 3,
+   "keepingEnd": false,
+   "cut": "abc",
+   "absent": []
   }
  ]
 }

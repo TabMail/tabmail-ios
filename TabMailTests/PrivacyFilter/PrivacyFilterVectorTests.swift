@@ -202,7 +202,7 @@ struct PrivacyFilterVectorTests {
         let check = try PrivacyAnswerCheck(config: try PrivacyFilterConfigTests.bundledConfig())
         for vector in try Self.vectors().answers {
             let carried = vector.carried.map(Self.placeholder)
-            let exact = check.exactMatches(in: vector.answer, carried: carried).map { [$0.range.lowerBound, $0.range.upperBound] }
+            let exact = PrivacyAnswerCheck.exactMatches(in: vector.answer, carried: carried).map { [$0.range.lowerBound, $0.range.upperBound] }
             #expect(exact == vector.exact, "\(vector.name)")
             let unresolved = check.isUnresolved(vector.answer, carried: carried, issuedTags: Set(vector.issuedTags))
             #expect(unresolved == vector.unresolved, "\(vector.name)")
@@ -285,11 +285,10 @@ struct PrivacyFilterVectorTests {
     }
 
     /// Each exact match names the placeholder it spells, the site-less spelling of a link included.
-    @Test func exactMatchesNameTheirPlaceholder() throws {
-        let check = try PrivacyAnswerCheck(config: try PrivacyFilterConfigTests.bundledConfig())
+    @Test func exactMatchesNameTheirPlaceholder() {
         let code = PrivacyPlaceholder(kind: "CODE", tag: "h318h", site: nil)
         let link = PrivacyPlaceholder(kind: "LINK", tag: "k2m9q", site: "example.com")
-        let matches = check.exactMatches(in: "[LINK_k2m9q] [CODE_h318h] [LINK_k2m9q example.com]", carried: [code, link])
+        let matches = PrivacyAnswerCheck.exactMatches(in: "[LINK_k2m9q] [CODE_h318h] [LINK_k2m9q example.com]", carried: [code, link])
         #expect(matches.map(\.placeholder) == [link, code, link])
     }
 
@@ -300,7 +299,7 @@ struct PrivacyFilterVectorTests {
         let code = PrivacyPlaceholder(kind: "CODE", tag: "h318h", site: nil)
         let answer = String(repeating: "[", count: 400_000)
         let elapsed = ContinuousClock().measure {
-            _ = check.exactMatches(in: answer, carried: [code])
+            _ = PrivacyAnswerCheck.exactMatches(in: answer, carried: [code])
             _ = check.isUnresolved(answer, carried: [code], issuedTags: [code.tag])
         }
         #expect(elapsed < .seconds(10))

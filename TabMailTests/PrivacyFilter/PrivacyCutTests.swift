@@ -83,11 +83,12 @@ struct PrivacyCutTests {
         let (config, filter) = try Self.engine()
         let text = "Hello there. Your verification code is 482193. Later: 482193 again. See "
             + "https://example.com/page?ref=482193 and https://example.com/t?uid=8f3a9c2e71b4d605 here. "
+            + "[Open your file](https://example.com/f\\;jsessionid=1A2B3C?uid=8f3a9c2e71b4d605) then. "
             + "Password: Xk7/mQ2p9 done. Password: QzKmbTrwPLsx end."
         let whole = PrivacyFilterContext(config: config)
         _ = try filter.filter(texts: [text], context: whole)
         let originals = whole.snapshot.byOriginal.keys.map { String(decoding: $0, as: UTF16.self) }
-        #expect(originals.count >= 5)
+        #expect(originals.count >= 6)
         let pieces = Set(originals.flatMap { original -> [String] in
             let units = Array(original.utf16)
             guard units.count >= 4 else { return [original] }
@@ -105,6 +106,28 @@ struct PrivacyCutTests {
                 #expect(cut.text.utf16.count <= limit)
             }
         }
+    }
+
+    /// A cut and its filter call with the context one entry short of its bound, against about 100,000 characters
+    /// that hold no value but share a long prefix with thousands: both finish inside the limit.
+    @Test func hostileCutAndFilterStayInsideTheBudget() throws {
+        let (config, filter) = try Self.engine()
+        let values = (0..<(config.context.maximumEntries - 1)).map { "a" + String(format: "%05d", $0) }
+        let context = try PrivacyRequestFilterTests.contextAtTheBound(config, values: values)
+        let text = String(repeating: "a09999 ", count: 14_285)
+        var sent: [String] = []
+        let elapsed = try ContinuousClock().measure {
+            let cut = try filter.safeCut(text, limit: 50_000, context: context)
+            sent = try filter.filter(texts: [cut.text], scanOnly: cut.scanOnly, context: context).texts
+        }
+        #if DEBUG
+        let budget = Duration.seconds(10)
+        #else
+        let budget = Duration.seconds(5)
+        #endif
+        let length = sent.first?.utf16.count ?? 0
+        #expect(elapsed < budget)
+        #expect(length <= 50_000)
     }
 
     // MARK: - placeholderSafeCut
@@ -136,6 +159,26 @@ struct PrivacyCutTests {
         let absent = PrivacyPlaceholder(kind: "CODE", tag: "z7z7z", site: nil)
         let none = PrivacyRequestFilter.placeholderSafeCut(text, limit: 1000, written: [absent])
         #expect(none.kept.isEmpty)
+    }
+
+    /// A stray bracket before a placeholder does not hide it: the placeholder is still kept or dropped whole.
+    @Test func placeholderAfterAStrayBracketIsKeptOrDroppedWhole() {
+        let text = "[See \(Self.placeholder.text) now"
+        let start = PrivacyRequestFilter.placeholderSafeCut(text, limit: 8, written: [Self.placeholder])
+        #expect(start.text == "[See ")
+        #expect(start.kept.isEmpty)
+        let end = PrivacyRequestFilter.placeholderSafeCut(text, limit: 8, keepingEnd: true, written: [Self.placeholder])
+        #expect(end.text == " now")
+        #expect(end.kept.isEmpty)
+        let within = PrivacyRequestFilter.placeholderSafeCut(text, limit: 1000, written: [Self.placeholder])
+        #expect(within.kept == [Self.placeholder])
+    }
+
+    /// A placeholder written twice and kept twice is carried once.
+    @Test func placeholderKeptTwiceIsCarriedOnce() {
+        let text = "A \(Self.placeholder.text) then B \(Self.placeholder.text) end"
+        let result = PrivacyRequestFilter.placeholderSafeCut(text, limit: 1000, written: [Self.placeholder])
+        #expect(result.kept == [Self.placeholder])
     }
 
     /// A placeholder written twice is carried when one copy is kept whole.

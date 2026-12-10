@@ -30,9 +30,20 @@ extension PrivacyRequestFilter {
         let prepared = prepare(texts: [text], scanOnly: scanOnly)
         var map = context.snapshot
         let replaced = try rewrite(prepared, map: &map, context: context) { try drawer.draw(excluding: $0) }.replaced[0]
-        let protected = replaced + prepared.detections[0].map(\.evidence)
+        // A Markdown link is kept or dropped whole: its destination read without its `[label](` reads differently.
+        let protected = replaced + prepared.detections[0].map(\.evidence) + Self.markdownSources(in: prepared.views[0])
         let kept = Self.cut(sent, limit: limit, keepingEnd: keepingEnd, outside: protected)
         return Cut(text: String(decoding: Array(sent.utf16)[kept], as: UTF16.self), scanOnly: scanOnly + [text])
+    }
+
+    /// The `[label](destination)` source of every Markdown link in `view`, as ranges of the sent text.
+    private static func markdownSources(in view: PrivacyReadingView) -> [Range<Int>] {
+        let scalars = Array(String(decoding: view.units, as: UTF16.self).unicodeScalars)
+        var unitOffset = [Int](repeating: 0, count: scalars.count + 1)
+        for (index, scalar) in scalars.enumerated() { unitOffset[index + 1] = unitOffset[index] + scalar.utf16.count }
+        return EmailFilter.markdownLinks(scalars).map {
+            view.sentRange(unitOffset[$0.source.lowerBound]..<unitOffset[$0.source.upperBound])
+        }
     }
 
     /// `text`, filtered, cut to at most `limit` UTF-16 units so that every placeholder in `written` is kept whole or
@@ -40,27 +51,10 @@ extension PrivacyRequestFilter {
     /// request carries.
     static func placeholderSafeCut(_ text: String, limit: Int, keepingEnd: Bool = false,
                                    written: [PrivacyPlaceholder]) -> (text: String, kept: [PrivacyPlaceholder]) {
-        let units = Array(text.utf16)
-        var position: [[UInt16]: Int] = [:]
-        for (index, placeholder) in written.enumerated() where position[Array(placeholder.text.utf16)] == nil {
-            position[Array(placeholder.text.utf16)] = index
-        }
-        // One pass: a placeholder holds no bracket inside, so each one is the run from the last "[" to the next "]".
-        let open = UInt16(ascii: "["), close = UInt16(ascii: "]")
-        var found: [(range: Range<Int>, index: Int)] = []
-        var start: Int?
-        for (offset, unit) in units.enumerated() {
-            if unit == open {
-                start = offset
-            } else if unit == close, let first = start {
-                if let index = position[Array(units[first...offset])] { found.append((first..<(offset + 1), index)) }
-                start = nil
-            }
-        }
-        let window = cut(text, limit: limit, keepingEnd: keepingEnd, outside: found.map(\.range))
-        let inside = Set(found.filter { window.lowerBound <= $0.range.lowerBound && $0.range.upperBound <= window.upperBound }.map(\.index))
-        let kept = written.indices.filter { inside.contains($0) }.map { written[$0] }
-        return (String(decoding: units[window], as: UTF16.self), kept)
+        let matches = PrivacyAnswerCheck.exactMatches(in: text, carried: written)
+        let window = cut(text, limit: limit, keepingEnd: keepingEnd, outside: matches.map(\.range))
+        let inside = Set(matches.filter { window.lowerBound <= $0.range.lowerBound && $0.range.upperBound <= window.upperBound }.map(\.placeholder))
+        return (String(decoding: Array(text.utf16)[window], as: UTF16.self), written.filter { inside.contains($0) })
     }
 
     /// The UTF-16 range of the longest prefix (or, keeping the end, suffix) of `text` within `limit` units whose edge
