@@ -11546,7 +11546,7 @@
    "sources": [
     "Your verification code is 739104. Please keep it safe and do not share it with anyone at all, even support staff who call you. When you sign in later, type 739104 on the console screen."
    ],
-   "excerpt": "…When you sign in later, type 739104 on the [console] screen.",
+   "excerpt": "…When you sign in later, type 739104 on the \u0001console\u0002 screen.",
    "scanOnly": [],
    "result": "…When you sign in later, type 739104 on the console screen.",
    "absent": [
@@ -11559,7 +11559,7 @@
    "sources": [
     "Hello Sam. Your new server is ready and waiting for you to log in today. The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
    ],
-   "excerpt": "…The root password is Xk7mQ2p9 and the verification code is 482193 for the [console]. Open https…",
+   "excerpt": "…The root password is Xk7mQ2p9 and the verification code is 482193 for the \u0001console\u0002. Open https…",
    "scanOnly": [],
    "result": "…The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open …",
    "absent": [
@@ -11569,12 +11569,12 @@
    ]
   },
   {
-   "name": "marks inside a personalized link are dropped and the link is sent whole",
+   "name": "marks inside a personalized link are deleted and the link is sent whole",
    "contextTexts": [],
    "sources": [
     "Hello Sam. Your new server is ready and waiting for you to log in today. The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
    ],
-   "excerpt": "…Open https://example.com/[account]?uid=8f3a9c2e71b4d605 to finish the setup of the new server before…",
+   "excerpt": "…Open https://example.com/\u0001account\u0002?uid=8f3a9c2e71b4d605 to finish the setup of the new server before…",
    "scanOnly": [],
    "result": "…Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before…",
    "absent": [
@@ -11588,7 +11588,7 @@
    "sources": [
     "Hi. Open https://example.com/t?uid=8f3a9c2e71b4d605 here to see the new reports."
    ],
-   "excerpt": "Hi. [Open https]://example.com/t?uid=8f3a9c2e71b4d605…",
+   "excerpt": "Hi. \u0001Open https\u0002://example.com/t?uid=8f3a9c2e71b4d605…",
    "scanOnly": [],
    "result": "Hi. Open https://example.com/t?uid=8f3a9c2e71b4d605…",
    "absent": [
@@ -11602,7 +11602,7 @@
    "sources": [
     "Open https://example.com/f/a/b/c/d/e?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
    ],
-   "excerpt": "Open https://[example].com/f/a/b/c…",
+   "excerpt": "Open https://\u0001example\u0002.com/f/a/b/c…",
    "scanOnly": [],
    "result": "Open …",
    "absent": [
@@ -11616,7 +11616,7 @@
    "sources": [
     "Open https://example.com/f/a/b/c/d/e?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
    ],
-   "excerpt": "…8f3a9c2e71b4d605 to [finish] the setup of…",
+   "excerpt": "…8f3a9c2e71b4d605 to \u0001finish\u0002 the setup of…",
    "scanOnly": [],
    "result": "… to finish the setup of…",
    "absent": [
@@ -11629,7 +11629,7 @@
    "sources": [
     "Please [Open your file](https://example.com/f?uid=8f3a9c2e71b4d605) before the meeting on Friday."
    ],
-   "excerpt": "…8f3a9c2e71b4d605) before the [meeting] on Friday.",
+   "excerpt": "…8f3a9c2e71b4d605) before the \u0001meeting\u0002 on Friday.",
    "scanOnly": [],
    "result": "… before the meeting on Friday.",
    "absent": [
@@ -11642,7 +11642,7 @@
    "sources": [
     "Code: 482 193 expires in ten minutes, so use it soon."
    ],
-   "excerpt": "…482 193 expires in ten [minutes]…",
+   "excerpt": "…482 193 expires in ten \u0001minutes\u0002…",
    "scanOnly": [],
    "result": "… expires in ten minutes…",
    "absent": [
@@ -11656,7 +11656,7 @@
    "sources": [
     "Your new code is 482 193 and it works once."
    ],
-   "excerpt": "Your [new] code is 482…",
+   "excerpt": "Your \u0001new\u0002 code is 482…",
    "scanOnly": [],
    "result": "Your new …",
    "absent": [
@@ -11669,7 +11669,7 @@
    "sources": [
     "Your new ؀code is 482 193 and it works once."
    ],
-   "excerpt": "Your [new] ؀code is 482…",
+   "excerpt": "Your \u0001new\u0002 ؀code is 482…",
    "scanOnly": [],
    "result": "Your new …",
    "absent": [
@@ -11683,7 +11683,7 @@
    "sources": [
     "Your new password is Xk7/mQ2p9 and it works once."
    ],
-   "excerpt": "Your [new] password is Xk7…",
+   "excerpt": "Your \u0001new\u0002 password is Xk7…",
    "scanOnly": [],
    "result": "Your new …",
    "absent": [
@@ -11696,7 +11696,7 @@
    "sources": [
     "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
    ],
-   "excerpt": "…mQ2p9 and [it] expires when you…",
+   "excerpt": "…mQ2p9 and \u0001it\u0002 expires when you…",
    "scanOnly": [],
    "result": "… and it expires when you…",
    "absent": [
@@ -11709,7 +11709,7 @@
    "sources": [
     "Your new Password: Xk7/mQ2p9 and it expires soon."
    ],
-   "excerpt": "…Password: Xk7/mQ2p9 and [it] expires…",
+   "excerpt": "…Password: Xk7/mQ2p9 and \u0001it\u0002 expires…",
    "scanOnly": [],
    "result": "…Password: Xk7/mQ2p9 and it expires…",
    "absent": [
@@ -11722,7 +11722,7 @@
    "sources": [
     "The temporary password is Xk7/mQ2p9́ and it expires when you finish the setup."
    ],
-   "excerpt": "…mQ2p9́ and [it] expires when…",
+   "excerpt": "…mQ2p9́ and \u0001it\u0002 expires when…",
    "scanOnly": [],
    "result": "… and it expires when…",
    "absent": [
@@ -11735,7 +11735,7 @@
    "sources": [
     "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
    ],
-   "excerpt": "The temporary password is [Xk7]/mQ2p9 and it…",
+   "excerpt": "The temporary password is \u0001Xk7\u0002/mQ2p9 and it…",
    "scanOnly": [],
    "result": "The temporary password is Xk7/mQ2p9 and it…",
    "absent": [
@@ -11750,7 +11750,7 @@
    "sources": [
     "Please use Xk7/mQ2p9 to sign in to the portal today."
    ],
-   "excerpt": "…mQ2p9 to [sign] in…",
+   "excerpt": "…mQ2p9 to \u0001sign\u0002 in…",
    "scanOnly": [
     "Password: Xk7/mQ2p9"
    ],
@@ -11767,7 +11767,7 @@
    "sources": [
     "Please use Xk7/mQ2p9 to sign in to the portal today."
    ],
-   "excerpt": "…mQ2p9 to [sign] in…",
+   "excerpt": "…mQ2p9 to \u0001sign\u0002 in…",
    "scanOnly": [],
    "result": "… to sign in…",
    "absent": [
@@ -11780,7 +11780,7 @@
    "sources": [
     "https://example.com/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w?uid=8f3a9c2e71b4d605"
    ],
-   "excerpt": "…m/n/o/[p]/q/r/s/t…",
+   "excerpt": "…m/n/o/\u0001p\u0002/q/r/s/t…",
    "scanOnly": [],
    "result": null,
    "absent": []
@@ -11791,7 +11791,7 @@
    "sources": [
     "Ref f?uid=8f3a9c2e71b4d605 today for the form. Visit https://example.com/f?uid=8f3a9c2e71b4d605 today for the form."
    ],
-   "excerpt": "…f?uid=8f3a9c2e71b4d605 today for the [form]…",
+   "excerpt": "…f?uid=8f3a9c2e71b4d605 today for the \u0001form\u0002…",
    "scanOnly": [],
    "result": "… today for the form…",
    "absent": [
@@ -11816,7 +11816,7 @@
     "Password reset",
     "The temporary password is Xk7/mQ2p9 and it expires when you finish the setup of the new server this Friday."
    ],
-   "excerpt": "…mQ2p9 and [it] expires when you…",
+   "excerpt": "…mQ2p9 and \u0001it\u0002 expires when you…",
    "scanOnly": [],
    "result": "… and it expires when you…",
    "absent": [
@@ -11830,12 +11830,24 @@
     "Your code is 482193 for sign in",
     "Thanks."
    ],
-   "excerpt": "Your code is 482193 for [sign] in",
+   "excerpt": "Your code is 482193 for \u0001sign\u0002 in",
    "scanOnly": [],
    "result": "Your code is 482193 for sign in",
    "absent": [
     "482193"
    ]
+  },
+  {
+   "name": "an excerpt with no leading ellipsis is found only at a source's start",
+   "contextTexts": [],
+   "sources": [
+    "Sign in today to read the note.",
+    "Use Password: Xk7/Sign in today"
+   ],
+   "excerpt": "\u0001Sign\u0002 in today…",
+   "scanOnly": [],
+   "result": "Sign in today…",
+   "absent": []
   },
   {
    "name": "a subject excerpt that also starts the body keeps its words",
@@ -11844,7 +11856,7 @@
     "Your verification code",
     "Your verification code is 482193."
    ],
-   "excerpt": "Your [verification] [code]",
+   "excerpt": "Your \u0001verification\u0002 \u0001code\u0002",
    "scanOnly": [],
    "result": "Your verification code",
    "absent": [
@@ -11858,7 +11870,7 @@
     "Reset your password",
     "Please [Reset your password](https://example.com/r?token=8f3a9c2e71b4d605) today."
    ],
-   "excerpt": "[Reset] your [password]",
+   "excerpt": "\u0001Reset\u0002 your \u0001password\u0002",
    "scanOnly": [],
    "result": "Reset your password",
    "absent": [
@@ -11872,7 +11884,7 @@
     "Your code 482",
     "Your code 482 193 and it works once."
    ],
-   "excerpt": "Your [code] 482…",
+   "excerpt": "Your \u0001code\u0002 482…",
    "scanOnly": [],
    "result": "Your …",
    "absent": [
@@ -11880,23 +11892,23 @@
    ]
   },
   {
-   "name": "a bracket of the source beside a highlighted term, before the longest unmarked run",
+   "name": "a bracket of the source before a marked term stays",
    "contextTexts": [],
    "sources": [
     "Notes [draft] for the quarterly review are attached here."
    ],
-   "excerpt": "Notes [[draft]] for the quarterly review are attached here.",
+   "excerpt": "Notes [\u0001draft\u0002] for the quarterly review are attached here.",
    "scanOnly": [],
    "result": "Notes [draft] for the quarterly review are attached here.",
    "absent": []
   },
   {
-   "name": "a bracket of the source beside a highlighted term, after the longest unmarked run",
+   "name": "a bracket of the source after a marked term stays",
    "contextTexts": [],
    "sources": [
     "Quarterly review notes are attached [draft]."
    ],
-   "excerpt": "Quarterly review notes are attached [[draft]].",
+   "excerpt": "Quarterly review notes are attached [\u0001draft\u0002].",
    "scanOnly": [],
    "result": "Quarterly review notes are attached [draft].",
    "absent": []
@@ -11907,7 +11919,7 @@
    "sources": [
     "Hello Sam. Your new server is ready and waiting for you to log in today. The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
    ],
-   "excerpt": "[Hello] Sam. Your new server is ready and waiting for you to log in today. The…",
+   "excerpt": "\u0001Hello\u0002 Sam. Your new server is ready and waiting for you to log in today. The…",
    "scanOnly": [],
    "result": "Hello Sam. Your new server is ready and waiting for you to log in today. The…",
    "absent": [
@@ -11944,7 +11956,7 @@
    "sources": [
     "Remember to bring 615204 to the front desk on Friday."
    ],
-   "excerpt": "…bring 615204 to the front [desk]…",
+   "excerpt": "…bring 615204 to the front \u0001desk\u0002…",
    "scanOnly": [],
    "result": "…bring 615204 to the front desk…",
    "absent": [
@@ -11957,7 +11969,7 @@
    "sources": [
     "Please sign\u0001 in today to confirm the order."
    ],
-   "excerpt": "Please sign\u0001 in [today] to confirm the order.",
+   "excerpt": "Please sign\u0001 in \u0001today\u0002 to confirm the order.",
    "scanOnly": [],
    "result": "Please sign in today to confirm the order.",
    "absent": []
@@ -11968,18 +11980,7 @@
    "sources": [
     "Hello Sam. Your new server is ready and waiting for you to log in today. The root password is Xk7mQ2p9 and the verification code is 482193 for the console. Open https://example.com/account?uid=8f3a9c2e71b4d605 to finish the setup of the new server before Friday."
    ],
-   "excerpt": "…nothing like this [text] here…",
-   "scanOnly": [],
-   "result": null,
-   "absent": []
-  },
-  {
-   "name": "an excerpt read differently at two places is withheld",
-   "contextTexts": [],
-   "sources": [
-    "Plan x[y zeta. Plan xy zeta."
-   ],
-   "excerpt": "…x[[y] zeta…",
+   "excerpt": "…nothing like this \u0001text\u0002 here…",
    "scanOnly": [],
    "result": null,
    "absent": []

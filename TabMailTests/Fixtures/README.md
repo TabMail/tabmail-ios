@@ -174,14 +174,13 @@ structural keys kept; `cuts` cuts a text to a limit in UTF-16 units, keeping its
 `contextTexts` were filtered into the same context, and gives the cut text. The cut lands on a character boundary
 (an extended grapheme cluster's edge, as `Intl.Segmenter` gives it) of the text after deletion. The cut text is then
 filtered with the vector's `scanOnly` texts plus the uncut text, and holds none of the `absent` values. `excerpts`
-aligns an `excerpt` cut and marked as SQLite's `snippet()` does (`[` and `]` around a matched term, `…` where it cut;
-most are its output with small token counts, a few are shaped by hand; a reading may take at most 32 marks, two
-per token of a 16-token window) with the `sources` it came from, after the
-`contextTexts` were filtered into the same context, the vector's `scanOnly` texts standing for the rest of the
-request. It is found wherever it reads as a source and agrees with the ellipses (with no leading one only at a
-source's start, with no trailing one only at its end); its start moves forward and its end back out of every value,
-cue, replaced span and Markdown link of every such place, the match
-marks are dropped, and `result` is the excerpt sent (source text with an ellipsis where it was cut), or null when it
+finds an `excerpt` cut and marked as SQLite's `snippet()` does when asked for U+0001 and U+0002 around a matched term
+(marks the deletion removes) and `…` where it cut (most are its output with small token counts, a few are shaped by
+hand) in the `sources` it came from, after the `contextTexts` were filtered into the same context, the vector's
+`scanOnly` texts standing for the rest of the request. After the deletion the excerpt, its ellipses aside, is text of
+a source; it counts wherever it is found and agrees with the ellipses (with no leading one only at a source's start,
+with no trailing one only at its end); its start moves forward and its end back out of every value, cue, replaced
+span and Markdown link of every such place, and `result` is the excerpt sent (source text with an ellipsis where it was cut), or null when it
 is withheld whole. The result is then filtered with the vector's `scanOnly` texts plus the sources, and holds none of
 the `absent` values. JSON values are read with object keys
 sorted by their UTF-16 code units. Placeholders are
