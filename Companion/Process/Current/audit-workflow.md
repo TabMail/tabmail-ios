@@ -7,7 +7,7 @@ implemented while another only reviewed, is retired; its text, with the case stu
 1. **Reviews run through the `tabmail-review` skill**
    ([`../../../../.claude/skills/tabmail-review/SKILL.md`](../../../../.claude/skills/tabmail-review/SKILL.md)).
    - Each round is one fresh-context reviewer. It carries every assigned angle and emits one countable `ANGLE:`
-     block per angle; the skill and the root routing rule choose its model and effort.
+     block per angle; the root routing rule chooses its model and effort, and the skill applies it.
    - One clean round closes the gate; there is no second-model stage.
    - The reviewer only reads; the code it sees already compiles and passes its targeted tests. Red-first proofs and
      mutations run once, after the review is clean.
@@ -26,8 +26,9 @@ implemented while another only reviewed, is retired; its text, with the case stu
 4. **Review the exact candidate.** A fix for review findings grows the diff past what was reviewed; once it added a
    schema migration the gate had never seen. Commit each red-first logical round separately and review that exact
    commit or range. Commit a fix separately, compare the new range with what the reviewer read, and re-run the
-   angles the fix moved, as the skill's impact map decides (it closes some fixes with no new round: coverage-only,
-   compile-only and comment-only ones).
+   angles the fix moved, as the skill decides. The skill closes some fixes with no new round: a coverage-only
+   round's test fixes, a compile fix that changes no logic, and a comment-only change (whose public text is still
+   checked).
 5. **Commit bodies carry an executive summary:** the outcome, the user-visible or invariant impact, the verification,
    and any accepted limitation or follow-up. When compacting local history, keep that per logical unit. DCO sign-off
    and cryptographic signing remain mandatory.
