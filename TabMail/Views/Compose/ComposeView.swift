@@ -2683,8 +2683,9 @@ struct ComposeView: View {
     ///
     /// The email's identity is checked with the read, before the AI is asked: a row now holding
     /// another email is never sent. A recompute from another sender than the email's own account
-    /// stays in this card: the stored suggestion is the email's own account's Reply All draft. (Since
-    /// #1902 such a card shows no suggestion bubble, so this is the store's own guard.)
+    /// stays in this card: the stored suggestion is the email's own account's Reply All draft. Such a card
+    /// shows a bubble only for a suggestion written for its own sender (the chat field's reply under a From
+    /// pick, an agent's `email_reply` with a request), never the stored one (#1902).
     nonisolated static func recomputedReply(
         for reply: MessageHeader, account: Account, kbText: String, compositionPrompt: String,
         aiService: AIService, dbPool: PrioritizedDatabase

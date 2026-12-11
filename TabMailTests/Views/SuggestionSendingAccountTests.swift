@@ -14,8 +14,8 @@ import Testing
 ///  2. A compose card that opens sending from another account reads no stored suggestion.
 ///  3. A compose card's From change from one account to another drops the suggestion it shows,
 ///     so Send never sends it; the stored suggestion is untouched.
-/// Hosted SwiftUI views cannot be driven from a unit test, so the views' wiring is read from the
-/// source (the decisions themselves run here).
+/// The rows inside compose's scroll view cannot be read reliably from a hosted test (memory 128), so the
+/// views' wiring is read from the source (the decisions themselves run here).
 @Suite("AI Suggestion follows the sending account")
 @MainActor
 struct SuggestionSendingAccountTests {
