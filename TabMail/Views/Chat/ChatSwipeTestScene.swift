@@ -64,6 +64,13 @@ struct ChatSwipeTestScene: View {
     /// The saved draft's words.
     nonisolated static let savedDraftBody = "My own words, not sent yet"
     nonisolated private static let accountID = "chat-swipe-fixture"
+
+    /// The fixture's one account, as the seed saves it.
+    nonisolated private static func fixtureAccount() -> Account {
+        var account = Account(emailAddress: "me@example.com", displayName: "Chat swipe fixture", provider: .imap)
+        account.id = accountID
+        return account
+    }
     nonisolated private static let count = 4
     /// The email "Remove a bubble" takes out of the chat.
     static let removedIndex = 1
@@ -217,13 +224,7 @@ struct ChatSwipeTestScene: View {
             }
             if newEmailEntry {
                 NavigationLink("Open plain screen") { Text("Plain screen").accessibilityIdentifier("fixture.plainScreen") }
-                Button("Open new email") {
-                    Task {
-                        let id = Self.accountID
-                        let account = try? await AppDatabase.dbPool.read { db in try Account.fetchOne(db, key: id) }
-                        newEmail = ChatNewThreadModel(account: account)
-                    }
-                }
+                Button("Open new email") { newEmail = ChatNewThreadModel(account: Self.fixtureAccount()) }
             }
             if Self.savedDraft {
                 // Never the draft's words: a test reads that they stay out of the card.
@@ -373,9 +374,7 @@ struct ChatSwipeTestScene: View {
                 try MessageHeader.filter(Column("accountId") == accountID).deleteAll(db)
                 try ChatFieldWords.deleteAccount(accountID, db: db)
                 if Self.savedDraft { try Draft.filter(Column("accountId") == accountID).deleteAll(db) }
-                var account = Account(emailAddress: "me@example.com", displayName: "Chat swipe fixture", provider: .imap)
-                account.id = accountID
-                try account.save(db)
+                try Self.fixtureAccount().save(db)
                 let folder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: accountID)
                 try folder.save(db)
                 for index in 0..<Self.count {
