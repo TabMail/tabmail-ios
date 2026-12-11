@@ -2428,7 +2428,6 @@ struct ComposeView: View {
             if let result = recomputed {
                 // The card closed meanwhile.
                 guard !Task.isCancelled else { return }
-                // A From change meanwhile hid the bubble (`fromChanged`); nothing shows it again.
                 shownSuggestion = result
                 writtenEmail = result
             }
