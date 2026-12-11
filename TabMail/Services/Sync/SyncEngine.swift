@@ -976,7 +976,7 @@ actor SyncEngine {
         }
         let timeSinceFullSync = account.lastFullSyncAt.map { Date().timeIntervalSince($0) } ?? .infinity
         let listingNeeded = changePass?.needsListing ?? false
-        // Due by the 15-minute clock as the turn started, not only by a listing the
+        // Due by the full-sync time read at the turn start, not only by a listing the
         // read needs: such a pass also starts the other-folder run when it ends
         // (#1110). A full sync the read itself made due (a cleared clock after the
         // read) runs, but like a listing-only one starts no other-folder run.
