@@ -1225,7 +1225,7 @@ same AI result, kept as long as the email itself is shown.
 
 11. **Who gets the reply, and Forward (amendment 2026-11-05).** The
    reply is a Reply All to the newest email's people by default (`ChatReplyTarget.replyAll`).
-   Tapping the header's names opens "Reply to" (`ChatReplyToSheet`): the newest email's people, all
+   Tapping the header's names opens "Reply to" (`ChatReplyToSheet`; untitled since ios#1890, decision 24): the newest email's people, all
    ticked; untick someone or add someone (today's contact search, or a typed address; never the
    user). Done with everyone ticked and nobody added stays Reply All (`ChatReplyTarget.chosen`);
    anything else replies only to the ticked people, shown as a gray "Replying only to" line of chips
@@ -2692,8 +2692,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      its Send writes the email itself and the drag is the way to ask TabMail to do something.
      `DynamicIslandChat.isInboxChat` is false for it, so none of
      the inbox chat's history, reminders or idle clear applies.
-   - *Add recipient.* The header's tap opens the "Reply to" sheet titled "Add recipient"
-     (`ChatReplyToSheet(title:)`), starting from the people already picked (none at first) with its
+   - *Add recipient.* The header's tap opens the "Reply to" sheet (untitled in every mode since
+     ios#1890: its From and To sections say what it is; To shows once someone is listed), starting from the people already picked (none at first) with its
      contact search and typed address; Done needs someone ticked (`ChatReplyToChoice.canFinish`), and
      its result replaces the picked people (`ChatNewDraft.people(after:current:)`). The user's own
      addresses (every account's address, read as the chat opens) are never added
@@ -3017,6 +3017,41 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    `ChatReplyFieldTests.newEmailSharesTheOutgoingRows` (both chats use the one set of rows and the
    one ending) and `ChatBubbleWidthTests` (an email's bubble as wide as the user's bubble of the
    same words, as wide as the pin for words narrower than it, the pin at the trailing edge).
+
+25. **Choosing the account an email is sent from (amendment 2026-12-11, ios#1890).** One invariant: **a card is
+   always signed as the account it sends from.**
+   - *A thread's chat.* The "Reply to" sheet has a From row (`AccountFromPicker`, the list compose's own From
+     also uses). It shows the account picked, else the account of the email the reply answers (the thread's
+     newest: `ChatThreadView.sender`). Done keeps only a pick other than the one shown (`ChatThreadView.kept`),
+     so with no pick From follows the newest email. The pick lives as long as the chat screen.
+   - *Where a pick reaches.* The chat's own cards: the AI Suggestion's card, a swiped Forward, and the reply the
+     field writes (`ChatFieldCompose.reply`), which is signed as the pick for an email with a Message-ID (one
+     without goes from its own account, the card showing it). The agent's `email_reply` and
+     `email_forward` take it only for an email of this chat's thread. Each turn binds the pick with the thread's
+     Message-IDs as it starts (`ComposeOrigin.pick`). The tools sign as `ComposeOrigin.sendingAccountId(for:)`,
+     and the card opens from `ComposeRequest.fromAccountId`; both read the one `pickedAccountId(for:)`. An email
+     outside the thread, or one with no Message-ID, keeps its own account for both. A request bound to a pick
+     ends if that account is removed (`ComposeRequest.accountIds`, `AgentToolRouter.canOpen`).
+   - *A new email's chat.* Its sheet's From sets the chat's account (`ChatNewThreadModel.setAccount`). The
+     account list is the app's accounts as the sheet opens. With no pick, a new email the agent writes in a
+     thread's chat is bound to the newest email's account, what From shows. Before ios#1890 it was the account
+     of the email the chat opened on; the two differ only in a merged thread spanning accounts.
+   - *The draft.* A draft is pushed to the account its row is saved under (`ComposeDraftSave.Outcome.committed`
+     names it), so a From change after the first save keeps the saved draft's account, as compose does.
+     Reopening it shows the account it was saved under.
+   - *Left as they are (each recovers by reopening, and nothing is lost):*
+     - an account removed or added while a chat stays open is not re-read: a card bound to a removed
+       account fails as it opens, and an account added after a new email's chat opened is refused at Send
+       ("the email account to send from was not found");
+     - a reply draft already saved under the email's reply key opens with its own row's account, and the
+       card's From shows it;
+   - *Filed, not fixed here:* the AI Suggestion's card carries a suggestion written ahead for the email's own
+     account, as compose's does after a From change, so its body can be signed as another account than the one
+     it sends from (ios#1902).
+   Pinned by `ChatFieldComposeTests.replySignsAsTheAccountItSendsFrom`,
+   `ComposeEditSenderAccountTests.pickReachesOnlyTheThreadsEmails`, `ChatReplyFieldTests.cardsOpenFromThePickedSender`,
+   `ComposeSendingAccountHostedTests`, `ChatRecentPeopleHostedTests` (From and To), `ChatNewDraftSaveTests` and
+   `ComposeDraftSaveTests` (the row's account).
 
 ## The longer index line (routed 2026-11-09)
 

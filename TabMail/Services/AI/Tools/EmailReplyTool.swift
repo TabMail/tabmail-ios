@@ -111,7 +111,9 @@ struct EmailReplyTool: AgentTool, Sendable {
 
         BackgroundSyncLogger.logDebug("[EmailReplyTool] Reply request: request=\(composeRequest != nil) bodyLen=\(explicitBody?.count ?? 0)")
 
-        let account = accounts.first { $0.id == header.accountId }
+        // Signed as the account the card sends from (`ComposeOrigin.sendingAccountId(for:)`): the
+        // chat's From pick for an email of its thread, else the email's own.
+        let account = accounts.first { $0.id == origin.sendingAccountId(for: header) }
 
         // THE draft of this reply, derived once and used for both the model's context and the card:
         // the AI Suggestion's own envelope (`ChatReplyCompose.suggestionEnvelope`, the ghost's card's

@@ -73,10 +73,13 @@ struct DynamicIslandChat: View {
     /// here. Nil: the host presents none, and this pill's turns can open no compose card.
     var onAgentCompose: ((AgentToolRouter.ComposeRequest) -> Void)?
     /// The account a new email this pill's turns ask for is sent from: the account of the email
-    /// the host's chat is about (the chat view: the email it was opened on; the email screen: the
+    /// the host's chat is about (the chat view: what its From shows; the email screen: the
     /// highlighted email, else its own), bound to each turn as it starts
     /// (`ComposeOrigin.fromAccountId`). Nil in the inbox.
     let composeFromAccountId: String?
+    /// The account picked in the chat view's From, with its thread (`ComposeOrigin.pick`), bound to
+    /// each turn as it starts. Nil elsewhere.
+    let composePick: ComposeOrigin.Pick?
     /// The host's own sheet or cover is up over the pill: it takes no compose card until that
     /// closes, so a card never opens under it.
     let composeHostCovered: Bool
@@ -208,7 +211,7 @@ struct DynamicIslandChat: View {
     private func composeOrigin(sessionKey: String, fieldReply: ChatFieldReply?) -> ComposeOrigin? {
         guard let screen = composeScreen else { return nil }
         return ComposeOrigin(sessionKey: sessionKey, screen: fieldReply != nil ? .chat : screen,
-                             fromAccountId: composeFromAccountId)
+                             fromAccountId: composeFromAccountId, pick: composePick)
     }
     /// What the pill takes its compose requests on: the router's offer, and the screen it stands
     /// for while it is on screen and uncovered (nil off screen, under its host's own sheet or
@@ -364,6 +367,7 @@ struct DynamicIslandChat: View {
         onFieldWritten: (@MainActor @Sendable () async -> Void)? = nil,
         onAgentCompose: ((AgentToolRouter.ComposeRequest) -> Void)? = nil,
         composeFromAccountId: String? = nil,
+        composePick: ComposeOrigin.Pick? = nil,
         composeHostCovered: Bool = false,
         composeHostShown: Bool? = nil
     ) {
@@ -395,6 +399,7 @@ struct DynamicIslandChat: View {
         self.onFieldWritten = onFieldWritten
         self.onAgentCompose = onAgentCompose
         self.composeFromAccountId = composeFromAccountId
+        self.composePick = composePick
         self.composeHostCovered = composeHostCovered
         self.composeHostShown = composeHostShown
     }

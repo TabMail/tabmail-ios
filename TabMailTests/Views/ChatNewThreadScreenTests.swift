@@ -683,12 +683,11 @@ struct ChatNewThreadScreenTests {
                     #expect(Self.namesHint(screen) == ChatHeaderView.replyHint, "the header is the thread's")
 
                     #expect(HostedAccessibility.activate(ChatHeaderView.namesId, in: screen.view), "the names take a tap")
-                    try await Self.waitUntil { Self.presentedLabels(screen).contains(ChatReplyToSheet.replyToTitle) }
-                    #expect(Self.presentedLabels(screen).contains(ChatReplyToSheet.replyToTitle),
-                            "Reply to opens: \(Self.presentedLabels(screen).prefix(12))")
+                    try await Self.waitUntil { Self.sheetIsUp(screen) }
+                    #expect(Self.sheetIsUp(screen), "the people sheet opens: \(Self.presentedLabels(screen).prefix(12))")
                     let ids = Self.topPresented(screen).map { HostedAccessibility.identifiers(in: $0.view) } ?? []
                     #expect(ids.contains(ChatReplyToSheet.personId), "with the reply's people: \(ids.prefix(12))")
-                    #expect(!Self.presentedLabels(screen).contains(ChatReplyToSheet.addRecipientTitle), "not the new email's Add recipient")
+                    #expect(!Self.presentedLabels(screen).contains(ChatReplyToSheet.addRecipientTitle), "the sheet has no title")
                     Self.topPresented(screen)?.dismiss(animated: false)
                     try await Self.waitUntil { Self.topPresented(screen) == nil }
                 }
@@ -2046,9 +2045,11 @@ struct ChatNewThreadScreenTests {
         return HostedAccessibility.labels(in: view)
     }
 
-    /// "Add recipient" is up as a sheet, not as the ask's button.
+    /// The people sheet is up, not the ask: its Add someone section is shown (a grouped list may show
+    /// a section heading upper-case, so it is matched ignoring case).
     private static func sheetIsUp(_ screen: Screen) -> Bool {
-        alert(screen) == nil && presentedLabels(screen).contains(ChatReplyToSheet.addRecipientTitle)
+        alert(screen) == nil
+            && presentedLabels(screen).contains { $0.caseInsensitiveCompare(ChatReplyToSheet.addSomeoneTitle) == .orderedSame }
     }
 
     /// Presses an alert's button as the user does: UIKit dismisses the alert, then runs that
