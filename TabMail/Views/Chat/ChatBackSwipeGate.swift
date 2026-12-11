@@ -101,7 +101,7 @@ struct ChatBackSwipeGate: UIViewRepresentable {
     }
 
     /// A swipe's delegate while the gate holds it: whether it starts is the gate's; every other
-    /// question goes to the swipe's own delegate.
+    /// question the delegate protocol declares goes to the swipe's own delegate (`ownAnswers`).
     final class Gate: NSObject, UIGestureRecognizerDelegate {
         /// Held strongly: the recognizer holds its delegate weakly. Read by the runtime's forwarding,
         /// which UIKit only asks on the main thread; never changed after init.
