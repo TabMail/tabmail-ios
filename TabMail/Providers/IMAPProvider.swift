@@ -512,7 +512,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     //    and each waiter's own tail throws if `generation` moved OR if
     //    `actionServer !== fresh` (the slot no longer tracks the instance it
     //    was handed — unhealthy release / keepalive nil it with no bump).
-    //  - `generation`: `disconnect()`, `markDirty()` — the ONLY two writers,
+    //  - `generation`: `endSessions` (`disconnect()`, `disconnectKeepingIdle()`) and `markDirty()` — the ONLY two writers,
     //    both a monotonic increment, both BEFORE tearing anything else down —
     //    and (R9-F1) both in the SAME synchronous actor turn as every slot
     //    wipe + waiter fail-all that follows: no `await` may separate the bump
@@ -601,7 +601,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     //    each other's RESULT — nothing blocks on IDLE being ready — so the
     //    recheck-at-plant alone closes both the launch-vs-launch race and the
     //    launch-vs-stop/teardown race. `stopIdle()`/`markDirty()`/
-    //    `evictIdleConnection()`: unconditional → nil (each reads the CURRENT
+    //    `disconnectKeepingIdle()` (through `tearDownIdleConnection()`, which relaunches while
+    //    `idleEnabled` holds)/`evictIdleConnection()`: unconditional → nil (each reads the CURRENT
     //    field, not a captured reference, so no identity check is needed).
     //    `onIdleStreamEnded(owner:)`: → nil ONLY when `idleServer === owner`;
     //    a stale owner logs out its OWN connection and returns without

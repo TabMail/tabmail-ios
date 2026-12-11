@@ -380,10 +380,6 @@ protocol EmailProvider: Sendable {
     /// refused by the removal fence on their token accessors) needs nothing
     /// beyond `disconnect()`.
     func disconnectForAccountRemoval() async
-    /// The UIDVALIDITY reset reaction's teardown: every session ends, but IDLE
-    /// stays wanted and, while it is (the foreground), starts again at once.
-    /// Defaults to `disconnect()` for a provider with no IDLE.
-    func disconnectKeepingIdle() async throws
 
     /// Fetch-ordering dimension for stale-detection windowing. Defaults to `.date`
     /// (HTTP providers); IMAP overrides to `.uid`. See `StaleWindowMode`.
@@ -809,8 +805,6 @@ extension EmailProvider {
 
     /// Default no-op for HTTP-based providers (Gmail, Exchange) — ephemeral sessions have no stale connections.
     func markDirty() async {}
-
-    func disconnectKeepingIdle() async throws { try await disconnect() }
 
     /// HTTP providers (Gmail, Exchange) return most-recent-by-date → date window.
     /// IMAP overrides to `.uid`.

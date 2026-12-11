@@ -101,4 +101,43 @@ struct UidValidityResetIdleTests {
         }
         await provider.stopIdle()
     }
+
+    enum Teardown: String, CaseIterable, Sendable {
+        case disconnect
+        case accountRemoval
+    }
+
+    /// The other side of the split teardown: ending the account's use of the provider (`disconnect()`, the
+    /// account-removal teardown) clears the IDLE wish, so its IDLE session ends and none starts: no IDLE
+    /// command and no sign-in after it, which would reconnect a removed account.
+    @Test("Disconnecting or removing the account ends its IDLE session and starts none", arguments: Teardown.allCases)
+    func teardownThatEndsTheAccountStartsNoIdle(_ teardown: Teardown) async throws {
+        let server = FakeIMAPServer(mailboxes: ["INBOX": [Self.message(uid: 9001)]])
+        try server.start()
+        defer { server.stop() }
+        let provider = IMAPProvider(
+            host: "127.0.0.1", port: server.port, username: server.username, password: server.password,
+            smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+        try await provider.connect()
+
+        let commands = { (verb: String) in server.recordedCommands().filter { $0.uppercased().hasPrefix(verb) }.count }
+        await provider.startIdle { _, _ in }
+        let idling = await OneSyncAtATimeTests.eventually { commands("IDLE") == 1 && commands("LOGIN") > 0 }
+        let started = await provider.currentIdleServerForTesting() != nil
+        #expect(idling && started, "setup: the IDLE session never reached the wire")
+        guard idling, started else { await provider.stopIdle(); return }
+        // Every sign-in before the teardown, IDLE's included, has reached the server.
+        let loginsBefore = commands("LOGIN")
+
+        switch teardown {
+        case .disconnect: try await provider.disconnect()
+        case .accountRemoval: await provider.disconnectForAccountRemoval()
+        }
+        // Longer than an immediate relaunch takes to sign in (the foreground case's resume).
+        try? await Task.sleep(for: .seconds(2))
+        let tracked = await provider.currentIdleServerForTesting() != nil
+        #expect(!tracked, "\(teardown.rawValue) left an IDLE session in the slot")
+        #expect(commands("IDLE") == 1, "\(teardown.rawValue) started another IDLE session: \(commands("IDLE")) IDLE command(s)")
+        #expect(commands("LOGIN") == loginsBefore, "\(teardown.rawValue) signed in again: \(commands("LOGIN") - loginsBefore) new LOGIN(s)")
+    }
 }
