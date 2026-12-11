@@ -38,6 +38,29 @@ struct PrivacyFilterChainTests {
         #expect(retry.first.filtered.texts == ["Reminder: \(placeholder.text) expires soon."])
     }
 
+    /// A value cued only in a round's scan-only text (an excerpt's source) that an earlier round sent bare stays in the
+    /// context: the round fails and a retry hides the value. With no bare earlier copy the round passes and the context
+    /// keeps nothing of the source.
+    @Test func aSourceOnlyCueStaysWhenAnEarlierRoundSentTheValue() throws {
+        let (config, filter) = try Self.engine()
+        let bare = PrivacyFilterContext(config: config)
+        var chain = try PrivacyFilterChain(filter: filter, context: bare, parts: [.text("Hello.")])
+        _ = try chain.round(toolOutputs: [Self.repeatText])
+        #expect(throws: PrivacyFilterError.frozenPrefix) {
+            try chain.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue])
+        }
+        #expect(chain.sent == ["Hello.", Self.repeatText])
+        let placeholder = try #require(bare.snapshot.byOriginal[Array("482193".utf16)])
+        let retry = try PrivacyFilterChain(filter: filter, context: bare, parts: [.text(Self.repeatText)])
+        #expect(retry.first.filtered.texts == ["Reminder: \(placeholder.text) expires soon."])
+
+        let clean = PrivacyFilterContext(config: config)
+        var passing = try PrivacyFilterChain(filter: filter, context: clean, parts: [.text("Hello.")])
+        _ = try passing.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue])
+        #expect(passing.sent == ["Hello.", "Nothing to hide here."])
+        #expect(clean.snapshot.byOriginal.isEmpty)
+    }
+
     /// The check alone sees a value another call on the shared context added after a later round passed, in that
     /// round's output.
     @Test func checkSeesAValueAnotherCallAdded() throws {

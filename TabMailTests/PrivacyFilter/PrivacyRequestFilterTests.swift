@@ -202,23 +202,44 @@ struct PrivacyRequestFilterTests {
         }
     }
 
-    /// A call past the bound fails as soon as the first pass has filled the map, before the search is built from it or
-    /// a link is hidden: here a tag draw that the link pass would make fails, and the bound is what the call reports.
-    @Test func boundIsCheckedBeforeTheSearch() throws {
-        let config = try Self.config(maximumEntries: 1, maximumBytes: 1_048_576)
+    /// An original found only in a scan-only text protects the call's sent texts, and stays in the context only when a
+    /// sent text carries its placeholder.
+    @Test func unsentOriginalsLeaveTheContext() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
         let filter = try PrivacyRequestFilter(config: config)
         let context = PrivacyFilterContext(config: config)
-        var draws = 0
-        let texts = [Self.code("482193"), Self.code("739104"), "See https://example.com/page?ref=482193 today"]
-        #expect(throws: PrivacyFilterError.contextBound) {
-            _ = try filter.filter(texts: texts, scanOnly: [], context: context) { _ in
-                draws += 1
-                if draws > 2 { throw PrivacyFilterError.tagDrawExhausted }
-                return "q\(draws)zzz"
-            }
-        }
-        #expect(draws == 2)
-        #expect(context.snapshot.byOriginal.isEmpty)
+        let unsent = try filter.filter(texts: ["Nothing to hide here."], scanOnly: [Self.code("482193")], context: context)
+        #expect(unsent.written.isEmpty)
+        let empty = context.snapshot
+        #expect(empty.byOriginal.isEmpty)
+        #expect(empty.bySpread.isEmpty)
+        #expect(empty.tags.isEmpty)
+        #expect(empty.bytes == 0)
+        let sent = try filter.filter(texts: ["Bring 482193 today."], scanOnly: [Self.code("482193")], context: context)
+        let placeholder = try #require(sent.written.first)
+        #expect(sent.texts == ["Bring \(placeholder.text) today."])
+        let kept = context.snapshot
+        #expect(kept.byOriginal[Array("482193".utf16)] == placeholder)
+        #expect(kept.bySpread[Array("482193".utf16)] == placeholder)
+        #expect(kept.tags == [placeholder.tag])
+        #expect(kept.bytes == 6)
+        // A later call reads what the context kept: the value sent before is hidden with no cue of its own.
+        let later = try filter.filter(texts: ["Again: 482193"], context: context)
+        #expect(later.texts == ["Again: \(placeholder.text)"])
+    }
+
+    /// Scan-only texts may hold more values than the bound allows: only the values a call sends count against it.
+    @Test func unsentValuesDoNotCountAgainstTheBound() throws {
+        let config = try Self.config(maximumEntries: 4, maximumBytes: 1_048_576)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let links = (0..<20).map { "Open https://example.com/track?token=a1b2c3d4e5f6\($0) now" }
+        let result = try filter.filter(texts: [Self.code("482193")], scanOnly: links + [Self.code("739104")], context: context)
+        #expect(result.written.count == 1)
+        let map = context.snapshot
+        #expect(map.byOriginal.count == 1)
+        #expect(map.tags.count == 1)
+        #expect(map.bytes == 6)
     }
 
     /// A link hidden for the known value it holds adds its own entry after the first pass, and the call still fails

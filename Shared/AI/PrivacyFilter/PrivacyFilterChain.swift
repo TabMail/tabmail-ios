@@ -30,10 +30,11 @@ struct PrivacyFilterChain {
 
     /// Filters a later round's tool outputs with the round's scan-only texts (the full source of an excerpt a tool
     /// returned), then checks every text of the chain, these included, and throws `frozenPrefix` when one holds a known
-    /// value bare. The outputs join the chain's texts only when the round passes.
+    /// value bare. A value cued only in the round's scan-only texts stays in the context when an earlier text holds it
+    /// bare, so the round fails and a retry hides it. The outputs join the chain's texts only when the round passes.
     mutating func round(toolOutputs: [String], scanOnly: [String] = []) throws
         -> (outputs: [String], filtered: PrivacyRequestFilter.Filtered) {
-        let result = try filter.filter(toolOutputs: toolOutputs, scanOnly: scanOnly, context: context)
+        let result = try filter.filter(toolOutputs: toolOutputs, scanOnly: scanOnly, sentBefore: sent, context: context)
         let texts = sent + result.filtered.texts
         guard !filter.holdsKnownValue(in: texts, context: context) else { throw PrivacyFilterError.frozenPrefix }
         sent = texts
