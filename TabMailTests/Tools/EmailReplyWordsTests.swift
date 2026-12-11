@@ -186,7 +186,7 @@ struct EmailReplyWordsTests {
         // What the card shows and later compares an edit against (`ComposeView.prepopulate`).
         let shown = try #require(ComposeDraftGuards.suggestionToShow(
             given: ComposeView.givenSuggestion(view.suggestion, suggestedBody: view.suggestedBody),
-            isReply: true, onlyToChosen: view.onlyToChosen, freshSuggestion: { Self.stored }))
+            isReply: true, onlyToChosen: view.onlyToChosen, sendingAccountId: nil, replyAccountId: nil, freshSuggestion: { Self.stored }))
         #expect(shown.body == Self.written, "the card shows the words written for the people chosen")
         if storedCase == .sameWords {
             #expect(shown == before, "control: the card shows exactly the value stored")

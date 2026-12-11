@@ -165,7 +165,7 @@ struct ChatReplyAttachTests {
         ComposeDraftGuards.suggestionToShow(
             given: ComposeView.givenSuggestion(card.suggestion, suggestedBody: card.suggestedBody),
             isReply: card.replyTo != nil && !card.isForward,
-            onlyToChosen: card.onlyToChosen,
+            onlyToChosen: card.onlyToChosen, sendingAccountId: nil, replyAccountId: nil,
             freshSuggestion: { card.offersStoredSuggestion ? stored : nil })
     }
 

@@ -87,12 +87,26 @@ enum ComposeDraftGuards {
     /// caller-side staleness when background AI, P2P sync, or a prior in-place edit
     /// updated the row after the caller's snapshot. `onlyToChosen`: a reply only to the people
     /// chosen in the chat's Reply to never reads it: the stored suggestion was written for the
-    /// email's whole Reply All audience (ADR-IOS-114 decision 11).
+    /// email's whole Reply All audience (ADR-IOS-114 decision 11). Nor does a card that sends from
+    /// another account than the email's own (`sendingAccountId`, `replyAccountId`): the stored
+    /// suggestion is signed as the email's own account, and an email is signed as the account it is
+    /// sent from (#1902). A caller's suggestion is written for the account the card opens from.
     static func suggestionToShow(
-        given: ReplyResult?, isReply: Bool, onlyToChosen: Bool, freshSuggestion: () -> ReplyResult?
+        given: ReplyResult?, isReply: Bool, onlyToChosen: Bool, sendingAccountId: String?, replyAccountId: String?,
+        freshSuggestion: () -> ReplyResult?
     ) -> ReplyResult? {
         if let given { return given }
-        return isReply && !onlyToChosen ? freshSuggestion() : nil
+        return isReply && !onlyToChosen && sendingAccountId == replyAccountId ? freshSuggestion() : nil
+    }
+
+    /// The card's suggestion after its From changes from `old` to `new` (#1902). Every suggestion a
+    /// card shows is signed as the account it sent from when it was written (the stored one only
+    /// opens in a card sending from the email's own account, `suggestionToShow`; Recompute and the
+    /// card's edits write as the card's From), so a change from one account to another drops it:
+    /// the card shows none, and Send never sends it signed as another account. The From set as the
+    /// card opens (`old` nil) keeps it. The stored suggestion is never touched.
+    static func suggestionAfterFromChange(_ shown: ReplyResult?, from old: String?, to new: String?) -> ReplyResult? {
+        old == nil || old == new ? shown : nil
     }
 
     /// The row explicit Save persists: the existing row with the authored fields
@@ -2057,8 +2071,9 @@ struct ComposeView: View {
             // `.mailPointersMoved` can take a long chain past the type checker's limit (memory 163).
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name.mailPointersMoved)) { followAIReplyEmail($0) }
             .onChange(of: DebugModeManager.isLoggingEnabled() ? bodyBranchKey : "", initial: true) { _, key in logBodyBranch(key) }
-            .onChange(of: selectedAccount) {
-                currentSignature = selectedAccount?.signature ?? ""
+            .onChange(of: selectedAccount) { old, new in
+                currentSignature = new?.signature ?? ""
+                fromChanged(from: old?.id, to: new?.id)
             }
             .onChange(of: photoPickerItems) { _, items in handlePhotoPickerItemsChange(items) }
             .photosPicker(isPresented: $showPhotoPicker, selection: $photoPickerItems, matching: .any(of: [.images, .videos]))
@@ -2368,6 +2383,16 @@ struct ComposeView: View {
         .padding(.top, 4)
     }
 
+    /// The card's From changed: a suggestion written for the account it sent from before is no
+    /// longer shown (`ComposeDraftGuards.suggestionAfterFromChange`, #1902).
+    private func fromChanged(from old: String?, to new: String?) {
+        guard shownSuggestion != nil,
+              ComposeDraftGuards.suggestionAfterFromChange(shownSuggestion, from: old, to: new) == nil else { return }
+        BackgroundSyncLogger.logDebug("[ComposeView] From changed: the suggestion written for the previous account is dropped")
+        shownSuggestion = nil
+        showingSuggestion = false
+    }
+
     // MARK: - Recompute reply
 
     /// Admitted through the compose agent fence, as an inline edit is: one of the two runs at a
@@ -2401,8 +2426,12 @@ struct ComposeView: View {
             if let result = recomputed {
                 // The card closed meanwhile.
                 guard !Task.isCancelled else { return }
-                shownSuggestion = result
-                writtenEmail = result
+                // Written for the account the recompute started from: shown only while the card
+                // still sends from it (#1902).
+                if resolvedAccount?.id == account.id {
+                    shownSuggestion = result
+                    writtenEmail = result
+                }
             }
             guard !Task.isCancelled else { return }
             isRecomputing = false
@@ -3494,7 +3523,7 @@ struct ComposeView: View {
         // caller's snapshot was captured. A chat card reads nothing (`offersStoredSuggestion`).
         let suggestionToShow = ComposeDraftGuards.suggestionToShow(
             given: Self.givenSuggestion(suggestion, suggestedBody: suggestedBody), isReply: replyTo != nil && !isForward,
-            onlyToChosen: onlyToChosen,
+            onlyToChosen: onlyToChosen, sendingAccountId: selectedAccount?.id, replyAccountId: replyTo?.accountId,
             freshSuggestion: {
                 guard offersStoredSuggestion, let reply = replyTo else { return nil }
                 return try? dbPool.read { db -> ReplyResult? in try Self.storedSuggestionAtOpen(for: reply, db: db) }
