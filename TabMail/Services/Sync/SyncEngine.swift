@@ -965,21 +965,24 @@ actor SyncEngine {
         //    message the reader cannot read is re-read on later passes and never fails
         //    the read, so it does not hold back the rest of the account.
         //    `account` was read at the turn start, before the change read. The read
-        //    can make the full sync due by the clock too: its re-drive of an armed
-        //    turnover drops a tracked folder's bookmark, which clears
-        //    `lastFullSyncAt` (`dropChangeBookmark`). So the clock is read from the
-        //    account row as it is after the read, and such a full sync runs in this
-        //    pass, not the next one (#1305).
+        //    can make the full sync due too: its re-drive of an armed turnover drops
+        //    a tracked folder's bookmark, which clears `lastFullSyncAt`
+        //    (`dropChangeBookmark`). So the clock is read again from the account row
+        //    as it is after the read, and such a full sync runs in this pass, not the
+        //    next one (#1305).
         guard let afterRead = try await accountAtTurnStart(accountId) else {
             BackgroundSyncLogger.logDebug("[Sync] Account \(accountId.prefix(8)) was removed during its change read — skipping the full sync")
             return hadChanges
         }
-        let timeSinceFullSync = afterRead.lastFullSyncAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        let timeSinceFullSync = account.lastFullSyncAt.map { Date().timeIntervalSince($0) } ?? .infinity
         let listingNeeded = changePass?.needsListing ?? false
-        // Due by the 15-minute clock, not only by a listing the read needs: such
-        // a pass also starts the other-folder run when it ends (#1110).
+        // Due by the 15-minute clock as the turn started, not only by a listing the
+        // read needs: such a pass also starts the other-folder run when it ends
+        // (#1110). A full sync the read itself made due (a cleared clock after the
+        // read) runs, but like a listing-only one starts no other-folder run.
         let clockDue = timeSinceFullSync >= fullSyncInterval
-        let fullSyncDue = clockDue || listingNeeded
+        let dueAfterRead = (afterRead.lastFullSyncAt.map { Date().timeIntervalSince($0) } ?? .infinity) >= fullSyncInterval
+        let fullSyncDue = clockDue || listingNeeded || dueAfterRead
         if fullSyncDue {
             BackgroundSyncLogger.logDebug("[Sync] Full sync due for \(account.emailAddress) (last: \(timeSinceFullSync.isFinite ? "\(Int(timeSinceFullSync))s" : "never"), new bookmark: \(listingNeeded))...")
             let plan = FullSyncPlan(deadline: deadline)
