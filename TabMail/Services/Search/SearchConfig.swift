@@ -4,7 +4,7 @@
 
 import Foundation
 
-// All numeric constants for the search subsystem.
+// All numeric constants for the search subsystem, and the snippet match marks with their reader (`SearchSnippet`).
 // Repo rule: no hardcoded numeric values scattered around.
 
 enum SearchConfig {
@@ -32,6 +32,11 @@ enum SearchConfig {
     /// screen's results: 100, as every search on every app (tabmail-ios#264).
     static let searchDefaultLimit = 100
     static let snippetTokens = 16
+    /// The marks `snippet()` puts around each matched term: control characters, which the privacy filter deletes
+    /// before reading a text, so an excerpt with its marks deleted is plain source text, and a `[` or `]` from the
+    /// source stays text in the search screen.
+    static let snippetMarkOpen = "\u{1}"
+    static let snippetMarkClose = "\u{2}"
 
     /// Capital `NOT` operators a search query keeps. FTS5 nests each `NOT` (it flattens `AND`
     /// and `OR` chains) and refuses an expression deeper than 256, so a query with more answered
@@ -158,4 +163,32 @@ enum SearchConfig {
     /// a first-launch-after-upgrade with thousands of turns doesn't spike memory or
     /// hold the write lock too long. CLAUDE.md BOUNDED MEMORY rule.
     static let memorySelfHealChunkSize = 200
+}
+
+/// Reading a search snippet's match marks, as the search screen shows it.
+enum SearchSnippet {
+    /// A search snippet split at its match marks (`SearchConfig.snippetMarkOpen`/`Close`) into plain and matched
+    /// runs, the marks dropped. Text after an open mark with no close mark is plain.
+    static func runs(_ snippet: String) -> [(text: String, matched: Bool)] {
+        var runs: [(text: String, matched: Bool)] = []
+        var remaining = snippet[...]
+        while let open = remaining.range(of: SearchConfig.snippetMarkOpen) {
+            if open.lowerBound > remaining.startIndex { runs.append((String(remaining[..<open.lowerBound]), false)) }
+            let rest = remaining[open.upperBound...]
+            guard let close = rest.range(of: SearchConfig.snippetMarkClose) else {
+                remaining = rest
+                break
+            }
+            runs.append((String(rest[..<close.lowerBound]), true))
+            remaining = rest[close.upperBound...]
+        }
+        if !remaining.isEmpty { runs.append((String(remaining), false)) }
+        return runs
+    }
+
+    /// A search snippet with its match marks removed: the text an agent tool sends. A tool's output is JSON, which
+    /// writes a control character as escape text, so a mark left in would reach the model as `\u0001`.
+    static func plain(_ snippet: String) -> String {
+        runs(snippet).map(\.text).joined()
+    }
 }

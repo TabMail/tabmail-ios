@@ -1815,43 +1815,28 @@ private struct SearchResultRow: View {
         return Text(attrStr)
     }
 
-    /// Parse FTS5 snippet markers `[match]` into styled Text with bold + accent highlights.
+    /// A search snippet's match marks shown as bold accent highlights (`SearchSnippet.attributed`).
     private func highlightedSnippet(_ snippet: String) -> Text {
-        var result = AttributedString()
-        var remaining = snippet[snippet.startIndex...]
-
-        while let openIdx = remaining.firstIndex(of: "[") {
-            // Text before the marker
-            if openIdx > remaining.startIndex {
-                var plain = AttributedString(remaining[remaining.startIndex..<openIdx])
-                plain.foregroundColor = Theme.textSecondary
-                result.append(plain)
-            }
-            let afterOpen = remaining.index(after: openIdx)
-            if let closeIdx = remaining[afterOpen...].firstIndex(of: "]") {
-                // Matched term — bold + accent
-                var matched = AttributedString(remaining[afterOpen..<closeIdx])
-                matched.inlinePresentationIntent = .stronglyEmphasized
-                matched.foregroundColor = Theme.accent
-                result.append(matched)
-                remaining = remaining[remaining.index(after: closeIdx)...]
-            } else {
-                // No closing bracket — render rest as plain
-                var rest = AttributedString(remaining[openIdx...])
-                rest.foregroundColor = Theme.textSecondary
-                result.append(rest)
-                remaining = remaining[remaining.endIndex...]
-            }
-        }
-
-        // Remaining text after last marker
-        if !remaining.isEmpty {
-            var rest = AttributedString(remaining)
-            rest.foregroundColor = Theme.textSecondary
-            result.append(rest)
-        }
-
-        return Text(result)
+        Text(SearchSnippet.attributed(snippet))
     }
 
+}
+
+extension SearchSnippet {
+    /// A search snippet as the result row shows it: each matched term bold in the accent colour, the rest secondary,
+    /// the marks dropped.
+    static func attributed(_ snippet: String) -> AttributedString {
+        var result = AttributedString()
+        for run in runs(snippet) {
+            var part = AttributedString(run.text)
+            if run.matched {
+                part.inlinePresentationIntent = .stronglyEmphasized
+                part.foregroundColor = Theme.accent
+            } else {
+                part.foregroundColor = Theme.textSecondary
+            }
+            result.append(part)
+        }
+        return result
+    }
 }
