@@ -121,6 +121,9 @@ struct PDFTextHostTests {
         try await Task.sleep(for: .seconds(2))
         #expect(webView.url == Self.pageURL)
 
+        // The slow document keeps the read running through every check above: once it ends, the
+        // host has dropped its navigation delegate and the checks no longer test it.
+        #expect(host.webView != nil, "the read is still running, so every check above ran against a live host")
         run.cancel()
         #expect(await run.value == .failed)
     }
