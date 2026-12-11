@@ -245,9 +245,11 @@ struct ForegroundPushReRegistrationTests {
         }
     }
 
-    /// Rule 11 fuzz: random hold times and random bursts of returns, against fresh schedulers. For every run: each
-    /// return either starts a herd or gets the return-during-return stage 2; every herd reaches stage 2 while its
-    /// subscribe may still be held; there is exactly one re-registration per herd; and all of them land once released.
+    /// Rule 11 fuzz: random bursts of returns at random gaps, against fresh schedulers. The gate holds `/subscribe`
+    /// until its first release and then stays open, so the early iterations run against a held re-registration and
+    /// the later ones race returns against herds ending. For every run: each return either starts a herd or gets the
+    /// return-during-return stage 2; every herd reaches stage 2; there is exactly one re-registration per herd; and
+    /// all of them land.
     @Test("Fuzz: bursts of returns around a held re-registration keep one re-registration per herd and a stage 2 for every return")
     func fuzzReturnsAroundAHeldReRegistration() async throws {
         let seed: UInt64 = 0x1700_0B5E
