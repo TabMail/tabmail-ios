@@ -4124,10 +4124,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// The server's post-login capability names and its answer to ENABLE
     /// CONDSTORE, for a server whose folders keep being listed with nothing
     /// changed (#1893). Capability names only: no host, user or mailbox name.
+    /// `logDebug` is debug-gated and builds the line only when logging is on.
     nonisolated static func logListingCondStore(advertised: [String], enableAnswer: String) {
-        if DebugModeManager.isLoggingEnabled() {
-            BackgroundSyncLogger.logDebug("[IMAP] listing session: capabilities \(advertised.joined(separator: " ")); ENABLE CONDSTORE answer: \(enableAnswer)")
-        }
+        BackgroundSyncLogger.logDebug("[IMAP] listing session: capabilities \(advertised.joined(separator: " ")); ENABLE CONDSTORE answer: \(enableAnswer)")
     }
 
     /// A listing SELECT with `(CONDSTORE)` that failed for CONDSTORE's sake: the
