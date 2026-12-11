@@ -109,7 +109,7 @@ actor ChatIdTranslator {
     static let shared = ChatIdTranslator()
 
     /// Config
-    private enum Config {
+    enum Config {
         static let emailPillMaxSubjectLength = 30
         /// Max number of ID mappings before triggering orphan sweep.
         /// Bounded to prevent unbounded memory growth during long sessions
@@ -178,14 +178,35 @@ actor ChatIdTranslator {
     // Lazy-load persisted ID mappings on first use (GRDB v12 chatIdMapping table).
     private var hasLoadedFromDB = false
 
+    /// Whether the first load counts the saved turns' references (#1886). Always true
+    /// in the app; false only in `ChatIdTranslatorLoadCostTests`, which times the load
+    /// as it was before against the load as it is, in Debug and Release builds alike.
+    private let countsSavedTurnsAtLoad: Bool
+
+    init(countsSavedTurnsAtLoad: Bool = true) {
+        self.countsSavedTurnsAtLoad = countsSavedTurnsAtLoad
+    }
+
     /// Load persisted ID mappings from GRDB. Called lazily on first `toNumericId` access.
     /// Synchronous GRDB read — safe inside actor isolation.
+    ///
+    /// The saved chat turns are read in the same transaction and their references
+    /// counted (TB counts them at startup, `buildRefCounts`), so after a relaunch a
+    /// number a saved turn names is not freed as an orphan, and `nextId`
+    /// starts above the highest number any saved turn names, even one whose stored
+    /// row is gone, so it is never handed to another email (#1886). Once per
+    /// process, at the translator's first use (`chatTurn` is capped by
+    /// `ChatStore.enforceTurnBudgets`); nothing on app launch. Unlike `buildRefCounts`
+    /// the load frees nothing and deletes no row: a stored number no saved turn names
+    /// stays until the sweep at `Config.maxMappings` frees it, as before.
     private func ensureLoadedFromDB() {
         guard !hasLoadedFromDB else { return }
         hasLoadedFromDB = true
         do {
-            let rows = try AppDatabase.dbPool.read { db in
-                try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping")
+            let countsSavedTurns = countsSavedTurnsAtLoad
+            let (rows, savedTurns) = try AppDatabase.dbPool.read { db in
+                (try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping"),
+                 try countsSavedTurns ? ChatTurn.fetchAll(db) : [])
             }
             for row in rows {
                 let numericId: Int = row["numericId"]
@@ -194,8 +215,12 @@ actor ChatIdTranslator {
                 reverseMap[realId] = numericId
                 nextId = max(nextId, numericId + 1)
             }
-            if !idMap.isEmpty {
-                BackgroundSyncLogger.logDebug("[ChatIdTranslator] Loaded \(idMap.count) persisted ID mappings, nextId=\(nextId)")
+            refCounts = Self.countRefs(in: savedTurns)
+            if let highestNamed = refCounts.keys.max(), highestNamed < Int.max {
+                nextId = max(nextId, highestNamed + 1)
+            }
+            if !idMap.isEmpty || !refCounts.isEmpty {
+                BackgroundSyncLogger.logDebug("[ChatIdTranslator] Loaded \(idMap.count) persisted ID mappings, \(refCounts.count) named by \(savedTurns.count) saved turns, nextId=\(nextId)")
             }
         } catch {
             BackgroundSyncLogger.logDebug("[ChatIdTranslator] Failed to load persisted ID mappings: \(error)")
@@ -443,6 +468,17 @@ actor ChatIdTranslator {
         }
     }
 
+    /// How many of `turns` name each numeric ID (`collectRefsFromTurn`).
+    static func countRefs(in turns: [ChatTurn]) -> [Int: Int] {
+        var counts: [Int: Int] = [:]
+        for turn in turns {
+            for id in collectRefsFromTurn(turn) {
+                counts[id, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
     /// Rebuild refCounts from all persisted turns. Sweeps orphan IDs.
     /// Called on startup/history load. Matches TB's `buildRefCounts()`.
     ///
@@ -453,13 +489,7 @@ actor ChatIdTranslator {
     /// calls are preserved because they queue behind this method in the actor mailbox.
     func buildRefCounts(allTurns: [ChatTurn]) {
         ensureLoadedFromDB()
-        var newRefCounts: [Int: Int] = [:]
-        for turn in allTurns {
-            let refs = Self.collectRefsFromTurn(turn)
-            for id in refs {
-                newRefCounts[id, default: 0] += 1
-            }
-        }
+        let newRefCounts = Self.countRefs(in: allTurns)
 
         // Sweep orphan IDs (in idMap but not referenced by any turn)
         var orphanCount = 0
