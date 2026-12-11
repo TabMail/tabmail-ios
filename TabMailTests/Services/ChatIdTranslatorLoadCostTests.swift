@@ -117,10 +117,13 @@ struct ChatIdTranslatorLoadCostTests {
             for index in 0..<(Self.repeats + 1) {
                 // The load before #1886: the stored numbers, read and mapped.
                 let oldStart = clock.now
-                let rows = try await pool.read { db in try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping") }
+                let rows = try await pool.read { db in
+                    try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping").map { row -> (Int, String) in
+                        (row["numericId"], row["realId"])
+                    }
+                }
                 var idMap: [Int: String] = [:], reverseMap: [String: Int] = [:], nextId = 1
-                for row in rows {
-                    let numericId: Int = row["numericId"], realId: String = row["realId"]
+                for (numericId, realId) in rows {
                     idMap[numericId] = realId; reverseMap[realId] = numericId; nextId = max(nextId, numericId + 1)
                 }
                 let oldLoad = oldStart.duration(to: clock.now)
