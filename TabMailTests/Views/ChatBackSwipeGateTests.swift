@@ -55,8 +55,10 @@ struct ChatBackSwipeGateTests {
         switch order {
         case .firstLeavesComesBackAndLeavesLast:
             first.uninstall()
+            #expect(swipes.allSatisfy { $0.delegate is ChatBackSwipeGate.Gate }, "one screen left: the other, still shown, keeps its gate")
             first.install(on: nav)
             second.uninstall()
+            #expect(swipes.allSatisfy { $0.delegate is ChatBackSwipeGate.Gate }, "the screen that came back keeps its gate")
             first.uninstall()
         case .lastInFirstOut:
             second.uninstall()
@@ -96,10 +98,10 @@ struct ChatBackSwipeGateTests {
         #expect(!begins(edge, asking: edge), "the screen says no: the swipe waits")
         answer.allows = true
 
-        if let content = nav.interactiveContentPopGestureRecognizer {
-            #expect(begins(Pan.moving(400, 20), asking: content), "the whole-screen swipe goes back on a pan toward the back side")
-            #expect(!begins(Pan.moving(-400, 20), asking: content), "a pan the other way does not")
-        }
+        let content = try #require(nav.interactiveContentPopGestureRecognizer, "control: iOS 26 has the whole-screen swipe")
+        #expect(content is UIPanGestureRecognizer, "control: the real whole-screen swipe is a pan, which goesBack reads")
+        #expect(begins(Pan.moving(400, 20), asking: content), "the whole-screen swipe goes back on a pan toward the back side")
+        #expect(!begins(Pan.moving(-400, 20), asking: content), "a pan the other way does not")
 
         nav.pushViewController(UIViewController(), animated: true)
         #expect(nav.transitionCoordinator != nil,
@@ -107,6 +109,40 @@ struct ChatBackSwipeGateTests {
         #expect(!begins(edge, asking: edge), "no swipe starts during a push")
         for _ in 0..<200 where nav.transitionCoordinator != nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(begins(edge, asking: edge), "control: once the push is over the swipe goes back again")
+    }
+
+    /// A delegate that answers one question UIKit asks a swipe, so the test sees whether the gate
+    /// passes it on.
+    final class Recorder: NSObject, UIGestureRecognizerDelegate {
+        var calls = 0
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            calls += 1
+            return true
+        }
+    }
+
+    @Test("Every question but whether to start goes to the swipe's own delegate, and the gate claims no answer that delegate lacks")
+    func gateForwardsTheOtherQuestions() throws {
+        let (nav, window) = try Self.stack(depth: 2)
+        defer { window.isHidden = true }
+        let swipe = try #require(nav.interactivePopGestureRecognizer)
+        let recorder = Recorder()
+        swipe.delegate = recorder
+        let coordinator = ChatBackSwipeGate.Coordinator(allows: { true })
+        coordinator.install(on: nav)
+        let gate = try #require(swipe.delegate as? ChatBackSwipeGate.Gate, "control: the gate is installed")
+        let simultaneous = #selector(UIGestureRecognizerDelegate.gestureRecognizer(_:shouldRecognizeSimultaneouslyWith:))
+        let requireFailure = #selector(UIGestureRecognizerDelegate.gestureRecognizer(_:shouldRequireFailureOf:))
+        #expect(gate.responds(to: simultaneous), "it answers what the own delegate answers")
+        #expect(!gate.responds(to: requireFailure), "and nothing the own delegate does not")
+        let other = UIPanGestureRecognizer(target: nil, action: nil)
+        // Asked as UIKit asks: through the delegate protocol, which the gate answers by forwarding.
+        let asked: UIGestureRecognizerDelegate = gate
+        let answer = asked.gestureRecognizer?(swipe, shouldRecognizeSimultaneouslyWith: other)
+        #expect(answer == true && recorder.calls == 1, "the own delegate's answer, asked once: \(String(describing: answer)), \(recorder.calls)")
+        coordinator.uninstall()
+        #expect(swipe.delegate === recorder, "control: the own delegate is back")
     }
 
     @Test("A whole-screen pan goes back only sideways toward the back side, mirrored right to left; the edge swipe always does; another recognizer never does")
