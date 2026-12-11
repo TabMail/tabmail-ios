@@ -133,14 +133,24 @@ struct ChatHeaderPushTests {
         }
         try #require(started, "control: the push runs as an animated transition")
 
+        // A sample counts from the push's first frame: once the bar holds the opened screen's item.
+        // The coordinator is up a moment before UIKit pushes that item; a loaded run sampled there
+        // (1 ms in, 0% complete, the bar still holding only the list's item and title), when no frame
+        // of the push had been drawn and the screen still showed the list (ios#1812).
+        func barHoldsTheOpen() -> Bool { nav.navigationBar.topItem === nav.topViewController?.navigationItem }
         var duringPush: [[String]] = []
+        var beforeTheBar = 0
         var bubbleDuringPush = false
-        while nav.transitionCoordinator != nil, duringPush.count < 400 {
-            duringPush.append(names())
-            bubbleDuringPush = bubbleDuringPush || showsBubble()
+        while nav.transitionCoordinator != nil, duringPush.count + beforeTheBar < 400 {
+            if barHoldsTheOpen() {
+                duringPush.append(names())
+                bubbleDuringPush = bubbleDuringPush || showsBubble()
+            } else {
+                beforeTheBar += 1
+            }
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(duringPush.count >= 3, "control: the push was sampled while it ran (\(duringPush.count) samples)")
+        #expect(duringPush.count >= 3, "control: the push was sampled while it ran, with the opened screen's item in the bar (\(duringPush.count) samples, \(beforeTheBar) before the bar held it)")
 
         let missing = duringPush.filter { $0.isEmpty }.count
         #expect(missing == 0, "the header is in the bar on every frame of the push: missing on \(missing) of \(duringPush.count) (a bubble showed during the push: \(bubbleDuringPush))")
