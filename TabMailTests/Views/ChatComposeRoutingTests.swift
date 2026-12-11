@@ -1370,8 +1370,10 @@ struct ChatComposeRoutingTests {
         }
     }
 
-    @Test("A new email asked in a chat opened on the other account's email opens from that account, not from the newest email's")
-    func chatNewEmailBindsItsOpenersAccount() async throws {
+    /// ios#1890 (ADR-IOS-114 decision 25): with no pick, a new email asked in a thread's chat goes from
+    /// the account From shows, the newest email's, not the account of the email the chat opened on.
+    @Test("A new email asked in a chat opened on the other account's email opens from the account From shows, the newest email's, not the opener's")
+    func chatNewEmailBindsWhatFromShows() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
         let backend = Backend(asksForNewEmail: true)
         try await HostedAccessibility.withAutomation {
@@ -1390,8 +1392,8 @@ struct ChatComposeRoutingTests {
                             "control: the chat's sheet is open: \(HostedAccessibility.identifiers(in: screens.view))")
                     try await Task.sleep(for: .milliseconds(600))
                     let request = try await Self.askHeld(in: screens, backend: backend)
-                    let asked = ComposeOrigin(sessionKey: screens.threadKey, screen: .chat, fromAccountId: Self.otherAccount)
-                    #expect(request.origin == asked, "the new email binds the account of the email the chat was opened on: \(request.origin)")
+                    let asked = ComposeOrigin(sessionKey: screens.threadKey, screen: .chat, fromAccountId: Self.account)
+                    #expect(request.origin == asked, "the new email binds the account From shows, the newest email's: \(request.origin)")
 
                     router.composePresentationDidEnd()
                     let card = try await Self.openedCard(in: screens)
@@ -1399,8 +1401,8 @@ struct ChatComposeRoutingTests {
                     if let labels = try await Self.cardFromLabels(in: screens) {
                         let fromOpener = labels.contains { $0.contains(Self.other) }
                         let fromNewest = labels.contains { $0.contains(Self.me) }
-                        #expect(fromOpener, "the card sends from the opener's account: \(labels)")
-                        #expect(!fromNewest, "never from the newest email's account: \(labels)")
+                        #expect(fromNewest, "the card sends from the newest email's account, what From shows: \(labels)")
+                        #expect(!fromOpener, "never from the opener's account: \(labels)")
                     }
                 }
             }

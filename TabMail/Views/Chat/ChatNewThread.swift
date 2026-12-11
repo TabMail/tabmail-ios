@@ -188,6 +188,8 @@ enum ChatNewDraftSave {
     /// compose, or by this chat's first save) is kept, as the chat does not edit them. A new row
     /// takes them from `carried`, what a `mailto:` link brought. `committed` says the row now
     /// holds this version on the device: true also when only the queue refused its push.
+    /// `accountId` is the account a new row is saved under; the push goes to the account the row
+    /// is saved under, which a row already written keeps (ios#1890).
     static func run(
         draftId: String,
         accountId: String,
@@ -212,9 +214,10 @@ enum ChatNewDraftSave {
                     try await DraftStore.shared.saveAsync(draft, epoch: epoch, expectedPredecessor: expectedPredecessor)
                 }
             })
+        let rowAccountId: String
         switch written {
-        case .committed:
-            break
+        case .committed(_, let accountId):
+            rowAccountId = accountId
         case .readFailed:
             return (.refused(busyMessage), false)
         case .attachmentsNotStaged(let reason):
@@ -224,7 +227,7 @@ enum ChatNewDraftSave {
         case .superseded:
             return (.refused("This draft couldn't be saved: \(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)"), false)
         }
-        guard await queueDraftSave(draftId, accountId) else {
+        guard await queueDraftSave(draftId, rowAccountId) else {
             return (.refused(notQueuedMessage), true)
         }
         return (.saved, true)
@@ -236,8 +239,8 @@ enum ChatNewDraftSave {
 /// Nothing of the agent's chat is kept here: each new email's chat starts its own session in memory.
 ///
 /// Made once, where the chat is opened (a compose button's tap, a contact pill's or a link's
-/// arrival, a reopened draft's preparation), and handed to the view, so the account and the draft
-/// it was opened with are never read again.
+/// arrival, a reopened draft's preparation), and handed to the view, so the draft it was opened
+/// with is never read again. Its account changes only by a pick in the sheet's From (`setAccount`).
 /// Equal by identity, so it can drive a navigation push.
 @MainActor @Observable
 final class ChatNewThreadModel: Hashable {
@@ -245,7 +248,11 @@ final class ChatNewThreadModel: Hashable {
     nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 
     let draftId: String
-    let account: Account?
+    /// The account the email is sent from: the one the chat opened with until the user picks
+    /// another in the recipients sheet's From (`ChatReplyToSheet`), as compose's From. The compose
+    /// card opens from it, and the draft saves with it; as in compose, a draft row already written
+    /// keeps the account it was first saved to (`ComposeDraftGuards.draftToSave`).
+    private(set) var account: Account?
     /// This chat's own agent session, in memory only (`ChatPillState`); the screen ends it as it
     /// closes (`ChatPillState.endSession`).
     let sessionKey = ChatNewEmailField.newSessionKey()
@@ -398,6 +405,12 @@ final class ChatNewThreadModel: Hashable {
     /// The people picked in "Add recipient".
     func setPeople(_ picked: [ChatThread.Person]) {
         people = picked
+    }
+
+    /// The account picked in "Add recipient"'s From; nil keeps the one there is.
+    func setAccount(_ picked: Account?) {
+        guard let picked else { return }
+        account = picked
     }
 
     func addAttachment(_ attachment: DraftAttachment) {

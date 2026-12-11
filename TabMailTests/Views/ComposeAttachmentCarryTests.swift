@@ -239,13 +239,13 @@ struct ComposeAttachmentCarryTests {
         let composeSteps = [
             "await ComposeDraftSave.run(",
             "admit: { draft in try await saveThroughGeneration(draft) })",
-            "case .committed(let previousPushStatus):",
+            "case .committed(let previousPushStatus, let accountId):",
             "AccountManager.shared.queueDraftSave(",
         ]
         let chatSteps = [
             "await ComposeDraftSave.run(",
-            "case .committed:",
-            "guard await queueDraftSave(draftId, accountId) else {",
+            "case .committed(_, let accountId):",
+            "guard await queueDraftSave(draftId, rowAccountId) else {",
         ]
         for (name, source, steps) in [("writer", writer[...], writerSteps), ("compose", body, composeSteps), ("chat", chat[...], chatSteps)] {
             let found = steps.compactMap { source.range(of: $0)?.lowerBound }
@@ -271,8 +271,8 @@ struct ComposeAttachmentCarryTests {
         // A save the queue admitted closes compose: the push, then the real dismissal, and the
         // refusal's message otherwise (`ComposeDraftGuards.runCheckedDurableSaveThenDismiss`, whose
         // own tests drive both arms).
-        #expect(flat.contains("await ComposeDraftGuards.runCheckedDurableSaveThenDismiss( save: { await AccountManager.shared.queueDraftSave( draftId: draftId, accountId: account.id) }, dismiss: { dismiss() }, onAdmissionFailure: {"),
-                "compose's Save pushes, then dismisses compose itself")
+        #expect(flat.contains("await ComposeDraftGuards.runCheckedDurableSaveThenDismiss( save: { await AccountManager.shared.queueDraftSave( draftId: draftId, accountId: rowAccountId) }, dismiss: { dismiss() }, onAdmissionFailure: {"),
+                "compose's Save pushes to the account its row is saved under (ios#1890), then dismisses compose itself")
     }
 
     @Test("Photos-picker work joins the same attachment completion boundary")

@@ -188,6 +188,28 @@ struct ChatFieldComposeTests {
         #expect(try await cache(fixture.db) == cacheBefore, "nor the on-device AI cache")
     }
 
+    /// ios#1890: a card is signed as the account it sends from, whatever From says.
+    @Test("A reply after a From pick is written and signed as the picked account and its card sends from it; with no pick, both are the email's own account",
+          arguments: [true, false])
+    func replySignsAsTheAccountItSendsFrom(picked: Bool) async throws {
+        let fixture = try await fixture()
+        try TestDatabase.insertAccount(fixture.db, id: "acc2", email: "second@example.com")
+        let asked = Asked()
+        let compose = compose(fixture, asked: asked, answer: Self.answer())
+        let thread = try #require(fixture.header.rfc822MessageId.map(EmailFilter.normalizeMessageId))
+        let origin = ComposeOrigin(sessionKey: Self.asked.sessionKey, screen: .chat, fromAccountId: "acc2",
+                                   pick: picked ? ComposeOrigin.Pick(accountId: "acc2", threadMessageIds: [thread]) : nil)
+        let task = Task { @MainActor in await compose.reply(Self.words, invocation: invocation(fixture.header, origin: origin)) }
+        let card = try #require(await waitForCard(fixture.router), "the card opens")
+        let call = try #require(asked.all.first)
+        let expected = picked ? "second@example.com" : "test@example.com"
+        #expect(call.context.senderEmail == expected, "the words are signed as the account the card sends from")
+        #expect(card.fromAccountId == (picked ? "acc2" : nil), "the card opens from the pick, else from its email's account")
+        #expect(card.replyTo?.accountId == "acc1")
+        card.onOutcome(.cancelled)
+        _ = await task.value
+    }
+
     /// Whose email the field shows decides the mode (`PromptVariables.isSentByUser`).
     enum Whose: String, CaseIterable, CustomTestStringConvertible {
         case someoneElses, usersOwnAddress, inSentFolder

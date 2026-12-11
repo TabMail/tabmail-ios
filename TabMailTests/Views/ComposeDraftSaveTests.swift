@@ -106,7 +106,7 @@ struct ComposeDraftSaveTests {
         let loaded = try DraftAttachmentStorage.loadAttachments(dirName: dir)
         let loadedNames = loaded.map(\.filename)
         let loadedData = loaded.map(\.data)
-        #expect(outcome == .committed(previousPushStatus: nil))
+        #expect(outcome == .committed(previousPushStatus: nil, accountId: Self.accountId))
         #expect(seen.count == 1)
         guard seen.count == 1 else { return }
         #expect(seen[0] == nil, "the fields are given no row on a first save")
@@ -149,7 +149,7 @@ struct ComposeDraftSaveTests {
         let loaded = try DraftAttachmentStorage.loadAttachments(dirName: newDir)
         let loadedNames = loaded.map(\.filename)
         let oldDirRemains = dirExists(oldDir)
-        #expect(outcome == .committed(previousPushStatus: "pushed"))
+        #expect(outcome == .committed(previousPushStatus: "pushed", accountId: Self.accountId))
         #expect(seen.count == 1)
         guard seen.count == 1 else { return }
         let seenBody = seen[0]?.body
@@ -164,6 +164,33 @@ struct ComposeDraftSaveTests {
         #expect(newDir != oldDir)
         #expect(loadedNames == ["new.txt"])
         #expect(!oldDirRemains, "the replaced directory is removed once the save committed")
+    }
+
+    /// ios#1890: compose's From changed after the draft was saved. The row keeps its account, and
+    /// the save names that account, which the real queue admits; queued to the picked account, it
+    /// was refused, and compose's Save showed "couldn't be saved to your Drafts folder" each time.
+    @Test("A save under another account than the row's names the row's own account, which the real queue admits")
+    func saveUnderAnotherAccountNamesTheRowsAccount() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let other = try FolderEpochTestFixture.makeAccount(id: "compose-other", provider: .imap, pool: fixture.pool)
+        let id = "compose-from-changed"
+        _ = try await earlierRow(fixture, id: id)
+        let outcome = await ComposeDraftSave.run(
+            draftId: id, accountId: other.id, attachments: [], now: Date().timeIntervalSince1970,
+            fields: { _ in Self.fields() },
+            admit: { draft in
+                try await DraftStore.shared.saveAsync(draft, epoch: Self.generation, expectedPredecessor: Self.generation)
+            })
+        #expect(outcome == .committed(previousPushStatus: "pushed", accountId: Self.accountId), "the row's own account")
+        let savedRow = try await row(fixture, id)
+        let saved = try #require(savedRow)
+        #expect(saved.accountId == Self.accountId && saved.body == "New words", "control: the row kept its account and took the words")
+        guard case .committed(_, let pushTo) = outcome else { return }
+        let admitted = await AccountManager.shared.queueDraftSave(draftId: id, accountId: pushTo)
+        #expect(admitted, "the push is admitted to the account the save names")
+        let refused = await AccountManager.shared.queueDraftSave(draftId: id, accountId: other.id)
+        #expect(!refused, "control: the real queue refuses a push to another account than the row's")
     }
 
     @Test("Dropping every file saves no directory and removes the old one once the save committed")
@@ -182,7 +209,7 @@ struct ComposeDraftSaveTests {
         let savedRow = try await row(fixture, id)
         let saved = try #require(savedRow)
         let oldDirRemains = dirExists(oldDir)
-        #expect(outcome == .committed(previousPushStatus: "pushed"))
+        #expect(outcome == .committed(previousPushStatus: "pushed", accountId: Self.accountId))
         #expect(saved.attachmentsDirName == nil)
         #expect(!oldDirRemains)
     }

@@ -113,7 +113,9 @@ struct ChatFieldCompose: Sendable {
             ?? ChatReplyCompose.suggestionEnvelope(for: header, accounts: shown.accounts)
         let mode = ComposeTextMode.thread(sentByUser: shown.sentByUser)
         let context = await Self.context(
-            recipients: start.recipients, account: shown.accounts.first { $0.id == header.accountId },
+            // Signed as the account the card sends from: From's pick, else the email's own
+            // (`ComposeOrigin.sendingAccountId(for:)`; the field's email is always of its thread).
+            recipients: start.recipients, account: shown.accounts.first { $0.id == origin.sendingAccountId(for: header) },
             mode: mode, related: header, relatedBodyText: shown.bodyText)
         guard let written = await write(words, mode: mode, subject: start.subject, context: context) else {
             return .failed("the reply could not be written; nothing was done")
