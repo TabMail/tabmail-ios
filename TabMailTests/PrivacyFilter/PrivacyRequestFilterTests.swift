@@ -40,10 +40,19 @@ struct PrivacyRequestFilterTests {
         let map = context.snapshot
         #expect(map.tags.count == 2)
         #expect(Set(map.byOriginal.values.map(\.tag)) == map.tags)
-        // A placeholder the context holds from an earlier call is carried only by a call that writes it.
+        // A placeholder the context holds from an earlier call is carried only by a call that writes it, and a call
+        // that finds it again only in a scan-only text leaves the entry it found where it was.
+        let beforeThird = context.snapshot
         let third = try filter.filter(texts: ["Nothing to hide here."], scanOnly: [Self.code("482193")], context: context)
         #expect(third.written.isEmpty)
         #expect(third.texts == ["Nothing to hide here."])
+        let afterThird = context.snapshot
+        #expect(afterThird.byOriginal == beforeThird.byOriginal)
+        #expect(afterThird.bySpread == beforeThird.bySpread)
+        #expect(afterThird.tags == beforeThird.tags)
+        #expect(afterThird.bytes == beforeThird.bytes)
+        let fourth = try filter.filter(texts: ["Again: 482193"], context: context)
+        #expect(fourth.texts == ["Again: \(placeholder.text)"])
     }
 
     /// The tags the context has issued reach the drawer, in one call and across calls, so no two originals in the
@@ -145,7 +154,7 @@ struct PrivacyRequestFilterTests {
             let texts = ["Password: \(password)", text]
             let prepared = filter.prepare(texts: texts, scanOnly: [])
             var map = context.snapshot
-            let rewritten = try filter.rewrite(prepared, map: &map, context: context) { used in
+            let rewritten = try filter.rewrite(prepared, map: &map) { used in
                 var tag: String
                 repeat { tag = String(format: "t%04x", Int.random(in: 0..<0xFFFF, using: &random)) } while used.contains(tag)
                 return tag
@@ -226,6 +235,69 @@ struct PrivacyRequestFilterTests {
         // A later call reads what the context kept: the value sent before is hidden with no cue of its own.
         let later = try filter.filter(texts: ["Again: 482193"], context: context)
         #expect(later.texts == ["Again: \(placeholder.text)"])
+    }
+
+    /// A value detected in a sent text that a merge hides under a wider span's placeholder was sent, hidden: it stays in
+    /// the context, so a later bare repeat is hidden too.
+    @Test func aValueAMergeHidesStays() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let text = "ab 482193-Kq7z cd"
+        let sent = PrivacyTextDeletion.delete(from: text, config: config.deletion)
+        let view = PrivacyReadingView(sentText: sent, readThrough: config.detection.readThroughRanges)
+        let wide = PrivacyDetection(kind: "PASSWORD", span: 3..<14, evidence: 3..<14, original: "482193-Kq7z", site: nil,
+                                    spread: "482193-Kq7z")
+        let inner = PrivacyDetection(kind: "CODE", span: 3..<9, evidence: 3..<9, original: "482193", site: nil, spread: "482193")
+        let prepared = PrivacyRequestFilter.Prepared(texts: [text], sent: [sent], views: [view], detections: [[wide, inner]],
+                                                     extents: [[]], placeholders: [[]], scanned: [])
+        var map = PrivacyFilterContext(config: config).snapshot
+        let result = try filter.rewrite(prepared, map: &map) { used in used.contains("q1zzz") ? "q2zzz" : "q1zzz" }
+        let written = result.filtered.written
+        #expect(written.count == 1)
+        #expect(result.filtered.texts == ["ab \(written.first?.text ?? "") cd"])
+        #expect(map.byOriginal[Array("482193".utf16)] != nil)
+        #expect(map.bySpread[Array("482193".utf16)] != nil)
+        let searched = Set(filter.searchedValues(in: map).keys)
+        #expect(searched.contains(Array("482193".utf16)))
+    }
+
+    /// A call whose scan-only texts hold several times the bound's worth of cued codes keeps none of them and finishes
+    /// inside the budget the hostile-input tests hold every scan to.
+    @Test func scanOnlyLoadPastTheBoundStaysInsideTheBudget() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let count = config.context.maximumEntries * 3
+        let sources = stride(from: 0, to: count, by: 100).map { start in
+            (start..<min(start + 100, count)).map { Self.code(String(format: "%06d", 100_000 + $0)) }.joined(separator: " ")
+        }
+        var sent: [String] = []
+        let elapsed = try ContinuousClock().measure {
+            sent = try filter.filter(texts: ["Nothing to hide here."], scanOnly: sources, context: context).texts
+        }
+        #if DEBUG
+        let budget = Duration.seconds(10)
+        #else
+        let budget = Duration.seconds(5)
+        #endif
+        #expect(elapsed < budget)
+        #expect(sent == ["Nothing to hide here."])
+        #expect(context.snapshot.byOriginal.isEmpty)
+    }
+
+    /// A call whose working map passes the ceiling, a multiple of the bound, fails closed and keeps nothing.
+    @Test func workingMapPastTheCeilingThrows() throws {
+        let config = try Self.config(maximumEntries: 2, maximumBytes: 1_048_576)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let ceiling = config.context.maximumEntries * config.context.workingMultiple
+        let within = (0..<ceiling).map { Self.code(String(format: "%06d", 200_000 + $0)) }
+        _ = try filter.filter(texts: ["Nothing to hide here."], scanOnly: within, context: context)
+        let past = (0...ceiling).map { Self.code(String(format: "%06d", 300_000 + $0)) }
+        #expect(throws: PrivacyFilterError.contextBound) {
+            _ = try filter.filter(texts: ["Nothing to hide here."], scanOnly: past, context: context)
+        }
+        #expect(context.snapshot.byOriginal.isEmpty)
     }
 
     /// Scan-only texts may hold more values than the bound allows: only the values a call sends count against it.

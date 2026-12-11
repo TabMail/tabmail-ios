@@ -120,7 +120,7 @@ extension PrivacyRequestFilter {
             let resolved = Self.assembling(parts, from: assembled)
             let prepared = prepare(texts: Array(resolved.map(\.strings).joined()), scanned: callerScanned)
             let filtered = try context.transaction { map in
-                try rewrite(prepared, map: &map, context: context, sentBefore: sentBefore, draw: draw).filtered
+                try rewrite(prepared, map: &map, sentBefore: sentBefore, draw: draw).filtered
             }
             return Self.rebuilding(resolved, with: filtered, cuts: cuts, withheld: withheld)
         }
@@ -162,7 +162,7 @@ extension PrivacyRequestFilter {
             }
             let texts = Array(Self.assembling(parts, from: assembled).map(\.strings).joined())
             let prepared = prepare(texts: texts, scanned: callerScanned + sourceScanned + uncutScanned)
-            let filtered = try rewrite(prepared, map: &map, context: context, sentBefore: sentBefore, draw: draw).filtered
+            let filtered = try rewrite(prepared, map: &map, sentBefore: sentBefore, draw: draw).filtered
             return (assembled, cuts, withheld, filtered)
         }
         return Self.rebuilding(Self.assembling(parts, from: assembled), with: filtered, cuts: cuts, withheld: withheld)

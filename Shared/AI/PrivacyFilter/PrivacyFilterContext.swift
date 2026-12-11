@@ -43,7 +43,8 @@ final class PrivacyFilterContext: Sendable {
         }
     }
 
-    /// Throws when `map` is past the bound. A call checks as early as it can, before work whose size follows the map.
+    /// Throws when `map` is past the bound: the map a call keeps, checked when its transaction ends. The map a call
+    /// works on is held to a ceiling instead (`PrivacyRequestFilter.checkWorkingCeiling`).
     func checkBound(_ map: Map) throws {
         guard map.byOriginal.count <= bound.maximumEntries, map.bytes <= bound.maximumBytes else {
             throw PrivacyFilterError.contextBound

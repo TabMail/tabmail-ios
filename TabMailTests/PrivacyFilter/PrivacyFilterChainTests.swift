@@ -61,6 +61,34 @@ struct PrivacyFilterChainTests {
         #expect(clean.snapshot.byOriginal.isEmpty)
     }
 
+    /// A kept link an earlier round sent that holds a value (percent-encoded, so only the link holds it) keeps that value
+    /// when a later round's source alone cues it: the round fails and a retry hides it. Only that value stays, so a
+    /// source holding more links than the bound still fails the round at the check, not at the bound.
+    @Test func anEarlierLinkKeepsOnlyItsOwnValue() throws {
+        let config = try PrivacyRequestFilterTests.config(maximumEntries: 4, maximumBytes: 1_048_576)
+        let filter = try PrivacyRequestFilter(config: config)
+        let link = "See https://example.com/help/%34%38%32%31%39%33 today."
+        let tracked = (0..<20).map { "Open https://example.com/track?token=a1b2c3d4e5f6\($0) now." }.joined(separator: " ")
+        let context = PrivacyFilterContext(config: config)
+        var chain = try PrivacyFilterChain(filter: filter, context: context, parts: [.text("Hello.")])
+        _ = try chain.round(toolOutputs: [link])
+        #expect(chain.sent == ["Hello.", link])
+        #expect(throws: PrivacyFilterError.frozenPrefix) {
+            try chain.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue + " " + tracked])
+        }
+        let map = context.snapshot
+        #expect(Array(map.byOriginal.keys) == [Array("482193".utf16)])
+        let retry = try PrivacyFilterChain(filter: filter, context: context, parts: [.text(link)])
+        let retried = retry.first.filtered.texts.first ?? ""
+        #expect(!retried.contains("%34%38%32%31%39%33"))
+
+        let clean = PrivacyFilterContext(config: config)
+        var passing = try PrivacyFilterChain(filter: filter, context: clean, parts: [.text("Hello.")])
+        _ = try passing.round(toolOutputs: ["See https://example.com/help/start today."])
+        _ = try passing.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue + " " + tracked])
+        #expect(clean.snapshot.byOriginal.isEmpty)
+    }
+
     /// The check alone sees a value another call on the shared context added after a later round passed, in that
     /// round's output.
     @Test func checkSeesAValueAnotherCallAdded() throws {

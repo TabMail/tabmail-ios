@@ -54,6 +54,7 @@ struct PrivacyFilterConfigTests {
         ("tag maximum draws", #""maximumDraws": 64"#, #""maximumDraws": 0"#),
         ("context bound", #""maximumEntries": 4096"#, #""maximumEntries": 0"#),
         ("context bound", #""maximumBytes": 524288"#, #""maximumBytes": 0"#),
+        ("context bound", #""workingMultiple": 8"#, #""workingMultiple": 0"#),
         ("kind spelling", #""CODE", "LINK""#, #""Code", "LINK""#),
         ("kind spelling", #""CODE", "LINK""#, #""CODE", "", "LINK""#),
         ("kind spelling", #""CODE", "LINK""#, #""COD\u0301E", "LINK""#),
