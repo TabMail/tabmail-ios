@@ -319,6 +319,38 @@ final class SyncScheduler {
         return false
     }
 
+    #if DEBUG
+    /// A test's push service for the foreground re-registration; nil uses `shared`.
+    var pushServiceForTesting: PushNotificationService?
+    /// A return's herd (stage 1, stage 2, the push re-registration) is still running.
+    var herdInFlightForTesting: Bool { isStartupInFlight }
+    #endif
+
+    /// Re-subscribe push on a foreground return, then check consent.
+    /// subscribeAllAccounts() does NOT call registerDeviceWithWorker(): the
+    /// worker's `/subscribe` claims the installation itself. It also keeps the
+    /// nse-vs-silent registration in sync with iOS notification settings:
+    /// subscribeAccount reads visualAlertsEnabled() live, and settings can only
+    /// change while the app is backgrounded, so this re-registers with the
+    /// current capability (the worker upserts idempotently).
+    /// The consent check (does the worker hold a classification error for a
+    /// Gmail/Outlook account? posts `.pushConsentErrorsDetected` for the banner)
+    /// starts only after the subscribe: before it, the worker may not have this
+    /// device's installation yet and answers with an error the first scan hides.
+    /// `taken`: a test's `foregroundWorkHook` took "push", so nothing runs.
+    private func reRegisterPushForForeground(taken: Bool) async {
+        if taken { return }
+        #if DEBUG
+        let service = pushServiceForTesting ?? PushNotificationService.shared
+        #else
+        let service = PushNotificationService.shared
+        #endif
+        await service.subscribeAllAccounts()
+        Task {
+            await service.checkPushConsentStatusForForeground()
+        }
+    }
+
     private func backgroundDatabaseReady() async -> Bool {
         #if DEBUG
         if let backgroundReadinessHook { return await backgroundReadinessHook() }
@@ -777,27 +809,17 @@ final class SyncScheduler {
                 await syncStartup(inboxOnly: false, drain: .none)
                 fgStep("syncStartup returned")
                 BootProfiler.mark("startForegroundPolling: syncStartup returned (herd spawned)")
-                // Re-subscribe push on foreground return.
-                // subscribeAllAccounts() does NOT call registerDeviceWithWorker():
-                // the worker's `/subscribe` claims the installation itself, so no
-                // separate registerDeviceWithWorker() call is needed here.
-                // This also keeps the nse-vs-silent registration in sync with iOS
-                // notification settings: subscribeAccount reads visualAlertsEnabled()
-                // live, and settings can only change while the app is backgrounded,
-                // so this foreground resub always re-registers with the current
-                // capability (worker upserts idempotently). See the notification-service enhancement
-                if !testTakes("push") {
-                    await PushNotificationService.shared.subscribeAllAccounts()
-                    // Non-interactive check: does the push worker have a pending
-                    // classification error for any of our Gmail/Outlook accounts?
-                    // Posts `.pushConsentErrorsDetected` if so; UI surfaces
-                    // banner.
-                    Task {
-                        await PushNotificationService.shared.checkPushConsentStatusForForeground()
-                    }
-                }
+                // The push re-registration runs beside stage 2, not before it
+                // (#1700): an expired Outlook subscription makes `/subscribe` slow
+                // (up to its request timeout), and stage 2 (the due full sync, the
+                // catch-up restart, queued actions) must not wait for it. The herd
+                // still waits for both, so a return during a slow re-registration
+                // starts no second one (`stageTwoForReturnDuringReturn` below).
+                let pushTaken = testTakes("push")
+                async let pushReRegistered: Void = reRegisterPushForForeground(taken: pushTaken)
                 await poll()
                 BootProfiler.mark("startForegroundPolling: poll() done (foreground sync pass complete)")
+                await pushReRegistered
             }
         } else {
             // A previous foreground's herd is still grinding through its sync/poll.
