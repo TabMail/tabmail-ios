@@ -363,7 +363,7 @@ struct SearchDateWindowTests {
                 let results = try await search("pangolin", query, from: start - Self.day, to: start + Self.day, limit: 10, sort: sort)
                 let byId = Dictionary(uniqueKeysWithValues: results.map { (String($0.contentKey.rawValue.dropFirst(Self.prefix.count)), $0) })
                 #expect(Set(byId.keys) == ["keyword", "meaning"], "\(sort)")
-                #expect(byId["keyword"]?.snippet.contains("[") == true, "\(sort)")
+                #expect(byId["keyword"]?.snippet.contains(SearchConfig.snippetMarkOpen) == true, "\(sort)")
                 #expect(byId["keyword"]?.dateMs == start + Self.minute, "\(sort)")
                 #expect(byId["meaning"]?.snippet == "", "\(sort)")
             }
