@@ -268,15 +268,19 @@ struct OneSyncAtATimeTests {
     /// `2001` with no changes. With `parkFirstListing`, the first full sync's
     /// window listing waits for the test to release it. A `history` from
     /// `failingStart` fails (400): a change read that throws.
+    /// `failingStart`'s history read gets `failingAnswer` (by default a 400, which
+    /// a tracked folder's reader takes as a refusal; a lost connection fails the
+    /// read and its retry without one).
     static func cursorScenario(
-        wire: CursorWire, parkFirstListing: Bool, failingStart: String? = nil
+        wire: CursorWire, parkFirstListing: Bool, failingStart: String? = nil,
+        failingAnswer: FakeHTTP.CannedResponse = .status(400)
     ) -> FakeHTTP.Scenario {
         let scenario = FakeHTTP.Scenario()
         scenario.register(path: "/history", method: "GET") { request in
             let start = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "startHistoryId" }?.value ?? ""
             wire.state.withLock { $0.historyStarts.append(start) }
-            if start == failingStart { return .status(400) }
+            if start == failingStart { return failingAnswer }
             return start == "1000" ? .status(404) : .json(raw: #"{ "historyId": "2001" }"#)
         }
         scenario.register(path: "/labels", method: "GET", response: .json(
@@ -479,7 +483,8 @@ struct OneSyncAtATimeTests {
 
     /// RED on main, as above. The pass's own change read fails: the gate still
     /// runs and records the full sync when `lastFullSyncAt` says it is due, and
-    /// the pass ends without an error. When none is due, the pass reports the
+    /// the pass ends without an error, since that full sync listed the Inbox
+    /// (one that lists no folder fails the pass: `failedReadWhoseFullSyncListsNoFolder`). When none is due, the pass reports the
     /// failed read and runs no full sync.
     @Test("A pass right after a change read runs the due full sync even when its own read fails",
           arguments: LastFullSync.allCases)
@@ -524,6 +529,51 @@ struct OneSyncAtATimeTests {
                 #expect(unmoved, "the last full sync time moved")
                 #expect(failed, "the failed read is reported when no full sync is due")
             }
+            await engine.remove(accountId: Self.accountId)
+        }
+    }
+
+    /// The pass's own change read loses the connection, and every folder is
+    /// tracked (the Inbox and the All Mail folder Gmail's discovery always
+    /// adds), so the due full sync runs but lists no folder (a tracked folder
+    /// gets no window listing): no mail was read. The pass reports the failed read, stamps no
+    /// `lastSyncedAt`, and still records the full sync as run (#1897).
+    @Test("A failed read whose due full sync lists no folder fails the pass and stamps no lastSyncedAt")
+    func failedReadWhoseFullSyncListsNoFolder() async throws {
+        try await Self.withAppDB { pool in
+            let anHourAgo = Date().addingTimeInterval(-3600)
+            let account = try Self.makeAccount(pool: pool, lastFullSyncAt: nil, lastSyncedAt: anHourAgo)
+            try await pool.write { db in
+                _ = try Account.filter(Column("id") == Self.accountId)
+                    .updateAll(db, Column("lastHistoryId").set(to: "2001"))
+                try Folder(name: "All Mail", path: GmailProvider.archivePath, role: .archive, accountId: Self.accountId).insert(db)
+                try db.execute(sql: "UPDATE folder SET changeState = ? WHERE accountId = ?",
+                               arguments: [FolderChangeState(tracking: true).encoded, Self.accountId])
+            }
+            let syncedBefore = try await pool.read { db in try Account.fetchOne(db, key: Self.accountId)?.lastSyncedAt }
+            let wire = CursorWire()
+            let scenario = Self.cursorScenario(
+                wire: wire, parkFirstListing: false, failingStart: "2001", failingAnswer: .transportError(.networkConnectionLost))
+            defer { scenario.close() }
+            let provider = GmailProvider(
+                userEmail: account.emailAddress, accessToken: { _ in "fake-access-token" }, session: scenario.session)
+            let engine = await Self.engine(provider: provider)
+
+            var failed = false
+            do {
+                _ = try await engine.sync(account: account)
+            } catch {
+                failed = true
+            }
+
+            let afterPass = try await pool.read { db in try Account.fetchOne(db, key: Self.accountId) }
+            let starts = wire.snapshot.historyStarts
+            #expect(!starts.isEmpty && starts.allSatisfy { $0 == "2001" }, "precondition: the change read ran from the bookmark, and lost the connection")
+            #expect(afterPass?.lastHistoryId == "2001", "precondition: no refusal cleared the bookmark")
+            #expect(wire.snapshot.listingRequests == 0, "precondition: the tracked Inbox got no window listing")
+            #expect(afterPass?.lastFullSyncAt != nil, "the due full sync ran and was recorded")
+            #expect(failed, "a failed read whose full sync listed no folder reports the failure")
+            #expect(afterPass?.lastSyncedAt == syncedBefore, "a full sync that listed no folder stamps no lastSyncedAt")
             await engine.remove(accountId: Self.accountId)
         }
     }

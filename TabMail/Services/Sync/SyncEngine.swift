@@ -983,6 +983,11 @@ actor SyncEngine {
         let clockDue = timeSinceFullSync >= fullSyncInterval
         let dueAfterRead = (afterRead.lastFullSyncAt.map { Date().timeIntervalSince($0) } ?? .infinity) >= fullSyncInterval
         let fullSyncDue = clockDue || listingNeeded || dueAfterRead
+        // Whether this pass's full sync proved at least one folder's listing. One
+        // that listed nothing (offline: every listing lost its connection, or every
+        // folder tracked) read no mail, so it stamps no `lastSyncedAt` and does not
+        // turn a failed change read into a success below (#1897).
+        var fullSyncListedAFolder = false
         if fullSyncDue {
             BackgroundSyncLogger.logDebug("[Sync] Full sync due for \(account.emailAddress) (last: \(timeSinceFullSync.isFinite ? "\(Int(timeSinceFullSync))s" : "never"), new bookmark: \(listingNeeded))...")
             let plan = FullSyncPlan(deadline: deadline)
@@ -1028,9 +1033,13 @@ actor SyncEngine {
             // (SELECT refused, no usable EXISTS) does not withhold it.
             let now = Date()
             let fullSyncDone = !listing.droppedFolder && !unprovenListingPasses.contains(pass)
+            let listedAFolder = !listing.listedFolderIds.isEmpty
+            fullSyncListedAFolder = listedAFolder
             try await dbPool.write { db in
-                _ = try Account.filter(Column("id") == account.id)
-                    .updateAll(db, Column("lastSyncedAt").set(to: now))
+                if listedAFolder {
+                    _ = try Account.filter(Column("id") == account.id)
+                        .updateAll(db, Column("lastSyncedAt").set(to: now))
+                }
                 if fullSyncDone {
                     _ = try Account.filter(Column("id") == account.id)
                         .updateAll(db, Column("lastFullSyncAt").set(to: now))
@@ -1045,12 +1054,13 @@ actor SyncEngine {
             }
         }
 
-        // If delta sync failed and full sync didn't run (not due yet), no server contact
-        // succeeded — propagate the error so the caller knows sync failed. Without this,
-        // the caller reports success and updates lastSyncCompletedAt, showing "Updated less
-        // than a minute ago" even when offline. A full sync the read's need for a listing
-        // ran (after a retry that read a new candidate) did reach the server.
-        if !deltaSyncSucceeded, !fullSyncDue, let error = deltaSyncError {
+        // If delta sync failed and no full sync listed a folder (none was due, or the one
+        // that ran listed nothing), no mail was read — propagate the error so the caller
+        // knows sync failed. Without this, the caller reports success and updates
+        // lastSyncCompletedAt, showing "Updated less than a minute ago" even when offline
+        // (#1897: a refusal makes the full sync due in the same pass, #1305, and offline
+        // that full sync lists nothing). A full sync that listed a folder did read mail.
+        if !deltaSyncSucceeded, !fullSyncListedAFolder, let error = deltaSyncError {
             throw error
         }
 
