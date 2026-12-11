@@ -1077,11 +1077,12 @@ struct FolderResetAfterRetireTests {
     func aResetBeforeTheLaneKeepsTheRetiredSlot() async throws {
         let translator = ChatIdTranslator.createIsolated()
         let accountId = "acct-reset-retire-\(UUID().uuidString)"
-        var live: [Int] = []
+        var allocated: [Int] = []
         for uid in ["41", "43", "44"] {
-            live.append(await translator.toNumericId(
+            allocated.append(await translator.toNumericId(
                 MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: uid)))
         }
+        let live = allocated
         let droppedId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "42")
         // Allocated last, so it holds the highest number: a freed slot would be the
         // next one a relaunched translator hands out.
