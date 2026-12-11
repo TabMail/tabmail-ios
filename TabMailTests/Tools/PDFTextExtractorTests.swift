@@ -59,7 +59,9 @@ struct PDFTextExtractorTests {
 
     @Test("CJK text is extracted as the original characters")
     func cjkText() async throws {
-        let data = PDFFixtures.make([.text("請求書の合計金額 中文测试 한국어")])
+        // A fixed ToUnicode map, so the expected characters are the PDF's own and not the
+        // simulator runtime's font fallback (see PDFFixtures.cidTextDocument).
+        let data = PDFFixtures.cidTextDocument("請求書の合計金額 中文测试 한국어")
         let result = try #require(pages(await extract(data)))
         try #require(result.pages.count == 1)
         #expect(result.pages[0].text.contains("請求書の合計金額"))
