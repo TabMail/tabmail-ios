@@ -1,0 +1,119 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Testing
+import UIKit
+@testable import TabMail
+
+/// The gate the new email's chat puts on the system back swipes (`ChatBackSwipeGate`, ios#1891),
+/// on a real navigation controller in a window: which swipe it lets start, and that the swipes get
+/// their own delegate back once no gated screen is left, whatever order the screens come and go in.
+@Suite("The new email's chat back-swipe gate", .serialized)
+@MainActor
+struct ChatBackSwipeGateTests {
+    /// A pan whose velocity the test sets.
+    final class Pan: UIPanGestureRecognizer {
+        var shown: CGPoint = .zero
+        override func velocity(in view: UIView?) -> CGPoint { shown }
+        static func moving(_ x: CGFloat, _ y: CGFloat) -> Pan {
+            let pan = Pan(target: nil, action: nil)
+            pan.shown = CGPoint(x: x, y: y)
+            return pan
+        }
+    }
+
+    private static func stack(depth: Int) throws -> (nav: UINavigationController, window: UIWindow) {
+        let nav = UINavigationController(rootViewController: UIViewController())
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        for _ in 1..<depth { nav.pushViewController(UIViewController(), animated: false) }
+        return (nav, window)
+    }
+
+    private static func swipes(of nav: UINavigationController) -> [UIGestureRecognizer] {
+        [nav.interactivePopGestureRecognizer, nav.interactiveContentPopGestureRecognizer].compactMap { $0 }
+    }
+
+    enum Order: CaseIterable { case firstLeavesComesBackAndLeavesLast, lastInFirstOut }
+
+    @Test("Two gated screens on one stack: once both have left, each swipe has its own delegate again, in either order", arguments: Order.allCases)
+    func swipesGetTheirOwnDelegateBack(order: Order) throws {
+        let (nav, window) = try Self.stack(depth: 2)
+        defer { window.isHidden = true }
+        let swipes = Self.swipes(of: nav)
+        #expect(!swipes.isEmpty, "control: the stack has its back swipes")
+        let own: [AnyObject?] = swipes.map { $0.delegate }
+        #expect(own.allSatisfy { $0 != nil && !($0 is ChatBackSwipeGate.Gate) }, "control: UIKit's own delegates")
+        let first = ChatBackSwipeGate.Coordinator(allows: { true })
+        let second = ChatBackSwipeGate.Coordinator(allows: { true })
+        first.install(on: nav)
+        second.install(on: nav)
+        #expect(swipes.allSatisfy { $0.delegate is ChatBackSwipeGate.Gate }, "control: gated while the screens are shown")
+        switch order {
+        case .firstLeavesComesBackAndLeavesLast:
+            first.uninstall()
+            first.install(on: nav)
+            second.uninstall()
+            first.uninstall()
+        case .lastInFirstOut:
+            second.uninstall()
+            first.uninstall()
+        }
+        for (swipe, delegate) in zip(swipes, own) {
+            #expect(swipe.delegate === delegate, "\(order): the swipe has its own delegate back, not \(String(describing: swipe.delegate))")
+        }
+    }
+
+    @Test("The gate lets a swipe start only above the stack's root, outside a push or pop, toward the back side, and when the screen allows it")
+    func gateAsksDepthTransitionDirectionAndScreen() async throws {
+        let (nav, window) = try Self.stack(depth: 1)
+        defer { window.isHidden = true }
+        var allowed = true
+        let coordinator = ChatBackSwipeGate.Coordinator(allows: { allowed })
+        coordinator.install(on: nav)
+        defer { coordinator.uninstall() }
+        let edge = try #require(nav.interactivePopGestureRecognizer)
+        func begins(_ recognizer: UIGestureRecognizer, asking swipe: UIGestureRecognizer) -> Bool {
+            (swipe.delegate as? ChatBackSwipeGate.Gate)?.gestureRecognizerShouldBegin(recognizer) == true
+        }
+        #expect(!begins(edge, asking: edge), "at the stack's root nothing goes back")
+
+        nav.pushViewController(UIViewController(), animated: false)
+        #expect(begins(edge, asking: edge), "above the root the edge swipe goes back")
+        allowed = false
+        #expect(!begins(edge, asking: edge), "the screen says no: the swipe waits")
+        allowed = true
+
+        if let content = nav.interactiveContentPopGestureRecognizer {
+            #expect(begins(Pan.moving(400, 20), asking: content), "the whole-screen swipe goes back on a pan toward the back side")
+            #expect(!begins(Pan.moving(-400, 20), asking: content), "a pan the other way does not")
+        }
+
+        nav.pushViewController(UIViewController(), animated: true)
+        #expect(nav.transitionCoordinator != nil, "control: the push is still running")
+        #expect(!begins(edge, asking: edge), "no swipe starts during a push")
+        for _ in 0..<200 where nav.transitionCoordinator != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(begins(edge, asking: edge), "control: once the push is over the swipe goes back again")
+    }
+
+    @Test("A whole-screen pan goes back only sideways toward the back side, mirrored right to left; the edge swipe always does; another recognizer never does")
+    func goesBackReadsTheDirection() {
+        let leftToRight = UIView()
+        leftToRight.semanticContentAttribute = .forceLeftToRight
+        let rightToLeft = UIView()
+        rightToLeft.semanticContentAttribute = .forceRightToLeft
+        let goesBack = ChatBackSwipeGate.Coordinator.goesBack
+        #expect(goesBack(Pan.moving(300, 10), leftToRight))
+        #expect(!goesBack(Pan.moving(-300, 10), leftToRight))
+        #expect(!goesBack(Pan.moving(10, 300), leftToRight), "mostly vertical")
+        #expect(!goesBack(Pan.moving(200, 200), leftToRight), "as much vertical as sideways")
+        #expect(!goesBack(Pan.moving(0, 0), leftToRight), "no movement")
+        #expect(goesBack(Pan.moving(-300, 10), rightToLeft), "right to left, back is leftward")
+        #expect(!goesBack(Pan.moving(300, 10), rightToLeft))
+        #expect(goesBack(UIScreenEdgePanGestureRecognizer(target: nil, action: nil), leftToRight))
+        #expect(!goesBack(UITapGestureRecognizer(target: nil, action: nil), leftToRight), "another kind fails closed")
+    }
+}

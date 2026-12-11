@@ -1,10 +1,14 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 import SwiftUI
 import UIKit
 
 /// The system's back swipes (the screen-edge one, and the whole-screen one) on a screen that hides
 /// the system Back to draw its own (`ChatNewThreadView`, whose Back saves first). UIKit refuses
-/// both swipes while the system Back is hidden; this gate decides instead, while the screen is on
-/// screen: a swipe goes back when `allows()` says so at the moment it starts, and never during a
+/// both swipes while the system Back is hidden (seen on iOS 26; its documentation does not say so);
+/// this gate decides instead, while the screen is on screen: a swipe goes back when `allows()` says so at the moment it starts, and never during a
 /// push or pop. Everything else each swipe's own delegate answers, as before; it is given back its
 /// own delegate when the screen leaves the window, so other screens keep UIKit's behaviour.
 struct ChatBackSwipeGate: UIViewRepresentable {
@@ -62,7 +66,9 @@ struct ChatBackSwipeGate: UIViewRepresentable {
             self.nav = nav
             let swipes = [nav.interactivePopGestureRecognizer, nav.interactiveContentPopGestureRecognizer].compactMap { $0 }
             for swipe in swipes {
-                let gate = Gate(own: swipe.delegate) { [weak self, weak nav] recognizer in
+                // A gate already there (another such screen still in the window) is unwrapped, never
+                // chained: whichever screen leaves last gives the swipe its own delegate back.
+                let gate = Gate(own: (swipe.delegate as? Gate)?.own ?? swipe.delegate) { [weak self, weak nav] recognizer in
                     guard let self, let nav else { return false }
                     return nav.viewControllers.count > 1 && nav.transitionCoordinator == nil
                         && Self.goesBack(recognizer, in: nav.view) && self.allows()
@@ -73,9 +79,11 @@ struct ChatBackSwipeGate: UIViewRepresentable {
         }
 
         /// The whole-screen swipe starts on any pan, so it goes back only on a sideways pan toward
-        /// the back side, as UIKit's own; the edge swipe's recognizer only starts from its edge.
+        /// the back side, as UIKit's own; the edge swipe's recognizer only starts from its edge. A
+        /// recognizer of another kind never goes back.
         static func goesBack(_ recognizer: UIGestureRecognizer, in view: UIView) -> Bool {
-            guard !(recognizer is UIScreenEdgePanGestureRecognizer), let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            if recognizer is UIScreenEdgePanGestureRecognizer { return true }
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
             let velocity = pan.velocity(in: view)
             let back = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -velocity.x : velocity.x
             return back > 0 && back > abs(velocity.y)

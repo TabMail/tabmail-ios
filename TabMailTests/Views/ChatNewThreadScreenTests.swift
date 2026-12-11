@@ -618,8 +618,14 @@ struct ChatNewThreadScreenTests {
                     screen.stage.covered = true
                     try await Self.waitUntil { settled(3) }
                     #expect(swipeBegins(), "control: UIKit's own swipe goes back from a screen with the system Back")
+                    // Covered, the chat is out of the window: each swipe has its own delegate, which it
+                    // gets back once the chat closes.
+                    let swipes = [nav.interactivePopGestureRecognizer, nav.interactiveContentPopGestureRecognizer].compactMap { $0 }
+                    let own: [AnyObject?] = swipes.map { $0.delegate }
+                    #expect(own.allSatisfy { $0 != nil && !($0 is ChatBackSwipeGate.Gate) }, "control: UIKit's own delegates while covered")
                     screen.stage.covered = false
                     try await Self.waitUntil { settled(2) }
+                    #expect(swipes.allSatisfy { $0.delegate is ChatBackSwipeGate.Gate }, "shown, the chat gates both swipes")
 
                     #expect(!model.savesBeforeLeaving, "control: people picked alone are not kept")
                     #expect(swipeBegins(), "with only people picked, the swipe goes back")
@@ -643,7 +649,9 @@ struct ChatNewThreadScreenTests {
 
                     #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
                     try await Self.waitUntil { screen.stage.pushed == nil && settled(1) }
-                    #expect(!(edge.delegate is ChatBackSwipeGate.Gate), "closed, the swipe has its own delegate back")
+                    for (swipe, delegate) in zip(swipes, own) {
+                        #expect(swipe.delegate === delegate, "closed, each swipe has its own delegate back")
+                    }
                 }
             }
         }

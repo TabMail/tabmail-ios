@@ -1150,6 +1150,58 @@ struct ChatNewDraftSaveTests {
         #expect(recorder.calls.count == 2)
     }
 
+    /// What `savesBeforeLeaving` reads, one condition at a time: the back swipes go back only when
+    /// Back would leave at once (ios#1891), so each wait Back makes is a reason the swipe waits.
+    @Test("Leaving needs Back while a photo loads, while a save runs and while a saved draft's push waits; with none of them and nothing changed, it does not")
+    func savesBeforeLeavingFollowsEveryWait() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        @MainActor final class Probe {
+            weak var model: ChatNewThreadModel?
+            var answer = true
+            var duringSave: Bool?
+            var revertTo: String?
+        }
+        let probe = Probe()
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in
+            // The save is running here: put back the words it started from, so only the save waits.
+            if let model = probe.model, let words = probe.revertTo {
+                model.words = words
+                probe.duringSave = model.savesBeforeLeaving
+            }
+            return probe.answer
+        })
+        probe.model = model
+        #expect(!model.savesBeforeLeaving, "control: a new chat with nothing in it")
+
+        // A photo still loading.
+        let loading = model.addPicked([0]) { _ in
+            try await Task.sleep(for: .milliseconds(200))
+            return (data: nil, type: nil)
+        }
+        #expect(model.savesBeforeLeaving, "a photo still loading waits")
+        await loading?.value
+        #expect(!model.savesBeforeLeaving, "control: the photo failed to load, nothing changed")
+
+        // A saved draft's push not queued yet.
+        model.words = "First words"
+        probe.answer = false
+        let refused = await model.saveIfNeeded()
+        #expect(refused == .refused(ChatNewDraftSave.notQueuedMessage), "control: the push was not queued")
+        #expect(model.savesBeforeLeaving, "the saved words' push still waits")
+        probe.answer = true
+        let pushed = await model.saveIfNeeded(now: { Date().addingTimeInterval(1) })
+        #expect(pushed == .saved)
+        #expect(!model.savesBeforeLeaving, "control: saved and pushed")
+
+        // A save running, with the words back to what is saved.
+        model.words = "First words, then more"
+        probe.revertTo = "First words"
+        let saving = await model.saveIfNeeded(now: { Date().addingTimeInterval(2) })
+        #expect(saving == .saved)
+        #expect(probe.duringSave == true, "a save running waits, though the words match what is saved")
+    }
+
     @Test("With no account the save is refused and nothing is written")
     func noAccountIsRefused() async throws {
         let fixture = try fixture()
