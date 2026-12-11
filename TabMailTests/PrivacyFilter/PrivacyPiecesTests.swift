@@ -16,7 +16,7 @@ struct PrivacyPiecesTests {
         if let text = object["cut"] as? String {
             let limit = try #require(object["limit"] as? Int)
             let keepingEnd = try #require(object["keepingEnd"] as? Bool)
-            return .cut(text, limit: limit, keepingEnd: keepingEnd)
+            return .cut(text, limit: limit, keepingEnd: keepingEnd, unheldEnd: object["unheldEnd"] as? Bool ?? false)
         }
         let excerpt = try #require(object["excerpt"] as? String)
         let sources = try #require(object["sources"] as? [String])
@@ -139,7 +139,7 @@ struct PrivacyPiecesTests {
         for (index, shape) in shapes.enumerated() {
             let uncut = shape(Int.max, false).map { piece -> String in
                 switch piece {
-                case .text(let text), .cut(let text, _, _), .excerpt(let text, _, _, _): return text
+                case .text(let text), .cut(let text, _, _, _), .excerpt(let text, _, _, _): return text
                 }
             }.joined()
             let whole = try filter.filter(texts: [uncut], context: PrivacyFilterContext(config: config))

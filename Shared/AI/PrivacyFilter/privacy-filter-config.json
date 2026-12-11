@@ -23,6 +23,12 @@
     "maximumEntries": 4096,
     "maximumBytes": 393216
   },
+  "toolRound": {
+    "handleOpen": "\ue000",
+    "handleClose": "\ue001",
+    "nonceLength": 16,
+    "nonceAlphabet": "abcdefghijklmnopqrstuvwxyz0123456789"
+  },
   "deletion": {
     "codePointRanges": [[0, 8], [11, 12], [14, 31], [127, 127]]
   },

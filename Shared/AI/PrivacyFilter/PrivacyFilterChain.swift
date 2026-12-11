@@ -40,7 +40,14 @@ struct PrivacyFilterChain {
     /// bare, so the round fails and a retry hides it. The outputs join the chain's texts only when the round passes.
     mutating func round(toolOutputs: [String], scanOnly: [String] = []) throws
         -> (outputs: [String], filtered: PrivacyRequestFilter.Filtered) {
-        let result = try filter.filter(toolOutputs: toolOutputs, scanOnly: scanOnly, sentBefore: outer + sent, context: context)
+        try round(toolParts: toolOutputs.map(PrivacyRequestFilter.part(toolOutput:)), scanOnly: scanOnly)
+    }
+
+    /// `round(toolOutputs:)` for outputs given as parts: a tool round's outputs split at its recorder's handles
+    /// (`PrivacyToolRound.parts`), so its cuts and excerpts are resolved in the round's one call.
+    mutating func round(toolParts: [PrivacyRequestFilter.Part], scanOnly: [String] = []) throws
+        -> (outputs: [String], filtered: PrivacyRequestFilter.Filtered) {
+        let result = try filter.filter(toolParts: toolParts, scanOnly: scanOnly, sentBefore: outer + sent, context: context)
         let texts = sent + result.filtered.texts
         guard !filter.holdsKnownValue(in: texts, context: context) else { throw PrivacyFilterError.frozenPrefix }
         sent = texts

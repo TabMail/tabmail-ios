@@ -31,8 +31,11 @@ extension PrivacyRequestFilter {
     /// inside content: each piece is a whole field, label or text, never part of a value split across two pieces.
     enum Piece {
         case text(String)
-        /// `text` cut to at most `limit` UTF-16 units, as `safeCut` cuts it.
-        case cut(String, limit: Int, keepingEnd: Bool)
+        /// `text` cut to at most `limit` UTF-16 units, as `safeCut` cuts it. `unheldEnd` says the text's end is not
+        /// the end of its source (a read stopped at its cap, so the rest is unread): the kept prefix then also ends at
+        /// least `PrivacyFilterConfig.unheldEndLookAhead` units before the end of the text after deletion, so a value or
+        /// a cue running past the end never reaches a sent text. Only a prefix has an unheld end.
+        case cut(String, limit: Int, keepingEnd: Bool, unheldEnd: Bool = false)
         /// An excerpt its producer cut from one of `sources` and marked with `marks`, aligned as `alignedExcerpt`
         /// aligns it; `withheld` is sent in its place when it is withheld.
         case excerpt(String, sources: [String], marks: ExcerptMarks, withheld: String)
@@ -102,7 +105,7 @@ extension PrivacyRequestFilter {
             for piece in group.pieces {
                 switch piece {
                 case .text(let text): others.append(text)
-                case .cut(let text, _, _): sources.append(text)
+                case .cut(let text, _, _, _): sources.append(text)
                 case .excerpt(_, let excerptSources, _, let replacement):
                     sources += excerptSources
                     replacements.append(replacement)
@@ -131,7 +134,7 @@ extension PrivacyRequestFilter {
             .map { group in
                 group.pieces.map { piece -> String in
                     switch piece {
-                    case .text(let text), .cut(let text, _, _), .excerpt(let text, _, _, _): return text
+                    case .text(let text), .cut(let text, _, _, _), .excerpt(let text, _, _, _): return text
                     }
                 }.joined()
             }
@@ -148,9 +151,10 @@ extension PrivacyRequestFilter {
                 switch piece {
                 case .text(let text):
                     return (text, nil, nil)
-                case .cut(_, let limit, let keepingEnd):
+                case .cut(_, let limit, let keepingEnd, let unheldEnd):
                     let sent = preparedSources.sent[source]
-                    let kept = Self.cut(sent, limit: limit, keepingEnd: keepingEnd, outside: protected[source])
+                    let kept = Self.cut(sent, limit: cutLimit(limit, of: sent, keepingEnd: keepingEnd, unheldEnd: unheldEnd),
+                                        keepingEnd: keepingEnd, outside: protected[source])
                     source += 1
                     return (String(decoding: Array(sent.utf16)[kept], as: UTF16.self), kept, nil)
                 case .excerpt(let excerpt, let excerptSources, let marks, let replacement):
@@ -194,9 +198,10 @@ extension PrivacyRequestFilter {
                 switch (piece, group.read) {
                 case (.text(let text), _):
                     resolved = (text, nil, nil)
-                case (.cut(let text, let limit, let keepingEnd), false):
+                case (.cut(let text, let limit, let keepingEnd, let unheldEnd), false):
                     let sent = PrivacyTextDeletion.delete(from: text, config: config.deletion)
-                    let kept = Self.cut(sent, limit: limit, keepingEnd: keepingEnd, outside: [])
+                    let kept = Self.cut(sent, limit: cutLimit(limit, of: sent, keepingEnd: keepingEnd, unheldEnd: unheldEnd),
+                                        keepingEnd: keepingEnd, outside: [])
                     resolved = (String(decoding: Array(sent.utf16)[kept], as: UTF16.self), kept, nil)
                 case (.excerpt(_, _, _, let replacement), false):
                     resolved = (replacement, nil, true)
@@ -209,6 +214,14 @@ extension PrivacyRequestFilter {
             }
         }
         return (texts, cuts, withheld)
+    }
+
+    /// The limit a `.cut` piece is cut at, in UTF-16 units of `sent` (its text after deletion): its own, and for an
+    /// unheld end also the look-ahead back from that end, measured after deletion so deleted characters cannot cancel it.
+    private func cutLimit(_ limit: Int, of sent: String, keepingEnd: Bool, unheldEnd: Bool) -> Int {
+        guard unheldEnd else { return limit }
+        precondition(!keepingEnd, "only a prefix has an unheld end")
+        return min(limit, max(0, sent.utf16.count - config.unheldEndLookAhead))
     }
 
     /// The assembled parts with their strings replaced by `filtered`'s texts, in order.
@@ -287,8 +300,15 @@ extension PrivacyRequestFilter {
     /// from the values the filter read (sorted keys), so the model reads exactly what was filtered.
     func filter(toolOutputs: [String], scanOnly: [String] = [], sentBefore: [String] = [], context: PrivacyFilterContext) throws
         -> (outputs: [String], filtered: Filtered) {
-        let result = try filter(parts: toolOutputs.map(Self.part(toolOutput:)), scanOnly: scanOnly, sentBefore: sentBefore,
-                                context: context)
+        try filter(toolParts: toolOutputs.map(Self.part(toolOutput:)), scanOnly: scanOnly, sentBefore: sentBefore, context: context)
+    }
+
+    /// Filters one round's tool outputs given as parts (a recorder's split of the outputs, `PrivacyToolRound.parts`)
+    /// in one call, each returned as the string the model reads: a JSON output encoded again from its filtered values
+    /// (sorted keys), every other key keeping its value and type.
+    func filter(toolParts: [Part], scanOnly: [String] = [], sentBefore: [String] = [], context: PrivacyFilterContext) throws
+        -> (outputs: [String], filtered: Filtered) {
+        let result = try filter(parts: toolParts, scanOnly: scanOnly, sentBefore: sentBefore, context: context)
         let outputs = try result.parts.map { part -> String in
             switch part {
             case .text(let text):

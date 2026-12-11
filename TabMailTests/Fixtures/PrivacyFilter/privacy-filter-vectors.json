@@ -1,5 +1,5 @@
 {
- "configSHA256": "2beaccb0c3eb6db1f59c5d7700a9c5d7628654372cf85fee6c426e826dabc9ed",
+ "configSHA256": "0564eea352e78c588c890089171abcbb249cb545062aea63d822f4257d440fa6",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -13054,6 +13054,745 @@
    ],
    "absent": [
     "482"
+   ]
+  },
+  {
+   "name": "a code at an unheld end is dropped by the look-ahead though the text is within the limit",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Your verification code is 482193",
+       "limit": 1000,
+       "keepingEnd": false,
+       "unheldEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     252
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193",
+    "verification"
+   ]
+  },
+  {
+   "name": "a password fragment at an unheld end is dropped by the look-ahead",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Password: Xk7/m",
+       "limit": 2000,
+       "keepingEnd": false,
+       "unheldEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain w"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     235
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "Xk7",
+    "Password"
+   ]
+  },
+  {
+   "name": "the look-ahead from an unheld end is measured after deletion",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Your verification code is 482193\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001",
+       "limit": 5000,
+       "keepingEnd": false,
+       "unheldEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     252
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "an unheld end keeps its own limit when that is shorter",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Your verification code is 482193",
+       "limit": 100,
+       "keepingEnd": false,
+       "unheldEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     100
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a held cut keeps a value that ends exactly at its limit",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Your verification code is 482193. More words follow here.",
+       "limit": 32,
+       "keepingEnd": false,
+       "unheldEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     32
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  }
+ ],
+ "toolRounds": [
+  {
+   "name": "a text output is split at its handle into text and the recorded piece",
+   "records": [
+    {
+     "cut": "Your verification code is 482193. More.",
+     "limit": 30,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "Result: {h0} End."
+   ],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "Result: "
+      },
+      {
+       "cut": "Your verification code is 482193. More.",
+       "limit": 30,
+       "keepingEnd": false,
+       "unheldEnd": false
+      },
+      {
+       "text": " End."
+      }
+     ]
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "an output that is only a handle is one piece",
+   "records": [
+    {
+     "cut": "Line one. Line two.",
+     "limit": 9,
+     "keepingEnd": false,
+     "unheldEnd": true
+    }
+   ],
+   "outputs": [
+    "{h0}"
+   ],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Line one. Line two.",
+       "limit": 9,
+       "keepingEnd": false,
+       "unheldEnd": true
+      }
+     ]
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "handles in JSON strings at any depth become piece values and other values keep their type",
+   "records": [
+    {
+     "excerpt": "\u0001482193\u0002 is your code",
+     "sources": [
+      "Hi. 482193 is your code."
+     ],
+     "withheld": "(withheld)"
+    },
+    {
+     "cut": "Password: Xk7mQ2p9L",
+     "limit": 12,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{\"results\":[{\"id\":7,\"ok\":true,\"snippet\":\"search snippet: {h0}\"}],\"preview\":{\"text\":\"{h1}\"}}"
+   ],
+   "parts": [
+    {
+     "json": {
+      "results": [
+       {
+        "id": 7,
+        "ok": true,
+        "snippet": {
+         "$pieces": [
+          {
+           "text": "search snippet: "
+          },
+          {
+           "excerpt": "\u0001482193\u0002 is your code",
+           "sources": [
+            "Hi. 482193 is your code."
+           ],
+           "withheld": "(withheld)"
+          }
+         ]
+        }
+       }
+      ],
+      "preview": {
+       "text": {
+        "$pieces": [
+         {
+          "cut": "Password: Xk7mQ2p9L",
+          "limit": 12,
+          "keepingEnd": false,
+          "unheldEnd": false
+         }
+        ]
+       }
+      }
+     },
+     "structural": []
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "outputs with no handle are unchanged",
+   "records": [],
+   "outputs": [
+    "Plain text 482193",
+    "{\"a\":\"b\",\"n\":3}"
+   ],
+   "parts": [
+    {
+     "text": "Plain text 482193"
+    },
+    {
+     "json": {
+      "a": "b",
+      "n": 3
+     },
+     "structural": []
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "handles in two outputs of one round",
+   "records": [
+    {
+     "cut": "First text.",
+     "limit": 5,
+     "keepingEnd": false,
+     "unheldEnd": false
+    },
+    {
+     "cut": "Second text.",
+     "limit": 6,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "a {h0}",
+    "{h1} b"
+   ],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "a "
+      },
+      {
+       "cut": "First text.",
+       "limit": 5,
+       "keepingEnd": false,
+       "unheldEnd": false
+      }
+     ]
+    },
+    {
+     "pieces": [
+      {
+       "cut": "Second text.",
+       "limit": 6,
+       "keepingEnd": false,
+       "unheldEnd": false
+      },
+      {
+       "text": " b"
+      }
+     ]
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "a handle with another round's nonce is text",
+   "records": [],
+   "outputs": [
+    "x {open}zzzzzzzzzzzzzzzz0{close} y"
+   ],
+   "parts": [
+    {
+     "text": "x {open}zzzzzzzzzzzzzzzz0{close} y"
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "a lone delimiter before a handle stays text",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{open}{h0}{close}"
+   ],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "{open}"
+      },
+      {
+       "cut": "Body text.",
+       "limit": 4,
+       "keepingEnd": false,
+       "unheldEnd": false
+      },
+      {
+       "text": "{close}"
+      }
+     ]
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "the delimiter-like U+F8FF beside a handle stays text",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{h0}"
+   ],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": ""
+      },
+      {
+       "cut": "Body text.",
+       "limit": 4,
+       "keepingEnd": false,
+       "unheldEnd": false
+      },
+      {
+       "text": ""
+      }
+     ]
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "a prepended scalar before a handle neither hides nor joins it",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "؀{h0}"
+   ],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "text": "؀"
+      },
+      {
+       "cut": "Body text.",
+       "limit": 4,
+       "keepingEnd": false,
+       "unheldEnd": false
+      }
+     ]
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "a JSON string holding quotes and backslashes keeps its exact decoded text beside a handle",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{\"s\":\"Password: \\\"Xk7\\\\mQ2p9\\\" {h0}\"}"
+   ],
+   "parts": [
+    {
+     "json": {
+      "s": {
+       "$pieces": [
+        {
+         "text": "Password: \"Xk7\\mQ2p9\" "
+        },
+        {
+         "cut": "Body text.",
+         "limit": 4,
+         "keepingEnd": false,
+         "unheldEnd": false
+        }
+       ]
+      }
+     },
+     "structural": []
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false
+  },
+  {
+   "name": "a recorded piece whose handle is missing fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "nothing here"
+   ],
+   "fails": true,
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "parts": null
+  },
+  {
+   "name": "a handle found twice fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{h0}",
+    "{h0}"
+   ],
+   "fails": true,
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "parts": null
+  },
+  {
+   "name": "a handle naming a dropped call's piece fails the round",
+   "records": [
+    {
+     "cut": "Kept.",
+     "limit": 2,
+     "keepingEnd": false,
+     "unheldEnd": false
+    },
+    {
+     "cut": "Dropped.",
+     "limit": 3,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "dropFrom": 1,
+   "outputs": [
+    "{h0} {h1}"
+   ],
+   "fails": true,
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "parts": null
+  },
+  {
+   "name": "a dropped call's pieces are not required",
+   "records": [
+    {
+     "cut": "Kept.",
+     "limit": 2,
+     "keepingEnd": false,
+     "unheldEnd": false
+    },
+    {
+     "cut": "Dropped.",
+     "limit": 3,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "dropFrom": 1,
+   "outputs": [
+    "{h0}"
+   ],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Kept.",
+       "limit": 2,
+       "keepingEnd": false,
+       "unheldEnd": false
+      }
+     ]
+    }
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "fails": false
+  },
+  {
+   "name": "a handle naming an index past the last piece fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{h0} {h1}"
+   ],
+   "fails": true,
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "parts": null
+  },
+  {
+   "name": "a handle with a leading zero fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{open}{nonce}00{close}"
+   ],
+   "fails": true,
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "parts": null
+  },
+  {
+   "name": "this round's nonce with no closing delimiter fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{h0} {open}{nonce}0"
+   ],
+   "fails": true,
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "parts": null
+  },
+  {
+   "name": "a handle in a JSON key fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{\"{h0}\":\"{h0}\"}"
+   ],
+   "fails": true,
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "parts": null
+  },
+  {
+   "name": "a handle only in a JSON key fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{\"{h0}\":\"x\"}"
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": true,
+   "parts": null
+  },
+  {
+   "name": "this round's nonce and index followed by other text fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{open}{nonce}0x"
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": true,
+   "parts": null
+  },
+  {
+   "name": "a top-level JSON string output is read as a text",
+   "records": [],
+   "outputs": [
+    "\"482193 quoted\""
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false,
+   "parts": [
+    {
+     "text": "\"482193 quoted\""
+    }
    ]
   }
  ]
