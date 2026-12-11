@@ -178,9 +178,7 @@ actor ChatIdTranslator {
     // Lazy-load persisted ID mappings on first use (GRDB v12 chatIdMapping table).
     private var hasLoadedFromDB = false
 
-    /// Whether the first load counts the saved turns' references (#1886). Always true
-    /// in the app; false only in `ChatIdTranslatorLoadCostTests`, which times the load
-    /// as it was before against the load as it is, in Debug and Release builds alike.
+    /// Only `ChatIdTranslatorLoadCostTests` sets it false (the load before #1886, for its timing).
     private let countsSavedTurnsAtLoad: Bool
 
     init(countsSavedTurnsAtLoad: Bool = true) {
@@ -372,14 +370,18 @@ actor ChatIdTranslator {
 
     // MARK: - Reference Counting (matches TB's registerTurnRefs / unregisterTurnRefs / collectTurnRefs)
 
+    /// The entity link pattern `collectRefs` scans for. Built once: building it on every
+    /// call cost about 7 ms per 25,000 characters, which the first load's scan of the saved
+    /// turns pays (#1886). Matching reads it only (the `MarkdownChatText` patterns' form).
+    nonisolated(unsafe) private static let entityRefPattern = /\[(Email|Contact|Event|Template)\]\((\d+(?::\d+)?)\)/
+
     /// Extract all numeric IDs referenced in text content.
     /// Pure function — scans for `[Email](N)`, `[Contact](N)`, and `[Event](N)` patterns.
     /// Also handles compound IDs like `[Event](cal:evt)` — extracts all numeric parts.
     /// Matches TB's `collectTurnRefs()`.
     static func collectRefs(from text: String) -> Set<Int> {
         var refs = Set<Int>()
-        let entityPattern = /\[(Email|Contact|Event|Template)\]\((\d+(?::\d+)?)\)/
-        for match in text.matches(of: entityPattern) {
+        for match in text.matches(of: entityRefPattern) {
             let idPart = String(match.2)
             if idPart.contains(":") {
                 // Compound ID — extract all numeric parts
