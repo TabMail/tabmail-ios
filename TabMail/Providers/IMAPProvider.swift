@@ -4121,6 +4121,15 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         advertised.contains { $0.uppercased() == name }
     }
 
+    /// The server's post-login capability names and its answer to ENABLE
+    /// CONDSTORE, for a server whose folders keep being listed with nothing
+    /// changed (#1893). Capability names only: no host, user or mailbox name.
+    nonisolated static func logListingCondStore(advertised: [String], enableAnswer: String) {
+        if DebugModeManager.isLoggingEnabled() {
+            BackgroundSyncLogger.logDebug("[IMAP] listing session: capabilities \(advertised.joined(separator: " ")); ENABLE CONDSTORE answer: \(enableAnswer)")
+        }
+    }
+
     /// A listing SELECT with `(CONDSTORE)` that failed for CONDSTORE's sake: the
     /// server refused it, or the client would not send the parameter to a
     /// session that does not advertise CONDSTORE.
@@ -4136,11 +4145,18 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             let names = try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
                 try await server.fetchCapabilities()
             }.filter { $0.value == nil }.map(\.name)
-            guard Self.advertises("CONDSTORE", in: names) else { return .off }
-            guard Self.advertises("ENABLE", in: names) else { return .selectParameter }
+            guard Self.advertises("CONDSTORE", in: names) else {
+                Self.logListingCondStore(advertised: names, enableAnswer: "not sent")
+                return .off
+            }
+            guard Self.advertises("ENABLE", in: names) else {
+                Self.logListingCondStore(advertised: names, enableAnswer: "not sent")
+                return .selectParameter
+            }
             let enabled = try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
                 try await server.enable([.condStore])
             }
+            Self.logListingCondStore(advertised: names, enableAnswer: "\(enabled)")
             return enabled.contains(.condStore) ? .enabled : .off
         } catch {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] listing CONDSTORE check failed — no MODSEQ on this session: \(error)") }
