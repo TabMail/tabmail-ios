@@ -199,9 +199,6 @@ struct MemorySearchToolTests {
         #expect(next.first?.dateMs == late)
     }
 
-    /// A blank query is no query, for its pages too: page one asked with a
-    /// line break and later pages with no query come from the one listing,
-    /// every turn once, a turn written between pages left out.
     /// A query's hit carries match marks from the index; the tool sends its snippet without them, raw or escaped.
     @Test("A query's snippet is sent without its match marks")
     func querySnippetIsSentPlain() async throws {
@@ -217,7 +214,8 @@ struct MemorySearchToolTests {
         await MemorySearchCache.shared.reset()
         let output = try await makeTool().execute(arguments: ["query": .string("kinkajou")])
         let data = try #require(output.data(using: .utf8))
-        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let decoded = try JSONSerialization.jsonObject(with: data)
+        let object = try #require(decoded as? [String: Any])
         let results = try #require(object["results"] as? String)
         let lines = results.components(separatedBy: "\n").filter { !$0.hasPrefix("1. [timestamp:") }
         #expect(lines == ["Plan [draft] kinkajou"])
@@ -225,6 +223,9 @@ struct MemorySearchToolTests {
         #expect(!output.contains("\\u0002"))
     }
 
+    /// A blank query is no query, for its pages too: page one asked with a
+    /// line break and later pages with no query come from the one listing,
+    /// every turn once, a turn written between pages left out.
     @Test("A blank query and no query page one listing", arguments: ["\n", "\r\n", " \t\n"])
     func blankQueryPagesTheOneListing(blank: String) async throws {
         let (memPool, memDir) = try await installMemoryIndex()

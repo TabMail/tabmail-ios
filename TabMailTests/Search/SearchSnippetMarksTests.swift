@@ -22,7 +22,8 @@ struct SearchSnippetMarksTests {
         return v
     }
 
-    /// Two messages in a far-future year shard whose subjects hold a bracket and the searched word.
+    /// Two messages in a far-future year shard whose subjects hold a bracket and the searched word. The year is 2098, not
+    /// 2099, so the shard stays apart from the other search suites' 2099 fixtures.
     private func indexFixture() async throws -> (from: Int64, to: Int64, keys: [String]) {
         let calendar = Calendar(identifier: .gregorian)
         let start = try #require(calendar.date(from: DateComponents(timeZone: .gmt, year: 2098, month: 1, day: 1)))
@@ -35,7 +36,8 @@ struct SearchSnippetMarksTests {
                             subject: "Plan [draft] kinkajou", from: "a@example.com", to: "b@example.com",
                             dateMs: from + Int64(i) * 86_400_000)
         }
-        #expect(try await index.indexHeaders(records) == 2)
+        let indexed = try await index.indexHeaders(records)
+        #expect(indexed == 2)
         for key in keys {
             try await index.storeEmbedding(contentKey: ContentKey(rawValue: key), embedding: Self.oneHot(1))
         }
@@ -107,13 +109,34 @@ struct SearchSnippetMarksTests {
         let pool = try DatabasePool(path: dir.appendingPathComponent("test.sqlite").path)
         defer { TestDatabaseTeardown.retire(pool: pool, directory: dir) }
         _ = try AppDatabase(dbPool: pool)
+        // The first hit has its header, so the tool writes its header lines; the second has none and takes the
+        // fallback branch. Both write the snippet.
+        var account = Account(emailAddress: "test@example.com", displayName: "Test", provider: .gmail)
+        account.id = "test_snippet_marks"
+        let folder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: account.id)
+        let header = MessageHeader(messageId: "m0", subject: "Plan [draft] kinkajou", from: "A", fromAddress: "a@example.com",
+                                   to: "b@example.com", date: Date(timeIntervalSince1970: Double(fixture.from) / 1000),
+                                   snippet: "", folderId: "\(account.id):INBOX", accountId: account.id, folderPath: "INBOX",
+                                   isInInbox: true)
+        let headerKey = fixture.keys.first
+        #expect(header.id == headerKey)
+        let accountRow = account
+        try await pool.write { db in
+            try accountRow.insert(db)
+            try folder.insert(db)
+            try header.insert(db)
+        }
         let tool = EmailSearchTool(context: ToolContext(db: pool, translator: MockChatIdTranslator()))
         let output = try await tool.execute(arguments: ["query": .string("kinkajou"), "from_date": .string("2098-01-01"),
                                                         "to_date": .string("2098-12-31")])
         let data = try #require(output.data(using: .utf8))
-        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let decoded = try JSONSerialization.jsonObject(with: data)
+        let object = try #require(decoded as? [String: Any])
         let results = try #require(object["results"] as? String)
-        let lines = results.components(separatedBy: "\n").filter { $0.hasPrefix("search snippet: ") }
+        let allLines = results.components(separatedBy: "\n")
+        let subjects = allLines.filter { $0.hasPrefix("subject: ") }
+        #expect(subjects == ["subject: Plan [draft] kinkajou"])
+        let lines = allLines.filter { $0.hasPrefix("search snippet: ") }
         #expect(lines == ["search snippet: Plan [draft] kinkajou", "search snippet: Plan [draft] kinkajou"])
         #expect(!output.contains("\\u0001"))
         #expect(!output.contains("\\u0002"))
