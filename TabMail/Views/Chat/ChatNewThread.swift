@@ -239,8 +239,8 @@ enum ChatNewDraftSave {
 /// Nothing of the agent's chat is kept here: each new email's chat starts its own session in memory.
 ///
 /// Made once, where the chat is opened (a compose button's tap, a contact pill's or a link's
-/// arrival, a reopened draft's preparation), and handed to the view, so the account and the draft
-/// it was opened with are never read again.
+/// arrival, a reopened draft's preparation), and handed to the view, so the draft it was opened
+/// with is never read again. Its account changes only by a pick in the sheet's From (`setAccount`).
 /// Equal by identity, so it can drive a navigation push.
 @MainActor @Observable
 final class ChatNewThreadModel: Hashable {

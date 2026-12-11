@@ -1123,7 +1123,8 @@ struct ChatReplyFieldTests {
         return ready.composeView(openedOn: .chat, onOutcome: { _ in })
     }
 
-    /// The compose card the chat opens for the agent's reply, as the chat's cover builds it.
+    /// The compose card the chat opens for the agent's reply, through the one presenter, given
+    /// `accounts.first` as its From (production gives the account bound as the turn started).
     private static func card(agent request: AgentToolRouter.ComposeRequest, accounts: [Account]) -> ComposeView {
         request.composeView(account: accounts.first, openedOn: .chat, onOutcome: { _ in })
     }

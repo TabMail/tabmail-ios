@@ -1225,7 +1225,7 @@ same AI result, kept as long as the email itself is shown.
 
 11. **Who gets the reply, and Forward (amendment 2026-11-05).** The
    reply is a Reply All to the newest email's people by default (`ChatReplyTarget.replyAll`).
-   Tapping the header's names opens "Reply to" (`ChatReplyToSheet`): the newest email's people, all
+   Tapping the header's names opens "Reply to" (`ChatReplyToSheet`; untitled since ios#1890, decision 24): the newest email's people, all
    ticked; untick someone or add someone (today's contact search, or a typed address; never the
    user). Done with everyone ticked and nobody added stays Reply All (`ChatReplyTarget.chosen`);
    anything else replies only to the ticked people, shown as a gray "Replying only to" line of chips
@@ -3025,7 +3025,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      newest: `ChatThreadView.sender`). Done keeps only a pick other than the one shown (`ChatThreadView.kept`),
      so with no pick From follows the newest email. The pick lives as long as the chat screen.
    - *Where a pick reaches.* The chat's own cards: the AI Suggestion's card, a swiped Forward, and the reply the
-     field writes (`ChatFieldCompose.reply`), which is signed as the pick. The agent's `email_reply` and
+     field writes (`ChatFieldCompose.reply`), which is signed as the pick for an email with a Message-ID (one
+     without goes from its own account, the card showing it). The agent's `email_reply` and
      `email_forward` take it only for an email of this chat's thread. Each turn binds the pick with the thread's
      Message-IDs as it starts (`ComposeOrigin.pick`). The tools sign as `ComposeOrigin.sendingAccountId(for:)`,
      and the card opens from `ComposeRequest.fromAccountId`; both read the one `pickedAccountId(for:)`. An email
