@@ -131,7 +131,8 @@ pre-reset progress kept). Cancelling the running pass is not done (tabmail-ios#1
 **Amended 2026-11-22 (tabmail-ios #1275): no recent-sync skip; the two clocks gate the pass.** A
 foreground pass is gated by the account's two persisted clocks and nothing else. It always reads changes
 (a successful change read stamps `lastSyncedAt`), then runs the full sync when `lastFullSyncAt` on the
-turn-start row is `fullSyncInterval` old or more, or NULL, or when the change read needs a listing (a
+turn-start row, or on the row read again after the change read (#1305: the read's turnover re-drive can clear
+it), is `fullSyncInterval` old or more, or NULL, or when the change read needs a listing (a
 failed change read does not stop a due full sync); the order inside the pass (change read, then full sync)
 is unchanged. The
 15-second recent-sync check on `lastSyncedAt` is deleted. Why: item 2 moved that check onto the fresh row,

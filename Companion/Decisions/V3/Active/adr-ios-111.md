@@ -1346,6 +1346,16 @@ before it now runs after it).
 Keywords: redriveArmedTurnovers, changeReadEnd, runUidValidityResetReaction, uidValidityResetPendingAt, write
 barrier exhausted, turnover re-drive, change read starved, #1287, #974, #1277.
 
+**Amended 2026-12-10 (#1305): a full sync the re-drive makes due runs in the same pass.** A reaction's stamp can
+drop a tracked folder's bookmark (a queued old-epoch move retired through `finishMove`), and
+`dropChangeBookmark` clears the account's `lastFullSyncAt`. `foregroundPass` decided on the full sync from the
+account row it read at the turn start, so that full sync waited for the next foreground pass. It now reads the
+account row again after the change read (the existing one-row read, `accountAtTurnStart`) and also runs the full
+sync when that row says it is due. The other-folder run (#1110) still starts only for a pass due by the
+turn-start row's clock, so a full sync the read itself made due starts none, like a listing-only one. Cost: one
+primary-key read of the account per foreground pass, inside the turn, after the read. Keywords: #1305,
+same-pass full sync, lastFullSyncAt cleared by the re-drive.
+
 ### Amendment 2026-11-22 (#1109): a folder a user action lands in is followed
 
 **Context.** The syncable set (`SyncEngine.isSyncable`: main roles and favourites) decided which folders
