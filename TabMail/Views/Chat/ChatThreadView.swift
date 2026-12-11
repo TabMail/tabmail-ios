@@ -1571,8 +1571,10 @@ struct ChatThreadView: View {
                 onFieldSend: { fieldSent($0) },
                 onFieldWritten: { await fieldMessageWritten() },
                 onAgentCompose: openAgentCompose,
-                composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: navigationStore.accounts)?.id
+                composeFromAccountId: Self.sender(picked: sender, answering: thread.newest,
+                                                  accounts: context.isLoaded ? context.accounts : navigationStore.accounts)?.id
                     ?? viewModel.message?.accountId,
+                composePick: sender.map { ComposeOrigin.Pick(accountId: $0.id, threadMessageIds: messageIds) },
                 composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)
             // Debug UI tests only: the glass's top, swell included (`ChatFieldDragMarker`).
             .modifier(ChatFieldDragMarker.Glass(model: fieldDrag))
@@ -1878,11 +1880,12 @@ struct ChatThreadView: View {
         if replyTo != nil { replyTarget = .replyAll }
     }
 
-    /// A new email opens from the account bound when its turn started (`ComposeRequest.fromAccountId`),
-    /// read from the same accounts `openAgentCompose` checked, never whichever email this chat shows.
-    /// A reply or forward opens from the account picked in Reply to's From, else its email's.
+    /// A card opens from the account bound when its turn started (`ComposeRequest.fromAccountId`), the
+    /// one its body was signed as, read from the same accounts `openAgentCompose` checked: a new
+    /// email's, or a reply's or forward's From pick for an email of this thread. Never the pick as
+    /// it is now, nor whichever email this chat shows; nil, a reply or forward goes from its email's.
     private func composeView(for req: AgentToolRouter.ComposeRequest) -> some View {
-        req.composeView(account: req.mode == .compose ? navigationStore.accounts.first { $0.id == req.fromAccountId } : sender,
+        req.composeView(account: navigationStore.accounts.first { $0.id == req.fromAccountId },
                         openedOn: composeScreen(answering: req.replyTo)) { outcome in
             req.onOutcome(outcome)
             composeEnded(outcome, replyTo: req.mode == .reply ? req.replyTo : nil)
@@ -1892,7 +1895,8 @@ struct ChatThreadView: View {
     /// The account Reply to's From shows and the chat's cards send from: the one picked, else the
     /// account of the email the chat's reply answers (the thread's newest), which a reply or forward
     /// card opens from with no pick (ios#1890). The thread can span accounts, so this is not the
-    /// account of the email the chat was opened on.
+    /// account of the email the chat was opened on. The pill reads it with the accounts the header
+    /// reads (`shownHeaderPeople`), so a sidebar refresh does not redraw the chat.
     static func sender(picked: Account?, answering newest: MessageHeader?, accounts: [Account]) -> Account? {
         picked ?? accounts.first { $0.id == newest?.accountId }
     }

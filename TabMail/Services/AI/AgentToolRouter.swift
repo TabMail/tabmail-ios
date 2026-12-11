@@ -219,8 +219,9 @@ final class AgentToolRouter {
         return composeQueue.remove(at: index)
     }
 
-    /// Whether a request its screen just took can open: a new email bound to an account
-    /// (`ComposeRequest.fromAccountId`) opens only when that account is in `accounts`, the
+    /// Whether a request its screen just took can open: a request bound to an account (a new
+    /// email's, or a reply's or forward's From pick: `ComposeRequest.fromAccountId`) opens only
+    /// when that account is in `accounts`, the
     /// app's accounts as the screen takes the card, so the card never opens from another account.
     /// When it is not, the request ends with `.failed(fromAccountMissingReason)`, which the model
     /// reports, the take's hold is released and the queue is offered again; nothing opens.
@@ -390,11 +391,15 @@ final class AgentToolRouter {
             case forward
         }
 
-        /// The account a new email is sent from: the account `email_compose` signed its body as
-        /// (`ComposeOrigin.fromAccountId`, the one bound when the turn started, else the primary,
-        /// else the oldest). Nil for a reply or forward, sent from its email's account, and for a
-        /// new email with no account to send from (demo without the demo account).
-        var fromAccountId: String? { mode == .compose ? origin.fromAccountId : nil }
+        /// The account the card is sent from, the one its body was signed as. A new email: the
+        /// account `email_compose` signed it as (`ComposeOrigin.fromAccountId`, the one bound when
+        /// the turn started, else the primary, else the oldest); nil with no account to send from
+        /// (demo without the demo account). A reply or forward: the chat's From pick when its email
+        /// is one of the pick's thread (`ComposeOrigin.pickedAccountId(for:)`), else nil, sent
+        /// from its email's account.
+        var fromAccountId: String? {
+            mode == .compose ? origin.fromAccountId : replyTo.flatMap(origin.pickedAccountId(for:))
+        }
 
         /// The accounts the request depends on: the account of the email it replies to or
         /// forwards, the account its new email is sent from, and the account whose thread key

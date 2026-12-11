@@ -492,7 +492,13 @@ struct ChatRecentPeopleHostedTests {
         let done = DoneRecorder()
         let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
+        // To shows only once someone is listed (ADR-IOS-114).
+        let titledTo = { HostedAccessibility.labels(in: window).contains { $0.caseInsensitiveCompare(ChatReplyToSheet.toTitle) == .orderedSame } }
+        _ = await Self.waitUntil { Self.textField(in: window) != nil }
+        #expect(!titledTo(), "nobody listed: no To: \(HostedAccessibility.labels(in: window).prefix(12))")
         try await Self.typeAndReturn(Self.typedOwn, in: window)
+        _ = await Self.waitUntil { titledTo() }
+        #expect(titledTo(), "someone listed: To shows: \(HostedAccessibility.labels(in: window).prefix(12))")
 
         let rows = Self.elements(ChatReplyToSheet.personId, in: window)
         let ownRow = rows.first { ($0.accessibilityLabel ?? "").contains(Self.typedOwn) }
@@ -739,6 +745,7 @@ extension ChatRecentPeopleHostedTests {
             Self.labels(ChatReplyToSheet.senderId, in: window).first?.contains(Self.work.emailAddress) == true
                 && Self.elements(AccountFromPickerIds.row, in: window).isEmpty
         }
+        #expect(Self.elements(AccountFromPickerIds.row, in: window).isEmpty, "the list closes on a pick")
         #expect(Self.labels(ChatReplyToSheet.senderId, in: window).first?.contains(Self.work.emailAddress) == true,
                 "From now shows the account picked: \(Self.labels(ChatReplyToSheet.senderId, in: window))")
         #expect(done.senders.isEmpty, "a pick is not Done")

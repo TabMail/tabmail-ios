@@ -105,9 +105,10 @@ struct EmailForwardTool: AgentTool, Sendable {
                 return ComposeOutcome.failed("the email changed since it was read; nothing was done").describeForLLM
             }
             do {
-                // The forward is sent from the forwarded email's account, so the AI signs as it.
+                // Signed as the account the forward is sent from (`ComposeOrigin.sendingAccountId(for:)`):
+                // the chat's From pick for an email of its thread, else the forwarded email's own.
                 let sender: Account? = try? await ctx.db.read { db in
-                    try Account.fetchOne(db, key: header.accountId)
+                    try Account.fetchOne(db, key: origin.sendingAccountId(for: header))
                 }
                 let result = try await EmailComposeTool.runComposeEdit(
                     to: to,

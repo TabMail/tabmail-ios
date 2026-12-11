@@ -76,17 +76,43 @@ struct ComposeOrigin: Hashable, Sendable {
     let sessionKey: String
     let screen: Screen
     /// The account a new email the turn asks for is sent from, bound as the turn starts: the
-    /// account of the email the chat view was opened on, or of the email the email screen's chat
-    /// is about. Nil in the inbox. `email_compose` puts the account it signs the body as here
+    /// account the chat view's From shows (the pick, else the thread's newest email's), or of the
+    /// email the email screen's chat is about. Nil in the inbox. `email_compose` puts the account it signs the body as here
     /// (`EmailComposeTool.sendingAccount`: this one, else the primary, else the oldest), so the
-    /// card opens from it on every screen. Replies and forwards are sent from their email's
-    /// account and never read it (`AgentToolRouter.ComposeRequest.fromAccountId`).
+    /// card opens from it on every screen. Replies and forwards never read it: they go from `pick`
+    /// for an email of its thread, else from their email's account (`sendingAccountId(for:)`).
     let fromAccountId: String?
+    /// The account picked in the chat view's From, with its thread's emails, bound as the turn
+    /// starts (ios#1890). Nil with no pick, and on every other screen.
+    let pick: Pick?
 
-    init(sessionKey: String, screen: Screen, fromAccountId: String? = nil) {
+    /// A From pick and the thread it was made in: the normalized Message-IDs of the chat's emails
+    /// (`ChatThreadView.messageIds`).
+    struct Pick: Hashable, Sendable {
+        let accountId: String
+        let threadMessageIds: Set<String>
+    }
+
+    init(sessionKey: String, screen: Screen, fromAccountId: String? = nil, pick: Pick? = nil) {
         self.sessionKey = sessionKey
         self.screen = screen
         self.fromAccountId = fromAccountId
+        self.pick = pick
+    }
+
+    /// The picked account, when `email` is one of the pick's thread: a reply to or forward of it is
+    /// sent from that account. Nil for an email outside the thread (an email the agent found
+    /// elsewhere, or one without a Message-ID) and with no pick: it goes from its own account.
+    func pickedAccountId(for email: MessageHeader) -> String? {
+        guard let pick, let id = email.rfc822MessageId.map(EmailFilter.normalizeMessageId),
+              pick.threadMessageIds.contains(id) else { return nil }
+        return pick.accountId
+    }
+
+    /// The account a reply to or forward of `email` is sent from, and so signed as: one rule for the
+    /// writer and the card (`AgentToolRouter.ComposeRequest.fromAccountId`).
+    func sendingAccountId(for email: MessageHeader) -> String {
+        pickedAccountId(for: email) ?? email.accountId
     }
 
     /// Why a compose tool invoked with no origin fails fast: no screen could ever take its card,

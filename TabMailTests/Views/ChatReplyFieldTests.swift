@@ -1873,11 +1873,13 @@ struct ChatReplyFieldTests {
         // A card from a field request: the agent's closing words open nothing; a field send starts afresh.
         #expect(Self.count("fieldComposeOpened = req.isFieldsOwnReply", in: chat) == 1,
                 "the chat reads the reply tool's one decision of the field's own reply (FieldReplyCardWordsTests)")
-        #expect(Self.count("onFieldSend: { fieldSent($0) }, onFieldWritten: { await fieldMessageWritten() }, onAgentCompose: openAgentCompose, composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: navigationStore.accounts)?.id ?? viewModel.message?.accountId, composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)", in: chat) == 1,
-                "the chat's pill binds the account From shows as a new message's From, takes nothing while the chat is covered, and shows as the navigation's slot says (ADR-IOS-054)")
+        #expect(Self.count("onFieldSend: { fieldSent($0) }, onFieldWritten: { await fieldMessageWritten() }, onAgentCompose: openAgentCompose, composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: context.isLoaded ? context.accounts : navigationStore.accounts)?.id ?? viewModel.message?.accountId, composePick: sender.map { ComposeOrigin.Pick(accountId: $0.id, threadMessageIds: messageIds) }, composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)", in: chat) == 1,
+                "the chat's pill binds the account From shows as a new message's From and the pick with its thread for replies and forwards, reads the header's accounts (no redraw on a sidebar refresh), takes nothing while the chat is covered, and shows as the navigation's slot says (ADR-IOS-054)")
         // A new message's card opens from the account bound when the turn started, and records the
         // chat's screen, in the one presenter call.
-        #expect(Self.count("req.composeView(account: req.mode == .compose ? navigationStore.accounts.first { $0.id == req.fromAccountId } : sender, openedOn: composeScreen(answering: req.replyTo)) { outcome in", in: chat) == 1)
+        #expect(Self.count("req.composeView(account: navigationStore.accounts.first { $0.id == req.fromAccountId }, openedOn: composeScreen(answering: req.replyTo)) { outcome in", in: chat) == 1,
+                "every agent card opens from the account bound as its turn started, the one its body was signed as")
+        #expect(!chat.contains("} : sender, openedOn: composeScreen(answering: req.replyTo))"), "never the pick as it is now")
         // The card and fieldComposeOpened are set only for a request this chat's own pill took
         // (ADR-IOS-053 Phase 2; ChatComposeRoutingTests runs it with the inbox and the email screen mounted).
         #expect(Self.count("private func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {", in: chat) == 1)
@@ -1923,7 +1925,7 @@ struct ChatReplyFieldTests {
         #expect(Self.count("let origin = composeOrigin(sessionKey: capturedSessionKey, fieldReply: nil)", in: island) == 1)
         #expect(Self.count("uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)", in: island) == 2,
                 "the pill's send and its resume carry no field request")
-        #expect(Self.count("return ComposeOrigin(sessionKey: sessionKey, screen: fieldReply != nil ? .chat : screen, fromAccountId: composeFromAccountId)", in: island) == 1)
+        #expect(Self.count("return ComposeOrigin(sessionKey: sessionKey, screen: fieldReply != nil ? .chat : screen, fromAccountId: composeFromAccountId, pick: composePick)", in: island) == 1)
         // A covered screen does not take: the pill takes only while its screen shows and nothing covers it.
         #expect(Self.count("let host = (composeHostShown ?? composeHostAppeared) && !composeHostCovered", in: island) == 1)
         // A recovered send keeps its origin: the resume carries the cut-off send's request and
@@ -2044,8 +2046,9 @@ struct ChatReplyFieldTests {
 
 extension ChatReplyFieldTests {
     @Test("A reply or forward card opens from the account picked in Reply to's From; with none picked, from the email's own account, as on every other screen")
-    func cardsOpenFromThePickedSender() {
-        let email = Self.groupEmail()
+    func cardsOpenFromThePickedSender() throws {
+        var email = Self.groupEmail()
+        email.rfc822MessageId = email.rfc822MessageId ?? "<plans@example.com>"
         let work = Account(emailAddress: "work@example.com", displayName: "Work", provider: .imap)
         let ready = ChatReadyReply(message: email, suggestion: email.suggestion ?? .filtered, accounts: [Self.me])
         let picked = ready.composeView(account: work, openedOn: .chat, onOutcome: { _ in })
@@ -2062,6 +2065,23 @@ extension ChatReplyFieldTests {
             #expect(card.account?.id == work.id, "the agent's \(mode) card sends from the account picked")
             let other = request.composeView(account: nil, onOutcome: { _ in })
             #expect(other.account == nil, "another screen gives no account: the \(mode) sends from the email's own")
+        }
+        // The account an agent card opens from is the one its turn bound (`ComposeRequest.fromAccountId`):
+        // the pick for an email of the chat's thread, nothing for one outside it or with no pick.
+        let thread = try #require(email.rfc822MessageId.map(EmailFilter.normalizeMessageId))
+        let cases: [(ComposeOrigin.Pick?, String?)] = [
+            (ComposeOrigin.Pick(accountId: work.id, threadMessageIds: [thread]), work.id),
+            (ComposeOrigin.Pick(accountId: work.id, threadMessageIds: ["elsewhere@example.com"]), nil),
+            (nil, nil),
+        ]
+        for (pick, expected) in cases {
+            for mode in [AgentToolRouter.ComposeRequest.Mode.reply, .forward] {
+                let request = AgentToolRouter.ComposeRequest(
+                    mode: mode, replyTo: email, to: ["alex@example.com"], cc: [], bcc: [], subject: "Re: Plans",
+                    body: "Tuesday works.", origin: ComposeOrigin(sessionKey: "chat", screen: .chat, fromAccountId: email.accountId, pick: pick))
+                #expect(request.fromAccountId == expected, "\(mode) with pick \(String(describing: pick?.threadMessageIds))")
+                #expect(Set(request.accountIds).contains(work.id) == (expected != nil), "a card bound to the pick ends with that account")
+            }
         }
     }
 
@@ -2100,7 +2120,7 @@ extension ChatReplyFieldTests {
         #expect(view.contains("let shown = Self.sender(picked: sender, answering: thread.newest, accounts: navigationStore.accounts)"),
                 "the sheet's From shows that account")
         #expect(view.contains("sender = Self.kept(picked: picked, shown: shown, current: sender)"), "Done keeps the pick")
-        #expect(view.contains("composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: navigationStore.accounts)?.id"),
+        #expect(view.contains("composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: context.isLoaded ? context.accounts : navigationStore.accounts)?.id"),
                 "the agent's new email starts from the account From shows")
     }
 }

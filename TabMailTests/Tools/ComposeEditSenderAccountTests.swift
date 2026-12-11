@@ -235,6 +235,44 @@ struct ComposeEditSenderAccountTests {
         }
     }
 
+    /// ios#1890: a From pick in the chat view reaches the agent's reply and forward of an email of
+    /// that chat's thread, which are then written and signed as the pick and sent from it; an email
+    /// outside the thread keeps its own account for both.
+    @Test("email_reply and email_forward after a From pick: an email of the chat's thread is signed and sent as the pick, one outside it as its own account",
+          arguments: ["email_reply", "email_forward"], [true, false])
+    func pickReachesOnlyTheThreadsEmails(toolName: String, inThread: Bool) async throws {
+        try await withDemoMode(false) {
+            let (ctx, db, translator, router) = try makeContext(primaryId: Self.work.id)
+            let header = try TestDatabase.insertMessageHeader(
+                db, messageId: "pick-\(toolName)", subject: "Offsite",
+                from: Self.correspondent, fromAddress: Self.correspondent, to: Self.workAlias,
+                folderId: "\(Self.work.id):INBOX", accountId: Self.work.id, rfc822MessageId: "<offsite@example.com>")
+            await translator.seed(header.id, as: 24)
+            let thread: Set<String> = inThread ? ["offsite@example.com"] : ["another@example.com"]
+            #expect(header.rfc822MessageId.map(EmailFilter.normalizeMessageId) == "offsite@example.com", "control: the id the thread names")
+            let chatKey = "sender-account-chat"
+            let origin = ComposeOrigin(sessionKey: chatKey, screen: .chat, fromAccountId: Self.home.id,
+                                       pick: ComposeOrigin.Pick(accountId: Self.home.id, threadMessageIds: thread))
+            let host = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [chatKey])
+
+            let captured = try await captureEditAndRequest(router: router, host: host) { composeEdit in
+                let registry = ToolRegistry()
+                await registry.register(EmailReplyTool(context: ctx, composeEdit: composeEdit))
+                await registry.register(EmailForwardTool(context: ctx, composeEdit: composeEdit))
+                return await registry.execute(name: toolName, arguments: [
+                    "unique_id": .int(24), "to": .array([.string("pat@example.com")]), "request": .string("Say Friday works"),
+                ], invocation: ToolInvocation(composeOrigin: origin)).output
+            }
+            #expect(captured.contexts.count == 1)
+            guard captured.contexts.count == 1 else { return }
+            let signer = inThread ? Self.home : Self.work
+            #expect(captured.contexts[0].senderEmail == signer.email && captured.contexts[0].senderName == signer.name)
+            #expect(captured.card?.fromAccountId == (inThread ? Self.home.id : nil),
+                    "the card sends from the account its words were signed as")
+            #expect(captured.card?.replyToAccountId == Self.work.id)
+        }
+    }
+
     /// A compose edit answer as the backend streams it at the JSON protocol: the final event
     /// whose `assistant` is the edit object (`AIService.parseInlineEditResponse`).
     nonisolated private static func streamedEditAnswer() -> Data {
@@ -643,7 +681,7 @@ struct AssistantChatOpenEmailAccountWiringTests {
         let pill = constructions["DynamicIslandChatButton.swift"] ?? []
         #expect(pill.count == 1)
         for arguments in pill {
-            #expect(arguments.hasSuffix("fromAccountId: composeFromAccountId)"))
+            #expect(arguments.hasSuffix("fromAccountId: composeFromAccountId, pick: composePick)"))
         }
         // The new email's request: the turn's chat and screen, with the account the tool signed the
         // body as, which it read from the turn's bound account first.
