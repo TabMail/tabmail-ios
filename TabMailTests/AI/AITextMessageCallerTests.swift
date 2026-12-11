@@ -1089,9 +1089,9 @@ struct AITextMessageCallerTests {
                 seen.withLock { $0 = request }
                 return (stream, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }) {
-                await BackendNSEClient.sendCompletions(
+                try? await BackendNSEClient.sendCompletions(
                     promptAlias: "system_prompt_summary", variables: BackendNSEClient.Vars([:]),
-                    authToken: "synthetic-token")
+                    authToken: "synthetic-token", privacy: try PrivacyExchange.fresh(.text))
             }
         }
 

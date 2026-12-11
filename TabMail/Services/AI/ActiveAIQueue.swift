@@ -237,11 +237,18 @@ actor ActiveAIQueue {
     /// asks again (ADR-IOS-114 decision 8). In memory only.
     private(set) var textlessChatJobs: Set<AIJob> = []
 
+    /// Jobs whose request the privacy filter refused, or whose answer held a placeholder the request did not carry
+    /// (a `PrivacyFilterError`). Asking again would send the same email and most likely get the same answer, so each is
+    /// one model call per process, as `textlessChatJobs`: a sync does not clear it; AI re-enable (`aiReenabled`) and a
+    /// new process do. In memory only.
+    private(set) var privacyRefusedJobs: Set<AIJob> = []
+
     /// Whether `job` is retired for this process: its write-back is structurally
-    /// refused (`unattributableJobs`) or it is a chat job the model answered
-    /// without a text message (`textlessChatJobs`). Every admission skips such a job.
+    /// refused (`unattributableJobs`), it is a chat job the model answered
+    /// without a text message (`textlessChatJobs`), or the privacy filter refused
+    /// it (`privacyRefusedJobs`). Every admission skips such a job.
     func retiredForProcess(_ job: AIJob) -> Bool {
-        unattributableJobs.contains(job) || textlessChatJobs.contains(job)
+        unattributableJobs.contains(job) || textlessChatJobs.contains(job) || privacyRefusedJobs.contains(job)
     }
 
 
@@ -692,6 +699,7 @@ actor ActiveAIQueue {
                 "AI re-enabled: asking again for \(textlessChatJobs.count) chat jobs answered without a text message")
         }
         textlessChatJobs.removeAll()
+        privacyRefusedJobs.removeAll()
         await repopulateFromDatabase(chatViewActive: chatViewActive)
     }
 
@@ -946,6 +954,8 @@ actor ActiveAIQueue {
             let read = await readJobOutcome(job)
             if case .needsRetry = read, textlessChatJobs.contains(job) {
                 outcome = .answeredWithoutTextMessage
+            } else if case .needsRetry = read, privacyRefusedJobs.contains(job) {
+                outcome = .privacyRefused
             } else {
                 outcome = read
             }
@@ -985,6 +995,13 @@ actor ActiveAIQueue {
             backoff.removeValue(forKey: job)
             backoffRetryCount.removeValue(forKey: job)
             BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).\(job.jobType.rawValue) chat result has no text message — terminal for this session")
+            shouldRetry = false
+        case .privacyRefused:
+            // TERMINAL for this process, as `.answeredWithoutTextMessage`: `privacyRefusedJobs` holds the job.
+            _ = storage.abandonWithoutCompletion(job)
+            backoff.removeValue(forKey: job)
+            backoffRetryCount.removeValue(forKey: job)
+            BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).\(job.jobType.rawValue) refused by the privacy filter — terminal for this session")
             shouldRetry = false
         case .needsRetry:
             _ = storage.jobCompleted(job, shouldRetry: true, maxRetries: .max)
@@ -1060,6 +1077,8 @@ actor ActiveAIQueue {
         case writeRefused
         /// A chat job whose model call wrote a summary or a reply but no text message (`textlessChatJobs`).
         case answeredWithoutTextMessage
+        /// The privacy filter refused the request or its answer (`privacyRefusedJobs`).
+        case privacyRefused
     }
 
     /// What the executor observed, over and above what GRDB can show afterwards.
@@ -1614,6 +1633,11 @@ actor ActiveAIQueue {
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             activeAILog("[ActiveAI] Summary failed for \(message.messageId): \(error)")
             BackgroundSyncLogger.logAIProcessing("Summary FAILED for \(Self.logId(job.headerId)) after \(elapsed)ms: \(error.localizedDescription)")
+            if error is PrivacyFilterError {
+                privacyRefusedJobs.insert(job)
+                NotificationCenter.default.post(name: .aiDidFailForMessage, object: job.headerId)
+                return false
+            }
             if Self.isSubscriptionError(error) {
                 await AISubscriptionGate.shared.closeGate()
                 return false
@@ -1743,6 +1767,10 @@ actor ActiveAIQueue {
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             activeAILog("[ActiveAI] Action failed for \(message.messageId): \(error)")
             BackgroundSyncLogger.logAIProcessing("Action FAILED for \(Self.logId(job.headerId)) after \(elapsed)ms: \(error.localizedDescription)")
+            if error is PrivacyFilterError {
+                privacyRefusedJobs.insert(job)
+                return false
+            }
             if Self.isSubscriptionError(error) {
                 await AISubscriptionGate.shared.closeGate()
                 return false

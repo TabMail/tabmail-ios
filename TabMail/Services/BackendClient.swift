@@ -408,7 +408,7 @@ struct CompletionsMessage: Encodable, Sendable {
 }
 
 struct CompletionsRequest: Encodable, Sendable {
-    let messages: [CompletionsMessage]
+    private(set) var messages: [CompletionsMessage]
     let client_timestamp_ms: Int  // TB sends Date.now() — required for time-relative reasoning
     let client_timezone: String?
     let disable_tools: Bool?
@@ -417,6 +417,8 @@ struct CompletionsRequest: Encodable, Sendable {
     // BYOK per-tier override. Nil → omitted from JSON, backend routes via our pool
     // (byte-identical to pre-BYOK behavior).
     let byok: BYOKConfig?
+    /// Set only by the privacy filter, when the request carries a placeholder it wrote (`filtered(by:)`).
+    private(set) var redacted_placeholders: Bool?
 
     init(
         messages: [CompletionsMessage],
@@ -441,7 +443,7 @@ struct CompletionsRequest: Encodable, Sendable {
     // client. Same reasoning applies to web_search_enabled / etc.
     enum CodingKeys: String, CodingKey {
         case messages, client_timestamp_ms, client_timezone, disable_tools
-        case web_search_enabled, conversation_state, byok
+        case web_search_enabled, conversation_state, byok, redacted_placeholders
     }
 
     func encode(to encoder: Encoder) throws {
@@ -453,6 +455,20 @@ struct CompletionsRequest: Encodable, Sendable {
         try c.encodeIfPresent(web_search_enabled, forKey: .web_search_enabled)
         try c.encodeIfPresent(conversation_state, forKey: .conversation_state)
         try c.encodeIfPresent(byok, forKey: .byok)
+        try c.encodeIfPresent(redacted_placeholders, forKey: .redacted_placeholders)
+    }
+
+    /// This request with every message's string variables filtered by `exchange` (structural keys untouched), flagged
+    /// when it carries a placeholder. The last step before the request is encoded.
+    func filtered(by exchange: PrivacyExchange) throws -> (request: CompletionsRequest, sent: PrivacyExchange.Sent) {
+        let (variables, sent) = try exchange.filter(
+            messages: messages.map(\.vars),
+            string: { if case .string(let text) = $0 { return text } else { return nil } },
+            value: { .string($0) })
+        var copy = self
+        copy.messages = zip(messages, variables).map { CompletionsMessage(role: $0.role, content: $0.content, vars: $1) }
+        copy.redacted_placeholders = sent.flagged ? true : nil
+        return (copy, sent)
     }
 }
 
@@ -475,6 +491,7 @@ struct CompletionsResponse: Decodable, Sendable {
     let error_detail: String?
     let retry_after_seconds: Int?
 
+    /// A new field is also passed through in `BackendClient.restored`, which rebuilds a flagged answer field by field.
     init(
         assistant: String?,
         token_usage: TokenUsage?,
@@ -863,33 +880,39 @@ extension BackendClient {
         )
     }
 
-    func sendCompletions(_ request: CompletionsRequest) async throws -> CompletionsResponse {
+    /// `privacy` is the request's own filter and restore, made fresh by the caller (nil only for the requests the
+    /// filter does not cover yet, named at their call).
+    func sendCompletions(_ request: CompletionsRequest, privacy: PrivacyExchange?) async throws -> CompletionsResponse {
         await llmSemaphore.acquire()
         defer { llmSemaphore.release() }
-        return try await sendCompletionsInternal(request)
+        return try await sendCompletionsInternal(request, privacy: privacy)
     }
 
     /// Direct variant — bypasses the LLM semaphore. Use for user-initiated calls
     /// (agent chat, inline edit, KB refinement) that should not wait behind background AI.
     /// `longTimeout` opts into the maintenance-class resource cap (see llmLongOpSession)
     /// for calls that legitimately run for minutes (manual action-rules compaction).
-    func sendCompletionsDirect(_ request: CompletionsRequest, longTimeout: Bool = false) async throws -> CompletionsResponse {
-        return try await sendCompletionsInternal(request, longTimeout: longTimeout)
+    func sendCompletionsDirect(_ request: CompletionsRequest, longTimeout: Bool = false, privacy: PrivacyExchange?) async throws -> CompletionsResponse {
+        return try await sendCompletionsInternal(request, longTimeout: longTimeout, privacy: privacy)
     }
 
     /// Shared implementation for both semaphore-gated and direct completions calls.
     /// Uses incremental SSE reader with heartbeat watchdog for stall detection.
-    private func sendCompletionsInternal(_ request: CompletionsRequest, longTimeout: Bool = false) async throws -> CompletionsResponse {
+    private func sendCompletionsInternal(_ request: CompletionsRequest, longTimeout: Bool = false, privacy: PrivacyExchange?) async throws -> CompletionsResponse {
         try checkForbiddenBackoff()
 
-        let (urlRequest, body) = try await makeCompletionsRequest(request)
+        let (urlRequest, body, sent) = try await makeCompletionsRequest(request, privacy: privacy)
         BackgroundSyncLogger.logDebug("[BackendClient] completions request: \(body.count) bytes")
         BackgroundSyncLogger.logAIProcessing("[HTTP] request START (completions, \(body.count) bytes)")
 
         let jsonData = try await readSSEStreamIncremental(urlRequest, onSSEEvent: nil, session: longTimeout ? llmLongOpSession : nil)
 
         do {
-            let response = try JSONDecoder().decode(CompletionsResponse.self, from: jsonData)
+            var response = try JSONDecoder().decode(CompletionsResponse.self, from: jsonData)
+            // The first step after decoding: a flagged request's answer gets its real values back.
+            if let privacy, let sent, sent.flagged {
+                response = try Self.restored(response, privacy: privacy, sent: sent)
+            }
             #if DEBUG
             let assistantLen = response.assistant?.count ?? 0
             let thinkingLen = response.thinking?.count ?? 0
@@ -900,6 +923,8 @@ extension BackendClient {
             }
             #endif
             return response
+        } catch let error as PrivacyFilterError {
+            throw error
         } catch {
             if DebugModeManager.isLoggingEnabled() {
                 let raw = String(data: jsonData.prefix(500), encoding: .utf8) ?? "<binary>"
@@ -911,10 +936,48 @@ extension BackendClient {
 
     // MARK: - Incremental SSE Reader with Heartbeat Watchdog
 
-    /// Build a URLRequest for the completions endpoint with standard headers.
-    private func makeCompletionsRequest(_ request: CompletionsRequest) async throws -> (URLRequest, Data) {
+    /// A flagged request's answer with its real values back, the first step after decoding: `assistant` as the
+    /// caller reads it, `refined_kb` as text, both an error when unresolved. The side fields no single request's
+    /// caller shows (`thinking`, `error`, `error_detail`) are restored for display, and dropped when unresolved.
+    static func restored(_ response: CompletionsResponse, privacy: PrivacyExchange, sent: PrivacyExchange.Sent) throws -> CompletionsResponse {
+        func side(_ text: String?) -> String? { text.flatMap { try? privacy.restore(text: $0, sent: sent) } }
+        return CompletionsResponse(
+            assistant: try response.assistant.flatMap { try privacy.restore(answer: $0, sent: sent) },
+            token_usage: response.token_usage,
+            error: side(response.error),
+            refined_kb: try response.refined_kb.map { try privacy.restore(text: $0, sent: sent) },
+            thinking: side(response.thinking),
+            byok_routed: response.byok_routed,
+            byok_provider: response.byok_provider,
+            byok_tier: response.byok_tier,
+            byok_skip_reason: response.byok_skip_reason,
+            error_code: response.error_code,
+            error_detail: side(response.error_detail),
+            retry_after_seconds: response.retry_after_seconds
+        )
+    }
+
+    /// `request` filtered off this actor: one filter can take a noticeable time on hostile input (the context's whole
+    /// rewrite), and the actor serves every AI request.
+    @concurrent
+    private nonisolated static func filtered(_ request: CompletionsRequest, by privacy: PrivacyExchange) async throws -> (CompletionsRequest, PrivacyExchange.Sent) {
+        try request.filtered(by: privacy)
+    }
+
+    /// Build a URLRequest for the completions endpoint with standard headers. With `privacy`, the request's string
+    /// variables are filtered as the last step before encoding, and what it sent is returned for the restore.
+    private func makeCompletionsRequest(_ request: CompletionsRequest, privacy: PrivacyExchange?) async throws -> (URLRequest, Data, PrivacyExchange.Sent?) {
         try await refuseDuringTutorial()
-        let request = Self.augmentRequestWithDefaults(request)
+        var request = Self.augmentRequestWithDefaults(request)
+        var sent: PrivacyExchange.Sent?
+        if let privacy {
+            let filtered = try await Self.filtered(request, by: privacy)
+            request = filtered.0
+            sent = filtered.1
+            #if DEBUG
+            BackgroundSyncLogger.logDebug("[PrivacyFilter] request: \(sent?.carried.placeholders.count ?? 0) placeholders, flagged=\(sent?.flagged ?? false)")
+            #endif
+        }
         var urlRequest = URLRequest(url: baseURL.appending(path: "/completions/chat"))
         urlRequest.httpMethod = "POST"
         urlRequest.timeoutInterval = 120
@@ -926,7 +989,7 @@ extension BackendClient {
         }
         let body = try JSONEncoder().encode(request)
         urlRequest.httpBody = body
-        return (urlRequest, body)
+        return (urlRequest, body, sent)
     }
 
     /// Incremental SSE reader using URLSession.bytes + AsyncLineSequence.
@@ -1361,7 +1424,8 @@ extension BackendClient {
     ) async throws -> CompletionsFinalEvent {
         try checkForbiddenBackoff()
 
-        let (urlRequest, body) = try await makeCompletionsRequest(request)
+        // The tool loop is not filtered yet: no placeholder leaves through it.
+        let (urlRequest, body, _) = try await makeCompletionsRequest(request, privacy: nil)
         BackgroundSyncLogger.logDebug("[BackendClient] completions (streaming) request: \(body.count) bytes")
         BackgroundSyncLogger.logAIProcessing("[HTTP] request START (streaming, \(body.count) bytes)")
 

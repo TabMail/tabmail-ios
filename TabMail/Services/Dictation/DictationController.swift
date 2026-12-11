@@ -186,7 +186,8 @@ final class DictationController {
                 web_search_enabled: false
             )
             // Direct: a user waiting on their dictation doesn't queue behind background AI work.
-            return try await client.sendCompletionsDirect(request).assistant ?? ""
+            // Dictation is not filtered yet: no placeholder leaves through it.
+            return try await client.sendCompletionsDirect(request, privacy: nil).assistant ?? ""
         }
     }
 

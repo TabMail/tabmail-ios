@@ -33,14 +33,22 @@ enum BackendNSEClient {
     /// `TabMailProtocolVersion` from this extension's Info.plist (TABMAIL_PROTOCOL_VERSION).
     static let protocolVersion = Bundle.main.infoDictionary?["TabMailProtocolVersion"] as? String
 
-    /// Single completions call (summary or chat)
+    /// Single completions call (the summary, or one action vote). `privacy` is this request's own filter and restore,
+    /// made fresh by the caller: the variables are filtered before anything is sent, and the answer is restored as the
+    /// caller reads it. Throws a `PrivacyFilterError` when the filter fails or the answer is unresolved, which no
+    /// caller retries; nil is every other failure.
     static func sendCompletions(
         promptAlias: String,
         variables: Vars,
         authToken: String?,
-        timeout: TimeInterval = NSEConfig.summaryTimeoutSeconds
-    ) async -> CompletionsResponse? {
+        timeout: TimeInterval = NSEConfig.summaryTimeoutSeconds,
+        privacy: PrivacyExchange
+    ) async throws -> CompletionsResponse? {
         guard let authToken else { return nil }
+        let (filtered, sent) = try privacy.filter(messages: [variables.raw], string: { $0 as? String }, value: { $0 })
+        #if DEBUG
+        NSELog.step("NSE privacy filter: \(sent.carried.placeholders.count) placeholders, flagged=\(sent.flagged)")
+        #endif
         let baseURL = NSEState.getBackendBaseURL()
         guard let url = URL(string: "\(baseURL)/completions/chat") else { return nil }
 
@@ -55,14 +63,15 @@ enum BackendNSEClient {
         request.timeoutInterval = timeout
 
         var systemMsg: [String: Any] = ["role": "system", "content": promptAlias]
-        for (k, v) in variables.raw { systemMsg[k] = v }
+        for (k, v) in filtered[0] { systemMsg[k] = v }
         let messages: [[String: Any]] = [systemMsg]
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "messages": messages,
             "client_timestamp_ms": Date().timeIntervalSince1970 * 1000,
             "client_timezone": TimeZone.current.identifier,
         ]
+        if sent.flagged { body[PrivacyRequestFields.flagKey] = true }
 
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
@@ -71,22 +80,23 @@ enum BackendNSEClient {
         // Parse response — may be SSE or plain JSON
         guard let text = String(data: data, encoding: .utf8) else { return nil }
 
+        var answer: String?
         if text.contains("event: final") {
             // SSE format — extract final event data
             if let finalData = extractSSEFinalData(text),
-               let json = try? JSONSerialization.jsonObject(with: Data(finalData.utf8)) as? [String: Any],
-               let assistant = json["assistant"] as? String {
-                return CompletionsResponse(assistant: assistant)
+               let json = try? JSONSerialization.jsonObject(with: Data(finalData.utf8)) as? [String: Any] {
+                answer = json["assistant"] as? String
             }
         } else {
             // Plain JSON
-            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let assistant = json["assistant"] as? String {
-                return CompletionsResponse(assistant: assistant)
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                answer = json["assistant"] as? String
             }
         }
-
-        return nil
+        guard let answer else { return nil }
+        // The first step after decoding: a flagged request's answer gets its real values back.
+        guard sent.flagged else { return CompletionsResponse(assistant: answer) }
+        return try privacy.restore(answer: answer, sent: sent).map(CompletionsResponse.init(assistant:))
     }
 
     /// Action classification with N-vote (parallel calls, take mode)
@@ -103,11 +113,14 @@ enum BackendNSEClient {
         let results = await withTaskGroup(of: String?.self, returning: [String].self) { group in
             for _ in 0..<voteCount {
                 group.addTask {
-                    let resp = await sendCompletions(
+                    // Each vote is its own request with its own exchange. A vote the filter refuses, or whose answer
+                    // is unresolved, is no vote.
+                    let resp = try? await sendCompletions(
                         promptAlias: promptAlias,
                         variables: variables,
                         authToken: authToken,
-                        timeout: timeout
+                        timeout: timeout,
+                        privacy: try PrivacyExchange.fresh(.text)
                     )
                     guard let text = resp?.assistant else { return nil }
                     return parseActionTag(from: text)

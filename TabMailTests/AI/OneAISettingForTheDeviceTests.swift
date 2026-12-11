@@ -38,8 +38,8 @@ struct OneAISettingForTheDeviceTests {
         let app = http.recordedCalls().count - before
         let transport: BackendNSEClient.Transport = { try await http.session.data(for: $0) }
         _ = await BackendNSEClient.$transport.withValue(transport) {
-            await BackendNSEClient.sendCompletions(
-                promptAlias: "system_prompt_summary", variables: BackendNSEClient.Vars([:]), authToken: "test-token")
+            try? await BackendNSEClient.sendCompletions(
+                promptAlias: "system_prompt_summary", variables: BackendNSEClient.Vars([:]), authToken: "test-token", privacy: try PrivacyExchange.fresh(.text))
         }
         return (app, http.recordedCalls().count - before - app)
     }
