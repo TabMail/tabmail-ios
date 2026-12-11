@@ -38,10 +38,15 @@ struct ChatIdTranslatorLoadCostTests {
     ]
     static let repeats = 21
     static let pillsPerAssistantTurn = 5
+    static let thinkingPerTurnFactor = 2
+    static let emailContextChars = 2_000
 
     /// Seeds `state` into the swapped database: the stored numbers 1...mappings, and
     /// alternating user and assistant turns, `chars` characters in all, each assistant
-    /// turn naming `pillsPerAssistantTurn` of the numbers.
+    /// turn naming `pillsPerAssistantTurn` of the numbers. The large optional columns
+    /// the load decodes with every turn are filled too: each assistant turn's display
+    /// text (`renderedContent`) and reasoning (`thinkingContent`, `thinkingPerTurnFactor`
+    /// times its text), and the first turn's email context (`emailContextJSON`, first turn only, as `ChatStore` writes it).
     static func seed(_ state: State, pool: DatabasePool) throws {
         try pool.write { db in
             for n in 1...state.mappings {
@@ -60,11 +65,22 @@ struct ChatIdTranslatorLoadCostTests {
                 }
                 while text.count < perTurn { text += "More words in this turn. " }
                 text = String(text.prefix(perTurn))
+                let rendered = assistant
+                    ? text.replacing(/\[Email\]\((\d+)\)/) { "[📧 Quarterly plan review](tabmail://email/\($0.1))" }
+                    : text
+                let thinking = assistant
+                    ? String(String(repeating: "Weighing which emails answer the question. ", count: perTurn * thinkingPerTurnFactor / 40 + 1)
+                        .prefix(perTurn * thinkingPerTurnFactor))
+                    : nil
+                let context = t != 0
+                    ? nil
+                    : "{\"subject\":\"Quarterly plan\",\"from\":\"someone@example.com\",\"body\":\""
+                        + String(repeating: "x", count: emailContextChars) + "\"}"
                 let turn = ChatTurn(
                     id: ChatTurn.generateId(), timestamp: Double(1_700_000_000_000 + t), role: assistant ? "assistant" : "user",
                     content: assistant ? text : "chat_converse", userMessage: assistant ? nil : text, type: "normal",
-                    chars: text.count, renderedContent: nil, sessionId: "inbox:cost",
-                    remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil)
+                    chars: text.count, renderedContent: rendered, sessionId: "inbox:cost",
+                    remindersSnapshot: nil, emailContextJSON: context, thinkingContent: thinking)
                 try turn.insert(db)
             }
         }

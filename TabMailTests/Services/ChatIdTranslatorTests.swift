@@ -204,6 +204,13 @@ struct CollectRefsTests {
         #expect(refs == [42])
     }
 
+    @Test("extracts numeric IDs from the display form an expired session's turn holds")
+    func displayFormPills() {
+        let text = "[📧 Plan](tabmail://email/7), [📅 Review](tabmail://event/8), [👤 Ana](tabmail://contact/9) and [📝 Reply](tabmail://template/11); not tabmail://email/12 alone"
+        let refs = ChatIdTranslator.collectRefs(from: text)
+        #expect(refs == [7, 8, 9, 11])
+    }
+
     @Test("extracts from mixed entity types")
     func mixedTypes() {
         let text = "[Email](1) about [Event](5) with [Contact](3)"

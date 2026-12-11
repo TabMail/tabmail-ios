@@ -8,20 +8,27 @@ import GRDB
 @testable import TabMail
 
 /// **A chat link's number survives a relaunch while a saved turn names it.**
-/// A saved `chatTurn` keeps raw `[Email](N)`: the chip resolves N on tap and the
-/// turn goes back to the model as context. So no path may free N, or hand it to
+/// A saved `chatTurn` keeps raw `[Email](N)`, or after its session expired the
+/// display form `[📧 Subject](tabmail://email/N)` (`ChatStore.dereferenceSessionTurns`):
+/// either way the chip resolves N on tap and the turn goes back to the model as context. So no path may free N, or hand it to
 /// another email, after a relaunch, while a saved turn still names it. A fresh
 /// `createIsolated()` translator is the relaunch: it loads from the database on
 /// its first use, with nothing carried over in memory.
 ///
-/// `.processGlobalState`: the tests write the shared `chatIdMapping` and
-/// `chatTurn` tables and depend on which numbers are the highest stored.
-@Suite("ChatIdTranslator numbers named by saved turns across a relaunch", .processGlobalState)
+/// `.serialized`, `.processGlobalState`: each test installs its own database as
+/// `AppDatabase.shared` (`FolderEpochTestFixture.makeAppDB`), so no other suite's
+/// `chatIdMapping` or `chatTurn` rows change which numbers are the highest stored.
+@Suite("ChatIdTranslator numbers named by saved turns across a relaunch", .serialized, .processGlobalState)
 struct ChatIdTranslatorRelaunchTests {
 
+    /// How a saved turn names a number: `raw` as the model wrote it, `display` as an
+    /// expired session's turn holds it.
+    static let forms = ["raw", "display"]
+
     /// An assistant turn of an email's chat whose text names `numbers`.
-    private func savedTurn(naming numbers: [Int]) -> ChatTurn {
-        let text = numbers.map { "[Email](\($0))" }.joined(separator: " and ")
+    private func savedTurn(naming numbers: [Int], form: String = "raw") -> ChatTurn {
+        let text = numbers.map { form == "display" ? "[📧 Quarterly plan](tabmail://email/\($0))" : "[Email](\($0))" }
+            .joined(separator: " and ")
         return ChatTurn(
             id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000,
             role: "assistant", content: "See \(text).", userMessage: nil, type: "normal",
@@ -38,8 +45,10 @@ struct ChatIdTranslatorRelaunchTests {
     /// A relaunch with a full map: the first new link runs the orphan sweep, which
     /// must not free the numbers a saved turn names (the lowest, which the sweep
     /// takes first, and the highest, which the free pool hands out first).
-    @Test("A relaunch with a full map keeps the numbers a saved turn names")
-    func aFullMapAfterARelaunchKeepsNamedNumbers() async throws {
+    @Test("A relaunch with a full map keeps the numbers a saved turn names", arguments: forms)
+    func aFullMapAfterARelaunchKeepsNamedNumbers(_ form: String) async throws {
+        let (pool, tmp, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: tmp) }
         let accountId = "acct-relaunch-sweep-\(UUID().uuidString)"
         let stored = try await AppDatabase.dbPool.write { db -> [Int: String] in
             let top = try Int.fetchOne(db, sql: "SELECT MAX(numericId) FROM chatIdMapping") ?? 0
@@ -59,7 +68,7 @@ struct ChatIdTranslatorRelaunchTests {
             Issue.record("no mappings were stored")
             return
         }
-        let turn = savedTurn(naming: [lowest, highest])
+        let turn = savedTurn(naming: [lowest, highest], form: form)
         try await AppDatabase.dbPool.write { db in try turn.insert(db) }
 
         let relaunched = ChatIdTranslator.createIsolated()
@@ -92,6 +101,8 @@ struct ChatIdTranslatorRelaunchTests {
     /// receive it: the saved turn would then open the new email.
     @Test("After a folder reset and a relaunch, a saved turn's purged number is not handed out again")
     func aResetPillsNumberIsNotReissuedAfterARelaunch() async throws {
+        let (pool, tmp, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: tmp) }
         let accountId = "acct-relaunch-reset-\(UUID().uuidString)"
         let first = ChatIdTranslator.createIsolated()
         let liveId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "41")
@@ -121,8 +132,10 @@ struct ChatIdTranslatorRelaunchTests {
 
     /// Two saved turns name the same number. After a relaunch, evicting the older
     /// turn must keep the number (the newer still names it); evicting both frees it.
-    @Test("After a relaunch, a number two saved turns name survives the eviction of one of them")
-    func aNumberTwoTurnsNameSurvivesOneEviction() async throws {
+    @Test("After a relaunch, a number two saved turns name survives the eviction of one of them", arguments: forms)
+    func aNumberTwoTurnsNameSurvivesOneEviction(_ form: String) async throws {
+        let (pool, tmp, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: tmp) }
         let accountId = "acct-relaunch-twice-\(UUID().uuidString)"
         let realId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "12")
         let named = try await AppDatabase.dbPool.write { db -> Int in
@@ -130,7 +143,7 @@ struct ChatIdTranslatorRelaunchTests {
             try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (?, ?)", arguments: [top + 1, realId])
             return top + 1
         }
-        let olderTurn = savedTurn(naming: [named]), newerTurn = savedTurn(naming: [named])
+        let olderTurn = savedTurn(naming: [named], form: form), newerTurn = savedTurn(naming: [named], form: form)
         try await AppDatabase.dbPool.write { db in
             try olderTurn.insert(db)
             try newerTurn.insert(db)
@@ -168,6 +181,8 @@ struct ChatIdTranslatorRelaunchTests {
     /// counter, or it has no room to allocate; a real named number still does.
     @Test("After a relaunch, a huge number in a saved turn does not stop new links; a real named number still raises the counter")
     func aHugeNamedNumberLeavesTheCounterRoom() async throws {
+        let (pool, tmp, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: tmp) }
         let accountId = "acct-relaunch-huge-\(UUID().uuidString)"
         let small = try await AppDatabase.dbPool.read { db in
             (try Int.fetchOne(db, sql: "SELECT MAX(numericId) FROM chatIdMapping") ?? 0) + 1_000

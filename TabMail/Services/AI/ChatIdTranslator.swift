@@ -372,9 +372,15 @@ actor ChatIdTranslator {
     /// call cost about 7 ms per 25,000 characters, which the first load's scan of the saved
     /// turns pays (#1886). Matching reads it only (the `MarkdownChatText` patterns' form).
     nonisolated(unsafe) private static let entityRefPattern = /\[(Email|Contact|Event|Template)\]\((\d+(?::\d+)?)\)/
+    /// The display form of the same link, `[📧 Subject](tabmail://email/N)`
+    /// (`processResponseForDisplay`). An expired session's saved turns hold it in
+    /// `content` (`ChatStore.dereferenceSessionTurns`), and their chips still
+    /// resolve N, so it names N as much as `[Email](N)` does (#1886).
+    nonisolated(unsafe) private static let displayRefPattern = /\]\(tabmail:\/\/(email|contact|event|template)\/(\d+)\)/
 
     /// Extract all numeric IDs referenced in text content.
-    /// Pure function — scans for `[Email](N)`, `[Contact](N)`, and `[Event](N)` patterns.
+    /// Pure function — scans for `[Email](N)`, `[Contact](N)`, and `[Event](N)` patterns,
+    /// and their display form `](tabmail://email/N)` (`displayRefPattern`).
     /// Also handles compound IDs like `[Event](cal:evt)` — extracts all numeric parts.
     /// Matches TB's `collectTurnRefs()`.
     static func collectRefs(from text: String) -> Set<Int> {
@@ -389,6 +395,9 @@ actor ChatIdTranslator {
             } else if let id = Int(idPart) {
                 refs.insert(id)
             }
+        }
+        for match in text.matches(of: displayRefPattern) {
+            if let id = Int(match.2) { refs.insert(id) }
         }
         return refs
     }
