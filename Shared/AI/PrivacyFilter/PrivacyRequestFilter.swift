@@ -215,12 +215,11 @@ struct PrivacyRequestFilter {
         var kept = seen.union(absorbed)
         let unsent = Set(addedOriginals.compactMap { map.byOriginal[$0] } + addedSpreads.compactMap { map.bySpread[$0] })
             .subtracting(kept)
-        if !unsent.isEmpty, !sentBefore.isEmpty {
-            let held = searchedValues(in: map).filter { unsent.contains($0.value) }
-            let values = held.map(\.key), holders = held.map(\.value)
-            let index = PrivacyOccurrenceIndex(values)
-            // Links are not searched for, so with no searched value left unsent there is nothing to find.
-            for found in held.isEmpty ? [] : Array(knownValuesFound(in: sentBefore, index: index).joined()) {
+        // The earlier texts are read with the call's own search, as the frozen-prefix check reads them, so the two
+        // cannot disagree; a value kept that the call did not add is never trimmed. Links are not searched for, so with
+        // no searched value left unsent there is nothing to find.
+        if !sentBefore.isEmpty, holders.contains(where: unsent.contains) {
+            for found in knownValuesFound(in: sentBefore, index: index).joined() {
                 switch found {
                 // A kept link holding one of these values keeps the ones its readings hold.
                 case .link(let link):

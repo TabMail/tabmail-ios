@@ -305,13 +305,19 @@ struct PrivacyRequestFilterTests {
         #expect(context.snapshot.bytes == 0)
     }
 
-    /// Scan-only passwords of the longest length, distinct from their first character, whose bytes reach the bound
-    /// exactly: the largest search a call can build. It finishes inside the hostile-input time budget, and the app's
-    /// memory grows less than the budget the PDF reader's isolation test holds it to.
-    @Test func workingMapAtTheBoundStaysInsideTheTimeAndMemoryBudgets() async throws {
+    /// The paths a call at the working map's bound takes: a plain call, a chain's later round (whose keep reads the
+    /// texts sent before it), and an excerpt whose sources hold the load (its dry run and its rewrite).
+    enum BoundPath: CaseIterable { case texts, chainRound, excerpt }
+
+    /// Scan-only passwords of the longest length, each one different (a five-digit number then a rotation of one
+    /// alphabet), whose bytes reach the bound exactly: the largest search a call can build. On each path it finishes
+    /// inside the hostile-input time budget, and the app's heap grows less than the budget the PDF reader's isolation
+    /// test holds it to. The heap reading is process-wide (every malloc zone), so suites running beside this one can
+    /// move it: for a measurement to quote, run this test alone.
+    @Test(arguments: BoundPath.allCases)
+    func workingMapAtTheBoundStaysInsideTheTimeAndMemoryBudgets(path: BoundPath) async throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let filter = try PrivacyRequestFilter(config: config)
-        let context = PrivacyFilterContext(config: config)
         let length = config.detection.password.maximumLength
         let count = config.context.maximumBytes / length
         let alphabet = Array("aB3dE5gH7jK9mN2pQ4sT6vW8yZ")
@@ -321,6 +327,25 @@ struct PrivacyRequestFilterTests {
         let sources = stride(from: 0, to: count, by: 64).map { start in
             passwords[start..<min(start + 64, count)].map { "Password: \($0)" }.joined(separator: "\n")
         }
+        let plain = "Nothing to hide here."
+        let excerpt = "\u{1}Nothing\u{2} to hide here."
+        // Each path's call, on a fresh context; a chain's first round (outside the measurement) sends one text, so
+        // the measured round has texts sent before it.
+        func call(_ load: [String]) throws -> () throws -> [String] {
+            let context = PrivacyFilterContext(config: config)
+            switch path {
+            case .texts:
+                return { try filter.filter(texts: [plain], scanOnly: load, context: context).texts }
+            case .chainRound:
+                var chain = try PrivacyFilterChain(filter: filter, context: context, parts: [.text("Hello there.")])
+                return { try chain.round(toolOutputs: [plain], scanOnly: load).outputs }
+            case .excerpt:
+                let piece = PrivacyRequestFilter.Piece.excerpt(excerpt, sources: [plain] + load,
+                                                                marks: PrivacyExcerptTests.marks, withheld: "")
+                return { try filter.filter(parts: [.pieces([piece])], context: context).filtered.texts }
+            }
+        }
+        let run = try call(sources)
         // Heap in use (the bytes allocated and not freed), sampled every 5 ms, not the process footprint, which also
         // keeps pages the allocator holds after a free.
         let before = HeapPeak.inUse()
@@ -332,9 +357,7 @@ struct PrivacyRequestFilterTests {
             }
         }
         var sent: [String] = []
-        let elapsed = try ContinuousClock().measure {
-            sent = try filter.filter(texts: ["Nothing to hide here."], scanOnly: sources, context: context).texts
-        }
+        let elapsed = try ContinuousClock().measure { sent = try run() }
         sampler.cancel()
         peak.record(HeapPeak.inUse())
         #if DEBUG
@@ -343,16 +366,14 @@ struct PrivacyRequestFilterTests {
         let budget = Duration.seconds(5)
         #endif
         let grown = peak.value > before ? peak.value - before : 0
-        print("working map at the bound: \(count) passwords, \(elapsed), heap in use grew \(grown / 1_048_576) MiB")
-        #expect(sent == ["Nothing to hide here."])
-        #expect(context.snapshot.byOriginal.isEmpty)
+        print("working map at the bound, \(path): \(count) passwords, \(elapsed), heap in use grew \(grown / 1_048_576) MiB")
+        #expect(sent.count == 1 && sent.first?.hasSuffix(" to hide here.") == true, "\(path): sent \(sent)")
         #expect(elapsed < budget)
         #expect(grown < 64 * 1024 * 1024, "heap in use grew \(grown) bytes")
         // The load is at the bound: one password more fails closed.
         let extra = "Password: 99999" + String(passwords.first?.dropFirst(5) ?? "")
-        #expect(throws: PrivacyFilterError.contextBound) {
-            _ = try filter.filter(texts: ["Nothing to hide here."], scanOnly: sources + [extra], context: context)
-        }
+        let past = try call(sources + [extra])
+        #expect(throws: PrivacyFilterError.contextBound) { _ = try past() }
     }
 
     /// The working map is checked against the bound once the first pass has filled it, before the search is built
@@ -855,8 +876,8 @@ struct PrivacyRequestFilterTests {
         #expect(context.snapshot.bytes == 0)
     }
 
-    /// The byte bound filled with long values (4096 of 128 characters): one call on about 100,000 characters, every
-    /// value planted, finishes inside the limit.
+    /// The byte bound filled with long values (the entry bound's count, each `maximumBytes / maximumEntries`
+    /// characters long): one call on about 100,000 characters, every value planted, finishes inside the limit.
     @Test func hostileRequestAtTheByteBoundStaysInsideTheBudget() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         var random = SplitMix64(seed: 0x5EED)
