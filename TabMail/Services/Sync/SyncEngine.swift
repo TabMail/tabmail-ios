@@ -960,12 +960,21 @@ actor SyncEngine {
 
         // 2. Full sync runs on its own schedule (~15 min), regardless of the delta's
         //    success or failure, and in this pass when the change read needs a listing
-        //    (a new or refused bookmark). The account was read before the read, so the
-        //    due time the read wrote is not in `account`: `listingNeeded` carries it.
+        //    (a new or refused bookmark), which `listingNeeded` carries.
         //    A folder a reader tracks gets no window listing in it (ADR-IOS-111); one
         //    message the reader cannot read is re-read on later passes and never fails
         //    the read, so it does not hold back the rest of the account.
-        let timeSinceFullSync = account.lastFullSyncAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        //    `account` was read at the turn start, before the change read. The read
+        //    can make the full sync due by the clock too: its re-drive of an armed
+        //    turnover drops a tracked folder's bookmark, which clears
+        //    `lastFullSyncAt` (`dropChangeBookmark`). So the clock is read from the
+        //    account row as it is after the read, and such a full sync runs in this
+        //    pass, not the next one (#1305).
+        guard let afterRead = try await accountAtTurnStart(accountId) else {
+            BackgroundSyncLogger.logDebug("[Sync] Account \(accountId.prefix(8)) was removed during its change read — skipping the full sync")
+            return hadChanges
+        }
+        let timeSinceFullSync = afterRead.lastFullSyncAt.map { Date().timeIntervalSince($0) } ?? .infinity
         let listingNeeded = changePass?.needsListing ?? false
         // Due by the 15-minute clock, not only by a listing the read needs: such
         // a pass also starts the other-folder run when it ends (#1110).
