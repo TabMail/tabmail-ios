@@ -945,14 +945,8 @@ extension AccountManager {
             if tag != nil, originalAction != userManualTag {
                 BackgroundSyncLogger.logDebug("[ManualTag] Step 4: enqueuing actionRefine original=\(originalAction) userTag=\(userManualTag)")
                 let snapshot = ActionRefineSnapshot(
-                    messageStableId: message.stableId,
-                    accountId: accountId,
-                    subject: subject,
-                    from: from,
-                    summaryBlurb: summaryBlurb,
-                    summaryTodos: summaryTodos,
-                    originalAction: originalAction,
-                    userManualTag: userManualTag
+                    tagged: message, space: account.provider.contentKeySpace,
+                    originalAction: originalAction, userManualTag: userManualTag
                 )
                 await BackfillAIQueue.shared.enqueueActionRefine(snapshot)
                 BackgroundSyncLogger.logDebug("[ManualTag] Step 4: actionRefine enqueued")

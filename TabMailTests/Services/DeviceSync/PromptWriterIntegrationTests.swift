@@ -57,7 +57,7 @@ struct PromptWriterIntegrationTests {
     private func refine(_ service: AIService, _ capture: PromptCapture) async {
         await service.autoUpdateUserPromptOnTag(subject: "Quarterly planning", from: "Sender", summaryBlurb: "Planning notes.",
                                                 summaryTodos: nil, originalAction: "archive", userManualTag: "delete",
-                                                actionCapture: capture)
+                                                actionCapture: capture, emailBody: nil)
     }
 
     @Test("A tag-override refinement persists its rule; one read before another edit is dropped (DS-AI)")

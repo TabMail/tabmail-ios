@@ -93,7 +93,8 @@ extension AIService {
         BackgroundSyncLogger.logAIProcessing("Summary LLM START (body.len=\(bodyText.count))")
         let response: CompletionsResponse
         do {
-            response = try await backend.sendCompletions(request)
+            response = try await backend.sendCompletions(
+                request, privacy: try PrivacyExchange.fresh(.json { AIResponseParser.jsonObject($0) }))
         } catch is AIOffError {
             // AI was turned off while this waited to be sent: end as the check above does.
             BackgroundSyncLogger.logAIProcessing("Summary not sent: AI turned off")
