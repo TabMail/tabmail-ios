@@ -14,6 +14,8 @@ designing anything that compares, stores or searches by an IMAP mod-sequence.
   ADR-IOS-111's amendment 2026-11-18 (#755), item 1, only `SyncEngine.writeListingCounters` (the window
   listing, from its own SELECT) writes `Folder.lastKnownHighestModSeq`; resets clear it through
   `SyncEngine.invalidateListingCounters`. STATUS is a trigger and writes no counter.
+  *Correction (2026-12-11, tabmail-ios #1893):* a listing whose session proved no HIGHESTMODSEQ stores the
+  STATUS value read before it (same UIDVALIDITY) through that writer (`SyncEngine.countersToStore`).
 - **The SELECT modseq is a NIOIMAPCore type.** `Mailbox.Selection.highestModSequence` is
   `ModificationSequenceValue?` from NIOIMAPCore. The app imports only `SwiftMail`, which does not
   re-export NIOIMAPCore (no `@_exported`), and `project.yml` links only the SwiftMail product.

@@ -131,6 +131,8 @@ final class FakeIMAPServer: @unchecked Sendable {
         /// Instead of a tagged answer, these bytes alone: a malformed answer
         /// the client's response parser fails on.
         var malformedAnswer: String? = nil
+        /// When set, the failure matches only while this mailbox is selected.
+        var mailbox: String? = nil
     }
 
     /// One deterministic mailbox reset applied only after the matching
@@ -1282,6 +1284,15 @@ final class FakeIMAPServer: @unchecked Sendable {
         return fds.count
     }
 
+    /// `killConnectionOnNextCommand(containing:)` for a command sent while
+    /// `mailbox` is selected only (a listing's FETCH in one folder).
+    func killConnectionOnNextCommand(containing fragment: String, inMailbox mailbox: String) {
+        withState { state in
+            state.injectedFailureCountdowns[fragment.uppercased(), default: []]
+                .append(InjectedFailure(skip: 0, message: "", killConnection: true, mailbox: mailbox))
+        }
+    }
+
     func killConnectionOnNextCommand(containing fragment: String) {
         withState { state in
             state.injectedFailureCountdowns[fragment.uppercased(), default: []]
@@ -2378,6 +2389,7 @@ final class FakeIMAPServer: @unchecked Sendable {
                     let upper = recordedCommand.uppercased()
                     guard let key = state.injectedFailureCountdowns.keys.sorted().first(where: {
                         upper.contains($0) && !(state.injectedFailureCountdowns[$0] ?? []).isEmpty
+                            && (state.injectedFailureCountdowns[$0]?.first?.mailbox).map { $0 == mailboxAtCommand } ?? true
                     }), var countdowns = state.injectedFailureCountdowns[key]
                     else { return nil }
                     if countdowns[0].skip == 0 {
@@ -2977,6 +2989,9 @@ final class FakeIMAPServer: @unchecked Sendable {
         }
 
         let omitted = withState { $0.statusOmittedAttributesByMailbox[mailbox] ?? [] }
+        // RFC 7162 section 3.1.7: a mailbox without persistent mod-sequences
+        // (SELECT answers NOMODSEQ) reports HIGHESTMODSEQ 0 in STATUS.
+        let noModSeq = withState { $0.noModSeqMailboxes.contains(mailbox) }
         var parts: [String] = []
         for attribute in requested where !omitted.contains(attribute) {
             switch attribute {
@@ -2985,7 +3000,7 @@ final class FakeIMAPServer: @unchecked Sendable {
             case "UNSEEN": parts.append("UNSEEN \(unseen)")
             case "UIDNEXT": parts.append("UIDNEXT \(uidNext)")
             case "UIDVALIDITY": parts.append("UIDVALIDITY \(uidValidity)")
-            case "HIGHESTMODSEQ" where modSeqModel: parts.append("HIGHESTMODSEQ \(highestModSeq)")
+            case "HIGHESTMODSEQ" where modSeqModel: parts.append("HIGHESTMODSEQ \(noModSeq ? 0 : highestModSeq)")
             default: continue // an attribute this fake does not model — never invent one
             }
         }

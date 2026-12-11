@@ -17,8 +17,9 @@ import GRDB
 // is permanent for servers without change tracking.
 //
 // The turnover re-drive: a folder whose UIDVALIDITY reset reaction is armed
-// (`Folder.uidValidityResetPendingAt`) and was interrupted is re-driven by every
-// change pass whose read did not throw, after that read, every armed folder of
+// (`Folder.uidValidityResetPendingAt`), by a change apply (a pass's or an
+// other-folder run slice's, which only arm) or by an interrupted reaction, is
+// driven by every change pass whose read did not throw, after that read, every armed folder of
 // the account (count the predicate, not the call sites: Memory 114), while the
 // read's budget lasts (#1287). A folder the pass does not reach stays armed for
 // a later pass.
@@ -64,8 +65,10 @@ extension SyncEngine {
         let uidNextChanged = lastKnownUidNext == nil || observation.uidNext != lastKnownUidNext
         let countChanged = observation.messageCount != totalCount
         // A HIGHESTMODSEQ the server reports while the last listing stored none
-        // (a listing on a session without CONDSTORE) proves nothing unchanged:
-        // a flag-only change would otherwise stay unseen (#755).
+        // proves nothing unchanged: a flag-only change would otherwise stay
+        // unseen (#755). A listing stores none only when neither its own session
+        // nor a STATUS read before it gave one (`countersToStore`, #1893), so
+        // this lists such a folder once, and that listing stores this value.
         let modSeqChanged = modSeqIndicatesChange(server: observation.highestModSeq, cached: lastKnownHighestModSeq)
             || (knownModSeq(observation.highestModSeq) != nil && knownModSeq(lastKnownHighestModSeq) == nil)
         return uidNextChanged || countChanged || modSeqChanged
@@ -107,8 +110,15 @@ extension SyncEngine {
         if let observed = Self.knownUidValidity(observation.uidValidity).flatMap({ UInt32(exactly: $0) }),
            let stored = Self.knownUidValidity(folder.lastKnownUidValidity).flatMap({ UInt32(exactly: $0) }),
            observed != stored {
-            AccountManager.shared.fireUidValidityChangeHandler(
-                accountId: account.id, folderPath: folder.path, storedValue: stored, observedValue: observed)
+            if otherFolderSlice != nil {
+                // An other-folder run's slice holds the account's turn and must hand it on first: it only
+                // arms, durably, as its tracked folders are armed in `applyChangeSet`. The change pass's
+                // re-drive after its read (`redriveArmedTurnovers`) runs the reaction (ios#1357).
+                _ = await AccountManager.shared.uidValidityResetArmFlag(folderId: folderId)
+            } else {
+                AccountManager.shared.fireUidValidityChangeHandler(
+                    accountId: account.id, folderPath: folder.path, storedValue: stored, observedValue: observed)
+            }
             return .notListed
         }
 
@@ -137,8 +147,11 @@ extension SyncEngine {
         // The listing writes the folder's counters from its own selection, with
         // its rows (`runSyncMessages`); this observation only decided to list.
         // One classifier (`listFolder` → `runListing`): no error escapes it.
+        // The observation's MODSEQ was read before the listing starts: a listing
+        // whose session proves none stores it (`countersToStore`, #1893).
         let outcome = await listFolder(
-            folder, provider: provider, limit: SyncConfig.syncMessageLimit, pass: pass, bound: otherFolderSlice)
+            folder, provider: provider, limit: SyncConfig.syncMessageLimit, pass: pass, bound: otherFolderSlice,
+            statusBefore: StatusModSeq(highestModSeq: observation.highestModSeq, uidValidity: observation.uidValidity))
         try Task.checkCancellation()
         // ADR-IOS-051 phase 2: the live local count against the count of the
         // listing that just ran, never the observation's. A listing that

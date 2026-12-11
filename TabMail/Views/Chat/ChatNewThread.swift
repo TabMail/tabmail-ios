@@ -487,6 +487,15 @@ final class ChatNewThreadModel: Hashable {
             isSavingDraft: isSaving, isSending: false, agentSendFence: ComposeAgentSendFence())
     }
 
+    /// Leaving would write something, or waits for a write: Back saves first, so a refused save
+    /// shows and the user chooses (`ChatNewThreadView.leave`). With nothing to write, leaving is a
+    /// plain close, so the system's back swipes may make it too (`ChatBackSwipeGate`), as after a
+    /// send, when the chat is the next email, empty.
+    var savesBeforeLeaving: Bool {
+        carryGate.outstanding > 0 || inFlight != nil || pushPending
+            || ChatNewDraft.needsSave(current: content, saved: saved, opened: openedContent)
+    }
+
     /// Saves the draft when leaving or going to the background requires it (`needsSave`), after
     /// any picked photo still loading has landed, or when the last version saved on the device
     /// still waits for its push (`pushPending`). One save at a time: a second waits for the first

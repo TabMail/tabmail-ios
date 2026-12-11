@@ -146,7 +146,7 @@ struct ListingCountersTests {
         }
     }
 
-    @Test("A listing that proves no MODSEQ (ENABLE CONDSTORE not acknowledged, or a NOMODSEQ folder) clears the stored one and still lists",
+    @Test("A listing that proves no MODSEQ (ENABLE CONDSTORE not acknowledged, or a NOMODSEQ folder) replaces the stored one and still lists",
           arguments: ["notAcknowledged", "noModSeq"])
     func listingWithoutModSeqClearsIt(_ cause: String) async throws {
         try await E.withWorld("lc-clear-\(cause)", capabilities: Self.condstoreNoReader, serverUIDs: [1], localUIDs: [1]) { w in
@@ -160,7 +160,11 @@ struct ListingCountersTests {
             #expect(listing.listedFolderIds.contains(archiveId))
             let after = try Self.archive(w)
             #expect(after.uids == ["1", "2"], "the listing ran")
-            #expect(after.folder.lastKnownHighestModSeq == nil, "no proven MODSEQ: the stored one is cleared")
+            // No MODSEQ from the listing: never the stale stored one. ENABLE not
+            // acknowledged: the folder list's STATUS MODSEQ from before the
+            // listing (#1893); a NOMODSEQ folder reports none, so none is stored.
+            let expected: Int? = cause == "notAcknowledged" ? w.server.qresyncHighestModSeq(for: Self.archivePath) : nil
+            #expect(after.folder.lastKnownHighestModSeq == expected, "stored MODSEQ \(String(describing: after.folder.lastKnownHighestModSeq))")
             #expect(after.folder.totalCount == 2)
         }
     }
