@@ -116,6 +116,12 @@ actor ChatIdTranslator {
         /// with many searches. Orphan IDs (refCount == 0) are evicted FIFO
         /// when this cap is reached.
         static let maxMappings = 500
+        /// The highest number a saved turn may name and still raise `nextId` at the
+        /// first load (#1886). Real numbers come from this counter, which starts at 1
+        /// and recycles freed numbers, so they stay far below it; a larger number in a
+        /// saved turn's text (a model reply can repeat any digits an email carries)
+        /// would leave the counter no room to allocate.
+        static let maxNamedNumericId = Int(Int32.max)
     }
 
     // Core bidirectional maps
@@ -178,13 +184,6 @@ actor ChatIdTranslator {
     // Lazy-load persisted ID mappings on first use (GRDB v12 chatIdMapping table).
     private var hasLoadedFromDB = false
 
-    /// Only `ChatIdTranslatorLoadCostTests` sets it false (the load before #1886, for its timing).
-    private let countsSavedTurnsAtLoad: Bool
-
-    init(countsSavedTurnsAtLoad: Bool = true) {
-        self.countsSavedTurnsAtLoad = countsSavedTurnsAtLoad
-    }
-
     /// Load persisted ID mappings from GRDB. Called lazily on first `toNumericId` access.
     /// Synchronous GRDB read — safe inside actor isolation.
     ///
@@ -201,10 +200,9 @@ actor ChatIdTranslator {
         guard !hasLoadedFromDB else { return }
         hasLoadedFromDB = true
         do {
-            let countsSavedTurns = countsSavedTurnsAtLoad
             let (rows, savedTurns) = try AppDatabase.dbPool.read { db in
                 (try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping"),
-                 try countsSavedTurns ? ChatTurn.fetchAll(db) : [])
+                 try ChatTurn.fetchAll(db))
             }
             for row in rows {
                 let numericId: Int = row["numericId"]
@@ -214,7 +212,7 @@ actor ChatIdTranslator {
                 nextId = max(nextId, numericId + 1)
             }
             refCounts = Self.countRefs(in: savedTurns)
-            if let highestNamed = refCounts.keys.max(), highestNamed < Int.max {
+            if let highestNamed = refCounts.keys.filter({ $0 <= Config.maxNamedNumericId }).max() {
                 nextId = max(nextId, highestNamed + 1)
             }
             if !idMap.isEmpty || !refCounts.isEmpty {

@@ -14,7 +14,7 @@ import GRDB
 /// `createIsolated()` translator is the relaunch: it loads from the database on
 /// its first use, with nothing carried over in memory.
 ///
-/// `.processGlobalState`: both tests write the shared `chatIdMapping` and
+/// `.processGlobalState`: the tests write the shared `chatIdMapping` and
 /// `chatTurn` tables and depend on which numbers are the highest stored.
 @Suite("ChatIdTranslator numbers named by saved turns across a relaunch", .processGlobalState)
 struct ChatIdTranslatorRelaunchTests {
@@ -67,6 +67,10 @@ struct ChatIdTranslatorRelaunchTests {
         let next = await relaunched.toNumericId(newRealId)
 
         #expect(next != lowest && next != highest, "a new link received a number a saved turn names: \(next)")
+        // The sweep ran: an unnamed stored number was freed.
+        let unnamed = numbers[1]
+        let unnamedRow = try await storedRealId(unnamed)
+        #expect(unnamedRow == nil || next == unnamed, "the first new link ran no orphan sweep (number \(unnamed) kept)")
         for named in [lowest, highest] {
             let row = try await storedRealId(named)
             #expect(row == stored[named], "the stored row of named number \(named) was freed or rewritten: \(String(describing: row))")
@@ -107,10 +111,81 @@ struct ChatIdTranslatorRelaunchTests {
 
         #expect(next != live, "the saved turn's number \(live) was handed to another email after a relaunch")
         let resolved = await relaunched.toRealId(live)
-        #expect(resolved != newRealId, "the saved turn's link now opens the new email")
+        #expect(resolved == nil, "the saved turn's link opens an email after its folder reset: \(String(describing: resolved))")
 
         try await AppDatabase.dbPool.write { db in
             try db.execute(sql: "DELETE FROM chatIdMapping WHERE numericId IN (?, ?)", arguments: [live, next])
+            _ = try ChatTurn.deleteOne(db, key: turn.id)
+        }
+    }
+
+    /// Two saved turns name the same number. After a relaunch, evicting the older
+    /// turn must keep the number (the newer still names it); evicting both frees it.
+    @Test("After a relaunch, a number two saved turns name survives the eviction of one of them")
+    func aNumberTwoTurnsNameSurvivesOneEviction() async throws {
+        let accountId = "acct-relaunch-twice-\(UUID().uuidString)"
+        let realId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "12")
+        let named = try await AppDatabase.dbPool.write { db -> Int in
+            let top = try Int.fetchOne(db, sql: "SELECT MAX(numericId) FROM chatIdMapping") ?? 0
+            try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (?, ?)", arguments: [top + 1, realId])
+            return top + 1
+        }
+        let olderTurn = savedTurn(naming: [named]), newerTurn = savedTurn(naming: [named])
+        try await AppDatabase.dbPool.write { db in
+            try olderTurn.insert(db)
+            try newerTurn.insert(db)
+        }
+
+        let relaunched = ChatIdTranslator.createIsolated()
+        let loaded = await relaunched.toRealId(named)
+        #expect(loaded == realId, "setup: the stored number opens its email after the relaunch")
+        await relaunched.cleanupEvictedIds(evictedTurns: [olderTurn])
+
+        let keptRow = try await storedRealId(named)
+        let keptResolved = await relaunched.toRealId(named)
+        #expect(keptRow == realId, "evicting one of two turns freed the number the other still names")
+        #expect(keptResolved == realId)
+        let otherRealId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "13")
+        let next = await relaunched.toNumericId(otherRealId)
+        #expect(next != named, "a new link received the number a saved turn still names")
+
+        // The other side: once no saved turn names it, eviction frees it.
+        await relaunched.cleanupEvictedIds(evictedTurns: [newerTurn])
+        let freedRow = try await storedRealId(named)
+        let freedResolved = await relaunched.toRealId(named)
+        #expect(freedRow == nil, "the number stayed stored after the last turn naming it was evicted")
+        #expect(freedResolved == nil)
+
+        try await AppDatabase.dbPool.write { db in
+            try db.execute(sql: "DELETE FROM chatIdMapping WHERE numericId IN (?, ?)", arguments: [named, next])
+            _ = try ChatTurn.deleteOne(db, key: olderTurn.id)
+            _ = try ChatTurn.deleteOne(db, key: newerTurn.id)
+        }
+    }
+
+    /// A saved turn's text can name any digits (a model reply may repeat a number an
+    /// email carries). Numbers above `Config.maxNamedNumericId` must not move the
+    /// counter, or it has no room to allocate; a real named number still does.
+    @Test("After a relaunch, a huge number in a saved turn does not stop new links; a real named number still raises the counter")
+    func aHugeNamedNumberLeavesTheCounterRoom() async throws {
+        let accountId = "acct-relaunch-huge-\(UUID().uuidString)"
+        let small = try await AppDatabase.dbPool.read { db in
+            (try Int.fetchOne(db, sql: "SELECT MAX(numericId) FROM chatIdMapping") ?? 0) + 1_000
+        }
+        let turn = savedTurn(naming: [Int.max, Int.max - 1, ChatIdTranslator.Config.maxNamedNumericId + 1, small])
+        try await AppDatabase.dbPool.write { db in try turn.insert(db) }
+
+        let relaunched = ChatIdTranslator.createIsolated()
+        let first = await relaunched.toNumericId(MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "1"))
+        let second = await relaunched.toNumericId(MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "2"))
+
+        #expect(first > small, "the named number \(small) did not raise the counter: first new link \(first)")
+        #expect(first <= ChatIdTranslator.Config.maxNamedNumericId && second <= ChatIdTranslator.Config.maxNamedNumericId,
+                "a number above the ceiling moved the counter: \(first), \(second)")
+        #expect(second != first)
+
+        try await AppDatabase.dbPool.write { db in
+            try db.execute(sql: "DELETE FROM chatIdMapping WHERE numericId IN (?, ?)", arguments: [first, second])
             _ = try ChatTurn.deleteOne(db, key: turn.id)
         }
     }

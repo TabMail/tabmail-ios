@@ -8,14 +8,17 @@ import GRDB
 import Testing
 @testable import TabMail
 
-/// What counting the saved turns at the translator's first load costs (#1886): the
-/// first load and the first assistant reply after a relaunch, before (the load
-/// reads the stored numbers only) against after (it also reads and counts the saved
-/// turns), old and new interleaved on fresh translators. Two states: chat history at
-/// its cap (`ChatStore.maxExchanges` x 2 turns, `maxExchanges` x `charsPerExchange`
-/// characters) with a full map (`ChatIdTranslator.Config.maxMappings` numbers), and a
-/// typical one. Runs only when the test runner sets `TABMAIL_DB_PROOF_DIR`; writes
-/// `<dir>/ios-1886/report.txt`. The same test runs in a Debug and a Release build.
+/// What counting the saved turns at the translator's first load costs (#1886), in
+/// three timings on the same seeded database, interleaved: the load before #1886
+/// (the stored numbers read and mapped, as the old load did), the work #1886 adds
+/// (the saved turns read and counted: `ChatTurn.fetchAll` and
+/// `ChatIdTranslator.countRefs(in:)`), and the translator's real first load and
+/// first assistant reply on a fresh translator. Two states: chat history at its cap
+/// (`ChatStore.maxExchanges` x 2 turns, `maxExchanges` x `charsPerExchange`
+/// characters) with a full map (`ChatIdTranslator.Config.maxMappings` numbers), and
+/// a typical one. Runs only when the test runner sets `TABMAIL_DB_PROOF_DIR`; writes
+/// `<dir>/ios-1886/report-debug.txt` or `report-release.txt`. The same test runs in
+/// a Debug and a Release build.
 @Suite("ChatIdTranslator first-load cost with saved-turn counting", .serialized, .processGlobalState,
        .enabled(if: DBProof.outputDirectory != nil))
 struct ChatIdTranslatorLoadCostTests {
@@ -78,7 +81,10 @@ struct ChatIdTranslatorLoadCostTests {
         return result == KERN_SUCCESS ? Int64(info.phys_footprint) : -1
     }
 
-    struct Run { var loadMs: [Double] = []; var replyMs: [Double] = []; var bytes: [Int64] = [] }
+    struct Run {
+        var oldLoadMs: [Double] = []; var addedMs: [Double] = []; var loadMs: [Double] = []; var replyMs: [Double] = []
+        var addedBytes: [Int64] = []; var loadBytes: [Int64] = []
+    }
 
     static func median<T: Comparable>(_ values: [T]) -> T? {
         let sorted = values.sorted()
@@ -99,44 +105,59 @@ struct ChatIdTranslatorLoadCostTests {
         #else
         let build = "Release"
         #endif
-        var lines = ["ChatIdTranslator first load, before (stored numbers only) against after (plus the saved turns' counts)",
-                     "Build: \(build). \(Self.repeats) runs each, old and new interleaved, each on a fresh translator.", ""]
+        var lines = ["ChatIdTranslator first load: the load before #1886, the work #1886 adds, and the real first load",
+                     "Build: \(build). \(Self.repeats) runs each after one warm-up, interleaved; the real load and reply each on a fresh translator.", ""]
         let reply = "I found these: [Email](1), [Email](2) and [Email](3). The second one asks about [Email](4)."
         for state in Self.states {
             let (pool, tmp, previous) = try FolderEpochTestFixture.makeAppDB()
             defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: tmp) }
             try Self.seed(state, pool: pool)
-            var runs: [Bool: Run] = [false: Run(), true: Run()]
+            var run = Run()
             let clock = ContinuousClock()
             for index in 0..<(Self.repeats + 1) {
-                for counts in [false, true] {
-                    let loader = ChatIdTranslator(countsSavedTurnsAtLoad: counts)
-                    let before = Self.footprint()
-                    let loadStart = clock.now
-                    _ = await loader.toRealId(1)
-                    let load = loadStart.duration(to: clock.now)
-                    let after = Self.footprint()
-                    let replier = ChatIdTranslator(countsSavedTurnsAtLoad: counts)
-                    let renderStart = clock.now
-                    _ = await replier.processResponseForDisplay(reply)
-                    let render = renderStart.duration(to: clock.now)
-                    let stats = await loader.getStats()
-                    #expect(stats.mappings == state.mappings)
-                    if counts { #expect(stats.refCounted > 0, "the new load counted nothing") }
-                    guard index > 0 else { continue }  // warm-up
-                    runs[counts]?.loadMs.append(Self.ms(load))
-                    runs[counts]?.replyMs.append(Self.ms(render))
-                    runs[counts]?.bytes.append(after - before)
+                // The load before #1886: the stored numbers, read and mapped.
+                let oldStart = clock.now
+                let rows = try await pool.read { db in try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping") }
+                var idMap: [Int: String] = [:], reverseMap: [String: Int] = [:], nextId = 1
+                for row in rows {
+                    let numericId: Int = row["numericId"], realId: String = row["realId"]
+                    idMap[numericId] = realId; reverseMap[realId] = numericId; nextId = max(nextId, numericId + 1)
                 }
+                let oldLoad = oldStart.duration(to: clock.now)
+                #expect(idMap.count == state.mappings && reverseMap.count == state.mappings && nextId == state.mappings + 1)
+                // The work #1886 adds: the saved turns, read and counted.
+                let addedBefore = Self.footprint()
+                let addedStart = clock.now
+                let turns = try await pool.read { db in try ChatTurn.fetchAll(db) }
+                let counts = ChatIdTranslator.countRefs(in: turns)
+                let added = addedStart.duration(to: clock.now)
+                let addedAfter = Self.footprint()
+                #expect(turns.count == state.turns && !counts.isEmpty, "the saved turns were not read or counted")
+                // The real first load and first reply, each on a fresh translator.
+                let loader = ChatIdTranslator()
+                let loadBefore = Self.footprint()
+                let loadStart = clock.now
+                _ = await loader.toRealId(1)
+                let load = loadStart.duration(to: clock.now)
+                let loadAfter = Self.footprint()
+                let replier = ChatIdTranslator()
+                let replyStart = clock.now
+                _ = await replier.processResponseForDisplay(reply)
+                let render = replyStart.duration(to: clock.now)
+                let stats = await loader.getStats()
+                #expect(stats.mappings == state.mappings && stats.refCounted == counts.count)
+                guard index > 0 else { continue }  // warm-up
+                run.oldLoadMs.append(Self.ms(oldLoad)); run.addedMs.append(Self.ms(added))
+                run.loadMs.append(Self.ms(load)); run.replyMs.append(Self.ms(render))
+                run.addedBytes.append(addedAfter - addedBefore); run.loadBytes.append(loadAfter - loadBefore)
             }
             func fmt(_ v: Double?) -> String { v.map { String(format: "%.3f ms", $0) } ?? "-" }
-            lines.append("\(state.name): \(state.turns) turns, \(state.chars) chars, \(state.mappings) stored numbers")
-            for (label, key) in [("first load", \Run.loadMs), ("first reply", \Run.replyMs)] {
-                let old = Self.median(runs[false]?[keyPath: key] ?? []), new = Self.median(runs[true]?[keyPath: key] ?? [])
-                lines.append("  \(label): before \(fmt(old)), after \(fmt(new)), after - before \(fmt(new.flatMap { n in old.map { n - $0 } }))")
-            }
-            let oldBytes = Self.median(runs[false]?.bytes ?? []) ?? -1, newBytes = Self.median(runs[true]?.bytes ?? []) ?? -1
-            lines.append("  footprint growth over the first load (median): before \(oldBytes) bytes, after \(newBytes) bytes")
+            lines.append("\(state.name): \(state.turns) turns, \(state.chars) chars, \(state.mappings) stored numbers (medians)")
+            lines.append("  load before #1886 (stored numbers read and mapped): \(fmt(Self.median(run.oldLoadMs)))")
+            lines.append("  work #1886 adds (saved turns read and counted): \(fmt(Self.median(run.addedMs)))")
+            lines.append("  first load now (fresh translator): \(fmt(Self.median(run.loadMs)))")
+            lines.append("  first reply now (fresh translator, includes its load): \(fmt(Self.median(run.replyMs)))")
+            lines.append("  footprint growth: over the added work \(Self.median(run.addedBytes) ?? -1) bytes, over the first load \(Self.median(run.loadBytes) ?? -1) bytes")
             lines.append("")
         }
         let report = lines.joined(separator: "\n")
