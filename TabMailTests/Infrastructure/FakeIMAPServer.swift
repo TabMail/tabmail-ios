@@ -2977,6 +2977,9 @@ final class FakeIMAPServer: @unchecked Sendable {
         }
 
         let omitted = withState { $0.statusOmittedAttributesByMailbox[mailbox] ?? [] }
+        // RFC 7162 section 3.1.6: a mailbox without persistent mod-sequences
+        // (SELECT answers NOMODSEQ) reports HIGHESTMODSEQ 0 in STATUS.
+        let noModSeq = withState { $0.noModSeqMailboxes.contains(mailbox) }
         var parts: [String] = []
         for attribute in requested where !omitted.contains(attribute) {
             switch attribute {
@@ -2985,7 +2988,7 @@ final class FakeIMAPServer: @unchecked Sendable {
             case "UNSEEN": parts.append("UNSEEN \(unseen)")
             case "UIDNEXT": parts.append("UIDNEXT \(uidNext)")
             case "UIDVALIDITY": parts.append("UIDVALIDITY \(uidValidity)")
-            case "HIGHESTMODSEQ" where modSeqModel: parts.append("HIGHESTMODSEQ \(highestModSeq)")
+            case "HIGHESTMODSEQ" where modSeqModel: parts.append("HIGHESTMODSEQ \(noModSeq ? 0 : highestModSeq)")
             default: continue // an attribute this fake does not model — never invent one
             }
         }
