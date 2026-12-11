@@ -22,17 +22,25 @@ import GRDB
 struct ChatIdTranslatorRelaunchTests {
 
     /// How a saved turn names a number: `raw` as the model wrote it, `display` as an
-    /// expired session's turn holds it.
-    static let forms = ["raw", "display"]
+    /// expired session's turn holds it, and `shorthand` as a live session's turn is
+    /// saved when the model wrote `unique_id: N`: the raw text, which no link
+    /// pattern reads, with the chip only in `renderedContent`.
+    static let forms = ["raw", "display", "shorthand"]
 
     /// An assistant turn of an email's chat whose text names `numbers`.
     private func savedTurn(naming numbers: [Int], form: String = "raw") -> ChatTurn {
-        let text = numbers.map { form == "display" ? "[📧 Quarterly plan](tabmail://email/\($0))" : "[Email](\($0))" }
-            .joined(separator: " and ")
+        func joined(_ each: (Int) -> String) -> String { numbers.map(each).joined(separator: " and ") }
+        let chips = joined { "[📧 Quarterly plan](tabmail://email/\($0))" }
+        let text: String, rendered: String?
+        switch form {
+        case "display": (text, rendered) = (chips, nil)
+        case "shorthand": (text, rendered) = (joined { "unique_id: \($0)" }, "See \(chips).")
+        default: (text, rendered) = (joined { "[Email](\($0))" }, nil)
+        }
         return ChatTurn(
             id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000,
             role: "assistant", content: "See \(text).", userMessage: nil, type: "normal",
-            chars: text.count, renderedContent: nil, sessionId: "email:relaunch-\(UUID().uuidString)",
+            chars: text.count, renderedContent: rendered, sessionId: "email:relaunch-\(UUID().uuidString)",
             remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil)
     }
 
