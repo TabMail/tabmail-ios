@@ -23,7 +23,8 @@ import XCTest
 ///  - A bubble's card (its email alone, ios#1742) closes on a sideways drag either way, back to the
 ///    chat; a short, slow one leaves it open.
 ///  - The new email's chat, which draws its own Back: with nothing to save (keyboard up or not) both
-///    system swipes leave; with unsaved words neither does, and the words stay (ios#1891).
+///    system swipes leave; with unsaved words neither does, and the words stay; in a plain stack and
+///    in the inbox's collapsed split view (ios#1891).
 /// "Went back" is read from the screen: the fixture's list shows again and the chat is gone.
 @MainActor
 final class ChatSwipeUITests: XCTestCase {
@@ -186,6 +187,35 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertTrue(field.exists && showsWords("Draft words", in: app), "the chat and its words are still there")
     }
 
+    /// The same three in the inbox's host: a collapsed split view whose content column pushes the
+    /// new email's chat, as the compose button does in the app.
+    func testNewEmailInTheSplitViewWithNothingToSaveEdgeSwipeGoesBack() {
+        let app = launchIntoNewEmail(inSplit: true)
+        dragFromEdge(atY: app.frame.height * 0.45, in: app)
+        XCTAssertTrue(newEmailWentBack(app), "in the split view, an edge swipe on the empty new email goes back")
+    }
+
+    func testNewEmailInTheSplitViewWithNothingToSaveWholeScreenSwipeGoesBack() {
+        let app = launchIntoNewEmail(inSplit: true)
+        app.swipeRight(velocity: .fast)
+        XCTAssertTrue(newEmailWentBack(app), "in the split view, a mid-screen swipe on the empty new email goes back")
+    }
+
+    func testNewEmailInTheSplitViewWithUnsavedWordsSwipesStay() {
+        let app = launchIntoNewEmail(inSplit: true)
+        let field = newEmailField(app)
+        field.tap()
+        field.typeText("Draft words")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "control: the keyboard is down")
+        XCTAssertTrue(showsWords("Draft words", in: app), "control: the field shows the words")
+        dragFromEdge(atY: app.frame.height * 0.45, in: app)
+        XCTAssertFalse(app.buttons[Self.openNewEmail].waitForExistence(timeout: 3), "in the split view, an edge swipe with unsaved words stays")
+        app.swipeRight(velocity: .fast)
+        XCTAssertFalse(app.buttons[Self.openNewEmail].waitForExistence(timeout: 3), "in the split view, a mid-screen swipe with unsaved words stays")
+        XCTAssertTrue(field.exists && showsWords("Draft words", in: app), "the chat and its words are still there")
+    }
+
     /// Control: the same mid-screen swipe goes back from a screen with the system Back.
     func testPlainScreenWholeScreenSwipeGoesBack() {
         let app = launchFixture(["--chat-swipe-new-email"])
@@ -206,8 +236,13 @@ final class ChatSwipeUITests: XCTestCase {
         return app
     }
 
-    private func launchIntoNewEmail() -> XCUIApplication {
-        let app = launchFixture(["--chat-swipe-new-email"])
+    private func launchIntoNewEmail(inSplit: Bool = false) -> XCUIApplication {
+        let app = launchFixture(["--chat-swipe-new-email"] + (inSplit ? ["--chat-swipe-in-split"] : []))
+        if inSplit {
+            let inbox = app.descendants(matching: .any)["Fixture inbox"].firstMatch
+            XCTAssertTrue(inbox.waitForExistence(timeout: 20), "control: the split view shows its sidebar first")
+            inbox.tap()
+        }
         XCTAssertTrue(app.buttons[Self.openNewEmail].waitForExistence(timeout: 20))
         app.buttons[Self.openNewEmail].tap()
         XCTAssertTrue(newEmailField(app).waitForExistence(timeout: 10), "control: the new email's chat is open")

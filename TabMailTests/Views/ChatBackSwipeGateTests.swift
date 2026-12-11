@@ -122,7 +122,7 @@ struct ChatBackSwipeGateTests {
         }
     }
 
-    @Test("Every question but whether to start goes to the swipe's own delegate, and the gate claims no answer that delegate lacks")
+    @Test("Every declared question but whether to start goes to the swipe's own delegate, and the gate claims no answer that delegate lacks")
     func gateForwardsTheOtherQuestions() throws {
         let (nav, window) = try Self.stack(depth: 2)
         defer { window.isHidden = true }
