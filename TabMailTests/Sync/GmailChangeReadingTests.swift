@@ -736,9 +736,10 @@ struct GmailChangeReadingTests {
     }
 
     /// Offline: the refusal is applied, then the re-read and its retry both lose
-    /// the connection, so nothing is read and nothing is listed. The pass must
-    /// fail rather than report success, still mark only one lapse, and leave the
-    /// account to list and store a bookmark on the next pass.
+    /// the connection, and so does every listing (the full sync the refusal made
+    /// due runs in the same pass, #1305), so nothing is read and nothing is
+    /// listed. The pass must fail rather than report success, still mark only one
+    /// lapse, and leave the account to list and store a bookmark on the next pass.
     @Test("a pass whose reads both lose the connection after a refusal fails, marks ONE lapse, and the next pass lists and stores a bookmark")
     func refusalThenOfflineFailsThePass() async throws {
         try await Pins.withWorld(seeds: [
@@ -751,11 +752,13 @@ struct GmailChangeReadingTests {
             w.server.applyLabelChange(providerMessageId: "offline-lapse", add: ["STARRED"])
             w.server.expireHistory()
             w.server.failNextProfile(transport: .networkConnectionLost, times: 2)
+            w.server.failListings(transport: .networkConnectionLost)
             let historyBefore = w.historyRequestCount()
             #expect(try w.account().lastFullSyncAt != nil, "precondition: the full sync is not due by time")
             await #expect(throws: (any Error).self, "a pass that read and listed nothing must fail") {
                 try await Self.foregroundPassThenBackfill(w, fullSyncDue: false)
             }
+            w.server.clearListingFailures()
 
             #expect(w.server.profileFailuresServedCount() == 2, "precondition: the re-read and its retry both lost the connection")
             #expect(w.historyRequestCount() - historyBefore == 1, "the retry read the refused bookmark's history again")
@@ -769,6 +772,29 @@ struct GmailChangeReadingTests {
             try await Self.foregroundPassThenBackfill(w, fullSyncDue: false)
             #expect(try w.account().lastHistoryId == w.server.currentHistoryId(), "the next pass stores a bookmark")
             #expect(try w.row("offline-lapse", in: w.inbox)?.isFlagged == true, "the change behind the refusal lands")
+        }
+    }
+
+    /// The re-read after a refusal and its retry lose the connection, but the
+    /// listings still answer: the full sync the refusal made due runs in the same
+    /// pass (#1305), so the change behind the refusal lands now, the pass
+    /// succeeds, and the full sync is stamped.
+    @Test("a refusal whose re-read loses the connection runs the full sync it made due in the same pass, and the change lands")
+    func refusalThenLostReReadListsInTheSamePass() async throws {
+        try await Pins.withWorld(seeds: [
+            Pins.seed("same-pass", labels: ["INBOX"], date: Pins.daysAgo(40)),
+        ]) { w in
+            try await Self.foregroundPassThenBackfill(w, fullSyncDue: true)
+
+            w.server.applyLabelChange(providerMessageId: "same-pass", add: ["STARRED"])
+            w.server.expireHistory()
+            w.server.failNextProfile(transport: .networkConnectionLost, times: 2)
+            #expect(try w.account().lastFullSyncAt != nil, "precondition: the full sync is not due by time")
+            try await Self.foregroundPassThenBackfill(w, fullSyncDue: false)
+
+            #expect(w.server.profileFailuresServedCount() == 2, "precondition: the re-read and its retry both lost the connection")
+            #expect(try w.account().lastFullSyncAt != nil, "the same pass ran and stamped the full sync")
+            #expect(try w.row("same-pass", in: w.inbox)?.isFlagged == true, "the change behind the refusal lands in the same pass")
         }
     }
 
