@@ -188,8 +188,9 @@ extension IMAPProvider {
     ///   folder (bookmark held, not owed a check) whose bookmark has this epoch
     ///   it is the bookmark's MODSEQ; otherwise it is the HIGHESTMODSEQ the
     ///   folder's last proven listing stored (`Folder.lastKnownHighestModSeq`,
-    ///   written only by `SyncEngine.writeListingCounters`; STATUS is a trigger
-    ///   and never writes it), nil on a server or session without CONDSTORE.
+    ///   written only by `SyncEngine.writeListingCounters`: the listing's own, or,
+    ///   when its session proved none, the STATUS value read before it, #1893),
+    ///   nil on a server without CONDSTORE or for a NOMODSEQ mailbox.
     /// - The decision is the same on every network, battery level and power mode:
     ///   a scan is cheap and always runs; only downloads wait (#1063).
     /// - `isTracked`: the folder's change bookmark covers it (ADR-IOS-111). Its

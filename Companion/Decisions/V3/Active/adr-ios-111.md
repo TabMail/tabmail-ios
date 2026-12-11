@@ -932,6 +932,10 @@ its own SELECT.
    whole-record `insert`/`update`/`save` cannot write them (an insert takes the table defaults); only the
    writer's column-scoped UPDATE does. Seeds (demo, screenshot, preview, test fixtures) write counts
    through the same writer. Fence: `FolderRoleTests.wholeRecordSaveNeverWritesTheListingCounters`.
+   *Amended 2026-12-11 (#1893):* a listing whose session proved no HIGHESTMODSEQ (a server that does not
+   acknowledge ENABLE CONDSTORE) stores the STATUS HIGHESTMODSEQ read before it under the same UIDVALIDITY
+   (`SyncEngine.countersToStore`), through the same writer; STATUS by itself still writes nothing. A change
+   during the listing raises the server's value, so the folder is listed again.
 2. **The listing's MODSEQ.** The listing's connection decides CONDSTORE once per session
    (`IMAPProvider.negotiateListingCondStore`): with ENABLE, only an acknowledged `ENABLE CONDSTORE`; without
    ENABLE, CONDSTORE if advertised. The decision belongs to the pooled connection and goes with it. With

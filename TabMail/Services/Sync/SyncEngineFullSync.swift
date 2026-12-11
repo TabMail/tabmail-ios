@@ -3043,15 +3043,6 @@ extension SyncEngine {
         try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?", arguments: [state.encoded, folderId])
     }
 
-    /// Write one folder's counters from the listing that observed them: the
-    /// one writer of `totalCount`, `lastKnownUidNext` and `lastKnownHighestModSeq`
-    /// (the change apply never writes them: a bookmark carries its own). A
-    /// listing that proved no HIGHESTMODSEQ (CONDSTORE not on its connection, or
-    /// NOMODSEQ) stores the one STATUS reported before it started under its own
-    /// UIDVALIDITY (`countersToStore`, #1893), else clears the stored one, so the
-    /// MODSEQ skip never fires on a value from before the listing's evidence. The three are one tuple from one selection: an
-    /// unreported UIDNEXT clears the stored one too, so a later STATUS never
-    /// matches a mix of two listings' values.
     /// The counters a proven listing stores (#1893): its own selection's, except
     /// that a selection which proved no HIGHESTMODSEQ (CONDSTORE not on the
     /// listing's session) takes the one STATUS reported before the listing
@@ -3072,6 +3063,14 @@ extension SyncEngine {
                                highestModSeq: statusBefore.highestModSeq)
     }
 
+    /// Write one folder's counters from the listing that observed them: the
+    /// one writer of `totalCount`, `lastKnownUidNext` and `lastKnownHighestModSeq`
+    /// (the change apply never writes them: a bookmark carries its own).
+    /// `counters` comes through `countersToStore`: a listing that proved no
+    /// HIGHESTMODSEQ carries the STATUS value read before it under its own
+    /// UIDVALIDITY, else none, and none clears the stored one. The three are one
+    /// tuple from one listing: an unreported UIDNEXT clears the stored one too,
+    /// so a later STATUS never matches a mix of two listings' values.
     nonisolated static func writeListingCounters(_ counters: ListingCounters, folderId: String, db: Database) throws {
         _ = try Folder.filter(Column("id") == folderId).updateAll(db, [
             Column("totalCount").set(to: counters.messageCount),
