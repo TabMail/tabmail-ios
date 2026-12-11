@@ -812,6 +812,32 @@ struct GmailChangeReadingTests {
         }
     }
 
+    /// The re-read after a refusal and its retry lose the connection, and the
+    /// same-pass full sync lists the Inbox but loses the label folder's listing:
+    /// mail was read, so the pass succeeds and stamps `lastSyncedAt`, while the
+    /// dropped folder keeps the full sync due (#1897).
+    @Test("a failed re-read whose full sync lists the Inbox but drops a label succeeds, stamps lastSyncedAt, and keeps the full sync due")
+    func refusalThenLostReReadWithADroppedLabelSucceeds() async throws {
+        try await Pins.withWorld(seeds: [
+            Pins.seed("dropped-label", labels: ["INBOX", Pins.userLabelId], date: Pins.daysAgo(1)),
+        ]) { w in
+            try await Self.foregroundPassThenBackfill(w, fullSyncDue: true)
+
+            w.server.applyLabelChange(providerMessageId: "dropped-label", add: ["STARRED"])
+            w.server.expireHistory()
+            w.server.failNextProfile(transport: .networkConnectionLost, times: 2)
+            w.server.failListings(transport: .networkConnectionLost, label: Pins.userLabelId)
+            let syncedBefore = try Self.backdateLastSyncedAt(w)
+            try await Self.foregroundPassThenBackfill(w, fullSyncDue: false)
+            w.server.clearListingFailures()
+
+            #expect(w.server.profileFailuresServedCount() == 2, "precondition: the re-read and its retry both lost the connection")
+            #expect(w.server.listingFailuresServedCount() > 0, "precondition: the label's window listing lost the connection")
+            #expect(try w.account().lastSyncedAt.map { $0 > syncedBefore } == true, "a full sync that listed a folder stamps lastSyncedAt")
+            #expect(try w.account().lastFullSyncAt == nil, "the dropped label keeps the full sync due")
+        }
+    }
+
     /// The background twin: its retry must start from the account row too.
     @Test("a background pass whose re-read after a refusal loses the connection marks ONE lapse and reads the history once")
     func backgroundRefusalThenLostConnectionMarksOneLapse() async throws {
