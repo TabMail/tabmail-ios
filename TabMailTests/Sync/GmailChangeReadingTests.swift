@@ -735,6 +735,16 @@ struct GmailChangeReadingTests {
         }
     }
 
+    /// Moves the account's `lastSyncedAt` an hour back and returns it as stored, so
+    /// a pass's own stamp (or its absence) can be told apart.
+    private static func backdateLastSyncedAt(_ w: Pins.World) throws -> Date {
+        let backdated = Date().addingTimeInterval(-3600)
+        try w.pool.write { db in
+            _ = try Account.filter(Column("id") == w.accountId).updateAll(db, Column("lastSyncedAt").set(to: backdated))
+        }
+        return try #require(try w.account().lastSyncedAt, "the stamp was stored")
+    }
+
     /// Offline: the refusal is applied, then the re-read and its retry both lose
     /// the connection, and so does every listing (the full sync the refusal made
     /// due runs in the same pass, #1305), so nothing is read and nothing is
@@ -754,11 +764,13 @@ struct GmailChangeReadingTests {
             w.server.failNextProfile(transport: .networkConnectionLost, times: 2)
             w.server.failListings(transport: .networkConnectionLost)
             let historyBefore = w.historyRequestCount()
+            let syncedBefore = try Self.backdateLastSyncedAt(w)
             #expect(try w.account().lastFullSyncAt != nil, "precondition: the full sync is not due by time")
             await #expect(throws: (any Error).self, "a pass that read and listed nothing must fail") {
                 try await Self.foregroundPassThenBackfill(w, fullSyncDue: false)
             }
             w.server.clearListingFailures()
+            #expect(try w.account().lastSyncedAt == syncedBefore, "a full sync that listed nothing stamps no lastSyncedAt")
 
             #expect(w.server.profileFailuresServedCount() == 2, "precondition: the re-read and its retry both lost the connection")
             #expect(w.historyRequestCount() - historyBefore == 1, "the retry read the refused bookmark's history again")
@@ -789,11 +801,13 @@ struct GmailChangeReadingTests {
             w.server.applyLabelChange(providerMessageId: "same-pass", add: ["STARRED"])
             w.server.expireHistory()
             w.server.failNextProfile(transport: .networkConnectionLost, times: 2)
+            let syncedBefore = try Self.backdateLastSyncedAt(w)
             #expect(try w.account().lastFullSyncAt != nil, "precondition: the full sync is not due by time")
             try await Self.foregroundPassThenBackfill(w, fullSyncDue: false)
 
             #expect(w.server.profileFailuresServedCount() == 2, "precondition: the re-read and its retry both lost the connection")
             #expect(try w.account().lastFullSyncAt != nil, "the same pass ran and stamped the full sync")
+            #expect(try w.account().lastSyncedAt.map { $0 > syncedBefore } == true, "a full sync that listed a folder stamps lastSyncedAt")
             #expect(try w.row("same-pass", in: w.inbox)?.isFlagged == true, "the change behind the refusal lands in the same pass")
         }
     }
