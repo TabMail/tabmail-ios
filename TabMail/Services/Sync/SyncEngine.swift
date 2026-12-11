@@ -1033,9 +1033,10 @@ actor SyncEngine {
             // (SELECT refused, no usable EXISTS) does not withhold it.
             let now = Date()
             let fullSyncDone = !listing.droppedFolder && !unprovenListingPasses.contains(pass)
-            fullSyncListedAFolder = !listing.listedFolderIds.isEmpty
+            let listedAFolder = !listing.listedFolderIds.isEmpty
+            fullSyncListedAFolder = listedAFolder
             try await dbPool.write { db in
-                if fullSyncListedAFolder {
+                if listedAFolder {
                     _ = try Account.filter(Column("id") == account.id)
                         .updateAll(db, Column("lastSyncedAt").set(to: now))
                 }
