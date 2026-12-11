@@ -124,8 +124,6 @@ struct SuggestionSendingAccountTests {
         #expect(body.contains("shownSuggestion = nil"), "the suggestion is gone")
         #expect(body.contains("showingSuggestion = false"), "the bubble is gone: Send sends the body")
         #expect(!body.contains("storeSuggestion"), "the stored suggestion is never rewritten")
-        // A recompute that lands after a From change shows only for the account it was written for.
-        #expect(Self.count("if resolvedAccount?.id == account.id { shownSuggestion = result writtenEmail = result }", in: text) == 1)
     }
 
     // MARK: - Source

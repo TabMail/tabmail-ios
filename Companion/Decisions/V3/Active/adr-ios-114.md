@@ -3045,10 +3045,19 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        ("the email account to send from was not found");
      - a reply draft already saved under the email's reply key opens with its own row's account, and the
        card's From shows it;
-   - *Filed, not fixed here:* the AI Suggestion's card carries a suggestion written ahead for the email's own
-     account, as compose's does after a From change, so its body can be signed as another account than the one
-     it sends from (ios#1902).
+   - *The AI Suggestion follows the sending account (ios#1902, amends decisions 16 and 18).* The stored
+     suggestion is written and signed for the email's own account, and it is never rewritten for another. So
+     it is used only by a card that sends from that account:
+     - the chat shows no ghost and no working bubble while From is picked to another account
+       (`ChatReplyField.shown`, `suggestionPhase`); picking the email's account back shows it again;
+     - the agent's `email_reply` with no body and no request opens the card empty under such a pick
+       (`EmailReplyTool.reply`);
+     - compose opens without it from another account (`ComposeDraftGuards.suggestionToShow`), and a From
+       change drops the shown suggestion and its bubble with no automatic rewrite
+       (`ComposeDraftGuards.suggestionAfterFromChange`); the compose pill still writes for the new sender on
+       request.
    Pinned by `ChatFieldComposeTests.replySignsAsTheAccountItSendsFrom`,
+   `SuggestionSendingAccountTests`, `ComposeEditSenderAccountTests.storedSuggestionOnlyForItsOwnAccount`,
    `ComposeEditSenderAccountTests.pickReachesOnlyTheThreadsEmails`, `ChatReplyFieldTests.cardsOpenFromThePickedSender`,
    `ComposeSendingAccountHostedTests`, `ChatRecentPeopleHostedTests` (From and To), `ChatNewDraftSaveTests` and
    `ComposeDraftSaveTests` (the row's account).

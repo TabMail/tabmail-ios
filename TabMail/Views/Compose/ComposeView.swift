@@ -90,7 +90,9 @@ enum ComposeDraftGuards {
     /// email's whole Reply All audience (ADR-IOS-114 decision 11). Nor does a card that sends from
     /// another account than the email's own (`sendingAccountId`, `replyAccountId`): the stored
     /// suggestion is signed as the email's own account, and an email is signed as the account it is
-    /// sent from (#1902). A caller's suggestion is written for the account the card opens from.
+    /// sent from (#1902). A caller passes the stored suggestion only to a card sending from the email's own
+    /// account (`ChatReplyField.shown`, `EmailReplyTool.reply`); one the chat's field writes
+    /// (`ChatFieldCompose`) is written for the card's own sender.
     static func suggestionToShow(
         given: ReplyResult?, isReply: Bool, onlyToChosen: Bool, sendingAccountId: String?, replyAccountId: String?,
         freshSuggestion: () -> ReplyResult?
@@ -2426,12 +2428,9 @@ struct ComposeView: View {
             if let result = recomputed {
                 // The card closed meanwhile.
                 guard !Task.isCancelled else { return }
-                // Written for the account the recompute started from: shown only while the card
-                // still sends from it (#1902).
-                if resolvedAccount?.id == account.id {
-                    shownSuggestion = result
-                    writtenEmail = result
-                }
+                // A From change meanwhile hid the bubble (`fromChanged`); nothing shows it again.
+                shownSuggestion = result
+                writtenEmail = result
             }
             guard !Task.isCancelled else { return }
             isRecomputing = false
@@ -2685,8 +2684,8 @@ struct ComposeView: View {
     ///
     /// The email's identity is checked with the read, before the AI is asked: a row now holding
     /// another email is never sent. A recompute from another sender than the email's own account
-    /// (the card's From changed) stays in this card: the stored suggestion is the email's own
-    /// account's Reply All draft.
+    /// stays in this card: the stored suggestion is the email's own account's Reply All draft. (Since
+    /// #1902 such a card shows no suggestion bubble, so this is the store's own guard.)
     nonisolated static func recomputedReply(
         for reply: MessageHeader, account: Account, kbText: String, compositionPrompt: String,
         aiService: AIService, dbPool: PrioritizedDatabase
