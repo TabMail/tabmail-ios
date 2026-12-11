@@ -512,7 +512,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     //    and each waiter's own tail throws if `generation` moved OR if
     //    `actionServer !== fresh` (the slot no longer tracks the instance it
     //    was handed — unhealthy release / keepalive nil it with no bump).
-    //  - `generation`: `disconnect()`, `markDirty()` — the ONLY two writers,
+    //  - `generation`: `endSessions` (`disconnect()`, `disconnectKeepingIdle()`) and `markDirty()` — the ONLY two writers,
     //    both a monotonic increment, both BEFORE tearing anything else down —
     //    and (R9-F1) both in the SAME synchronous actor turn as every slot
     //    wipe + waiter fail-all that follows: no `await` may separate the bump
@@ -601,7 +601,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     //    each other's RESULT — nothing blocks on IDLE being ready — so the
     //    recheck-at-plant alone closes both the launch-vs-launch race and the
     //    launch-vs-stop/teardown race. `stopIdle()`/`markDirty()`/
-    //    `evictIdleConnection()`: unconditional → nil (each reads the CURRENT
+    //    `disconnectKeepingIdle()` (through `tearDownIdleConnection()`, which relaunches while
+    //    `idleEnabled` holds)/`evictIdleConnection()`: unconditional → nil (each reads the CURRENT
     //    field, not a captured reference, so no identity check is needed).
     //    `onIdleStreamEnded(owner:)`: → nil ONLY when `idleServer === owner`;
     //    a stale owner logs out its OWN connection and returns without
@@ -2821,8 +2822,21 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     }
 
     func disconnect() async throws {
+        try await endSessions(keepingIdle: false)
+    }
+
+    /// The UIDVALIDITY reset reaction's teardown: every session ends as in
+    /// `disconnect()`, but the wish for IDLE (`idleEnabled`) is kept, so while
+    /// it stands (the app is in the foreground) the IDLE session is started
+    /// again at once on a fresh connection (`tearDownIdleConnection`), and while
+    /// it does not (IDLE stopped in the background) nothing is started.
+    func disconnectKeepingIdle() async throws {
+        try await endSessions(keepingIdle: true)
+    }
+
+    private func endSessions(keepingIdle: Bool) async throws {
         stopKeepAlive()
-        stopIdle()
+        if keepingIdle { tearDownIdleConnection() } else { stopIdle() }
         // T3.7 PORT (D-15 / R9-F1) — advance generation BEFORE tearing anything
         // down, exactly like `markDirty()` below. Without the bump, a task whose
         // connection this call logs out mid-body still matches
@@ -2830,8 +2844,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         // mutate whatever pool state exists BY THEN (a successor generation's
         // fresh connections) — killing healthy connections, clearing in-use
         // marks out from under a live checkout (double-checkout), and on the
-        // action path risking a wrong-mailbox mutation (C3). `disconnect()` is
-        // the reset reaction's own teardown call
+        // action path risking a wrong-mailbox mutation (C3). `disconnectKeepingIdle()`
+        // is the reset reaction's own teardown call
         // (`AccountManagerUidValidityReset`), but every acquire/release path
         // must honor the bump regardless of which caller triggered it.
         //
@@ -2857,12 +2871,12 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         // IN ONE SYNCHRONOUS ACTOR TURN (zero `await` between the bump and the
         // end of the fail-all). The awaited LOGOUTs then run on the captured
         // locals AFTER the wipe, not on the live fields before it — preserving
-        // the reset reaction's requirement that `disconnect()` still blocks
+        // the reset reaction's requirement that its teardown still blocks
         // until every pre-reset FOLDER-PINNED + ACTION session is provably
         // gone, without reopening the window: any concurrent acquire landing
         // during the awaited teardown now sees fully-cleared pool state and
         // builds a fresh connection instead of adopting a doomed one.
-        // (`stopIdle()`, at the top, fires the IDLE session's own DONE/LOGOUT
+        // (`stopIdle()` or `tearDownIdleConnection()`, at the top, fires the IDLE session's own DONE/LOGOUT
         // on a detached Task — same fire-and-forget shape as `markDirty()` — so
         // the "provably gone" guarantee never covered the IDLE lane. An
         // in-flight `createFolderConnection` already past LOGIN is likewise not
