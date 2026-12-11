@@ -16,7 +16,7 @@ struct PrivacyPiecesTests {
         if let text = object["cut"] as? String {
             let limit = try #require(object["limit"] as? Int)
             let keepingEnd = try #require(object["keepingEnd"] as? Bool)
-            return .cut(text, limit: limit, keepingEnd: keepingEnd)
+            return .cut(text, limit: limit, keepingEnd: keepingEnd, unheldEnd: object["unheldEnd"] as? Bool ?? false)
         }
         let excerpt = try #require(object["excerpt"] as? String)
         let sources = try #require(object["sources"] as? [String])

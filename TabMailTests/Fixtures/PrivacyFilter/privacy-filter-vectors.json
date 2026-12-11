@@ -13055,6 +13055,168 @@
    "absent": [
     "482"
    ]
+  },
+  {
+   "name": "a code at an unheld end is dropped by the look-ahead though the text is within the limit",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Your verification code is 482193",
+       "limit": 1000,
+       "keepingEnd": false,
+       "unheldEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     252
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193",
+    "verification"
+   ]
+  },
+  {
+   "name": "a password fragment at an unheld end is dropped by the look-ahead",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Password: Xk7/m",
+       "limit": 2000,
+       "keepingEnd": false,
+       "unheldEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain w"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     235
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "Xk7",
+    "Password"
+   ]
+  },
+  {
+   "name": "the look-ahead from an unheld end is measured after deletion",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Your verification code is 482193\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001",
+       "limit": 5000,
+       "keepingEnd": false,
+       "unheldEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain "
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     252
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "an unheld end keeps its own limit when that is shorter",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here. Your verification code is 482193",
+       "limit": 100,
+       "keepingEnd": false,
+       "unheldEnd": true
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Intro line. Plain words here. Plain words here. Plain words here. Plain words here. Plain words here"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     100
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
+  },
+  {
+   "name": "a held cut keeps a value that ends exactly at its limit",
+   "contextTexts": [],
+   "parts": [
+    {
+     "pieces": [
+      {
+       "cut": "Your verification code is 482193. More words follow here.",
+       "limit": 32,
+       "keepingEnd": false,
+       "unheldEnd": false
+      }
+     ]
+    }
+   ],
+   "scanOnly": [],
+   "filtered": [
+    {
+     "text": "Your verification code is {1}"
+    }
+   ],
+   "cuts": [
+    [
+     0,
+     32
+    ]
+   ],
+   "withheld": [],
+   "absent": [
+    "482193"
+   ]
   }
  ],
  "toolRounds": [
@@ -13581,6 +13743,57 @@
    "nonce": "k3x9q2m7w4p8z1v6",
    "dropFrom": null,
    "parts": null
+  },
+  {
+   "name": "a handle only in a JSON key fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{\"{h0}\":\"x\"}"
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": true,
+   "parts": null
+  },
+  {
+   "name": "this round's nonce and index followed by other text fails the round",
+   "records": [
+    {
+     "cut": "Body text.",
+     "limit": 4,
+     "keepingEnd": false,
+     "unheldEnd": false
+    }
+   ],
+   "outputs": [
+    "{open}{nonce}0x"
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": true,
+   "parts": null
+  },
+  {
+   "name": "a top-level JSON string output is read as a text",
+   "records": [],
+   "outputs": [
+    "\"482193 quoted\""
+   ],
+   "nonce": "k3x9q2m7w4p8z1v6",
+   "dropFrom": null,
+   "fails": false,
+   "parts": [
+    {
+     "text": "\"482193 quoted\""
+    }
+   ]
   }
  ]
 }

@@ -246,6 +246,14 @@ struct PrivacyToolRoundTests {
         #expect(!result.filtered.texts[0].contains("482193"))
     }
 
+    /// The look-ahead is the longest password (512 units), larger than the code cue window: pinned as a number, so a
+    /// look-ahead taken from either term alone, or the smaller one, fails here as well as in the shared vectors.
+    @Test func theLookAheadIsTheLargerOfTheCueWindowAndTheLongestPassword() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        #expect(config.unheldEndLookAhead == 512)
+        #expect(config.detection.code.cueWindow < config.unheldEndLookAhead)
+    }
+
     /// A held end over the limit is cut at the limit with no look-ahead: the kept text is exactly the limit when no
     /// value sits at the edge.
     @Test func aHeldEndIsCutAtTheLimitAlone() throws {
@@ -286,6 +294,8 @@ struct PrivacyToolRoundTests {
             (format(#""#, #""#, 15, alphabet), "tool round nonce length"),
             (format(#""#, #""#, 16, "aab"), "tool round nonce alphabet"),
             (format(#""#, #""#, 16, "ab-"), "tool round nonce alphabet"),
+            (format(#""#, #""#, 16, "a"), "tool round nonce alphabet"),
+            (format(#"豈"#, #""#, 16, alphabet), "tool round delimiters"),
         ]
         for (toolRound, problem) in broken {
             #expect(try Self.config(toolRound: toolRound) == .failure(.invalidConfig(problem)), "\(toolRound)")
