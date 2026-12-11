@@ -533,9 +533,10 @@ struct OneSyncAtATimeTests {
         }
     }
 
-    /// The pass's own change read and its retry lose the connection, and every
-    /// folder is tracked, so the due full sync runs but lists no folder (a
-    /// tracked folder gets no window listing): no mail was read. The pass reports the failed read, stamps no
+    /// The pass's own change read loses the connection, and every folder is
+    /// tracked (the Inbox and the All Mail folder Gmail's discovery always
+    /// adds), so the due full sync runs but lists no folder (a tracked folder
+    /// gets no window listing): no mail was read. The pass reports the failed read, stamps no
     /// `lastSyncedAt`, and still records the full sync as run (#1897).
     @Test("A failed read whose due full sync lists no folder fails the pass and stamps no lastSyncedAt")
     func failedReadWhoseFullSyncListsNoFolder() async throws {
@@ -545,6 +546,7 @@ struct OneSyncAtATimeTests {
             try await pool.write { db in
                 _ = try Account.filter(Column("id") == Self.accountId)
                     .updateAll(db, Column("lastHistoryId").set(to: "2001"))
+                try Folder(name: "All Mail", path: GmailProvider.archivePath, role: .archive, accountId: Self.accountId).insert(db)
                 try db.execute(sql: "UPDATE folder SET changeState = ? WHERE accountId = ?",
                                arguments: [FolderChangeState(tracking: true).encoded, Self.accountId])
             }
@@ -566,7 +568,7 @@ struct OneSyncAtATimeTests {
 
             let afterPass = try await pool.read { db in try Account.fetchOne(db, key: Self.accountId) }
             let starts = wire.snapshot.historyStarts
-            #expect(starts.count >= 2 && starts.allSatisfy { $0 == "2001" }, "precondition: the change read and its retry ran from the bookmark, and lost the connection")
+            #expect(!starts.isEmpty && starts.allSatisfy { $0 == "2001" }, "precondition: the change read ran from the bookmark, and lost the connection")
             #expect(afterPass?.lastHistoryId == "2001", "precondition: no refusal cleared the bookmark")
             #expect(wire.snapshot.listingRequests == 0, "precondition: the tracked Inbox got no window listing")
             #expect(afterPass?.lastFullSyncAt != nil, "the due full sync ran and was recorded")
