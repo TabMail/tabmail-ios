@@ -403,7 +403,11 @@ actor ChatIdTranslator {
     }
 
     /// Collect refs from a ChatTurn's relevant text fields.
-    /// User turns: scans userMessage. Assistant turns: scans content.
+    /// User turns: scans userMessage. Assistant turns: scans content and
+    /// renderedContent. The display text keeps every raw link (converted to a
+    /// chip, or left raw) and adds the chips it made from shorthands, so a turn
+    /// gives the same set before and after `ChatStore.dereferenceSessionTurns`
+    /// copies it into content: registration and eviction always agree (#1886).
     static func collectRefsFromTurn(_ turn: ChatTurn) -> [Int] {
         var allRefs = Set<Int>()
         if let userMessage = turn.userMessage {
@@ -411,6 +415,9 @@ actor ChatIdTranslator {
         }
         if turn.role == "assistant" && turn.type != "session_break" {
             allRefs.formUnion(collectRefs(from: turn.content))
+            if let rendered = turn.renderedContent {
+                allRefs.formUnion(collectRefs(from: rendered))
+            }
         }
         return Array(allRefs)
     }

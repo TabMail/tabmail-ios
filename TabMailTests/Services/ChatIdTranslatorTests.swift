@@ -624,6 +624,44 @@ struct CleanupEvictedIdsTests {
         #expect(await translator.toRealId(id) == "msg-shared")
     }
 
+    /// A turn is registered as saved (raw `content`, display `renderedContent`),
+    /// and evicted as `ChatStore.dereferenceSessionTurns` leaves it (the display
+    /// text copied into `content`). Its eviction must take back exactly what its
+    /// registration added: never a number another saved turn still names.
+    @Test("A turn evicted after its session was dereferenced frees only what it registered",
+          arguments: ["unique_id: ", "[Email]("])
+    func dereferencedTurnEvictionKeepsSharedNumbers(_ prefix: String) async {
+        let translator = ChatIdTranslator.createIsolated()
+        let realId = "msg-deref-shared-\(UUID().uuidString)"
+        let shared = await translator.toNumericId(realId)
+        let raw = prefix == "[Email](" ? "See [Email](\(shared))." : "Found it, unique_id: \(shared)."
+        let rendered = await translator.processResponseForDisplay(raw)
+        #expect(rendered.contains("tabmail://email/\(shared)"), "setup: the display text holds the chip: \(rendered)")
+        let turnA = ChatTurn(
+            id: ChatTurn.generateId(), timestamp: 1000, role: "assistant", content: raw, userMessage: nil, type: "normal",
+            chars: raw.count, renderedContent: rendered, sessionId: "inbox:deref", remindersSnapshot: nil,
+            emailContextJSON: nil, thinkingContent: nil)
+        let turnB = makeTurn(role: "assistant", content: "Also [Email](\(shared)).")
+        await translator.registerTurnRefs(ChatIdTranslator.collectRefsFromTurn(turnA))
+        await translator.registerTurnRefs(ChatIdTranslator.collectRefsFromTurn(turnB))
+
+        let dereferencedA = ChatTurn(
+            id: turnA.id, timestamp: turnA.timestamp, role: turnA.role, content: rendered, userMessage: nil, type: turnA.type,
+            chars: turnA.chars, renderedContent: rendered, sessionId: turnA.sessionId, remindersSnapshot: nil,
+            emailContextJSON: nil, thinkingContent: nil)
+        await translator.cleanupEvictedIds(evictedTurns: [dereferencedA])
+
+        let kept = await translator.toRealId(shared)
+        #expect(kept == realId, "evicting A freed the number B still names")
+        let next = await translator.toNumericId("msg-deref-other-\(UUID().uuidString)")
+        #expect(next != shared, "a new link received the number B still names")
+
+        // The other side: evicting B as well frees it.
+        await translator.cleanupEvictedIds(evictedTurns: [turnB])
+        let freed = await translator.toRealId(shared)
+        #expect(freed == nil, "the number stayed after the last turn naming it was evicted")
+    }
+
     @Test("cleanup with empty evicted turns does nothing")
     func cleanupEmptyTurns() async {
         let translator = ChatIdTranslator.createIsolated()
