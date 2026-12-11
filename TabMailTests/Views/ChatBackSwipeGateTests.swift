@@ -71,8 +71,16 @@ struct ChatBackSwipeGateTests {
     func gateAsksDepthTransitionDirectionAndScreen() async throws {
         let (nav, window) = try Self.stack(depth: 1)
         defer { window.isHidden = true }
-        var allowed = true
-        let coordinator = ChatBackSwipeGate.Coordinator(allows: { allowed })
+        // UIKit animates a push only on a stack already on screen: wait for the window's first frame.
+        @MainActor func settled() async throws {
+            for _ in 0..<300 where nav.topViewController?.viewIfLoaded?.window == nil || nav.transitionCoordinator != nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await settled()
+        @MainActor final class Answer { var allows = true }
+        let answer = Answer()
+        let coordinator = ChatBackSwipeGate.Coordinator(allows: { answer.allows })
         coordinator.install(on: nav)
         defer { coordinator.uninstall() }
         let edge = try #require(nav.interactivePopGestureRecognizer)
@@ -82,10 +90,11 @@ struct ChatBackSwipeGateTests {
         #expect(!begins(edge, asking: edge), "at the stack's root nothing goes back")
 
         nav.pushViewController(UIViewController(), animated: false)
+        try await settled()
         #expect(begins(edge, asking: edge), "above the root the edge swipe goes back")
-        allowed = false
+        answer.allows = false
         #expect(!begins(edge, asking: edge), "the screen says no: the swipe waits")
-        allowed = true
+        answer.allows = true
 
         if let content = nav.interactiveContentPopGestureRecognizer {
             #expect(begins(Pan.moving(400, 20), asking: content), "the whole-screen swipe goes back on a pan toward the back side")
@@ -93,7 +102,8 @@ struct ChatBackSwipeGateTests {
         }
 
         nav.pushViewController(UIViewController(), animated: true)
-        #expect(nav.transitionCoordinator != nil, "control: the push is still running")
+        #expect(nav.transitionCoordinator != nil,
+                "control: the push is still running (top on screen: \(nav.viewControllers.first?.viewIfLoaded?.window != nil), depth \(nav.viewControllers.count))")
         #expect(!begins(edge, asking: edge), "no swipe starts during a push")
         for _ in 0..<200 where nav.transitionCoordinator != nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(begins(edge, asking: edge), "control: once the push is over the swipe goes back again")
