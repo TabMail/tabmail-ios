@@ -122,7 +122,7 @@ struct ChatBackSwipeGateTests {
         }
     }
 
-    @Test("Every question but whether to start goes to the swipe's own delegate, and the gate claims no answer that delegate lacks")
+    @Test("Every declared question but whether to start goes to the swipe's own delegate, and the gate claims no answer that delegate lacks")
     func gateForwardsTheOtherQuestions() throws {
         let (nav, window) = try Self.stack(depth: 2)
         defer { window.isHidden = true }
@@ -143,6 +143,30 @@ struct ChatBackSwipeGateTests {
         #expect(answer == true && recorder.calls == 1, "the own delegate's answer, asked once: \(String(describing: answer)), \(recorder.calls)")
         coordinator.uninstall()
         #expect(swipe.delegate === recorder, "control: the own delegate is back")
+    }
+
+    /// UIKit's own delegate of each swipe answers a private question, asked before any declared one,
+    /// that refuses every touch while the system Back is hidden; passed on, it kept the swipes from
+    /// ever starting on device (ios#1891). Read on the real delegates UIKit gives the swipes.
+    @Test("The gate passes on only what the delegate protocol declares: never UIKit's own private touch check, which refuses while the system Back is hidden (ios#1891)")
+    func gateNeverPassesOnUIKitsPrivateQuestion() throws {
+        let (nav, window) = try Self.stack(depth: 2)
+        defer { window.isHidden = true }
+        let swipes = Self.swipes(of: nav)
+        let own: [NSObject] = try swipes.map { try #require($0.delegate as? NSObject, "control: UIKit's own delegate") }
+        let privateCheck = NSSelectorFromString("_gestureRecognizer:shouldReceiveEvent:")
+        let receivesTouch = NSSelectorFromString("gestureRecognizer:shouldReceiveTouch:")
+        #expect(own.allSatisfy { $0.responds(to: privateCheck) }, "control: UIKit's own delegates answer the private check")
+        #expect(own.allSatisfy { $0.responds(to: receivesTouch) }, "control: and the declared touch question")
+        let coordinator = ChatBackSwipeGate.Coordinator(allows: { true })
+        coordinator.install(on: nav)
+        defer { coordinator.uninstall() }
+        for swipe in swipes {
+            let gate = try #require(swipe.delegate as? ChatBackSwipeGate.Gate, "control: the gate is installed")
+            #expect(!gate.responds(to: privateCheck), "the private check is not passed on")
+            #expect(gate.forwardingTarget(for: privateCheck) == nil, "nor forwarded")
+            #expect(gate.responds(to: receivesTouch), "the declared touch question still is")
+        }
     }
 
     @Test("A whole-screen pan goes back only sideways toward the back side, mirrored right to left; the edge swipe always does; another recognizer never does")

@@ -2756,7 +2756,9 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      saving" or "Stay". Back replaces the system Back; the system back swipes go back only while there is nothing to save
      (`ChatNewThreadModel.savesBeforeLeaving` false: no unsaved words or files, no photo still loading, no save
      running and no saved draft's push waiting, as while a send shows Sending and on the sent email's thread), through `ChatBackSwipeGate`. With something to save the swipe does not start: a swipe cannot
-     wait for a save or show a refused one, so Back stays the way out (ios#1891, 2026-12-10).
+     wait for a save or show a refused one, so Back stays the way out (ios#1891, 2026-12-10). The gate passes on to UIKit's
+     own delegate only the questions the delegate protocol declares: UIKit's private touch check, asked first, refuses every
+     touch while the system Back is hidden, and passed on it kept both swipes from starting on device (amended 2026-12-11).
      The screen closing any other way (on iPad, another mailbox picked while it is open replaces the
      list it sits on) saves the draft the same way, unless "Leave without saving" was chosen. The
      contract is that a new email's words and files are never lost without the user seeing why: Back
