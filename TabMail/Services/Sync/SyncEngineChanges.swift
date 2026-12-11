@@ -351,7 +351,6 @@ extension SyncEngine {
         var failures: [any Error] = []
         var readFolders = 0
         var wroteRows = false
-        var armedTurnovers: [String] = []
         let issuedWith = Dictionary(request.folders.map { ($0.id, $0.cursor) }, uniquingKeysWith: { first, _ in first })
         for var changes in changeSet.folders {
             if let cursor = issuedWith[changes.folderId] { changes.readFrom = FolderChanges.ReadFrom(cursor: cursor) }
@@ -389,17 +388,14 @@ extension SyncEngine {
             if applied.armedCatchUp {
                 BackgroundSyncLogger.logDebug("[Sync] Change apply: re-read list full for folder \(changes.folderId.suffix(12)) — catch-up armed")
             }
-            if let path = applied.armedTurnoverPath { armedTurnovers.append(path) }
-        }
-
-        // A renumbered folder's turnover reaction, armed durably in its folder
-        // transaction above, runs now (single-flight). One stopped before it
-        // stamps the new epoch, or lost to a crash, leaves the flag set: a later
-        // pass's re-drive retries it after that pass's read, while its read
-        // budget lasts.
-        for path in armedTurnovers {
-            BackgroundSyncLogger.logDebug("[Sync] Change apply: folder \(path) renumbered — turnover reaction")
-            await AccountManager.shared.runUidValidityResetReaction(accountId: accountId, folderPath: path)
+            if let path = applied.armedTurnoverPath {
+                // Only armed here, durably in the folder transaction above. The
+                // apply never runs the reaction: an other-folder run's slice
+                // applies through here too and must hand the account's turn on
+                // first. The change pass's re-drive after its read
+                // (`redriveArmedTurnovers`) is the one place a reaction starts.
+                BackgroundSyncLogger.logDebug("[Sync] Change apply: folder \(path) renumbered — turnover reaction armed")
+            }
         }
 
         ReplyParentResolver.postParentNotifications(discoveredParents)

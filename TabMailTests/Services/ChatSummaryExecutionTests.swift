@@ -527,7 +527,7 @@ struct ChatSummaryExecutionTests {
                 Task {
                     _ = try? await backend.sendCompletions(CompletionsRequest(
                         messages: [CompletionsMessage(role: "system", content: background, vars: [:])],
-                        client_timezone: nil, disable_tools: true))
+                        client_timezone: nil, disable_tools: true), privacy: nil)
                 }
             }
             let allHeld = await Self.eventually { http.recordedCalls().count == slots }

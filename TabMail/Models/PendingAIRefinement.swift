@@ -36,6 +36,9 @@ struct ActionRefineSnapshot: Codable, Sendable {
     let summaryTodos: String?
     let originalAction: String
     let userManualTag: String?   // nil means user untagged
+    /// The email's content key, minted at the gesture: the drain reads the email's body under it as a scan source for
+    /// the privacy filter.
+    var contentKey: String? = nil
 
     /// Dedup key for the `pendingAIRefinement` PK.
     /// Collapses re-teaches of the same (message, tag) into one row via UPSERT.
@@ -48,6 +51,27 @@ struct ActionRefineSnapshot: Codable, Sendable {
     /// a queued demo row would otherwise drain after exit against the REAL
     /// `user_action.md`, with demo content.
     var isDemoSample: Bool { accountId == DemoSeed.demoAccountId }
+}
+
+// In an extension, so the struct keeps its memberwise initializer.
+extension ActionRefineSnapshot {
+    /// The snapshot of a manual tag change on `message`, taken before the tag is written; `space` is the account's
+    /// content-key space.
+    init(tagged message: MessageHeader, space: ContentKeySpace, originalAction: String, userManualTag: String?) {
+        self.init(
+            messageStableId: message.stableId,
+            accountId: message.accountId,
+            subject: message.subject,
+            from: message.from,
+            summaryBlurb: message.summaryBlurb,
+            summaryTodos: message.summaryTodos,
+            originalAction: originalAction,
+            userManualTag: userManualTag,
+            contentKey: ContentKey.forHeader(
+                accountId: message.accountId, folderPath: message.folderPath, providerMessageId: message.messageId,
+                rfc822MessageId: message.rfc822MessageId, space: space).rawValue
+        )
+    }
 }
 
 /// Snapshot for `.kbRefine` — session turns in dereferenced plain-text form.

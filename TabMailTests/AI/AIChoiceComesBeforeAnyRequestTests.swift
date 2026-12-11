@@ -57,8 +57,8 @@ struct AIChoiceComesBeforeAnyRequestTests {
 
             // The notification extension: a summary for a pushed message.
             let nse = await BackendNSEClient.$transport.withValue(transport) {
-                await BackendNSEClient.sendCompletions(
-                    promptAlias: "system_prompt_summary", variables: BackendNSEClient.Vars([:]), authToken: "test-token")
+                try? await BackendNSEClient.sendCompletions(
+                    promptAlias: "system_prompt_summary", variables: BackendNSEClient.Vars([:]), authToken: "test-token", privacy: try PrivacyExchange.fresh(.text))
             }
             let nseRequests = http.recordedCalls().count - appRequests
 
@@ -84,8 +84,8 @@ struct AIChoiceComesBeforeAnyRequestTests {
 
     private func nseSummary(_ transport: @escaping BackendNSEClient.Transport) async -> String? {
         await BackendNSEClient.$transport.withValue(transport) {
-            await BackendNSEClient.sendCompletions(
-                promptAlias: "system_prompt_summary", variables: BackendNSEClient.Vars([:]), authToken: "test-token")?.assistant
+            (try? await BackendNSEClient.sendCompletions(
+                promptAlias: "system_prompt_summary", variables: BackendNSEClient.Vars([:]), authToken: "test-token", privacy: try PrivacyExchange.fresh(.text)))?.assistant
         }
     }
 

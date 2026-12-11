@@ -879,11 +879,20 @@ final class NotificationService: UNNotificationServiceExtension {
                 }
                 summaryAttempt += 1
                 NSELog.step("NSE step6a: calling summary (attempt \(summaryAttempt), recipient_status=\(recipientStatus.isEmpty ? "omitted" : recipientStatus), budget=\(String(format: "%.1f", summaryBudget))s)")
-                let resp = await BackendNSEClient.sendCompletions(
-                    promptAlias: "system_prompt_summary",
-                    variables: BackendNSEClient.Vars(summaryVars),
-                    authToken: authToken, timeout: summaryBudget
-                )
+                let resp: BackendNSEClient.CompletionsResponse?
+                do {
+                    resp = try await BackendNSEClient.sendCompletions(
+                        promptAlias: "system_prompt_summary",
+                        variables: BackendNSEClient.Vars(summaryVars),
+                        authToken: authToken, timeout: summaryBudget,
+                        privacy: try PrivacyExchange.fresh(.json { AIResponseParser.jsonObject($0) })
+                    )
+                } catch {
+                    // The privacy filter refused the request or its answer is unresolved: asking again would get
+                    // the same, so the summary loop ends here (the main app's queue retires the email as well).
+                    NSELog.step("NSE step6a FAIL: summary refused by the privacy filter — not retried")
+                    break
+                }
                 // Zombie guard: the watchdog (or serviceExtensionTimeWillExpire)
                 // may have already delivered — and RELEASED the AI lease — while
                 // this call was in flight. If so, the main app may own this

@@ -97,9 +97,9 @@ struct AISettingAppliesToEveryRequestTests {
 
     private func send(_ kind: Send, _ client: BackendClient) async throws {
         switch kind {
-        case .completions: _ = try await client.sendCompletions(Self.request)
-        case .completionsDirect: _ = try await client.sendCompletionsDirect(Self.request)
-        case .maintenance: _ = try await client.sendCompletionsDirect(Self.request, longTimeout: true)
+        case .completions: _ = try await client.sendCompletions(Self.request, privacy: nil)
+        case .completionsDirect: _ = try await client.sendCompletionsDirect(Self.request, privacy: nil)
+        case .maintenance: _ = try await client.sendCompletionsDirect(Self.request, longTimeout: true, privacy: nil)
         case .toolLoop: _ = try await client.sendCompletionsWithTools(Self.request)
         case .toolLoopDirect: _ = try await client.sendCompletionsWithToolsDirect(Self.request)
         case .transcription: _ = try await client.transcribeDictation(flac: Data([1, 2, 3]), language: nil, vocabulary: [])
@@ -618,9 +618,9 @@ struct AISettingAppliesToEveryRequestTests {
     private static let nseAnswer = "event: final\ndata: {\"assistant\":\"A short summary.\"}\n\n"
 
     private func nseSummary() async -> String? {
-        await BackendNSEClient.sendCompletions(
-            promptAlias: "system_prompt_summary", variables: BackendNSEClient.Vars([:]), authToken: "test-token"
-        )?.assistant
+        (try? await BackendNSEClient.sendCompletions(
+            promptAlias: "system_prompt_summary", variables: BackendNSEClient.Vars([:]), authToken: "test-token", privacy: try PrivacyExchange.fresh(.text)
+        ))?.assistant
     }
 
     @Test("the notification extension sends nothing once AI is turned off: no retry, no action vote; back on, it sends again")
@@ -667,13 +667,13 @@ struct AISettingAppliesToEveryRequestTests {
         let transport: BackendNSEClient.Transport = { try await http.session.data(for: $0) }
 
         await withRealSetting(aiOff: true) {
-            await #expect(throws: AIOffError.self) { try await client.sendCompletionsDirect(Self.request) }
+            await #expect(throws: AIOffError.self) { try await client.sendCompletionsDirect(Self.request, privacy: nil) }
             let nse = await BackendNSEClient.$transport.withValue(transport) { await nseSummary() }
             #expect(nse == nil)
             #expect(http.recordedCalls().isEmpty)
         }
         try await withRealSetting(aiOff: false) {
-            let app = try await client.sendCompletionsDirect(Self.request)
+            let app = try await client.sendCompletionsDirect(Self.request, privacy: nil)
             #expect(app.assistant == Self.answerText)
             let nse = await BackendNSEClient.$transport.withValue(transport) { await nseSummary() }
             #expect(nse == Self.answerText)
@@ -684,7 +684,7 @@ struct AISettingAppliesToEveryRequestTests {
         defer { restore() }
         AITestSetting.clear()
         AIService.optOutStore.set(false, forKey: AIService.optOutAllAIKey)
-        await #expect(throws: AIOffError.self) { try await client.sendCompletionsDirect(Self.request) }
+        await #expect(throws: AIOffError.self) { try await client.sendCompletionsDirect(Self.request, privacy: nil) }
         let nse = await BackendNSEClient.$transport.withValue(transport) { await nseSummary() }
         #expect(nse == nil)
         #expect(http.recordedCalls().count == 2)

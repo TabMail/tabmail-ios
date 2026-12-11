@@ -97,7 +97,7 @@ actor KBRefinementService {
         // Send to backend (BackendClient.sendCompletions has its own 120s timeout)
         let startTime = Date()
         do {
-            let response = try await backendClient.sendCompletionsDirect(request)
+            let response = try await backendClient.sendCompletionsDirect(request, privacy: try PrivacyExchange.fresh(.text))
 
             let duration = Date().timeIntervalSince(startTime)
             BackgroundSyncLogger.logDebug("[KBRefine] Backend responded in \(String(format: "%.1f", duration))s")
