@@ -92,7 +92,7 @@ struct PrivacyRequestFilter {
     /// `sentBefore` (texts a request chain sent in earlier rounds) also stays, so the chain's check fails the round and
     /// a retry hides the value from its first round. The filter runs this on the
     /// context's map in a transaction, which checks the bound on the map kept; a cut's dry run runs it on a copy it keeps
-    /// nothing of. Either way the map the call works on is held to the bound (`checkWorkingMap`).
+    /// nothing of. Either way the values the call's search is built from are held to the bound (`checkWorkingMap`).
     func rewrite(_ prepared: Prepared, map: inout PrivacyFilterContext.Map,
                  sentBefore: [String] = [], draw: (Set<String>) throws -> String) throws -> (filtered: Filtered, replaced: [[Range<Int>]]) {
         // The originals and spread values this call adds, which stay only when a sent text carries their placeholder.
@@ -121,14 +121,13 @@ struct PrivacyRequestFilter {
             return issued
         }
 
-        // First pass: every text, the scan-only ones included, gives its originals to the call. The working map is held
-        // to the bound before the search is built from it, so the search's size has a limit even when the call's texts
-        // do not; the transaction checks the bound again on the map the call keeps, once its unsent originals are
-        // dropped (a link the second pass hides adds an entry).
+        // First pass: every text, the scan-only ones included, gives its originals to the call. The values the search
+        // is built from are held to the bound before it is built, so the search's size has a limit even when the call's
+        // texts do not; the transaction checks the bound on every entry of the map the call keeps, once its unsent
+        // originals are dropped (a link the second pass hides adds an entry).
         for detection in prepared.detections.joined() + prepared.scanned { _ = try placeholder(detection) }
-        try checkWorkingMap(map)
-
         let searched = searchedValues(in: map)
+        try checkWorkingMap(searched: searched.count, bytes: map.bytes)
         let values = searched.map(\.key), holders = searched.map(\.value)
         let index = PrivacyOccurrenceIndex(values)
 
@@ -154,7 +153,10 @@ struct PrivacyRequestFilter {
             for found in knownValues(view: view, units: units, extents: prepared.extents[position],
                                      placeholders: prepared.placeholders[position], index: index, taken: &taken) {
                 switch found {
-                case .link(let link): replacements.append((link.span, try placeholder(link)))
+                case .link(let link):
+                    replacements.append((link.span, try placeholder(link)))
+                    // The values the link holds are in this sent text, hidden inside it, so they are carried.
+                    for value in valuesHeld(byLink: link, index: index) { absorbed.insert(holders[value]) }
                 case .occurrence(let span, let value): replacements.append((span, holders[value]))
                 }
             }
@@ -222,9 +224,7 @@ struct PrivacyRequestFilter {
                 switch found {
                 // A kept link holding one of these values keeps the ones its readings hold.
                 case .link(let link):
-                    for reading in Self.readings(ofLinkHolding: link) {
-                        for occurrence in index.wholeOccurrences(in: reading) { kept.insert(holders[occurrence.value]) }
-                    }
+                    for value in valuesHeld(byLink: link, index: index) { kept.insert(holders[value]) }
                 case .occurrence(_, let value): kept.insert(holders[value])
                 }
             }
@@ -336,15 +336,21 @@ struct PrivacyRequestFilter {
         readings(written: Array(link.original.utf16), url: Array((link.spread ?? link.original).utf16))
     }
 
-    /// Throws when a call's working map (the context's entries plus every value the call read, sent or not) is past
-    /// the bound: the occurrence search is built from it, so the bound limits that search whatever the texts hold.
-    /// The working map is held to the bound itself, not a multiple of it: the search's cost follows its searched bytes
-    /// (debug build, scan-only 512-character passwords filling the bytes exactly: at the bound, 1,024 of them, 5.2 s
-    /// and 61 MiB more footprint; at 8 times the bound, 42.3 s and 508 MiB), so a larger working map would miss the
-    /// hostile-input time budget and the app's memory budget.
-    func checkWorkingMap(_ map: PrivacyFilterContext.Map) throws {
+    /// The positions, in the search's values, of the known values a link the second pass hid holds in its readings.
+    func valuesHeld(byLink link: PrivacyDetection, index: PrivacyOccurrenceIndex) -> [Int] {
+        Self.readings(ofLinkHolding: link).flatMap { index.wholeOccurrences(in: $0).map(\.value) }
+    }
+
+    /// Throws when the values a call's occurrence search is built from (the context's searched values plus every one
+    /// the call read, sent or not: `searched` of them, `bytes` UTF-8 bytes) are past the bound, so the bound limits
+    /// that search whatever the texts hold. Links are not counted here: they are not searched, and the transaction
+    /// counts the ones the call keeps. The bound itself is the limit, not a multiple of it: the search's cost follows
+    /// its searched bytes (debug build, scan-only 512-character passwords filling the bytes exactly: at the bound, 1,024
+    /// of them, 5.2 s and 61 MiB more footprint; at 8 times the bound, 42.3 s and 508 MiB), so a larger search would
+    /// miss the hostile-input time budget and the app's memory budget.
+    func checkWorkingMap(searched: Int, bytes: Int) throws {
         let bound = config.context
-        guard map.byOriginal.count <= bound.maximumEntries, map.bytes <= bound.maximumBytes else {
+        guard searched <= bound.maximumEntries, bytes <= bound.maximumBytes else {
             throw PrivacyFilterError.contextBound
         }
     }

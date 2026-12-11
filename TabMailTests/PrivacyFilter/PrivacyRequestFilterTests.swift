@@ -321,12 +321,14 @@ struct PrivacyRequestFilterTests {
         let sources = stride(from: 0, to: count, by: 64).map { start in
             passwords[start..<min(start + 64, count)].map { "Password: \($0)" }.joined(separator: "\n")
         }
-        let before = PDFFixtures.footprint()
-        let peak = FootprintPeak()
+        // Heap in use (the bytes allocated and not freed), sampled every 5 ms, not the process footprint, which also
+        // keeps pages the allocator holds after a free.
+        let before = HeapPeak.inUse()
+        let peak = HeapPeak()
         let sampler = Task.detached {
             while !Task.isCancelled {
-                peak.record(PDFFixtures.footprint())
-                try? await Task.sleep(for: .milliseconds(20))
+                peak.record(HeapPeak.inUse())
+                try? await Task.sleep(for: .milliseconds(5))
             }
         }
         var sent: [String] = []
@@ -334,18 +336,18 @@ struct PrivacyRequestFilterTests {
             sent = try filter.filter(texts: ["Nothing to hide here."], scanOnly: sources, context: context).texts
         }
         sampler.cancel()
-        peak.record(PDFFixtures.footprint())
+        peak.record(HeapPeak.inUse())
         #if DEBUG
         let budget = Duration.seconds(10)
         #else
         let budget = Duration.seconds(5)
         #endif
         let grown = peak.value > before ? peak.value - before : 0
-        print("working map at the bound: \(count) passwords, \(elapsed), footprint grew \(grown / 1_048_576) MiB")
+        print("working map at the bound: \(count) passwords, \(elapsed), heap in use grew \(grown / 1_048_576) MiB")
         #expect(sent == ["Nothing to hide here."])
         #expect(context.snapshot.byOriginal.isEmpty)
         #expect(elapsed < budget)
-        #expect(grown < 64 * 1024 * 1024, "app footprint grew \(grown) bytes")
+        #expect(grown < 64 * 1024 * 1024, "heap in use grew \(grown) bytes")
         // The load is at the bound: one password more fails closed.
         let extra = "Password: 99999" + String(passwords.first?.dropFirst(5) ?? "")
         #expect(throws: PrivacyFilterError.contextBound) {
@@ -421,9 +423,31 @@ struct PrivacyRequestFilterTests {
             #expect(result.written.count == 1)
             let map = context.snapshot
             #expect(map.byOriginal.count == 1)
+            #expect(map.bySpread.count == 1)
             #expect(map.tags.count == 1)
             #expect(map.bytes == 6)
         }
+    }
+
+    /// Only the values the search is built from count toward the bound before the search: source-only links past it
+    /// are read, sent nowhere and leave, while the same number of source-only codes throws.
+    @Test func sourceOnlyLinksPastTheBoundDoNotCountBeforeTheSearch() throws {
+        let config = try Self.config(maximumEntries: 2, maximumBytes: 1_048_576)
+        let filter = try PrivacyRequestFilter(config: config)
+        let past = config.context.maximumEntries + 1
+        let links = (0..<past).map { "Open https://example.com/track?token=a1b2c3d4e5f6s\($0) now" }
+        let context = PrivacyFilterContext(config: config)
+        let result = try filter.filter(texts: ["Nothing to hide here."], scanOnly: links, context: context)
+        #expect(result.texts == ["Nothing to hide here."])
+        #expect(context.snapshot.byOriginal.isEmpty)
+        #expect(context.snapshot.bySpread.isEmpty)
+        #expect(context.snapshot.tags.isEmpty)
+
+        let codes = (0..<past).map { Self.code(String(format: "%06d", 700_000 + $0)) }
+        #expect(throws: PrivacyFilterError.contextBound) {
+            try filter.filter(texts: ["Nothing to hide here."], scanOnly: codes, context: context)
+        }
+        #expect(context.snapshot.byOriginal.isEmpty)
     }
 
     /// A link hidden for the known value it holds adds its own entry after the first pass, and the call still fails
@@ -850,9 +874,15 @@ struct PrivacyRequestFilterTests {
     }
 }
 
-/// The highest memory footprint a sampler saw.
-private final class FootprintPeak: Sendable {
+/// The highest heap-in-use reading recorded (every malloc zone's bytes in use).
+private final class HeapPeak: Sendable {
     private let state = Mutex<UInt64>(0)
     func record(_ value: UInt64) { state.withLock { $0 = max($0, value) } }
     var value: UInt64 { state.withLock { $0 } }
+
+    static func inUse() -> UInt64 {
+        var statistics = malloc_statistics_t()
+        malloc_zone_statistics(nil, &statistics)
+        return UInt64(statistics.size_in_use)
+    }
 }

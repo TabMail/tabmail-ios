@@ -11100,6 +11100,41 @@
      ]
     }
    ]
+  },
+  {
+   "name": "a later round is filtered against the values earlier rounds sent, not those an earlier round's scan-only text alone cued",
+   "parts": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Nothing to hide here."
+     ],
+     "scanOnly": [
+      "Your verification code is 482193."
+     ],
+     "outputs": [
+      "Nothing to hide here."
+     ]
+    },
+    {
+     "toolOutputs": [
+      "Reminder: 482193 expires soon."
+     ],
+     "outputs": [
+      "Reminder: 482193 expires soon."
+     ]
+    }
+   ]
   }
  ],
  "requestParts": [

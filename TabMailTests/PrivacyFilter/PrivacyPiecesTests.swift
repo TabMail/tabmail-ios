@@ -182,6 +182,8 @@ struct PrivacyPiecesTests {
             #expect(withheld == Array(repeating: false, count: 20))
             #expect(sent == Array(repeating: "Hello kinkajou there.\u{2026}", count: 20) + ["Hello kinkajou "])
             #expect(context.snapshot.byOriginal.isEmpty)
+            #expect(context.snapshot.bySpread.isEmpty)
+            #expect(context.snapshot.tags.isEmpty)
         }
     }
 
