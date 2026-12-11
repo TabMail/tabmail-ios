@@ -178,11 +178,12 @@ final class ChatSwipeUITests: XCTestCase {
         field.typeText("Draft words")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "control: the keyboard is down")
+        XCTAssertTrue(showsWords("Draft words", in: app), "control: the field shows the words")
         dragFromEdge(atY: app.frame.height * 0.45, in: app)
         XCTAssertFalse(app.buttons[Self.openNewEmail].waitForExistence(timeout: 3), "an edge swipe with unsaved words stays")
         app.swipeRight(velocity: .fast)
         XCTAssertFalse(app.buttons[Self.openNewEmail].waitForExistence(timeout: 3), "a mid-screen swipe with unsaved words stays")
-        XCTAssertTrue((field.value as? String)?.contains("Draft words") == true, "the words are still in the field: \(String(describing: field.value))")
+        XCTAssertTrue(field.exists && showsWords("Draft words", in: app), "the chat and its words are still there")
     }
 
     /// Control: the same mid-screen swipe goes back from a screen with the system Back.
@@ -216,6 +217,12 @@ final class ChatSwipeUITests: XCTestCase {
 
     private func newEmailField(_ app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["chatNewEmailField"]
+    }
+
+    private func showsWords(_ words: String, in app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", words, words))
+            .firstMatch.waitForExistence(timeout: 3)
     }
 
     private func newEmailWentBack(_ app: XCUIApplication) -> Bool {

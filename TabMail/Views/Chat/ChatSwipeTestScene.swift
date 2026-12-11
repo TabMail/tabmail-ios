@@ -374,7 +374,8 @@ struct ChatSwipeTestScene: View {
                 try MessageHeader.filter(Column("accountId") == accountID).deleteAll(db)
                 try ChatFieldWords.deleteAccount(accountID, db: db)
                 if Self.savedDraft { try Draft.filter(Column("accountId") == accountID).deleteAll(db) }
-                try Self.fixtureAccount().save(db)
+                let account = Self.fixtureAccount()
+                try account.save(db)
                 let folder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: accountID)
                 try folder.save(db)
                 for index in 0..<Self.count {
