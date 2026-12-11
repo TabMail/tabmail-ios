@@ -161,7 +161,8 @@ extension SyncEngine {
     /// Full-sync fetch-skip decision. Skip re-fetching a folder ONLY when CONDSTORE proves
     /// nothing changed since our last sync: HIGHESTMODSEQ is present on BOTH sides and
     /// equal. NEVER skip the inbox (always fully synced), a deep pass, or a folder
-    /// with no stored MODSEQ (a non-CONDSTORE server, or a listing that proved none).
+    /// with no stored MODSEQ (a non-CONDSTORE server, or a listing that proved none
+    /// and had no STATUS MODSEQ from before it, `countersToStore`).
     /// MODSEQ gates only the listing (never a delete); a skipped folder gets no
     /// deletion reconcile that pass. Pure + nonisolated for unit testing.
     ///
@@ -511,6 +512,11 @@ extension SyncEngine {
             BackgroundSyncLogger.logDebug("[FullSync] \(account.emailAddress) \(trackedFolderIds.count) tracked folder(s): no window listing")
         }
 
+        // The folder list's STATUS MODSEQs, read before any listing below: a
+        // listing whose session proves none stores its folder's (#1893).
+        let statusBeforeByPath = Dictionary(remoteFolders.compactMap { info in
+            StatusModSeq(highestModSeq: info.highestModSeq, uidValidity: info.uidValidity).map { (info.path, $0) }
+        }, uniquingKeysWith: { first, _ in first })
         let (uidMigratedOldIds, listing): ([String], FullSyncListing) = try await Task.detached {
             var allMigratedIds: [String] = []
             var listing = FullSyncListing()
@@ -532,7 +538,8 @@ extension SyncEngine {
                 // read INSIDE `runSyncMessages`'s write transaction — see the note
                 // there and on `AccountManager.liveRecentlyCompleted`.
                 let ft0 = CFAbsoluteTimeGetCurrent()
-                var outcome = await Self.runListing(for: folder, provider: provider, limit: SyncConfig.syncMessageLimit, dbPool: pool)
+                var outcome = await Self.runListing(for: folder, provider: provider, limit: SyncConfig.syncMessageLimit, dbPool: pool,
+                                                 statusBefore: statusBeforeByPath[folder.path])
                 BackgroundSyncLogger.logDebug("[FullSync] \(account.emailAddress) \(folder.name): \(Int((CFAbsoluteTimeGetCurrent() - ft0) * 1000))ms")
                 if case .unproven(nil, connectionLost: true, _) = outcome {
                     // Connection died mid-listing: retry this folder once. The pool
@@ -541,7 +548,8 @@ extension SyncEngine {
                     // committed nothing (`runSyncMessages` writes in one
                     // transaction after its server reads).
                     BackgroundSyncLogger.logDebug("[FullSync] Connection lost listing \(folder.name) — retrying")
-                    outcome = await Self.runListing(for: folder, provider: provider, limit: SyncConfig.syncMessageLimit, dbPool: pool)
+                    outcome = await Self.runListing(for: folder, provider: provider, limit: SyncConfig.syncMessageLimit, dbPool: pool,
+                                                 statusBefore: statusBeforeByPath[folder.path])
                 }
                 try Task.checkCancellation()
                 if let result = outcome.result {
@@ -796,9 +804,11 @@ extension SyncEngine {
     /// pass and never withholds a scheduled pass's stamp. `bound`: an
     /// other-folder run's listing (#1110, `ListingRequestBound`).
     func listFolder(
-        _ folder: Folder, provider: any EmailProvider, limit: Int, pass: UUID? = nil, bound: ListingRequestBound? = nil
+        _ folder: Folder, provider: any EmailProvider, limit: Int, pass: UUID? = nil, bound: ListingRequestBound? = nil,
+        statusBefore: StatusModSeq? = nil
     ) async -> ListingOutcome {
-        let outcome = await Self.runListing(for: folder, provider: provider, limit: limit, dbPool: dbPool, bound: bound)
+        let outcome = await Self.runListing(for: folder, provider: provider, limit: limit, dbPool: dbPool, bound: bound,
+                                            statusBefore: statusBefore)
         // The other-folder run's listing (`bound`, #1110) owes nothing when it
         // proves nothing: only a proven listing writes the folder's counters, so
         // they still show it changed and a later run lists it again. The deep
@@ -1486,7 +1496,8 @@ extension SyncEngine {
         provider: any EmailProvider,
         limit: Int,
         dbPool: PrioritizedDatabase,
-        bound: ListingRequestBound? = nil
+        bound: ListingRequestBound? = nil,
+        statusBefore: StatusModSeq? = nil
     ) async throws -> SyncMessagesResult {
         // T1.2b — SELECT-sourced epoch capture, BOUND to this pass's own fetch.
         // `fetchMessagesWithObservedEpoch` SELECTs the folder
@@ -2845,7 +2856,9 @@ extension SyncEngine {
             // from it, in the transaction that wrote what the listing saw
             // (ADR-IOS-051 amendment: one writer of folder counters). A listing
             // that proved nothing carries none and writes none.
-            let counters = provedWindow ? coverage.counters : nil
+            let counters = provedWindow
+                ? coverage.counters.map { Self.countersToStore($0, statusBefore: statusBefore, listingEpoch: observedEpochAtFetch) }
+                : nil
             if let counters {
                 try Self.writeListingCounters(counters, folderId: folderId, db: db)
                 // The count check this listing's count asks for is owed from the
@@ -2924,10 +2937,11 @@ extension SyncEngine {
     /// reads as unproven here and the caller checks cancellation itself.
     nonisolated static func runListing(
         for folder: Folder, provider: any EmailProvider, limit: Int, dbPool: PrioritizedDatabase,
-        bound: ListingRequestBound? = nil
+        bound: ListingRequestBound? = nil, statusBefore: StatusModSeq? = nil
     ) async -> ListingOutcome {
         do {
-            let result = try await runSyncMessages(for: folder, provider: provider, limit: limit, dbPool: dbPool, bound: bound)
+            let result = try await runSyncMessages(
+                for: folder, provider: provider, limit: limit, dbPool: dbPool, bound: bound, statusBefore: statusBefore)
             if result.proven { return .proven(result) }
             return result.notListable ? .notListable(result) : .unproven(result, connectionLost: false, error: nil)
         } catch is FolderGoneBeforeListing {
@@ -3029,14 +3043,34 @@ extension SyncEngine {
         try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?", arguments: [state.encoded, folderId])
     }
 
+    /// The counters a proven listing stores (#1893): its own selection's, except
+    /// that a selection which proved no HIGHESTMODSEQ (CONDSTORE not on the
+    /// listing's session) takes the one STATUS reported before the listing
+    /// started, when that STATUS named the listing's own UIDVALIDITY. RFC 7162:
+    /// HIGHESTMODSEQ is the mailbox's, every flag change or arrival raises it,
+    /// and STATUS (HIGHESTMODSEQ) is answered whatever ENABLE said. So a later
+    /// STATUS with the same value proves nothing changed since before the
+    /// listing, which saw everything up to then; a change during the listing
+    /// raises it, and the folder is listed again. Without this a server that
+    /// advertises CONDSTORE but does not acknowledge ENABLE CONDSTORE never has
+    /// a stored MODSEQ, and its untracked folders are listed on every pass.
+    nonisolated static func countersToStore(
+        _ counters: ListingCounters, statusBefore: StatusModSeq?, listingEpoch: UInt32?
+    ) -> ListingCounters {
+        guard counters.highestModSeq == nil, let statusBefore, let listingEpoch,
+              Int(listingEpoch) == statusBefore.uidValidity else { return counters }
+        return ListingCounters(messageCount: counters.messageCount, uidNext: counters.uidNext,
+                               highestModSeq: statusBefore.highestModSeq)
+    }
+
     /// Write one folder's counters from the listing that observed them: the
     /// one writer of `totalCount`, `lastKnownUidNext` and `lastKnownHighestModSeq`
-    /// (the change apply never writes them: a bookmark carries its own). A
-    /// listing that proved no HIGHESTMODSEQ (CONDSTORE not on its connection, or
-    /// NOMODSEQ) clears the stored one, so the MODSEQ skip cannot fire on a value
-    /// no listing vouches for. The three are one tuple from one selection: an
-    /// unreported UIDNEXT clears the stored one too, so a later STATUS never
-    /// matches a mix of two listings' values.
+    /// (the change apply never writes them: a bookmark carries its own).
+    /// `counters` comes through `countersToStore`: a listing that proved no
+    /// HIGHESTMODSEQ carries the STATUS value read before it under its own
+    /// UIDVALIDITY, else none, and none clears the stored one. The three are one
+    /// tuple from one listing: an unreported UIDNEXT clears the stored one too,
+    /// so a later STATUS never matches a mix of two listings' values.
     nonisolated static func writeListingCounters(_ counters: ListingCounters, folderId: String, db: Database) throws {
         _ = try Folder.filter(Column("id") == folderId).updateAll(db, [
             Column("totalCount").set(to: counters.messageCount),

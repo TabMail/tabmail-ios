@@ -307,6 +307,22 @@ struct ListingCounters: Sendable, Equatable {
     let highestModSeq: Int?
 }
 
+/// The HIGHESTMODSEQ a STATUS reported for a folder before its listing started,
+/// with the UIDVALIDITY that STATUS reported (#1893). A listing whose own session
+/// proved no MODSEQ stores this one instead (`SyncEngine.countersToStore`).
+struct StatusModSeq: Sendable, Equatable {
+    let highestModSeq: Int
+    let uidValidity: Int
+
+    /// Nil unless both values are known (`knownModSeq`, `knownUidValidity`).
+    init?(highestModSeq: Int?, uidValidity: Int?) {
+        guard let modSeq = SyncEngine.knownModSeq(highestModSeq),
+              let epoch = SyncEngine.knownUidValidity(uidValidity) else { return nil }
+        self.highestModSeq = modSeq
+        self.uidValidity = epoch
+    }
+}
+
 struct FetchCoverage: Sendable, Equatable {
     /// How many records the SERVER named for the window this fetch asked about,
     /// counted before any `compactMap`. `0` on `.unproven` means "no evidence",
