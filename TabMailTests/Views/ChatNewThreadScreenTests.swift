@@ -599,6 +599,65 @@ struct ChatNewThreadScreenTests {
         }
     }
 
+    /// UIKit refuses its back swipes while the system Back is hidden; the chat hides it for a Back
+    /// that saves first, so its own gate decides (`ChatBackSwipeGate`). A unit test cannot make a
+    /// real touch, so it asks the edge swipe's delegate whether a swipe may start, as UIKit does;
+    /// the screen pushed over the chat, with the system Back, is UIKit's own answer as the control.
+    @Test("The system's back swipe goes back from the new email's chat once there is nothing to save: while its send shows Sending and on the sent email's thread; with something to save, Back saves first and the swipe waits (ios#1891)")
+    func backSwipeGoesBackWithNothingToSave() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, model, screen in
+                    let nav = try #require(Self.navigation(in: screen.controller), "control: the chat is in a navigation stack")
+                    let edge = try #require(nav.interactivePopGestureRecognizer)
+                    @MainActor func swipeBegins() -> Bool { edge.delegate?.gestureRecognizerShouldBegin?(edge) == true }
+                    @MainActor func settled(_ depth: Int) -> Bool { nav.viewControllers.count == depth && nav.transitionCoordinator == nil }
+                    try await Self.waitUntil { settled(2) }
+
+                    screen.stage.covered = true
+                    try await Self.waitUntil { settled(3) }
+                    #expect(swipeBegins(), "control: UIKit's own swipe goes back from a screen with the system Back")
+                    screen.stage.covered = false
+                    try await Self.waitUntil { settled(2) }
+
+                    #expect(!model.savesBeforeLeaving, "control: people picked alone are not kept")
+                    #expect(swipeBegins(), "with only people picked, the swipe goes back")
+                    model.words = "Draft words"
+                    #expect(model.savesBeforeLeaving, "control: the words are not saved yet")
+                    #expect(!swipeBegins(), "with something to save, the swipe waits: Back saves first")
+                    model.words = ""
+                    #expect(swipeBegins(), "with the words cleared, nothing is left to save and the swipe goes back")
+
+                    let row = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
+                    try await Self.waitUntil { Self.hasUndo(screen) && settled(2) }
+                    #expect(Self.hasUndo(screen), "control: the Sending bubble shows")
+                    #expect(swipeBegins(), "while the send shows Sending, the swipe goes back")
+
+                    let messageId = try #require(row.sentMessageId, "control: the row names its Message-ID")
+                    let copy = Self.sentFolderHeader("screen-sent-copy-swipe", rfc822MessageId: EmailFilter.normalizeMessageId(messageId))
+                    try await fixture.pool.write { try copy.insert($0) }
+                    try await Self.waitUntil { Self.isThread(screen) }
+                    #expect(Self.isThread(screen), "control: the chat is the sent email's thread")
+                    #expect(swipeBegins(), "on the sent email's thread, the swipe goes back")
+
+                    #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                    try await Self.waitUntil { screen.stage.pushed == nil && settled(1) }
+                    #expect(!(edge.delegate is ChatBackSwipeGate.Gate), "closed, the swipe has its own delegate back")
+                }
+            }
+        }
+    }
+
+    /// The navigation controller a SwiftUI stack hosts the chat in, under `controller`.
+    private static func navigation(in controller: UIViewController) -> UINavigationController? {
+        if let nav = controller as? UINavigationController { return nav }
+        for child in controller.children {
+            if let nav = navigation(in: child) { return nav }
+        }
+        return nil
+    }
+
     @Test("On the sent email's thread, the chat's header is the thread's: its names change who gets the reply and open Reply to")
     func threadHeaderOpensReplyTo() async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
