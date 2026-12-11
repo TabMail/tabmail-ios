@@ -101,6 +101,12 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **Current tracker census (2026-12-11, #1285): unchanged at 6 `open` records.** Adds one
+> `accepted` record, `IOS-EPOCH-003`: when the epoch door's sample of a populated folder with no
+> stored epoch finds no message it can compare (zero agreements, zero mismatches), the folder's local
+> copy is purged and downloaded again once, even when the mailbox was intact. Fail-closed against
+> misattribution; nothing on the server is touched.
+
 > **2026-11-27 (#1559):** `IOS-THREAD-002` case 4 narrowed: Outlook now reads In-Reply-To and
 > References, so a reply to a forward threads under it; residuals are a cut or failed by-id read, an
 > Inbox baseline, search results and mail stored before the release. Outlook Sent copies now name their
