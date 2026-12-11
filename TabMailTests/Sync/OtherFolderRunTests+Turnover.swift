@@ -54,12 +54,17 @@ extension OtherFolderIMAPTests {
         static func remove() { AccountManager.uidValidityResetCheckpointHooksForTesting.withLock { $0 = [:] } }
     }
 
-    @Test("A run's slice that finds an other folder renumbered only arms its turnover reaction: the run ends with the folder's rows untouched, and the next change pass's re-drive, after its read, runs the reaction")
-    func aSliceOnlyArmsTheTurnover() async throws {
-        try await Self.withWorld("turnover-arm", .qresync) { w in
+    @Test("A run's slice that finds an other folder renumbered only arms its turnover reaction: the run ends with the folder's rows untouched, and the next change pass's re-drive, after its read, runs the reaction",
+          arguments: Server.allCases)
+    func aSliceOnlyArmsTheTurnover(server kind: Server) async throws {
+        // QRESYNC: the slice's read is refused for the new epoch and the apply arms. Plain: the slice's
+        // STATUS shows the new epoch and the untracked folder's refresh arms.
+        try await Self.withWorld("turnover-arm-\(kind)", kind) { w in
             try await w.runOnce()
-            let bookmarked = try w.folder(Self.alpha).changeCursor != nil
-            #expect(bookmarked, "precondition: the first run stored Alpha's bookmark")
+            if kind == .qresync {
+                let bookmarked = try w.folder(Self.alpha).changeCursor != nil
+                #expect(bookmarked, "precondition: the first run stored Alpha's bookmark")
+            }
             Self.renumber(w, Self.alpha)
             let alphaId = w.id(Self.alpha)
             let watch = ReactionWatch()
@@ -89,22 +94,26 @@ extension OtherFolderIMAPTests {
         }
     }
 
-    @Test("A new-mail trigger that finds a run's slice holding the turn while that slice finds its folder renumbered: the slice hands the turn on with the reaction only armed, the stage 2 reads the new mail first, and its re-drive then runs the reaction")
-    func aQueuedNewMailReadStartsBeforeTheTurnover() async throws {
-        try await Self.withWorld("turnover-queued", .qresync) { w in
+    @Test("A new-mail trigger that finds a run's slice holding the turn while that slice finds its folder renumbered: the slice hands the turn on with the reaction only armed, the stage 2 reads the new mail first, and its re-drive then runs the reaction",
+          arguments: Server.allCases)
+    func aQueuedNewMailReadStartsBeforeTheTurnover(server kind: Server) async throws {
+        try await Self.withWorld("turnover-queued-\(kind)", kind) { w in
             try await w.runOnce()
             // The Inbox's bookmark, so the stage 2's change read is what brings
             // the new mail (a pass that must list the Inbox lists it in its full
             // sync, which comes after the re-drive by design: promise 8 bounds
             // only the change read).
-            try await TestProviderRegistry.withRegisteredProvider(accountId: w.accountId, provider: w.provider) {
-                for _ in 0..<3 where try w.folder("INBOX").changeCursor == nil {
-                    _ = try await w.engine.sync(account: try w.account())
-                    await w.settle()
+            // A plain server's Inbox has no bookmark: its change read is the STATUS check and listing.
+            if kind == .qresync {
+                try await TestProviderRegistry.withRegisteredProvider(accountId: w.accountId, provider: w.provider) {
+                    for _ in 0..<3 where try w.folder("INBOX").changeCursor == nil {
+                        _ = try await w.engine.sync(account: try w.account())
+                        await w.settle()
+                    }
                 }
+                let inboxBookmarked = try w.folder("INBOX").changeCursor != nil
+                #expect(inboxBookmarked, "setup: the Inbox has its bookmark")
             }
-            let inboxBookmarked = try w.folder("INBOX").changeCursor != nil
-            #expect(inboxBookmarked, "setup: the Inbox has its bookmark")
             let engine = w.engine
             let accountId = w.accountId
             let inboxId = w.id("INBOX")
