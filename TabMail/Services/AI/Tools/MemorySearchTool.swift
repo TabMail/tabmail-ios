@@ -119,9 +119,10 @@ struct MemorySearchTool: AgentTool, Sendable {
             let globalIdx = start + idx + 1
             let dateStr = ToolFormatters.formatDateMs(Double(hit.dateMs))
             let roleTag: String = hit.role == "user" ? "USER" : "AGENT"
+            // The match marks are dropped: the output is JSON, which would send them as escape text.
             let snippetText: String = hit.snippet.isEmpty
                 ? String(hit.content.prefix(SearchConfig.memorySnippetMaxLength))
-                : hit.snippet
+                : SearchSnippet.plain(hit.snippet)
             return "\(globalIdx). [timestamp: \(hit.dateMs)] \(dateStr) (\(roleTag))\n\(snippetText)"
         }.joined(separator: "\n\n")
 

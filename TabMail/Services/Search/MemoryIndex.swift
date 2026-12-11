@@ -707,7 +707,7 @@ actor MemoryIndex {
             ftsCandidates = try dbPool.read { db in
                 var sql = """
                     SELECT fts.rowid, fts.content, meta.chatHistoryId, meta.sessionId, meta.role, meta.dateMs,
-                           snippet(memory_fts, 0, '[', ']', '…', \(SearchConfig.snippetTokens)) AS snippet,
+                           snippet(memory_fts, 0, '\(SearchConfig.snippetMarkOpen)', '\(SearchConfig.snippetMarkClose)', '…', \(SearchConfig.snippetTokens)) AS snippet,
                            bm25(memory_fts) AS rank
                     FROM memory_fts fts
                     JOIN memory_meta meta ON fts.rowid = meta.rowid

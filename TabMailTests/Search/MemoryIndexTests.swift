@@ -253,6 +253,23 @@ struct MemoryIndexTests {
         #expect(Set(hits.map(\.chatHistoryId)) == ["strong", "weak"])
     }
 
+    /// A memory snippet marks each matched term with `SearchConfig.snippetMarkOpen`/`Close` and keeps the turn's own
+    /// brackets as text.
+    @Test("hybridSearch: the snippet marks the matched term and keeps the turn's brackets")
+    func hybridSearch_snippetCarriesTheMarks() async throws {
+        let (pool, dir) = try await makeIndex()
+        defer { TestDatabaseTeardown.registerForProcessExit(pool: pool, directory: dir) }
+
+        let base = Int64(Date().timeIntervalSince1970 * 1000)
+        await MemoryIndex.shared.indexTurn(chatHistoryId: "marked", sessionId: "s", role: "user", dateMs: base,
+                                           text: "the [draft] kinkajou plan")
+        let hits = await MemoryIndex.shared.hybridSearch(
+            query: "kinkajou", queryEmbedding: vector(cos: 1), fromMs: nil, toMs: nil, limit: 10, demoActive: false)
+        let snippets = hits.map(\.snippet)
+        let open = SearchConfig.snippetMarkOpen, close = SearchConfig.snippetMarkClose
+        #expect(snippets == ["the [draft] \(open)kinkajou\(close) plan"])
+    }
+
     // MARK: - indexTurn writes FTS + meta (no vec)
 
     @Test("indexTurn writes single row: meta + fts, epoch=1, embeddingComplete=0, no vec")
@@ -565,7 +582,7 @@ struct MemoryIndexTests {
         let hits = await MemoryIndex.shared.search(query: "kyle", limit: 10, demoActive: false)
         let ids = Set(hits.map(\.chatHistoryId))
         #expect(ids == Set(["t1", "t2"]))
-        #expect(hits.allSatisfy { $0.snippet.contains("[") && $0.snippet.contains("]") })
+        #expect(hits.allSatisfy { $0.snippet.contains(SearchConfig.snippetMarkOpen) && $0.snippet.contains(SearchConfig.snippetMarkClose) })
     }
 
     @Test("search returns empty on empty query or no match")
