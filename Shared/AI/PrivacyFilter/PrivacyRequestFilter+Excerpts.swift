@@ -30,7 +30,7 @@ extension PrivacyRequestFilter {
     func alignedExcerpt(_ excerpt: String, sources: [String], marks: ExcerptMarks, scanOnly: [String],
                         context: PrivacyFilterContext) throws -> Cut? {
         let prepared = prepare(texts: sources, scanOnly: scanOnly)
-        let protected = ProtectedRanges(try protectedRanges(prepared, map: context.snapshot, context: context))
+        let protected = ProtectedRanges(try protectedRanges(prepared, map: context.snapshot))
         guard let text = aligned(excerpt, in: Array(prepared.sent.indices), of: prepared, protected: protected,
                                  marks: marks) else { return nil }
         return Cut(text: text, scanOnly: scanOnly + sources)

@@ -68,12 +68,15 @@ extension PrivacyRequestFilter {
     ///   was cut away is still hidden.
     /// A call whose read pieces are all texts reads its texts before the context is locked, as `filter(texts:)` does.
     /// Any failure throws and leaves the context as it was.
-    func filter(parts: [Part], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> FilteredParts {
-        try filter(parts: parts, scanOnly: scanOnly, context: context) { try drawer.draw(excluding: $0) }
+    /// `sentBefore` is what a request chain sent in earlier rounds: a value found only in this call's scan-only texts
+    /// stays in the context when it stands bare there (`rewrite`).
+    func filter(parts: [Part], scanOnly: [String] = [], sentBefore: [String] = [], context: PrivacyFilterContext) throws
+        -> FilteredParts {
+        try filter(parts: parts, scanOnly: scanOnly, sentBefore: sentBefore, context: context) { try drawer.draw(excluding: $0) }
     }
 
     /// `draw` issues a tag not in the given set; tests inject a seeded one.
-    func filter(parts: [Part], scanOnly: [String], context: PrivacyFilterContext,
+    func filter(parts: [Part], scanOnly: [String], sentBefore: [String] = [], context: PrivacyFilterContext,
                 draw: (Set<String>) throws -> String) throws -> FilteredParts {
         // Each assembled text's pieces, in the order the parts hold them, and whether the filter reads it: a `Pieces`
         // value under a structural key is assembled plainly and never read, as no structural value is.
@@ -116,7 +119,9 @@ extension PrivacyRequestFilter {
             }
             let resolved = Self.assembling(parts, from: assembled)
             let prepared = prepare(texts: Array(resolved.map(\.strings).joined()), scanned: callerScanned)
-            let filtered = try context.transaction { map in try rewrite(prepared, map: &map, context: context, draw: draw).filtered }
+            let filtered = try context.transaction { map in
+                try rewrite(prepared, map: &map, sentBefore: sentBefore, draw: draw).filtered
+            }
             return Self.rebuilding(resolved, with: filtered, cuts: cuts, withheld: withheld)
         }
 
@@ -136,7 +141,7 @@ extension PrivacyRequestFilter {
         // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
         let sourceScanned = Array(preparedSources.detections.joined())
         let (assembled, cuts, withheld, filtered) = try context.transaction { map in
-            let protected = try protectedRanges(preparedSources, map: map, context: context)
+            let protected = try protectedRanges(preparedSources, map: map)
             let sorted = ProtectedRanges(protected)
             var source = 0
             let (assembled, cuts, withheld) = resolving(groups) { piece in
@@ -157,7 +162,7 @@ extension PrivacyRequestFilter {
             }
             let texts = Array(Self.assembling(parts, from: assembled).map(\.strings).joined())
             let prepared = prepare(texts: texts, scanned: callerScanned + sourceScanned + uncutScanned)
-            let filtered = try rewrite(prepared, map: &map, context: context, draw: draw).filtered
+            let filtered = try rewrite(prepared, map: &map, sentBefore: sentBefore, draw: draw).filtered
             return (assembled, cuts, withheld, filtered)
         }
         return Self.rebuilding(Self.assembling(parts, from: assembled), with: filtered, cuts: cuts, withheld: withheld)
@@ -280,9 +285,10 @@ extension PrivacyRequestFilter {
 
     /// Filters one round's tool outputs in one call, with the round's scan-only texts. A JSON output is encoded again
     /// from the values the filter read (sorted keys), so the model reads exactly what was filtered.
-    func filter(toolOutputs: [String], scanOnly: [String] = [], context: PrivacyFilterContext) throws
+    func filter(toolOutputs: [String], scanOnly: [String] = [], sentBefore: [String] = [], context: PrivacyFilterContext) throws
         -> (outputs: [String], filtered: Filtered) {
-        let result = try filter(parts: toolOutputs.map(Self.part(toolOutput:)), scanOnly: scanOnly, context: context)
+        let result = try filter(parts: toolOutputs.map(Self.part(toolOutput:)), scanOnly: scanOnly, sentBefore: sentBefore,
+                                context: context)
         let outputs = try result.parts.map { part -> String in
             switch part {
             case .text(let text):

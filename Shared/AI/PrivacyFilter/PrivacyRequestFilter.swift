@@ -52,7 +52,7 @@ struct PrivacyRequestFilter {
         // Detection reads no map, so it runs before the context is locked. Everything after it (the placeholders, the
         // search and the rewrite) runs under the lock, so a caller stays off the main actor.
         let prepared = prepare(texts: texts, scanOnly: scanOnly)
-        return try context.transaction { map in try rewrite(prepared, map: &map, context: context, draw: draw).filtered }
+        return try context.transaction { map in try rewrite(prepared, map: &map, draw: draw).filtered }
     }
 
     /// A request's texts read for detection: the sent texts (after deletion), their reading views and detections, and
@@ -85,11 +85,19 @@ struct PrivacyRequestFilter {
                         extents: detected.map(\.linkExtents), placeholders: detected.map(\.placeholders), scanned: scanned)
     }
 
-    /// Both passes over prepared texts against `map`, which gains the placeholders issued: the filtered texts, and per
-    /// sent text the spans replaced, in order. The filter runs this on the context's map in a transaction; a cut runs it
-    /// on a copy and keeps nothing.
-    func rewrite(_ prepared: Prepared, map: inout PrivacyFilterContext.Map, context: PrivacyFilterContext,
-                 draw: (Set<String>) throws -> String) throws -> (filtered: Filtered, replaced: [[Range<Int>]]) {
+    /// Both passes over prepared texts against `map`, which gains the placeholders the sent texts carry: the filtered
+    /// texts, and per sent text the spans replaced, in order. Every original either pass finds protects every sent text
+    /// of the call, but one found only in a scan-only text stays in `map` only when a sent text carries its placeholder,
+    /// so the bound counts values requests send and a call's unsent sources cannot fill it. One that stands bare in
+    /// `sentBefore` (texts a request chain sent in earlier rounds) also stays, so the chain's check fails the round and
+    /// a retry hides the value from its first round. The filter runs this on the
+    /// context's map in a transaction, which checks the bound on the map kept; a cut's dry run runs it on a copy it keeps
+    /// nothing of. Either way the values the call's search is built from are held to the bound (`checkWorkingMap`).
+    func rewrite(_ prepared: Prepared, map: inout PrivacyFilterContext.Map,
+                 sentBefore: [String] = [], draw: (Set<String>) throws -> String) throws -> (filtered: Filtered, replaced: [[Range<Int>]]) {
+        // The originals and spread values this call adds, which stay only when a sent text carries their placeholder.
+        var addedOriginals: [[UInt16]] = []
+        var addedSpreads: [[UInt16]] = []
         func placeholder(_ detection: PrivacyDetection) throws -> PrivacyPlaceholder {
             let issued: PrivacyPlaceholder
             let original = Array(detection.original.utf16)
@@ -100,28 +108,33 @@ struct PrivacyRequestFilter {
                 map.tags.insert(tag)
                 issued = PrivacyPlaceholder(kind: detection.kind, tag: tag, site: detection.kind == config.siteKind ? detection.site : nil)
                 map.byOriginal[original] = issued
+                addedOriginals.append(original)
             }
             if let spread = detection.spread, !spread.isEmpty {
                 let units = Array(spread.utf16)
                 if map.bySpread[units] == nil {
                     map.bySpread[units] = issued
+                    addedSpreads.append(units)
                     if searchedAgain(units) { map.bytes += spread.utf8.count }
                 }
             }
             return issued
         }
 
-        // First pass: every text, the scan-only ones included, gives its originals to the context.
+        // First pass: every text, the scan-only ones included, gives its originals to the call. The values the search
+        // is built from are held to the bound before it is built, so the search's size has a limit even when the call's
+        // texts do not; the transaction checks the bound on every entry of the map the call keeps, once its unsent
+        // originals are dropped (a link the second pass hides adds an entry).
         for detection in prepared.detections.joined() + prepared.scanned { _ = try placeholder(detection) }
-        // Fail before the search is built from a map past the bound, not after: its size follows the map.
-        try context.checkBound(map)
-
         let searched = searchedValues(in: map)
+        try checkWorkingMap(searched: searched.count, bytes: map.bytes)
         let values = searched.map(\.key), holders = searched.map(\.value)
         let index = PrivacyOccurrenceIndex(values)
 
         var written: [PrivacyPlaceholder] = []
         var seen: Set<PrivacyPlaceholder> = []
+        // Placeholders of spans a merge hid under another span's placeholder: their values were in a sent text, hidden.
+        var absorbed: Set<PrivacyPlaceholder> = []
         var filtered: [String] = []
         var offsets: [PrivacyOffsetMap] = []
         var replaced: [[Range<Int>]] = []
@@ -140,7 +153,10 @@ struct PrivacyRequestFilter {
             for found in knownValues(view: view, units: units, extents: prepared.extents[position],
                                      placeholders: prepared.placeholders[position], index: index, taken: &taken) {
                 switch found {
-                case .link(let link): replacements.append((link.span, try placeholder(link)))
+                case .link(let link):
+                    replacements.append((link.span, try placeholder(link)))
+                    // The values the link holds are in this sent text, hidden inside it, so they are carried.
+                    for value in valuesHeld(byLink: link, index: index) { absorbed.insert(holders[value]) }
                 case .occurrence(let span, let value): replacements.append((span, holders[value]))
                 }
             }
@@ -158,6 +174,7 @@ struct PrivacyRequestFilter {
             func closeGroup() throws {
                 defer { group.removeAll() }
                 guard let first = group.first else { return }
+                if group.count > 1 { absorbed.formUnion(group.map(\.placeholder)) }
                 let union = first.span.lowerBound..<groupEnd
                 if let covering = group.first(where: { $0.span == union }) {
                     merged.append(covering)
@@ -192,6 +209,34 @@ struct PrivacyRequestFilter {
             offsets.append(PrivacyOffsetMap(original: prepared.texts[position], deletion: config.deletion,
                                             replacements: replacements.map { ($0.span, $0.placeholder.text.utf16.count) }))
             replaced.append(replacements.map(\.span))
+        }
+        // An original or spread value this call added whose placeholder no sent text carries, written or hidden inside
+        // a merged span, leaves the map, unless an earlier round of the chain sent it bare.
+        var kept = seen.union(absorbed)
+        let unsent = Set(addedOriginals.compactMap { map.byOriginal[$0] } + addedSpreads.compactMap { map.bySpread[$0] })
+            .subtracting(kept)
+        // The earlier texts are read with the call's own search, as the frozen-prefix check reads them, so the two
+        // cannot disagree; a value kept that the call did not add is never trimmed. Links are not searched for, so with
+        // no searched value left unsent there is nothing to find.
+        if !sentBefore.isEmpty, holders.contains(where: unsent.contains) {
+            for found in knownValuesFound(in: sentBefore, index: index).joined() {
+                switch found {
+                // A kept link holding one of these values keeps the ones its readings hold.
+                case .link(let link):
+                    for value in valuesHeld(byLink: link, index: index) { kept.insert(holders[value]) }
+                case .occurrence(_, let value): kept.insert(holders[value])
+                }
+            }
+        }
+        for original in addedOriginals {
+            guard let issued = map.byOriginal[original], !kept.contains(issued) else { continue }
+            map.byOriginal[original] = nil
+            map.tags.remove(issued.tag)
+        }
+        for units in addedSpreads {
+            guard let issued = map.bySpread[units], !kept.contains(issued) else { continue }
+            map.bySpread[units] = nil
+            if searchedAgain(units) { map.bytes -= String(decoding: units, as: UTF16.self).utf8.count }
         }
         return (Filtered(texts: filtered, written: written, offsets: offsets), replaced)
     }
@@ -254,8 +299,13 @@ struct PrivacyRequestFilter {
     /// it. Reads a snapshot of the context and never changes it. A later round of a request
     /// chain runs this over every text the chain sent before, because a value found since may stand bare in one.
     func holdsKnownValue(in texts: [String], context: PrivacyFilterContext) -> Bool {
-        let index = PrivacyOccurrenceIndex(Array(searchedValues(in: context.snapshot).keys))
-        for text in texts {
+        knownValuesFound(in: texts, index: PrivacyOccurrenceIndex(Array(searchedValues(in: context.snapshot).keys)))
+            .contains { !$0.isEmpty }
+    }
+
+    /// Per text this filter produced earlier, the known values `index` is built from that stand in it bare.
+    func knownValuesFound(in texts: [String], index: PrivacyOccurrenceIndex) -> [[KnownValue]] {
+        texts.map { text in
             let sent = PrivacyTextDeletion.delete(from: text, config: config.deletion)
             let view = PrivacyReadingView(sentText: sent, readThrough: config.detection.readThroughRanges)
             let detected = detector.detect(in: view, sentText: sent)
@@ -263,11 +313,47 @@ struct PrivacyRequestFilter {
             // Nothing is taken: detection may now find spans that were not there when the text was written (a
             // placeholder is itself a code cue), and a known value inside one was sent bare, so it is flagged too.
             var taken = [Bool](repeating: false, count: units.count)
-            let found = knownValues(view: view, units: units, extents: detected.linkExtents, placeholders: detected.placeholders,
-                                    index: index, taken: &taken)
-            if !found.isEmpty { return true }
+            return knownValues(view: view, units: units, extents: detected.linkExtents, placeholders: detected.placeholders,
+                               index: index, taken: &taken)
         }
-        return false
+    }
+
+    /// A link's readings a known value is searched in: as written, as read (the writer's escapes undone), and the whole
+    /// link percent-decoded: every component's decoded text sits in it between the same separators, and a value across
+    /// components or in the port is read too. Lenient, so a link that detection did not judge (or one with a malformed
+    /// escape) is still read.
+    static func readings(written: [UInt16], url: [UInt16]) -> [[UInt16]] {
+        var readings = [written]
+        if url != written { readings.append(url) }
+        let decoded = Array(PrivacyURLParts.percentDecodedLeniently(url[...]).utf16)
+        if decoded != url { readings.append(decoded) }
+        return readings
+    }
+
+    /// The readings of a link the second pass hid for the known value it holds (`linkHoldingKnownValue`).
+    static func readings(ofLinkHolding link: PrivacyDetection) -> [[UInt16]] {
+        readings(written: Array(link.original.utf16), url: Array((link.spread ?? link.original).utf16))
+    }
+
+    /// The positions, in the search's values, of the known values a link the second pass hid holds in its readings.
+    func valuesHeld(byLink link: PrivacyDetection, index: PrivacyOccurrenceIndex) -> [Int] {
+        Self.readings(ofLinkHolding: link).flatMap { index.wholeOccurrences(in: $0).map(\.value) }
+    }
+
+    /// Throws when the values a call's occurrence search is built from (the context's searched values plus every one
+    /// the call read, sent or not: `searched` of them, `bytes` UTF-8 bytes) are past the bound, so the bound limits
+    /// that search whatever the texts hold. Links are not counted here: they are not searched, and the transaction
+    /// counts the ones the call keeps. The bound itself is the limit, not a multiple of it: the search's cost follows
+    /// its searched bytes (debug build, scan-only 512-character passwords filling the bytes exactly, run alone: at the
+    /// 384 KiB bound, 768 of them, 4.2 s and 44 MiB more heap in use; at the earlier 512 KiB, 1,024 of them, 6.5 s and
+    /// 74 MiB, past the 64 MiB memory budget; at 8 times 512 KiB, 42.3 s and 508 MiB footprint), so a larger search
+    /// would miss the hostile-input time budget and the app's memory budget. Only hostile, password-flooded text comes
+    /// near the bound.
+    func checkWorkingMap(searched: Int, bytes: Int) throws {
+        let bound = config.context
+        guard searched <= bound.maximumEntries, bytes <= bound.maximumBytes else {
+            throw PrivacyFilterError.contextBound
+        }
     }
 
     /// A kept link's extent with the link read the way detection reads one (the writer's escapes undone) and parsed.
@@ -288,16 +374,9 @@ struct PrivacyRequestFilter {
     /// the one before it is not searched again, so each unit of the link is searched at most three times.
     private func linkHoldingKnownValue(_ candidate: LinkCandidate, view: PrivacyReadingView, span: Range<Int>, units: [UInt16],
                                        index: PrivacyOccurrenceIndex) -> PrivacyDetection? {
-        let written = Array(view.units[candidate.extent])
-        let url = candidate.url
-        var readings = [written]
-        if url != written { readings.append(url) }
-        // The whole link percent-decoded: every component's decoded text sits in it between the same separators, and
-        // a value across components or in the port is read too. Lenient, so a link that detection did not judge (or
-        // one with a malformed escape) is still read.
-        let decoded = Array(PrivacyURLParts.percentDecodedLeniently(url[...]).utf16)
-        if decoded != url { readings.append(decoded) }
+        let readings = Self.readings(written: Array(view.units[candidate.extent]), url: candidate.url)
         guard readings.contains(where: { !index.wholeOccurrences(in: $0).isEmpty }) else { return nil }
+        let url = candidate.url
         // No site when the host as written, the mailto address, or the site derived from them holds a known value.
         let parts = candidate.parts
         var site = parts.flatMap { detector.links.site(of: $0) }
@@ -313,8 +392,8 @@ struct PrivacyRequestFilter {
 /// touches it on either side, the same boundary cues use. At each start the longest value wins, and occurrences never
 /// overlap.
 ///
-/// Why an automaton (Aho-Corasick) and not a plain comparison of every value at every start: a context may hold 4096
-/// values (the config's bound), and a hostile mail can make them all share a first character. A plain comparison then
+/// Why an automaton (Aho-Corasick) and not a plain comparison of every value at every start: a call may search
+/// thousands of values (up to the config's bound), and a hostile mail can make them all share a first character. A plain comparison then
 /// costs the text's length times 4096. Measured on 4096 values sharing a first character against a text of about
 /// 100,000 characters, the plain comparison took 0.15 to 0.22 s in an optimized build but 9 to 21 s in a debug build,
 /// past the 5 s budget the hostile-input tests hold every scan to. This one pass took 1 to 3 ms optimized and about

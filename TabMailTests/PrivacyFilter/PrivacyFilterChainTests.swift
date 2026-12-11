@@ -38,6 +38,129 @@ struct PrivacyFilterChainTests {
         #expect(retry.first.filtered.texts == ["Reminder: \(placeholder.text) expires soon."])
     }
 
+    /// A value cued only in a round's scan-only text (an excerpt's source) that an earlier round sent bare stays in the
+    /// context: the round fails and a retry hides the value. With no bare earlier copy the round passes and the context
+    /// keeps nothing of the source.
+    @Test func aSourceOnlyCueStaysWhenAnEarlierRoundSentTheValue() throws {
+        let (config, filter) = try Self.engine()
+        let bare = PrivacyFilterContext(config: config)
+        var chain = try PrivacyFilterChain(filter: filter, context: bare, parts: [.text("Hello.")])
+        _ = try chain.round(toolOutputs: [Self.repeatText])
+        #expect(throws: PrivacyFilterError.frozenPrefix) {
+            try chain.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue])
+        }
+        #expect(chain.sent == ["Hello.", Self.repeatText])
+        let placeholder = try #require(bare.snapshot.byOriginal[Array("482193".utf16)])
+        let retry = try PrivacyFilterChain(filter: filter, context: bare, parts: [.text(Self.repeatText)])
+        #expect(retry.first.filtered.texts == ["Reminder: \(placeholder.text) expires soon."])
+
+        let clean = PrivacyFilterContext(config: config)
+        var passing = try PrivacyFilterChain(filter: filter, context: clean, parts: [.text("Hello.")])
+        _ = try passing.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue])
+        #expect(passing.sent == ["Hello.", "Nothing to hide here."])
+        #expect(clean.snapshot.byOriginal.isEmpty)
+    }
+
+    /// A kept link an earlier round sent that holds a value (percent-encoded, so only the link holds it) keeps that value
+    /// when a later round's source alone cues it: the round fails and a retry hides it. Only that value stays: the
+    /// source's other code and its tracked links leave.
+    @Test func anEarlierLinkKeepsOnlyItsOwnValue() throws {
+        let config = try PrivacyRequestFilterTests.config(maximumEntries: 32, maximumBytes: 1_048_576)
+        let filter = try PrivacyRequestFilter(config: config)
+        let link = "See https://example.com/help/%34%38%32%31%39%33 today."
+        let tracked = (0..<20).map { "Open https://example.com/track?token=a1b2c3d4e5f6\($0) now." }.joined(separator: " ")
+        let context = PrivacyFilterContext(config: config)
+        var chain = try PrivacyFilterChain(filter: filter, context: context, parts: [.text("Hello.")])
+        _ = try chain.round(toolOutputs: [link])
+        #expect(chain.sent == ["Hello.", link])
+        #expect(throws: PrivacyFilterError.frozenPrefix) {
+            try chain.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue + " " + tracked + " "
+                                                                               + "Your verification code is 739104."])
+        }
+        let map = context.snapshot
+        #expect(Array(map.byOriginal.keys) == [Array("482193".utf16)])
+        #expect(Array(map.bySpread.keys) == [Array("482193".utf16)])
+        #expect(map.tags.count == 1)
+        #expect(map.bytes == 6)
+        let retry = try PrivacyFilterChain(filter: filter, context: context, parts: [.text(link)])
+        let retried = retry.first.filtered.texts.first ?? ""
+        #expect(!retried.contains("%34%38%32%31%39%33"))
+
+        let clean = PrivacyFilterContext(config: config)
+        var passing = try PrivacyFilterChain(filter: filter, context: clean, parts: [.text("Hello.")])
+        _ = try passing.round(toolOutputs: ["See https://example.com/help/start today."])
+        _ = try passing.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue + " " + tracked])
+        #expect(clean.snapshot.byOriginal.isEmpty)
+    }
+
+    /// A request made inside a tool (a nested chain) reads the texts its enclosing chain sent: a value only its
+    /// scan-only text cues that the outer chain sent bare stays, and the outer chain's next round fails. Without the
+    /// outer texts the value leaves and the outer round passes.
+    @Test func aNestedChainKeepsAValueTheOuterChainSentBare() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let bare = "Reminder: 482193 expires soon."
+
+        let context = PrivacyFilterContext(config: config)
+        var outer = try PrivacyFilterChain(filter: filter, context: context, parts: [.text(bare)])
+        #expect(outer.sent == [bare])
+        let nested = try PrivacyFilterChain(filter: filter, context: context, parts: [.text("Draft a reply.")],
+                                            scanOnly: [Self.cue], outer: outer.sent)
+        #expect(nested.first.filtered.texts == ["Draft a reply."])
+        #expect(Array(context.snapshot.byOriginal.keys) == [Array("482193".utf16)])
+        #expect(throws: PrivacyFilterError.frozenPrefix) { try outer.round(toolOutputs: ["Done."]) }
+
+        let alone = PrivacyFilterContext(config: config)
+        var passing = try PrivacyFilterChain(filter: filter, context: alone, parts: [.text(bare)])
+        _ = try PrivacyFilterChain(filter: filter, context: alone, parts: [.text("Draft a reply.")], scanOnly: [Self.cue])
+        #expect(alone.snapshot.byOriginal.isEmpty)
+        _ = try passing.round(toolOutputs: ["Done."])
+        #expect(passing.sent == [bare, "Done."])
+    }
+
+    /// A value a round hides only inside a link it sends (percent-encoded, so only the link holds it, and cued only by
+    /// the round's source) was carried: it stays in the context, so a later round repeating the link without the cue
+    /// still hides it.
+    @Test func aValueHiddenOnlyInsideASentLinkStaysKnown() throws {
+        let (config, filter) = try Self.engine()
+        let encoded = "%34%38%32%31%39%33"
+        let link = "See https://example.com/help/\(encoded) today."
+        let context = PrivacyFilterContext(config: config)
+        var chain = try PrivacyFilterChain(filter: filter, context: context, parts: [.text("Hello.")])
+        let first = try chain.round(toolOutputs: [link], scanOnly: [Self.cue])
+        #expect(first.outputs.count == 1)
+        #expect(!(first.outputs.first ?? encoded).contains(encoded))
+        #expect(context.snapshot.byOriginal[Array("482193".utf16)] != nil)
+        let second = try chain.round(toolOutputs: [link])
+        #expect(second.outputs.count == 1)
+        #expect(!(second.outputs.first ?? encoded).contains(encoded))
+    }
+
+    /// A nested chain's later round reads its caller's texts too: a value only that round's source cues, which the
+    /// outer chain sent bare, stays, and the outer chain's next round fails. Without the outer texts the value leaves
+    /// and the outer round passes.
+    @Test func aNestedChainsLaterRoundKeepsAValueTheOuterChainSentBare() throws {
+        let (config, filter) = try Self.engine()
+        let bare = "Reminder: 482193 expires soon."
+
+        let context = PrivacyFilterContext(config: config)
+        var outer = try PrivacyFilterChain(filter: filter, context: context, parts: [.text(bare)])
+        var nested = try PrivacyFilterChain(filter: filter, context: context, parts: [.text("Draft a reply.")],
+                                            outer: outer.sent)
+        #expect(context.snapshot.byOriginal.isEmpty)
+        _ = try nested.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue])
+        #expect(Array(context.snapshot.byOriginal.keys) == [Array("482193".utf16)])
+        #expect(throws: PrivacyFilterError.frozenPrefix) { try outer.round(toolOutputs: ["Done."]) }
+
+        let alone = PrivacyFilterContext(config: config)
+        var passing = try PrivacyFilterChain(filter: filter, context: alone, parts: [.text(bare)])
+        var unlinked = try PrivacyFilterChain(filter: filter, context: alone, parts: [.text("Draft a reply.")])
+        _ = try unlinked.round(toolOutputs: ["Nothing to hide here."], scanOnly: [Self.cue])
+        #expect(alone.snapshot.byOriginal.isEmpty)
+        _ = try passing.round(toolOutputs: ["Done."])
+        #expect(passing.sent == [bare, "Done."])
+    }
+
     /// The check alone sees a value another call on the shared context added after a later round passed, in that
     /// round's output.
     @Test func checkSeesAValueAnotherCallAdded() throws {

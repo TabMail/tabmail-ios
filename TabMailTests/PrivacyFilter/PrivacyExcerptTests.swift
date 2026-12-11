@@ -61,16 +61,22 @@ struct PrivacyExcerptTests {
         #expect(after.bytes == before.bytes)
     }
 
-    /// An alignment over the context's bound fails closed with the filter's error.
-    @Test func excerptPastTheBoundThrows() throws {
-        let config = try PrivacyRequestFilterTests.config(maximumEntries: 1, maximumBytes: 1 << 20)
+    /// An excerpt whose source holds two values is aligned and sent: the context keeps only the value the excerpt
+    /// sends.
+    @Test func excerptKeepsOnlyTheValueItSends() throws {
+        let config = try PrivacyRequestFilterTests.config(maximumEntries: 2, maximumBytes: 1 << 20)
         let filter = try PrivacyRequestFilter(config: config)
         let context = PrivacyFilterContext(config: config)
-        #expect(throws: PrivacyFilterError.contextBound) {
-            try filter.alignedExcerpt("…your verification code is \u{1}482193\u{2}.",
-                                      sources: ["Password: Xk7/mQ2p9 and your verification code is 482193."],
-                                      marks: Self.marks, scanOnly: [], context: context)
-        }
+        let result = try filter.alignedExcerpt("…your verification code is \u{1}482193\u{2}.",
+                                               sources: ["Password: Xk7/mQ2p9 and your verification code is 482193."],
+                                               marks: Self.marks, scanOnly: [], context: context)
+        let aligned = try #require(result)
+        #expect(context.snapshot.byOriginal.isEmpty)
+        let sent = try filter.filter(texts: [aligned.text], scanOnly: aligned.scanOnly, context: context)
+        let placeholder = try #require(sent.written.first)
+        #expect(sent.texts == ["…your verification code is \(placeholder.text)."])
+        let map = context.snapshot
+        #expect(Array(map.byOriginal.keys) == [Array("482193".utf16)])
     }
 
     /// Match marks the deletion keeps, either one of the two (they could be read as source text), an ellipsis that is

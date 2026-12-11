@@ -1,5 +1,5 @@
 {
- "configSHA256": "d501d9264da034151496288e53f60b203470587ed42c2a21e5a9c3829cf42f1b",
+ "configSHA256": "2beaccb0c3eb6db1f59c5d7700a9c5d7628654372cf85fee6c426e826dabc9ed",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -11045,6 +11045,93 @@
      "outputs": [
       "Your verification code is {1}.",
       "{\"a\":\"x\"}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a value cued only in a later round's scan-only text that an earlier round sent bare fails the round",
+   "parts": [
+    {
+     "text": "Reminder: 482193 expires soon."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Reminder: 482193 expires soon."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Nothing to hide here."
+     ],
+     "scanOnly": [
+      "Your verification code is 482193."
+     ],
+     "outputs": null
+    }
+   ]
+  },
+  {
+   "name": "a value cued only in a later round's scan-only text and sent nowhere passes the round",
+   "parts": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Nothing to hide here."
+     ],
+     "scanOnly": [
+      "Your verification code is 482193."
+     ],
+     "outputs": [
+      "Nothing to hide here."
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a later round is filtered against the values earlier rounds sent, not those an earlier round's scan-only text alone cued",
+   "parts": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Nothing to hide here."
+     ],
+     "scanOnly": [
+      "Your verification code is 482193."
+     ],
+     "outputs": [
+      "Nothing to hide here."
+     ]
+    },
+    {
+     "toolOutputs": [
+      "Reminder: 482193 expires soon."
+     ],
+     "outputs": [
+      "Reminder: 482193 expires soon."
      ]
     }
    ]

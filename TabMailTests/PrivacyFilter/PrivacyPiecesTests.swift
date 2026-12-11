@@ -158,6 +158,35 @@ struct PrivacyPiecesTests {
         }
     }
 
+    /// A search page whose sources hold nearly the context's bound in links is cut, aligned and filtered, twice with
+    /// different links: the dry run reads the sources on a copy it keeps nothing of, and the context keeps only what
+    /// each page sends, so the second page fits as the first did.
+    @Test func linkHeavyPagesDoNotPileUpInTheContext() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let context = PrivacyFilterContext(config: config)
+        let perSource = config.context.maximumEntries / 21
+        for page in 0..<2 {
+            let results = (0..<20).map { number -> PrivacyRequestFilter.Piece in
+                let links = (0..<perSource).map { "Open https://example.com/track?token=a1b2c3d4e5f6p\(page)r\(number)n\($0) now." }
+                let body = "Hello kinkajou there. " + links.joined(separator: " ")
+                return .excerpt("\u{1}Hello\u{2} kinkajou there.\u{2026}", sources: ["Notes \(number)", body],
+                                marks: PrivacyExcerptTests.marks, withheld: "")
+            }
+            // A cut of a link-heavy text runs the dry run over its links too.
+            let cutText = "Hello kinkajou there. " + (0..<perSource).map { "Open https://example.com/track?token=a1b2c3d4e5f6p\(page)c\($0) now." }
+                .joined(separator: " ")
+            let parts: [PrivacyRequestFilter.Part] = results.map { .pieces([$0]) } + [.pieces([.cut(cutText, limit: 15, keepingEnd: false)])]
+            let result = try filter.filter(parts: parts, context: context)
+            let withheld = result.withheld
+            let sent = result.filtered.texts
+            #expect(withheld == Array(repeating: false, count: 20))
+            #expect(sent == Array(repeating: "Hello kinkajou there.\u{2026}", count: 20) + ["Hello kinkajou "])
+            #expect(context.snapshot.byOriginal.isEmpty)
+            #expect(context.snapshot.bySpread.isEmpty)
+            #expect(context.snapshot.tags.isEmpty)
+        }
+    }
+
     /// A call past the context's bound throws and leaves the context as it was, its pieces included.
     @Test func failureLeavesTheContextUnchanged() throws {
         let config = try PrivacyRequestFilterTests.config(maximumEntries: 1, maximumBytes: 1 << 20)
