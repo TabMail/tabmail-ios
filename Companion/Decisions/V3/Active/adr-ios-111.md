@@ -86,7 +86,9 @@ and that capture was a lapse, so a new account listed every folder twice for the
    A pass's retry after a lost connection reads the account row again first: the failed attempt may already
    have applied a refusal, and retrying from the pass's own copy would be refused a second time and mark a
    second lapse. When that retry reads a new candidate and the pass lists, the pass does not report the
-   first attempt's lost connection as its failure: a full sync that ran reached the server.
+   first attempt's lost connection as its failure: a full sync that proved a folder listing read mail. One that
+   listed no folder (offline: every listing lost) did not, so the pass fails and stamps no `lastSyncedAt` (#1897,
+   owner 2026-12-11).
    *Amended 2026-11-12 (ADR-IOS-107, #766):* the one catch-up check the lapse calls for runs in the
    backfill worker (which every foreground poll starts) or the background processing job, not in the
    pass itself.

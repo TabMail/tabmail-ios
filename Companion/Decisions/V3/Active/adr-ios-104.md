@@ -152,8 +152,8 @@ dropped folder or an unproven listing, #755) runs the full sync again, as every 
 caller's copy. The epoch rebuild's and Settings' resyncs clear `lastFullSyncAt`, and the first pass to
 take the account's turn after the clear runs that full sync and records it: their own pass, or a launch,
 poll or setup pass that took the turn first (a clear that lands while a full sync runs is #572 above).
-`lastSyncedAt` is still written by every successful change read and every completed full sync, and is
-shown in the account's Settings. Superseded wording, kept: in item 2, "and the 15-second recent-sync check
+`lastSyncedAt` is still written by every successful change read and every completed full sync that proved a
+folder listing (#1897, 2026-12-11: one that listed no folder read no mail), and is shown in the account's Settings. Superseded wording, kept: in item 2, "and the 15-second recent-sync check
 (`lastSyncedAt`)"; in item 3, "the 15-second recent-sync check (now on the fresh row, item 2)"; in the
 Consequence, "A foreground pass that waited behind one that has just synced skips (the 15-second check)",
 "unless its turn starts within 15 seconds of another pass's sync (the recent-sync check), in which case the
@@ -162,8 +162,10 @@ pass then skips rather than sync again" (it now runs its change read and no seco
 `OneSyncAtATimeTests.passRightAfterAChangeRead` (right after a background delta stamped the account, the
 foreground pass reads changes, and runs the full sync when it was never run or ran an hour ago, and not
 when it ran a minute ago, where the pass records its own change read), `failedReadRightAfterAChangeRead`
-(the same when the pass's own change read fails: the due full sync runs and is recorded with no error, and
-with none due the pass reports the failed read), `secondPassWaitsForTheFirst` (either second pass, queued
+(the same when the pass's own change read fails: the due full sync runs and is recorded with no error when it
+proved a folder listing, and with none due the pass reports the failed read), `failedReadWhoseFullSyncListsNoFolder`
+(#1897: a failed read whose due full sync listed no folder, every folder tracked, reports the failure, stamps no
+`lastSyncedAt`, and records the full sync), `secondPassWaitsForTheFirst` (either second pass, queued
 behind the first, runs its change read after the first pass's full sync, and no second full sync: one Inbox
 window listing and three label list requests, as a second full sync's folder discovery would ask a fourth
 time). The test helpers that cleared `lastSyncedAt` to get past the check no longer do.
