@@ -2753,7 +2753,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      "Draft (no subject yet)" in the list and in Triage alike (`MessageRowView.subjectLine`); display
      only, the stored and uploaded subject stays empty. Back leaves
      only once the save is durable; a refused save keeps the chat open and offers "Leave without
-     saving" or "Stay". Back replaces the system Back, so the edge swipe back is off in this chat.
+     saving" or "Stay". Back replaces the system Back; the system back swipes go back only while there is nothing to save
+     (`ChatNewThreadModel.savesBeforeLeaving` false: no unsaved words or files, no photo still loading, no save
+     running and no saved draft's push waiting, as while a send shows Sending and on the sent email's thread), through `ChatBackSwipeGate`. With something to save the swipe does not start: a swipe cannot
+     wait for a save or show a refused one, so Back stays the way out (ios#1891, 2026-12-10).
      The screen closing any other way (on iPad, another mailbox picked while it is open replaces the
      list it sits on) saves the draft the same way, unless "Leave without saving" was chosen. The
      contract is that a new email's words and files are never lost without the user seeing why: Back

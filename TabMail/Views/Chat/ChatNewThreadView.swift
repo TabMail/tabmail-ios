@@ -139,9 +139,12 @@ struct ChatNewThreadView: View {
                 newEmail
             }
         }
-        // Back saves first, so the system's Back (and its swipe) is replaced by this chat's own,
-        // on the sent email's thread too: Back closes the chat.
+        // Back saves first, so the system's Back is replaced by this chat's own, on the sent email's
+        // thread too: Back closes the chat. The system's back swipes go back too, but only with
+        // nothing to save (after a send, the next email is empty): a swipe cannot wait for a save
+        // or show a refused one (ios#1891).
         .navigationBarBackButtonHidden(true)
+        .background(ChatBackSwipeGate { [model] in !model.savesBeforeLeaving })
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { leave() } label: {
