@@ -80,12 +80,13 @@ struct IMAPChangeEngineTests {
         _ name: String, capabilities: [String], serverUIDs: [Int], localUIDs: [Int],
         serverEpoch: Int = IMAPChangeEngineTests.epoch, storedEpoch: Int? = IMAPChangeEngineTests.epoch,
         tracked: Bool = false, armedPaths: [String] = [], withArchive: Bool = false,
+        archiveUIDs: [Int] = [1, 2], localArchiveUIDs: [Int] = [1],
         changeReadClock: @escaping @Sendable () -> Date = { Date() },
         _ body: (World) async throws -> Void
     ) async throws {
         var mailboxes = [path: serverUIDs.map(IMAPChangeReaderTests.message)]
         for armed in armedPaths { mailboxes[armed] = [201, 202].map(IMAPChangeReaderTests.message) }
-        if withArchive { mailboxes[archivePath] = [1, 2].map(IMAPChangeReaderTests.message) }
+        if withArchive { mailboxes[archivePath] = archiveUIDs.map(IMAPChangeReaderTests.message) }
         let server = FakeIMAPServer(capabilities: capabilities, mailboxes: mailboxes)
         server.setUidValidity(serverEpoch, for: path)
         for armed in armedPaths { server.setUidValidity(epoch + 1, for: armed) }
@@ -113,8 +114,9 @@ struct IMAPChangeEngineTests {
         if withArchive {
             try FolderEpochTestFixture.insertFolder(
                 accountId: name, path: archivePath, role: .archive, pool: pool,
-                totalCount: 1, lastKnownUidNext: 2, lastKnownUidValidity: epoch)
-            try FolderEpochTestFixture.insertHeaders(accountId: name, path: archivePath, uids: [1], pool: pool)
+                totalCount: localArchiveUIDs.count, lastKnownUidNext: (localArchiveUIDs.max() ?? 0) + 1,
+                lastKnownUidValidity: epoch)
+            try FolderEpochTestFixture.insertHeaders(accountId: name, path: archivePath, uids: localArchiveUIDs, pool: pool)
         }
         if tracked {
             var state = FolderChangeState(raw: nil)

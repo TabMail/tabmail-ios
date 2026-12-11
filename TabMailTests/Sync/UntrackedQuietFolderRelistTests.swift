@@ -80,8 +80,66 @@ struct UntrackedQuietFolderRelistTests {
         }
     }
 
-    private static func isRead(_ w: E.World, uid: Int) throws -> Bool? {
-        let folderId = w.folderId
+    /// A full sync whose archive listing loses its connection retries it once; the
+    /// retry stores the STATUS MODSEQ read before the listing like the first try
+    /// would have, so the next full sync skips the unchanged archive.
+    @Test("A listing retried after a lost connection stores the STATUS MODSEQ, and the next full sync skips the folder")
+    func retriedListingStoresTheStatusModSeq() async throws {
+        try await E.withWorld("quiet-retry", capabilities: Self.capabilities("enableNotAcknowledged"),
+                              serverUIDs: [1], localUIDs: [1], withArchive: true) { w in
+            w.server.setIgnoresEnableCondStore(true)
+            w.server.killConnectionOnNextCommand(containing: "FETCH", inMailbox: E.archivePath)
+            let archiveId = "\(w.account.id):\(E.archivePath)"
+            let first = try await w.engine.fullSync(account: w.account, provider: w.provider)
+            #expect(w.server.consumedInjectedFailureCount() == 1, "precondition: the archive's listing lost its connection")
+            let archiveFetches = w.server.recordedCommandsWithMailbox()
+                .filter { $0.mailbox == E.archivePath && $0.command.uppercased().contains("FETCH") }
+            #expect(archiveFetches.count >= 2, "precondition: the archive's listing was retried")
+            #expect(first.listedFolderIds.contains(archiveId), "precondition: the retry listed the archive")
+            let stored = try await w.pool.read { db in
+                try Int.fetchOne(db, sql: "SELECT lastKnownHighestModSeq FROM folder WHERE id = ?", arguments: [archiveId])
+            }
+            #expect(stored == w.server.qresyncHighestModSeq(for: E.archivePath), "the retry stored no MODSEQ")
+            let second = try await w.engine.fullSync(account: w.account, provider: w.provider)
+            #expect(!second.listedFolderIds.contains(archiveId), "an unchanged archive was listed again after a retried listing")
+        }
+    }
+
+    /// The older-mail catch-up (ADR-IOS-107) compares the folder's stored MODSEQ
+    /// with the one its last completed listing saw. On a server that does not
+    /// acknowledge ENABLE CONDSTORE that stored value is now the STATUS one: a read
+    /// mark set elsewhere below the listing window reaches the device on the next
+    /// catch-up, and a quiet folder gets no catch-up listing.
+    @Test("A read mark set elsewhere below the listing window reaches the device through the catch-up; a quiet folder gets no catch-up listing")
+    func catchUpFollowsTheStoredStatusModSeq() async throws {
+        let archive = Array(1...(SyncConfig.syncMessageLimit + 10))
+        let below = 3
+        try await E.withWorld("quiet-catchup", capabilities: Self.capabilities("enableNotAcknowledged"),
+                              serverUIDs: [1], localUIDs: [1], withArchive: true,
+                              archiveUIDs: archive, localArchiveUIDs: archive) { w in
+            w.server.setIgnoresEnableCondStore(true)
+            let archiveId = "\(w.account.id):\(E.archivePath)"
+            let context = CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: 1)
+            _ = try await w.engine.fullSync(account: w.account, provider: w.provider)
+            _ = await w.engine.runCatchUp(provider: w.provider, folderIds: [archiveId], context: context)
+
+            w.server.setFlags(["\\Seen"], in: E.archivePath, uid: below)
+            _ = try await w.engine.fullSync(account: w.account, provider: w.provider)
+            #expect(try Self.isRead(w, uid: below, folderId: archiveId) == false,
+                    "precondition: the full sync's window does not reach UID \(below)")
+            _ = await w.engine.runCatchUp(provider: w.provider, folderIds: [archiveId], context: context)
+            #expect(try Self.isRead(w, uid: below, folderId: archiveId) == true,
+                    "the read mark set elsewhere below the window did not reach the device")
+
+            let start = w.server.recordedCommands().count
+            _ = await w.engine.runCatchUp(provider: w.provider, folderIds: [archiveId], context: context)
+            let fetches = w.server.recordedCommands().dropFirst(start).filter { $0.uppercased().contains("FETCH") }
+            #expect(fetches.isEmpty, "a quiet folder got a catch-up listing: \(Array(fetches))")
+        }
+    }
+
+    private static func isRead(_ w: E.World, uid: Int, folderId: String? = nil) throws -> Bool? {
+        let folderId = folderId ?? w.folderId
         return try w.pool.read { db in
             try Bool.fetchOne(db, sql: "SELECT isRead FROM messageHeader WHERE folderId = ? AND messageId = ?",
                               arguments: [folderId, "\(uid)"])
