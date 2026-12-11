@@ -29,6 +29,10 @@ struct ChatSwipeTestScene: View {
     @State private var showsSheet = false
     @State private var mailbox: String?
     @State private var pushedId: String?
+    /// `--chat-swipe-new-email`: the list also pushes a new email's chat, as the inbox's compose
+    /// button does, and a plain screen with the system Back, UIKit's own swipes for comparison.
+    @State private var newEmail: ChatNewThreadModel?
+    private let newEmailEntry = ProcessInfo.processInfo.arguments.contains("--chat-swipe-new-email")
     /// `--chat-swipe-reply-tag-split`: the content column's selection and the Reply tag's request,
     /// kept as `MailNavigationView` keeps `selectedMessageId` and `replyStartId`.
     @State private var selectedId: String?
@@ -211,12 +215,23 @@ struct ChatSwipeTestScene: View {
             if !tutorialCard {
                 Button(armed ? "Removal armed" : "Remove a bubble") { arm() }
             }
+            if newEmailEntry {
+                NavigationLink("Open plain screen") { Text("Plain screen").accessibilityIdentifier("fixture.plainScreen") }
+                Button("Open new email") {
+                    Task {
+                        let id = Self.accountID
+                        let account = try? await AppDatabase.dbPool.read { db in try Account.fetchOne(db, key: id) }
+                        newEmail = ChatNewThreadModel(account: account)
+                    }
+                }
+            }
             if Self.savedDraft {
                 // Never the draft's words: a test reads that they stay out of the card.
                 Text(draftMarker).accessibilityIdentifier("fixture.savedDraft")
             }
         }
         .navigationTitle("Fixture list")
+        .navigationDestination(item: $newEmail) { ChatNewThreadView(model: $0) }
         .onAppear { Task { await readDrafts() } }
     }
 

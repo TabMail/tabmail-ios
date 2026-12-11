@@ -22,6 +22,8 @@ import XCTest
 ///    reveal's again.
 ///  - A bubble's card (its email alone, ios#1742) closes on a sideways drag either way, back to the
 ///    chat; a short, slow one leaves it open.
+///  - The new email's chat, which draws its own Back: with nothing to save (keyboard up or not) both
+///    system swipes leave; with unsaved words neither does, and the words stay (ios#1891).
 /// "Went back" is read from the screen: the fixture's list shows again and the chat is gone.
 @MainActor
 final class ChatSwipeUITests: XCTestCase {
@@ -142,6 +144,82 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Move"].waitForNonExistence(timeout: 3), "it only closed the actions")
         dragFromEdge(atY: y, in: app)
         XCTAssertTrue(wentBack(app), "the next drag goes back")
+    }
+
+    // MARK: - The new email's chat, which hides the system Back for its own (ios#1891)
+
+    /// With nothing to save, both system back swipes leave the new email's chat, as on any screen.
+    func testNewEmailWithNothingToSaveEdgeSwipeGoesBack() {
+        let app = launchIntoNewEmail()
+        dragFromEdge(atY: app.frame.height * 0.45, in: app)
+        XCTAssertTrue(newEmailWentBack(app), "an edge swipe on the empty new email goes back")
+    }
+
+    func testNewEmailWithNothingToSaveWholeScreenSwipeGoesBack() {
+        let app = launchIntoNewEmail()
+        app.swipeRight(velocity: .fast)
+        XCTAssertTrue(newEmailWentBack(app), "a swipe from mid-screen on the empty new email goes back")
+    }
+
+    /// The keyboard up changes nothing: with nothing typed there is still nothing to save.
+    func testNewEmailWithTheKeyboardUpAndNothingTypedEdgeSwipeGoesBack() {
+        let app = launchIntoNewEmail()
+        newEmailField(app).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "control: the keyboard is up")
+        dragFromEdge(atY: app.frame.height * 0.3, in: app)
+        XCTAssertTrue(newEmailWentBack(app), "an edge swipe with the keyboard up and nothing typed goes back")
+    }
+
+    /// Unsaved words: neither swipe leaves, since only Back can save them first; the words stay.
+    func testNewEmailWithUnsavedWordsSwipesStay() {
+        let app = launchIntoNewEmail()
+        let field = newEmailField(app)
+        field.tap()
+        field.typeText("Draft words")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "control: the keyboard is down")
+        dragFromEdge(atY: app.frame.height * 0.45, in: app)
+        XCTAssertFalse(app.buttons[Self.openNewEmail].waitForExistence(timeout: 3), "an edge swipe with unsaved words stays")
+        app.swipeRight(velocity: .fast)
+        XCTAssertFalse(app.buttons[Self.openNewEmail].waitForExistence(timeout: 3), "a mid-screen swipe with unsaved words stays")
+        XCTAssertTrue((field.value as? String)?.contains("Draft words") == true, "the words are still in the field: \(String(describing: field.value))")
+    }
+
+    /// Control: the same mid-screen swipe goes back from a screen with the system Back.
+    func testPlainScreenWholeScreenSwipeGoesBack() {
+        let app = launchFixture(["--chat-swipe-new-email"])
+        XCTAssertTrue(app.buttons["Open plain screen"].waitForExistence(timeout: 20))
+        app.buttons["Open plain screen"].tap()
+        XCTAssertTrue(app.staticTexts["Plain screen"].waitForExistence(timeout: 5), "control: the plain screen is open")
+        app.swipeRight(velocity: .fast)
+        XCTAssertTrue(app.buttons["Open plain screen"].waitForExistence(timeout: 5), "UIKit's own mid-screen swipe goes back")
+    }
+
+    private static let openNewEmail = "Open new email"
+
+    private func launchFixture(_ arguments: [String]) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--screenshot-splash", "--chat-swipe-ui-test"] + arguments
+        app.launch()
+        return app
+    }
+
+    private func launchIntoNewEmail() -> XCUIApplication {
+        let app = launchFixture(["--chat-swipe-new-email"])
+        XCTAssertTrue(app.buttons[Self.openNewEmail].waitForExistence(timeout: 20))
+        app.buttons[Self.openNewEmail].tap()
+        XCTAssertTrue(newEmailField(app).waitForExistence(timeout: 10), "control: the new email's chat is open")
+        XCTAssertTrue(app.buttons[Self.openNewEmail].waitForNonExistence(timeout: 5), "control: the list is covered")
+        return app
+    }
+
+    private func newEmailField(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["chatNewEmailField"]
+    }
+
+    private func newEmailWentBack(_ app: XCUIApplication) -> Bool {
+        app.buttons[Self.openNewEmail].waitForExistence(timeout: 5) && newEmailField(app).waitForNonExistence(timeout: 5)
     }
 
     // MARK: - The reply field and the header

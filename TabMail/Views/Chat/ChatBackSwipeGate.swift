@@ -9,7 +9,8 @@ import UIKit
 /// the system Back to draw its own (`ChatNewThreadView`, whose Back saves first). UIKit refuses
 /// both swipes while the system Back is hidden (seen on iOS 26; its documentation does not say so);
 /// this gate decides instead, while the screen is on screen: a swipe goes back when `allows()` says so at the moment it starts, and never during a
-/// push or pop. Everything else each swipe's own delegate answers, as before; it is given back its
+/// push or pop. Every other question the delegate protocol declares each swipe's own delegate answers, as
+/// before, never UIKit's private one (`Gate.ownAnswers`); it is given back its
 /// own delegate when the screen leaves the window, so other screens keep UIKit's behaviour.
 struct ChatBackSwipeGate: UIViewRepresentable {
     /// Read as a swipe starts, so state the view does not observe is read fresh.
@@ -117,12 +118,25 @@ struct ChatBackSwipeGate: UIViewRepresentable {
         }
 
         override func responds(to selector: Selector!) -> Bool {
-            super.responds(to: selector) || (own?.responds(to: selector) ?? false)
+            super.responds(to: selector) || ownAnswers(selector)
         }
 
         override func forwardingTarget(for selector: Selector!) -> Any? {
-            if let own, own.responds(to: selector) { return own }
+            if ownAnswers(selector) { return own }
             return super.forwardingTarget(for: selector)
         }
+
+        /// Only the questions `UIGestureRecognizerDelegate` declares go to the swipe's own delegate.
+        /// UIKit's own delegate also answers a private question, asked before any of these, that
+        /// refuses every touch while the system Back is hidden (seen on iOS 26): passed on, it kept
+        /// both swipes from ever starting, and the gate was never asked (ios#1891).
+        private func ownAnswers(_ selector: Selector) -> Bool {
+            guard let own, own.responds(to: selector), let declared = Self.declared else { return false }
+            return protocol_getMethodDescription(declared, selector, false, true).name != nil
+                || protocol_getMethodDescription(declared, selector, true, true).name != nil
+        }
+
+        /// The runtime's protocol record: immutable, read on the main thread only, where UIKit asks.
+        nonisolated(unsafe) private static let declared = objc_getProtocol("UIGestureRecognizerDelegate")
     }
 }
