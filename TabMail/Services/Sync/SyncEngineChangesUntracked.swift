@@ -64,8 +64,10 @@ extension SyncEngine {
         let uidNextChanged = lastKnownUidNext == nil || observation.uidNext != lastKnownUidNext
         let countChanged = observation.messageCount != totalCount
         // A HIGHESTMODSEQ the server reports while the last listing stored none
-        // (a listing on a session without CONDSTORE) proves nothing unchanged:
-        // a flag-only change would otherwise stay unseen (#755).
+        // proves nothing unchanged: a flag-only change would otherwise stay
+        // unseen (#755). A listing stores none only when neither its own session
+        // nor a STATUS read before it gave one (`countersToStore`, #1893), so
+        // this lists such a folder once, and that listing stores this value.
         let modSeqChanged = modSeqIndicatesChange(server: observation.highestModSeq, cached: lastKnownHighestModSeq)
             || (knownModSeq(observation.highestModSeq) != nil && knownModSeq(lastKnownHighestModSeq) == nil)
         return uidNextChanged || countChanged || modSeqChanged
@@ -137,8 +139,11 @@ extension SyncEngine {
         // The listing writes the folder's counters from its own selection, with
         // its rows (`runSyncMessages`); this observation only decided to list.
         // One classifier (`listFolder` → `runListing`): no error escapes it.
+        // The observation's MODSEQ was read before the listing starts: a listing
+        // whose session proves none stores it (`countersToStore`, #1893).
         let outcome = await listFolder(
-            folder, provider: provider, limit: SyncConfig.syncMessageLimit, pass: pass, bound: otherFolderSlice)
+            folder, provider: provider, limit: SyncConfig.syncMessageLimit, pass: pass, bound: otherFolderSlice,
+            statusBefore: StatusModSeq(highestModSeq: observation.highestModSeq, uidValidity: observation.uidValidity))
         try Task.checkCancellation()
         // ADR-IOS-051 phase 2: the live local count against the count of the
         // listing that just ran, never the observation's. A listing that
