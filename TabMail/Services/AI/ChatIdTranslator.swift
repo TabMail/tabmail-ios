@@ -232,6 +232,28 @@ actor ChatIdTranslator {
         }
     }
 
+    /// Delete each stored mapping only while it still names the id memory had for it.
+    /// A move that dropped a row without proof rewrites its stored pill to a stand-in
+    /// (`retireStoredMappings`) before the outside-stores lane updates memory, so in that
+    /// window memory still holds the live address. Deleting by number alone would erase
+    /// the stand-in, and after a relaunch `ensureLoadedFromDB` could hand that number to
+    /// another message; matching the address keeps the stand-in and its slot.
+    private func deletePersistedMappingsStillNaming(_ mappings: [Int: String]) {
+        guard !mappings.isEmpty else { return }
+        do {
+            try AppDatabase.dbPool.write { db in
+                for (numericId, realId) in mappings {
+                    try db.execute(
+                        sql: "DELETE FROM chatIdMapping WHERE numericId = ? AND realId = ?",
+                        arguments: [numericId, realId]
+                    )
+                }
+            }
+        } catch {
+            BackgroundSyncLogger.logDebug("[ChatIdTranslator] Failed to delete \(mappings.count) persisted mappings: \(error)")
+        }
+    }
+
     // MARK: - Core Translation
 
     /// Assign or reuse a numeric ID for a real MessageHeader.id.
@@ -648,7 +670,7 @@ actor ChatIdTranslator {
     /// ⚑ THE PERSISTED HALF IS PART OF THIS PURGE, NOT A SEPARATE STEP. The reaction's
     /// step-3 transaction deletes `chatIdMapping` rows by the exact
     /// `messageHeader.folderId` relation, which cannot see a mapping whose header row
-    /// is already gone; `deletePersistedMappings` below closes that gap because
+    /// is already gone; `deletePersistedMappingsStillNaming` below closes that gap because
     /// `ensureLoadedFromDB` makes `idMap` a superset of every persisted row. Dropping
     /// only the in-memory maps would leave impostor mappings on disk to be reloaded
     /// at the next launch.
@@ -683,7 +705,7 @@ actor ChatIdTranslator {
         // the key shape allows — drop the whole cache — so this reuses that idiom.
         // Cheap: entries are re-derived on the next render.
         displayCache.removeAll()
-        deletePersistedMappings(Array(matches.keys))
+        deletePersistedMappingsStillNaming(matches)
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ChatIdTranslator] Purged \(matches.count) mapping(s) for folder \(accountId.prefix(8)):\(folderPath)")
         }
