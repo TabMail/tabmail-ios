@@ -1070,19 +1070,23 @@ struct FolderResetAfterRetireTests {
     /// the live address until the outside-stores lane runs. A reset of the source
     /// folder in that window purges the live pills of the folder but keeps the
     /// stand-in, so after a relaunch the number is still reserved, still renders
-    /// retired, and is not given to the next message. A live pill of the same
-    /// folder (the control) is purged as before.
+    /// retired, and is not given to the next message. Every live pill of the same
+    /// folder (several, so a purge that stops after one entry is caught whatever
+    /// order the map yields them in) is purged as before.
     @Test("A folder reset between a pill's stored retire and the lane keeps its slot reserved across a relaunch")
     func aResetBeforeTheLaneKeepsTheRetiredSlot() async throws {
         let translator = ChatIdTranslator.createIsolated()
         let accountId = "acct-reset-retire-\(UUID().uuidString)"
-        let liveId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "41")
+        var live: [Int] = []
+        for uid in ["41", "43", "44"] {
+            live.append(await translator.toNumericId(
+                MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: uid)))
+        }
         let droppedId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "42")
-        let live = await translator.toNumericId(liveId)
         // Allocated last, so it holds the highest number: a freed slot would be the
         // next one a relaunched translator hands out.
         let dropped = await translator.toNumericId(droppedId)
-        #expect(dropped > live)
+        #expect(live.allSatisfy { dropped > $0 })
 
         // The move's own write retires the stored pill; memory is not told yet.
         try await AppDatabase.dbPool.write { db in
@@ -1092,14 +1096,18 @@ struct FolderResetAfterRetireTests {
 
         await translator.purgeMappingsForFolder(accountId: accountId, folderPath: "INBOX")
 
-        let stored = try await AppDatabase.dbPool.read { db in
-            try [live, dropped].map { n in
+        let (storedLive, storedDropped) = try await AppDatabase.dbPool.read { db in
+            let liveRows = try live.map { n in
                 try String.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = ?", arguments: [n])
             }
+            let droppedRow = try String.fetchOne(
+                db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = ?", arguments: [dropped])
+            return (liveRows, droppedRow)
         }
-        #expect(stored[0] == nil, "the live pill of the reset folder was not purged: \(String(describing: stored[0]))")
-        #expect(stored[1] == ChatIdTranslator.retiredRealId(numericId: dropped, realId: droppedId),
-                "the reset deleted the retired pill's stand-in: \(String(describing: stored[1]))")
+        let unpurged = storedLive.compactMap { $0 }
+        #expect(unpurged.isEmpty, "live pills of the reset folder were not purged: \(unpurged)")
+        #expect(storedDropped == ChatIdTranslator.retiredRealId(numericId: dropped, realId: droppedId),
+                "the reset deleted the retired pill's stand-in: \(String(describing: storedDropped))")
 
         await translator.reloadFromDBForTesting()
         let droppedRetired = await translator.isRetiredPill(dropped)
@@ -1110,7 +1118,9 @@ struct FolderResetAfterRetireTests {
         #expect(await translator.resolveEmailDetail(dropped) == nil, "a tap on the retired pill opened a message")
 
         try await AppDatabase.dbPool.write { db in
-            try db.execute(sql: "DELETE FROM chatIdMapping WHERE numericId IN (?, ?, ?)", arguments: [live, dropped, next])
+            try db.execute(
+                sql: "DELETE FROM chatIdMapping WHERE numericId IN (?, ?, ?, ?, ?)",
+                arguments: StatementArguments(live + [dropped, next]))
         }
     }
 }
