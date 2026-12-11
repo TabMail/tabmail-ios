@@ -71,8 +71,8 @@ struct FolderChangeApplyResult {
     var wroteRows = false
     var armedCatchUp = false
     /// The folder's path when this transaction armed its turnover reaction
-    /// (`ChangeRefusal.addressEpochChanged`); the engine runs the reaction after
-    /// the transaction commits.
+    /// (`ChangeRefusal.addressEpochChanged`), for the log; a change pass's
+    /// re-drive runs the reaction.
     var armedTurnoverPath: String?
     /// Nothing was written, not even the bookmark: the folder is gone, its
     /// turnover reaction is pending, or the read was under another epoch than
@@ -227,8 +227,8 @@ extension SyncEngine {
                 // The re-read ids name messages of the dead generation.
                 state.recheck = []
                 // Arm the turnover reaction durably, as the STATUS trigger's
-                // reaction does at its step 1; the engine runs it after this
-                // transaction (and the next pass re-drives it after a crash). Only
+                // reaction does at its step 1; a change pass's re-drive after its
+                // read runs it (`redriveArmedTurnovers`), never this apply. Only
                 // against a KNOWN stored generation that differs: a folder already
                 // on the served one has nothing to reset.
                 if let stored = folder.lastKnownUidValidity, stored != served {

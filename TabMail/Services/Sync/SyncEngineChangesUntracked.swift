@@ -17,8 +17,9 @@ import GRDB
 // is permanent for servers without change tracking.
 //
 // The turnover re-drive: a folder whose UIDVALIDITY reset reaction is armed
-// (`Folder.uidValidityResetPendingAt`) and was interrupted is re-driven by every
-// change pass whose read did not throw, after that read, every armed folder of
+// (`Folder.uidValidityResetPendingAt`), by a change apply (a pass's or an
+// other-folder run slice's, which only arm) or by an interrupted reaction, is
+// driven by every change pass whose read did not throw, after that read, every armed folder of
 // the account (count the predicate, not the call sites: Memory 114), while the
 // read's budget lasts (#1287). A folder the pass does not reach stays armed for
 // a later pass.
@@ -107,8 +108,15 @@ extension SyncEngine {
         if let observed = Self.knownUidValidity(observation.uidValidity).flatMap({ UInt32(exactly: $0) }),
            let stored = Self.knownUidValidity(folder.lastKnownUidValidity).flatMap({ UInt32(exactly: $0) }),
            observed != stored {
-            AccountManager.shared.fireUidValidityChangeHandler(
-                accountId: account.id, folderPath: folder.path, storedValue: stored, observedValue: observed)
+            if otherFolderSlice != nil {
+                // An other-folder run's slice holds the account's turn and must hand it on first: it only
+                // arms, durably, as its tracked folders are armed in `applyChangeSet`. The change pass's
+                // re-drive after its read (`redriveArmedTurnovers`) runs the reaction (ios#1357).
+                _ = await AccountManager.shared.uidValidityResetArmFlag(folderId: folderId)
+            } else {
+                AccountManager.shared.fireUidValidityChangeHandler(
+                    accountId: account.id, folderPath: folder.path, storedValue: stored, observedValue: observed)
+            }
             return .notListed
         }
 
