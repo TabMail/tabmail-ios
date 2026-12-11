@@ -54,8 +54,11 @@ struct ChatNewThreadView: View {
     @State private var showsFilePicker = false
     @State private var showsCamera = false
     /// The app's accounts, read as the chat opens: a card opens only from an account still here
-    /// (`AgentToolRouter.canOpen`), and "Add recipient"'s From lists them.
+    /// (`AgentToolRouter.canOpen`).
     @State private var accounts: [Account] = []
+    /// "Add recipient"'s From lists the accounts compose's From lists (`NavigationStore.accounts`:
+    /// active mail accounts, no calendar-only one), not every account row (ios#1890).
+    @Environment(NavigationStore.self) private var navigationStore
     /// The compose card the agent wrote from the field's words (`email_compose`), taken by this
     /// chat's pill for this chat's own session only.
     @State private var agentCompose: AgentCard?
@@ -243,10 +246,9 @@ struct ChatNewThreadView: View {
         // again when `loadOwnAddresses` fills them in. Read only inside the sheet's closure, they
         // were not a dependency: the sheet opened with the value from before that read, empty, so
         // its Recent section would list the user's own address.
-        .sheet(isPresented: $showsAddRecipient) { [ownAddresses, accounts] in
+        .sheet(isPresented: $showsAddRecipient) { [ownAddresses, fromAccounts = navigationStore.accounts] in
             ChatReplyToSheet(replyPeople: model.people, target: .replyAll,
-                             sender: model.account, accounts: accounts,
-                             title: ChatReplyToSheet.addRecipientTitle,
+                             sender: model.account, accounts: fromAccounts,
                              recentPeople: { await ChatRecentPeople.load(pool: AppDatabase.rawPool, ownAddresses: ownAddresses,
                                                                            demoActive: DemoModeStore.isDemoActive) }) { done, sender in
                 model.setPeople(ChatNewDraft.people(after: done, current: model.people))

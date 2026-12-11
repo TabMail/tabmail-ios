@@ -2692,8 +2692,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      its Send writes the email itself and the drag is the way to ask TabMail to do something.
      `DynamicIslandChat.isInboxChat` is false for it, so none of
      the inbox chat's history, reminders or idle clear applies.
-   - *Add recipient.* The header's tap opens the "Reply to" sheet titled "Add recipient"
-     (`ChatReplyToSheet(title:)`), starting from the people already picked (none at first) with its
+   - *Add recipient.* The header's tap opens the "Reply to" sheet (untitled in every mode since
+     ios#1890: its From and To sections say what it is; To shows once someone is listed), starting from the people already picked (none at first) with its
      contact search and typed address; Done needs someone ticked (`ChatReplyToChoice.canFinish`), and
      its result replaces the picked people (`ChatNewDraft.people(after:current:)`). The user's own
      addresses (every account's address, read as the chat opens) are never added

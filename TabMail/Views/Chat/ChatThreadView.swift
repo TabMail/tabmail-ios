@@ -160,9 +160,9 @@ struct ChatThreadView: View {
     @State private var sends = ChatSendBubbles()
     /// Who the next reply goes to; Reply All until changed in Reply to.
     @State private var replyTarget = ChatReplyTarget.replyAll
-    /// The account this chat's emails are sent from, picked in Reply to's From; nil: each card's
-    /// own default (a reply or forward from the account that received the email). A new email the
-    /// agent writes here starts from it too, else from the newest email's account.
+    /// The account picked in Reply to's From; nil: none, and each card opens from the account of
+    /// the email it answers (the thread's newest), which From shows (`Self.sender`). A new email the
+    /// agent writes here starts from the same account.
     @State private var sender: Account?
     @State private var showsReplyTo = false
     @State private var showsOnlyList = false
@@ -551,12 +551,11 @@ struct ChatThreadView: View {
         }
         .fullScreenCover(item: $newEmailCover) { ChatNewEmailCoverView(cover: $0) }
         .sheet(isPresented: $showsReplyTo) {
-            let shown = sender ?? receivingAccount
+            let shown = Self.sender(picked: sender, answering: thread.newest, accounts: navigationStore.accounts)
             ChatReplyToSheet(replyPeople: thread.replyPeople, target: replyTarget,
                              sender: shown, accounts: navigationStore.accounts) { target, picked in
                 replyTarget = target
-                // Kept only once changed, so the default goes on following the newest email.
-                if picked?.id != shown?.id { sender = picked }
+                sender = Self.kept(picked: picked, shown: shown, current: sender)
             }
         }
         // The reply field's paperclip: a pick makes the reply's card, which opens once its picker
@@ -1572,7 +1571,8 @@ struct ChatThreadView: View {
                 onFieldSend: { fieldSent($0) },
                 onFieldWritten: { await fieldMessageWritten() },
                 onAgentCompose: openAgentCompose,
-                composeFromAccountId: sender?.id ?? viewModel.message?.accountId,
+                composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: navigationStore.accounts)?.id
+                    ?? viewModel.message?.accountId,
                 composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)
             // Debug UI tests only: the glass's top, swell included (`ChatFieldDragMarker`).
             .modifier(ChatFieldDragMarker.Glass(model: fieldDrag))
@@ -1889,9 +1889,18 @@ struct ChatThreadView: View {
         }
     }
 
-    /// The account the newest email arrived in: the sender Reply to's From shows until one is picked.
-    private var receivingAccount: Account? {
-        navigationStore.accounts.first { $0.id == viewModel.message?.accountId }
+    /// The account Reply to's From shows and the chat's cards send from: the one picked, else the
+    /// account of the email the chat's reply answers (the thread's newest), which a reply or forward
+    /// card opens from with no pick (ios#1890). The thread can span accounts, so this is not the
+    /// account of the email the chat was opened on.
+    static func sender(picked: Account?, answering newest: MessageHeader?, accounts: [Account]) -> Account? {
+        picked ?? accounts.first { $0.id == newest?.accountId }
+    }
+
+    /// What Reply to's Done keeps: a pick other than the account From showed. The account shown,
+    /// left as it was, keeps what was there, so with no pick From goes on following the newest email.
+    static func kept(picked: Account?, shown: Account?, current: Account?) -> Account? {
+        picked?.id != shown?.id ? picked : current
     }
 
     /// The screen this chat records for a compose it opens (`ComposeView.openedOn`).

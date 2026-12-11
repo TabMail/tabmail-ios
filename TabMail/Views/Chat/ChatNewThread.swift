@@ -188,6 +188,8 @@ enum ChatNewDraftSave {
     /// compose, or by this chat's first save) is kept, as the chat does not edit them. A new row
     /// takes them from `carried`, what a `mailto:` link brought. `committed` says the row now
     /// holds this version on the device: true also when only the queue refused its push.
+    /// `accountId` is the account a new row is saved under; the push goes to the account the row
+    /// is saved under, which a row already written keeps (ios#1890).
     static func run(
         draftId: String,
         accountId: String,
@@ -212,9 +214,10 @@ enum ChatNewDraftSave {
                     try await DraftStore.shared.saveAsync(draft, epoch: epoch, expectedPredecessor: expectedPredecessor)
                 }
             })
+        let rowAccountId: String
         switch written {
-        case .committed:
-            break
+        case .committed(_, let accountId):
+            rowAccountId = accountId
         case .readFailed:
             return (.refused(busyMessage), false)
         case .attachmentsNotStaged(let reason):
@@ -224,7 +227,7 @@ enum ChatNewDraftSave {
         case .superseded:
             return (.refused("This draft couldn't be saved: \(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)"), false)
         }
-        guard await queueDraftSave(draftId, accountId) else {
+        guard await queueDraftSave(draftId, rowAccountId) else {
             return (.refused(notQueuedMessage), true)
         }
         return (.saved, true)

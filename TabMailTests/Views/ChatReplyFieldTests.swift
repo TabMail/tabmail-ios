@@ -1873,8 +1873,8 @@ struct ChatReplyFieldTests {
         // A card from a field request: the agent's closing words open nothing; a field send starts afresh.
         #expect(Self.count("fieldComposeOpened = req.isFieldsOwnReply", in: chat) == 1,
                 "the chat reads the reply tool's one decision of the field's own reply (FieldReplyCardWordsTests)")
-        #expect(Self.count("onFieldSend: { fieldSent($0) }, onFieldWritten: { await fieldMessageWritten() }, onAgentCompose: openAgentCompose, composeFromAccountId: sender?.id ?? viewModel.message?.accountId, composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)", in: chat) == 1,
-                "the chat's pill binds the email's account as a new message's From, takes nothing while the chat is covered, and shows as the navigation's slot says (ADR-IOS-054)")
+        #expect(Self.count("onFieldSend: { fieldSent($0) }, onFieldWritten: { await fieldMessageWritten() }, onAgentCompose: openAgentCompose, composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: navigationStore.accounts)?.id ?? viewModel.message?.accountId, composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)", in: chat) == 1,
+                "the chat's pill binds the account From shows as a new message's From, takes nothing while the chat is covered, and shows as the navigation's slot says (ADR-IOS-054)")
         // A new message's card opens from the account bound when the turn started, and records the
         // chat's screen, in the one presenter call.
         #expect(Self.count("req.composeView(account: req.mode == .compose ? navigationStore.accounts.first { $0.id == req.fromAccountId } : sender, openedOn: composeScreen(answering: req.replyTo)) { outcome in", in: chat) == 1)
@@ -2063,5 +2063,44 @@ extension ChatReplyFieldTests {
             let other = request.composeView(account: nil, onOutcome: { _ in })
             #expect(other.account == nil, "another screen gives no account: the \(mode) sends from the email's own")
         }
+    }
+
+    /// Compose's From row moved to the shared picker; the picker's own pick is pinned by the
+    /// sheet's hosted test (`ChatRecentPeopleHostedTests.hostedFromPicksTheSender`).
+    @Test("Compose's From row lists compose's accounts in the shared picker and sets compose's own selection, shown only with more than one account")
+    func composeFromUsesTheSharedPicker() throws {
+        let compose = try Self.source("TabMail/Views/Compose/ComposeView.swift")
+        #expect(compose.contains("AccountFromPicker(accounts: navigationStore.accounts, selection: $selectedAccount) {"))
+        #expect(compose.contains("if navigationStore.accounts.count > 1 { HStack(spacing: 4) { Text(\"From:\")"))
+        #expect(!compose.contains("showFromPicker"), "compose keeps no popover of its own")
+    }
+
+    @Test("Reply to's From shows the account the chat's cards send from: the one picked, else the account of the email the reply answers, even when the chat opened on another account's email; Done keeps only a pick other than the one shown")
+    func fromShowsTheAccountTheCardsSendFrom() throws {
+        let home = Account(emailAddress: "home@example.com", displayName: "Home", provider: .imap)
+        let work = Account(emailAddress: "work@example.com", displayName: "Work", provider: .imap)
+        let accounts = [home, work]
+        // The chat opened on Home's email; the thread's newest, which the reply answers, is Work's.
+        var newest = Self.groupEmail()
+        newest.accountId = work.id
+        let shown = ChatThreadView.sender(picked: nil, answering: newest, accounts: accounts)
+        #expect(shown?.id == work.id, "with no pick, From shows the account of the email the reply answers")
+        let ready = ChatReadyReply(message: newest, suggestion: newest.suggestion ?? .filtered, accounts: accounts)
+        let card = ready.composeView(account: nil, openedOn: .chat, onOutcome: { _ in })
+        #expect(card.account == nil && card.replyTo?.accountId == shown?.id, "control: the card with no pick sends from that same account")
+        #expect(ChatThreadView.sender(picked: home, answering: newest, accounts: accounts)?.id == home.id, "a pick wins")
+        #expect(ChatThreadView.sender(picked: nil, answering: nil, accounts: accounts) == nil, "no email yet: no From")
+
+        #expect(ChatThreadView.kept(picked: home, shown: work, current: nil)?.id == home.id, "another account picked is kept")
+        #expect(ChatThreadView.kept(picked: work, shown: work, current: nil) == nil,
+                "the account shown, left as it was, keeps no pick: From goes on following the newest email")
+        #expect(ChatThreadView.kept(picked: home, shown: home, current: home)?.id == home.id, "an earlier pick left as it was stays")
+
+        let view = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
+        #expect(view.contains("let shown = Self.sender(picked: sender, answering: thread.newest, accounts: navigationStore.accounts)"),
+                "the sheet's From shows that account")
+        #expect(view.contains("sender = Self.kept(picked: picked, shown: shown, current: sender)"), "Done keeps the pick")
+        #expect(view.contains("composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: navigationStore.accounts)?.id"),
+                "the agent's new email starts from the account From shows")
     }
 }

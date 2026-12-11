@@ -36,8 +36,10 @@ enum ComposeDraftSave {
 
     enum Outcome: Equatable {
         /// The save committed and this snapshot was adopted. `previousPushStatus` is the row's
-        /// server push status before it (nil for a first save).
-        case committed(previousPushStatus: String?)
+        /// server push status before it (nil for a first save). `accountId` is the account the row
+        /// is saved under, which its push is queued to: a row already written keeps its own
+        /// (`ComposeDraftGuards.draftToSave`), whichever From is picked now (ios#1890).
+        case committed(previousPushStatus: String?, accountId: String)
         /// The row read threw: nothing was written.
         case readFailed
         /// The attachments could not be staged: nothing was written.
@@ -174,6 +176,6 @@ enum ComposeDraftSave {
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ComposeDraftSave] Saved draft: id=\(draftId) prevStatus=\(existing?.serverPushStatus ?? "nil")")
         }
-        return .committed(previousPushStatus: existing?.serverPushStatus)
+        return .committed(previousPushStatus: existing?.serverPushStatus, accountId: draft.accountId)
     }
 }

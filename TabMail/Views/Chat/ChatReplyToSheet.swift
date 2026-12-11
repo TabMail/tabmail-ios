@@ -51,14 +51,14 @@ struct ChatReplyToChoice: Equatable {
     }
 }
 
-/// "Reply to", from the bottom when the chat header's names are tapped. A new email's chat opens it
-/// as "Add recipient", starting with the people already picked (none at first), with a Recent
-/// section of the people the user recently sent email to. Its first row is From: the account the
-/// chat's emails are sent from, which the compose picker (`AccountFromPicker`) changes when the
-/// user has more than one mail account. Done hands back both; Cancel changes neither.
+/// Who the chat's email goes to, from the bottom when the chat header's names are tapped; a new
+/// email's chat opens it from Add recipient, starting with the people already picked (none at
+/// first), with a Recent section of the people the user recently sent email to. It has no title:
+/// its From and To sections say what it is. From is the account the chat's emails are sent from,
+/// which the compose picker (`AccountFromPicker`) changes when the user has more than one mail
+/// account. Done hands back both; Cancel changes neither.
 struct ChatReplyToSheet: View {
     let replyPeople: [ChatThread.Person]
-    let title: String
     /// The user's mail accounts, as compose's From lists them (`NavigationStore.accounts`).
     let accounts: [Account]
     /// The recent people, read as the sheet opens (`ChatRecentPeople`); nil: no Recent section.
@@ -73,10 +73,12 @@ struct ChatReplyToSheet: View {
     @FocusState private var queryFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    static let replyToTitle = "Reply to"
+    /// The new email's button and header that open the sheet.
     static let addRecipientTitle = "Add recipient"
     static let recentTitle = "Recent"
     static let fromTitle = "From"
+    static let toTitle = "To"
+    static let addSomeoneTitle = "Add someone"
     /// The From row, as tests find it.
     static let senderId = "chatReplyToSender"
     /// A row of the list, and a Recent row, as tests find them.
@@ -86,10 +88,9 @@ struct ChatReplyToSheet: View {
     /// `sender`: the account the chat sends from now (the one chosen here before, else its default);
     /// nil shows no From row.
     init(replyPeople: [ChatThread.Person], target: ChatReplyTarget, sender: Account? = nil, accounts: [Account] = [],
-         title: String = Self.replyToTitle, recentPeople: (@MainActor () async -> [ChatThread.Person])? = nil,
+         recentPeople: (@MainActor () async -> [ChatThread.Person])? = nil,
          onDone: @escaping (ChatReplyTarget, Account?) -> Void) {
         self.replyPeople = replyPeople
-        self.title = title
         self.accounts = accounts
         self.recentPeople = recentPeople
         self.onDone = onDone
@@ -113,16 +114,18 @@ struct ChatReplyToSheet: View {
                         }
                     }
                 }
-                Section {
-                    ForEach(choice.people, id: \.address) { person in
-                        Button { choice.toggle(person) } label: { row(person) }
-                            .buttonStyle(.plain)
-                            .copyAddressMenu(AddressCopy.person(person))
-                            .accessibilityAddTraits(choice.isTicked(person) ? .isSelected : [])
-                            .accessibilityIdentifier(Self.personId)
+                if !choice.people.isEmpty {
+                    Section(Self.toTitle) {
+                        ForEach(choice.people, id: \.address) { person in
+                            Button { choice.toggle(person) } label: { row(person) }
+                                .buttonStyle(.plain)
+                                .copyAddressMenu(AddressCopy.person(person))
+                                .accessibilityAddTraits(choice.isTicked(person) ? .isSelected : [])
+                                .accessibilityIdentifier(Self.personId)
+                        }
                     }
                 }
-                Section("Add someone") {
+                Section(Self.addSomeoneTitle) {
                     TextField("Name or email", text: $query)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -156,7 +159,6 @@ struct ChatReplyToSheet: View {
                     }
                 }
             }
-            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

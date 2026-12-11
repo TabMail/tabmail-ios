@@ -431,10 +431,11 @@ struct ChatNewThreadTests {
         #expect(Set(images).count == images.count)
     }
 
-    @Test("The sheet is titled Add recipient for a new email, Reply to otherwise; the header's hint says which")
+    @Test("A new email's button reads Add recipient and the sheet's sections From and To; the header's hint says whether it is a new email or a reply")
     func titlesAndHints() {
         #expect(ChatReplyToSheet.addRecipientTitle == "Add recipient")
-        #expect(ChatReplyToSheet.replyToTitle == "Reply to")
+        #expect(ChatReplyToSheet.fromTitle == "From")
+        #expect(ChatReplyToSheet.toTitle == "To")
         #expect(ChatHeaderView.replyHint == "Changes who gets your reply")
         #expect(ChatHeaderView.newEmailHint != ChatHeaderView.replyHint)
         #expect(ChatNewEmailSubjectLine.text == "New email")
@@ -758,7 +759,9 @@ extension ChatNewThreadTests {
         // The card opens from the account the chat binds for the agent's turn: the pick.
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
         #expect(Self.count("composeFromAccountId: model.account?.id,", in: view) == 1)
-        #expect(Self.count("sender: model.account, accounts: accounts,", in: view) == 1)
+        // From lists compose's accounts (active mail accounts, no calendar-only one), not every account row.
+        #expect(Self.count("[ownAddresses, fromAccounts = navigationStore.accounts] in", in: view) == 1)
+        #expect(Self.count("sender: model.account, accounts: fromAccounts,", in: view) == 1)
         #expect(Self.count("model.setAccount(sender)", in: view) == 1, "Done's pick is the chat's account")
     }
 }
@@ -1814,5 +1817,24 @@ extension ChatNewDraftSaveTests {
         let again = try #require(try await row(fixture, kept.draftId))
         #expect(again.body == "Dinner on Saturday?", "control: the second save wrote")
         #expect(again.accountId == Self.accountId, "a row already written keeps the account it was first saved to")
+        #expect(recorder.calls.last == "\(kept.draftId)|\(Self.accountId)", "its push is queued to that account, not the pick")
+    }
+
+    /// ios#1890 r1: a From pick after the draft's row exists. The row keeps its account, so the
+    /// push must go there: the real queue refuses a push to another account's row, and every save
+    /// after the pick was refused, Back keeping the chat open.
+    @Test("A draft saved, then another From picked: later saves are pushed to the draft's own account through the real queue, not refused")
+    func fromPickedAfterASaveStillPushes() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let other = try FolderEpochTestFixture.makeAccount(id: "chat-new-email-other", provider: .imap, pool: fixture.pool)
+        let model = ChatNewThreadModel(account: fixture.account)
+        model.words = "Dinner?"
+        #expect(await model.saveIfNeeded() == .saved, "control: the first save is pushed")
+        model.setAccount(other)
+        model.words = "Dinner on Saturday?"
+        #expect(await model.saveIfNeeded() == .saved, "the save after the pick is pushed")
+        let saved = try #require(try await row(fixture, model.draftId))
+        #expect(saved.body == "Dinner on Saturday?" && saved.accountId == Self.accountId)
     }
 }

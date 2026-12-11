@@ -3324,8 +3324,10 @@ struct ComposeView: View {
                     isForward: isForward, isReplyAll: isReplyAll)
             },
             admit: { draft in try await saveThroughGeneration(draft) })
+        let rowAccountId: String
         switch written {
-        case .committed(let previousPushStatus):
+        case .committed(let previousPushStatus, let accountId):
+            rowAccountId = accountId
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ComposeView] Saved draft on cancel: id=\(draftId) prevStatus=\(previousPushStatus ?? "nil")")
             }
@@ -3357,7 +3359,7 @@ struct ComposeView: View {
         await ComposeDraftGuards.runCheckedDurableSaveThenDismiss(
             save: {
                 await AccountManager.shared.queueDraftSave(
-                    draftId: draftId, accountId: account.id)
+                    draftId: draftId, accountId: rowAccountId)
             },
             dismiss: {
                 dismiss()

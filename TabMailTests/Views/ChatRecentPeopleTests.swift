@@ -107,7 +107,7 @@ struct ChatRecentPeopleTests {
     @Test("Only the new email's sheet reads recent people, as it opens and in the mode it opens in; an email's Reply to sheet has none")
     func wiring() throws {
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
-        #expect(view.contains("title: ChatReplyToSheet.addRecipientTitle, recentPeople: { await ChatRecentPeople.load(pool: AppDatabase.rawPool, ownAddresses: ownAddresses, demoActive: DemoModeStore.isDemoActive) }) { done, sender in"),
+        #expect(view.contains("accounts: fromAccounts, recentPeople: { await ChatRecentPeople.load(pool: AppDatabase.rawPool, ownAddresses: ownAddresses, demoActive: DemoModeStore.isDemoActive) }) { done, sender in"),
                 "the new email's sheet reads them from the raw pool, with the user's own addresses and the demo mode, as it opens")
         let thread = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
         #expect(thread.contains("ChatReplyToSheet("), "control: the email's chat opens the sheet")
@@ -318,7 +318,6 @@ struct ChatRecentPeopleHostedTests {
     private func hostedRecentTapBody() async throws {
         let window = try Self.host(ChatReplyToSheet(
             replyPeople: [Self.maria], target: .replyAll,
-            title: ChatReplyToSheet.addRecipientTitle,
             recentPeople: { [Self.maria, Self.sam, Self.jordan] }) { _, _ in })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { Self.labels(ChatReplyToSheet.recentId, in: window).count == 2 }
@@ -330,6 +329,12 @@ struct ChatRecentPeopleHostedTests {
         // A grouped list may show a section heading upper-case, so the heading is matched ignoring case.
         let titled = HostedAccessibility.labels(in: window).contains { $0.caseInsensitiveCompare("Recent") == .orderedSame }
         #expect(titled, "the section is titled Recent")
+        // The owner's call on the sheet (ios#1890): no title; the people picked sit under To.
+        let labels = HostedAccessibility.labels(in: window)
+        #expect(labels.contains { $0.caseInsensitiveCompare(ChatReplyToSheet.toTitle) == .orderedSame },
+                "the people picked are under To: \(labels.prefix(12))")
+        #expect(!labels.contains(ChatReplyToSheet.addRecipientTitle) && !labels.contains("Reply to"),
+                "the sheet has no title: \(labels.prefix(12))")
 
         let samRecent = Self.elements(ChatReplyToSheet.recentId, in: window).first { ($0.accessibilityLabel ?? "").contains("Sam Patel") }
         let sam = try #require(samRecent)
@@ -355,7 +360,6 @@ struct ChatRecentPeopleHostedTests {
         let done = DoneRecorder()
         let window = try Self.host(ChatReplyToSheet(
             replyPeople: [Self.maria], target: .replyAll,
-            title: ChatReplyToSheet.addRecipientTitle,
             recentPeople: { [Self.sam] }) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { Self.labels(ChatReplyToSheet.recentId, in: window).count == 1 }
@@ -386,7 +390,6 @@ struct ChatRecentPeopleHostedTests {
         let done = DoneRecorder()
         let window = try Self.host(ChatReplyToSheet(
             replyPeople: [Self.maria], target: .replyAll,
-            title: ChatReplyToSheet.addRecipientTitle,
             recentPeople: { [Self.sam] }) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { Self.labels(ChatReplyToSheet.recentId, in: window).count == 1 }
@@ -411,7 +414,6 @@ struct ChatRecentPeopleHostedTests {
             let read = DoneRecorder()
             let window = try Self.host(ChatReplyToSheet(
                 replyPeople: [Self.maria], target: .replyAll,
-                title: ChatReplyToSheet.addRecipientTitle,
                 recentPeople: { read.reads += 1; return recent }) { _, _ in })
             defer { window.isHidden = true }
             _ = await Self.waitUntil { read.reads == 1 && !Self.elements(ChatReplyToSheet.personId, in: window).isEmpty }
@@ -461,8 +463,7 @@ struct ChatRecentPeopleHostedTests {
     private func hostedDoneTakesTypedBody(mode: Mode) async throws {
         let done = DoneRecorder()
         let thread = mode == .addRecipient ? [] : [Self.maria]
-        let title = mode == .addRecipient ? ChatReplyToSheet.addRecipientTitle : ChatReplyToSheet.replyToTitle
-        let window = try Self.host(ChatReplyToSheet(replyPeople: thread, target: .replyAll, title: title) { target, _ in
+        let window = try Self.host(ChatReplyToSheet(replyPeople: thread, target: .replyAll) { target, _ in
             done.targets.append(target)
         })
         defer { window.isHidden = true }
@@ -489,8 +490,7 @@ struct ChatRecentPeopleHostedTests {
 
     private func hostedReturnAddsTypedBody() async throws {
         let done = DoneRecorder()
-        let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll,
-                                                    title: ChatReplyToSheet.addRecipientTitle) { target, _ in done.targets.append(target) })
+        let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         try await Self.typeAndReturn(Self.typedOwn, in: window)
 
@@ -564,8 +564,7 @@ struct ChatRecentPeopleHostedTests {
 
     private func hostedInvalidTypedIsKeptBody() async throws {
         let done = DoneRecorder()
-        let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll,
-                                                    title: ChatReplyToSheet.addRecipientTitle) { target, _ in done.targets.append(target) })
+        let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { Self.textField(in: window) != nil && Self.doneButton(in: window) != nil }
         let field = try #require(Self.textField(in: window), "the sheet has the search field")
@@ -608,8 +607,7 @@ struct ChatRecentPeopleHostedTests {
 
     private func hostedCancelAfterTypedBody() async throws {
         let done = DoneRecorder()
-        let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll,
-                                                    title: ChatReplyToSheet.addRecipientTitle) { target, _ in done.targets.append(target) })
+        let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         try await Self.typeAndReturn(Self.typedOwn, in: window)
         let added = Self.elements(ChatReplyToSheet.personId, in: window).count
