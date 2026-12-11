@@ -238,6 +238,27 @@ struct PrivacyRequestFilterTests {
         #expect(later.texts == ["Again: \(placeholder.text)"])
     }
 
+    /// A spread value a sent spelling shares with a spelling found only in a scan-only text stays with the sent one: the
+    /// sent text's detections register their spreads first, so the scan-only spelling leaves whole and a later bare
+    /// repeat takes the sent value's placeholder.
+    @Test func aSharedSpreadStaysWithTheSentSpelling() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let sent = try filter.filter(texts: [Self.code("482193")], scanOnly: ["Your code is 482\u{200B}193"], context: context)
+        let placeholder = try #require(sent.written.first)
+        #expect(sent.written.count == 1)
+        let map = context.snapshot
+        #expect(map.bySpread[Array("482193".utf16)] == placeholder)
+        #expect(map.byOriginal[Array("482193".utf16)] == placeholder)
+        #expect(map.byOriginal[Array("482\u{200B}193".utf16)] == nil)
+        #expect(map.byOriginal.count == 1)
+        #expect(map.tags == [placeholder.tag])
+        #expect(map.bytes == 6)
+        let later = try filter.filter(texts: ["Again: 482193"], context: context)
+        #expect(later.texts == ["Again: \(placeholder.text)"])
+    }
+
     /// A value detected in a sent text that a merge hides under a wider span's placeholder was sent, hidden: it stays in
     /// the context, so a later bare repeat is hidden too.
     @Test func aValueAMergeHidesStays() throws {
