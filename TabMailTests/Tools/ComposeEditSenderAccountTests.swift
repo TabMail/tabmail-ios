@@ -791,7 +791,7 @@ struct AssistantComposeCardAccountWiringTests {
         return String(body[open.upperBound..<close.lowerBound])
     }
 
-    @Test("A new email's card opens with the request's account; a reply's and a forward's with the email's own")
+    @Test("Every agent card opens with the request's account: a new email's always, a reply's and a forward's when a From pick names one (else the email's own)")
     func cardsOpenWithTheSignedAccount() throws {
         let presenter = try Self.section(
             of: try Self.code("Views/Chat/ChatReplyField.swift"),
@@ -803,9 +803,12 @@ struct AssistantComposeCardAccountWiringTests {
 
         #expect(compose.contains("account: account,"))
         #expect(compose.components(separatedBy: "account:").count - 1 == 1, "a new email: one account argument")
+        // A reply or forward passes the request's account too (ios#1890): nil opens it from the email's own account,
+        // and the chat's From pick of an email in its thread opens it from the pick.
         for parentCase in [reply, forward] {
             #expect(parentCase.contains("replyTo: replyTo,"))
-            #expect(parentCase.components(separatedBy: "account:").count - 1 == 0, "a reply or forward: no account argument")
+            #expect(parentCase.contains("account: account,"))
+            #expect(parentCase.components(separatedBy: "account:").count - 1 == 1, "a reply or forward: one account argument, the request's")
         }
 
         // The inbox and the email screen open the card from the request's account, after `canOpen`.
