@@ -92,7 +92,7 @@ struct PrivacyRequestFilter {
     /// `sentBefore` (texts a request chain sent in earlier rounds) also stays, so the chain's check fails the round and
     /// a retry hides the value from its first round. The filter runs this on the
     /// context's map in a transaction, which checks the bound on the map kept; a cut's dry run runs it on a copy it keeps
-    /// nothing of. Either way the map the call works on is held to the working ceiling (`checkWorkingCeiling`).
+    /// nothing of. Either way the map the call works on is held to the bound (`checkWorkingMap`).
     func rewrite(_ prepared: Prepared, map: inout PrivacyFilterContext.Map,
                  sentBefore: [String] = [], draw: (Set<String>) throws -> String) throws -> (filtered: Filtered, replaced: [[Range<Int>]]) {
         // The originals and spread values this call adds, which stay only when a sent text carries their placeholder.
@@ -121,11 +121,12 @@ struct PrivacyRequestFilter {
             return issued
         }
 
-        // First pass: every text, the scan-only ones included, gives its originals to the call. The bound is checked
-        // on the map the call keeps, once its unsent originals are dropped; the working map is held to a ceiling
-        // before the search is built from it, so the search's size has a limit even when the call's texts do not.
+        // First pass: every text, the scan-only ones included, gives its originals to the call. The working map is held
+        // to the bound before the search is built from it, so the search's size has a limit even when the call's texts
+        // do not; the transaction checks the bound again on the map the call keeps, once its unsent originals are
+        // dropped (a link the second pass hides adds an entry).
         for detection in prepared.detections.joined() + prepared.scanned { _ = try placeholder(detection) }
-        try checkWorkingCeiling(map)
+        try checkWorkingMap(map)
 
         let searched = searchedValues(in: map)
         let values = searched.map(\.key), holders = searched.map(\.value)
@@ -216,7 +217,8 @@ struct PrivacyRequestFilter {
             let held = searchedValues(in: map).filter { unsent.contains($0.value) }
             let values = held.map(\.key), holders = held.map(\.value)
             let index = PrivacyOccurrenceIndex(values)
-            for found in knownValuesFound(in: sentBefore, index: index).joined() {
+            // Links are not searched for, so with no searched value left unsent there is nothing to find.
+            for found in held.isEmpty ? [] : Array(knownValuesFound(in: sentBefore, index: index).joined()) {
                 switch found {
                 // A kept link holding one of these values keeps the ones its readings hold.
                 case .link(let link):
@@ -334,13 +336,15 @@ struct PrivacyRequestFilter {
         readings(written: Array(link.original.utf16), url: Array((link.spread ?? link.original).utf16))
     }
 
-    /// Throws when a call's working map is past the ceiling, a config multiple of the bound: what a call adds is found
-    /// in its own texts, and the occurrence search is built from it, so the ceiling limits that search whatever the
-    /// texts hold. A call that only reads more than the bound but keeps within it passes.
-    func checkWorkingCeiling(_ map: PrivacyFilterContext.Map) throws {
+    /// Throws when a call's working map (the context's entries plus every value the call read, sent or not) is past
+    /// the bound: the occurrence search is built from it, so the bound limits that search whatever the texts hold.
+    /// The working map is held to the bound itself, not a multiple of it: the search's cost follows its searched bytes
+    /// (debug build, scan-only 512-character passwords filling the bytes exactly: at the bound, 1,024 of them, 5.2 s
+    /// and 61 MiB more footprint; at 8 times the bound, 42.3 s and 508 MiB), so a larger working map would miss the
+    /// hostile-input time budget and the app's memory budget.
+    func checkWorkingMap(_ map: PrivacyFilterContext.Map) throws {
         let bound = config.context
-        guard map.byOriginal.count <= bound.maximumEntries * bound.workingMultiple,
-              map.bytes <= bound.maximumBytes * bound.workingMultiple else {
+        guard map.byOriginal.count <= bound.maximumEntries, map.bytes <= bound.maximumBytes else {
             throw PrivacyFilterError.contextBound
         }
     }
@@ -382,7 +386,7 @@ struct PrivacyRequestFilter {
 /// overlap.
 ///
 /// Why an automaton (Aho-Corasick) and not a plain comparison of every value at every start: a call may search
-/// thousands of values (the config's bound, and a call's own up to its working ceiling), and a hostile mail can make them all share a first character. A plain comparison then
+/// thousands of values (up to the config's bound), and a hostile mail can make them all share a first character. A plain comparison then
 /// costs the text's length times 4096. Measured on 4096 values sharing a first character against a text of about
 /// 100,000 characters, the plain comparison took 0.15 to 0.22 s in an optimized build but 9 to 21 s in a debug build,
 /// past the 5 s budget the hostile-input tests hold every scan to. This one pass took 1 to 3 ms optimized and about

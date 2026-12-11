@@ -67,10 +67,10 @@ struct PrivacyCutTests {
         #expect(after.bytes == before.bytes)
     }
 
-    /// A text holding more values than the context's bound is cut: the cut reads them on a copy it keeps nothing of,
-    /// and filtering what it returns keeps only what that sends, so the bound is never reached.
-    @Test func cutOfMoreValuesThanTheBoundIsSent() throws {
-        let config = try PrivacyRequestFilterTests.config(maximumEntries: 1, maximumBytes: 1 << 20)
+    /// A text holding values is cut: the cut reads them on a copy it keeps nothing of, and filtering what it returns
+    /// keeps only what that sends.
+    @Test func cutKeepsOnlyWhatItSends() throws {
+        let config = try PrivacyRequestFilterTests.config(maximumEntries: 2, maximumBytes: 1 << 20)
         let filter = try PrivacyRequestFilter(config: config)
         let context = PrivacyFilterContext(config: config)
         let cut = try filter.safeCut("Password: Xk7/mQ2p9 and your verification code is 482193.", limit: 10, context: context)

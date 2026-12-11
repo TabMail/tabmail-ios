@@ -47,9 +47,6 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     struct Context: Decodable, Equatable {
         let maximumEntries: Int
         let maximumBytes: Int
-        /// The ceiling on the map one call works on, as a multiple of the bound: a call reads its sources' values too
-        /// and keeps only those it sends, so its working map may pass the bound, but never this multiple of it.
-        let workingMultiple: Int
     }
 
     struct Deletion: Decodable, Equatable {
@@ -236,7 +233,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         // Exactly one: a higher minimum removes tags from the space, which only a longer tag may grow.
         if tag.minimumDigits != 1 { return "tag minimum digits" }
         if tag.maximumDraws < 1 { return "tag maximum draws" }
-        if context.maximumEntries < 1 || context.maximumBytes < 1 || context.workingMultiple < 1 { return "context bound" }
+        if context.maximumEntries < 1 || context.maximumBytes < 1 { return "context bound" }
         if kinds.isEmpty || Set(kinds).count != kinds.count { return "kinds" }
         // Per scalar, not per Character: `B` + U+0301 is one Character that a Character range would accept.
         let upper = UInt32(UInt8(ascii: "A"))...UInt32(UInt8(ascii: "Z"))

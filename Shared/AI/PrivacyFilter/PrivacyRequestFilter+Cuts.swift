@@ -39,8 +39,7 @@ extension PrivacyRequestFilter {
     func protectedRanges(_ prepared: Prepared, map: PrivacyFilterContext.Map) throws
         -> [[Range<Int>]] {
         var map = map
-        // The copy is kept nowhere, so it is not held to the bound, only to the working ceiling: the sources a dry run
-        // reads as sent texts may hold more values than any request sends.
+        // The copy is kept nowhere; the bound it is held to limits its search, as for every call.
         let replaced = try rewrite(prepared, map: &map) { try drawer.draw(excluding: $0) }.replaced
         // A Markdown link is kept or dropped whole: its destination read without its `[label](` reads differently.
         return prepared.views.indices.map {

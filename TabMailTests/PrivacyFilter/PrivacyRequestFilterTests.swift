@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Foundation
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -261,13 +262,13 @@ struct PrivacyRequestFilterTests {
         #expect(searched.contains(Array("482193".utf16)))
     }
 
-    /// A call whose scan-only texts hold several times the bound's worth of cued codes keeps none of them and finishes
-    /// inside the budget the hostile-input tests hold every scan to.
-    @Test func scanOnlyLoadPastTheBoundStaysInsideTheBudget() throws {
+    /// A call whose scan-only texts hold the bound's worth of cued codes keeps none of them and finishes inside the
+    /// budget the hostile-input tests hold every scan to.
+    @Test func scanOnlyLoadAtTheBoundStaysInsideTheBudget() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let filter = try PrivacyRequestFilter(config: config)
         let context = PrivacyFilterContext(config: config)
-        let count = config.context.maximumEntries * 3
+        let count = config.context.maximumEntries
         let sources = stride(from: 0, to: count, by: 100).map { start in
             (start..<min(start + 100, count)).map { Self.code(String(format: "%06d", 100_000 + $0)) }.joined(separator: " ")
         }
@@ -285,33 +286,144 @@ struct PrivacyRequestFilterTests {
         #expect(context.snapshot.byOriginal.isEmpty)
     }
 
-    /// A call whose working map passes the ceiling, a multiple of the bound, fails closed and keeps nothing.
-    @Test func workingMapPastTheCeilingThrows() throws {
+    /// The working map's byte bound, two-sided: scan-only codes whose bytes reach the bound exactly are read and kept
+    /// nowhere; one code more fails closed and keeps nothing.
+    @Test func workingBytesPastTheBoundThrow() throws {
+        let config = try Self.config(maximumEntries: 1_000_000, maximumBytes: 60)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let codes = config.context.maximumBytes / 6
+        let within = (0..<codes).map { Self.code(String(format: "%06d", 400_000 + $0)) }
+        let sent = try filter.filter(texts: ["Nothing to hide here."], scanOnly: within, context: context).texts
+        #expect(sent == ["Nothing to hide here."])
+        #expect(context.snapshot.byOriginal.isEmpty)
+        let past = (0...codes).map { Self.code(String(format: "%06d", 500_000 + $0)) }
+        #expect(throws: PrivacyFilterError.contextBound) {
+            _ = try filter.filter(texts: ["Nothing to hide here."], scanOnly: past, context: context)
+        }
+        #expect(context.snapshot.byOriginal.isEmpty)
+        #expect(context.snapshot.bytes == 0)
+    }
+
+    /// Scan-only passwords of the longest length, distinct from their first character, whose bytes reach the bound
+    /// exactly: the largest search a call can build. It finishes inside the hostile-input time budget, and the app's
+    /// memory grows less than the budget the PDF reader's isolation test holds it to.
+    @Test func workingMapAtTheBoundStaysInsideTheTimeAndMemoryBudgets() async throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let length = config.detection.password.maximumLength
+        let count = config.context.maximumBytes / length
+        let alphabet = Array("aB3dE5gH7jK9mN2pQ4sT6vW8yZ")
+        let passwords = (0..<count).map { index in
+            String(format: "%05d", index) + String((0..<(length - 5)).map { alphabet[($0 + index) % alphabet.count] })
+        }
+        let sources = stride(from: 0, to: count, by: 64).map { start in
+            passwords[start..<min(start + 64, count)].map { "Password: \($0)" }.joined(separator: "\n")
+        }
+        let before = PDFFixtures.footprint()
+        let peak = FootprintPeak()
+        let sampler = Task.detached {
+            while !Task.isCancelled {
+                peak.record(PDFFixtures.footprint())
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        var sent: [String] = []
+        let elapsed = try ContinuousClock().measure {
+            sent = try filter.filter(texts: ["Nothing to hide here."], scanOnly: sources, context: context).texts
+        }
+        sampler.cancel()
+        peak.record(PDFFixtures.footprint())
+        #if DEBUG
+        let budget = Duration.seconds(10)
+        #else
+        let budget = Duration.seconds(5)
+        #endif
+        let grown = peak.value > before ? peak.value - before : 0
+        print("working map at the bound: \(count) passwords, \(elapsed), footprint grew \(grown / 1_048_576) MiB")
+        #expect(sent == ["Nothing to hide here."])
+        #expect(context.snapshot.byOriginal.isEmpty)
+        #expect(elapsed < budget)
+        #expect(grown < 64 * 1024 * 1024, "app footprint grew \(grown) bytes")
+        // The load is at the bound: one password more fails closed.
+        let extra = "Password: 99999" + String(passwords.first?.dropFirst(5) ?? "")
+        #expect(throws: PrivacyFilterError.contextBound) {
+            _ = try filter.filter(texts: ["Nothing to hide here."], scanOnly: sources + [extra], context: context)
+        }
+    }
+
+    /// The working map is checked against the bound once the first pass has filled it, before the search is built
+    /// from it or a link is hidden: here a tag draw the link pass would make fails, and the bound is what the call
+    /// reports.
+    @Test func workingMapIsCheckedBeforeTheSearch() throws {
+        let config = try Self.config(maximumEntries: 1, maximumBytes: 1_048_576)
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        let codes = config.context.maximumEntries + 1
+        var draws = 0
+        let texts = (0..<codes).map { Self.code(String(format: "%06d", 600_000 + $0)) }
+            + ["See https://example.com/page?ref=600000 today"]
+        #expect(throws: PrivacyFilterError.contextBound) {
+            _ = try filter.filter(texts: texts, scanOnly: [], context: context) { _ in
+                draws += 1
+                if draws > codes { throw PrivacyFilterError.tagDrawExhausted }
+                return "q\(draws)zzz"
+            }
+        }
+        #expect(draws == codes)
+        #expect(context.snapshot.byOriginal.isEmpty)
+    }
+
+    /// An excerpt's source alone cues a value an earlier text of the chain sent bare: the value stays, so the chain's
+    /// check fails its round. With no earlier text it leaves.
+    @Test func anExcerptSourceCueStaysWhenAnEarlierTextSentTheValue() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let source = "Meeting notes kinkajou. Your verification code is 482193."
+        let piece = PrivacyRequestFilter.Piece.excerpt("\u{1}Meeting\u{2} notes kinkajou\u{2026}", sources: [source],
+                                                       marks: PrivacyExcerptTests.marks, withheld: "")
+        let earlier = PrivacyFilterContext(config: config)
+        let kept = try filter.filter(parts: [.pieces([piece])], sentBefore: ["Reminder: 482193 expires soon."], context: earlier)
+        #expect(kept.withheld == [false])
+        #expect(Array(earlier.snapshot.byOriginal.keys) == [Array("482193".utf16)])
+        let none = PrivacyFilterContext(config: config)
+        let dropped = try filter.filter(parts: [.pieces([piece])], context: none)
+        #expect(dropped.withheld == [false])
+        #expect(none.snapshot.byOriginal.isEmpty)
+    }
+
+    /// The working map's entry bound, two-sided: scan-only codes up to the bound are read and kept nowhere; one more
+    /// fails closed and keeps nothing.
+    @Test func workingMapPastTheBoundThrows() throws {
         let config = try Self.config(maximumEntries: 2, maximumBytes: 1_048_576)
         let filter = try PrivacyRequestFilter(config: config)
         let context = PrivacyFilterContext(config: config)
-        let ceiling = config.context.maximumEntries * config.context.workingMultiple
-        let within = (0..<ceiling).map { Self.code(String(format: "%06d", 200_000 + $0)) }
+        let bound = config.context.maximumEntries
+        let within = (0..<bound).map { Self.code(String(format: "%06d", 200_000 + $0)) }
         _ = try filter.filter(texts: ["Nothing to hide here."], scanOnly: within, context: context)
-        let past = (0...ceiling).map { Self.code(String(format: "%06d", 300_000 + $0)) }
+        let past = (0...bound).map { Self.code(String(format: "%06d", 300_000 + $0)) }
         #expect(throws: PrivacyFilterError.contextBound) {
             _ = try filter.filter(texts: ["Nothing to hide here."], scanOnly: past, context: context)
         }
         #expect(context.snapshot.byOriginal.isEmpty)
     }
 
-    /// Scan-only texts may hold more values than the bound allows: only the values a call sends count against it.
-    @Test func unsentValuesDoNotCountAgainstTheBound() throws {
-        let config = try Self.config(maximumEntries: 4, maximumBytes: 1_048_576)
+    /// Values a call reads but does not send leave the context, so calls that each read nearly the bound's worth do
+    /// not pile up past it: the second call here would pass the bound if the first had kept its unsent values.
+    @Test func unsentValuesDoNotPileUpAcrossCalls() throws {
+        let config = try Self.config(maximumEntries: 24, maximumBytes: 1_048_576)
         let filter = try PrivacyRequestFilter(config: config)
         let context = PrivacyFilterContext(config: config)
-        let links = (0..<20).map { "Open https://example.com/track?token=a1b2c3d4e5f6\($0) now" }
-        let result = try filter.filter(texts: [Self.code("482193")], scanOnly: links + [Self.code("739104")], context: context)
-        #expect(result.written.count == 1)
-        let map = context.snapshot
-        #expect(map.byOriginal.count == 1)
-        #expect(map.tags.count == 1)
-        #expect(map.bytes == 6)
+        for (round, code) in ["739104", "615028"].enumerated() {
+            let links = (0..<20).map { "Open https://example.com/track?token=a1b2c3d4e5f6r\(round)n\($0) now" }
+            let result = try filter.filter(texts: [Self.code("482193")], scanOnly: links + [Self.code(code)], context: context)
+            #expect(result.written.count == 1)
+            let map = context.snapshot
+            #expect(map.byOriginal.count == 1)
+            #expect(map.tags.count == 1)
+            #expect(map.bytes == 6)
+        }
     }
 
     /// A link hidden for the known value it holds adds its own entry after the first pass, and the call still fails
@@ -736,4 +848,11 @@ struct PrivacyRequestFilterTests {
         let elapsed = try ContinuousClock().measure { _ = try filter.filter(texts: [text], context: context) }
         #expect(elapsed < .seconds(5))
     }
+}
+
+/// The highest memory footprint a sampler saw.
+private final class FootprintPeak: Sendable {
+    private let state = Mutex<UInt64>(0)
+    func record(_ value: UInt64) { state.withLock { $0 = max($0, value) } }
+    var value: UInt64 { state.withLock { $0 } }
 }
