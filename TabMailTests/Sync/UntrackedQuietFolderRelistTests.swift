@@ -80,7 +80,7 @@ struct UntrackedQuietFolderRelistTests {
         }
     }
 
-    static func isRead(_ w: E.World, uid: Int) throws -> Bool? {
+    private static func isRead(_ w: E.World, uid: Int) throws -> Bool? {
         let folderId = w.folderId
         return try w.pool.read { db in
             try Bool.fetchOne(db, sql: "SELECT isRead FROM messageHeader WHERE folderId = ? AND messageId = ?",
