@@ -359,30 +359,28 @@ extension AccountManager {
 
         // Connection hygiene — BEFORE the stamp, so no stale pre-reset session
         // outlives the reaction and the fresh observation below comes from a
-        // genuinely new connection. `disconnect()` is chosen over `markDirty()`
-        // because it AWAITS every folder-pinned and action connection's LOGOUT
-        // inline. TWO DOCUMENTED CARVE-OUTS from "provably gone":
-        //  1. the IDLE lane — `disconnect()`'s own `stopIdle()` synchronously
-        //     cancels the listener task and nils the idle server, but fires the
-        //     DONE→LOGOUT handshake on its OWN detached Task. This line returning
-        //     proves no further IDLE event can reach any consumer and the slot is
-        //     free, NOT that the socket's LOGOUT completed;
+        // genuinely new connection. `disconnectKeepingIdle()` is chosen over
+        // `markDirty()` because it AWAITS every folder-pinned and action
+        // connection's LOGOUT inline. TWO DOCUMENTED CARVE-OUTS from "provably gone":
+        //  1. the IDLE lane — its teardown synchronously cancels the listener
+        //     task and nils the idle server, but fires the DONE→LOGOUT handshake
+        //     on its OWN detached Task. This line returning proves no further
+        //     event of the old IDLE session can reach any consumer, NOT that the
+        //     socket's LOGOUT completed;
         //  2. an in-flight `createFolderConnection` for THIS folder, already past
         //     LOGIN when this runs, survives by design and plants into the pool
-        //     AFTER `disconnect()` returned.
+        //     AFTER the teardown returned.
         // Neither is consequence-free by accident: step 5's observation below is a
         // FRESH checkout, and the purge has already removed every row a survivor
         // could address.
         //
-        // DEVIATION (documented, same as the reference): the "restart IDLE" half is
-        // deliberately NOT done inline. The only restart seam is whole-account and
-        // `@MainActor`, so calling it here launches an untracked background Task
-        // with no lifecycle tie to this reaction. Teardown alone satisfies the
-        // correctness half; the restart is picked up by the next ordinary IDLE
-        // lifecycle event (foreground, BGAppRefresh, push wakeup, network change).
-        // Net effect: this account may poll instead of push for at most one such
-        // interval — bounded and self-healing.
-        try? await provider.disconnect()
+        // IDLE is ended but stays WANTED: while the app is in the foreground the
+        // provider starts the next IDLE session at once, on a fresh connection, in
+        // the same teardown (sync timing promise 6: anything that tears IDLE down
+        // while it is still wanted starts the next one). In the background IDLE
+        // was already stopped, and nothing is started. `disconnect()`, which
+        // clears the wish, is for account removal only.
+        try? await provider.disconnectKeepingIdle()
 
         #if DEBUG
         do {

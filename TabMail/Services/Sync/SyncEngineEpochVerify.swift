@@ -263,7 +263,7 @@ extension SyncEngine {
     /// reaction's step 5 can always stamp and the reaction terminates.
     ///
     /// **Why arm-then-spawn rather than awaiting the reaction inline:**
-    /// `runUidValidityResetReaction` calls `try? await provider.disconnect()`,
+    /// `runUidValidityResetReaction` calls `try? await provider.disconnectKeepingIdle()`,
     /// tearing down the connection `runSyncMessages` is about to use —
     /// `SyncEngineDeletionReconcile` already documents that hazard ("Fired AFTER the
     /// walk has fully returned"). Arming is a pure DB write, and the spawn matches
