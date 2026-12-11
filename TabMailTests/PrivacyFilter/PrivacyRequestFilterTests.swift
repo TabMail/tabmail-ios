@@ -17,7 +17,7 @@ struct PrivacyRequestFilterTests {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
         var json = try #require(String(data: try Data(contentsOf: url), encoding: .utf8))
         json = json.replacingOccurrences(of: #""maximumEntries": 4096"#, with: "\"maximumEntries\": \(maximumEntries)")
-        json = json.replacingOccurrences(of: #""maximumBytes": 524288"#, with: "\"maximumBytes\": \(maximumBytes)")
+        json = json.replacingOccurrences(of: #""maximumBytes": 393216"#, with: "\"maximumBytes\": \(maximumBytes)")
         return try PrivacyFilterConfig.decode(Data(json.utf8)).get()
     }
 

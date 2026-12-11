@@ -345,9 +345,11 @@ struct PrivacyRequestFilter {
     /// the call read, sent or not: `searched` of them, `bytes` UTF-8 bytes) are past the bound, so the bound limits
     /// that search whatever the texts hold. Links are not counted here: they are not searched, and the transaction
     /// counts the ones the call keeps. The bound itself is the limit, not a multiple of it: the search's cost follows
-    /// its searched bytes (debug build, scan-only 512-character passwords filling the bytes exactly: at the bound, 1,024
-    /// of them, 5.2 s and 61 MiB more footprint; at 8 times the bound, 42.3 s and 508 MiB), so a larger search would
-    /// miss the hostile-input time budget and the app's memory budget.
+    /// its searched bytes (debug build, scan-only 512-character passwords filling the bytes exactly, run alone: at the
+    /// 384 KiB bound, 768 of them, 4.2 s and 44 MiB more heap in use; at the earlier 512 KiB, 1,024 of them, 6.5 s and
+    /// 74 MiB, past the 64 MiB memory budget; at 8 times 512 KiB, 42.3 s and 508 MiB footprint), so a larger search
+    /// would miss the hostile-input time budget and the app's memory budget. Only hostile, password-flooded text comes
+    /// near the bound.
     func checkWorkingMap(searched: Int, bytes: Int) throws {
         let bound = config.context
         guard searched <= bound.maximumEntries, bytes <= bound.maximumBytes else {
