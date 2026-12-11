@@ -109,13 +109,19 @@ actor ChatIdTranslator {
     static let shared = ChatIdTranslator()
 
     /// Config
-    private enum Config {
+    enum Config {
         static let emailPillMaxSubjectLength = 30
         /// Max number of ID mappings before triggering orphan sweep.
         /// Bounded to prevent unbounded memory growth during long sessions
         /// with many searches. Orphan IDs (refCount == 0) are evicted FIFO
         /// when this cap is reached.
         static let maxMappings = 500
+        /// The highest number a saved turn may name and still raise `nextId` at the
+        /// first load (#1886). Real numbers come from this counter, which starts at 1
+        /// and recycles freed numbers, so they stay far below it; a larger number in a
+        /// saved turn's text (a model reply can repeat any digits an email carries)
+        /// would leave the counter no room to allocate.
+        static let maxNamedNumericId = Int(Int32.max)
     }
 
     // Core bidirectional maps
@@ -180,12 +186,23 @@ actor ChatIdTranslator {
 
     /// Load persisted ID mappings from GRDB. Called lazily on first `toNumericId` access.
     /// Synchronous GRDB read — safe inside actor isolation.
+    ///
+    /// The saved chat turns are read in the same transaction and their references
+    /// counted (TB counts them at startup, `buildRefCounts`), so after a relaunch a
+    /// number a saved turn names is not freed as an orphan, and `nextId`
+    /// starts above the highest number any saved turn names, even one whose stored
+    /// row is gone, so it is never handed to another email (#1886). Once per
+    /// process, at the translator's first use (`chatTurn` is capped by
+    /// `ChatStore.enforceTurnBudgets`); nothing on app launch. Unlike `buildRefCounts`
+    /// the load frees nothing and deletes no row: a stored number no saved turn names
+    /// stays until the sweep at `Config.maxMappings` frees it, as before.
     private func ensureLoadedFromDB() {
         guard !hasLoadedFromDB else { return }
         hasLoadedFromDB = true
         do {
-            let rows = try AppDatabase.dbPool.read { db in
-                try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping")
+            let (rows, savedTurns) = try AppDatabase.dbPool.read { db in
+                (try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping"),
+                 try ChatTurn.fetchAll(db))
             }
             for row in rows {
                 let numericId: Int = row["numericId"]
@@ -194,8 +211,12 @@ actor ChatIdTranslator {
                 reverseMap[realId] = numericId
                 nextId = max(nextId, numericId + 1)
             }
-            if !idMap.isEmpty {
-                BackgroundSyncLogger.logDebug("[ChatIdTranslator] Loaded \(idMap.count) persisted ID mappings, nextId=\(nextId)")
+            refCounts = Self.countRefs(in: savedTurns)
+            if let highestNamed = refCounts.keys.filter({ $0 <= Config.maxNamedNumericId }).max() {
+                nextId = max(nextId, highestNamed + 1)
+            }
+            if !idMap.isEmpty || !refCounts.isEmpty {
+                BackgroundSyncLogger.logDebug("[ChatIdTranslator] Loaded \(idMap.count) persisted ID mappings, \(refCounts.count) named by \(savedTurns.count) saved turns, nextId=\(nextId)")
             }
         } catch {
             BackgroundSyncLogger.logDebug("[ChatIdTranslator] Failed to load persisted ID mappings: \(error)")
@@ -347,14 +368,24 @@ actor ChatIdTranslator {
 
     // MARK: - Reference Counting (matches TB's registerTurnRefs / unregisterTurnRefs / collectTurnRefs)
 
+    /// The entity link pattern `collectRefs` scans for. Built once: building it on every
+    /// call cost about 7 ms per 25,000 characters, which the first load's scan of the saved
+    /// turns pays (#1886). Matching reads it only (the `MarkdownChatText` patterns' form).
+    nonisolated(unsafe) private static let entityRefPattern = /\[(Email|Contact|Event|Template)\]\((\d+(?::\d+)?)\)/
+    /// The display form of the same link, `[📧 Subject](tabmail://email/N)`
+    /// (`processResponseForDisplay`). An expired session's saved turns hold it in
+    /// `content` (`ChatStore.dereferenceSessionTurns`), and their chips still
+    /// resolve N, so it names N as much as `[Email](N)` does (#1886).
+    nonisolated(unsafe) private static let displayRefPattern = /\]\(tabmail:\/\/(email|contact|event|template)\/(\d+)\)/
+
     /// Extract all numeric IDs referenced in text content.
-    /// Pure function — scans for `[Email](N)`, `[Contact](N)`, and `[Event](N)` patterns.
+    /// Pure function — scans for `[Email](N)`, `[Contact](N)`, and `[Event](N)` patterns,
+    /// and their display form `](tabmail://email/N)` (`displayRefPattern`).
     /// Also handles compound IDs like `[Event](cal:evt)` — extracts all numeric parts.
     /// Matches TB's `collectTurnRefs()`.
     static func collectRefs(from text: String) -> Set<Int> {
         var refs = Set<Int>()
-        let entityPattern = /\[(Email|Contact|Event|Template)\]\((\d+(?::\d+)?)\)/
-        for match in text.matches(of: entityPattern) {
+        for match in text.matches(of: entityRefPattern) {
             let idPart = String(match.2)
             if idPart.contains(":") {
                 // Compound ID — extract all numeric parts
@@ -365,11 +396,18 @@ actor ChatIdTranslator {
                 refs.insert(id)
             }
         }
+        for match in text.matches(of: displayRefPattern) {
+            if let id = Int(match.2) { refs.insert(id) }
+        }
         return refs
     }
 
     /// Collect refs from a ChatTurn's relevant text fields.
-    /// User turns: scans userMessage. Assistant turns: scans content.
+    /// User turns: scans userMessage. Assistant turns: scans content and
+    /// renderedContent. The display text keeps every raw link (converted to a
+    /// chip, or left raw) and adds the chips it made from shorthands, so a turn
+    /// gives the same set before and after `ChatStore.dereferenceSessionTurns`
+    /// copies it into content: registration and eviction always agree (#1886).
     static func collectRefsFromTurn(_ turn: ChatTurn) -> [Int] {
         var allRefs = Set<Int>()
         if let userMessage = turn.userMessage {
@@ -377,6 +415,9 @@ actor ChatIdTranslator {
         }
         if turn.role == "assistant" && turn.type != "session_break" {
             allRefs.formUnion(collectRefs(from: turn.content))
+            if let rendered = turn.renderedContent {
+                allRefs.formUnion(collectRefs(from: rendered))
+            }
         }
         return Array(allRefs)
     }
@@ -443,6 +484,17 @@ actor ChatIdTranslator {
         }
     }
 
+    /// How many of `turns` name each numeric ID (`collectRefsFromTurn`).
+    static func countRefs(in turns: [ChatTurn]) -> [Int: Int] {
+        var counts: [Int: Int] = [:]
+        for turn in turns {
+            for id in collectRefsFromTurn(turn) {
+                counts[id, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
     /// Rebuild refCounts from all persisted turns. Sweeps orphan IDs.
     /// Called on startup/history load. Matches TB's `buildRefCounts()`.
     ///
@@ -453,13 +505,7 @@ actor ChatIdTranslator {
     /// calls are preserved because they queue behind this method in the actor mailbox.
     func buildRefCounts(allTurns: [ChatTurn]) {
         ensureLoadedFromDB()
-        var newRefCounts: [Int: Int] = [:]
-        for turn in allTurns {
-            let refs = Self.collectRefsFromTurn(turn)
-            for id in refs {
-                newRefCounts[id, default: 0] += 1
-            }
-        }
+        let newRefCounts = Self.countRefs(in: allTurns)
 
         // Sweep orphan IDs (in idMap but not referenced by any turn)
         var orphanCount = 0
