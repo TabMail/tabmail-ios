@@ -730,7 +730,7 @@ struct AITextMessageCallerTests {
             let row = try #require(try fixture.row())
             #expect(row.cachedReply == "Second recompute", "the newer recompute's reply stays")
             #expect(row.replyTextMessage == "Second text")
-            #expect(ChatReplyField.shown(newest: row, usersTurn: false, onlyTo: nil)?.textMessage == "Second text",
+            #expect(ChatReplyField.shown(newest: row, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage == "Second text",
                     "the ghost shows the second recompute")
         }
     }

@@ -82,25 +82,25 @@ struct ChatReplyFieldTests {
     @Test("The AI Suggestion shows the reply's text message only for someone else's email with a full reply, to everyone")
     func suggestionText() {
         let ready = Self.header("1", reply: "Hi Alex,\n\nTuesday works.", replyText: "Tuesday works")
-        #expect(ChatReplyField.shown(newest: ready, usersTurn: false, onlyTo: nil)?.textMessage == "Tuesday works")
-        #expect(ChatReplyField.shown(newest: ready, usersTurn: false, onlyTo: nil) == ready.suggestion,
+        #expect(ChatReplyField.shown(newest: ready, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage == "Tuesday works")
+        #expect(ChatReplyField.shown(newest: ready, usersTurn: false, onlyTo: nil, sendingAccountId: nil) == ready.suggestion,
                 "the ghost, the e.g. line and the field's edit read one value")
-        #expect(ChatReplyField.shown(newest: ready, usersTurn: true, onlyTo: nil)?.textMessage == nil, "the user's turn")
-        #expect(ChatReplyField.shown(newest: ready, usersTurn: false, onlyTo: [Self.david])?.textMessage == nil,
+        #expect(ChatReplyField.shown(newest: ready, usersTurn: true, onlyTo: nil, sendingAccountId: nil)?.textMessage == nil, "the user's turn")
+        #expect(ChatReplyField.shown(newest: ready, usersTurn: false, onlyTo: [Self.david], sendingAccountId: nil)?.textMessage == nil,
                 "written for everyone, so none while the reply goes only to some")
 
         let noReply = Self.header("2", fromAddress: "noreply@example.com", reply: "Hi", replyText: "Hi")
-        #expect(ChatReplyField.shown(newest: noReply, usersTurn: false, onlyTo: nil)?.textMessage == nil, "a no-reply sender")
+        #expect(ChatReplyField.shown(newest: noReply, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage == nil, "a no-reply sender")
 
         let noFullReply = Self.header("3", reply: "", replyText: "Tuesday works")
-        #expect(ChatReplyField.shown(newest: noFullReply, usersTurn: false, onlyTo: nil)?.textMessage == nil, "no full reply stored")
+        #expect(ChatReplyField.shown(newest: noFullReply, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage == nil, "no full reply stored")
         let missingReply = Self.header("4", replyText: "Tuesday works")
-        #expect(ChatReplyField.shown(newest: missingReply, usersTurn: false, onlyTo: nil)?.textMessage == nil)
+        #expect(ChatReplyField.shown(newest: missingReply, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage == nil)
 
         let noText = Self.header("5", reply: "Hi Alex", replyText: "")
-        #expect(ChatReplyField.shown(newest: noText, usersTurn: false, onlyTo: nil)?.textMessage == nil, "no text message")
+        #expect(ChatReplyField.shown(newest: noText, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage == nil, "no text message")
         let missingText = Self.header("6", reply: "Hi Alex")
-        #expect(ChatReplyField.shown(newest: missingText, usersTurn: false, onlyTo: nil)?.textMessage == nil)
+        #expect(ChatReplyField.shown(newest: missingText, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage == nil)
     }
 
     /// A late AI Suggestion (ready while the user is busy): hidden while "Writing your email" runs
@@ -110,42 +110,42 @@ struct ChatReplyFieldTests {
     @Test("A late AI Suggestion is hidden while writing")
     func lateSuggestionHiddenWhileWriting() {
         let late = Self.header("1", reply: "Hi Alex,\n\nTuesday works.", replyText: "Tuesday works")
-        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, writing: true, cardOpen: false) == nil)
-        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, writing: false, cardOpen: false) == late.suggestion,
+        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, sendingAccountId: nil, writing: true, cardOpen: false) == nil)
+        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, sendingAccountId: nil, writing: false, cardOpen: false) == late.suggestion,
                 "shown once writing ends with no card open")
     }
 
     @Test("A late AI Suggestion is hidden while the compose card is open")
     func lateSuggestionHiddenWhileCardOpen() {
         let late = Self.header("1", reply: "Hi Alex,\n\nTuesday works.", replyText: "Tuesday works")
-        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, writing: false, cardOpen: true) == nil)
-        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, writing: true, cardOpen: true) == nil)
+        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, sendingAccountId: nil, writing: false, cardOpen: true) == nil)
+        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, sendingAccountId: nil, writing: true, cardOpen: true) == nil)
     }
 
     @Test("A late AI Suggestion shows after the card closes without sending")
     func lateSuggestionShownAfterCloseWithoutSend() {
         let late = Self.header("1", reply: "Hi Alex,\n\nTuesday works.", replyText: "Tuesday works")
         // Closed without sending: no reply in the outbox, still the other side's turn.
-        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, writing: false, cardOpen: false)?.textMessage == "Tuesday works")
+        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, sendingAccountId: nil, writing: false, cardOpen: false)?.textMessage == "Tuesday works")
     }
 
     @Test("A late AI Suggestion does not show after the card sends")
     func lateSuggestionNotShownAfterSend() {
         let late = Self.header("1", reply: "Hi Alex,\n\nTuesday works.", replyText: "Tuesday works")
         // Sent: the reply in the outbox (or its Sent copy as the newest email) is the user's turn.
-        #expect(ChatReplyField.shown(newest: late, usersTurn: true, onlyTo: nil, writing: false, cardOpen: false) == nil)
+        #expect(ChatReplyField.shown(newest: late, usersTurn: true, onlyTo: nil, sendingAccountId: nil, writing: false, cardOpen: false) == nil)
     }
 
     @Test("A late AI Suggestion shows with no writing and no card open, whatever the field holds")
     func lateSuggestionShownWithNoWritingOrCard() {
         let late = Self.header("1", reply: "Hi Alex,\n\nTuesday works.", replyText: "Tuesday works")
-        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, writing: false, cardOpen: false)?.textMessage == "Tuesday works",
+        #expect(ChatReplyField.shown(newest: late, usersTurn: false, onlyTo: nil, sendingAccountId: nil, writing: false, cardOpen: false)?.textMessage == "Tuesday works",
                 "shown takes no input from the field, so its words cannot hide the ghost")
     }
 
     private static func phase(_ email: MessageHeader, usersTurn: Bool = false, onlyTo: [ChatThread.Person]? = nil,
-                              aiOn: Bool = true, subscribed: Bool = true) -> ChatSuggestionPhase? {
-        ChatReplyField.suggestionPhase(newest: email, usersTurn: usersTurn, onlyTo: onlyTo,
+                              sendingAccountId: String? = nil, aiOn: Bool = true, subscribed: Bool = true) -> ChatSuggestionPhase? {
+        ChatReplyField.suggestionPhase(newest: email, usersTurn: usersTurn, onlyTo: onlyTo, sendingAccountId: sendingAccountId,
                                        aiSourceEnabled: aiOn, subscribed: subscribed)
     }
 
@@ -171,7 +171,7 @@ struct ChatReplyFieldTests {
         // one is still case 2: Writing.
         let bodyOnly = Self.header("r5", reply: "Hi Alex,\n\nTuesday works.")
         #expect(bodyOnly.actionTag == nil && bodyOnly.isInInbox)
-        let bodyOnlyShown = ChatReplyField.shown(newest: bodyOnly, usersTurn: false, onlyTo: nil)
+        let bodyOnlyShown = ChatReplyField.shown(newest: bodyOnly, usersTurn: false, onlyTo: nil, sendingAccountId: nil)
         #expect(bodyOnlyShown == nil, "control: no text version, no ghost")
         #expect(Self.phase(bodyOnly) == .writing, "untagged in the Inbox with a reply but no ghost: Writing")
         // The same predicate the inbox row reads.
@@ -230,7 +230,7 @@ struct ChatReplyFieldTests {
         #expect(Self.phase(email) == .writing, "tagged with no reply yet: Writing")
         email.cachedReply = "Hi Alex,\n\nTuesday works."
         email.replyTextMessage = "Tuesday works"
-        let stored = ChatReplyField.shown(newest: email, usersTurn: false, onlyTo: nil)?.textMessage
+        let stored = ChatReplyField.shown(newest: email, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage
         #expect(stored == "Tuesday works", "control: the stored reply is the ghost the chat shows")
         #expect(Self.phase(email) == nil, "the stored reply ends Writing; the ghost is the chat's own")
         // Untagged in the Inbox with an AI source on stays the inbox row's case 2 with its reply
@@ -258,7 +258,7 @@ struct ChatReplyFieldTests {
         var first = Self.header("n1", minutesAgo: 5, reply: "Hi Alex,\n\nTuesday works.", replyText: "Tuesday works")
         first.actionTag = .reply
         #expect(Self.phase(first) == nil, "the row's rule adds no Writing under the ghost")
-        let firstText = ChatReplyField.shown(newest: first, usersTurn: false, onlyTo: nil)?.textMessage
+        let firstText = ChatReplyField.shown(newest: first, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage
         #expect(firstText == "Tuesday works", "control: the first email's ghost shows")
         let shown = ChatSuggestionPhase.ready("Tuesday works")
 
@@ -276,7 +276,7 @@ struct ChatReplyFieldTests {
         second.cachedReply = "Hi Alex,\n\nSee you then."
         second.replyTextMessage = "See you then"
         #expect(Self.phase(second) == nil, "its stored reply ends Writing")
-        let secondText = ChatReplyField.shown(newest: second, usersTurn: false, onlyTo: nil)?.textMessage
+        let secondText = ChatReplyField.shown(newest: second, usersTurn: false, onlyTo: nil, sendingAccountId: nil)?.textMessage
         #expect(secondText == "See you then", "control: its ghost shows")
         let ready = ChatSuggestionPhase.ready("See you then")
         #expect(ChatSuggestionPhase.fills(from: afterArrival, to: ready), "the working bubble grows into the ghost")
@@ -814,11 +814,11 @@ struct ChatReplyFieldTests {
                 "no suggestion before the thread and accounts load")
         // Every compose card the chat opens hides it; "Writing your email" hides it.
         #expect(Self.count("let cardOpen = readyReply != nil || agentCompose != nil || forwardMessage != nil", in: text) == 1)
-        #expect(Self.count("ChatReplyField.shown( newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only, writing: chatWorking, cardOpen: cardOpen)", in: text) == 1)
+        #expect(Self.count("ChatReplyField.shown( newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only, sendingAccountId: sender?.id, writing: chatWorking, cardOpen: cardOpen)", in: text) == 1)
         // The working bubble: the inbox row's rule, never while the agent works on the field's request.
         #expect(Self.count("guard viewModel.hasLoadedThread, context.isLoaded, !chatWorking, context.accounts.contains(where: { $0.id == newest.accountId }) else { return nil }", in: text) == 1,
                 "no working bubble before the thread and accounts load, or while the agent works")
-        #expect(Self.count("return ChatReplyField.suggestionPhase(newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only, aiSourceEnabled: aiSourceEnabled, subscribed: subscribed)", in: text) == 1,
+        #expect(Self.count("return ChatReplyField.suggestionPhase(newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only, sendingAccountId: sender?.id, aiSourceEnabled: aiSourceEnabled, subscribed: subscribed)", in: text) == 1,
                 "the working bubble is the row's rule as it is (it never yields the ghost)")
         #expect(Self.count("let aiSourceEnabled = AIWorkingRule.anyAISourceEnabled( demoHidesAI: DemoModeStore.shared.hidesAIContent, optedOutAllAI: optOutAllAI, deviceSyncAuto: DeviceSyncService.shared.isAutoEnabled, subscribed: subscribed)", in: text) == 1,
                 "the chat reads the inbox row's AI-source rule")

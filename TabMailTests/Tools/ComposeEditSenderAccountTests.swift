@@ -145,10 +145,12 @@ struct ComposeEditSenderAccountTests {
     }
 
     /// What the compose card was opened with: the account a new email is sent from (the screen
-    /// opens the card from it) and the account of the email it replies to or forwards.
+    /// opens the card from it), the account of the email it replies to or forwards, and the stored
+    /// AI Suggestion's body it opened on.
     private struct Card: Sendable {
         let fromAccountId: String?
         let replyToAccountId: String?
+        let suggestionBody: String?
     }
 
     nonisolated private static func cannedEdit() -> InlineEditResult {
@@ -180,7 +182,7 @@ struct ComposeEditSenderAccountTests {
             _ = try? await task.value
             return (await box.contexts, nil)
         }
-        taken = Card(fromAccountId: req.fromAccountId, replyToAccountId: req.replyTo?.accountId)
+        taken = Card(fromAccountId: req.fromAccountId, replyToAccountId: req.replyTo?.accountId, suggestionBody: req.suggestion?.body)
         req.onOutcome(.cancelled)
         _ = try await task.value
         return (await box.contexts, taken)
@@ -270,6 +272,42 @@ struct ComposeEditSenderAccountTests {
             #expect(captured.card?.fromAccountId == (inThread ? Self.home.id : nil),
                     "the card sends from the account its words were signed as")
             #expect(captured.card?.replyToAccountId == Self.work.id)
+        }
+    }
+
+    /// ios#1902: the stored AI Suggestion is written and signed for the email's own account. An
+    /// email_reply with no body and no request opens on it only when the card sends from that
+    /// account; after a From pick of another account the card opens empty.
+    @Test("email_reply with no body after a From pick: the stored suggestion opens only on a card sending from the email's own account",
+          arguments: [true, false])
+    func storedSuggestionOnlyForItsOwnAccount(inThread: Bool) async throws {
+        try await withDemoMode(false) {
+            let (ctx, db, translator, router) = try makeContext(primaryId: Self.work.id)
+            let header = try TestDatabase.insertMessageHeader(
+                db, messageId: "pick-suggestion", subject: "Offsite",
+                from: Self.correspondent, fromAddress: Self.correspondent, to: Self.workAlias,
+                folderId: "\(Self.work.id):INBOX", accountId: Self.work.id, rfc822MessageId: "<offsite@example.com>")
+            let stored = try await db.write { db -> AIWriteOutcome in
+                let target = try #require(try AIWriteTarget.capture(message: header, db: db))
+                return try AccountManager.storeSuggestion(
+                    ReplyResult(body: "Friday works.\n\nSam", textMessage: "Friday works"), replacing: nil, target: target, db: db)
+            }
+            #expect(stored == .written, "control: the work account's email holds its suggestion")
+            await translator.seed(header.id, as: 25)
+            let thread: Set<String> = inThread ? ["offsite@example.com"] : ["another@example.com"]
+            let chatKey = "sender-account-suggestion-chat"
+            let origin = ComposeOrigin(sessionKey: chatKey, screen: .chat, fromAccountId: Self.home.id,
+                                       pick: ComposeOrigin.Pick(accountId: Self.home.id, threadMessageIds: thread))
+            let host = AgentToolRouter.ComposeHost(screen: .chat, sessionKeys: [chatKey])
+
+            let captured = try await captureEditAndRequest(router: router, host: host) { composeEdit in
+                try await EmailReplyTool(context: ctx, composeEdit: composeEdit).execute(
+                    arguments: ["unique_id": .int(25)], invocation: ToolInvocation(composeOrigin: origin))
+            }
+            #expect(captured.contexts.isEmpty, "no request: nothing is written")
+            #expect(captured.card?.fromAccountId == (inThread ? Self.home.id : nil), "control: the pick reaches only the thread's email")
+            #expect(captured.card?.suggestionBody == (inThread ? nil : "Friday works.\n\nSam"),
+                    "a suggestion signed as the work account never opens on a card sending from the home account")
         }
     }
 

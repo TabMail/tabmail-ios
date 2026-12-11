@@ -1358,7 +1358,7 @@ struct ChatThreadView: View {
         let usersTurn = (thread.items.last?.isOwn ?? false) || !unsentReplies.isEmpty
         let cardOpen = readyReply != nil || agentCompose != nil || forwardMessage != nil
         return ChatReplyField.shown(
-            newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only,
+            newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only, sendingAccountId: sender?.id,
             writing: chatWorking, cardOpen: cardOpen)
     }
 
@@ -1377,7 +1377,8 @@ struct ChatThreadView: View {
     /// The AI Suggestion's row on the newest email: the ghost of the suggestion the chat shows
     /// (`shown`, from `shownSuggestion`), else the working bubble while the AI writes it
     /// (`ChatReplyField.suggestionPhase`, the inbox row's rule). No working bubble on the user's
-    /// turn, while the reply goes only to people chosen in Reply to, before the thread and its
+    /// turn, while the reply goes only to people chosen in Reply to or From sends from another
+    /// account, before the thread and its
     /// accounts have loaded, or while the agent works on a request from the field.
     private func suggestionPhase(on newest: MessageHeader, shown: ReplyResult?, thread: ChatThread) -> ChatSuggestionPhase? {
         if let text = shown?.textMessage { return .ready(text) }
@@ -1391,6 +1392,7 @@ struct ChatThreadView: View {
             demoHidesAI: DemoModeStore.shared.hidesAIContent, optedOutAllAI: optOutAllAI,
             deviceSyncAuto: DeviceSyncService.shared.isAutoEnabled, subscribed: subscribed)
         return ChatReplyField.suggestionPhase(newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only,
+                                              sendingAccountId: sender?.id,
                                               aiSourceEnabled: aiSourceEnabled, subscribed: subscribed)
     }
 

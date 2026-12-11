@@ -154,7 +154,7 @@ struct ChatReplyTextBackfillTests {
                 #expect(http.recordedCalls().count == 1, "one model call: \(http.recordedCalls().count)")
                 #expect(await queue.jobVerifiedCompleteForTesting(Self.chatReplyJob(upgraded)), "and the chat job is finished")
                 let shown = written.flatMap {
-                    ChatReplyField.shown(newest: $0, usersTurn: false, onlyTo: nil)
+                    ChatReplyField.shown(newest: $0, usersTurn: false, onlyTo: nil, sendingAccountId: nil)
                 }
                 #expect(shown?.textMessage == Self.replyText, "the chat's ghost now shows the suggestion")
 

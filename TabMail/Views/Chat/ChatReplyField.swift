@@ -68,19 +68,28 @@ struct ChatReplyField {
     /// line under it read (`MessageHeader.suggestion`): shown while its full
     /// reply and its text version are stored. Nothing on the user's turn, for a no-reply sender,
     /// or while the reply goes only to people chosen in Reply to (`onlyTo`): the suggestion was
-    /// written for everyone.
+    /// written for everyone. Nothing while From sends from another account than the email's own
+    /// (`sendingAccountId`, the From pick; nil: none): the suggestion is signed as the email's own
+    /// account, and an email is signed as the account it is sent from (#1902).
     /// Nothing while the field's Send writes its email (`writing`: the user's own bubble stands in
     /// its place) or a compose card is open (`cardOpen`): a suggestion that became ready meanwhile
     /// shows once the card closes without sending (a send makes it the user's turn). Words in the
     /// field never hide it: it waits as the ghost.
     static func shown(
-        newest: MessageHeader, usersTurn: Bool, onlyTo: [ChatThread.Person]?,
+        newest: MessageHeader, usersTurn: Bool, onlyTo: [ChatThread.Person]?, sendingAccountId: String?,
         writing: Bool = false, cardOpen: Bool = false
     ) -> ReplyResult? {
-        guard !writing, !cardOpen, !usersTurn, onlyTo == nil, !EmailFilter.isNoReply(newest.fromAddress),
+        guard !writing, !cardOpen, !usersTurn, onlyTo == nil, sendsAsOwnAccount(newest, sendingAccountId),
+              !EmailFilter.isNoReply(newest.fromAddress),
               let suggestion = newest.suggestion, !suggestion.body.isEmpty,
               let text = suggestion.textMessage, !text.isEmpty else { return nil }
         return suggestion
+    }
+
+    /// Whether From sends from `newest`'s own account, the one its AI Suggestion is written for:
+    /// no pick (nil), or a pick of that account.
+    private static func sendsAsOwnAccount(_ newest: MessageHeader, _ sendingAccountId: String?) -> Bool {
+        (sendingAccountId ?? newest.accountId) == newest.accountId
     }
 
     /// The reply of the line under the AI Suggestion (`ChatAlternativeLink`): while the suggestion
@@ -104,10 +113,12 @@ struct ChatReplyField {
     /// above a ready ghost, tagged or not yet, puts the row back to `.writing` until its own
     /// suggestion is stored.
     static func suggestionPhase(
-        newest: MessageHeader, usersTurn: Bool, onlyTo: [ChatThread.Person]?, aiSourceEnabled: Bool, subscribed: Bool
+        newest: MessageHeader, usersTurn: Bool, onlyTo: [ChatThread.Person]?, sendingAccountId: String?,
+        aiSourceEnabled: Bool, subscribed: Bool
     ) -> ChatSuggestionPhase? {
-        guard shown(newest: newest, usersTurn: usersTurn, onlyTo: onlyTo) == nil,
-              !usersTurn, onlyTo == nil, !EmailFilter.isNoReply(newest.fromAddress),
+        guard shown(newest: newest, usersTurn: usersTurn, onlyTo: onlyTo, sendingAccountId: sendingAccountId) == nil,
+              !usersTurn, onlyTo == nil, sendsAsOwnAccount(newest, sendingAccountId),
+              !EmailFilter.isNoReply(newest.fromAddress),
               AIWorkingRule.isWorking(tagged: newest.actionTag != nil, replyProcessed: newest.suggestion != nil,
                                       inInbox: newest.isInInbox, aiSourceEnabled: aiSourceEnabled,
                                       subscribed: subscribed) else { return nil }

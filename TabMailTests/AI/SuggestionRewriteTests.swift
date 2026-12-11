@@ -600,7 +600,7 @@ struct SuggestionRewriteRouteTests {
             let row = try await row(fixture.db, header.id)
             #expect(row.suggestion == expected, "edit \(index): the header holds the whole edit")
             #expect(try await cachedSuggestion(fixture.db, header) == expected, "edit \(index): the cache holds the whole edit")
-            let ghost = ChatReplyField.shown(newest: row, usersTurn: false, onlyTo: nil)
+            let ghost = ChatReplyField.shown(newest: row, usersTurn: false, onlyTo: nil, sendingAccountId: nil)
             #expect(ghost == expected, "edit \(index): the ghost shows the edit")
             #expect(ChatReplyField.alternative(shown: ghost) == step.command,
                     "edit \(index): the alt line is the edit's one-line alternative")

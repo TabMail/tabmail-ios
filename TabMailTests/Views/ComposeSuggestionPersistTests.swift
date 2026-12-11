@@ -180,7 +180,7 @@ struct ComposeSuggestionPersistTests {
             changeCommand: "Make it Thursday instead.")
         var rowRead = false
         let shown = ComposeDraftGuards.suggestionToShow(
-            given: tapped, isReply: true, onlyToChosen: false,
+            given: tapped, isReply: true, onlyToChosen: false, sendingAccountId: nil, replyAccountId: nil,
             freshSuggestion: { rowRead = true; return later })
         #expect(shown == tapped)
         #expect(!rowRead, "the row is not consulted when the card was handed a suggestion")
@@ -191,25 +191,25 @@ struct ComposeSuggestionPersistTests {
         // A card that is not a reply (an agent's new email or forward) still shows the value handed in,
         // and never reads a row.
         #expect(ComposeDraftGuards.suggestionToShow(
-            given: tapped, isReply: false, onlyToChosen: false, freshSuggestion: { rowRead = true; return later }) == tapped,
+            given: tapped, isReply: false, onlyToChosen: false, sendingAccountId: nil, replyAccountId: nil, freshSuggestion: { rowRead = true; return later }) == tapped,
                 "a new email or forward shows the suggestion it was handed")
         #expect(!rowRead, "a card that is not a reply never consults a row")
 
         // Control: with nothing handed in, a reply reads the row's whole value; a new message never does.
         #expect(ComposeDraftGuards.suggestionToShow(
-            given: nil, isReply: true, onlyToChosen: false, freshSuggestion: { later }) == later)
+            given: nil, isReply: true, onlyToChosen: false, sendingAccountId: nil, replyAccountId: nil, freshSuggestion: { later }) == later)
         #expect(ComposeDraftGuards.suggestionToShow(
-            given: nil, isReply: false, onlyToChosen: false, freshSuggestion: { later }) == nil)
+            given: nil, isReply: false, onlyToChosen: false, sendingAccountId: nil, replyAccountId: nil, freshSuggestion: { later }) == nil)
 
         // A reply only to the people chosen in the chat's Reply to never reads the row: the stored
         // suggestion was written for everyone. What it was handed (its own words) still shows.
         var narrowedRead = false
         #expect(ComposeDraftGuards.suggestionToShow(
-            given: nil, isReply: true, onlyToChosen: true, freshSuggestion: { narrowedRead = true; return later }) == nil,
+            given: nil, isReply: true, onlyToChosen: true, sendingAccountId: nil, replyAccountId: nil, freshSuggestion: { narrowedRead = true; return later }) == nil,
                 "a reply only to the people chosen offers no stored suggestion")
         #expect(!narrowedRead, "a reply only to the people chosen never consults the row")
         #expect(ComposeDraftGuards.suggestionToShow(
-            given: tapped, isReply: true, onlyToChosen: true, freshSuggestion: { later }) == tapped,
+            given: tapped, isReply: true, onlyToChosen: true, sendingAccountId: nil, replyAccountId: nil, freshSuggestion: { later }) == tapped,
                 "a reply only to the people chosen shows the words it was handed")
 
         let prepopulate = try functionBody(
@@ -1173,7 +1173,7 @@ struct ComposeSuggestionPersistTests {
         #expect(stored == nil)
         let given = ReplyResult(body: Self.earlier, textMessage: "Earlier text", changeCommand: "Earlier command")
         let shown = ComposeDraftGuards.suggestionToShow(
-            given: given, isReply: true, onlyToChosen: false, freshSuggestion: { stored })
+            given: given, isReply: true, onlyToChosen: false, sendingAccountId: nil, replyAccountId: nil, freshSuggestion: { stored })
         #expect(shown == given)
     }
 

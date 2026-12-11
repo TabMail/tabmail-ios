@@ -118,7 +118,7 @@ struct DemoSeedLiveParityTests {
                 .filter { !EmailFilter.isNoReply($0.fromAddress) }
             #expect(!people.isEmpty)
             for header in people {
-                let shown = ChatReplyField.shown(newest: header, usersTurn: false, onlyTo: nil)
+                let shown = ChatReplyField.shown(newest: header, usersTurn: false, onlyTo: nil, sendingAccountId: nil)
                 let alternative = ChatReplyField.alternative(shown: shown)
                 #expect(shown != nil, "\(header.messageId): the AI Suggestion shows")
                 #expect(alternative != nil, "\(header.messageId): the line under it shows")
