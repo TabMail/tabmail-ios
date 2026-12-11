@@ -18,6 +18,9 @@ enum PrivacyFilterError: Error, Equatable {
     /// A text a request chain sent in an earlier round holds bare a value the context holds now: the round is not
     /// sent. The values stay in the context, so the next request in the scope hides them from its first round.
     case frozenPrefix
+    /// A tool round's outputs do not hold its recorded pieces' handles exactly once each, or hold a handle of the round
+    /// that names no piece a returned call recorded: the round is not sent.
+    case toolRoundHandles
 }
 
 /// The filter's shared config, read from `privacy-filter-config.json`. Thunderbird and Voice ship the same bytes, and
@@ -47,6 +50,15 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     struct Context: Decodable, Equatable {
         let maximumEntries: Int
         let maximumBytes: Int
+    }
+
+    /// How a tool round's recorder writes a handle for each piece it records: `handleOpen`, the round's nonce of
+    /// `nonceLength` characters from `nonceAlphabet`, the piece's index in decimal digits, `handleClose`.
+    struct ToolRound: Decodable, Equatable {
+        let handleOpen: String
+        let handleClose: String
+        let nonceLength: Int
+        let nonceAlphabet: String
     }
 
     struct Deletion: Decodable, Equatable {
@@ -192,6 +204,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     let tag: Tag
     let site: Site
     let context: Context
+    let toolRound: ToolRound
     let deletion: Deletion
     let detection: Detection
 
@@ -234,6 +247,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if tag.minimumDigits != 1 { return "tag minimum digits" }
         if tag.maximumDraws < 1 { return "tag maximum draws" }
         if context.maximumEntries < 1 || context.maximumBytes < 1 { return "context bound" }
+        if let problem = toolRoundProblem { return problem }
         if kinds.isEmpty || Set(kinds).count != kinds.count { return "kinds" }
         // Per scalar, not per Character: `B` + U+0301 is one Character that a Character range would accept.
         let upper = UInt32(UInt8(ascii: "A"))...UInt32(UInt8(ascii: "Z"))
@@ -327,6 +341,27 @@ struct PrivacyFilterConfig: Decodable, Equatable {
             || password.blankLinesBeforeValue > password.maximumLength { return "password lengths" }
         return nil
     }
+
+    /// The first problem with the tool round's handle format, or nil. Each delimiter is one private-use scalar of the
+    /// BMP, and the two differ, so JSON never escapes them and a handle never pairs with text; the nonce is ASCII
+    /// letters and digits, which JSON never escapes, at least 16 of them so content cannot guess it.
+    private var toolRoundProblem: String? {
+        let privateUse = UInt32(0xE000)...UInt32(0xF8FF)
+        for delimiter in [toolRound.handleOpen, toolRound.handleClose] {
+            guard delimiter.unicodeScalars.count == 1, let scalar = delimiter.unicodeScalars.first,
+                  privateUse.contains(scalar.value) else { return "tool round delimiters" }
+        }
+        if toolRound.handleOpen == toolRound.handleClose { return "tool round delimiters" }
+        let ascii = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        let alphabet = toolRound.nonceAlphabet
+        if alphabet.count < 2 || Set(alphabet).count != alphabet.count || !Set(alphabet).isSubset(of: Set(ascii)) { return "tool round nonce alphabet" }
+        if toolRound.nonceLength < 16 { return "tool round nonce length" }
+        return nil
+    }
+
+    /// How far back from an unheld end a cut keeps its edge: the larger of the code cue window and the longest
+    /// password, so a value or its cue that runs past the end is never cut to a fragment or sent without its cue.
+    var unheldEndLookAhead: Int { max(detection.code.cueWindow, detection.password.maximumLength) }
 
     /// Whether every range is two scalar values in order, none of them a surrogate.
     private static func areScalarRanges(_ ranges: [[UInt32]]) -> Bool {

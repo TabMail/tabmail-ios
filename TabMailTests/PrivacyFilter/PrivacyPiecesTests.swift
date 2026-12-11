@@ -139,7 +139,7 @@ struct PrivacyPiecesTests {
         for (index, shape) in shapes.enumerated() {
             let uncut = shape(Int.max, false).map { piece -> String in
                 switch piece {
-                case .text(let text), .cut(let text, _, _), .excerpt(let text, _, _, _): return text
+                case .text(let text), .cut(let text, _, _, _), .excerpt(let text, _, _, _): return text
                 }
             }.joined()
             let whole = try filter.filter(texts: [uncut], context: PrivacyFilterContext(config: config))
