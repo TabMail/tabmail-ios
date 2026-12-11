@@ -524,14 +524,14 @@ struct ChatReplyCompose: Equatable {
     func composeView(
         replyTo message: MessageHeader?, suggestedBody: String? = nil, suggestion: ReplyResult? = nil,
         offersStoredSuggestion: Bool = true, draftId: String? = nil, attachmentPick: ComposeAttachmentPick? = nil,
-        openedOn: ComposeScreen?, onAgentOutcome: @escaping @MainActor (ComposeOutcome) -> Void
+        account: Account? = nil, openedOn: ComposeScreen?, onAgentOutcome: @escaping @MainActor (ComposeOutcome) -> Void
     ) -> ComposeView {
         // The fields exactly as given, an empty one included: a reply whose To is empty (an edit
         // removed everyone, or the only Reply-To is the user's own) opens with To empty, never
         // refilled from the reply.
         ComposeView(
             replyTo: message, suggestedBody: suggestedBody, suggestion: suggestion,
-            offersStoredSuggestion: offersStoredSuggestion, isReplyAll: isReplyAll,
+            offersStoredSuggestion: offersStoredSuggestion, account: account, isReplyAll: isReplyAll,
             prefillTo: to, prefillCc: cc, prefillBcc: bcc, prefillSubject: subject,
             attachmentPick: attachmentPick, prefillDraftId: draftId, openedOn: openedOn, onAgentOutcome: onAgentOutcome)
     }
@@ -541,7 +541,8 @@ struct ChatReplyCompose: Equatable {
 /// screen): the request carries the card exactly, so where it opens decides nothing in it. The host
 /// gives only the screen it records for a reply's or a forward's Undo (`openedOn`).
 extension AgentToolRouter.ComposeRequest {
-    /// `account`: the sender a new email opens with. `openedOn`: the screen the compose was opened on
+    /// `account`: the sender the card opens with: a new email's, or the one a chat picked for a reply
+    /// or forward (nil: the email's own account). `openedOn`: the screen the compose was opened on
     /// (`ComposeView.openedOn`): the chat's `composeScreen(answering:)`; nil on any other screen.
     @MainActor
     func composeView(account: Account?, openedOn: ComposeScreen? = nil, onOutcome: @escaping @MainActor (ComposeOutcome) -> Void) -> ComposeView {
@@ -556,13 +557,13 @@ extension AgentToolRouter.ComposeRequest {
             // included, its subject and its kind. A reply only to the people chosen in the field's
             // Reply to keeps its words written for them (`ComposeView.onlyToChosen`).
             ComposeView(
-                replyTo: replyTo, suggestedBody: body, suggestion: suggestion, isReplyAll: isReplyAll,
+                replyTo: replyTo, suggestedBody: body, suggestion: suggestion, account: account, isReplyAll: isReplyAll,
                 onlyToChosen: fieldReply?.onlyTo != nil,
                 prefillTo: to, prefillCc: cc, prefillBcc: bcc, prefillSubject: subject,
                 prefillDraftId: draftId, openedOn: openedOn, onAgentOutcome: onOutcome)
         case .forward:
             ComposeView(
-                replyTo: replyTo, suggestedBody: body, isForward: true, prefillTo: to, prefillCc: cc, prefillBcc: bcc,
+                replyTo: replyTo, suggestedBody: body, account: account, isForward: true, prefillTo: to, prefillCc: cc, prefillBcc: bcc,
                 openedOn: openedOn, onAgentOutcome: onOutcome)
         }
     }
@@ -616,15 +617,15 @@ struct ChatReadyReply: Identifiable {
     }
 
     /// The card as the chat presents it: its envelope, its suggestion and nothing stored in its
-    /// place, its own draft and its pick. `openedOn`: the screen the chat records for it
-    /// (`ChatThreadView.composeScreen`).
+    /// place, its own draft and its pick. `account`: the sender the chat picked; nil, the email's
+    /// own account. `openedOn`: the screen the chat records for it (`ChatThreadView.composeScreen`).
     @MainActor
     func composeView(
-        openedOn: ComposeScreen?, onOutcome: @escaping @MainActor (ComposeOutcome) -> Void
+        account: Account? = nil, openedOn: ComposeScreen?, onOutcome: @escaping @MainActor (ComposeOutcome) -> Void
     ) -> ComposeView {
         compose.composeView(
             replyTo: message, suggestion: suggestion, offersStoredSuggestion: false, draftId: draftId,
-            attachmentPick: pick, openedOn: openedOn, onAgentOutcome: onOutcome)
+            attachmentPick: pick, account: account, openedOn: openedOn, onAgentOutcome: onOutcome)
     }
 }
 

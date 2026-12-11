@@ -1206,7 +1206,6 @@ struct ComposeView: View {
     @State private var quotedHTML: String?
     @State private var selectedAccount: Account?
     @State private var currentSignature = ""
-    @State private var showFromPicker = false
     @State private var attachments: [DraftAttachment] = []
     @State private var photoPickerItems: [PhotosPickerItem] = []
     @State private var showPhotoPicker = false
@@ -2744,10 +2743,9 @@ struct ComposeView: View {
 
     // MARK: - From picker
 
+    /// The shared From picker (`AccountFromPicker`), labelled with the address as compose shows it.
     private var fromPickerButton: some View {
-        Button {
-            showFromPicker.toggle()
-        } label: {
+        AccountFromPicker(accounts: navigationStore.accounts, selection: $selectedAccount) {
             HStack {
                 Text(selectedAccount?.emailAddress ?? "")
                     .lineLimit(1)
@@ -2758,42 +2756,6 @@ struct ComposeView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .tint(.primary)
-        .popover(isPresented: $showFromPicker, arrowEdge: .top) {
-            fromPickerPopover
-                .presentationCompactAdaptation(.popover)
-        }
-    }
-
-    private var fromPickerPopover: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(navigationStore.accounts, id: \.id) { acct in
-                    Button {
-                        selectedAccount = acct
-                        showFromPicker = false
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark")
-                                .font(.caption)
-                                .foregroundStyle(Color.accentColor)
-                                .opacity(acct.id == selectedAccount?.id ? 1 : 0)
-                                .frame(width: 16)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                Text(acct.emailAddress)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .frame(minWidth: 250, maxHeight: 300)
     }
 
     // MARK: - Draft Load / Resume

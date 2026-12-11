@@ -740,6 +740,29 @@ struct ChatNewThreadTests {
     }
 }
 
+// MARK: - From: the account the new email is sent from (ios#1890)
+
+extension ChatNewThreadTests {
+    @Test("A new email is sent from the account it opened with until another is picked in From, and the next email of a sent chat keeps the pick")
+    func pickedAccountSendsAndSaves() throws {
+        let home = Account(emailAddress: "home@example.com", displayName: "Home", provider: .gmail)
+        let work = Account(emailAddress: "work@example.com", displayName: "Work", provider: .imap)
+        let model = ChatNewThreadModel(account: home)
+        #expect(model.account?.id == home.id, "the default: the account the chat opened with")
+        model.setAccount(work)
+        #expect(model.account?.id == work.id, "the pick")
+        model.setAccount(nil)
+        #expect(model.account?.id == work.id, "no pick keeps the one there is")
+        let next = ChatNewThreadModel(after: model)
+        #expect(next.account?.id == work.id, "the next email of the chat is sent from the same account")
+        // The card opens from the account the chat binds for the agent's turn: the pick.
+        let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
+        #expect(Self.count("composeFromAccountId: model.account?.id,", in: view) == 1)
+        #expect(Self.count("sender: model.account, accounts: accounts,", in: view) == 1)
+        #expect(Self.count("model.setAccount(sender)", in: view) == 1, "Done's pick is the chat's account")
+    }
+}
+
 /// The new email's header and attachment tray on screen, as VoiceOver reaches them.
 @Suite("New email as a chat, on screen", .serialized, .processGlobalState)
 @MainActor
@@ -1761,5 +1784,35 @@ struct ChatNewDraftSaveTests {
         #expect(recorder.calls.count == 1, "the second save waited for the first and found nothing left to save")
         #expect(rows == 1)
         #expect(model.isSaving == false)
+    }
+}
+
+// MARK: - The draft's account follows From as compose's does (ios#1890)
+
+extension ChatNewDraftSaveTests {
+    @Test("A draft first saved after a pick in From is the picked account's; once saved, a later pick sends from it but the row keeps its account, as compose keeps a draft's")
+    func draftAccountFollowsFromAsCompose() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let other = try FolderEpochTestFixture.makeAccount(id: "chat-new-email-other", provider: .imap, pool: fixture.pool)
+        let recorder = QueueRecorder()
+
+        let picked = makeModel(fixture, recorder)
+        picked.setAccount(other)
+        picked.words = "Lunch on Friday?"
+        #expect(await picked.saveIfNeeded() == .saved)
+        let first = try #require(try await row(fixture, picked.draftId))
+        #expect(first.accountId == other.id, "first saved after the pick: the picked account's draft")
+        #expect(recorder.calls == ["\(picked.draftId)|\(other.id)"], "pushed to the picked account")
+
+        let kept = makeModel(fixture, recorder)
+        kept.words = "Dinner?"
+        #expect(await kept.saveIfNeeded() == .saved)
+        kept.setAccount(other)
+        kept.words = "Dinner on Saturday?"
+        #expect(await kept.saveIfNeeded() == .saved)
+        let again = try #require(try await row(fixture, kept.draftId))
+        #expect(again.body == "Dinner on Saturday?", "control: the second save wrote")
+        #expect(again.accountId == Self.accountId, "a row already written keeps the account it was first saved to")
     }
 }

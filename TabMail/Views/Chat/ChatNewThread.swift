@@ -245,7 +245,11 @@ final class ChatNewThreadModel: Hashable {
     nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 
     let draftId: String
-    let account: Account?
+    /// The account the email is sent from: the one the chat opened with until the user picks
+    /// another in the recipients sheet's From (`ChatReplyToSheet`), as compose's From. The compose
+    /// card opens from it, and the draft saves with it; as in compose, a draft row already written
+    /// keeps the account it was first saved to (`ComposeDraftGuards.draftToSave`).
+    private(set) var account: Account?
     /// This chat's own agent session, in memory only (`ChatPillState`); the screen ends it as it
     /// closes (`ChatPillState.endSession`).
     let sessionKey = ChatNewEmailField.newSessionKey()
@@ -398,6 +402,12 @@ final class ChatNewThreadModel: Hashable {
     /// The people picked in "Add recipient".
     func setPeople(_ picked: [ChatThread.Person]) {
         people = picked
+    }
+
+    /// The account picked in "Add recipient"'s From; nil keeps the one there is.
+    func setAccount(_ picked: Account?) {
+        guard let picked else { return }
+        account = picked
     }
 
     func addAttachment(_ attachment: DraftAttachment) {

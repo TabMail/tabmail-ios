@@ -53,15 +53,20 @@ struct ChatReplyToChoice: Equatable {
 
 /// "Reply to", from the bottom when the chat header's names are tapped. A new email's chat opens it
 /// as "Add recipient", starting with the people already picked (none at first), with a Recent
-/// section of the people the user recently sent email to.
+/// section of the people the user recently sent email to. Its first row is From: the account the
+/// chat's emails are sent from, which the compose picker (`AccountFromPicker`) changes when the
+/// user has more than one mail account. Done hands back both; Cancel changes neither.
 struct ChatReplyToSheet: View {
     let replyPeople: [ChatThread.Person]
     let title: String
+    /// The user's mail accounts, as compose's From lists them (`NavigationStore.accounts`).
+    let accounts: [Account]
     /// The recent people, read as the sheet opens (`ChatRecentPeople`); nil: no Recent section.
     let recentPeople: (@MainActor () async -> [ChatThread.Person])?
-    let onDone: (ChatReplyTarget) -> Void
+    let onDone: (ChatReplyTarget, Account?) -> Void
 
     @State private var choice: ChatReplyToChoice
+    @State private var sender: Account?
     @State private var recent: [ChatThread.Person] = []
     @State private var query = ""
     @State private var contactSearch = ContactSearchService()
@@ -71,23 +76,43 @@ struct ChatReplyToSheet: View {
     static let replyToTitle = "Reply to"
     static let addRecipientTitle = "Add recipient"
     static let recentTitle = "Recent"
+    static let fromTitle = "From"
+    /// The From row, as tests find it.
+    static let senderId = "chatReplyToSender"
     /// A row of the list, and a Recent row, as tests find them.
     static let personId = "chatReplyToPerson"
     static let recentId = "chatRecentPerson"
 
-    init(replyPeople: [ChatThread.Person], target: ChatReplyTarget,
+    /// `sender`: the account the chat sends from now (the one chosen here before, else its default);
+    /// nil shows no From row.
+    init(replyPeople: [ChatThread.Person], target: ChatReplyTarget, sender: Account? = nil, accounts: [Account] = [],
          title: String = Self.replyToTitle, recentPeople: (@MainActor () async -> [ChatThread.Person])? = nil,
-         onDone: @escaping (ChatReplyTarget) -> Void) {
+         onDone: @escaping (ChatReplyTarget, Account?) -> Void) {
         self.replyPeople = replyPeople
         self.title = title
+        self.accounts = accounts
         self.recentPeople = recentPeople
         self.onDone = onDone
         self._choice = State(initialValue: ChatReplyToChoice(replyPeople: replyPeople, target: target))
+        self._sender = State(initialValue: sender)
     }
 
     var body: some View {
         NavigationStack {
             List {
+                if let shown = sender {
+                    Section(Self.fromTitle) {
+                        if accounts.count > 1 {
+                            AccountFromPicker(accounts: accounts, selection: $sender) {
+                                senderRow(shown, picks: true)
+                            }
+                            .accessibilityIdentifier(Self.senderId)
+                        } else {
+                            senderRow(shown, picks: false)
+                                .accessibilityIdentifier(Self.senderId)
+                        }
+                    }
+                }
                 Section {
                     ForEach(choice.people, id: \.address) { person in
                         Button { choice.toggle(person) } label: { row(person) }
@@ -141,7 +166,7 @@ struct ChatReplyToSheet: View {
                     Button("Done") {
                         addTyped()
                         guard choice.canFinish else { return }
-                        onDone(choice.target(replyPeople: replyPeople))
+                        onDone(choice.target(replyPeople: replyPeople), sender)
                         dismiss()
                     }
                     .disabled(!choice.canFinish && query.isEmpty)
@@ -166,6 +191,29 @@ struct ChatReplyToSheet: View {
     private func pick(_ address: String, name: String) {
         choice.add(address, name: name)
         query = ""
+    }
+
+    /// The sending account, as the people rows show a person; with a picker, the compose From's
+    /// up-down chevron in place of the tick.
+    private func senderRow(_ account: Account, picks: Bool) -> some View {
+        let person = ChatThread.Person(
+            address: account.emailAddress.lowercased(),
+            name: account.displayName.isEmpty ? ChatThread.fallbackName(account.emailAddress) : account.displayName)
+        return HStack(spacing: 12) {
+            ChatAvatar(person: person, size: ChatViewLayout.avatarSize)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(person.name).foregroundStyle(Theme.textPrimary)
+                Text(account.emailAddress).font(.caption).foregroundStyle(Theme.textSecondary)
+            }
+            Spacer(minLength: 0)
+            if picks {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     private func row(_ person: ChatThread.Person) -> some View {

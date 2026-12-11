@@ -160,6 +160,10 @@ struct ChatThreadView: View {
     @State private var sends = ChatSendBubbles()
     /// Who the next reply goes to; Reply All until changed in Reply to.
     @State private var replyTarget = ChatReplyTarget.replyAll
+    /// The account this chat's emails are sent from, picked in Reply to's From; nil: each card's
+    /// own default (a reply or forward from the account that received the email). A new email the
+    /// agent writes here starts from it too, else from the newest email's account.
+    @State private var sender: Account?
     @State private var showsReplyTo = false
     @State private var showsOnlyList = false
     @State private var forwardMessage: MessageHeader?
@@ -539,13 +543,21 @@ struct ChatThreadView: View {
             // that was tapped), or the paperclip's, with what was picked. It leaves the field
             // alone: the field's words are not what it sends, and a sent reply retires the
             // suggestion through the outbox.
-            ready.composeView(openedOn: composeScreen(answering: ready.message)) { outcome in readyCardEnded(outcome) }
+            ready.composeView(account: sender, openedOn: composeScreen(answering: ready.message)) { outcome in readyCardEnded(outcome) }
         }
         .fullScreenCover(item: $agentCompose, onDismiss: readyCardClosed) { composeView(for: $0) }
-        .fullScreenCover(item: $forwardMessage) { ComposeView(replyTo: $0, isForward: true, openedOn: composeScreen(answering: $0)) }
+        .fullScreenCover(item: $forwardMessage) {
+            ComposeView(replyTo: $0, account: sender, isForward: true, openedOn: composeScreen(answering: $0))
+        }
         .fullScreenCover(item: $newEmailCover) { ChatNewEmailCoverView(cover: $0) }
         .sheet(isPresented: $showsReplyTo) {
-            ChatReplyToSheet(replyPeople: thread.replyPeople, target: replyTarget) { replyTarget = $0 }
+            let shown = sender ?? receivingAccount
+            ChatReplyToSheet(replyPeople: thread.replyPeople, target: replyTarget,
+                             sender: shown, accounts: navigationStore.accounts) { target, picked in
+                replyTarget = target
+                // Kept only once changed, so the default goes on following the newest email.
+                if picked?.id != shown?.id { sender = picked }
+            }
         }
         // The reply field's paperclip: a pick makes the reply's card, which opens once its picker
         // has closed (each picker's `onDismiss`): UIKit refuses the card's cover while the picker
@@ -1560,7 +1572,7 @@ struct ChatThreadView: View {
                 onFieldSend: { fieldSent($0) },
                 onFieldWritten: { await fieldMessageWritten() },
                 onAgentCompose: openAgentCompose,
-                composeFromAccountId: viewModel.message?.accountId,
+                composeFromAccountId: sender?.id ?? viewModel.message?.accountId,
                 composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)
             // Debug UI tests only: the glass's top, swell included (`ChatFieldDragMarker`).
             .modifier(ChatFieldDragMarker.Glass(model: fieldDrag))
@@ -1868,12 +1880,18 @@ struct ChatThreadView: View {
 
     /// A new email opens from the account bound when its turn started (`ComposeRequest.fromAccountId`),
     /// read from the same accounts `openAgentCompose` checked, never whichever email this chat shows.
+    /// A reply or forward opens from the account picked in Reply to's From, else its email's.
     private func composeView(for req: AgentToolRouter.ComposeRequest) -> some View {
-        req.composeView(account: navigationStore.accounts.first { $0.id == req.fromAccountId },
+        req.composeView(account: req.mode == .compose ? navigationStore.accounts.first { $0.id == req.fromAccountId } : sender,
                         openedOn: composeScreen(answering: req.replyTo)) { outcome in
             req.onOutcome(outcome)
             composeEnded(outcome, replyTo: req.mode == .reply ? req.replyTo : nil)
         }
+    }
+
+    /// The account the newest email arrived in: the sender Reply to's From shows until one is picked.
+    private var receivingAccount: Account? {
+        navigationStore.accounts.first { $0.id == viewModel.message?.accountId }
     }
 
     /// The screen this chat records for a compose it opens (`ComposeView.openedOn`).

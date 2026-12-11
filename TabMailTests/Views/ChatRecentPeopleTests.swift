@@ -107,7 +107,7 @@ struct ChatRecentPeopleTests {
     @Test("Only the new email's sheet reads recent people, as it opens and in the mode it opens in; an email's Reply to sheet has none")
     func wiring() throws {
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
-        #expect(view.contains("title: ChatReplyToSheet.addRecipientTitle, recentPeople: { await ChatRecentPeople.load(pool: AppDatabase.rawPool, ownAddresses: ownAddresses, demoActive: DemoModeStore.isDemoActive) }) { done in"),
+        #expect(view.contains("title: ChatReplyToSheet.addRecipientTitle, recentPeople: { await ChatRecentPeople.load(pool: AppDatabase.rawPool, ownAddresses: ownAddresses, demoActive: DemoModeStore.isDemoActive) }) { done, sender in"),
                 "the new email's sheet reads them from the raw pool, with the user's own addresses and the demo mode, as it opens")
         let thread = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
         #expect(thread.contains("ChatReplyToSheet("), "control: the email's chat opens the sheet")
@@ -319,7 +319,7 @@ struct ChatRecentPeopleHostedTests {
         let window = try Self.host(ChatReplyToSheet(
             replyPeople: [Self.maria], target: .replyAll,
             title: ChatReplyToSheet.addRecipientTitle,
-            recentPeople: { [Self.maria, Self.sam, Self.jordan] }) { _ in })
+            recentPeople: { [Self.maria, Self.sam, Self.jordan] }) { _, _ in })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { Self.labels(ChatReplyToSheet.recentId, in: window).count == 2 }
         let recent = Self.labels(ChatReplyToSheet.recentId, in: window)
@@ -356,7 +356,7 @@ struct ChatRecentPeopleHostedTests {
         let window = try Self.host(ChatReplyToSheet(
             replyPeople: [Self.maria], target: .replyAll,
             title: ChatReplyToSheet.addRecipientTitle,
-            recentPeople: { [Self.sam] }) { done.targets.append($0) })
+            recentPeople: { [Self.sam] }) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { Self.labels(ChatReplyToSheet.recentId, in: window).count == 1 }
         #expect(ThreadChatTests.type("kim@example.com", in: window), "the search takes typed text")
@@ -387,7 +387,7 @@ struct ChatRecentPeopleHostedTests {
         let window = try Self.host(ChatReplyToSheet(
             replyPeople: [Self.maria], target: .replyAll,
             title: ChatReplyToSheet.addRecipientTitle,
-            recentPeople: { [Self.sam] }) { done.targets.append($0) })
+            recentPeople: { [Self.sam] }) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { Self.labels(ChatReplyToSheet.recentId, in: window).count == 1 }
         let sam = try #require(Self.elements(ChatReplyToSheet.recentId, in: window).first)
@@ -412,7 +412,7 @@ struct ChatRecentPeopleHostedTests {
             let window = try Self.host(ChatReplyToSheet(
                 replyPeople: [Self.maria], target: .replyAll,
                 title: ChatReplyToSheet.addRecipientTitle,
-                recentPeople: { read.reads += 1; return recent }) { _ in })
+                recentPeople: { read.reads += 1; return recent }) { _, _ in })
             defer { window.isHidden = true }
             _ = await Self.waitUntil { read.reads == 1 && !Self.elements(ChatReplyToSheet.personId, in: window).isEmpty }
             #expect(read.reads == 1, "control: the sheet read its recent people")
@@ -433,7 +433,7 @@ struct ChatRecentPeopleHostedTests {
 
     private func hostedNoRecentBody() async throws {
         let window = try Self.host(ChatReplyToSheet(
-            replyPeople: [Self.maria], target: .replyAll) { _ in })
+            replyPeople: [Self.maria], target: .replyAll) { _, _ in })
         defer { window.isHidden = true }
         // Once the list's row is drawn, a Recent section would be drawn too.
         _ = await Self.waitUntil { !Self.elements(ChatReplyToSheet.personId, in: window).isEmpty }
@@ -462,8 +462,8 @@ struct ChatRecentPeopleHostedTests {
         let done = DoneRecorder()
         let thread = mode == .addRecipient ? [] : [Self.maria]
         let title = mode == .addRecipient ? ChatReplyToSheet.addRecipientTitle : ChatReplyToSheet.replyToTitle
-        let window = try Self.host(ChatReplyToSheet(replyPeople: thread, target: .replyAll, title: title) {
-            done.targets.append($0)
+        let window = try Self.host(ChatReplyToSheet(replyPeople: thread, target: .replyAll, title: title) { target, _ in
+            done.targets.append(target)
         })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { Self.textField(in: window) != nil }
@@ -490,7 +490,7 @@ struct ChatRecentPeopleHostedTests {
     private func hostedReturnAddsTypedBody() async throws {
         let done = DoneRecorder()
         let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll,
-                                                    title: ChatReplyToSheet.addRecipientTitle) { done.targets.append($0) })
+                                                    title: ChatReplyToSheet.addRecipientTitle) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         try await Self.typeAndReturn(Self.typedOwn, in: window)
 
@@ -522,7 +522,7 @@ struct ChatRecentPeopleHostedTests {
 
     private func hostedReplyToTypedReplacesThePeopleBody(viaReturn: Bool) async throws {
         let done = DoneRecorder()
-        let window = try Self.host(ChatReplyToSheet(replyPeople: [Self.maria], target: .replyAll) { done.targets.append($0) })
+        let window = try Self.host(ChatReplyToSheet(replyPeople: [Self.maria], target: .replyAll) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { !Self.elements(ChatReplyToSheet.personId, in: window).isEmpty }
         let mariaRow = try #require(Self.elements(ChatReplyToSheet.personId, in: window).first, "the sheet lists Maria")
@@ -565,7 +565,7 @@ struct ChatRecentPeopleHostedTests {
     private func hostedInvalidTypedIsKeptBody() async throws {
         let done = DoneRecorder()
         let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll,
-                                                    title: ChatReplyToSheet.addRecipientTitle) { done.targets.append($0) })
+                                                    title: ChatReplyToSheet.addRecipientTitle) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         _ = await Self.waitUntil { Self.textField(in: window) != nil && Self.doneButton(in: window) != nil }
         let field = try #require(Self.textField(in: window), "the sheet has the search field")
@@ -609,7 +609,7 @@ struct ChatRecentPeopleHostedTests {
     private func hostedCancelAfterTypedBody() async throws {
         let done = DoneRecorder()
         let window = try Self.host(ChatReplyToSheet(replyPeople: [], target: .replyAll,
-                                                    title: ChatReplyToSheet.addRecipientTitle) { done.targets.append($0) })
+                                                    title: ChatReplyToSheet.addRecipientTitle) { target, _ in done.targets.append(target) })
         defer { window.isHidden = true }
         try await Self.typeAndReturn(Self.typedOwn, in: window)
         let added = Self.elements(ChatReplyToSheet.personId, in: window).count
@@ -664,6 +664,7 @@ struct ChatRecentPeopleHostedTests {
     @MainActor
     private final class DoneRecorder {
         var targets: [ChatReplyTarget] = []
+        var senders: [String?] = []
         var reads = 0
     }
 
@@ -701,5 +702,83 @@ struct ChatRecentPeopleHostedTests {
             try? await Task.sleep(for: .milliseconds(20))
         }
         return condition()
+    }
+}
+
+// MARK: - From: the sending account (ios#1890)
+
+extension ChatRecentPeopleHostedTests {
+    private static let home = Account(emailAddress: "home@example.com", displayName: "Home", provider: .gmail)
+    private static let work = Account(emailAddress: "work@example.com", displayName: "Work", provider: .imap)
+
+    @Test("Reply to's first row is From, the sending account: with two accounts a tap lists both, the sender ticked, and the one picked is what Done hands back with the people")
+    func hostedFromPicksTheSender() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await hostedFromPicksTheSenderBody() }
+    }
+
+    private func hostedFromPicksTheSenderBody() async throws {
+        let done = DoneRecorder()
+        let window = try Self.host(ChatReplyToSheet(
+            replyPeople: [Self.maria], target: .replyAll, sender: Self.home, accounts: [Self.home, Self.work]
+        ) { target, sender in
+            done.targets.append(target)
+            done.senders.append(sender?.id)
+        })
+        defer { window.isHidden = true }
+        _ = await Self.waitUntil { !Self.elements(ChatReplyToSheet.senderId, in: window).isEmpty }
+        let from = try #require(Self.elements(ChatReplyToSheet.senderId, in: window).first, "the sheet shows a From row")
+        #expect((from.accessibilityLabel ?? "").contains(Self.home.emailAddress), "From shows the sending account: \(from.accessibilityLabel ?? "")")
+        #expect(from.accessibilityActivate(), "From takes a tap")
+        _ = await Self.waitUntil { Self.elements(AccountFromPickerIds.row, in: window).count == 2 }
+        let rows = Self.elements(AccountFromPickerIds.row, in: window)
+        #expect(rows.count == 2, "the list holds both accounts: \(rows.map { $0.accessibilityLabel ?? "" })")
+        let ticked = rows.filter { $0.accessibilityTraits.contains(.selected) }.map { $0.accessibilityLabel ?? "" }
+        #expect(ticked.count == 1 && ticked.first?.contains(Self.home.emailAddress) == true, "the sender is ticked: \(ticked)")
+        let workRow = try #require(rows.first { ($0.accessibilityLabel ?? "").contains(Self.work.emailAddress) })
+        #expect(workRow.accessibilityActivate(), "the other account takes a tap")
+        _ = await Self.waitUntil {
+            Self.labels(ChatReplyToSheet.senderId, in: window).first?.contains(Self.work.emailAddress) == true
+                && Self.elements(AccountFromPickerIds.row, in: window).isEmpty
+        }
+        #expect(Self.labels(ChatReplyToSheet.senderId, in: window).first?.contains(Self.work.emailAddress) == true,
+                "From now shows the account picked: \(Self.labels(ChatReplyToSheet.senderId, in: window))")
+        #expect(done.senders.isEmpty, "a pick is not Done")
+        let doneButton = try #require(Self.doneButton(in: window))
+        #expect(doneButton.accessibilityActivate())
+        _ = await Self.waitUntil { !done.senders.isEmpty }
+        #expect(done.senders == [Self.work.id], "Done hands back the account picked: \(done.senders)")
+        #expect(done.targets.count == 1, "with the people")
+    }
+
+    @Test("With one account, From shows the sender and no list; with no sender given, there is no From row")
+    func hostedFromWithOneAccount() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await hostedFromWithOneAccountBody() }
+    }
+
+    private func hostedFromWithOneAccountBody() async throws {
+        let done = DoneRecorder()
+        let window = try Self.host(ChatReplyToSheet(
+            replyPeople: [Self.maria], target: .replyAll, sender: Self.home, accounts: [Self.home]
+        ) { _, sender in done.senders.append(sender?.id) })
+        _ = await Self.waitUntil { !Self.elements(ChatReplyToSheet.senderId, in: window).isEmpty }
+        let from = try #require(Self.elements(ChatReplyToSheet.senderId, in: window).first, "the sheet shows a From row")
+        #expect((from.accessibilityLabel ?? "").contains(Self.home.emailAddress), "From shows the one account")
+        #expect(!from.accessibilityTraits.contains(.button), "with one account it is not a picker")
+        _ = from.accessibilityActivate()
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(Self.elements(AccountFromPickerIds.row, in: window).isEmpty, "nothing to pick from")
+        let doneButton = try #require(Self.doneButton(in: window))
+        #expect(doneButton.accessibilityActivate())
+        _ = await Self.waitUntil { !done.senders.isEmpty }
+        #expect(done.senders == [Self.home.id], "Done hands back the one account")
+        window.isHidden = true
+
+        let none = try Self.host(ChatReplyToSheet(replyPeople: [Self.maria], target: .replyAll) { _, _ in })
+        defer { none.isHidden = true }
+        _ = await Self.waitUntil { !Self.elements(ChatReplyToSheet.personId, in: none).isEmpty }
+        #expect(!Self.elements(ChatReplyToSheet.personId, in: none).isEmpty, "control: the sheet is up")
+        #expect(Self.elements(ChatReplyToSheet.senderId, in: none).isEmpty, "no sender given: no From row")
     }
 }
