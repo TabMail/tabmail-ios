@@ -300,6 +300,10 @@ struct WebReadToolHTMLCostTests {
         // A format or combining character after a tag name: ICU's `\b` finds no boundary there, so no block.
         "<nav\u{AD}>a</nav>b", "<script\u{200B}>c</script>d", "<style\u{FEFF}>e</style>f", "<nav\u{200D}>g</nav>h",
         "<nav\u{200C}>i</nav>j", "<nav\u{20DD}>k</nav>l", "<nav\u{1D165}>m</nav>n", "<aside\u{E0020}>o</aside>p",
+        // A spacing mark that is neither a grapheme extender nor alphabetic: a word character all the same.
+        "<nav\u{0F3E}>q</nav>r", "<style\u{ABEC}>s</style>t",
+        // A closing tag right after the opener's name, and a block between words.
+        "a<script</script>b", "a<script>x</script>b",
     ]
 
     @Test func fixedPagesMatchTheEarlierConversion() {
@@ -313,6 +317,11 @@ struct WebReadToolHTMLCostTests {
     @Test func aNonASCIITagSpellingIsNoBlock() {
         let text = WebReadTool.extractTextFromHTML("<\u{17F}cript>a</script>b")
         #expect(text.contains("a") && text.contains("b"))
+    }
+
+    /// The same for a closing tag: `</ſcript>` ends no block, so the block runs to the ASCII one.
+    @Test func aNonASCIIClosingTagEndsNoBlock() {
+        #expect(WebReadTool.extractTextFromHTML("<script>a</\u{17F}cript>b</script>c") == "c")
     }
 
     /// Pages built from HTML fragments in random order, seeded so a failure reproduces. Tag names are spelled in ASCII:
