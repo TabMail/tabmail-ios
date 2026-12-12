@@ -31,7 +31,8 @@ struct EmailReplyTool: AgentTool, Sendable {
     static let chatComposeEdit: ComposeEdit = { context, subject, body, request in
         let aiService = await MainActor.run { ChatPillState.shared.aiService }
         return try await aiService.performInlineEdit(
-            currentSubject: subject, currentBody: body, context: context, instruction: request, chatHistory: [])
+            currentSubject: subject, currentBody: body, context: context, instruction: request, chatHistory: [],
+            privacy: try .nested(in: context.privacyRound))
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
@@ -140,8 +141,9 @@ struct EmailReplyTool: AgentTool, Sendable {
             }) else {
                 return ComposeOutcome.failed("the email changed since the request was sent; nothing was done").describeForLLM
             }
-            let context = await Self.editContext(
+            var context = await Self.editContext(
                 recipients: start.recipients, account: account, related: header, relatedBodyText: bodyText)
+            context.privacyRound = invocation.privacyRound
             do {
                 let result = try await composeEdit(context, "", "", request)
                 // A subject the edit writes replaces the start's; with none the start's stays.

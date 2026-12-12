@@ -166,6 +166,22 @@ final class ChatPillState {
         struct PendingResume {
             let request: CompletionsRequest
             let origin: ComposeOrigin?
+            /// The turn's filter chain: the request is resent as it was filtered, and restored against it.
+            let privacy: PrivacyToolLoop
+        }
+
+        /// The session's filter context: every agent turn and compose edit of the session filters with it, so a
+        /// value keeps one placeholder across turns. Made by the first request, dropped when the session starts
+        /// over (expiry, a new session in place, a fork) and with the session. Memory only.
+        @ObservationIgnored
+        var privacy: PrivacySessionContext?
+
+        /// The session's filter scope, its context made on first use.
+        func privacyScope() throws -> PrivacyLoopScope {
+            if let privacy { return .session(privacy) }
+            let made = try PrivacySessionContext.bundled()
+            privacy = made
+            return .session(made)
         }
         /// Buffer 1 (display): shown on the "new session" page. Swapped from Buffer 2
         /// on pill expand for instant display. Stable while being shown.

@@ -112,7 +112,7 @@ struct URLDebugLogTests {
         let request = CompletionsRequest(messages: [], client_timezone: "UTC", disable_tools: nil)
 
         let (response, log) = try await withDebugLog {
-            let response = try await client.sendCompletionsWithToolsDirect(request)
+            let response = try await client.sendCompletionsWithToolsDirect(request, privacy: try PrivacyToolLoop(.text, scope: .single()))
             return (response, AppLogStore.read())
         }
         #expect(response.assistant == "done")

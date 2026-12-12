@@ -103,9 +103,9 @@ struct BackendErrorExtendedTests {
     }
 
     @Test("Connection-lost error descriptions stay short and fixed")
-    func connectionLostDescriptionsStayFixed() {
+    func connectionLostDescriptionsStayFixed() throws {
         let marker = "Qz7k"
-        let error = ChatConnectionLostError(resumeRequest: Self.connectionLostRequest(marker: marker))
+        let error = ChatConnectionLostError(resumeRequest: Self.connectionLostRequest(marker: marker), privacy: try PrivacyToolLoop(.text, scope: .single()))
         // Control: the error keeps the whole request, and the request's own text holds the markers.
         let requestText = String(describing: error.resumeRequest)
         let keptMarkers = ["fixture-key-\(marker)", "fixture prompt \(marker)", "fixture body \(marker)",
@@ -134,7 +134,7 @@ struct BackendErrorExtendedTests {
         }
 
         // Fixed: another request gives the same text.
-        let other = ChatConnectionLostError(resumeRequest: Self.connectionLostRequest(marker: "Wx9m"))
+        let other = ChatConnectionLostError(resumeRequest: Self.connectionLostRequest(marker: "Wx9m"), privacy: try PrivacyToolLoop(.text, scope: .single()))
         #expect(String(describing: other) == String(describing: error))
         #expect(String(reflecting: other) == String(reflecting: error))
     }

@@ -1849,6 +1849,10 @@ actor ActiveAIQueue {
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             activeAILog("[ActiveAI] Reply failed for \(message.messageId): \(error)")
             BackgroundSyncLogger.logAIProcessing("Reply FAILED for \(Self.logId(job.headerId)) after \(elapsed)ms: \(error.localizedDescription)")
+            // The privacy filter refused the reply's request or answer: one model call per process, as a summary's.
+            if error is PrivacyFilterError {
+                privacyRefusedJobs.insert(job)
+            }
             if Self.isSubscriptionError(error) {
                 await AISubscriptionGate.shared.closeGate()
             }

@@ -470,6 +470,20 @@ struct CompletionsRequest: Encodable, Sendable {
         copy.redacted_placeholders = sent.flagged ? true : nil
         return (copy, sent)
     }
+
+    /// This request with `messages` in place of its own (a tool loop's first round, filtered).
+    func replacingMessages(_ messages: [CompletionsMessage]) -> CompletionsRequest {
+        var copy = self
+        copy.messages = messages
+        return copy
+    }
+
+    /// This request with the privacy flag set (`true`) or omitted, as its chain is flagged.
+    func flagged(_ flagged: Bool) -> CompletionsRequest {
+        var copy = self
+        copy.redacted_placeholders = flagged ? true : nil
+        return copy
+    }
 }
 
 struct CompletionsResponse: Decodable, Sendable {
@@ -870,6 +884,7 @@ extension BackendClient {
 
         let webSearchEnabled = request.web_search_enabled ?? (AIService.shared.webSearchEnabled ? true : nil)
         let byok = request.byok ?? AIService.shared.byokBundle
+        // The privacy flag a tool loop's chain set stays (`PrivacyToolLoop.flagged`).
         return CompletionsRequest(
             messages: request.messages,
             client_timezone: request.client_timezone,
@@ -877,7 +892,7 @@ extension BackendClient {
             web_search_enabled: webSearchEnabled,
             conversation_state: request.conversation_state,
             byok: byok
-        )
+        ).flagged(request.redacted_placeholders == true)
     }
 
     /// `privacy` is the request's own filter and restore, made fresh by the caller (nil only for the requests the
@@ -940,12 +955,20 @@ extension BackendClient {
     /// caller reads it, `refined_kb` as text, both an error when unresolved. The side fields no single request's
     /// caller shows (`thinking`, `error`, `error_detail`) are restored for display, and dropped when unresolved.
     static func restored(_ response: CompletionsResponse, privacy: PrivacyExchange, sent: PrivacyExchange.Sent) throws -> CompletionsResponse {
-        func side(_ text: String?) -> String? { text.flatMap { try? privacy.restore(text: $0, sent: sent) } }
+        try restored(response, answer: { try privacy.restore(answer: $0, sent: sent) },
+                     text: { try privacy.restore(text: $0, sent: sent) })
+    }
+
+    /// `restored(_:privacy:sent:)` with the restore given as its two reads: `answer` as the caller reads the answer,
+    /// `text` for every other field. A tool loop's answer comes here too (`PrivacyToolLoop.restored`).
+    static func restored(_ response: CompletionsResponse, answer: (String) throws -> String?,
+                         text: (String) throws -> String) throws -> CompletionsResponse {
+        func side(_ value: String?) -> String? { value.flatMap { try? text($0) } }
         return CompletionsResponse(
-            assistant: try response.assistant.flatMap { try privacy.restore(answer: $0, sent: sent) },
+            assistant: try response.assistant.flatMap { try answer($0) },
             token_usage: response.token_usage,
             error: side(response.error),
-            refined_kb: try response.refined_kb.map { try privacy.restore(text: $0, sent: sent) },
+            refined_kb: try response.refined_kb.map { try text($0) },
             thinking: side(response.thinking),
             byok_routed: response.byok_routed,
             byok_provider: response.byok_provider,
@@ -1213,24 +1236,27 @@ extension BackendClient {
     /// 6. Repeat until `final` has no `tool_calls` (pure assistant response)
     ///
     /// Returns the final `CompletionsResponse` after all tool rounds complete.
+    /// `privacy` is the chain's filter and restore, made by the caller from its context's owner (`PrivacyLoopScope`).
     func sendCompletionsWithTools(
         _ request: CompletionsRequest,
+        privacy: PrivacyToolLoop,
         onSSEEvent: SSEEventHandler? = nil,
         invocation: ToolInvocation = .noninteractive
     ) async throws -> CompletionsResponse {
         await llmSemaphore.acquire()
         defer { llmSemaphore.release() }
-        return try await sendCompletionsWithToolsInternal(request, onSSEEvent: onSSEEvent, invocation: invocation)
+        return try await sendCompletionsWithToolsInternal(request, privacy: privacy, onSSEEvent: onSSEEvent, invocation: invocation)
     }
 
     /// Direct variant — bypasses the LLM semaphore. Use for user-initiated calls
     /// (agent chat, inline edit) that should not wait behind background AI.
     func sendCompletionsWithToolsDirect(
         _ request: CompletionsRequest,
+        privacy: PrivacyToolLoop,
         onSSEEvent: SSEEventHandler? = nil,
         invocation: ToolInvocation = .noninteractive
     ) async throws -> CompletionsResponse {
-        return try await sendCompletionsWithToolsInternal(request, onSSEEvent: onSSEEvent, invocation: invocation)
+        return try await sendCompletionsWithToolsInternal(request, privacy: privacy, onSSEEvent: onSSEEvent, invocation: invocation)
     }
 
     /// Build the terminal `CompletionsResponse` from a tool-loop `finalEvent`,
@@ -1255,16 +1281,28 @@ extension BackendClient {
     }
 
     /// Shared implementation for both semaphore-gated and direct tool-loop completions calls.
+    /// Privacy: the request's own texts are filtered once, in the first round; a request the loop is given again (a
+    /// resume) was filtered when it was first sent, and only the chain's check runs. A 429 retry runs the check too.
+    /// Each round's tool calls are prepared against what the chain carried (`PrivacyToolCall`), and its outputs are
+    /// filtered in one call after the ID translator, before any is appended. A filter failure throws before the
+    /// round is sent, and no retry here catches it. The answer and the texts the stream shows are restored.
     private func sendCompletionsWithToolsInternal(
         _ request: CompletionsRequest,
+        privacy: PrivacyToolLoop,
         onSSEEvent: SSEEventHandler?,
         invocation: ToolInvocation = .noninteractive
     ) async throws -> CompletionsResponse {
+        let onSSEEvent = privacy.restoring(onSSEEvent)
         // Stamp app-level defaults (e.g., user's global web-search toggle) once on
         // the entry request. The tool loop's continuation rounds rebuild
         // `currentRequest` from `request.web_search_enabled`, so the augmentation
         // here also covers every subsequent round. See augmentRequestWithDefaults.
-        let request = Self.augmentRequestWithDefaults(request)
+        var request = Self.augmentRequestWithDefaults(request)
+        if privacy.started {
+            try privacy.check()
+        } else {
+            request = try await Self.filteredFirstRound(request, privacy: privacy)
+        }
 
         var currentRequest = request
         var round = 0
@@ -1282,7 +1320,7 @@ extension BackendClient {
             while true {
                 try Task.checkCancellation()
                 do {
-                    finalEvent = try await sendStreamingCompletions(currentRequest, onSSEEvent: onSSEEvent)
+                    finalEvent = try await sendStreamingCompletions(currentRequest.flagged(privacy.flagged), onSSEEvent: onSSEEvent)
                     break
                 } catch is CancellationError {
                     throw CancellationError()
@@ -1297,6 +1335,7 @@ extension BackendClient {
                         let backoff = min(1.5 * pow(1.5, Double(throttleAttempt - 1)) + Double.random(in: 0...0.5), 5.0)
                         BackgroundSyncLogger.logDebug("[BackendClient] Throttled (429), retry #\(throttleAttempt) after \(String(format: "%.1f", backoff))s")
                         try await Task.sleep(for: .seconds(backoff))
+                        try privacy.check()
                         continue
                     }
                     // Connection-lost class — a truncated final, a stall / no-final
@@ -1306,7 +1345,7 @@ extension BackendClient {
                     // caller's manual "tap to retry" resumes instead of restarting;
                     // all prior rounds' completed tools/thinking are preserved.
                     if Self.isConnectionLost(error) {
-                        throw ChatConnectionLostError(resumeRequest: currentRequest)
+                        throw ChatConnectionLostError(resumeRequest: currentRequest, privacy: privacy)
                     }
                     throw error
                 }
@@ -1318,13 +1357,13 @@ extension BackendClient {
             // If no tool_calls in the final event, we're done — return the response
             guard let toolCalls = finalEvent.tool_calls, !toolCalls.isEmpty else {
                 BackgroundSyncLogger.logDebug("[BackendClient] Round \(round): no tool_calls — done")
-                return Self.responseFromFinalEvent(finalEvent)
+                return try privacy.restored(Self.responseFromFinalEvent(finalEvent))
             }
 
             // Execute client-side tools
             guard var conversationState = finalEvent.conversation_state else {
                 BackgroundSyncLogger.logDebug("[BackendClient] tool_calls received but no conversation_state — returning as-is")
-                return Self.responseFromFinalEvent(finalEvent)
+                return try privacy.restored(Self.responseFromFinalEvent(finalEvent))
             }
 
             BackgroundSyncLogger.logDebug("[BackendClient] Round \(round): \(toolCalls.count) tool_calls, harmony_messages=\(conversationState.harmony_messages.count)")
@@ -1335,6 +1374,11 @@ extension BackendClient {
             // boot" point — registration is moved off the cold-launch CPU burst.
             await toolRegistry.ensureDefaultToolsRegistered()
             var toolResults: [ToolResult] = []
+            // The round's recorder, on the invocation every call of the round gets: a tool that cuts or excerpts
+            // records the text there and writes its handle (`PrivacyToolRound`).
+            let recorder = privacy.recorder()
+            let roundInvocation = invocation.with(privacyRound: privacy.roundScope(recorder))
+            var outputs: [String] = []
 
             for toolCall in toolCalls {
                 try Task.checkCancellation()
@@ -1350,16 +1394,19 @@ extension BackendClient {
                     success: nil, elapsed_ms: nil, error: nil, result: nil
                 )))
 
-                // Parse arguments from JSON string
-                let arguments: [String: JSONValue]
-                if let argsData = toolCall.function.arguments.data(using: .utf8),
-                   let argsDict = try? JSONSerialization.jsonObject(with: argsData) as? [String: Any] {
-                    arguments = argsDict.compactMapValues { Self.jsonValueFromAny($0) }
-                } else {
-                    arguments = [:]
+                let result: ToolExecutionResult
+                switch Self.preparedCall(toolName, arguments: toolCall.function.arguments, privacy: privacy) {
+                case .refused(let refusal):
+                    BackgroundSyncLogger.logDebug("[PrivacyFilter] tool call \(toolName) not run: \(refusal)")
+                    result = ToolExecutionResult(output: privacy.toolCalls.result(refusal), ok: false)
+                case .run(let prepared):
+                    // A call that does not return normally drops what it recorded: the round judges only calls
+                    // that returned.
+                    let registered = recorder.registrationCount
+                    result = await toolRegistry.execute(
+                        name: toolName, arguments: prepared.arguments, invocation: roundInvocation.with(forwardedArguments: prepared.forwarded))
+                    if !result.ok { recorder.drop(from: registered) }
                 }
-
-                let result = await toolRegistry.execute(name: toolName, arguments: arguments, invocation: invocation)
                 toolResults.append(ToolResult(call_id: toolCall.id, output: result.output, ok: result.ok))
 
                 // Fire tool-completed event for client-side tools
@@ -1370,17 +1417,19 @@ extension BackendClient {
                 )))
 
                 // Translate real IDs → numeric IDs in tool output (matching TB's processStringTBtoLLM)
-                let translatedOutput = await ChatIdTranslator.shared.processToolOutputForLLM(result.output)
+                outputs.append(await ChatIdTranslator.shared.processToolOutputForLLM(result.output))
+            }
 
-                // Append tool result to harmony_messages (matching TB's pattern)
-                let toolMessage = HarmonyMessage(
+            // Every output of the round filtered in one call, then appended (matching TB's pattern).
+            let filteredOutputs = try await Self.filteredToolRound(outputs, recorder: recorder, privacy: privacy)
+            for (toolCall, output) in zip(toolCalls, filteredOutputs) {
+                conversationState.harmony_messages.append(HarmonyMessage(
                     role: "tool",
-                    content: translatedOutput,
+                    content: output,
                     thinking: nil,
                     tool_calls: nil,
                     tool_call_id: toolCall.id
-                )
-                conversationState.harmony_messages.append(toolMessage)
+                ))
             }
 
             conversationState.current_round = round
@@ -1397,6 +1446,49 @@ extension BackendClient {
 
             BackgroundSyncLogger.logDebug("[BackendClient] Tool round \(round) complete (\(toolResults.count) tools, harmony_messages=\(conversationState.harmony_messages.count))")
         }
+    }
+
+    /// A tool call ready to run, or refused. A flagged chain's call goes through `PrivacyToolCall` (its arguments
+    /// restored on a copy, the ones it forwards to a third party kept as the model wrote them); empty argument text is
+    /// the empty object, as the backend reads it. An unflagged chain's call runs with its arguments as written, an
+    /// undecodable set as none, as before the filter.
+    static func preparedCall(_ tool: String, arguments: String, privacy: PrivacyToolLoop) -> PreparedToolCall {
+        guard privacy.flagged else {
+            let object = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] ?? [:]
+            return .run((object.compactMapValues(jsonValueFromAny), nil))
+        }
+        let text = arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : arguments
+        switch privacy.toolCalls.prepare(tool: tool, arguments: text, carried: privacy.carried) {
+        case .refused(let refusal):
+            return .refused(refusal)
+        case .run(let prepared):
+            return .run((prepared.arguments.compactMapValues(jsonValueFromAny), prepared.forwarded.compactMapValues(jsonValueFromAny)))
+        }
+    }
+
+    enum PreparedToolCall {
+        case run((arguments: [String: JSONValue], forwarded: [String: JSONValue]?))
+        case refused(PrivacyToolCall.Refusal)
+    }
+
+    /// The chain's first round filtered off this actor, as a single request is (`filtered(_:by:)`).
+    @concurrent
+    private nonisolated static func filteredFirstRound(_ request: CompletionsRequest, privacy: PrivacyToolLoop) async throws -> CompletionsRequest {
+        let filtered = try privacy.first(request)
+        #if DEBUG
+        BackgroundSyncLogger.logDebug("[PrivacyFilter] tool loop first round: \(privacy.carried.placeholders.count) placeholders, flagged=\(privacy.flagged)")
+        #endif
+        return filtered
+    }
+
+    /// A round's tool outputs filtered off this actor: a large page can hold the context's lock for a while.
+    @concurrent
+    private nonisolated static func filteredToolRound(_ outputs: [String], recorder: PrivacyToolRound, privacy: PrivacyToolLoop) async throws -> [String] {
+        let filtered = try privacy.round(outputs: outputs, recorder: recorder)
+        #if DEBUG
+        BackgroundSyncLogger.logDebug("[PrivacyFilter] tool round: \(outputs.count) outputs, \(privacy.carried.placeholders.count) placeholders")
+        #endif
+        return filtered
     }
 
     /// Recursively convert `Any` from JSONSerialization to `JSONValue`.
@@ -1424,7 +1516,7 @@ extension BackendClient {
     ) async throws -> CompletionsFinalEvent {
         try checkForbiddenBackoff()
 
-        // The tool loop is not filtered yet: no placeholder leaves through it.
+        // Filtered by the tool loop's chain before it gets here (`PrivacyToolLoop`).
         let (urlRequest, body, _) = try await makeCompletionsRequest(request, privacy: nil)
         BackgroundSyncLogger.logDebug("[BackendClient] completions (streaming) request: \(body.count) bytes")
         BackgroundSyncLogger.logAIProcessing("[HTTP] request START (streaming, \(body.count) bytes)")
@@ -1835,7 +1927,8 @@ extension BackendClient {
         var response: CompletionsResponse?
         var transportError: Error?
         do {
-            response = try await sendCompletionsWithToolsDirect(request, onSSEEvent: handler)
+            response = try await sendCompletionsWithToolsDirect(
+                request, privacy: try PrivacyToolLoop(.text, scope: .single()), onSSEEvent: handler)
         } catch {
             transportError = error
             BackgroundSyncLogger.logAIProcessing(
@@ -2097,6 +2190,9 @@ struct ChatConnectionLostError: Error, LocalizedError, CustomStringConvertible, 
     /// The failed round's input request (already carries the accumulated
     /// `conversation_state`). Re-enter the tool loop with this to resume.
     let resumeRequest: CompletionsRequest
+    /// The chain the request belongs to: a resume sends the request as it was filtered, with the chain's check, and
+    /// restores against everything the chain carried.
+    let privacy: PrivacyToolLoop
 
     /// The agent-chat path intercepts this by type (for the resume affordance),
     /// but the tool loop is shared with non-chat callers (inline edit, reply

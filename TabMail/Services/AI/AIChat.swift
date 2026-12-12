@@ -22,11 +22,13 @@ extension AIService {
     /// - Parameters:
     ///   - userText: The user's message
     ///   - history: Current session turns for multi-turn context (not expired/archived history)
+    ///   - privacy: The session's filter context (`PrivacyLoopScope.session`)
     ///   - onSSEEvent: Optional callback for server-side tool progress (UI activity bubbles)
     /// - Returns: A ChatResponse with assistant text and optional thinking, or nil if empty/error
     func sendChatMessage(
         userText: String,
         history: [ChatTurn],
+        privacy: PrivacyLoopScope,
         onSSEEvent: BackendClient.SSEEventHandler? = nil,
         invocation: ToolInvocation = .noninteractive
     ) async throws -> ChatResponse? {
@@ -106,6 +108,7 @@ extension AIService {
         do {
             response = try await sendWithToolsDirect(
                 messages: messages,
+                privacy: try PrivacyToolLoop(.text, scope: privacy),
                 onSSEEvent: onSSEEvent,
                 invocation: invocation
             )
@@ -167,10 +170,14 @@ extension AIService {
     /// counterpart to `sendChatMessage`; it is intentionally separate from the
     /// fork/resend pathways.
     ///
+    /// `privacy` is the cut-off turn's chain (`ChatConnectionLostError.privacy`): the request is resent as it was
+    /// filtered.
+    ///
     /// Does NOT consume a Demo Mode budget call: the original `sendChatMessage`
     /// already accounted for this turn.
     func resumeChatMessage(
         request: CompletionsRequest,
+        privacy: PrivacyToolLoop,
         onSSEEvent: BackendClient.SSEEventHandler? = nil,
         invocation: ToolInvocation = .noninteractive
     ) async throws -> ChatResponse? {
@@ -208,7 +215,7 @@ extension AIService {
         )
         let response: CompletionsResponse
         do {
-            response = try await sendWithToolsDirect(request: refreshed, onSSEEvent: onSSEEvent, invocation: invocation)
+            response = try await sendWithToolsDirect(request: refreshed, privacy: privacy, onSSEEvent: onSSEEvent, invocation: invocation)
         } catch is AIOffError {
             // AI was turned off during the resumed turn: end as the check above does.
             if inDemo {

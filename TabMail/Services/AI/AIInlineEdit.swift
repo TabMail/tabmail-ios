@@ -34,6 +34,10 @@ struct ComposeEditContext: Sendable {
     let relatedTo: String
     let relatedCc: String
     let bodyText: String  // original email body for reply/forward context
+    /// Set by an agent compose tool from its invocation (`ToolInvocation.privacyRound`): the edit filters with the
+    /// calling round's context and what its chain sent (`PrivacyLoopScope.nested`). Nil for an edit no tool round
+    /// starts; it then runs on a job's own context.
+    var privacyRound: PrivacyRoundScope? = nil
 }
 
 extension ComposeEditContext {
@@ -169,12 +173,15 @@ extension AIService {
     /// to the backend via `system_prompt_compose_interactive` with the appropriate edit mode.
     ///
     /// Returns an `InlineEditResult` with the conversational response, updated subject/body, and raw text.
+    /// `privacy` is where the edit's filter context comes from: the compose pill's session, the calling tool round
+    /// (`PrivacyLoopScope.nested`), or the edit's own.
     func performInlineEdit(
         currentSubject: String,
         currentBody: String,
         context: ComposeEditContext,
         instruction: String,
         chatHistory: [InlineEditTurn],
+        privacy: PrivacyLoopScope,
         onSSEEvent: BackendClient.SSEEventHandler? = nil,
         invocation: ToolInvocation = .noninteractive
     ) async throws -> InlineEditResult {
@@ -278,7 +285,8 @@ extension AIService {
             disable_tools: false  // Allow tools for compose (contacts, calendar, etc.)
         )
 
-        return try await runComposeEditRequest(request, label: "performInlineEdit", onSSEEvent: onSSEEvent, invocation: invocation)
+        return try await runComposeEditRequest(
+            request, label: "performInlineEdit", privacy: privacy, onSSEEvent: onSSEEvent, invocation: invocation)
     }
 
     /// A draft's To, Cc or Bcc as the compose prompts read it (`original_to` and its kin): one
@@ -297,10 +305,12 @@ extension AIService {
     /// off ends it as with AI off at the start (`inlineEditWithAIOff`); an answer that is not the
     /// compose edit JSON throws `InlineEditFailure`. `label` names the request in debug logs.
     func runComposeEditRequest(
-        _ request: CompletionsRequest, label: String,
+        _ request: CompletionsRequest, label: String, privacy: PrivacyLoopScope,
         onSSEEvent: BackendClient.SSEEventHandler? = nil, invocation: ToolInvocation = .noninteractive
     ) async throws -> InlineEditResult {
-        guard let text = try await runComposeRequest(request, label: label, onSSEEvent: onSSEEvent, invocation: invocation) else {
+        // The answer is read as the compose edit JSON, so it is restored through that object.
+        let loop = try PrivacyToolLoop(.json { AIResponseParser.jsonObject($0) }, scope: privacy)
+        guard let text = try await runComposeRequest(request, label: label, privacy: loop, onSSEEvent: onSSEEvent, invocation: invocation) else {
             return Self.inlineEditWithAIOff
         }
         guard let result = Self.parseInlineEditResponse(text) else {
@@ -322,7 +332,7 @@ extension AIService {
     /// request, and the answer's text. AI turned off while it runs gives nil, with no Demo Mode
     /// call used; no answer throws `InlineEditFailure`. `label` names the request in debug logs.
     func runComposeRequest(
-        _ request: CompletionsRequest, label: String,
+        _ request: CompletionsRequest, label: String, privacy: PrivacyToolLoop,
         onSSEEvent: BackendClient.SSEEventHandler? = nil, invocation: ToolInvocation = .noninteractive
     ) async throws -> String? {
         // Demo Mode budget. One request = one count.
@@ -350,7 +360,7 @@ extension AIService {
         BackgroundSyncLogger.logDebug("[AIService] \(label): calling sendCompletionsWithToolsDirect...")
         let response: CompletionsResponse
         do {
-            response = try await backend.sendCompletionsWithToolsDirect(request, onSSEEvent: onSSEEvent, invocation: invocation)
+            response = try await backend.sendCompletionsWithToolsDirect(request, privacy: privacy, onSSEEvent: onSSEEvent, invocation: invocation)
         } catch is AIOffError {
             // AI was turned off during the edit: end as the check above does, with no
             // Demo Mode call used.

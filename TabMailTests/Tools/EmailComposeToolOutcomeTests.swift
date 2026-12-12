@@ -317,7 +317,7 @@ struct ComposeToolGenerationBoundaryTests {
             let service = service
             return { context, subject, body, request in
                 try await service.performInlineEdit(
-                    currentSubject: subject, currentBody: body, context: context, instruction: request, chatHistory: [])
+                    currentSubject: subject, currentBody: body, context: context, instruction: request, chatHistory: [], privacy: try .job())
             }
         }
 
@@ -448,7 +448,7 @@ struct ComposeToolGenerationBoundaryTests {
             let run = Task { @MainActor in
                 try await service.performInlineEdit(
                     currentSubject: "Friday", currentBody: "", context: context,
-                    instruction: Backend.editorInstruction, chatHistory: [], invocation: invocation)
+                    instruction: Backend.editorInstruction, chatHistory: [], privacy: try .job(), invocation: invocation)
             }
             let finished = await BoundedWait.result(of: run, within: .seconds(5))
             if let registered { await registry.register(registered) }

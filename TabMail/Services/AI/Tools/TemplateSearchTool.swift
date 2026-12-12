@@ -15,9 +15,17 @@ struct TemplateSearchTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    /// The local templates are matched with the arguments as the loop gives them (restored); the marketplace, a
+    /// third party, gets the ones the call forwards as the model wrote them (`ToolInvocation.forwardedArguments`).
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         let query = TemplateToolHelpers.stringArg(arguments, "query")
-        let category = TemplateToolHelpers.stringArg(arguments, "category")
-        let sort = TemplateToolHelpers.stringArg(arguments, "sort")
+        let forwarded = invocation.forwardedArguments ?? arguments
+        let marketplaceQuery = TemplateToolHelpers.stringArg(forwarded, "query")
+        let marketplaceCategory = TemplateToolHelpers.stringArg(forwarded, "category")
+        let marketplaceSort = TemplateToolHelpers.stringArg(forwarded, "sort")
         let translator = ctx.translator
 
         var allResults: [[String: Any]] = []
@@ -87,9 +95,9 @@ struct TemplateSearchTool: AgentTool, Sendable {
 
             if !token.isEmpty {
                 var params: [URLQueryItem] = [URLQueryItem(name: "limit", value: "10")]
-                if !query.isEmpty { params.append(URLQueryItem(name: "search", value: query)) }
-                if !category.isEmpty { params.append(URLQueryItem(name: "category", value: category)) }
-                if !sort.isEmpty { params.append(URLQueryItem(name: "sort", value: sort)) }
+                if !marketplaceQuery.isEmpty { params.append(URLQueryItem(name: "search", value: marketplaceQuery)) }
+                if !marketplaceCategory.isEmpty { params.append(URLQueryItem(name: "category", value: marketplaceCategory)) }
+                if !marketplaceSort.isEmpty { params.append(URLQueryItem(name: "sort", value: marketplaceSort)) }
 
                 let baseURL = BackendConfig.templatesBaseURL
                 var components = URLComponents(string: "\(baseURL.absoluteString)/list")

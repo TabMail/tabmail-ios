@@ -89,6 +89,7 @@ struct EmailComposeTool: AgentTool, Sendable {
                     request: composeRequest,
                     mode: "edit_new",
                     sender: account,
+                    privacyRound: invocation.privacyRound,
                     composeEdit: composeEdit
                 )
                 generatedSubject = result.subject ?? generatedSubject
@@ -157,6 +158,7 @@ struct EmailComposeTool: AgentTool, Sendable {
         relatedHeader: MessageHeader? = nil,
         relatedBodyText: String? = nil,
         sender account: Account?,
+        privacyRound: PrivacyRoundScope?,
         composeEdit: EmailReplyTool.ComposeEdit
     ) async throws -> InlineEditResult {
         // Get composition prompt and KB text (MainActor-isolated)
@@ -214,7 +216,8 @@ struct EmailComposeTool: AgentTool, Sendable {
             relatedFrom: relatedFrom,
             relatedTo: relatedTo,
             relatedCc: relatedCc,
-            bodyText: bodyText
+            bodyText: bodyText,
+            privacyRound: privacyRound
         )
 
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] runComposeEdit: mode=\(mode) to=\(to.count) cc=\(cc.count) request=\(request.prefix(80))") }

@@ -645,7 +645,7 @@ struct BackendClientResumeIntegrationTests {
         let request = CompletionsRequest(messages: [], client_timezone: "UTC", disable_tools: nil, conversation_state: convState)
 
         do {
-            _ = try await client.sendCompletionsWithToolsDirect(request)
+            _ = try await client.sendCompletionsWithToolsDirect(request, privacy: try PrivacyToolLoop(.text, scope: .single()))
             Issue.record("expected ChatConnectionLostError, but the call returned normally")
         } catch let error as ChatConnectionLostError {
             // The resumable error must carry the failed round's input — the saved
@@ -670,7 +670,7 @@ struct BackendClientResumeIntegrationTests {
         let request = CompletionsRequest(messages: [], client_timezone: "UTC", disable_tools: nil)
 
         do {
-            let resp = try await client.sendCompletionsWithToolsDirect(request)
+            let resp = try await client.sendCompletionsWithToolsDirect(request, privacy: try PrivacyToolLoop(.text, scope: .single()))
             #expect(resp.assistant == "all good")
         } catch {
             Issue.record("expected a successful decode, got \(error)")

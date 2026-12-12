@@ -102,7 +102,10 @@ extension AIService {
         BackgroundSyncLogger.logAIProcessing("Reply LLM START (body.len=\(bodyText.count))")
         let response: CompletionsResponse
         do {
-            response = try await backend.sendCompletionsWithTools(request)
+            // The reply job's own context, released with the job; its answer is read as JSON
+            // (`AIResponseParser.parseReplyResponse`).
+            response = try await backend.sendCompletionsWithTools(
+                request, privacy: try PrivacyToolLoop(.json { AIResponseParser.jsonObject($0) }, scope: .job()))
         } catch is AIOffError {
             // AI was turned off before a request of this reply (its first, a retry or a
             // tool round) was sent: end as the check above does.

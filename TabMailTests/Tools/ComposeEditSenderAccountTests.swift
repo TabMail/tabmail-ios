@@ -350,7 +350,7 @@ struct ComposeEditSenderAccountTests {
                 try await service.performInlineEdit(
                     currentSubject: subject, currentBody: body, context: context,
                     instruction: request, chatHistory: []
-                )
+                , privacy: try .job())
             }) { composeEdit in
                 let registry = ToolRegistry()
                 await registry.register(EmailReplyTool(context: ctx, composeEdit: composeEdit))

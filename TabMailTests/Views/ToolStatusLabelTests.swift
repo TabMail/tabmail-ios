@@ -75,7 +75,7 @@ struct ToolStatusLabelTests {
         let events = Mutex<[CompletionsSSEEvent]>([])
         let request = CompletionsRequest(messages: [], client_timezone: "UTC", disable_tools: nil)
 
-        let response = try await client.sendCompletionsWithToolsDirect(request, onSSEEvent: { event in
+        let response = try await client.sendCompletionsWithToolsDirect(request, privacy: try PrivacyToolLoop(.text, scope: .single()), onSSEEvent: { event in
             events.withLock { $0.append(event) }
         })
 

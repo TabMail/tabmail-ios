@@ -458,7 +458,7 @@ struct TutorialPracticeTests {
         store.isActive = true
         store.isTutorialPractice = true
         await #expect {
-            _ = try await client.sendCompletionsWithToolsDirect(request)
+            _ = try await client.sendCompletionsWithToolsDirect(request, privacy: try PrivacyToolLoop(.text, scope: .single()))
         } throws: { error in
             if case BackendError.unauthorized = error { return true }
             return false
@@ -466,7 +466,7 @@ struct TutorialPracticeTests {
         #expect(server.recordedCalls().isEmpty, "nothing may reach the server during the tutorial")
 
         store._resetForTests()
-        let answer = try await client.sendCompletionsWithToolsDirect(request)
+        let answer = try await client.sendCompletionsWithToolsDirect(request, privacy: try PrivacyToolLoop(.text, scope: .single()))
         #expect(answer.assistant == "ok")
         #expect(server.servedCallSequence() == ["POST /completions/chat"],
                 "control: outside the tutorial the same request is sent")
