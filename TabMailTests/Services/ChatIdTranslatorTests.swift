@@ -1203,6 +1203,18 @@ struct TranslatorPieceHandleTests {
         #expect(translated == "name: Sample\ncontact_id: \(numericId)\nnote: \(handle)")
     }
 
+    /// A field name whose whitespace runs straight into a handle (on its line, or across a line break): the value may not
+    /// start with the handle's delimiter, so the output is unchanged.
+    @Test func aFieldNameRightBeforeAHandleLeavesTheHandle() async throws {
+        let round = try Self.round()
+        let handle = round.cut("Snippet", limit: 40, keepingEnd: false)
+        let translator = ChatIdTranslator.createIsolated()
+        for output in ["contact_id: \(handle)", "note: Re contact_id:\n\(handle)"] {
+            let translated = await translator.processToolOutputForLLM(output)
+            #expect(translated == output)
+        }
+    }
+
     /// The delimiter the value class excludes is the config's: a changed delimiter fails here.
     @Test func theExcludedDelimiterIsTheConfigs() throws {
         let config = try PrivacyFilterConfig.bundled.get()
@@ -1213,10 +1225,10 @@ struct TranslatorPieceHandleTests {
         #expect(source.contains(#"([^\n\u{E000}]+?)(?=\n|\u{E000}|$)"#))
     }
 
-    /// A hostile one-line output (a subject of a field name and thousands of spaces, then the field name repeated)
+    /// A one-line output of unusual text (a subject of a field name and thousands of spaces, then the field name repeated)
     /// before a handle: the output stays as it is, and the scan stays linear (the value class alone, failing at the
     /// handle, retried from every space and field name: seconds at this size).
-    @Test func aHostileSubjectBeforeAHandleConvertsInLinearTime() async throws {
+    @Test func aLongSubjectBeforeAHandleConvertsInLinearTime() async throws {
         let round = try Self.round()
         let handle = round.cut("Snippet", limit: 40, keepingEnd: false)
         let subject = "contact_id:" + String(repeating: " ", count: 20_000) + "x " + String(repeating: "contact_id: a ", count: 5_000)
