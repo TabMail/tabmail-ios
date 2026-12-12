@@ -2899,7 +2899,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      Back saved the discarded words as a draft. A chat draft saved earlier is kept as saved, as compose's
      Discard keeps a saved draft (`discardDisposition`, #254). Closed with compose's Save
      (`ComposeOutcome.savedDraft`, amended 2026-12-12), the chat goes on the same way: the email is in the
-     card's saved draft, so leaving the chat saves no second copy. Any other unsent close gives the words back.
+     card's saved draft, so leaving the chat saves no second copy; a chat draft saved earlier is kept as saved, as after
+     a Discard. Any other unsent close gives the words back.
      Once the card's Send has its durable outbox row (`ComposeOutcome.sent`):
      - The chat does not close. When the card has gone it goes on as the next new email to the same
        people, with the subject, Cc and Bcc it carries, an empty field and no attachments, in a draft
