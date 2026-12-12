@@ -13894,6 +13894,15 @@
    "outcome": "privateLink"
   },
   {
+   "name": "web_read with an issued tag missing its closing bracket in its URL is refused as a private link",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "web_read",
+   "arguments": "{\"url\": \"https://example.com/?c={1:11}\"}",
+   "outcome": "privateLink"
+  },
+  {
    "name": "web_read with a tag-shaped run the request never carried is refused",
    "texts": [],
    "tool": "web_read",
@@ -13927,6 +13936,15 @@
    ],
    "tool": "template_download",
    "arguments": "{\"template_id\": \"{1}\"}",
+   "outcome": "privateName"
+  },
+  {
+   "name": "template_download with an issued tag missing its closing bracket in its id is refused as a private name",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "template_download",
+   "arguments": "{\"template_id\": \"{1:11}\"}",
    "outcome": "privateName"
   },
   {
