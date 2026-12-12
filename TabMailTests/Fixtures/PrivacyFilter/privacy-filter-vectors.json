@@ -7489,6 +7489,86 @@
    ]
   },
   {
+   "name": "a word holding a digit before a split code leaves the code whole",
+   "input": "Code: x1 4821 9302",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      9,
+      18
+     ],
+     "evidence": [
+      0,
+      18
+     ],
+     "original": "4821 9302",
+     "site": null,
+     "spread": "4821 9302"
+    }
+   ]
+  },
+  {
+   "name": "a lower-case word across a hyphen before a split code leaves the code whole",
+   "input": "Your code is ref-4821 9302",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      17,
+      26
+     ],
+     "evidence": [
+      5,
+      26
+     ],
+     "original": "4821 9302",
+     "site": null,
+     "spread": "4821 9302"
+    }
+   ]
+  },
+  {
+   "name": "a code beside a time is hidden and the time stays",
+   "input": "OTP 482193 10:30",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      4,
+      10
+     ],
+     "evidence": [
+      0,
+      10
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a code beside a link is hidden and the link stays",
+   "input": "Your code: https://example.com/a/AB12 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      38,
+      44
+     ],
+     "evidence": [
+      5,
+      44
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
    "name": "a plain word between a code and a reference keeps the code alone",
    "input": "Your verification code is 482193 ref a1b2c3",
    "detections": [
