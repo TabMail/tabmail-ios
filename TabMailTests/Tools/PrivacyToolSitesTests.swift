@@ -317,12 +317,20 @@ struct PrivacyToolSitesTests {
 
     @Test("A header-only row (no body fetched yet) is read with its header columns")
     func headerOnlyRowIsRead() async throws {
-        try await Self.withIndex { index, _ in
+        try await Self.withIndex { index, directory in
             let key = "toolsites:INBOX:headeronly"
             _ = try await index.indexHeaders([Self.record(key, subject: "headeronlyword plan", dateMs: try Self.dateMs(year: 2094))])
-            try await index.updateBody(contentKey: ContentKey(rawValue: key), body: " ")
             let hits = try await Self.hits(index, "headeronlyword")
             let rowid = try #require(hits.first?.ftsRowid)
+            // The body sentinel of a header indexed before its body (`updateBody` ignores a blank body, so it is
+            // written directly).
+            let queue = try DatabaseQueue(path: directory.appendingPathComponent("fts.db").path)
+            try await queue.write { db in
+                try db.execute(sql: "UPDATE messages_fts_2094 SET body = ' ' WHERE rowid = ?", arguments: [rowid])
+            }
+            #expect(try await queue.read { db in try String.fetchOne(db, sql: "SELECT body FROM messages_fts_2094 WHERE rowid = ?", arguments: [rowid]) } == " ",
+                    "control: the body is the sentinel")
+            try queue.close()
             #expect(try await index.hitColumns(hits, maxUTF16Units: 30_000)[rowid]?.columns[1] == "headeronlyword plan")
         }
     }
@@ -399,7 +407,9 @@ struct PrivacyToolSitesTests {
     /// in the email the same digits are sent.
     @Test("A search snippet whose window left out its code's cue does not send the code", arguments: [true, false])
     func searchSnippetKeepsACueOutsideItsWindow(cued: Bool) async throws {
-        let marker = "toolsitescue\(UUID().uuidString.prefix(8).lowercased())"
+        // Letters only: the marker is the token after the code, and a token of letters and digits there is read as
+        // part of the candidate.
+        let marker = "toolsitescue" + String(UUID().uuidString.lowercased().filter(\.isLetter).prefix(6))
         let lead = cued ? "Your verification code is:" : "Your shopping list is:"
         let key = "toolsites:INBOX:\(marker)"
         let record = Self.record(key, subject: "Weekly notes", dateMs: try Self.dateMs(year: 2093))
