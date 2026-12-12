@@ -157,7 +157,15 @@ final class KeyboardFocusRaceUITests: XCTestCase {
         input.typeText("Sugg")
         let contact = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "suggested@example.com")).firstMatch
         XCTAssertTrue(contact.waitForExistence(timeout: focusSeconds), "control: the contact is listed")
-        contact.tap()
+        let shown = XCTAttachment(screenshot: app.screenshot())
+        shown.name = "contact result row"
+        shown.lifetime = .keepAlways
+        add(shown)
+        // The tap lands near the row's top-leading corner, in the list's row inset and away from
+        // the words: the whole row is the result, not only its words.
+        let row = app.cells.containing(NSPredicate(format: "label CONTAINS %@", "suggested@example.com")).firstMatch
+        XCTAssertTrue(row.exists, "control: the contact's row is listed")
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.1)).tap()
         let added = app.buttons.matching(identifier: "chatReplyToPerson")
             .containing(NSPredicate(format: "label CONTAINS %@", "Suggested Person")).firstMatch
         XCTAssertTrue(added.waitForExistence(timeout: focusSeconds), "the first tap added the contact to the list")

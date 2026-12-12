@@ -74,6 +74,7 @@ struct ChatReplyToSheet: View {
     @State private var contactSearch = ContactSearchService()
     @FocusState private var queryFocused: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.defaultMinListRowHeight) private var minRowHeight
 
     /// The new email's button and header that open the sheet.
     static let addRecipientTitle = "Add recipient"
@@ -86,6 +87,9 @@ struct ChatReplyToSheet: View {
     /// A row of the list, and a Recent row, as tests find them.
     static let personId = "chatReplyToPerson"
     static let recentId = "chatRecentPerson"
+    /// A contact result's spacing, inside its button: the inset grouped list's own row inset, so the result lines up
+    /// with the field above it while the whole row is the button and its keyboard-keeping box.
+    static let resultRowInsets = EdgeInsets(top: 11, leading: 20, bottom: 11, trailing: 20)
 
     /// `sender`: the account the chat sends from now (the one chosen here before, else its default);
     /// nil shows no From row.
@@ -145,13 +149,16 @@ struct ChatReplyToSheet: View {
                                     Text(contact.email).font(.caption).foregroundStyle(Theme.textSecondary)
                                 }
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(Self.resultRowInsets)
+                            .frame(maxWidth: .infinity, minHeight: minRowHeight, alignment: .leading)
                             .contentShape(Rectangle())
                         }
                         // A result counts as the field it completes, as compose's suggestion list
                         // does: the tap picks it with the keyboard kept, never closing the keyboard
-                        // first, which moved the list under the finger and lost the pick.
+                        // first, which moved the list under the finger and lost the pick. The row's
+                        // inset is inside the button, so a tap anywhere on the row is inside the box.
                         .textInputBox()
+                        .listRowInsets(EdgeInsets())
                         .copyAddressMenu(AddressCopy.named(contact.name, address: contact.email))
                     }
                 }
