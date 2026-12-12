@@ -249,18 +249,28 @@ struct EmailAbsoluteLayoutHeightTests {
     }
 
     /// Waits until the card is tall enough to hold element `id` at WebKit's own page scale
-    /// (`scrollView.zoomScale`, points per CSS px as painted, not the fit's bookkeeping), and
-    /// returns that box, the scale, and whether the card got there.
-    private func waitForCardToHold(_ hosted: HostedRenderView, _ id: String,
-                                   tries: Int = 400) async throws -> (box: Box, scale: Double, held: Bool) {
+    /// (`scrollView.zoomScale`, points per CSS px as painted, not the fit's bookkeeping) and the
+    /// card's height, the scale and the element's box have stopped changing, and returns that box,
+    /// the scale, and whether the card got there. The page can be fitted more than once after it is
+    /// shown, and an earlier fit can leave a smaller scale for a moment (0.504 before the final
+    /// 0.532 for the report) under which the card already holds the element, so the first reading
+    /// that holds it is not always the final layout (ios#1715).
+    private func waitForCardToHold(_ hosted: HostedRenderView, _ id: String, tries: Int = 400,
+                                   steadyReadings: Int = 10) async throws -> (box: Box, scale: Double, held: Bool) {
         let webView = hosted.webView
         var b = try await box(webView, id)
         var scale = Double(webView.scrollView.zoomScale)
+        var previous: (height: Double, scale: Double, box: [Double])?
+        var steady = 0
         for _ in 0..<tries {
             hosted.window.layoutIfNeeded()
             b = try await box(webView, id)
             scale = Double(webView.scrollView.zoomScale)
-            if Double(webView.bounds.height) >= b.bottom * scale - 1 { return (b, scale, true) }
+            let height = Double(webView.bounds.height)
+            let now = (height: height, scale: scale, box: [b.left, b.top, b.right, b.bottom])
+            if let previous, previous == now { steady += 1 } else { steady = 0 }
+            previous = now
+            if height >= b.bottom * scale - 1 && steady >= steadyReadings { return (b, scale, true) }
             try await Task.sleep(for: .milliseconds(25))
         }
         return (b, scale, false)
