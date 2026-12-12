@@ -1,5 +1,5 @@
 {
- "configSHA256": "efbbd972168f499022bbb52605baf542bb54f1a7e7ddd331e0c4379f2c2944a0",
+ "configSHA256": "4f05a90b99a14fccdf23f3b6797d855b9302a7c0c0fbcd9b95253f6c3bcfdd16",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -13941,13 +13941,33 @@
    "forwarded": "{}"
   },
   {
-   "name": "template_share with a placeholder in its id is refused",
+   "name": "template_read with a placeholder inside a list in its id is refused",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "template_read",
+   "arguments": "{\"template_id\": [\"{1}\"]}",
+   "outcome": "privateName"
+  },
+  {
+   "name": "web_read with a placeholder inside an object in its URL is refused",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "web_read",
+   "arguments": "{\"url\": {\"href\": \"https://example.com/?c={1}\"}}",
+   "outcome": "privateLink"
+  },
+  {
+   "name": "template_share keeps its confirmation and runs with its id restored",
    "texts": [
     "Your verification code is 482193."
    ],
    "tool": "template_share",
-   "arguments": "{\"template_id\": \"a{1}\"}",
-   "outcome": "privateName"
+   "arguments": "{\"template_id\": \"{1}\"}",
+   "outcome": "run",
+   "restored": "{\"template_id\": \"482193\"}",
+   "forwarded": "{}"
   },
   {
    "name": "a placeholder the request did not carry stops the call",
@@ -13977,18 +13997,29 @@
    "outcome": "unavailable"
   },
   {
-   "name": "template_search forwards its query as written and runs with it restored",
+   "name": "template_search forwards its query, category and sort as written and runs with them restored",
    "texts": [
     "Your verification code is 482193."
    ],
    "tool": "template_search",
-   "arguments": "{\"query\": \"code {1}\", \"sort\": \"newest\"}",
+   "arguments": "{\"query\": \"code {1}\", \"category\": \"c {1}\", \"sort\": \"newest\"}",
    "outcome": "run",
-   "restored": "{\"query\": \"code 482193\", \"sort\": \"newest\"}",
-   "forwarded": "{\"query\": \"code {1}\"}"
+   "restored": "{\"query\": \"code 482193\", \"category\": \"c 482193\", \"sort\": \"newest\"}",
+   "forwarded": "{\"query\": \"code {1}\", \"category\": \"c {1}\", \"sort\": \"newest\"}"
   },
   {
-   "name": "template_share forwards its free text as written",
+   "name": "template_search forwards a sort holding a placeholder as written",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "template_search",
+   "arguments": "{\"sort\": \"{1}\"}",
+   "outcome": "run",
+   "restored": "{\"sort\": \"482193\"}",
+   "forwarded": "{\"sort\": \"{1}\"}"
+  },
+  {
+   "name": "template_share runs with its free text restored, for the user to confirm",
    "texts": [
     "Your verification code is 482193."
    ],
@@ -13996,7 +14027,7 @@
    "arguments": "{\"template_id\": 4, \"description\": \"Send {1}\", \"tags\": [\"a {1}\"]}",
    "outcome": "run",
    "restored": "{\"template_id\": 4, \"description\": \"Send 482193\", \"tags\": [\"a 482193\"]}",
-   "forwarded": "{\"description\": \"Send {1}\", \"tags\": [\"a {1}\"]}"
+   "forwarded": "{}"
   },
   {
    "name": "a password holding a quote and a backslash is restored exactly",

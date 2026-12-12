@@ -31,8 +31,8 @@
   },
   "toolCalls": {
     "deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]},
-    "nameArguments": {"template_read": ["template_id"], "template_download": ["template_id"], "template_share": ["template_id"]},
-    "modelFormArguments": {"template_search": ["query", "category"], "template_share": ["description", "category", "tags"]},
+    "nameArguments": {"template_read": ["template_id"], "template_download": ["template_id"]},
+    "modelFormArguments": {"template_search": ["query", "category", "sort"]},
     "results": {
       "undecodable": "The arguments of this call could not be read, so it was not run.",
       "privateLink": "This link is private to the user and cannot be opened.",

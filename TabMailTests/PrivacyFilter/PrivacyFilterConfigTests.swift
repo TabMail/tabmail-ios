@@ -189,9 +189,11 @@ struct PrivacyFilterConfigTests {
         ("tool call arguments", #""deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]}"#, #""deviceURLArguments": {"web_read": [], "web_open": ["url"]}"#),
         ("tool call arguments", #""deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]}"#, #""deviceURLArguments": {"web_read": [""], "web_open": ["url"]}"#),
         ("tool call arguments", #""nameArguments": {"template_read""#, #""nameArguments": {"": ["x"], "template_read""#),
-        ("tool call arguments", #""modelFormArguments": {"template_search": ["query", "category"]"#, #""modelFormArguments": {"template_search": []"#),
+        ("tool call arguments", #""modelFormArguments": {"template_search": ["query", "category", "sort"]}"#, #""modelFormArguments": {"template_search": []}"#),
         ("tool call results", #""privateLink": "This link is private to the user and cannot be opened.""#, #""privateLink": " ""#),
         ("tool call results", #""unavailable": "A value this call needs was not available, so it was not run.""#, #""unavailable": """#),
+        ("tool call results", #""undecodable": "The arguments of this call could not be read, so it was not run.""#, #""undecodable": "\n""#),
+        ("tool call results", #""privateName": "This value is private to the user and cannot be used here.""#, #""privateName": """#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))

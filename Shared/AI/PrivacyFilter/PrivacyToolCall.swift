@@ -78,19 +78,11 @@ struct PrivacyToolCall {
     /// Whether any string inside one of `keys`' values holds a placeholder of any kind: a carried one, an issued tag
     /// in any form, a tag-shaped run or a tag-dropped link.
     private func holdsPlaceholder(_ arguments: [String: Any], keys: [String]?, carried: PrivacyRestore.Carried) -> Bool {
-        guard let keys else { return false }
-        func holds(_ value: Any) -> Bool {
-            switch value {
-            case let string as String:
-                restore.check.isUnresolved(string, carried: [], issuedTags: carried.issuedTags)
-            case let array as [Any]:
-                array.contains(where: holds)
-            case let dictionary as [String: Any]:
-                dictionary.values.contains(where: holds)
-            default:
-                false
+        (keys ?? []).contains { key in
+            guard let value = arguments[key] else { return false }
+            return PrivacyJSONValues.strings(in: value, structural: []).contains {
+                restore.check.isUnresolved($0, carried: [], issuedTags: carried.issuedTags)
             }
         }
-        return keys.contains { key in arguments[key].map(holds) ?? false }
     }
 }

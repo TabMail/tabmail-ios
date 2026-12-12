@@ -366,9 +366,6 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         return nil
     }
 
-    /// The first problem with the tool round's handle format, or nil. Each delimiter is one private-use scalar of the
-    /// BMP, and the two differ, so JSON never escapes them and a handle never pairs with text; the nonce is ASCII
-    /// letters and digits, which JSON never escapes, at least 16 of them so content cannot guess it.
     /// A tool-call rule with an empty name or argument list would silently stop guarding that tool, and an empty
     /// result would send the model nothing to read.
     private var toolCallsProblem: String? {
@@ -384,6 +381,9 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         return nil
     }
 
+    /// The first problem with the tool round's handle format, or nil. Each delimiter is one private-use scalar of the
+    /// BMP, and the two differ, so JSON never escapes them and a handle never pairs with text; the nonce is ASCII
+    /// letters and digits, which JSON never escapes, at least 16 of them so content cannot guess it.
     private var toolRoundProblem: String? {
         let privateUse = UInt32(0xE000)...UInt32(0xF8FF)
         for delimiter in [toolRound.handleOpen, toolRound.handleClose] {
