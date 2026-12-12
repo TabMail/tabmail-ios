@@ -104,8 +104,10 @@ struct PrivacyExchange: Sendable {
         case .json(let read):
             guard let object = read(answer) else { return nil }
             let restored = try engine.restore.restore(jsonObject: object, answer: answer, carried: carried)
+            // Slashes stay as written: a caller may send this text again (a compose edit's history), and a link the
+            // filter must find again reads `https://`, not `https:\/\/`.
             guard JSONSerialization.isValidJSONObject(restored),
-                  let data = try? JSONSerialization.data(withJSONObject: restored) else { return nil }
+                  let data = try? JSONSerialization.data(withJSONObject: restored, options: [.withoutEscapingSlashes]) else { return nil }
             return String(decoding: data, as: UTF8.self)
         }
     }

@@ -69,8 +69,8 @@ struct PrivacyLoopScope: Sendable {
     }
 
     /// A compose edit an agent tool starts: the calling round's context and what its chain sent, so a value keeps its
-    /// placeholder and a value found only now fails the outer chain's next round. A tool run outside a filtered loop
-    /// (a test) edits on a job's fresh context.
+    /// placeholder and a value found only now fails the outer chain's next round. An edit no tool round starts (the
+    /// compose card's recompute, a tool run outside a loop) runs on a job's fresh context.
     static func nested(in round: PrivacyRoundScope?) throws -> PrivacyLoopScope {
         guard let round else { return try job() }
         return PrivacyLoopScope(engine: round.engine, context: round.context, outer: round.sent, session: nil,
@@ -158,7 +158,8 @@ final class PrivacyToolLoop: Sendable {
         var slots: [Slot] = []
         var parts: [PrivacyRequestFilter.Part] = []
         for (index, message) in messages.enumerated() {
-            if !PrivacyRequestFields.isPromptAlias(message.content) {
+            // An earlier answer the request resends is text whatever it starts with; only another role names a prompt.
+            if message.role == "assistant" || !PrivacyRequestFields.isPromptAlias(message.content) {
                 slots.append((index, nil))
                 parts.append(.text(message.content))
             }

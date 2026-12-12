@@ -10,11 +10,13 @@ import Testing
 /// A client tool registered in the shared registry under its own name: it answers with `body` and records the
 /// arguments it ran with.
 private final class LoopTool: AgentTool, Sendable {
-    let name = "test_privacy_loop_tool_\(UUID().uuidString.prefix(8))"
+    let name: String
     private let body: @Sendable ([String: JSONValue], ToolInvocation) async throws -> String
     private let calls = Mutex<[[String: JSONValue]]>([])
 
-    init(_ body: @escaping @Sendable ([String: JSONValue], ToolInvocation) async throws -> String) {
+    /// `name`: a production tool's name for a case that needs that tool's filter rules (the caller puts the tool back).
+    init(name: String? = nil, _ body: @escaping @Sendable ([String: JSONValue], ToolInvocation) async throws -> String) {
+        self.name = name ?? "test_privacy_loop_tool_\(UUID().uuidString.prefix(8))"
         self.body = body
     }
 
@@ -201,6 +203,48 @@ struct PrivacyToolLoopTests {
         #expect(sent["redacted_placeholders"] as? Bool == true)
     }
 
+    @Test("A job's and a nested edit's requests are flagged with nothing to hide; a single request is flagged once it carries a placeholder, from that round on")
+    func flagPerScope() async throws {
+        let plain = Self.chatRequest("Hello there")
+        let job = try PrivacyToolLoop(.text, scope: .job())
+        _ = try job.first(plain)
+        #expect(job.flagged, "a job flags every request")
+        let outer = try Self.sessionLoop()
+        _ = try outer.first(plain)
+        let nested = try PrivacyToolLoop(.text, scope: .nested(in: outer.roundScope(outer.recorder())))
+        _ = try nested.first(plain)
+        #expect(nested.flagged, "a nested edit flags every request")
+        let single = try PrivacyToolLoop(.text, scope: .single())
+        _ = try single.first(plain)
+        #expect(!single.flagged, "control: a single request with nothing to hide is not")
+
+        // A single request whose own text carries a placeholder: flagged, and its answer restored.
+        let cuedHTTP = FakeHTTP.Scenario()
+        defer { cuedHTTP.close() }
+        cuedHTTP.register(path: "/completions/chat", method: "POST") { request in
+            Self.stream(["assistant": "Code \(Self.firstPlaceholder(request.body))"])
+        }
+        let cued = try await Self.client(cuedHTTP).sendCompletionsWithToolsDirect(
+            Self.chatRequest(Self.codeText), privacy: try PrivacyToolLoop(.text, scope: .single()))
+        #expect(try Self.object(cuedHTTP.recordedCalls().first?.body)["redacted_placeholders"] as? Bool == true)
+        #expect(cued.assistant == "Code \(Self.code)")
+
+        // A single request that gains a placeholder only from a tool: round 1 unflagged, round 2 flagged.
+        let tool = await LoopTool { _, _ in Self.laterCodeText }.register()
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let rounds = Rounds()
+        http.register(path: "/completions/chat", method: "POST") { _ in
+            rounds.next() == 1 ? Self.toolRound([("call-1", tool.name, "{}")]) : Self.stream(["assistant": "Done."])
+        }
+        _ = try await Self.client(http).sendCompletionsWithToolsDirect(plain, privacy: try PrivacyToolLoop(.text, scope: .single()))
+        let calls = http.recordedCalls()
+        #expect(calls.count == 2)
+        guard calls.count == 2 else { return }
+        #expect(try Self.object(calls[0].body)["redacted_placeholders"] as? Bool != true, "nothing hidden yet")
+        #expect(try Self.object(calls[1].body)["redacted_placeholders"] as? Bool == true, "the tool's value is hidden")
+    }
+
     @Test("A packed field that is not JSON makes no transport call; an empty one is sent unchanged")
     func packedFieldThatIsNotJSONIsRefused() async throws {
         let http = FakeHTTP.Scenario()
@@ -254,6 +298,50 @@ struct PrivacyToolLoopTests {
         #expect(results[0] == "Your verification code is \(placeholder).")
         #expect(results[1] == "Repeat: \(placeholder)", "a value cued in one output is hidden in every output of the round")
         #expect(response.assistant == "The code is \(Self.laterCode).")
+    }
+
+    @Test("A value cued only in a later output of the round is hidden in an earlier one too: the round is one filter call")
+    func laterCueHidesAnEarlierOutput() async throws {
+        let bare = await LoopTool { _, _ in "Repeat: \(Self.laterCode)" }.register()
+        let cued = await LoopTool { _, _ in Self.laterCodeText }.register()
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let rounds = Rounds()
+        http.register(path: "/completions/chat", method: "POST") { _ in
+            rounds.next() == 1 ? Self.toolRound([("call-1", bare.name, "{}"), ("call-2", cued.name, "{}")])
+                : Self.stream(["assistant": "Done."])
+        }
+        _ = try await Self.client(http).sendCompletionsWithToolsDirect(Self.chatRequest("What is my code?"), privacy: try Self.sessionLoop())
+        let calls = http.recordedCalls()
+        #expect(calls.count == 2)
+        guard calls.count == 2 else { return }
+        let results = try Self.toolResults(calls[1].body)
+        #expect(results.count == 2)
+        guard results.count == 2 else { return }
+        let placeholder = try #require(Self.placeholders(in: results[1]).first)
+        #expect(results[0] == "Repeat: \(placeholder)", "the bare repeat before the cue is hidden")
+        #expect(results[1] == "Your verification code is \(placeholder).")
+    }
+
+    @Test("A tool output's IDs are translated before the round is filtered, and the output's values are hidden")
+    func outputsAreTranslatedThenFiltered() async throws {
+        let realId = "contact-\(UUID().uuidString)"
+        let tool = await LoopTool { _, _ in "contact_id: \(realId)\n\(Self.laterCodeText)" }.register()
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let rounds = Rounds()
+        http.register(path: "/completions/chat", method: "POST") { _ in
+            rounds.next() == 1 ? Self.toolRound([("call-1", tool.name, "{}")]) : Self.stream(["assistant": "Done."])
+        }
+        _ = try await Self.client(http).sendCompletionsWithToolsDirect(Self.chatRequest("Who is it?"), privacy: try Self.sessionLoop())
+        let calls = http.recordedCalls()
+        #expect(calls.count == 2)
+        guard calls.count == 2 else { return }
+        let result = try #require(try Self.toolResults(calls[1].body).first)
+        let numeric = await ChatIdTranslator.shared.toNumericId(realId)
+        #expect(result.hasPrefix("contact_id: \(numeric)\n"), "the model reads the translated ID: \(result)")
+        #expect(!result.contains(realId) && !result.contains(Self.laterCode))
+        #expect(!Self.placeholders(in: result).isEmpty)
     }
 
     @Test("A round revealing a value an earlier text holds bare is not sent")
@@ -397,6 +485,53 @@ struct PrivacyToolLoopTests {
         #expect(sent[3] == rules.result(.undecodable))
     }
 
+    @Test("A flagged call's tool gets the arguments as the model wrote them beside the restored ones; the marketplace query uses them")
+    func forwardedArgumentsReachTheTool() async throws {
+        // The template search is the tool whose rules forward its arguments in the model's form.
+        let registry = ToolRegistry.shared
+        await registry.ensureDefaultToolsRegistered()
+        let registered = try #require(await registry.tool(named: "template_search"))
+        let forwarded = Mutex<[String: JSONValue]?>(nil)
+        let tool = await LoopTool(name: "template_search") { _, invocation in
+            forwarded.withLock { $0 = invocation.forwardedArguments }
+            return "ok"
+        }.register()
+
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let rounds = Rounds()
+        let sent = Mutex("")
+        http.register(path: "/completions/chat", method: "POST") { request in
+            guard rounds.next() == 1 else { return Self.stream(["assistant": "Done."]) }
+            let placeholder = Self.firstPlaceholder(request.body)
+            sent.withLock { $0 = placeholder }
+            return Self.toolRound([("call-1", tool.name, #"{"query":"\#(placeholder)","sort":"popular"}"#)])
+        }
+        let failure: (any Error)?
+        do {
+            _ = try await Self.client(http).sendCompletionsWithToolsDirect(Self.chatRequest(Self.codeText), privacy: try Self.sessionLoop())
+            failure = nil
+        } catch {
+            failure = error
+        }
+        await registry.register(registered)
+        if let failure { throw failure }
+        let placeholder = sent.withLock { $0 }
+        #expect(!placeholder.isEmpty)
+        #expect(tool.received.first.flatMap { Self.string($0["query"]) } == Self.code, "the tool runs with the real value")
+        let modelForm = try #require(forwarded.withLock { $0 })
+        #expect(Self.string(modelForm["query"]) == placeholder, "and is handed the model's form")
+
+        let items = TemplateSearchTool.marketplaceQueryItems(
+            arguments: ["query": .string(Self.code), "sort": .string("popular")],
+            invocation: ToolInvocation.noninteractive.with(forwardedArguments: modelForm))
+        #expect(items.first { $0.name == "search" }?.value == placeholder, "the marketplace gets the model's form")
+        #expect(items.first { $0.name == "sort" }?.value == "popular", "a value with nothing hidden passes as written")
+        let unfiltered = TemplateSearchTool.marketplaceQueryItems(
+            arguments: ["query": .string("thanks")], invocation: .noninteractive)
+        #expect(unfiltered.first { $0.name == "search" }?.value == "thanks", "control: an unfiltered call sends its arguments")
+    }
+
     @Test("An unflagged call runs as before; a flagged call's empty argument text is the empty object; forwarded arguments stay as written")
     func preparedCallForms() throws {
         let single = try PrivacyToolLoop(.text, scope: .single())
@@ -511,6 +646,38 @@ struct PrivacyToolLoopTests {
         #expect(!userMessage.contains(Self.code) && !Self.placeholders(in: userMessage).isEmpty)
     }
 
+    @Test("A value another turn of the session hid while a request waited stops its 429 retry and its resume", arguments: [false, true])
+    func waitingRequestIsCheckedBeforeItIsSentAgain(resume: Bool) async throws {
+        let session = try PrivacySessionContext.bundled()
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let rounds = Rounds()
+        http.register(path: "/completions/chat", method: "POST") { _ in
+            guard rounds.next() == 1 else { return Self.stream(["assistant": "Done."]) }
+            if resume { return .transportError(.networkConnectionLost) }
+            // Another turn of the session cues the value this request sends bare, during the backoff.
+            _ = try? Self.sessionLoop(session).first(Self.chatRequest(Self.laterCodeText))
+            return .status(429)
+        }
+        let client = Self.client(http)
+        let request = Self.chatRequest("Is \(Self.laterCode) right?")
+        if resume {
+            var lost: ChatConnectionLostError?
+            do { _ = try await client.sendCompletionsWithToolsDirect(request, privacy: try Self.sessionLoop(session)) }
+            catch let error as ChatConnectionLostError { lost = error }
+            let cutOff = try #require(lost)
+            _ = try Self.sessionLoop(session).first(Self.chatRequest(Self.laterCodeText))
+            await #expect(throws: PrivacyFilterError.frozenPrefix) {
+                _ = try await client.sendCompletionsWithToolsDirect(cutOff.resumeRequest, privacy: cutOff.privacy)
+            }
+        } else {
+            await #expect(throws: PrivacyFilterError.frozenPrefix) {
+                _ = try await client.sendCompletionsWithToolsDirect(request, privacy: try Self.sessionLoop(session))
+            }
+        }
+        #expect(http.recordedCalls().count == 1, "the bare value is not sent again")
+    }
+
     @Test("A later round past the bound sends nothing and gives the session a fresh context; a first round past it is filtered again on one")
     func boundRenewsTheSessionContext() async throws {
         let config = try PrivacyRequestFilterTests.config(maximumEntries: 8, maximumBytes: 1_048_576)
@@ -561,6 +728,52 @@ struct PrivacyToolLoopTests {
         #expect(try PrivacyLoopScope.nested(in: nil).outer.isEmpty, "outside a round the edit has its own context")
     }
 
+    /// A compose pill's second edit resends the first edit's restored JSON answer in its history (`editTurn`).
+    @Test("A compose edit's history resends the earlier answer's link and a value holding a quote and a backslash hidden")
+    func editHistoryKeepsRestoredValuesHidden() async throws {
+        let token = "Zq81Lm55x", link = "https://example.com/verify?token=Zq81Lm55x"
+        let password = #"Qv8"Tn3\w2"#
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST") { request in
+            let body = (try? Self.messages(request.body).first?["current_body"] as? String) ?? ""
+            return Self.stream(["assistant": ComposeEditJSON.make(response: "Done.", subject: "", body: "Sure. " + body)])
+        }
+        let service = AIService(backendClient: Self.client(http), peerProbe: { _ in nil })
+        let context = ComposeEditContext(
+            recipients: ["pat@example.com"], toRecipients: ["pat@example.com"], ccRecipients: [], bccRecipients: [],
+            toDisplayNames: [:], ccDisplayNames: [:], bccDisplayNames: [:],
+            senderName: "Me", senderEmail: "me@example.com", mode: "edit_new",
+            compositionPrompt: "", kbText: "", relatedDate: "", relatedSubject: "",
+            relatedFrom: "", relatedTo: "", relatedCc: "", bodyText: "")
+        try await AITestSetting.with(aiOff: false) {
+            let scope = PrivacyLoopScope.session(try PrivacySessionContext.bundled())
+            let firstBody = "Open \(link) to sign in. Password: \(password) please"
+            let first = try await service.performInlineEdit(
+                currentSubject: "", currentBody: firstBody, context: context, instruction: "Make it friendlier",
+                chatHistory: [], privacy: scope)
+            #expect(first.body?.contains(link) == true && first.body?.contains(password) == true, "the answer shows the real values")
+            #expect(first.raw.contains(#"Qv8\"Tn3\\w2"#), "control: the history carries the value JSON-escaped")
+
+            let history = [DynamicIslandChat.editTurn(instruction: "Make it friendlier", subject: "", body: firstBody,
+                                                      atRequest: (nil, nil), assistantResponse: first.raw)]
+            _ = try await service.performInlineEdit(
+                currentSubject: "", currentBody: first.body ?? "", context: context, instruction: "Shorter",
+                chatHistory: history, privacy: scope)
+            let calls = http.recordedCalls()
+            #expect(calls.count == 2)
+            guard calls.count == 2 else { return }
+            let second = try #require(try Self.messages(calls[1].body).first)
+            let sentHistory = try #require(second["edit_conversation_history"] as? String)
+            #expect(sentHistory.contains("Make it friendlier"), "control: the history is sent")
+            #expect(!sentHistory.contains(token), "the link is hidden in the resent answer: \(sentHistory)")
+            #expect(!sentHistory.contains("Tn3"), "the password is hidden in its escaped form too: \(sentHistory)")
+            #expect(Self.placeholders(in: sentHistory).count >= 4)
+            let body = try #require(second["current_body"] as? String)
+            #expect(!body.contains(token) && !body.contains("Tn3"))
+        }
+    }
+
     @Test("The session drops its context when it starts over, and makes one on first use")
     @MainActor
     func sessionContextLifecycle() throws {
@@ -584,9 +797,15 @@ struct PrivacyToolLoopTests {
             #expect(body.contains("Self.privacyStoppedMessage"))
             #expect(!body.contains("lastFailedSend") && !body.contains("pendingResume"))
         }
-        let send = try #require(island.range(of: "} else if error is PrivacyFilterError {"))
-        let lost = try #require(island.range(of: "} else if let resumable = error as? ChatConnectionLostError {"))
-        #expect(send.lowerBound < lost.lowerBound, "checked before the connection-lost resume")
+        // In both agent turns (send and resume), the filter's branch comes before the connection-lost resume.
+        let lostBranches = island.components(separatedBy: "} else if let resumable = error as? ChatConnectionLostError {")
+        #expect(lostBranches.count == 3)
+        for before in lostBranches.dropLast() {
+            let lastCatch = before.components(separatedBy: "} catch {").last ?? ""
+            #expect(lastCatch.contains("} else if error is PrivacyFilterError {"), "checked before the connection-lost resume")
+        }
+        // The compose pill edits on the session's context.
+        #expect(island.contains("privacy: try session.privacyScope(),"))
     }
 
     static func sourcePath(_ relative: String) -> String {

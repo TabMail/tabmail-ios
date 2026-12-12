@@ -42,6 +42,21 @@ struct PrivacyRequestFilter {
         map.bySpread.filter { searchedAgain($0.key) }
     }
 
+    /// `searched` with each value's JSON string form beside it, under the same placeholder, where the two differ: a
+    /// text may carry a restored answer's JSON as written (a compose edit's history resends it), where a value holding
+    /// `"`, `\` or a control character is escaped. The bound counts the values, not these forms.
+    static func withJSONForms(_ searched: [[UInt16]: PrivacyPlaceholder]) -> [[UInt16]: PrivacyPlaceholder] {
+        var all = searched
+        for (value, placeholder) in searched {
+            let text = String(decoding: value, as: UTF16.self)
+            guard let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
+                  let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { continue }
+            let form = Array(quoted.dropFirst().dropLast().utf16)
+            if form != value, all[form] == nil { all[form] = placeholder }
+        }
+        return all
+    }
+
     func filter(texts: [String], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> Filtered {
         try filter(texts: texts, scanOnly: scanOnly, context: context) { try drawer.draw(excluding: $0) }
     }
@@ -126,8 +141,8 @@ struct PrivacyRequestFilter {
         // texts do not; the transaction checks the bound on every entry of the map the call keeps, once its unsent
         // originals are dropped (a link the second pass hides adds an entry).
         for detection in prepared.detections.joined() + prepared.scanned { _ = try placeholder(detection) }
-        let searched = searchedValues(in: map)
-        try checkWorkingMap(searched: searched.count, bytes: map.bytes)
+        try checkWorkingMap(searched: searchedValues(in: map).count, bytes: map.bytes)
+        let searched = Self.withJSONForms(searchedValues(in: map))
         let values = searched.map(\.key), holders = searched.map(\.value)
         let index = PrivacyOccurrenceIndex(values)
 
@@ -299,7 +314,7 @@ struct PrivacyRequestFilter {
     /// it. Reads a snapshot of the context and never changes it. A later round of a request
     /// chain runs this over every text the chain sent before, because a value found since may stand bare in one.
     func holdsKnownValue(in texts: [String], context: PrivacyFilterContext) -> Bool {
-        knownValuesFound(in: texts, index: PrivacyOccurrenceIndex(Array(searchedValues(in: context.snapshot).keys)))
+        knownValuesFound(in: texts, index: PrivacyOccurrenceIndex(Array(Self.withJSONForms(searchedValues(in: context.snapshot)).keys)))
             .contains { !$0.isEmpty }
     }
 

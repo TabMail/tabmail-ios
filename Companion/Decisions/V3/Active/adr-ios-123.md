@@ -50,3 +50,16 @@ that job for the process (AI re-enable asks again), and the extension's summary 
 its request also scans the email's body, read from the search index when the update is sent and never stored. The tool loop, dictation
 and the reply and compose requests pass no exchange and send nothing filtered until their own change. Trade-off: one
 unresolved answer costs the user that email's summary or tag for the process, rather than a model call every backoff.
+
+**Amendment (2026-12-12) — the tool loop.** Every request of the tool loop (agent chat, the reply job, compose edits,
+compose text, the BYOK check) sends through the filter, by a `PrivacyToolLoop` the caller makes. A turn's own texts
+are filtered once, in the first round, and resent as sent; each later round filters its tool outputs in one call, after
+the ID translator and before they are appended, and the chain is checked before a throttle retry or a resume. A
+flagged chain's tool calls run with restored arguments or are refused with a fixed result. The answer, its thinking and
+the stream's status texts are restored; a restored JSON answer keeps its slashes unescaped, and the known-value search
+also matches each value's JSON string form, because a compose edit's history resends that JSON. Chat and compose pill
+sessions own one context, dropped when the session starts over and renewed at the bound; the reply job, compose text and
+the BYOK check own their own; a compose edit an agent tool starts filters on the calling round's context. A filter
+failure throws before any transport call: chat and the compose pill show their own message with no retry or resume,
+and the reply job is retired for the process. Trade-off: a turn stopped by the filter loses its answer, while tool
+effects already run stand.
