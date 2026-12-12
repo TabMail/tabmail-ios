@@ -7409,6 +7409,146 @@
    ]
   },
   {
+   "name": "a word holding a digit after a code stays out of it",
+   "input": "Your code is 482193 x1",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      13,
+      19
+     ],
+     "evidence": [
+      5,
+      19
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a lower-case word with digits after a code stays out of it",
+   "input": "Your verification code is: 482193 ab12",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      27,
+      33
+     ],
+     "evidence": [
+      18,
+      33
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a word ending in a letter after a code stays out of it",
+   "input": "Your code: 482193 id7x",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      11,
+      17
+     ],
+     "evidence": [
+      5,
+      17
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a word holding a digit after a split code leaves the code whole",
+   "input": "Code: 4821 9302 x1",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      6,
+      15
+     ],
+     "evidence": [
+      0,
+      15
+     ],
+     "original": "4821 9302",
+     "site": null,
+     "spread": "4821 9302"
+    }
+   ]
+  },
+  {
+   "name": "a plain word between a code and a reference keeps the code alone",
+   "input": "Your verification code is 482193 ref a1b2c3",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      26,
+      32
+     ],
+     "evidence": [
+      18,
+      32
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "punctuation between a code and a reference keeps the code alone",
+   "input": "Your code is 482193 (ref ab12cd)",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      13,
+      19
+     ],
+     "evidence": [
+      5,
+      19
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a word with no digit after a code stays out of it",
+   "input": "Your verification code is: 482193 kinkajou",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      27,
+      33
+     ],
+     "evidence": [
+      18,
+      33
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
    "name": "a hyphenated word beside a cue stays",
    "input": "Your PIN works for WI-FI access",
    "detections": []
