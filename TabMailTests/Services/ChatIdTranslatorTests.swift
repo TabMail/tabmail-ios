@@ -1170,3 +1170,46 @@ struct FolderResetAfterRetireTests {
         }
     }
 }
+
+// MARK: - Privacy filter piece handles
+
+@Suite("ChatIdTranslator leaves piece handles alone")
+struct TranslatorPieceHandleTests {
+
+    static func round() throws -> PrivacyToolRound {
+        PrivacyToolRound(config: try PrivacyFilterConfig.bundled.get(), nonce: "k3x9q2m7w4p8z1v6")
+    }
+
+    /// A one-line search output whose subject holds `contact_id: `: the match may not run across the handles after it,
+    /// so every handle reaches the round's split unchanged.
+    @Test func aSubjectHoldingAnIdFieldKeepsTheLaterHandles() async throws {
+        let round = try Self.round()
+        let snippet = round.cut("Snippet one", limit: 40, keepingEnd: false)
+        let second = round.cut("Snippet two", limit: 40, keepingEnd: false)
+        let output = #"{"results":[{"id":1,"subject":"Re: contact_id: 42 merge","snippet":"\#(snippet)"},{"id":2,"snippet":"\#(second)"}]}"#
+        let translated = await ChatIdTranslator.createIsolated().processToolOutputForLLM(output)
+        #expect(translated == output)
+        #expect(translated.contains(round.handle(0)) && translated.contains(round.handle(1)))
+    }
+
+    /// An ID on its own line is still translated in an output that holds handles on other lines.
+    @Test func anIdLineNextToHandlesIsStillTranslated() async throws {
+        let round = try Self.round()
+        let handle = round.cut("Body text", limit: 40, keepingEnd: false)
+        let realId = "contact-\(UUID().uuidString)"
+        let translator = ChatIdTranslator.createIsolated()
+        let translated = await translator.processToolOutputForLLM("name: Sample\ncontact_id: \(realId)\nnote: \(handle)")
+        let numericId = await translator.toNumericId(realId)
+        #expect(translated == "name: Sample\ncontact_id: \(numericId)\nnote: \(handle)")
+    }
+
+    /// The delimiter the value class excludes is the config's: a changed delimiter fails here.
+    @Test func theExcludedDelimiterIsTheConfigs() throws {
+        let config = try PrivacyFilterConfig.bundled.get()
+        #expect(config.toolRound.handleOpen == "\u{E000}")
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("TabMail/Services/AI/ChatIdTranslator.swift"), encoding: .utf8)
+        #expect(source.contains(#"([^\n\u{E000}]+?)(?=\n|$)"#))
+    }
+}

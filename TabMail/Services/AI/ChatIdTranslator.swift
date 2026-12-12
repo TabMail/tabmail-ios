@@ -884,7 +884,12 @@ actor ChatIdTranslator {
         // identically to `event_id` for translation.
         // Every field name here holds a structure prefix of the privacy filter config (`structurePrefixes`; `event_id`
         // covers `new_series_event_id`), so no translated ID is read as a one-time code.
-        let pattern = /(event_id|new_series_event_id|calendar_id|contact_id|addressbook_id):\s+([^\n]+?)(?=\n|$)/
+        // A value never crosses a privacy-filter piece handle: the value class excludes the handle's opening delimiter
+        // (`toolRound.handleOpen` in the privacy filter config, U+E000; a test pins the two together). Without it, an
+        // output on one line whose text holds `contact_id: ` (an email subject) would match to its end and replace every
+        // later handle. With the `(?=\n|$)` look-ahead an ID that shares a line with a later handle is not translated;
+        // no tool that records pieces writes such a line.
+        let pattern = /(event_id|new_series_event_id|calendar_id|contact_id|addressbook_id):\s+([^\n\u{E000}]+?)(?=\n|$)/
         let matches = Array(output.matches(of: pattern))
         guard !matches.isEmpty else { return output }
 
