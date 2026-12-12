@@ -11,7 +11,9 @@ final class TabMailScreenshots: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        continueAfterFailure = true
+        // A scene whose screen or seeded content is missing fails the run: a skipped scene once
+        // passed silently and left the App Store set without it.
+        continueAfterFailure = false
     }
 
     /// Launch the app with given arguments.
@@ -25,6 +27,17 @@ final class TabMailScreenshots: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Fails the test unless `element` appears within `timeout`: what a scene needs on screen.
+    private func require(_ element: XCUIElement, timeout: TimeInterval, _ what: String,
+                         file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: timeout), "missing: \(what)", file: file, line: line)
+    }
+
+    /// Any element whose accessibility label contains `words`: seeded text on screen.
+    private func showing(_ words: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
 
     /// Poll until an element is hittable (visible and interactable), up to `timeout` seconds.
     private func waitForHittable(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
@@ -103,7 +116,7 @@ final class TabMailScreenshots: XCTestCase {
         snapshot("01_Splash")
     }
 
-    // MARK: - 02–06. Main App Flow (inbox → detail → compose)
+    // MARK: - 02–07. Main App Flow (inbox → the email's chat → compose)
 
     func test01_MainFlow() {
         launchApp(arguments: ["--screenshot-mode"])
@@ -111,89 +124,67 @@ final class TabMailScreenshots: XCTestCase {
         navigateToInbox()
 
         // 02. Inbox — hero screenshot showing triage tags + chat pill
+        let firstMessage = app.cells.firstMatch
+        require(firstMessage, timeout: 10, "the inbox list")
         snapshot("02_Inbox")
 
-        // 03. Agent Chat (inbox) — calendar scheduling conversation + reminders
+        // 03. Agent Chat (inbox) — the seeded calendar scheduling conversation
         let chatPill = app.buttons["chatPill"]
-        if chatPill.waitForExistence(timeout: 3) {
-            chatPill.tap()
-            // Wait for chat to fully expand and render messages
-            let closeBtn = app.buttons["chatClose"]
-            _ = closeBtn.waitForExistence(timeout: 5)
-            Thread.sleep(forTimeInterval: 3)
-            snapshot("03_AgentChat")
+        require(chatPill, timeout: 5, "the inbox's Chat pill")
+        chatPill.tap()
+        let closeBtn = app.buttons["chatClose"]
+        require(closeBtn, timeout: 5, "the inbox chat panel")
+        require(showing("Done — updated to 45 minutes"), timeout: 5, "the seeded inbox conversation")
+        Thread.sleep(forTimeInterval: 3)
+        snapshot("03_AgentChat")
+        closeBtn.tap()
+        XCTAssertTrue(closeBtn.waitForNonExistence(timeout: 5), "the inbox chat panel closed")
+        Thread.sleep(forTimeInterval: 2)
 
-            if closeBtn.exists {
-                closeBtn.tap()
-            }
-            Thread.sleep(forTimeInterval: 3)
-        }
+        // 04. The email's chat — Sarah's email as its summary's text message, the AI Suggestion below
+        firstMessage.tap()
+        require(showing("Sarah Chen said: Can you confirm the Q1 budget"), timeout: 10, "the summary bubble")
+        require(app.descendants(matching: .any)["chat.aiSuggestion"], timeout: 10, "the AI Suggestion")
+        // The user is never one of the chat's people: the header names the sender alone (with the
+        // user among them it read "Sarah Chen, alex"), and the reply from scene 06 goes to her only.
+        let names = app.buttons["chatHeaderNames"]
+        require(names, timeout: 5, "the chat header's names")
+        XCTAssertTrue(names.label.hasPrefix("Sarah Chen") && !names.label.contains(","),
+                      "the header names the sender alone, not the user: \(names.label)")
+        // The first-open AI summaries notice would cover the chat.
+        XCTAssertFalse(app.buttons["Report a concern"].exists, "the AI summaries notice is not up")
+        Thread.sleep(forTimeInterval: 3)
+        snapshot("04_MessageDetail")
 
-        // 04. Message Detail — tap first message for AI summary + body
-        let firstMessage = app.cells.firstMatch
-        if firstMessage.waitForExistence(timeout: 3) {
-            firstMessage.tap()
-            // Wait longer for WebView body to render (Pro Max needs extra time)
-            Thread.sleep(forTimeInterval: 8)
-            snapshot("04_MessageDetail")
+        // 05. Ask about the email — drag the reply field up to open the TabMail chat panel
+        let field = app.descendants(matching: .any)["chatReplyPill"]
+        require(field, timeout: 5, "the chat's reply field")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: field.frame.midY / app.frame.height))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -200)))
+        let detailClose = app.buttons["chatClose"]
+        require(detailClose, timeout: 5, "the email's TabMail chat panel")
+        require(showing("Is the 15% marketing overspend normal"), timeout: 5, "the seeded chat about the email")
+        Thread.sleep(forTimeInterval: 3)
+        snapshot("05_ChatFromDetail")
+        detailClose.tap()
+        XCTAssertTrue(detailClose.waitForNonExistence(timeout: 5), "the email's chat panel closed")
+        Thread.sleep(forTimeInterval: 2)
 
-            // 05. Agent Chat (detail) — contextual chat from message detail
-            let detailChatPill = app.buttons["chatPill"]
-            if detailChatPill.waitForExistence(timeout: 3) {
-                detailChatPill.tap()
-                let detailClose = app.buttons["chatClose"]
-                _ = detailClose.waitForExistence(timeout: 5)
-                Thread.sleep(forTimeInterval: 3)
-                snapshot("05_ChatFromDetail")
+        // 06. Compose Reply — a tap on the AI Suggestion opens the reply with it written out
+        let suggestion = app.descendants(matching: .any)["chat.aiSuggestion"]
+        require(suggestion, timeout: 5, "the AI Suggestion")
+        suggestion.tap()
+        let editPill = app.buttons.matching(identifier: "chatPill").matching(NSPredicate(format: "label == 'Edit'")).firstMatch
+        require(editPill, timeout: 10, "the reply compose and its Edit pill")
+        Thread.sleep(forTimeInterval: 3)
+        snapshot("06_ComposeReply")
 
-                if detailClose.exists {
-                    detailClose.tap()
-                }
-                // Extra wait for chat collapse animation to fully complete
-                Thread.sleep(forTimeInterval: 5)
-            }
-
-            // 06. Compose Reply — tap reply menu, select Reply for AI suggestion bubble
-            let replyMenu = app.buttons["replyMenu"]
-            if replyMenu.waitForExistence(timeout: 10) {
-                replyMenu.tap()
-                Thread.sleep(forTimeInterval: 2)
-
-                Thread.sleep(forTimeInterval: 2)
-
-                // Try every possible query
-                var menuReplyButton = app.collectionViews.buttons["Reply"].firstMatch
-                if !menuReplyButton.waitForExistence(timeout: 1) {
-                    menuReplyButton = app.menuItems["Reply"].firstMatch
-                }
-                if !menuReplyButton.exists {
-                    menuReplyButton = app.scrollViews.buttons["Reply"].firstMatch
-                }
-                if !menuReplyButton.exists {
-                    // Try tapping the first menu item by label
-                    menuReplyButton = app.staticTexts["Reply"].firstMatch
-                }
-                if menuReplyButton.waitForExistence(timeout: 3) {
-                    menuReplyButton.tap()
-                    Thread.sleep(forTimeInterval: 5)
-                    snapshot("06_ComposeReply")
-
-                    // 07. Compose Edit Chat — accept suggestion, then tap Edit pill
-                    let useSuggestion = app.buttons["Use Suggestion"]
-                    if useSuggestion.waitForExistence(timeout: 5) {
-                        useSuggestion.tap()
-                        Thread.sleep(forTimeInterval: 2)
-                    }
-
-                    let editPill = app.buttons.matching(identifier: "chatPill").matching(NSPredicate(format: "label == 'Edit'")).firstMatch
-                    if editPill.waitForExistence(timeout: 8) {
-                        editPill.tap()
-                        Thread.sleep(forTimeInterval: 3)
-                        snapshot("07_ComposeEditChat")
-                    }
-                }
-            }
-        }
+        // 07. Compose Edit Chat — the seeded edit conversation on the reply
+        editPill.tap()
+        require(app.buttons["chatClose"], timeout: 5, "the compose edit chat panel")
+        require(showing("thanks Sarah's team"), timeout: 5, "the seeded edit conversation")
+        Thread.sleep(forTimeInterval: 3)
+        snapshot("07_ComposeEditChat")
     }
 
     // MARK: - 08. Search
@@ -204,11 +195,10 @@ final class TabMailScreenshots: XCTestCase {
         navigateToInbox()
 
         let searchButton = app.buttons["magnifyingglass"]
-        if searchButton.waitForExistence(timeout: 5) {
-            searchButton.tap()
-            Thread.sleep(forTimeInterval: 2)
-            snapshot("08_Search")
-        }
+        require(searchButton, timeout: 5, "the search button")
+        searchButton.tap()
+        Thread.sleep(forTimeInterval: 2)
+        snapshot("08_Search")
     }
 
     // MARK: - 11. Triage View
@@ -220,11 +210,10 @@ final class TabMailScreenshots: XCTestCase {
 
         // Tap the triage mode toggle (rectangle.stack icon in toolbar)
         let triageButton = app.buttons["Switch to triage"]
-        if triageButton.waitForExistence(timeout: 5) {
-            triageButton.tap()
-            Thread.sleep(forTimeInterval: 2)
-            snapshot("11_Triage")
-        }
+        require(triageButton, timeout: 5, "the triage switch")
+        triageButton.tap()
+        Thread.sleep(forTimeInterval: 2)
+        snapshot("11_Triage")
     }
 
     // MARK: - 12–13. Plan Picker (IAP review screenshots)
@@ -238,47 +227,45 @@ final class TabMailScreenshots: XCTestCase {
 
         // Tap "TabMail Account"
         let tabMailAccount = app.staticTexts["TabMail Account"]
-        if tabMailAccount.waitForExistence(timeout: 5) {
-            tabMailAccount.tap()
-            Thread.sleep(forTimeInterval: 2)
+        require(tabMailAccount, timeout: 5, "TabMail Account in the sidebar")
+        tabMailAccount.tap()
+        Thread.sleep(forTimeInterval: 2)
 
-            // Tap "Subscribe" or "Change Plan" to open PlanPickerView
-            let subscribe = app.staticTexts["Subscribe"]
-            let changePlan = app.staticTexts["Change Plan"]
-            if subscribe.waitForExistence(timeout: 3) {
-                subscribe.tap()
-            } else if changePlan.waitForExistence(timeout: 3) {
-                changePlan.tap()
-            }
-            // Wait for StoreKit products to load — the "Most Popular" badge only
-            // renders once the plan cards exist. (The old probe was the intro-offer
-            // "2 weeks free" badge, deleted with the ASC offers — issue #55.)
-            let proBadge = app.staticTexts["Most Popular"]
-            _ = proBadge.waitForExistence(timeout: 10)
-            Thread.sleep(forTimeInterval: 1)
-
-            // 12. Monthly plans (default view)
-            snapshot("12_PlanMonthly")
-
-            // 14. Scroll to bottom to show Apple disclosure + links (monthly)
-            scrollPlanPickerToBottom()
-            snapshot("14_PlanMonthlyDisclosure")
-
-            // Scroll back to top for yearly tab
-            scrollPlanPickerToTop()
-
-            // 13. Switch to Yearly and capture
-            let yearlyTab = app.buttons["Yearly"]
-            if yearlyTab.waitForExistence(timeout: 3) {
-                yearlyTab.tap()
-                Thread.sleep(forTimeInterval: 1)
-                snapshot("13_PlanYearly")
-
-                // 15. Scroll to bottom to show Apple disclosure + links (yearly)
-                scrollPlanPickerToBottom()
-                snapshot("15_PlanYearlyDisclosure")
-            }
+        // Tap "Subscribe" or "Change Plan" to open PlanPickerView
+        let subscribe = app.staticTexts["Subscribe"]
+        let changePlan = app.staticTexts["Change Plan"]
+        if subscribe.waitForExistence(timeout: 3) {
+            subscribe.tap()
+        } else {
+            require(changePlan, timeout: 3, "Subscribe or Change Plan")
+            changePlan.tap()
         }
+        // Wait for StoreKit products to load — the "Most Popular" badge only
+        // renders once the plan cards exist. (The old probe was the intro-offer
+        // "2 weeks free" badge, deleted with the ASC offers — issue #55.)
+        require(app.staticTexts["Most Popular"], timeout: 10, "the plan cards")
+        Thread.sleep(forTimeInterval: 1)
+
+        // 12. Monthly plans (default view)
+        snapshot("12_PlanMonthly")
+
+        // 14. Scroll to bottom to show Apple disclosure + links (monthly)
+        scrollPlanPickerToBottom()
+        snapshot("14_PlanMonthlyDisclosure")
+
+        // Scroll back to top for yearly tab
+        scrollPlanPickerToTop()
+
+        // 13. Switch to Yearly and capture
+        let yearlyTab = app.buttons["Yearly"]
+        require(yearlyTab, timeout: 3, "the Yearly tab")
+        yearlyTab.tap()
+        Thread.sleep(forTimeInterval: 1)
+        snapshot("13_PlanYearly")
+
+        // 15. Scroll to bottom to show Apple disclosure + links (yearly)
+        scrollPlanPickerToBottom()
+        snapshot("15_PlanYearlyDisclosure")
     }
 
     // MARK: - 09–10. Settings Screenshots
@@ -292,20 +279,18 @@ final class TabMailScreenshots: XCTestCase {
 
         // 09. Email Accounts Settings — shows multiple providers
         let emailAccounts = app.staticTexts["Email Accounts"]
-        if emailAccounts.waitForExistence(timeout: 5) {
-            emailAccounts.tap()
-            Thread.sleep(forTimeInterval: 1)
-            snapshot("09_EmailAccounts")
+        require(emailAccounts, timeout: 5, "Email Accounts in the sidebar")
+        emailAccounts.tap()
+        Thread.sleep(forTimeInterval: 1)
+        snapshot("09_EmailAccounts")
 
-            navigateToSidebar()
-        }
+        navigateToSidebar()
 
         // 10. TabMail Settings — personalization, prompts, local storage
         let tabMailSettings = app.staticTexts["TabMail Settings"]
-        if tabMailSettings.waitForExistence(timeout: 3) {
-            tabMailSettings.tap()
-            Thread.sleep(forTimeInterval: 1)
-            snapshot("10_TabMailSettings")
-        }
+        require(tabMailSettings, timeout: 3, "TabMail Settings in the sidebar")
+        tabMailSettings.tap()
+        Thread.sleep(forTimeInterval: 1)
+        snapshot("10_TabMailSettings")
     }
 }
