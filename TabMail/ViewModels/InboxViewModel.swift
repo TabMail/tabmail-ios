@@ -43,6 +43,11 @@ final class InboxViewModel {
     /// reset in between and pin that the stamp predates the read.
     static var afterStampBeforeFullReadForTesting: (@MainActor () async -> Void)?
 
+    /// Test-only interleaving seam: fires in `reloadMessages` after the full read and
+    /// immediately before its synchronous diff, with no suspension in between, so a test can
+    /// change what the view observes in the same main-actor turn as the diff (ios#1935).
+    static var beforeReloadDiffForTesting: (@MainActor () -> Void)?
+
     /// Test-only interleaving seams around `flushAIBatch`'s by-id read: the
     /// first fires after its stamp is taken and before the read, the second
     /// after the read and before the apply, so a test can land a reset during
@@ -1216,6 +1221,9 @@ final class InboxViewModel {
             if displayStamp != readStamp { displayStamp = readStamp }
         }
 
+        #if DEBUG
+        Self.beforeReloadDiffForTesting?()
+        #endif
         let tDiff = CFAbsoluteTimeGetCurrent()
         if animated {
             withAnimation(.easeInOut(duration: 0.3)) { applyDiff() }
