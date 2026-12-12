@@ -447,7 +447,7 @@ struct ChatThreadContextTests {
             ".frame(maxWidth: .infinity, maxHeight: .infinity) .background(Palette.previewPaneBg) .dismissKeyboardOnTap()"),
                 "the chat's root dismisses the keyboard on a tap outside the reply field")
         #expect(try source("TabMail/Views/Chat/ChatReplyToSheet.swift").contains(
-            ".onAppear { contactSearch.requestAccess() } } .dismissKeyboardOnTap() .presentationDetents([.medium, .large])"),
+            ".onAppear { if searchContacts == nil { contactSearch.requestAccess() } } } .dismissKeyboardOnTap() .presentationDetents([.medium, .large])"),
                 "the Reply to sheet's NavigationStack dismisses the keyboard on a tap outside the address field")
     }
 

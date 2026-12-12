@@ -1054,4 +1054,45 @@ struct FieldReplyCardWordsTests {
         let nextWords = next.fill(for: key).words
         #expect(nextWords == sent, "the next app run: \(nextWords)")
     }
+
+    @Test("The field's reply card's Discard, then the answer: the sent words are dropped, as a send drops them, never handed back")
+    func discardedCardThenAnswer() async throws {
+        let routes = SuggestionRewriteRouteTests()
+        let fixture = try await routes.fixture()
+        let shownEmail = fixture.header
+        let rows = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+        let store = ChatFieldWords(storage: Self.storage(rows))
+        let previous = ChatFieldWords.shared
+        ChatFieldWords.shared = store
+        defer { ChatFieldWords.shared = previous }
+
+        let key = ChatFieldWords.key(for: shownEmail)
+        let sent = "did the first test go through?"
+        store.apply(.put(sent), to: key)
+        store.apply(.sentFromField, to: key)
+        let invocation = ToolInvocation(
+            fieldReply: ChatFieldReply(email: shownEmail, onlyTo: nil),
+            composeOrigin: SuggestionRewriteRouteTests.asked, fieldWordsKey: key)
+        let answer = AIService.parseComposeTextResponse(ComposeTextJSON.make(
+            subject: "Re: Offsite", body: SuggestionRewriteRouteTests.editedBody,
+            textMessage: SuggestionRewriteRouteTests.editedText, changeCommand: SuggestionRewriteRouteTests.editedCommand))
+        let compose = ChatFieldCompose(context: fixture.ctx, composeText: { _, _, _, _ in answer })
+        let task = Task { @MainActor in await compose.reply(sent, invocation: invocation) }
+        let request = try #require(await routes.waitForCard(fixture.router), "control: the reply card opened")
+        #expect(store.fill(for: key).composing, "control: the field's own reply card owns the send")
+        // Discard, then the `.cancelled` the card's disappearance reports, which changes nothing.
+        request.onOutcome(.discarded)
+        request.onOutcome(.cancelled)
+        let written = await task.value
+        #expect(written == .discarded(ComposeOutcome.discarded.describeForLLM), "the request hears the Discard: \(written)")
+
+        store.apply(.answered, to: key)
+        let fill = store.fill(for: key)
+        #expect(fill.words.isEmpty && fill.unsent.isEmpty, "after the answer, nothing handed back: \(fill)")
+        await store.written()
+        let next = ChatFieldWords(storage: Self.storage(rows))
+        await next.load(key)
+        let nextWords = next.fill(for: key).words
+        #expect(nextWords.isEmpty, "nor on the next app run: \(nextWords)")
+    }
 }

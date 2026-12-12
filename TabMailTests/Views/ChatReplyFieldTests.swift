@@ -720,10 +720,10 @@ struct ChatReplyFieldTests {
         #expect(Self.count("guard let newEmail = replyField?.newEmail, newEmail.sessionKey != newEmailSession else { return } let opening = newEmailSession == nil newEmailSession = newEmail.sessionKey if opening { if !newEmail.startWords.isEmpty { fieldFill.apply(.put(newEmail.startWords)) } focusedInput = .replyField } else { fieldFill.apply(.put(newEmail.startWords)) } }", in: text) == 1)
         #expect(Self.count("focusedInput = .replyField", in: text) == 1, "the new email's opening is the only one that focuses the reply field")
         #expect(Self.count("isTextFieldFocused = true", in: text) == 1, "the forked chat's put is the only one that focuses the panel's input")
-        // A new email's field compose: sent, the words go as the card reports the send, before it
-        // closes, so they never come back into the field under the closing card (the blink after
-        // Send); otherwise they are the user's again.
-        #expect(Self.count("if case .sent? = written { fieldFill.apply(.completed) } else { fieldFill.apply(.notWritten) } if case .nothing? = written { showAgentToast(Self.newEmailNotWrittenNote) } }", in: text) == 1)
+        // A new email's field compose: sent or discarded, the words go as the card reports it, before
+        // it closes, so they never come back into the field under the closing card (the blink after
+        // Send; the discarded words, which Back then saved as a draft); otherwise they are the user's again.
+        #expect(Self.count("switch written { case .sent?, .discarded?: fieldFill.apply(.completed) default: fieldFill.apply(.notWritten) } if case .nothing? = written { showAgentToast(Self.newEmailNotWrittenNote) } }", in: text) == 1)
         #expect(Self.count("fieldFill.apply(", in: text) == 12)
         // What the two changes do to the words of a field send whose card opened: on `.completed`
         // they go, on `.notWritten` they are back in the field (what showed under the closing card).

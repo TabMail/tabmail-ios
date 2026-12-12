@@ -414,6 +414,7 @@ struct ChatReplyFieldRuntimeTests {
                 "the closed field's written email completes on the key captured at send")
         let router = try Self.source("TabMail/Services/AI/AgentToolRouter.swift")
         #expect(router.contains("if case .sent = outcome, let fieldWordsKey { ChatFieldWords.shared.apply(.completed, to: fieldWordsKey) }"))
+        #expect(router.contains("if case .discarded = outcome, let fieldWordsKey { ChatFieldWords.shared.apply(.completed, to: fieldWordsKey) }"))
         let sink = try Self.source("TabMail/Services/AI/Tools/ToolInvocation.swift")
         #expect(sink.contains("if let fieldWordsKey { ChatFieldWords.shared.apply(.confirmationCard, to: fieldWordsKey) }"))
     }

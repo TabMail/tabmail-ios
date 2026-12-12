@@ -652,8 +652,15 @@ struct ChatNewThreadTests {
                 "only a durable send marks the card sent")
         #expect(Self.count("cardSent = true", in: view) == 1, "nothing else marks it")
         let closed = try Self.body(of: "private func cardClosed() {", in: view)
-        #expect(Self.count("guard cardSent else { return } cardSent = false let sent = model", in: closed) == 1,
+        #expect(Self.count("guard cardSent else { return } cardSent = false let sent = goOnAsNextEmail()", in: closed) == 1,
                 "the close discards only after a send")
+        // The card's Discard: the chat goes on as the next email too, and the draft it saved earlier
+        // is kept as saved (compose's Discard keeps a saved draft, #254), never discarded here.
+        #expect(Self.count("if case .discarded = outcome { cardDiscarded = true }", in: view) == 1,
+                "only the card's Discard marks it discarded")
+        #expect(Self.count("cardDiscarded = true", in: view) == 1, "nothing else marks it")
+        #expect(Self.count("if cardDiscarded { cardDiscarded = false let discarded = goOnAsNextEmail() DraftSessionRegistry.shared.unregister(discarded.draftId) return }", in: closed) == 1,
+                "after a Discard the chat goes on as the next email, before the send's branch, with no draft discard")
         #expect(Self.count("await sent.discardSavedDraft()", in: closed) == 1, "the sent chat's own model, never the next one")
         #expect(Self.count("discardSavedDraft()", in: view) == 1, "its one caller")
         let model = try Self.source("TabMail/Views/Chat/ChatNewThread.swift")
