@@ -66,7 +66,7 @@ struct PrivacyCodeDetector {
                     found.append(match)
                 } else if chain.count == 2 {
                     // A pair that is no code together may be a code beside another piece (`482193 X1Y2`), so each is
-                    // tried alone; this also hides a number beside one (`12345 67890` near a cue), the safer miss.
+                    // tried alone; this also hides a number beside one (`12345 67890` near a cue), the safer error.
                     for piece in chain {
                         if let match = candidate([piece], in: units, cues: cues, longestCue: longestCue, blocked: blocked) { found.append(match) }
                     }
