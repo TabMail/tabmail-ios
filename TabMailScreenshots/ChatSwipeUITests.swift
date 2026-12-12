@@ -277,7 +277,8 @@ final class ChatSwipeUITests: XCTestCase {
 
     private func launchIntoNewEmail(inSplit: Bool = false, to: Bool = false) -> XCUIApplication {
         let app = launchFixture(["--chat-swipe-new-email"] + (inSplit ? ["--chat-swipe-in-split"] : [])
-                                + (to ? ["--chat-swipe-new-email-to"] : []))
+                                // Its field's Send needs a TabMail session.
+                                + (to ? ["--chat-swipe-new-email-to", "--chat-swipe-signed-in"] : []))
         if inSplit {
             let inbox = app.descendants(matching: .any)["Fixture inbox"].firstMatch
             XCTAssertTrue(inbox.waitForExistence(timeout: 20), "control: the split view shows its sidebar first")
