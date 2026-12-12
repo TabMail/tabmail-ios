@@ -437,6 +437,29 @@ struct PrivacyToolSitesTests {
         }
     }
 
+    /// A date-range search (no words to match) returns hits with no snippet: each has no snippet line and records
+    /// nothing, where a keyword search of the same rows sends theirs.
+    @Test("A hit with no snippet has no snippet line and records nothing; a keyword search of the same rows sends them")
+    func hitWithNoSnippetHasNoLine() async throws {
+        let marker = "toolsitesbare" + String(UUID().uuidString.lowercased().filter(\.isLetter).prefix(6))
+        // A year no other test here uses, so the date range holds only these rows.
+        let date = try Self.dateMs(year: 2087)
+        let first = Self.record("toolsites:INBOX:\(marker)-1", subject: "\(marker) first", dateMs: date)
+        let second = Self.record("toolsites:INBOX:\(marker)-2", subject: "\(marker) second", dateMs: date + 1)
+        try await Self.withSearch([(first, "first body"), (second, "second body")]) { tool in
+            let ranged = try await PrivacyToolHarness.output(of: tool, arguments: [
+                "query": .string("*"), "from_date": .string("2087-01-01"), "to_date": .string("2087-01-03"),
+            ])
+            let results = try #require(try JSONSerialization.jsonObject(with: Data(ranged.utf8)) as? [String: Any])["results"] as? String
+            #expect(results?.components(separatedBy: "\n").filter { $0.hasPrefix("unique_id: ") }.count == 2,
+                    "control: the date range finds both rows: \(ranged)")
+            #expect(try Self.snippetLines(ranged).isEmpty, "no snippet line, not even the withheld note: \(ranged)")
+
+            let keyword = try Self.snippetLines(try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker)]))
+            #expect(keyword.count == 2 && keyword.allSatisfy { $0.contains(marker) }, "control: a keyword search sends both snippets: \(keyword)")
+        }
+    }
+
     // MARK: - email_read and the reply card's recompute
 
     @Test("email_read with no body held sends the stored snippet through the filter")
@@ -489,6 +512,28 @@ struct PrivacyToolSitesTests {
             #expect(output.contains("The indexed body text, whole.") == (provider == .gmail))
             #expect(output.contains("Stored preview line") == (provider == .imap))
         }
+    }
+
+    /// The row is checked again only after the FTS body is in hand, in both sites: a check before the read, or none,
+    /// lets an email seated at the address during the read lend its body. The interleaving cannot be staged without a
+    /// seam in the search actor, so the order is fenced in the code (comments blanked, whitespace folded).
+    @Test("The FTS body is used only when the row is checked again after its read, in email_read and the reply card")
+    func rowIsCheckedAfterTheFTSRead() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func code(_ path: String) throws -> String {
+            let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+            return String(FixedDateFormatFenceTests.codeOnly(text, keepStrings: true)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        let read = try code("TabMail/Services/AI/Tools/EmailReadTool.swift")
+        let compose = try code("TabMail/Views/Compose/ComposeView.swift")
+        let readArm = "} else if let ftsBody = try? await SearchIndex.shared.bodyText( contentKey: ContentKey(rawValue: realId)), !ftsBody.isEmpty, "
+            + "(try? await ctx.db.read({ db in try AIWriteTarget.stillHolds(header, db: db) })) == true { bodyText = ftsBody }"
+        let composeArm = "} else if let ftsBody = try? await SearchIndex.shared.bodyText(contentKey: ContentKey(rawValue: reply.id)), !ftsBody.isEmpty, "
+            + "(try? await dbPool.read({ db in try AIWriteTarget.stillHolds(reply, db: db) })) == true { bodyText = ftsBody }"
+        #expect(read.components(separatedBy: readArm).count == 2, "email_read checks the row after its FTS read")
+        #expect(compose.components(separatedBy: composeArm).count == 2, "the reply card's recompute checks the row after its FTS read")
+        #expect(read.components(separatedBy: "SearchIndex.shared.bodyText(").count == 2, "control: email_read has one FTS read")
+        #expect(compose.components(separatedBy: "SearchIndex.shared.bodyText(").count == 2, "control: the compose view has one FTS read")
     }
 
     @Test("A recomputed reply card sends the FTS body when no MessageBody is held", arguments: [true, false])
