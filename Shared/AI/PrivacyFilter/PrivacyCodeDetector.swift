@@ -46,7 +46,7 @@ struct PrivacyCodeDetector {
             index = end
         }
         // Chains: pieces joined by exactly one split character (see `joins`). A chain of three or more is a longer
-        // number (a card, a date) and holds no code.
+        // number (a card, a date) and holds no code; a pair that fails together is tried piece by piece.
         var found: [(span: Range<Int>, evidence: Range<Int>)] = []
         let longestCue = cues.map(\.count).max() ?? 0
         // Which units are in a cue; each unit is marked once, so overlapping cues stay linear.
@@ -60,8 +60,17 @@ struct PrivacyCodeDetector {
         while first < pieces.count {
             var last = first
             while last + 1 < pieces.count, joins(pieces[last], pieces[last + 1], in: units, cues: inCue) { last += 1 }
-            if last - first < 2, let match = candidate(Array(pieces[first...last]), in: units, cues: cues, longestCue: longestCue, blocked: blocked) {
-                found.append(match)
+            if last - first < 2 {
+                let chain = Array(pieces[first...last])
+                if let match = candidate(chain, in: units, cues: cues, longestCue: longestCue, blocked: blocked) {
+                    found.append(match)
+                } else if chain.count == 2 {
+                    // A pair that is no code together may be a code beside another piece (`482193 X1Y2`), so each is
+                    // tried alone; this also hides a number beside one (`12345 67890` near a cue), the safer error.
+                    for piece in chain {
+                        if let match = candidate([piece], in: units, cues: cues, longestCue: longestCue, blocked: blocked) { found.append(match) }
+                    }
+                }
             }
             first = last + 1
         }
@@ -110,22 +119,26 @@ struct PrivacyCodeDetector {
         units[range].contains { digitUnits.contains($0) }
     }
 
-    /// Two pieces with one split character between them, neither in a cue, join when both hold a digit (`4821 9302`;
-    /// across a hyphen, a digits-only piece needs `hyphenDigitsMinimum` digits), or, across a
-    /// hyphen, when both are upper-case letters and digits, neither is in a cue, and a digits-only piece is a code's
-    /// length (`KXR-T4P`, `ABCD-1234`; not `PIN-1234`'s cue, a lower-case word or `AES-256`). A space never joins a word to a code (`PIN 1234`, `CODE IS 123456`).
+    /// Two pieces with one split character between them, neither in a cue and each only upper-case letters and
+    /// digits, join when both hold a digit (`4821 9302`; across a hyphen, a digits-only piece needs
+    /// `hyphenDigitsMinimum` digits), or, across a hyphen, when a digits-only piece is a code's length (`KXR-T4P`,
+    /// `ABCD-1234`; not `PIN-1234`'s cue or `AES-256`). A word, any piece with another character (`x1`, `ref`), never
+    /// joins a code, so the code beside it is still found alone (`482193 ab12`, `ref-482193`). A space never joins a
+    /// word to a code (`PIN 1234`, `CODE IS 123456`).
     private func joins(_ left: Range<Int>, _ right: Range<Int>, in units: [UInt16], cues inCue: [Bool]) -> Bool {
         guard right.lowerBound == left.upperBound + 1, splitUnits.contains(units[left.upperBound]),
               // A cue never joins a code (`2FA 482193`, `PIN-1234`).
-              ![left, right].contains(where: { piece in piece.contains { inCue[$0] } }) else { return false }
+              ![left, right].contains(where: { piece in piece.contains { inCue[$0] } }),
+              // Only a code's own characters join; a word stays out.
+              [left, right].allSatisfy({ piece in units[piece].allSatisfy { digitUnits.contains($0) || upperUnits.contains($0) } })
+        else { return false }
         let isHyphen = units[left.upperBound] == hyphen
         if holdsDigit(left, in: units), holdsDigit(right, in: units) {
             // Two short numbers across a hyphen are a range or a date part (`10-15 minutes`, `12-09`).
             let isShortNumber = { (piece: Range<Int>) in piece.count < code.hyphenDigitsMinimum && units[piece].allSatisfy { digitUnits.contains($0) } }
             return !(isHyphen && (isShortNumber(left) || isShortNumber(right)))
         }
-        guard isHyphen, [left, right].allSatisfy({ piece in units[piece].allSatisfy { digitUnits.contains($0) || upperUnits.contains($0) } })
-        else { return false }
+        guard isHyphen else { return false }
         // Letters and a short number across a hyphen name a standard or a variant (`AES-256`, `COVID-19`).
         let numbers = [left, right].filter { piece in units[piece].allSatisfy { digitUnits.contains($0) } }
         return numbers.allSatisfy { $0.count >= code.digitsMinimum }
