@@ -1170,3 +1170,73 @@ struct FolderResetAfterRetireTests {
         }
     }
 }
+
+// MARK: - Privacy filter piece handles
+
+@Suite("ChatIdTranslator leaves piece handles alone")
+struct TranslatorPieceHandleTests {
+
+    static func round() throws -> PrivacyToolRound {
+        PrivacyToolRound(config: try PrivacyFilterConfig.bundled.get(), nonce: "k3x9q2m7w4p8z1v6")
+    }
+
+    /// A one-line search output whose subject holds `contact_id: `: the match may not run across the handles after it,
+    /// so every handle reaches the round's split unchanged.
+    @Test func aSubjectHoldingAnIdFieldKeepsTheLaterHandles() async throws {
+        let round = try Self.round()
+        let snippet = round.cut("Snippet one", limit: 40, keepingEnd: false)
+        let second = round.cut("Snippet two", limit: 40, keepingEnd: false)
+        let output = #"{"results":[{"id":1,"subject":"Re: contact_id: 42 merge","snippet":"\#(snippet)"},{"id":2,"snippet":"\#(second)"}]}"#
+        let translated = await ChatIdTranslator.createIsolated().processToolOutputForLLM(output)
+        #expect(translated == output)
+        #expect(translated.contains(round.handle(0)) && translated.contains(round.handle(1)))
+    }
+
+    /// An ID on its own line is still translated in an output that holds handles on other lines.
+    @Test func anIdLineNextToHandlesIsStillTranslated() async throws {
+        let round = try Self.round()
+        let handle = round.cut("Body text", limit: 40, keepingEnd: false)
+        let realId = "contact-\(UUID().uuidString)"
+        let translator = ChatIdTranslator.createIsolated()
+        let translated = await translator.processToolOutputForLLM("name: Sample\ncontact_id: \(realId)\nnote: \(handle)")
+        let numericId = await translator.toNumericId(realId)
+        #expect(translated == "name: Sample\ncontact_id: \(numericId)\nnote: \(handle)")
+    }
+
+    /// A field name whose whitespace runs straight into a handle (on its line, or across a line break): the value may not
+    /// start with the handle's delimiter, so the output is unchanged.
+    @Test func aFieldNameRightBeforeAHandleLeavesTheHandle() async throws {
+        let round = try Self.round()
+        let handle = round.cut("Snippet", limit: 40, keepingEnd: false)
+        let translator = ChatIdTranslator.createIsolated()
+        for output in ["contact_id: \(handle)", "note: Re contact_id:\n\(handle)"] {
+            let translated = await translator.processToolOutputForLLM(output)
+            #expect(translated == output)
+        }
+    }
+
+    /// The delimiter the value class excludes is the config's: a changed delimiter fails here.
+    @Test func theExcludedDelimiterIsTheConfigs() throws {
+        let config = try PrivacyFilterConfig.bundled.get()
+        #expect(config.toolRound.handleOpen == "\u{E000}")
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("TabMail/Services/AI/ChatIdTranslator.swift"), encoding: .utf8)
+        #expect(source.contains(#"([^\n\u{E000}]+?)(?=\n|\u{E000}|$)"#))
+    }
+
+    /// A one-line output of unusual text (a subject of a field name and thousands of spaces, then the field name repeated)
+    /// before a handle: the output stays as it is, and the scan stays linear (the value class alone, failing at the
+    /// handle, retried from every space and field name: seconds at this size).
+    @Test func aLongSubjectBeforeAHandleConvertsInLinearTime() async throws {
+        let round = try Self.round()
+        let handle = round.cut("Snippet", limit: 40, keepingEnd: false)
+        let subject = "contact_id:" + String(repeating: " ", count: 20_000) + "x " + String(repeating: "contact_id: a ", count: 5_000)
+        let output = #"{"results":[{"subject":"\#(subject)","snippet":"\#(handle)"}]}"#
+        let translator = ChatIdTranslator.createIsolated()
+        var translated = ""
+        let elapsed = await ContinuousClock().measure { translated = await translator.processToolOutputForLLM(output) }
+        #expect(translated == output)
+        #expect(elapsed < .seconds(2), "\(elapsed)")
+    }
+}
