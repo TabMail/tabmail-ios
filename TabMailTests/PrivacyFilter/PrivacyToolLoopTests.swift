@@ -642,6 +642,7 @@ struct PrivacyToolLoopTests {
         #expect(calls.count == 2)
         guard calls.count == 2 else { return }
         #expect(try Self.sameRound(calls[0].body, calls[1].body))
+        #expect(try Self.object(calls[1].body)["redacted_placeholders"] as? Bool == true, "the retried round keeps its flag")
         let userMessage = try Self.messages(calls[1].body).last?["user_message"] as? String ?? ""
         #expect(!userMessage.contains(Self.code) && !Self.placeholders(in: userMessage).isEmpty)
     }
@@ -767,6 +768,7 @@ struct PrivacyToolLoopTests {
             let sentHistory = try #require(second["edit_conversation_history"] as? String)
             #expect(sentHistory.contains("Make it friendlier"), "control: the history is sent")
             #expect(!sentHistory.contains(token), "the link is hidden in the resent answer: \(sentHistory)")
+            #expect(!sentHistory.contains("verify"), "the whole link is hidden, not only its token: \(sentHistory)")
             #expect(!sentHistory.contains("Tn3"), "the password is hidden in its escaped form too: \(sentHistory)")
             #expect(Self.placeholders(in: sentHistory).count >= 4)
             let body = try #require(second["current_body"] as? String)
