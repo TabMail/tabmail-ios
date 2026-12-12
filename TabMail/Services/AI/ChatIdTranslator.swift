@@ -889,7 +889,7 @@ actor ChatIdTranslator {
         // ends at a handle is left as it is (below). Without it, an output on one line whose text holds `contact_id: `
         // (an email subject) would match to its end and replace every later handle. The value stops at the delimiter,
         // rather than failing there, so the scan never retries from each field name or space before a handle: a
-        // hostile subject would make that take time that grows with the square of its length. So an ID that shares a
+        // subject of that shape would make that take time that grows with the square of its length. So an ID that shares a
         // line with a later handle is not translated; no tool that records pieces writes such a line.
         let pattern = /(event_id|new_series_event_id|calendar_id|contact_id|addressbook_id):\s+([^\n\u{E000}]+?)(?=\n|\u{E000}|$)/
         let matches = Array(output.matches(of: pattern))
