@@ -244,8 +244,8 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
         if let next = result.nextStartPage { lines.append("next_start_page: \(next)") }
 
         var notes: [String] = []
-        if let cutPage = result.cutPage, let first = result.pages.first, let cutFrom = first.cutFrom {
-            notes.append("page \(cutPage) is longer than one call can return; only its first \(first.text.utf16.count) of \(cutFrom) characters are shown")
+        if let cutPage = result.cutPage {
+            notes.append("page \(cutPage) is longer than one call can return, so its text is not included; it counts as read")
         }
         if result.stoppedAtOutputLimit, let next = result.nextStartPage {
             notes.append("stopped at the per-call text limit; continue with start_page \(next)")
@@ -259,6 +259,8 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
         for page in result.pages {
             lines.append("[page \(page.page)]")
             if page.unreadable { lines.append("(this page could not be read)") }
+            // A page the extractor cut is withheld whole: a cut can split a value or leave its cue behind.
+            else if page.cutFrom != nil { lines.append("(this page is too long to read here)") }
             else { lines.append(page.text.isEmpty ? "(no text on this page)" : page.text) }
         }
         return lines.joined(separator: "\n")

@@ -62,7 +62,9 @@ struct EmailReadTool: AgentTool, Sendable {
         if let html = body?.htmlContent, !html.isEmpty {
             bodyText = EmailFilter.htmlToPlainText(html)
         } else if let ftsBody = try? await SearchIndex.shared.bodyText(
-            contentKey: ContentKey(rawValue: realId)), !ftsBody.isEmpty {
+            contentKey: ContentKey(rawValue: realId)), !ftsBody.isEmpty,
+                  // The row is checked again after the FTS read: one now holding another email refuses the body.
+                  (try? await ctx.db.read({ db in try AIWriteTarget.stillHolds(header, db: db) })) == true {
             bodyText = ftsBody
         } else {
             bodyText = header.snippet

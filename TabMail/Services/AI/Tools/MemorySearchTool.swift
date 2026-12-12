@@ -20,6 +20,15 @@ struct MemorySearchTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    /// Each hit's text goes to the round's recorder (`ToolInvocation.privacyRound`): its snippet as an excerpt of the
+    /// turn, or with no snippet the turn cut at `memorySnippetMaxLength` UTF-16 units. A turn longer than the
+    /// per-source size is withheld with the note. With no recorder the call throws and writes no turn text.
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+        guard let round = invocation.privacyRound else { throw PrivacyFilterError.noRecorder }
+        let sources = round.engine.config.toolSources
         // No query (missing, empty or not a string) lists the most recent turns,
         // newest first, as TB's memory_search does.
         let query: String
@@ -120,9 +129,15 @@ struct MemorySearchTool: AgentTool, Sendable {
             let dateStr = ToolFormatters.formatDateMs(Double(hit.dateMs))
             let roleTag: String = hit.role == "user" ? "USER" : "AGENT"
             // The match marks are dropped: the output is JSON, which would send them as escape text.
-            let snippetText: String = hit.snippet.isEmpty
-                ? String(hit.content.prefix(SearchConfig.memorySnippetMaxLength))
-                : SearchSnippet.plain(hit.snippet)
+            let snippetText: String
+            if hit.content.utf16.count > sources.excerptSourceMaximumUnits {
+                snippetText = sources.notes.excerptWithheld
+            } else if hit.snippet.isEmpty {
+                snippetText = round.recorder.cut(hit.content, limit: SearchConfig.memorySnippetMaxLength, keepingEnd: false)
+            } else {
+                snippetText = round.recorder.excerpt(hit.snippet, sources: [hit.content], marks: SearchConfig.snippetExcerptMarks,
+                                                     withheld: sources.notes.excerptWithheld)
+            }
             return "\(globalIdx). [timestamp: \(hit.dateMs)] \(dateStr) (\(roleTag))\n\(snippetText)"
         }.joined(separator: "\n\n")
 

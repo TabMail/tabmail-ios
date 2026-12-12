@@ -67,9 +67,9 @@ struct EmailSearchToolSortTests {
         let base = try base()
         let count = 120 // more than the 100 the tool fetches
         try await withMessages((0..<count).map { (subject: "report", dateMs: base + Int64($0) * Self.day) }) { tool, marker in
-            let ascending = try await tool.execute(arguments: ["query": .string(marker), "sort": .string("date_asc")])
+            let ascending = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "sort": .string("date_asc")])
             #expect(try dates(ascending).first == formatted(base))
-            let descending = try await tool.execute(arguments: ["query": .string(marker), "sort": .string("date_desc")])
+            let descending = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "sort": .string("date_desc")])
             #expect(try dates(descending).first == formatted(base + Int64(count - 1) * Self.day))
         }
     }
@@ -80,9 +80,9 @@ struct EmailSearchToolSortTests {
         let messages = [(subject: "report", dateMs: base),
                         (subject: "report " + String(repeating: "weather ", count: 30), dateMs: base + Self.day)]
         try await withMessages(messages) { tool, marker in
-            let result = try await tool.execute(arguments: ["query": .string(marker)])
+            let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker)])
             #expect(try dates(result) == [formatted(base), formatted(base + Self.day)])
-            let relevance = try await tool.execute(arguments: ["query": .string(marker), "sort": .string("relevance")])
+            let relevance = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "sort": .string("relevance")])
             #expect(try dates(relevance) == [formatted(base), formatted(base + Self.day)])
         }
     }
@@ -94,7 +94,7 @@ struct EmailSearchToolSortTests {
                         (subject: "report " + String(repeating: "weather ", count: 30), dateMs: base + Self.day)]
         try await withMessages(messages) { tool, marker in
             for sort in ["newest", "DATE_DESC", ""] {
-                let result = try await tool.execute(arguments: ["query": .string(marker), "sort": .string(sort)])
+                let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "sort": .string(sort)])
                 #expect(try object(result)["error"] == nil, "\(sort)")
                 #expect(try dates(result) == [formatted(base), formatted(base + Self.day)], "\(sort)")
             }
@@ -109,7 +109,7 @@ struct EmailSearchToolSortTests {
         try await withMessages((0..<count).map { (subject: "report", dateMs: base + Int64($0) * Self.day) }) { tool, marker in
             var shown: [String] = []
             for page in 1...5 {
-                let result = try await tool.execute(arguments: ["query": .string(marker), "page_index": .int(page)])
+                let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "page_index": .int(page)])
                 let info = try object(result)
                 #expect(info["totalItems"] as? Int == 100)
                 #expect(info["totalPages"] as? Int == 5)
@@ -119,13 +119,13 @@ struct EmailSearchToolSortTests {
             }
             #expect(shown == (5..<count).reversed().map { formatted(base + Int64($0) * Self.day) })
             // Past the last page the tool answers with the last page: the agent narrows its query instead.
-            let past = try await tool.execute(arguments: ["query": .string(marker), "page_index": .int(6)])
+            let past = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "page_index": .int(6)])
             #expect(try object(past)["page"] as? Int == 5)
             #expect(try dates(past) == Array(shown.suffix(20)))
             // `page_index` is read as a whole number: a whole double is that page, the largest
             // `Int` is past the end, and a number that is not a whole number is no page (page 1).
             for (value, page) in [(JSONValue.double(2.0), 2), (.int(Int.max), 5), (.double(1e300), 1), (.double(2.5), 1)] {
-                let result = try await tool.execute(arguments: ["query": .string(marker), "page_index": value])
+                let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "page_index": value])
                 #expect(try object(result)["page"] as? Int == page, "\(value)")
             }
         }

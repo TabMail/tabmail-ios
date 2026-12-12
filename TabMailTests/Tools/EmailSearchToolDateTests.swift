@@ -69,12 +69,12 @@ struct EmailSearchToolDateTests {
     func fullTimestampBounds(offsetHours: Int) async throws {
         try await withMessages { tool, marker, dates in
             let at = timestamp(dates[1], offsetHours: offsetHours)
-            let from = try await tool.execute(arguments: ["query": .string(marker), "from_date": .string(at)])
+            let from = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "from_date": .string(at)])
             #expect(try totalItems(from) == 2, "from \(at): the bound's message and the later one")
-            let to = try await tool.execute(arguments: ["query": .string(marker), "to_date": .string(at)])
+            let to = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "to_date": .string(at)])
             #expect(try totalItems(to) == 2, "to \(at): the earlier message and the bound's")
             let just = timestamp(dates[1] + 1, offsetHours: offsetHours)
-            let after = try await tool.execute(arguments: ["query": .string(marker), "from_date": .string(just)])
+            let after = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "from_date": .string(just)])
             #expect(try totalItems(after) == 1, "from \(just): only the later message")
         }
     }
@@ -89,9 +89,9 @@ struct EmailSearchToolDateTests {
             let dayStart = try #require(Date.fromISO8601FullDate(day))
             let startMs = Int64(dayStart.timeIntervalSince1970 * 1000)
             let endMs = startMs + 86_400_000 - 1
-            let from = try await tool.execute(arguments: ["query": .string(marker), "from_date": .string(day)])
+            let from = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "from_date": .string(day)])
             #expect(try totalItems(from) == dates.filter { $0 >= startMs }.count)
-            let to = try await tool.execute(arguments: ["query": .string(marker), "to_date": .string(day)])
+            let to = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(marker), "to_date": .string(day)])
             #expect(try totalItems(to) == dates.filter { $0 <= endMs }.count)
         }
     }

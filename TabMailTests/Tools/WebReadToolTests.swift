@@ -18,92 +18,92 @@ struct WebReadToolArgumentTests {
     @Test("Missing url returns error")
     func missingUrl() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: [:])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: [:])
         #expect(result.contains("invalid or missing url"))
     }
 
     @Test("Non-string url (int) returns error")
     func intUrl() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .int(42)])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .int(42)])
         #expect(result.contains("invalid or missing url"))
     }
 
     @Test("Non-string url (bool) returns error")
     func boolUrl() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .bool(true)])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .bool(true)])
         #expect(result.contains("invalid or missing url"))
     }
 
     @Test("Non-string url (array) returns error")
     func arrayUrl() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .array([.string("http://example.com")])])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .array([.string("http://example.com")])])
         #expect(result.contains("invalid or missing url"))
     }
 
     @Test("Non-string url (dictionary) returns error")
     func dictUrl() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .dictionary(["k": .string("v")])])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .dictionary(["k": .string("v")])])
         #expect(result.contains("invalid or missing url"))
     }
 
     @Test("Empty string url returns error")
     func emptyUrl() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .string("")])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("")])
         #expect(result.contains("invalid or missing url"))
     }
 
     @Test("Whitespace-only url returns error")
     func whitespaceUrl() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .string("   ")])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("   ")])
         #expect(result.contains("invalid or missing url"))
     }
 
     @Test("ftp:// scheme returns error")
     func ftpScheme() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .string("ftp://example.com/file.txt")])
-        #expect(result.contains("Only http:// and https:// URLs are supported"))
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("ftp://example.com/file.txt")])
+        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
     }
 
     @Test("file:// scheme returns error")
     func fileScheme() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .string("file:///etc/passwd")])
-        #expect(result.contains("Only http:// and https:// URLs are supported"))
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("file:///etc/passwd")])
+        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
     }
 
     @Test("mailto: scheme returns error")
     func mailtoScheme() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .string("mailto:user@example.com")])
-        #expect(result.contains("Only http:// and https:// URLs are supported"))
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("mailto:user@example.com")])
+        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
     }
 
     @Test("URL without scheme returns error")
     func noScheme() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .string("example.com/page")])
-        #expect(result.contains("Only http:// and https:// URLs are supported"))
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("example.com/page")])
+        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
     }
 
     @Test("javascript: scheme returns error")
     func javascriptScheme() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .string("javascript:alert(1)")])
-        #expect(result.contains("Only http:// and https:// URLs are supported"))
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("javascript:alert(1)")])
+        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
     }
 
     @Test("data: scheme returns error")
     func dataScheme() async throws {
         let tool = WebReadTool()
-        let result = try await tool.execute(arguments: ["url": .string("data:text/html,<h1>hello</h1>")])
-        #expect(result.contains("Only http:// and https:// URLs are supported"))
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("data:text/html,<h1>hello</h1>")])
+        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
     }
 }
 
