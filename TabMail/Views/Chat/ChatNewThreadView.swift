@@ -464,8 +464,10 @@ struct ChatNewThreadView: View {
         guard req.mode == .compose else { return req.composeView(account: account, onOutcome: req.onOutcome) }
         return model.card(for: req, account: account, draftId: card.draftId) { outcome in
             req.onOutcome(outcome)
-            if case .discarded = outcome { cardDiscarded = true }
-            if case .savedDraft = outcome { cardDiscarded = true }
+            switch outcome {
+            case .discarded, .savedDraft: cardDiscarded = true
+            default: break
+            }
             guard case .sent = outcome else { return }
             heldMessage?.sent = true
             cardSent = true
