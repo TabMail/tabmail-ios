@@ -87,8 +87,9 @@ struct ChatReplyToSheet: View {
     /// A row of the list, and a Recent row, as tests find them.
     static let personId = "chatReplyToPerson"
     static let recentId = "chatRecentPerson"
-    /// A contact result's spacing, inside its button: the inset grouped list's own row inset, so the result lines up
-    /// with the field above it while the whole row is the button and its keyboard-keeping box.
+    /// A contact result's spacing, inside its button: the row inset the inset grouped list shows on iPhone (seen on the
+    /// simulator; Apple documents no default), so the result lines up with the field above it while the whole row is the
+    /// button and its keyboard-keeping box.
     static let resultRowInsets = EdgeInsets(top: 11, leading: 20, bottom: 11, trailing: 20)
 
     /// `sender`: the account the chat sends from now (the one chosen here before, else its default);
