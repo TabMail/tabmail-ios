@@ -7549,6 +7549,168 @@
    ]
   },
   {
+   "name": "a code beside a code-shaped word too long to join it is found alone",
+   "input": "Your code is 482193 X1Y2",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      13,
+      19
+     ],
+     "evidence": [
+      5,
+      19
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "two mixed codes side by side are each hidden",
+   "input": "Verification code: ABCD1234 EFGH5678",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      19,
+      27
+     ],
+     "evidence": [
+      13,
+      27
+     ],
+     "original": "ABCD1234",
+     "site": null,
+     "spread": "ABCD1234"
+    },
+    {
+     "kind": "CODE",
+     "span": [
+      28,
+      36
+     ],
+     "evidence": [
+      13,
+      36
+     ],
+     "original": "EFGH5678",
+     "site": null,
+     "spread": "EFGH5678"
+    }
+   ]
+  },
+  {
+   "name": "two numbers too long together are each hidden near a cue (accepted over-hide)",
+   "input": "Code: 12345 67890",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      6,
+      11
+     ],
+     "evidence": [
+      0,
+      11
+     ],
+     "original": "12345",
+     "site": null,
+     "spread": "12345"
+    },
+    {
+     "kind": "CODE",
+     "span": [
+      12,
+      17
+     ],
+     "evidence": [
+      0,
+      17
+     ],
+     "original": "67890",
+     "site": null,
+     "spread": "67890"
+    }
+   ]
+  },
+  {
+   "name": "a short number beside a long one is hidden near a cue (accepted over-hide)",
+   "input": "Your code is 123456789 4821",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      23,
+      27
+     ],
+     "evidence": [
+      5,
+      27
+     ],
+     "original": "4821",
+     "site": null,
+     "spread": "4821"
+    }
+   ]
+  },
+  {
+   "name": "a number beside a year is hidden near a cue (accepted over-hide)",
+   "input": "Code: 2024 482193",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      11,
+      17
+     ],
+     "evidence": [
+      0,
+      17
+     ],
+     "original": "482193",
+     "site": null,
+     "spread": "482193"
+    }
+   ]
+  },
+  {
+   "name": "hyphenated numbers too long together are each hidden near a cue (accepted over-hide)",
+   "input": "Code 4821-930215",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      5,
+      9
+     ],
+     "evidence": [
+      0,
+      9
+     ],
+     "original": "4821",
+     "site": null,
+     "spread": "4821"
+    },
+    {
+     "kind": "CODE",
+     "span": [
+      10,
+      16
+     ],
+     "evidence": [
+      0,
+      16
+     ],
+     "original": "930215",
+     "site": null,
+     "spread": "930215"
+    }
+   ]
+  },
+  {
    "name": "a hyphenated word beside a cue stays",
    "input": "Your PIN works for WI-FI access",
    "detections": []

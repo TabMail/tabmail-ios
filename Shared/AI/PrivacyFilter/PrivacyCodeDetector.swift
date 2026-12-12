@@ -46,7 +46,7 @@ struct PrivacyCodeDetector {
             index = end
         }
         // Chains: pieces joined by exactly one split character (see `joins`). A chain of three or more is a longer
-        // number (a card, a date) and holds no code.
+        // number (a card, a date) and holds no code; a pair that fails together is tried piece by piece.
         var found: [(span: Range<Int>, evidence: Range<Int>)] = []
         let longestCue = cues.map(\.count).max() ?? 0
         // Which units are in a cue; each unit is marked once, so overlapping cues stay linear.
@@ -60,8 +60,17 @@ struct PrivacyCodeDetector {
         while first < pieces.count {
             var last = first
             while last + 1 < pieces.count, joins(pieces[last], pieces[last + 1], in: units, cues: inCue) { last += 1 }
-            if last - first < 2, let match = candidate(Array(pieces[first...last]), in: units, cues: cues, longestCue: longestCue, blocked: blocked) {
-                found.append(match)
+            if last - first < 2 {
+                let chain = Array(pieces[first...last])
+                if let match = candidate(chain, in: units, cues: cues, longestCue: longestCue, blocked: blocked) {
+                    found.append(match)
+                } else if chain.count == 2 {
+                    // A pair that is no code together may be a code beside another piece (`482193 X1Y2`), so each is
+                    // tried alone; this also hides a number beside one (`12345 67890` near a cue), the safer miss.
+                    for piece in chain {
+                        if let match = candidate([piece], in: units, cues: cues, longestCue: longestCue, blocked: blocked) { found.append(match) }
+                    }
+                }
             }
             first = last + 1
         }
