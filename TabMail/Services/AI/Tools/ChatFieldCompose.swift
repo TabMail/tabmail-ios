@@ -43,7 +43,8 @@ struct ChatFieldCompose: Sendable {
     enum Written: Equatable {
         /// The compose card opened and closed unsent.
         case done(String)
-        /// The compose card's Discard: the email is not wanted.
+        /// The compose card's Discard, or its Save as a draft: the card is done with the email, and
+        /// the field's words are not handed back.
         case discarded(String)
         /// The compose card sent the email. The card reports it before it closes, so a field whose
         /// words the card owns empties them at once (`DynamicIslandChat.composeNewEmailFromField`).
@@ -68,7 +69,7 @@ struct ChatFieldCompose: Sendable {
             case .failed: .nothing(outcome.describeForLLM)
             case .sent: .sent(outcome.describeForLLM)
             case .cancelled: .done(outcome.describeForLLM)
-            case .discarded: .discarded(outcome.describeForLLM)
+            case .discarded, .savedDraft: .discarded(outcome.describeForLLM)
             }
         }
     }

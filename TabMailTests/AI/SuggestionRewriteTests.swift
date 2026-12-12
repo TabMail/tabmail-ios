@@ -1055,8 +1055,9 @@ struct FieldReplyCardWordsTests {
         #expect(nextWords == sent, "the next app run: \(nextWords)")
     }
 
-    @Test("The field's reply card's Discard, then the answer: the sent words are dropped, as a send drops them, never handed back")
-    func discardedCardThenAnswer() async throws {
+    @Test("The field's reply card's Discard, or its Save as a draft, then the answer: the sent words are dropped, as a send drops them, never handed back",
+          arguments: [ComposeOutcome.discarded, .savedDraft])
+    func discardedCardThenAnswer(_ closing: ComposeOutcome) async throws {
         let routes = SuggestionRewriteRouteTests()
         let fixture = try await routes.fixture()
         let shownEmail = fixture.header
@@ -1080,11 +1081,11 @@ struct FieldReplyCardWordsTests {
         let task = Task { @MainActor in await compose.reply(sent, invocation: invocation) }
         let request = try #require(await routes.waitForCard(fixture.router), "control: the reply card opened")
         #expect(store.fill(for: key).composing, "control: the field's own reply card owns the send")
-        // Discard, then the `.cancelled` the card's disappearance reports, which changes nothing.
-        request.onOutcome(.discarded)
+        // Discard or Save, then the `.cancelled` the card's disappearance reports, which changes nothing.
+        request.onOutcome(closing)
         request.onOutcome(.cancelled)
         let written = await task.value
-        #expect(written == .discarded(ComposeOutcome.discarded.describeForLLM), "the request hears the Discard: \(written)")
+        #expect(written == .discarded(closing.describeForLLM), "the request hears how the card closed: \(written)")
 
         store.apply(.answered, to: key)
         let fill = store.fill(for: key)

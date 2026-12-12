@@ -3390,6 +3390,10 @@ struct ComposeView: View {
                     draftId: draftId, accountId: rowAccountId)
             },
             dismiss: {
+                // A chat whose card this is goes on without what it handed the card, now kept in this
+                // draft (`ChatNewThreadView`); the `.cancelled` that `.onDisappear` reports next is
+                // then a no-op (`tryResolve`).
+                onAgentOutcome?(.savedDraft)
                 dismiss()
             },
             onAdmissionFailure: {
