@@ -145,6 +145,14 @@ final class TabMailScreenshots: XCTestCase {
         firstMessage.tap()
         require(showing("Sarah Chen said: Can you confirm the Q1 budget"), timeout: 10, "the summary bubble")
         require(app.descendants(matching: .any)["chat.aiSuggestion"], timeout: 10, "the AI Suggestion")
+        // The user is never one of the chat's people: the header names the sender alone (with the
+        // user among them it read "Sarah Chen, alex"), and the reply from scene 06 goes to her only.
+        let names = app.buttons["chatHeaderNames"]
+        require(names, timeout: 5, "the chat header's names")
+        XCTAssertTrue(names.label.hasPrefix("Sarah Chen") && !names.label.contains(","),
+                      "the header names the sender alone, not the user: \(names.label)")
+        // The first-open AI summaries notice would cover the chat.
+        XCTAssertFalse(app.buttons["Report a concern"].exists, "the AI summaries notice is not up")
         Thread.sleep(forTimeInterval: 3)
         snapshot("04_MessageDetail")
 
