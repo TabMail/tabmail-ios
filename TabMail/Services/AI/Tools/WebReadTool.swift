@@ -90,23 +90,90 @@ struct WebReadTool: AgentTool, Sendable {
 
     // MARK: - HTML Text Extraction
 
+    /// Drops every `<tag ...>...</tag>` block the way the pattern `<tag\b[^>]*>.*?</tag>` (case-insensitive, ASCII
+    /// spelling) does, in one forward pass. An opener with no `>` after it, or no closing tag after that `>`, ends the
+    /// pass: no later opener can have one either. The pattern scanned to the end of the page again from each such
+    /// opener, so a page of unclosed openers took time that grew with the square of its size.
+    static func removeBlocks(_ tag: String, from units: [UInt16]) -> [UInt16] {
+        let opener = Array("<\(tag)".utf16), closer = Array("</\(tag)>".utf16)
+        var result: [UInt16] = []
+        result.reserveCapacity(units.count)
+        var copied = 0, from = 0
+        while let open = firstIndex(of: opener, in: units, from: from) {
+            let nameEnd = open + opener.count
+            // `\b`: the name ends here (`<navbar>` is not a `<nav>` block).
+            if nameEnd < units.count, isWordCharacter(units, at: nameEnd) {
+                from = open + 1
+                continue
+            }
+            guard let close = units[nameEnd...].firstIndex(of: UInt16(UInt8(ascii: ">"))),
+                  let end = firstIndex(of: closer, in: units, from: close + 1) else { break }
+            result += units[copied..<open]
+            copied = end + closer.count
+            from = copied
+        }
+        result += units[copied...]
+        return result
+    }
+
+    /// The first index at or after `start` where `needle` (lower-case ASCII) occurs in `units`, ASCII letters compared
+    /// without case.
+    private static func firstIndex(of needle: [UInt16], in units: [UInt16], from start: Int) -> Int? {
+        var index = start
+        while index + needle.count <= units.count {
+            var matched = 0
+            while matched < needle.count {
+                let unit = units[index + matched]
+                let lower = (0x41...0x5A).contains(unit) ? unit | 0x20 : unit
+                if lower != needle[matched] { break }
+                matched += 1
+            }
+            if matched == needle.count { return index }
+            index += 1
+        }
+        return nil
+    }
+
+    /// Whether the scalar at `index` is a word character of the pattern's `\b` (ICU's `\w`): alphabetic, a mark, a
+    /// decimal digit, connector punctuation or a zero-width joiner or non-joiner.
+    private static func isWordCharacter(_ units: [UInt16], at index: Int) -> Bool {
+        var iterator = units[index...].makeIterator()
+        var decoder = UTF16()
+        guard case .scalarValue(let scalar) = decoder.decode(&iterator) else { return false }
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation:
+            return true
+        default:
+            return scalar.properties.isAlphabetic || scalar.value == 0x200C || scalar.value == 0x200D
+        }
+    }
+
+    /// `text` with each match of `regex` replaced by `replacement` of its first group, or kept where that is nil,
+    /// built in one forward pass (rebuilding the whole string per match took time that grew with the square of the
+    /// page size).
+    private static func replacingMatches(of regex: NSRegularExpression, in text: String, _ replacement: (String) -> String?) -> String {
+        let source = text as NSString
+        var result = ""
+        var copied = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            guard let replaced = replacement(source.substring(with: match.range(at: 1))) else { continue }
+            result += source.substring(with: NSRange(location: copied, length: match.range.location - copied))
+            result += replaced
+            copied = NSMaxRange(match.range)
+        }
+        result += source.substring(from: copied)
+        return result
+    }
+
     /// Strip HTML tags and extract readable text. Matches TB's `extractTextFromHTML`.
     static func extractTextFromHTML(_ html: String) -> String {
-        var text = html
-
         // Remove script/style/nav/footer/header/aside/iframe/noscript blocks
-        let tagsToRemove = ["script", "style", "nav", "footer", "header", "aside", "iframe", "noscript"]
-        for tag in tagsToRemove {
-            // Pattern: <tag ...>...</tag> (non-greedy, case-insensitive)
-            if let regex = try? NSRegularExpression(
-                pattern: "<\(tag)\\b[^>]*>.*?</\(tag)>",
-                options: [.caseInsensitive, .dotMatchesLineSeparators]
-            ) {
-                text = regex.stringByReplacingMatches(
-                    in: text, range: NSRange(text.startIndex..., in: text), withTemplate: ""
-                )
-            }
+        var units = Array(html.utf16)
+        for tag in ["script", "style", "nav", "footer", "header", "aside", "iframe", "noscript"] {
+            units = removeBlocks(tag, from: units)
         }
+        // Each cut is at an ASCII `<` or after an ASCII `>`, so no surrogate pair is split.
+        var text = String(decoding: units, as: UTF16.self)
 
         // Replace <br>, <br/>, <p>, <div>, <li>, <tr> with newlines
         if let brRegex = try? NSRegularExpression(pattern: "<br\\s*/?>|</p>|</div>|</li>|</tr>", options: .caseInsensitive) {
@@ -115,10 +182,12 @@ struct WebReadTool: AgentTool, Sendable {
             )
         }
 
-        // Strip remaining HTML tags
-        if let tagRegex = try? NSRegularExpression(pattern: "<[^>]+>", options: []) {
+        // Strip remaining HTML tags. Only up to the last `>`: a `<` after it has no `>` to end a tag, and the pattern
+        // would scan to the end of the page again from each one.
+        let lastClose = (text as NSString).range(of: ">", options: [.backwards, .literal])
+        if lastClose.location != NSNotFound, let tagRegex = try? NSRegularExpression(pattern: "<[^>]+>", options: []) {
             text = tagRegex.stringByReplacingMatches(
-                in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " "
+                in: text, range: NSRange(location: 0, length: NSMaxRange(lastClose)), withTemplate: " "
             )
         }
 
@@ -134,23 +203,13 @@ struct WebReadTool: AgentTool, Sendable {
 
         // Decode numeric HTML entities (&#NNN; and &#xHHH;)
         if let numericRegex = try? NSRegularExpression(pattern: "&#(\\d+);") {
-            let nsText = text as NSString
-            let matches = numericRegex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
-            for match in matches.reversed() {
-                let codeStr = nsText.substring(with: match.range(at: 1))
-                if let code = UInt32(codeStr), let scalar = Unicode.Scalar(code) {
-                    text = (text as NSString).replacingCharacters(in: match.range, with: String(scalar))
-                }
+            text = replacingMatches(of: numericRegex, in: text) { digits in
+                UInt32(digits).flatMap(Unicode.Scalar.init).map { String($0) }
             }
         }
         if let hexRegex = try? NSRegularExpression(pattern: "&#x([0-9a-fA-F]+);") {
-            let nsText = text as NSString
-            let matches = hexRegex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
-            for match in matches.reversed() {
-                let codeStr = nsText.substring(with: match.range(at: 1))
-                if let code = UInt32(codeStr, radix: 16), let scalar = Unicode.Scalar(code) {
-                    text = (text as NSString).replacingCharacters(in: match.range, with: String(scalar))
-                }
+            text = replacingMatches(of: hexRegex, in: text) { digits in
+                UInt32(digits, radix: 16).flatMap(Unicode.Scalar.init).map { String($0) }
             }
         }
 
