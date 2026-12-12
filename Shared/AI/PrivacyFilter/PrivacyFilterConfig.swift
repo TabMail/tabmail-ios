@@ -61,6 +61,28 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let nonceAlphabet: String
     }
 
+    /// What a tool call the model wrote with placeholders may receive (`PrivacyToolCall`), by tool name. The names
+    /// and argument names are the backend's tool schemas, shared by every app.
+    struct ToolCalls: Decodable, Equatable {
+        /// Arguments a tool opens on the device as a link: one holding a placeholder refuses the call, never restored.
+        let deviceURLArguments: [String: [String]]
+        /// Arguments that name one thing a tool sends to a third party (a marketplace template id): one holding a
+        /// placeholder refuses the call.
+        let nameArguments: [String: [String]]
+        /// Free-text arguments a tool forwards to a third party: sent in the form the model wrote, while a use on
+        /// the device reads the restored value.
+        let modelFormArguments: [String: [String]]
+        /// The tool result of each refusal; none repeats the argument.
+        let results: Results
+
+        struct Results: Decodable, Equatable {
+            let undecodable: String
+            let privateLink: String
+            let privateName: String
+            let unavailable: String
+        }
+    }
+
     struct Deletion: Decodable, Equatable {
         /// Closed code-point ranges deleted from every text before detection: the characters the backend deletes
         /// before the model.
@@ -205,6 +227,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     let site: Site
     let context: Context
     let toolRound: ToolRound
+    let toolCalls: ToolCalls
     let deletion: Deletion
     let detection: Detection
 
@@ -248,6 +271,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if tag.maximumDraws < 1 { return "tag maximum draws" }
         if context.maximumEntries < 1 || context.maximumBytes < 1 { return "context bound" }
         if let problem = toolRoundProblem { return problem }
+        if let problem = toolCallsProblem { return problem }
         if kinds.isEmpty || Set(kinds).count != kinds.count { return "kinds" }
         // Per scalar, not per Character: `B` + U+0301 is one Character that a Character range would accept.
         let upper = UInt32(UInt8(ascii: "A"))...UInt32(UInt8(ascii: "Z"))
@@ -339,6 +363,21 @@ struct PrivacyFilterConfig: Decodable, Equatable {
             || password.lettersOnlyMinimum < password.minimumLength || password.maximumLength < password.lettersOnlyMinimum
             || password.maximumLength > ceiling || password.blankLinesBeforeValue < 0
             || password.blankLinesBeforeValue > password.maximumLength { return "password lengths" }
+        return nil
+    }
+
+    /// A tool-call rule with an empty name or argument list would silently stop guarding that tool, and an empty
+    /// result would send the model nothing to read.
+    private var toolCallsProblem: String? {
+        for rule in [toolCalls.deviceURLArguments, toolCalls.nameArguments, toolCalls.modelFormArguments] {
+            if rule.isEmpty || rule.contains(where: { $0.key.isEmpty || $0.value.isEmpty || $0.value.contains(where: \.isEmpty) }) {
+                return "tool call arguments"
+            }
+        }
+        let results = toolCalls.results
+        if [results.undecodable, results.privateLink, results.privateName, results.unavailable].contains(where: {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) { return "tool call results" }
         return nil
     }
 
