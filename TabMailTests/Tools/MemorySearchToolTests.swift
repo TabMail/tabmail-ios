@@ -133,18 +133,20 @@ struct MemorySearchToolTests {
     }
 
     /// With no snippet the turn is cut at the snippet size; the cut falls inside a code, which is not sent in part.
+    /// The cut leaves three of its digits, too few to be a code on their own, so only the cut's own care withholds them.
     @Test("A turn with no snippet is cut without sending part of a value")
     func fallbackCutKeepsAValueWhole() async throws {
         let (memPool, memDir) = try await installMemoryIndex()
         defer { Task { await cleanupMemoryIndex(pool: memPool, dir: memDir) } }
-        let lead = String(repeating: "lorem ", count: 65)
-        #expect(lead.utf16.count + "code 48219".utf16.count == SearchConfig.memorySnippetMaxLength,
-                "control: the cut falls inside the code")
+        let lead = String(repeating: "lorem ", count: 65) + "a "
+        #expect(lead.utf16.count + "code 482".utf16.count == SearchConfig.memorySnippetMaxLength,
+                "control: the cut falls inside the code, after three of its digits")
         await MemoryIndex.shared.indexTurn(chatHistoryId: "cut", sessionId: "s1", role: "user",
                                            dateMs: Int64(Date().timeIntervalSince1970 * 1000) - 60_000,
                                            text: lead + "code 482193 and the rest of the turn.")
         let result = try await PrivacyToolHarness.output(of: try makeTool(), arguments: [:])
         #expect(result.contains("lorem lorem"), "control: the turn is listed")
+        #expect(!result.contains("code 482"))
         #expect(!result.contains("4821"))
     }
 
