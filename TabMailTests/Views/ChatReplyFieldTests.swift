@@ -769,6 +769,10 @@ struct ChatReplyFieldTests {
         // ADR-IOS-114 decision 10 (amended 2026-11-26): the words are the user's own message, written
         // by the compose text request, never an edit of the AI Suggestion and never the agent's tool.
         #expect(Self.count("runFieldCompose(fieldReply: send.fieldReply, fieldWordsKey: fieldWordsKey) { invocation in await ChatFieldCompose().reply(text, invocation: invocation) }", in: compose) == 1)
+        // The reply card's Discard empties the field as its Send does: the words are answered, never
+        // the user's again with a "not written" note.
+        #expect(Self.count("case .done?, .discarded?, .sent?: ChatFieldWords.shared.apply(.answered, to: fieldWordsKey)", in: compose) == 1,
+                "a discarded reply card completes the field's words")
         let newEmail = try Self.body(of: "private func composeNewEmailFromField(_ text: String, _ write: ChatNewEmailField.Write) {", in: text)
         #expect(Self.count("sendAgentChat", in: newEmail) == 0 && Self.count("sendChatMessage", in: newEmail) == 0)
         #expect(Self.count("runFieldCompose(fieldReply: nil, fieldWordsKey: nil) { invocation in await ChatFieldCompose().newEmail(text, to: to, subject: write.subject, invocation: invocation) }", in: newEmail) == 1)
