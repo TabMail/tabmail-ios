@@ -45,8 +45,9 @@ final class InboxViewModel {
 
     /// Test-only interleaving seam: fires in `reloadMessages` after the full read and
     /// immediately before its synchronous diff, with no suspension in between, so a test can
-    /// change what the view observes in the same main-actor turn as the diff (ios#1935).
-    static var beforeReloadDiffForTesting: (@MainActor () -> Void)?
+    /// change what the view observes in the same main-actor turn as the diff (ios#1935). It gets
+    /// the reloading model, so a test can read the list a hosted view holds.
+    static var beforeReloadDiffForTesting: (@MainActor (InboxViewModel) -> Void)?
 
     /// Test-only interleaving seams around `flushAIBatch`'s by-id read: the
     /// first fires after its stamp is taken and before the read, the second
@@ -1222,7 +1223,7 @@ final class InboxViewModel {
         }
 
         #if DEBUG
-        Self.beforeReloadDiffForTesting?()
+        Self.beforeReloadDiffForTesting?(self)
         #endif
         let tDiff = CFAbsoluteTimeGetCurrent()
         if animated {

@@ -83,33 +83,34 @@ struct InboxFolderChangeDuringReloadTests {
         // The three oldest rows leave; the reload that removes them runs its diff right after the
         // sidebar's folder set changes in the same main-actor turn.
         let leaving = Array(ids.suffix(3))
+        let staying = Array(ids.prefix(3))
+        // Let the appear's own reload settle, so every diff the seam sees reads after the delete.
+        try await Task.sleep(for: .seconds(1))
         _ = try await pool.write { db in try MessageHeader.deleteAll(db, keys: leaving) }
-        let seam = SeamFired()
-        InboxViewModel.beforeReloadDiffForTesting = {
-            guard !seam.fired else { return }
-            seam.fired = true
+        let left = try await pool.read { db in try MessageHeader.filter(keys: leaving).fetchCount(db) }
+        try #require(left == 0, "control: the three oldest rows left the database")
+        let seam = Seam()
+        InboxViewModel.beforeReloadDiffForTesting = { vm in
+            seam.diffs += 1
+            guard seam.vm == nil else { return }
+            seam.vm = vm
             store.folders = []
         }
         NotificationCenter.default.post(name: .inboxDataDidChange, object: nil,
                                         userInfo: [Notification.Name.inboxReloadImmediateKey: true])
-        try await waitUntil { seam.fired && !subjects.suffix(3).contains { shown().contains($0) } }
-        InboxViewModel.beforeReloadDiffForTesting = nil
-        #expect(seam.fired, "control: the reload reached its diff")
-        for subject in subjects.prefix(3) {
-            #expect(shown().contains(subject), "the diff kept \(subject)")
-        }
-        for subject in subjects.suffix(3) {
-            #expect(!shown().contains(subject), "the diff removed \(subject)")
-        }
+        func listed() -> [String] { seam.vm?.loadedMessages.map(\.id) ?? [] }
+        try await waitUntil { seam.vm != nil && listed() == staying }
+        let vm = try #require(seam.vm, "control: the reload reached its diff")
+        #expect(listed() == staying, "the diff is applied whole: the three newest rows, in order: \(listed())")
 
-        // The database still holds the folder: the next reload shows its rows, whatever the sidebar holds.
+        // The database still holds the folder: the next reload keeps its rows, whatever the sidebar holds.
+        let diffsBefore = seam.diffs
         NotificationCenter.default.post(name: .inboxDataDidChange, object: nil,
                                         userInfo: [Notification.Name.inboxReloadImmediateKey: true])
-        try await Task.sleep(for: .milliseconds(500))
-        try await waitUntil { subjects.prefix(3).allSatisfy { shown().contains($0) } }
-        for subject in subjects.prefix(3) {
-            #expect(shown().contains(subject), "after the next reload the list still shows \(subject): its folder is the database's")
-        }
+        try await waitUntil { seam.diffs > diffsBefore }
+        #expect(seam.diffs > diffsBefore, "control: the next reload reached its diff")
+        #expect(vm.folders.map(\.id) == [folder.id], "the list's folders are the database's, not the sidebar's: \(vm.folders.map(\.id))")
+        #expect(listed() == staying, "after the next reload the list still shows its folder's rows: \(listed())")
 
         // A folder the database gains reaches the list through the folder observation alone.
         // The folder and its row land in one write, so the folder's arrival alone must bring the row.
@@ -117,16 +118,20 @@ struct InboxFolderChangeDuringReloadTests {
         let otherSubject = "Folder change other account row"
         let otherRow = Self.mail(otherSubject, messageId: "fcr-other", account: Self.otherAccount, date: Date())
         try await pool.write { db in
-            var otherFolder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: Self.otherAccount)
+            let otherFolder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: Self.otherAccount)
             try otherFolder.insertWithListingCounters(db)
             try otherRow.insert(db)
         }
-        try await waitUntil { shown().contains(otherSubject) }
-        #expect(shown().contains(otherSubject), "the new account's inbox reaches the unified inbox")
+        try await waitUntil { listed().contains(otherRow.id) }
+        #expect(listed().contains(otherRow.id), "the new account's inbox reaches the unified inbox: \(listed())")
+        #expect(Set(vm.folders.map(\.accountId)) == [Self.account, Self.otherAccount], "the list's folders gained the new account's inbox")
         await AccountManager.shared.awaitWriteQueueDrain()
     }
 
-    private final class SeamFired { var fired = false }
+    private final class Seam {
+        var vm: InboxViewModel?
+        var diffs = 0
+    }
 
     private static func insertMail(_ subject: String, messageId: String, account: String, date: Date, pool: DatabasePool) async throws -> String {
         let row = mail(subject, messageId: messageId, account: account, date: date)
