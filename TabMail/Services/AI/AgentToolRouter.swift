@@ -13,6 +13,8 @@ import SwiftUI
 enum ComposeOutcome: Sendable {
     case sent
     case cancelled
+    /// The user chose the compose's Discard: the email is not wanted, unlike a plain close.
+    case discarded
     case failed(String)
 }
 
@@ -24,6 +26,7 @@ extension ComposeOutcome {
         switch self {
         case .sent:               return "Email sent successfully."
         case .cancelled:          return "User closed the compose window without sending."
+        case .discarded:          return "User discarded the email."
         case .failed(let reason): return "Failed: \(reason)"
         }
     }

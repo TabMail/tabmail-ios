@@ -351,6 +351,10 @@ struct ChatFieldComposeTests {
         #expect(ChatFieldCompose.Written.card(refusal) == .nothing(refusal.describeForLLM), "refused before it showed: nothing written")
         #expect(ChatFieldCompose.Written.card(.sent) == .sent(ComposeOutcome.sent.describeForLLM))
         #expect(ChatFieldCompose.Written.card(.cancelled) == .done(ComposeOutcome.cancelled.describeForLLM))
+        // The card's Discard is its own outcome, never a plain close: a new email's chat empties its
+        // field for it (`DynamicIslandChat.composeNewEmailFromField`).
+        #expect(ChatFieldCompose.Written.card(.discarded) == .discarded(ComposeOutcome.discarded.describeForLLM))
+        #expect(ComposeOutcome.discarded.describeForLLM != ComposeOutcome.cancelled.describeForLLM)
     }
 
     // MARK: - Who the card goes to

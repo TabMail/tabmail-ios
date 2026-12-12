@@ -3407,6 +3407,9 @@ struct ComposeView: View {
         case .refused(let message):
             sendError = message
         case .dismiss:
+            // A chat whose card this is drops what it handed the card (`ChatNewThreadView`); the
+            // `.cancelled` that `.onDisappear` reports next is then a no-op (`tryResolve`).
+            onAgentOutcome?(.discarded)
             dismiss()
         }
     }

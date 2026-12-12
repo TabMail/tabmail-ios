@@ -29,6 +29,10 @@ struct ChatFieldCompose: Sendable {
 
     /// The production request: the chat's one AI service, the one the card's edits use.
     static let chatComposeText: ComposeText = { mode, words, subject, context in
+        #if DEBUG
+        // The chat swipe UI tests' new email writes here, with no backend (`ChatSwipeTestScene`).
+        if let written = ChatSwipeTestScene.writtenEmail(saying: words) { return written }
+        #endif
         let aiService = await MainActor.run { ChatPillState.shared.aiService }
         return try await aiService.performComposeText(mode, userText: words, subject: subject, context: context)
     }
@@ -39,6 +43,8 @@ struct ChatFieldCompose: Sendable {
     enum Written: Equatable {
         /// The compose card opened and closed unsent.
         case done(String)
+        /// The compose card's Discard: the email is not wanted.
+        case discarded(String)
         /// The compose card sent the email. The card reports it before it closes, so a field whose
         /// words the card owns empties them at once (`DynamicIslandChat.composeNewEmailFromField`).
         case sent(String)
@@ -47,7 +53,7 @@ struct ChatFieldCompose: Sendable {
 
         var text: String {
             switch self {
-            case .done(let text), .sent(let text), .nothing(let text): text
+            case .done(let text), .discarded(let text), .sent(let text), .nothing(let text): text
             }
         }
 
@@ -62,6 +68,7 @@ struct ChatFieldCompose: Sendable {
             case .failed: .nothing(outcome.describeForLLM)
             case .sent: .sent(outcome.describeForLLM)
             case .cancelled: .done(outcome.describeForLLM)
+            case .discarded: .discarded(outcome.describeForLLM)
             }
         }
     }

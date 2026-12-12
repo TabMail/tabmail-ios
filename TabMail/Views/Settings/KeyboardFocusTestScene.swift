@@ -26,6 +26,8 @@ import SwiftUI
 ///   already has the keyboard (the tap lands on the field's internal subviews), and a `TextEditor`;
 ///   also for selecting a word and Copy/Paste from the edit menu in each, and an empty area below
 ///   them for a tap outside every input.
+/// - `--keyboard-focus-add-recipient`: a button opening a new email's "Add recipient" sheet
+///   (`ChatReplyToSheet`), whose search lists the fixture's one contact for anything typed.
 /// Each screen also has an "Other field" that can hold the keyboard first.
 struct KeyboardFocusTestScene: View {
     static let templateId = "keyboard-focus-fixture-template"
@@ -54,11 +56,13 @@ struct KeyboardFocusTestScene: View {
     /// The text editor's height, so it has room to tap and select in.
     static let textEditorHeight: CGFloat = 120
     static let emptyAreaIdentifier = "keyboardFocusEmptyArea"
+    /// The people Done handed back from the "Add recipient" sheet.
+    static let pickedIdentifier = "keyboardFocusPicked"
     /// Height of the plain empty area below the fields, the target of a tap outside every input.
     static let emptyAreaHeight: CGFloat = 80
 
     private enum Mode {
-        case template, chip, bullet, search, fork, caret, covered
+        case template, chip, bullet, search, fork, caret, covered, addRecipient
     }
 
     private let mode: Mode = {
@@ -69,6 +73,7 @@ struct KeyboardFocusTestScene: View {
         if arguments.contains("--keyboard-focus-fork") { return .fork }
         if arguments.contains("--keyboard-focus-caret") { return .caret }
         if arguments.contains("--keyboard-focus-covered") { return .covered }
+        if arguments.contains("--keyboard-focus-add-recipient") { return .addRecipient }
         return .template
     }()
 
@@ -86,6 +91,8 @@ struct KeyboardFocusTestScene: View {
         .filling(to: RecipientEntry(KeyboardFocusTestScene.manyRecipients))
     @State private var revealedChipKey: String?
     @State private var showSearch = false
+    @State private var showAddRecipient = false
+    @State private var addedPeople: [ChatThread.Person] = []
     @State private var chatExpanded = false
 
     var body: some View {
@@ -178,6 +185,20 @@ struct KeyboardFocusTestScene: View {
                     .padding()
                     .environment(\.hasTabMailSession, true)
                     .dismissKeyboardOnTap()
+                case .addRecipient:
+                    VStack(spacing: 16) {
+                        Button(ChatReplyToSheet.addRecipientTitle) { showAddRecipient = true }
+                        Text("Picked: \(addedPeople.map(\.address).joined(separator: ", "))")
+                            .accessibilityIdentifier(Self.pickedIdentifier)
+                        Spacer()
+                    }
+                    .padding()
+                    .sheet(isPresented: $showAddRecipient) {
+                        ChatReplyToSheet(replyPeople: addedPeople, target: .replyAll,
+                                         searchContacts: { $0.isEmpty ? [] : [Self.suggestion] }) { done, _ in
+                            addedPeople = ChatNewDraft.people(after: done, current: addedPeople)
+                        }
+                    }
                 case .caret:
                     VStack(alignment: .leading, spacing: 16) {
                         TextField("Other field", text: $other)
@@ -208,7 +229,7 @@ struct KeyboardFocusTestScene: View {
             case .fork:
                 try? await Self.seedPastSession()
                 AISubscriptionGate.shared.openGate()
-            case .chip, .bullet, .search, .caret, .covered:
+            case .chip, .bullet, .search, .caret, .covered, .addRecipient:
                 break
             }
             ready = true

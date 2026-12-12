@@ -187,6 +187,45 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertTrue(field.exists && showsWords("Draft words", in: app), "the chat and its words are still there")
     }
 
+    /// Send, then the card's Discard: the email is dropped, so the field is empty, nothing is left to
+    /// save, and an edge swipe goes back (the field's words came back with nothing to save them but
+    /// Back, so the swipe stayed, and Back saved the discarded words as a draft).
+    func testNewEmailAfterTheCardsDiscardEdgeSwipeGoesBack() {
+        let app = launchIntoNewEmail(to: true)
+        sendThenDiscardTheCard("Words then discarded", in: app)
+        dragFromEdge(atY: app.frame.height * 0.45, in: app)
+        XCTAssertTrue(newEmailWentBack(app), "after the card's Discard, an edge swipe goes back")
+    }
+
+    func testNewEmailAfterTheCardsDiscardWholeScreenSwipeGoesBack() {
+        let app = launchIntoNewEmail(to: true)
+        sendThenDiscardTheCard("Words then discarded", in: app)
+        app.swipeRight(velocity: .fast)
+        XCTAssertTrue(newEmailWentBack(app), "after the card's Discard, a mid-screen swipe goes back")
+    }
+
+    /// The field's words sent, the card written from them closed with Discard; the field is then
+    /// empty, never the discarded words.
+    private func sendThenDiscardTheCard(_ words: String, in app: XCUIApplication) {
+        let field = newEmailField(app)
+        field.tap()
+        field.typeText(words)
+        let send = app.buttons["chatSend"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "control: Send shows")
+        send.tap()
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 15), "control: the card written from the words opened")
+        app.buttons["Close"].firstMatch.tap()
+        let prompt = app.alerts["Save Draft?"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5), "control: closing the written card asks to save")
+        prompt.buttons["Discard"].tap()
+        XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 5), "control: the card closed")
+        XCTAssertTrue(newEmailField(app).waitForExistence(timeout: 5), "control: the chat is back")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertFalse(app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value CONTAINS %@", words)).firstMatch.exists,
+                       "the discarded words are not back in the field")
+    }
+
     /// The same three in the inbox's host: a collapsed split view whose content column pushes the
     /// new email's chat, as the compose button does in the app.
     func testNewEmailInTheSplitViewWithNothingToSaveEdgeSwipeGoesBack() {
@@ -236,8 +275,9 @@ final class ChatSwipeUITests: XCTestCase {
         return app
     }
 
-    private func launchIntoNewEmail(inSplit: Bool = false) -> XCUIApplication {
-        let app = launchFixture(["--chat-swipe-new-email"] + (inSplit ? ["--chat-swipe-in-split"] : []))
+    private func launchIntoNewEmail(inSplit: Bool = false, to: Bool = false) -> XCUIApplication {
+        let app = launchFixture(["--chat-swipe-new-email"] + (inSplit ? ["--chat-swipe-in-split"] : [])
+                                + (to ? ["--chat-swipe-new-email-to"] : []))
         if inSplit {
             let inbox = app.descendants(matching: .any)["Fixture inbox"].firstMatch
             XCTAssertTrue(inbox.waitForExistence(timeout: 20), "control: the split view shows its sidebar first")

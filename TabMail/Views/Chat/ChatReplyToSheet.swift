@@ -63,6 +63,8 @@ struct ChatReplyToSheet: View {
     let accounts: [Account]
     /// The recent people, read as the sheet opens (`ChatRecentPeople`); nil: no Recent section.
     let recentPeople: (@MainActor () async -> [ChatThread.Person])?
+    /// The contacts matching what is typed; nil: the user's contacts (`ContactSearchService`).
+    let searchContacts: (@MainActor (String) -> [ContactResult])?
     let onDone: (ChatReplyTarget, Account?) -> Void
 
     @State private var choice: ChatReplyToChoice
@@ -89,10 +91,12 @@ struct ChatReplyToSheet: View {
     /// nil shows no From row.
     init(replyPeople: [ChatThread.Person], target: ChatReplyTarget, sender: Account? = nil, accounts: [Account] = [],
          recentPeople: (@MainActor () async -> [ChatThread.Person])? = nil,
+         searchContacts: (@MainActor (String) -> [ContactResult])? = nil,
          onDone: @escaping (ChatReplyTarget, Account?) -> Void) {
         self.replyPeople = replyPeople
         self.accounts = accounts
         self.recentPeople = recentPeople
+        self.searchContacts = searchContacts
         self.onDone = onDone
         self._choice = State(initialValue: ChatReplyToChoice(replyPeople: replyPeople, target: target))
         self._sender = State(initialValue: sender)
@@ -132,7 +136,7 @@ struct ChatReplyToSheet: View {
                         .keyboardType(.emailAddress)
                         .focused($queryFocused)
                         .onSubmit { addTyped() }
-                    ForEach(contactSearch.search(query)) { contact in
+                    ForEach(searchContacts?(query) ?? contactSearch.search(query)) { contact in
                         Button { pick(contact.email, name: contact.name) } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(contact.name.isEmpty ? contact.email : contact.name)
@@ -141,7 +145,13 @@ struct ChatReplyToSheet: View {
                                     Text(contact.email).font(.caption).foregroundStyle(Theme.textSecondary)
                                 }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
+                        // A result counts as the field it completes, as compose's suggestion list
+                        // does: the tap picks it with the keyboard kept, never closing the keyboard
+                        // first, which moved the list under the finger and lost the pick.
+                        .textInputBox()
                         .copyAddressMenu(AddressCopy.named(contact.name, address: contact.email))
                     }
                 }
@@ -177,7 +187,7 @@ struct ChatReplyToSheet: View {
             .task {
                 if let recentPeople { recent = await recentPeople() }
             }
-            .onAppear { contactSearch.requestAccess() }
+            .onAppear { if searchContacts == nil { contactSearch.requestAccess() } }
         }
         .dismissKeyboardOnTap()
         .presentationDetents([.medium, .large])
