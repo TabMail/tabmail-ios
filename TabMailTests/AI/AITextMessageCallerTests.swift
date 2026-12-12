@@ -397,6 +397,50 @@ struct AITextMessageCallerTests {
         }
     }
 
+    /// THE SYSTEM PROPERTY: the reply job reads its answer as JSON, so a hidden value holding a quote and a backslash
+    /// is stored exactly.
+    @Test("A reply holding a hidden value with a quote and a backslash is stored with the exact value")
+    func replyRestoresThroughItsReader() async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture(summarized: true, messageId: UUID().uuidString)
+            let http = FakeHTTP.Scenario()
+            let key = ContentKey(rawValue: fixture.header.id)
+            defer {
+                http.close(); fixture.close()
+                Task { try? await SearchIndex.shared.removeMessages(contentKeys: [key]) }
+            }
+            var local = fixture.header
+            local.headerComplete = true
+            local.bodyComplete = true
+            let seeded = local
+            try await fixture.pool.write { try seeded.update($0) }
+            try await SearchIndex.shared.removeMessages(contentKeys: [key])
+            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+                contentKey: key, headerId: seeded.id, messageId: seeded.messageId, subject: seeded.subject,
+                from: "\(seeded.from) <\(seeded.fromAddress)>", to: seeded.to,
+                dateMs: Int64(seeded.date.timeIntervalSince1970 * 1000))])
+            let password = PrivacyToolLoopTests.quotedPassword
+            try await SearchIndex.shared.updateBody(contentKey: key, body: "Password: \(password) for the budget.")
+
+            http.register(path: "/completions/chat", method: "POST") { request in
+                let placeholder = PrivacyToolLoopTests.firstPlaceholder(request.body)
+                let reply: [String: Any] = ["subject": "Re: Plans", "body": "Use \(placeholder)", "text_message": "Use it"]
+                let assistant = String(decoding: (try? JSONSerialization.data(withJSONObject: reply)) ?? Data(), as: UTF8.self)
+                return PrivacyToolLoopTests.stream(["assistant": assistant])
+            }
+            let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
+            let queue = ActiveAIQueue()
+            await queue.setDispatchSuppressedForTesting(true)
+            let job = ActiveAIQueue.AIJob(headerId: seeded.id, accountId: "acc1", jobType: .reply, windowExempt: true)
+
+            await queue.executeWholeJobForTesting(job, aiService: service)
+
+            let sent = String(decoding: http.recordedCalls().first?.body ?? Data(), as: UTF8.self)
+            #expect(!sent.contains("Tn3"), "control: the value was hidden in the request")
+            #expect(try fixture.row()?.cachedReply == "Use \(password)", "the exact value is stored")
+        }
+    }
+
     // MARK: - The "no content" summary
 
     /// The local "no content" summary replaces an earlier summary, and that summary's text

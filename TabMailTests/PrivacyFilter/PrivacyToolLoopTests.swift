@@ -808,6 +808,72 @@ struct PrivacyToolLoopTests {
         #expect(island.contains("privacy: try session.privacyScope(),"))
     }
 
+    // MARK: - 6. Each caller's reader, the earlier answers, the escaped forms, the marketplace call
+
+    static let quotedPassword = #"Qv8"Tn3\w2"#
+    static let escapedPassword = #"Qv8\"Tn3\\w2"#
+
+    @Test("An earlier answer is filtered whatever it starts with; a system prompt alias is sent as it is")
+    func earlierAnswerIsNeverAnAlias() throws {
+        let answer = CompletionsMessage(role: "assistant", content: "system_prompt_note \(Self.codeText)", vars: [:])
+        let sent = try Self.sessionLoop().first(Self.chatRequest("Thanks", history: [answer]))
+        #expect(sent.messages.count == 3)
+        guard sent.messages.count == 3 else { return }
+        #expect(sent.messages[0].content == "system_prompt_agent", "control: the system prompt alias is sent as it is")
+        let resent = sent.messages[1].content
+        #expect(resent.hasPrefix("system_prompt_note ") && !resent.contains(Self.code), "the earlier answer is filtered: \(resent)")
+        #expect(!Self.placeholders(in: resent).isEmpty)
+    }
+
+    @Test("A value a later round cues stops the round when an earlier text holds it JSON-escaped; with no such copy the round goes")
+    func escapedCopyInAnEarlierTextStopsTheRound() throws {
+        let loop = try Self.sessionLoop()
+        _ = try loop.first(Self.chatRequest(#"Earlier: {"note":"see "# + Self.escapedPassword + #" later"}"#))
+        #expect(throws: PrivacyFilterError.frozenPrefix) {
+            _ = try loop.round(outputs: ["Password: \(Self.quotedPassword)"], recorder: loop.recorder())
+        }
+        let control = try Self.sessionLoop()
+        _ = try control.first(Self.chatRequest("Earlier: nothing"))
+        let outputs = try control.round(outputs: ["Password: \(Self.quotedPassword)"], recorder: control.recorder())
+        #expect(outputs.count == 1 && outputs.first?.contains("Tn3") == false, "control: the round goes, the value hidden")
+    }
+
+    @Test("Compose text reads its answer as JSON: a value holding a quote and a backslash comes back exactly; only a request that hides one is flagged")
+    func composeTextRestoresThroughItsReader() async throws {
+        try await AITestSetting.with(aiOff: false) {
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            http.register(path: "/completions/chat", method: "POST") { request in
+                let words = (try? Self.messages(request.body).first?["user_text"] as? String) ?? ""
+                let placeholder = Self.placeholders(in: words).first ?? "none"
+                return Self.stream(["assistant": ComposeTextJSON.make(
+                    subject: "Re: Test", body: "Use \(placeholder)", textMessage: "Use it", changeCommand: "")])
+            }
+            let service = AIService(backendClient: Self.client(http), peerProbe: { _ in nil })
+            let context = ComposeTextRequestTests.followupContext()
+            let hidden = try #require(await service.performComposeText(
+                .followup, userText: "Password: \(Self.quotedPassword) please", subject: "Re: Test", context: context))
+            #expect(hidden.body == "Use \(Self.quotedPassword)", "the exact value: \(hidden.body)")
+            let plain = try await service.performComposeText(.followup, userText: "See you soon", subject: "Re: Test", context: context)
+            #expect(plain?.body == "Use none")
+            let calls = http.recordedCalls()
+            #expect(calls.count == 2)
+            guard calls.count == 2 else { return }
+            #expect(try Self.object(calls[0].body)["redacted_placeholders"] as? Bool == true)
+            #expect(try Self.object(calls[1].body)["redacted_placeholders"] as? Bool != true, "a single request with nothing hidden is not flagged")
+        }
+    }
+
+    @Test("The template search builds its marketplace query from the call's forwarded arguments and matches local templates on the restored query")
+    func templateSearchCallSite() throws {
+        let source = try String(contentsOfFile: Self.sourcePath("TabMail/Services/AI/Tools/TemplateSearchTool.swift"), encoding: .utf8)
+        let execute = try #require(source.components(
+            separatedBy: "func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {").last)
+        #expect(execute.contains("let params = Self.marketplaceQueryItems(arguments: arguments, invocation: invocation)"))
+        #expect(execute.contains(#"let query = TemplateToolHelpers.stringArg(arguments, "query")"#), "the local match reads the restored query")
+        #expect(!execute.contains("URLQueryItem("), "no marketplace parameter is built elsewhere")
+    }
+
     static func sourcePath(_ relative: String) -> String {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent(relative).path
