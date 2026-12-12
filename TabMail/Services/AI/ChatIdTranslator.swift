@@ -884,12 +884,14 @@ actor ChatIdTranslator {
         // identically to `event_id` for translation.
         // Every field name here holds a structure prefix of the privacy filter config (`structurePrefixes`; `event_id`
         // covers `new_series_event_id`), so no translated ID is read as a one-time code.
-        // A value never crosses a privacy-filter piece handle: the value class excludes the handle's opening delimiter
-        // (`toolRound.handleOpen` in the privacy filter config, U+E000; a test pins the two together). Without it, an
-        // output on one line whose text holds `contact_id: ` (an email subject) would match to its end and replace every
-        // later handle. With the `(?=\n|$)` look-ahead an ID that shares a line with a later handle is not translated;
-        // no tool that records pieces writes such a line.
-        let pattern = /(event_id|new_series_event_id|calendar_id|contact_id|addressbook_id):\s+([^\n\u{E000}]+?)(?=\n|$)/
+        // A value never crosses a privacy-filter piece handle: the value stops at the handle's opening delimiter
+        // (`toolRound.handleOpen` in the privacy filter config, U+E000; a test pins the two together), and a match that
+        // ends at a handle is left as it is (below). Without it, an output on one line whose text holds `contact_id: `
+        // (an email subject) would match to its end and replace every later handle. The value stops at the delimiter,
+        // rather than failing there, so the scan never retries from each field name or space before a handle: a
+        // hostile subject would make that take time that grows with the square of its length. So an ID that shares a
+        // line with a later handle is not translated; no tool that records pieces writes such a line.
+        let pattern = /(event_id|new_series_event_id|calendar_id|contact_id|addressbook_id):\s+([^\n\u{E000}]+?)(?=\n|\u{E000}|$)/
         let matches = Array(output.matches(of: pattern))
         guard !matches.isEmpty else { return output }
 
@@ -900,6 +902,7 @@ actor ChatIdTranslator {
         var translatedEventIds: [String: Int] = [:] // realId → numericId
         var result = output
         for match in matches.reversed() {
+            if output[match.range.upperBound...].unicodeScalars.first == "\u{E000}" { continue }
             let fieldName = String(match.1)
             let realId = String(match.2).trimmingCharacters(in: .whitespaces)
             guard !realId.isEmpty else { continue }

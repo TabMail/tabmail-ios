@@ -1210,6 +1210,21 @@ struct TranslatorPieceHandleTests {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("TabMail/Services/AI/ChatIdTranslator.swift"), encoding: .utf8)
-        #expect(source.contains(#"([^\n\u{E000}]+?)(?=\n|$)"#))
+        #expect(source.contains(#"([^\n\u{E000}]+?)(?=\n|\u{E000}|$)"#))
+    }
+
+    /// A hostile one-line output (a subject of a field name and thousands of spaces, then the field name repeated)
+    /// before a handle: the output stays as it is, and the scan stays linear (the value class alone, failing at the
+    /// handle, retried from every space and field name: seconds at this size).
+    @Test func aHostileSubjectBeforeAHandleConvertsInLinearTime() async throws {
+        let round = try Self.round()
+        let handle = round.cut("Snippet", limit: 40, keepingEnd: false)
+        let subject = "contact_id:" + String(repeating: " ", count: 20_000) + "x " + String(repeating: "contact_id: a ", count: 5_000)
+        let output = #"{"results":[{"subject":"\#(subject)","snippet":"\#(handle)"}]}"#
+        let translator = ChatIdTranslator.createIsolated()
+        var translated = ""
+        let elapsed = await ContinuousClock().measure { translated = await translator.processToolOutputForLLM(output) }
+        #expect(translated == output)
+        #expect(elapsed < .seconds(2), "\(elapsed)")
     }
 }
