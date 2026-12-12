@@ -134,17 +134,20 @@ struct WebReadTool: AgentTool, Sendable {
         return nil
     }
 
-    /// Whether the scalar at `index` is a word character of the pattern's `\b` (ICU's `\w`): alphabetic, a mark, a
-    /// decimal digit, connector punctuation or a zero-width joiner or non-joiner.
+    /// Whether the pattern's `\b` finds no word boundary before the scalar at `index`, as ICU decides it: never before
+    /// a combining or format character, and otherwise not before a word character (`\w`: alphabetic, a mark, a decimal
+    /// digit or connector punctuation).
     private static func isWordCharacter(_ units: [UInt16], at index: Int) -> Bool {
         var iterator = units[index...].makeIterator()
         var decoder = UTF16()
         guard case .scalarValue(let scalar) = decoder.decode(&iterator) else { return false }
-        switch scalar.properties.generalCategory {
+        let properties = scalar.properties
+        if properties.isGraphemeExtend || properties.generalCategory == .format { return true }
+        switch properties.generalCategory {
         case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation:
             return true
         default:
-            return scalar.properties.isAlphabetic || scalar.value == 0x200C || scalar.value == 0x200D
+            return properties.isAlphabetic
         }
     }
 

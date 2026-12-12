@@ -198,7 +198,7 @@ struct WebReadToolHTMLTests {
 // MARK: - Linear-time conversion
 
 /// The conversion gives exactly what the earlier regex-only conversion gave (kept below as the oracle), on fixed pages,
-/// edge cases and seeded random pages, and a hostile page converts in time linear in its size.
+/// edge cases and seeded random pages, and a page of unusual markup converts in time linear in its size.
 @Suite("WebReadTool HTML Text Extraction Cost")
 struct WebReadToolHTMLCostTests {
 
@@ -297,6 +297,9 @@ struct WebReadToolHTMLCostTests {
         "",
         ">>>",
         "<<<<<<",
+        // A format or combining character after a tag name: ICU's `\b` finds no boundary there, so no block.
+        "<nav\u{AD}>a</nav>b", "<script\u{200B}>c</script>d", "<style\u{FEFF}>e</style>f", "<nav\u{200D}>g</nav>h",
+        "<nav\u{200C}>i</nav>j", "<nav\u{20DD}>k</nav>l", "<nav\u{1D165}>m</nav>n", "<aside\u{E0020}>o</aside>p",
     ]
 
     @Test func fixedPagesMatchTheEarlierConversion() {
@@ -305,13 +308,20 @@ struct WebReadToolHTMLCostTests {
         }
     }
 
+    /// Browsers read tag names in ASCII only: a Unicode case variant (`<ſcript>`, which the earlier pattern's case
+    /// folding matched) is no block.
+    @Test func aNonASCIITagSpellingIsNoBlock() {
+        let text = WebReadTool.extractTextFromHTML("<\u{17F}cript>a</script>b")
+        #expect(text.contains("a") && text.contains("b"))
+    }
+
     /// Pages built from HTML fragments in random order, seeded so a failure reproduces. Tag names are spelled in ASCII:
     /// the earlier pattern also matched a Unicode case variant (`<ſcript>`), which no browser reads as a tag.
     @Test func randomPagesMatchTheEarlierConversion() {
         let fragments = ["<script", "<script>", "</script>", "<SCRIPT x>", "</Script>", "<style>", "</style>", "<nav", "<navbar>",
                          "</nav>", "<noscript>", "</noscript>", "<", ">", "</", "<br>", "<br/>", "<BR  />", "</p>", "<p>", "</div>",
                          "</li>", "</tr>", "<b>", "&amp;", "&lt;", "&#65;", "&#x42;", "&#x1F600;", "&#xD800;", "&#;", "a", "word",
-                         " ", "  ", "\t", "\n", "\r\n", "é", "😀", "\u{301}", "_", "1"]
+                         " ", "  ", "\t", "\n", "\r\n", "é", "😀", "\u{301}", "_", "1", "\u{AD}", "\u{200B}", "\u{200D}", "\u{20DD}"]
         var state: UInt64 = 0x9E37_79B9_7F4A_7C15
         func next() -> Int {
             state &+= 0x9E37_79B9_7F4A_7C15
@@ -332,9 +342,9 @@ struct WebReadToolHTMLCostTests {
         #expect(mismatches == 0)
     }
 
-    /// Hostile pages of 200,000 characters: unclosed block openers, unclosed angle brackets, numeric entities. The
-    /// earlier conversion took time that grew with the square of the size on each (seconds to minutes here).
-    @Test func hostilePagesConvertInLinearTime() {
+    /// Pages of 200,000 characters of unclosed block openers, unclosed angle brackets and numeric entities. The earlier
+    /// conversion took time that grew with the square of the size on each.
+    @Test func unusualPagesConvertInLinearTime() {
         let size = 200_000
         let shapes = [
             String(repeating: "<script ", count: size / 8),
