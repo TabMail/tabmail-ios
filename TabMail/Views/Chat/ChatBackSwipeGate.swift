@@ -130,7 +130,7 @@ struct ChatBackSwipeGate: UIViewRepresentable {
         /// UIKit's own delegate also answers a private question, asked before any of these, that
         /// refuses every touch while the system Back is hidden (seen on iOS 26): passed on, it kept
         /// both swipes from ever starting, and the gate was never asked (ios#1891).
-        private func ownAnswers(_ selector: Selector) -> Bool {
+        nonisolated private func ownAnswers(_ selector: Selector) -> Bool {
             guard let own, own.responds(to: selector), let declared = Self.declared else { return false }
             return protocol_getMethodDescription(declared, selector, false, true).name != nil
                 || protocol_getMethodDescription(declared, selector, true, true).name != nil
