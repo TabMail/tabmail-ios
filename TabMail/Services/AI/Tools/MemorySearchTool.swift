@@ -128,7 +128,7 @@ struct MemorySearchTool: AgentTool, Sendable {
             let globalIdx = start + idx + 1
             let dateStr = ToolFormatters.formatDateMs(Double(hit.dateMs))
             let roleTag: String = hit.role == "user" ? "USER" : "AGENT"
-            // The match marks are dropped: the output is JSON, which would send them as escape text.
+            // The marked snippet goes to the round's recorder, aligned with its row; the filter deletes the marks.
             let snippetText: String
             if hit.content.utf16.count > sources.excerptSourceMaximumUnits {
                 snippetText = sources.notes.excerptWithheld

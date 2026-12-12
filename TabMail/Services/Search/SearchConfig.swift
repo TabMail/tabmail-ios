@@ -189,8 +189,9 @@ enum SearchSnippet {
         return runs
     }
 
-    /// A search snippet with its match marks removed: the text an agent tool sends. A tool's output is JSON, which
-    /// writes a control character as escape text, so a mark left in would reach the model as `\u0001`.
+    /// A search snippet with its match marks removed. An agent tool uses it only to tell a snippet with no text (a
+    /// vector-only or date-range hit) from one with text: it hands the marked snippet to its round's recorder, whose
+    /// filter deletes the marks, since a mark left in a JSON output would reach the model as `\u0001`.
     static func plain(_ snippet: String) -> String {
         runs(snippet).map(\.text).joined()
     }

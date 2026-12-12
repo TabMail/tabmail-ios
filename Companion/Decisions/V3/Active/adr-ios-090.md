@@ -30,3 +30,5 @@ step across three clients bought little, and its fetch delayed every read by up 
 - `WebReadTool` fetches through `sharedEphemeralSession` with no injectable seam, so the
   "page alone" behaviour has no iOS unit test (no seam was added only for a test); the Thunderbird
   and Voice suites pin it, and the iOS code has no robots path left.
+- Amendment (2026-12-12): `WebReadTool` now takes its `URLSession` (`init(session:)`, the shared ephemeral session by
+  default), which its streamed, capped read needs (ADR-IOS-123); the iOS tests stub pages through it.
