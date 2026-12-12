@@ -121,6 +121,10 @@ chat history the same key already keeps, and goes with that thread's AI data and
   send's (`ChatFieldFill.sentWordsTaken`, until any edit of the words or the send's end): if the own card
   then closes unsent, the answer hands them back as it does when they stayed on the field (2026-11-22,
   later). An edit since then is the user's, and nothing comes back over it.
+- The field's own reply card closed with compose's Discard is not closed unsent in that sense: the user
+  dropped the reply, so its Discard completes the field's send as its Send does
+  (`enqueueComposeAndAwaitOutcome` applies `.completed` for `ComposeOutcome.discarded` on the field key) and
+  the answer hands nothing back (2026-12-12, from the 2.0.0 build 407 smoke).
 - A request that opens several cards (a reply and a forward, say): any card's Send completes the
   field's send (`enqueueComposeAndAwaitOutcome` applies `.completed` for every sent card carrying the
   field key), also after the field's own reply card closed unsent. Part of what the words asked for
