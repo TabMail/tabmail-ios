@@ -331,7 +331,7 @@ struct CopyAddressTests {
         ("TabMail/Views/Chat/ChatReplyToSheet.swift", "label: { row(person) }",
          ".copyAddressMenu(AddressCopy.person(person))", 0, 2, 2),
         ("TabMail/Views/Chat/ChatReplyToSheet.swift", "Button { pick(contact.email, name: contact.name) } label: {",
-         ".copyAddressMenu(AddressCopy.named(contact.name, address: contact.email))", 0, 15, 1),
+         ".copyAddressMenu(AddressCopy.named(contact.name, address: contact.email))", 0, 18, 1),
         // The menu's preview keeps the avatar's circle and the chip's capsule.
         ("TabMail/Views/Chat/ChatHeaderView.swift", ".copyAddressMenu(AddressCopy.person(person))",
          ".contentShape(.contextMenuPreview, Circle())", 1, 0, 1),
