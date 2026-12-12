@@ -18,7 +18,7 @@ enum ScreenshotMode {
     /// The instance epoch the seeded compose chat session is keyed under (R16-11).
     /// A constant, because a fixture runs before any `ComposeGenerationCursor`
     /// exists and therefore cannot know the epoch a live compose session will mint.
-    /// See the seeding site for why that means the session is not bindable today.
+    /// In screenshot mode a compose panel reads this seeded key (`DynamicIslandChat.sessionKey`).
     private static let screenshotComposeEpoch = "screenshot-epoch"
 
     /// The draft id `ComposeView.onAppear` derives via `Draft.draftKey` for a reply
@@ -101,6 +101,8 @@ enum ScreenshotMode {
         UserDefaults.standard.set(true, forKey: "didResetImapDatesForInternalDate_v1")
         UserDefaults.standard.set(true, forKey: "didCleanResetMessageData_v1")
         UserDefaults.standard.set(true, forKey: "dictationPromptShown")
+        // The chat view's first-open AI summaries notice would cover the chat.
+        UserDefaults.standard.set(true, forKey: AISummariesNotice.shownKey)
 
         // Seed GRDB with demo data
         do {
@@ -171,9 +173,13 @@ enum ScreenshotMode {
                     let tagSortOrder: Int
                     let summaryBlurb: String?
                     let summaryTodos: String?
+                    /// The summary as a short text message: the chat view's bubble and the inbox row's preview.
+                    let textMessage: String
                     let reminderContent: String?
                     /// The seeded AI Suggestion's body; "" is the filtered sentinel (no reply wanted).
                     let replyBody: String?
+                    /// The AI Suggestion as a short text message: the chat view's ghost.
+                    let replyText: String?
                 }
 
                 let messages: [DemoMessage] = [
@@ -190,8 +196,10 @@ enum ScreenshotMode {
                         tagSortOrder: 0,
                         summaryBlurb: "Sarah needs you to review and confirm Q1 budget allocations. Two items flagged: marketing spend is 15% over projection, and the engineering headcount line needs your sign-off.",
                         summaryTodos: "- Review Q1 budget spreadsheet\n- Confirm marketing allocation adjustment\n- Sign off on engineering headcount",
+                        textMessage: "Can you confirm the Q1 budget by Friday? Marketing is 15% over, and the 2 engineering hires need your sign-off.",
                         reminderContent: "Respond to Sarah about Q1 budget by Friday",
-                        replyBody: "Hi Sarah,\n\nThanks for sending this over. I've reviewed the Q1 budget — the marketing adjustment looks reasonable given the campaign results. I'll sign off on the engineering headcount today.\n\nBest,\nAlex"
+                        replyBody: "Hi Sarah,\n\nThanks for sending this over. I've reviewed the Q1 budget — the marketing adjustment looks reasonable given the campaign results. I'll sign off on the engineering headcount today.\n\nBest,\nAlex",
+                        replyText: "Looks good! Marketing is approved, and I'll sign off on the 2 hires today."
                     ),
                     DemoMessage(
                         messageId: "msg002",
@@ -206,8 +214,10 @@ enum ScreenshotMode {
                         tagSortOrder: 0,
                         summaryBlurb: "David Kim requested your review on PR #247 which refactors the auth middleware to use JWT validation instead of session cookies. 12 files changed, adds rate limiting.",
                         summaryTodos: "- Review PR #247 on CodeHub",
+                        textMessage: "David asked you to review PR #247: the auth middleware moves to JWT, with rate limiting.",
                         reminderContent: nil,
-                        replyBody: "Looks good overall — left a few comments on the rate limiting config. Let's discuss the JWT expiry window in standup."
+                        replyBody: "Looks good overall — left a few comments on the rate limiting config. Let's discuss the JWT expiry window in standup.",
+                        replyText: "Looks good, I left a few notes on the rate limits."
                     ),
                     DemoMessage(
                         messageId: "msg003",
@@ -222,8 +232,10 @@ enum ScreenshotMode {
                         tagSortOrder: 2,
                         summaryBlurb: "Flight SJ 2847 confirmed for March 22. Departs SFO 8:15 AM, arrives JFK 4:52 PM. Seat 14A (window). Check-in opens 24 hours before departure.",
                         summaryTodos: nil,
+                        textMessage: "Your SFO to JFK flight on March 22 is confirmed: 8:15 AM, seat 14A.",
                         reminderContent: "Check in for SkyJet flight on March 21",
-                        replyBody: ""
+                        replyBody: "",
+                        replyText: nil
                     ),
                     DemoMessage(
                         messageId: "msg004",
@@ -238,8 +250,10 @@ enum ScreenshotMode {
                         tagSortOrder: 2,
                         summaryBlurb: "Weekly team update: v2.3 shipped successfully, 2 new enterprise clients onboarded, sprint velocity up 12%. Next week: focus on mobile performance and the Q2 planning offsite.",
                         summaryTodos: nil,
+                        textMessage: "v2.3 shipped and we signed 2 new enterprise clients. Next week: mobile performance and Q2 planning.",
                         reminderContent: nil,
-                        replyBody: ""
+                        replyBody: "",
+                        replyText: nil
                     ),
                     DemoMessage(
                         messageId: "msg005",
@@ -254,8 +268,10 @@ enum ScreenshotMode {
                         tagSortOrder: 3,
                         summaryBlurb: "Monthly Pro plan payment of $149.00 processed. Next billing date: April 16, 2026.",
                         summaryTodos: nil,
+                        textMessage: "Your $149 Pro plan payment went through.",
                         reminderContent: nil,
-                        replyBody: ""
+                        replyBody: "",
+                        replyText: nil
                     ),
                     DemoMessage(
                         messageId: "msg006",
@@ -270,8 +286,10 @@ enum ScreenshotMode {
                         tagSortOrder: 0,
                         summaryBlurb: "Lisa shared updated onboarding mockups with three variants. She's asking for your preference between the guided tour vs. progressive disclosure approaches before the design freeze on Wednesday.",
                         summaryTodos: "- Review onboarding mockups\n- Pick preferred variant by Wednesday",
+                        textMessage: "The new onboarding mockups are up. Guided tour or progressive disclosure? I need your pick by Wednesday.",
                         reminderContent: "Give Lisa feedback on onboarding designs by Wednesday",
-                        replyBody: "Hi Lisa,\n\nGreat work on these! I prefer variant B (progressive disclosure) — it feels less heavy for new users. One small note: can we add a skip option on the first screen?\n\nLet's sync tomorrow to finalize.\n\nAlex"
+                        replyBody: "Hi Lisa,\n\nGreat work on these! I prefer variant B (progressive disclosure) — it feels less heavy for new users. One small note: can we add a skip option on the first screen?\n\nLet's sync tomorrow to finalize.\n\nAlex",
+                        replyText: "Love them! Variant B, with a skip option on the first screen?"
                     ),
                     DemoMessage(
                         messageId: "msg007",
@@ -286,8 +304,10 @@ enum ScreenshotMode {
                         tagSortOrder: 3,
                         summaryBlurb: "Weekly Connectly profile views summary. No action needed.",
                         summaryTodos: nil,
+                        textMessage: "5 people viewed your profile this week.",
                         reminderContent: nil,
-                        replyBody: ""
+                        replyBody: "",
+                        replyText: nil
                     ),
                     DemoMessage(
                         messageId: "msg008",
@@ -302,8 +322,10 @@ enum ScreenshotMode {
                         tagSortOrder: 0,
                         summaryBlurb: "Emily's team reviewed your partnership proposal and wants to move forward. They're proposing a pilot program starting in April with 3 of their enterprise accounts. Asking for a call this week to discuss terms.",
                         summaryTodos: "- Schedule call with Emily this week\n- Prepare pilot program terms",
+                        textMessage: "We'd like to start a pilot in April with 3 of our accounts. Can we talk this week?",
                         reminderContent: "Schedule partnership call with Emily Torres",
-                        replyBody: "Hi Emily,\n\nThat's great news! A pilot with 3 accounts sounds like the right scope to start. I'm free Thursday 2-4pm or Friday morning — would either work for a 30-minute call to go over the terms?\n\nLooking forward to it,\nAlex"
+                        replyBody: "Hi Emily,\n\nThat's great news! A pilot with 3 accounts sounds like the right scope to start. I'm free Thursday 2-4pm or Friday morning — would either work for a 30-minute call to go over the terms?\n\nLooking forward to it,\nAlex",
+                        replyText: "Great news! Thursday 2-4pm or Friday morning works for me."
                     ),
                 ]
 
@@ -318,20 +340,20 @@ enum ScreenshotMode {
                                 messageId, subject, "from", fromAddress, "to",
                                 date, providerDate, snippet, isRead, isFlagged, hasAttachments,
                                 actionTag, tagSortOrder,
-                                summaryBlurb, summaryTodos, reminderContent
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                summaryBlurb, summaryTodos, summaryTextMessage, reminderContent
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                         arguments: [
                             headerId, inboxFolderId, accountId, "INBOX", true,
-                            msg.messageId, msg.subject, msg.from, msg.fromAddress, "alex@tabmail.ai",
+                            msg.messageId, msg.subject, msg.from, msg.fromAddress, "alex@gmail.com",
                             msgDate, msgDate, msg.snippet, msg.isRead, false, msg.hasAttachments,
                             msg.actionTag, msg.tagSortOrder,
-                            msg.summaryBlurb, msg.summaryTodos, msg.reminderContent
+                            msg.summaryBlurb, msg.summaryTodos, msg.textMessage, msg.reminderContent
                         ]
                     )
                     // The AI Suggestion goes in as one value, through the value's own writer.
                     if let body = msg.replyBody, var header = try MessageHeader.fetchOne(db, key: headerId) {
-                        _ = header.replaceSuggestion(with: ReplyResult(body: body, textMessage: nil), ifStill: nil)
+                        _ = header.replaceSuggestion(with: ReplyResult(body: body, textMessage: msg.replyText), ifStill: nil)
                         try header.update(db)
                     }
 
@@ -377,6 +399,11 @@ enum ScreenshotMode {
     /// Must be called from @MainActor context (ChatPillState is @MainActor).
     @MainActor static func seedChatSessionsIfNeeded() {
         guard isActive else { return }
+
+        // The seeded account is on a plan (`mockAccountInfo`), and an email opens as a chat only
+        // while a plan is active (`ChatViewConfig.isActive`). The gate starts from its stored last
+        // answer, false on a fresh simulator, and with the summaries seeded no AI call ever opens it.
+        AISubscriptionGate.shared.openGate()
 
         // Inbox chat: calendar scheduling conversation with FSM tool visuals
         let now = Date()
@@ -449,6 +476,9 @@ enum ScreenshotMode {
 
         let inboxSession = ChatPillState.shared.session(for: "inbox")
         inboxSession.chatMessages = [msg1, msg2, msg2b, msg3, msg4, msg4b]
+        // The panel opens on the live session's page only when the session has an id; without one
+        // it opens on the empty new-session page and the seeded messages never show.
+        inboxSession.currentSessionId = "screenshot-inbox-session"
         inboxSession.lastChatActivity = Date()
 
         // Detail chat: contextual discussion about the Q1 Budget Review email (msg001)
@@ -479,13 +509,10 @@ enum ScreenshotMode {
         // spells only the FORMAT. `MIS-018`: the unit of a port is the CONTRACT — so
         // the key is minted through the symbol here too, and cannot drift again.
         //
-        // ⚠️ NEGATIVE CASE, stated because minting through the symbol makes this look
-        // solved and it is not: this fixture still cannot BIND to a live compose
-        // session. The epoch half of the key is minted at runtime by
-        // `ComposeGenerationCursor`, so no fixture can predict it, and no screenshot
-        // flow opens compose against a seeded epoch today. The seeded session is
-        // retained as the content source for that flow if it is ever added; what R16
-        // fixed is the false format claim and the hand-rolled key, not the binding.
+        // The binding: the epoch half of the key is minted at runtime by
+        // `ComposeGenerationCursor`, so no fixture can predict it. In screenshot mode
+        // `DynamicIslandChat.sessionKey` returns this seeded key for a compose panel
+        // instead, so the compose edit chat (scene 07) shows this session.
         // ⚠️ Do NOT "fix" the binding by weakening `composeSessionKey` to accept a
         // fixture-supplied bare key — the length prefix is what makes the encoding
         // injective when a draft id or an epoch contains a colon (both can), and both

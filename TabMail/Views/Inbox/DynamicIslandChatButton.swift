@@ -181,6 +181,9 @@ struct DynamicIslandChat: View {
     /// pill is given (the chat view's newest email, the email screen's open one), where a send writes.
     private var sessionKey: String {
         if composeContext != nil, let cursor = composeGenerationCursor {
+            // Screenshot mode: compose mints its epoch at runtime, so its seeded edit chat
+            // (`ScreenshotMode.seededComposeSessionKey`) is reached under the seed's own key.
+            if ScreenshotMode.isActive { return ScreenshotMode.seededComposeSessionKey }
             return ActiveAgentTracker.composeSessionKey(
                 draftId: draftId ?? "default", epoch: cursor.newEpoch)
         }
