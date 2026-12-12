@@ -792,6 +792,7 @@ struct ChatUndoSendRoutingTests {
             switch outcome {
             case .sent: names.append("sent")
             case .cancelled: names.append("cancelled")
+            case .discarded: names.append("discarded")
             case let .failed(reason): names.append("failed: \(reason)")
             }
         }
