@@ -608,7 +608,7 @@ struct ChatNewThreadScreenTests {
                     #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
                     try await Self.waitUntil { Self.topPresented(screen) != nil }
                     let card = try #require(Self.topPresented(screen), "the card opens over the chat")
-                    func written() -> Bool {
+                    @MainActor func written() -> Bool {
                         HostedAccessibility.elements(under: card.view).contains {
                             HostedAccessibility.identifier(of: $0) == ComposeView.sendButtonId && !$0.accessibilityTraits.contains(.notEnabled)
                         }
