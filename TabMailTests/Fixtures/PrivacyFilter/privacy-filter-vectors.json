@@ -1,5 +1,5 @@
 {
- "configSHA256": "0564eea352e78c588c890089171abcbb249cb545062aea63d822f4257d440fa6",
+ "configSHA256": "efbbd972168f499022bbb52605baf542bb54f1a7e7ddd331e0c4379f2c2944a0",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -13794,6 +13794,231 @@
      "text": "\"482193 quoted\""
     }
    ]
+  }
+ ],
+ "toolCalls": [
+  {
+   "name": "a call's string arguments are restored and its other values keep their types",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "email_compose",
+   "arguments": "{\"body\": \"Use {1} now\", \"count\": 3, \"urgent\": true, \"cc\": null}",
+   "outcome": "run",
+   "restored": "{\"body\": \"Use 482193 now\", \"count\": 3, \"urgent\": true, \"cc\": null}",
+   "forwarded": "{}"
+  },
+  {
+   "name": "nested strings are restored",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "calendar_event_create",
+   "arguments": "{\"notes\": [\"Code {1}\", {\"text\": \"again {1}\"}]}",
+   "outcome": "run",
+   "restored": "{\"notes\": [\"Code 482193\", {\"text\": \"again 482193\"}]}",
+   "forwarded": "{}"
+  },
+  {
+   "name": "a valid empty object stays a valid input",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "inbox_read",
+   "arguments": "{}",
+   "outcome": "run",
+   "restored": "{}",
+   "forwarded": "{}"
+  },
+  {
+   "name": "arguments that do not decode are refused",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "email_compose",
+   "arguments": "{\"body\": \"Use {1}",
+   "outcome": "undecodable"
+  },
+  {
+   "name": "an empty argument text is refused",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "inbox_read",
+   "arguments": "",
+   "outcome": "undecodable"
+  },
+  {
+   "name": "a top-level array is refused",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "inbox_read",
+   "arguments": "[\"{1}\"]",
+   "outcome": "undecodable"
+  },
+  {
+   "name": "a top-level string is refused",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "inbox_read",
+   "arguments": "\"{1}\"",
+   "outcome": "undecodable"
+  },
+  {
+   "name": "web_read with a carried link is refused, never restored",
+   "texts": [
+    "Sign in: https://login.example.com/magic?token=7f3a9c2e11. Thanks"
+   ],
+   "tool": "web_read",
+   "arguments": "{\"url\": \"{1}\"}",
+   "outcome": "privateLink"
+  },
+  {
+   "name": "web_read with the site-less spelling of a carried link is refused",
+   "texts": [
+    "Sign in: https://login.example.com/magic?token=7f3a9c2e11. Thanks"
+   ],
+   "tool": "web_read",
+   "arguments": "{\"url\": \"{1-}\"}",
+   "outcome": "privateLink"
+  },
+  {
+   "name": "web_read with a carried code inside its URL is refused",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "web_read",
+   "arguments": "{\"url\": \"https://example.com/check?c={1}\"}",
+   "outcome": "privateLink"
+  },
+  {
+   "name": "web_read with a tag-shaped run the request never carried is refused",
+   "texts": [],
+   "tool": "web_read",
+   "arguments": "{\"url\": \"https://example.com/[CODE_zz9zz]\"}",
+   "outcome": "privateLink"
+  },
+  {
+   "name": "web_read with a plain link runs",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "web_read",
+   "arguments": "{\"url\": \"https://example.com/page\"}",
+   "outcome": "run",
+   "restored": "{\"url\": \"https://example.com/page\"}",
+   "forwarded": "{}"
+  },
+  {
+   "name": "web_open with a carried link is refused",
+   "texts": [
+    "Sign in: https://login.example.com/magic?token=7f3a9c2e11. Thanks"
+   ],
+   "tool": "web_open",
+   "arguments": "{\"url\": \"{1}\"}",
+   "outcome": "privateLink"
+  },
+  {
+   "name": "template_download with a placeholder in its id is refused",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "template_download",
+   "arguments": "{\"template_id\": \"{1}\"}",
+   "outcome": "privateName"
+  },
+  {
+   "name": "template_download with a number id runs",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "template_download",
+   "arguments": "{\"template_id\": 7}",
+   "outcome": "run",
+   "restored": "{\"template_id\": 7}",
+   "forwarded": "{}"
+  },
+  {
+   "name": "template_share with a placeholder in its id is refused",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "template_share",
+   "arguments": "{\"template_id\": \"a{1}\"}",
+   "outcome": "privateName"
+  },
+  {
+   "name": "a placeholder the request did not carry stops the call",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "email_compose",
+   "arguments": "{\"body\": \"Use [CODE_zz9zz] now\"}",
+   "outcome": "unavailable"
+  },
+  {
+   "name": "a cut placeholder holding an issued tag stops the call",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "email_compose",
+   "arguments": "{\"body\": \"Use {1:11} now\"}",
+   "outcome": "unavailable"
+  },
+  {
+   "name": "a key holding a placeholder stops the call",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "email_compose",
+   "arguments": "{\"{1}\": \"x\"}",
+   "outcome": "unavailable"
+  },
+  {
+   "name": "template_search forwards its query as written and runs with it restored",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "template_search",
+   "arguments": "{\"query\": \"code {1}\", \"sort\": \"newest\"}",
+   "outcome": "run",
+   "restored": "{\"query\": \"code 482193\", \"sort\": \"newest\"}",
+   "forwarded": "{\"query\": \"code {1}\"}"
+  },
+  {
+   "name": "template_share forwards its free text as written",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "template_share",
+   "arguments": "{\"template_id\": 4, \"description\": \"Send {1}\", \"tags\": [\"a {1}\"]}",
+   "outcome": "run",
+   "restored": "{\"template_id\": 4, \"description\": \"Send 482193\", \"tags\": [\"a 482193\"]}",
+   "forwarded": "{\"description\": \"Send {1}\", \"tags\": [\"a {1}\"]}"
+  },
+  {
+   "name": "a password holding a quote and a backslash is restored exactly",
+   "texts": [
+    "Password: Xk7\"mQ2\\p"
+   ],
+   "tool": "email_compose",
+   "arguments": "{\"body\": \"Password: {1}\"}",
+   "outcome": "run",
+   "restored": "{\"body\": \"Password: Xk7\\\"mQ2\\\\p\"}",
+   "forwarded": "{}"
+  },
+  {
+   "name": "a carried link is restored into a tool that does not open it",
+   "texts": [
+    "Sign in: https://login.example.com/magic?token=7f3a9c2e11. Thanks"
+   ],
+   "tool": "email_compose",
+   "arguments": "{\"body\": \"Open {1}\"}",
+   "outcome": "run",
+   "restored": "{\"body\": \"Open https://login.example.com/magic?token=7f3a9c2e11\"}",
+   "forwarded": "{}"
   }
  ]
 }

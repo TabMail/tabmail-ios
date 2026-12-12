@@ -185,6 +185,13 @@ struct PrivacyFilterConfigTests {
         ("password pairs", #""quotePairs": ["\"\"", "#, #""quotePairs": [], "x": ["#),
         ("password pairs", #""bracketPairs": ["()", "（）", "【】", "[]"]"#, #""bracketPairs": []"#),
         ("code structures", #""structurePrefixes": ["unique_id", "contact_id", "event_id", "calendar_id", "addressbook_id", "tabmail://"]"#, #""structurePrefixes": ["unique_id", ""]"#),
+        ("tool call arguments", #""deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]}"#, #""deviceURLArguments": {}"#),
+        ("tool call arguments", #""deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]}"#, #""deviceURLArguments": {"web_read": [], "web_open": ["url"]}"#),
+        ("tool call arguments", #""deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]}"#, #""deviceURLArguments": {"web_read": [""], "web_open": ["url"]}"#),
+        ("tool call arguments", #""nameArguments": {"template_read""#, #""nameArguments": {"": ["x"], "template_read""#),
+        ("tool call arguments", #""modelFormArguments": {"template_search": ["query", "category"]"#, #""modelFormArguments": {"template_search": []"#),
+        ("tool call results", #""privateLink": "This link is private to the user and cannot be opened.""#, #""privateLink": " ""#),
+        ("tool call results", #""unavailable": "A value this call needs was not available, so it was not run.""#, #""unavailable": """#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))

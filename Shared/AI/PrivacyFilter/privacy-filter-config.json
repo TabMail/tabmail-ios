@@ -29,6 +29,17 @@
     "nonceLength": 16,
     "nonceAlphabet": "abcdefghijklmnopqrstuvwxyz0123456789"
   },
+  "toolCalls": {
+    "deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]},
+    "nameArguments": {"template_read": ["template_id"], "template_download": ["template_id"], "template_share": ["template_id"]},
+    "modelFormArguments": {"template_search": ["query", "category"], "template_share": ["description", "category", "tags"]},
+    "results": {
+      "undecodable": "The arguments of this call could not be read, so it was not run.",
+      "privateLink": "This link is private to the user and cannot be opened.",
+      "privateName": "This value is private to the user and cannot be used here.",
+      "unavailable": "A value this call needs was not available, so it was not run."
+    }
+  },
   "deletion": {
     "codePointRanges": [[0, 8], [11, 12], [14, 31], [127, 127]]
   },
