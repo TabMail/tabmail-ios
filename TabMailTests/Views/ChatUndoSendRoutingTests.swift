@@ -215,9 +215,11 @@ struct ChatUndoSendRoutingTests {
     }
 
     /// Presses `title` on the alert as the user does: UIKit dismisses the alert, then runs that
-    /// button's own handler, with `beforeTap` and `afterTap` right around it. An alert's action views
-    /// do not answer `accessibilityActivate` in a hosted test, so this follows
-    /// `ChatAISummariesNoticeHostedTests.pressOK`.
+    /// button's own handler in the dismissal's completion, with `beforeTap` and `afterTap` right
+    /// around it. An alert's action views do not answer `accessibilityActivate` in a hosted test,
+    /// so this follows `ChatAISummariesNoticeHostedTests.pressOK`. Nothing may suspend between the
+    /// dismissal and the handler: once SwiftUI has processed the alert's dismissal, the button's
+    /// action no longer runs, so the press would start no send (ios#1471).
     private static func press(
         _ title: String, on alert: UIAlertController, beforeTap: () -> Void, afterTap: () -> Void
     ) async throws {
@@ -226,10 +228,13 @@ struct ChatUndoSendRoutingTests {
         try #require(action.responds(to: NSSelectorFromString("handler")), "UIAlertAction exposes its handler")
         let block = try #require(action.value(forKey: "handler") as AnyObject?, "\(title) has a handler")
         let handler = unsafeBitCast(block, to: Handler.self)
-        alert.dismiss(animated: false)
-        for _ in 0..<50 where alert.presentingViewController != nil { try await Task.sleep(for: .milliseconds(50)) }
         beforeTap()
-        handler(action)
+        await withCheckedContinuation { (pressed: CheckedContinuation<Void, Never>) in
+            alert.dismiss(animated: false) {
+                handler(action)
+                pressed.resume()
+            }
+        }
         afterTap()
     }
 
