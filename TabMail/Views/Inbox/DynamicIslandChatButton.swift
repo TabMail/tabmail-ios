@@ -1857,7 +1857,7 @@ struct DynamicIslandChat: View {
             await ChatFieldCompose().reply(text, invocation: invocation)
         } ended: { written in
             switch written {
-            case .done?, .sent?:
+            case .done?, .discarded?, .sent?:
                 ChatFieldWords.shared.apply(.answered, to: fieldWordsKey)
             case .nothing?:
                 ChatFieldWords.shared.apply(.notWritten, to: fieldWordsKey)
@@ -1874,20 +1874,21 @@ struct DynamicIslandChat: View {
     /// email written, the words as its text version. The chat keeps its words itself (no `ChatFieldWords`
     /// key): its card decides what becomes of them. Sent, they empty as the card reports the send
     /// (`ChatFieldFill.completed`), and the chat goes on as the next new email with that email's
-    /// own words (`startNewEmail`); closed unsent, nothing written, or Stop,
-    /// the send ends and they are the user's again, and nothing written shows a note.
+    /// own words (`startNewEmail`). Discarded on the card, they empty the same way: the user dropped
+    /// the email, and the chat goes on as the next one (`ChatNewThreadView.cardClosed`). Closed
+    /// unsent otherwise, nothing written, or Stop, the send ends and they are the user's again, and
+    /// nothing written shows a note.
     private func composeNewEmailFromField(_ text: String, _ write: ChatNewEmailField.Write) {
         // As mailboxes with their names, so the email written can greet them by name.
         let to = ChatNewDraft.toEntries(people: write.people, authored: [], leftovers: [])
         runFieldCompose(fieldReply: nil, fieldWordsKey: nil) { invocation in
             await ChatFieldCompose().newEmail(text, to: to, subject: write.subject, invocation: invocation)
         } ended: { written in
-            // Sent: the card reports it before it closes, so the words go now, as the card
-            // closes, never back into the field under it first.
-            if case .sent? = written {
-                fieldFill.apply(.completed)
-            } else {
-                fieldFill.apply(.notWritten)
+            // Sent or discarded: the card reports it before it closes, so the words go now, as the
+            // card closes, never back into the field under it first.
+            switch written {
+            case .sent?, .discarded?: fieldFill.apply(.completed)
+            default: fieldFill.apply(.notWritten)
             }
             if case .nothing? = written { showAgentToast(Self.newEmailNotWrittenNote) }
         }

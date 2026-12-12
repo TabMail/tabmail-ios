@@ -139,6 +139,49 @@ final class KeyboardFocusRaceUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: focusSeconds), .completed, "a tap below the field closed the keyboard")
     }
 
+    /// A new email's "Add recipient" sheet: a contact listed for what was typed counts as the field
+    /// it completes, so the first tap on it adds the person with the keyboard kept, never only
+    /// closing the keyboard. A tap on the sheet outside the field and its results still closes it.
+    func testPickingAContactInAddRecipientAddsItOnTheFirstTap() {
+        continueAfterFailure = false
+        let app = launch("--keyboard-focus-add-recipient")
+        defer { app.terminate() }
+
+        let open = app.buttons["Add recipient"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: waitSeconds), "control: the fixture opened")
+        open.tap()
+        let input = app.textFields["Name or email"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: focusSeconds), "control: the sheet opened")
+        input.tap()
+        XCTAssertTrue(waitForFocus(input, timeout: focusSeconds), "control: the search field has the keyboard")
+        input.typeText("Sugg")
+        let contact = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "suggested@example.com")).firstMatch
+        XCTAssertTrue(contact.waitForExistence(timeout: focusSeconds), "control: the contact is listed")
+        let shown = XCTAttachment(screenshot: app.screenshot())
+        shown.name = "contact result row"
+        shown.lifetime = .keepAlways
+        add(shown)
+        // The tap lands near the row's top-leading corner, in the list's row inset and away from
+        // the words: the whole row is the result, not only its words.
+        let row = app.cells.containing(NSPredicate(format: "label CONTAINS %@", "suggested@example.com")).firstMatch
+        XCTAssertTrue(row.exists, "control: the contact's row is listed")
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.1)).tap()
+        let added = app.buttons.matching(identifier: "chatReplyToPerson")
+            .containing(NSPredicate(format: "label CONTAINS %@", "Suggested Person")).firstMatch
+        XCTAssertTrue(added.waitForExistence(timeout: focusSeconds), "the first tap added the contact to the list")
+        RunLoop.current.run(until: Date().addingTimeInterval(holdSeconds))
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the pick kept the keyboard")
+
+        app.staticTexts["Add someone"].firstMatch.tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: focusSeconds), .completed, "a tap outside the field closed the keyboard")
+        app.buttons["Done"].firstMatch.tap()
+        let picked = app.staticTexts["keyboardFocusPicked"].firstMatch
+        let done = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "suggested@example.com"), object: picked)
+        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: focusSeconds), .completed, "Done handed back the contact")
+    }
+
     /// A rejected chip's own remove is drawn inside the recipient field's box: pressing it keeps the
     /// keyboard and removes the chip.
     func testRejectedChipRemoveInsideTheFieldKeepsTheKeyboard() {

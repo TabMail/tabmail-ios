@@ -365,11 +365,12 @@ final class ChatNewThreadModel: Hashable {
         openedContent = savedContent
     }
 
-    /// The chat after its card sent the email (ADR-IOS-114): a new email to the same people, with
+    /// The chat after its card sent the email (ADR-IOS-114), or discarded it: a new email to the same people, with
     /// the subject, Cc and Bcc the chat carries, from the same account, with an empty field and no
     /// attachments, in a draft and agent session of its own. Left as it is, it is not saved. Its own
     /// draft, not the sent chat's: that one's row was discarded at the send, and its generation
-    /// with it, or kept as it was when its attachments could not be read (`discardSavedDraft`).
+    /// with it, or kept as it was when its attachments could not be read (`discardSavedDraft`);
+    /// after a discard it is kept as it was saved.
     init(after sent: ChatNewThreadModel) {
         draftId = Draft.newEmailKey()
         queueDraftSave = sent.queueDraftSave

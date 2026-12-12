@@ -2892,6 +2892,12 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      `newCardDraftId`: a plain id, so a card closed with Save is an ordinary draft, which reopens in
      compose). A card the agent opens for another email (a reply or a forward) opens through the
      agent's one presenter (`composeView(account:onOutcome:)`), and its send is not this chat's.
+     Closed with compose's Discard (`ComposeOutcome.discarded`, amended 2026-12-12 from the 2.0.0 build 407
+     smoke), the chat goes on as the next new email in the same way as after a Send (below), with nothing
+     left to save, so the system back swipes go back and Back saves nothing; the field's words go as the
+     card reports it. Before, a Discard gave the words back like any unsent close, the swipes stayed, and
+     Back saved the discarded words as a draft. A chat draft saved earlier is kept as saved, as compose's
+     Discard keeps a saved draft (`discardDisposition`, #254). Any other unsent close gives the words back.
      Once the card's Send has its durable outbox row (`ComposeOutcome.sent`):
      - The chat does not close. When the card has gone it goes on as the next new email to the same
        people, with the subject, Cc and Bcc it carries, an empty field and no attachments, in a draft

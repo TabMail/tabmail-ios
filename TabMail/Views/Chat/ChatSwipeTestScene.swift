@@ -33,6 +33,17 @@ struct ChatSwipeTestScene: View {
     /// button does, and a plain screen with the system Back, UIKit's own swipes for comparison.
     @State private var newEmail: ChatNewThreadModel?
     private let newEmailEntry = ProcessInfo.processInfo.arguments.contains("--chat-swipe-new-email")
+    /// `--chat-swipe-new-email-to` (with `--chat-swipe-new-email`): the new email opens to one
+    /// person, and its field's Send writes the email here (`writtenEmail`), so its card opens.
+    nonisolated private static let newEmailTo = ProcessInfo.processInfo.arguments.contains("--chat-swipe-new-email-to")
+    nonisolated static let newEmailPerson = "person@example.com"
+
+    /// The email a new email's field Send writes under `--chat-swipe-new-email-to`, as the backend
+    /// would: the words as its body (`ChatFieldCompose.chatComposeText`). Nil otherwise.
+    nonisolated static func writtenEmail(saying words: String) -> ComposeTextResult? {
+        guard newEmailTo else { return nil }
+        return ComposeTextResult(subject: "Fixture email", body: words, textMessage: words, changeCommand: nil)
+    }
     /// `--chat-swipe-reply-tag-split`: the content column's selection and the Reply tag's request,
     /// kept as `MailNavigationView` keeps `selectedMessageId` and `replyStartId`.
     @State private var selectedId: String?
@@ -224,7 +235,11 @@ struct ChatSwipeTestScene: View {
             }
             if newEmailEntry {
                 NavigationLink("Open plain screen") { Text("Plain screen").accessibilityIdentifier("fixture.plainScreen") }
-                Button("Open new email") { newEmail = ChatNewThreadModel(account: Self.fixtureAccount()) }
+                Button("Open new email") {
+                    newEmail = ChatNewThreadModel(
+                        account: Self.fixtureAccount(),
+                        request: Self.newEmailTo ? MailtoRequest(to: [Self.newEmailPerson]) : nil)
+                }
             }
             if Self.savedDraft {
                 // Never the draft's words: a test reads that they stay out of the card.

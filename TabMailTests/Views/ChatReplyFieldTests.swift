@@ -720,10 +720,10 @@ struct ChatReplyFieldTests {
         #expect(Self.count("guard let newEmail = replyField?.newEmail, newEmail.sessionKey != newEmailSession else { return } let opening = newEmailSession == nil newEmailSession = newEmail.sessionKey if opening { if !newEmail.startWords.isEmpty { fieldFill.apply(.put(newEmail.startWords)) } focusedInput = .replyField } else { fieldFill.apply(.put(newEmail.startWords)) } }", in: text) == 1)
         #expect(Self.count("focusedInput = .replyField", in: text) == 1, "the new email's opening is the only one that focuses the reply field")
         #expect(Self.count("isTextFieldFocused = true", in: text) == 1, "the forked chat's put is the only one that focuses the panel's input")
-        // A new email's field compose: sent, the words go as the card reports the send, before it
-        // closes, so they never come back into the field under the closing card (the blink after
-        // Send); otherwise they are the user's again.
-        #expect(Self.count("if case .sent? = written { fieldFill.apply(.completed) } else { fieldFill.apply(.notWritten) } if case .nothing? = written { showAgentToast(Self.newEmailNotWrittenNote) } }", in: text) == 1)
+        // A new email's field compose: sent or discarded, the words go as the card reports it, before
+        // it closes, so they never come back into the field under the closing card (the blink after
+        // Send; the discarded words, which Back then saved as a draft); otherwise they are the user's again.
+        #expect(Self.count("switch written { case .sent?, .discarded?: fieldFill.apply(.completed) default: fieldFill.apply(.notWritten) } if case .nothing? = written { showAgentToast(Self.newEmailNotWrittenNote) } }", in: text) == 1)
         #expect(Self.count("fieldFill.apply(", in: text) == 12)
         // What the two changes do to the words of a field send whose card opened: on `.completed`
         // they go, on `.notWritten` they are back in the field (what showed under the closing card).
@@ -769,6 +769,10 @@ struct ChatReplyFieldTests {
         // ADR-IOS-114 decision 10 (amended 2026-11-26): the words are the user's own message, written
         // by the compose text request, never an edit of the AI Suggestion and never the agent's tool.
         #expect(Self.count("runFieldCompose(fieldReply: send.fieldReply, fieldWordsKey: fieldWordsKey) { invocation in await ChatFieldCompose().reply(text, invocation: invocation) }", in: compose) == 1)
+        // The reply card's Discard empties the field as its Send does: the words are answered, never
+        // the user's again with a "not written" note.
+        #expect(Self.count("case .done?, .discarded?, .sent?: ChatFieldWords.shared.apply(.answered, to: fieldWordsKey)", in: compose) == 1,
+                "a discarded reply card completes the field's words")
         let newEmail = try Self.body(of: "private func composeNewEmailFromField(_ text: String, _ write: ChatNewEmailField.Write) {", in: text)
         #expect(Self.count("sendAgentChat", in: newEmail) == 0 && Self.count("sendChatMessage", in: newEmail) == 0)
         #expect(Self.count("runFieldCompose(fieldReply: nil, fieldWordsKey: nil) { invocation in await ChatFieldCompose().newEmail(text, to: to, subject: write.subject, invocation: invocation) }", in: newEmail) == 1)

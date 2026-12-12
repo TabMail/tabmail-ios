@@ -13,6 +13,8 @@ import SwiftUI
 enum ComposeOutcome: Sendable {
     case sent
     case cancelled
+    /// The user chose the compose's Discard: the email is not wanted, unlike a plain close.
+    case discarded
     case failed(String)
 }
 
@@ -24,6 +26,7 @@ extension ComposeOutcome {
         switch self {
         case .sent:               return "Email sent successfully."
         case .cancelled:          return "User closed the compose window without sending."
+        case .discarded:          return "User discarded the email."
         case .failed(let reason): return "Failed: \(reason)"
         }
     }
@@ -694,8 +697,8 @@ extension AgentToolRouter {
     ///
     /// `fieldWordsKey`: the request was sent from the chat's reply field under this chat key
     /// (`ToolInvocation.fieldWordsKey`). The field's own reply card (`ComposeRequest.isFieldsOwnReply`)
-    /// marks the field composing there, and a sent card completes the field's send there, in `ChatFieldWords`, whether or not
-    /// a chat view still shows it (ADR-IOS-117).
+    /// marks the field composing there, and a sent or discarded card completes the field's send there, in `ChatFieldWords`,
+    /// whether or not a chat view still shows it (ADR-IOS-117).
     func enqueueComposeAndAwaitOutcome(
         fieldWordsKey: String? = nil,
         make: (@escaping @MainActor (ComposeOutcome) -> Void, ComposeOutcomeState) -> ComposeRequest
@@ -737,6 +740,11 @@ extension AgentToolRouter {
                     // on that isolation for correctness.
                     guard state.tryResolve(outcome) else { return }
                     if case .sent = outcome, let fieldWordsKey {
+                        ChatFieldWords.shared.apply(.completed, to: fieldWordsKey)
+                    }
+                    // The card's Discard drops the field's sent words as its send does: the user
+                    // dropped the reply, so they are never handed back to the field.
+                    if case .discarded = outcome, let fieldWordsKey {
                         ChatFieldWords.shared.apply(.completed, to: fieldWordsKey)
                     }
                     guard_.resume(returning: outcome)

@@ -76,6 +76,9 @@ struct ChatNewThreadView: View {
     /// The card's Send has a durable outbox row: once the card has gone, the chat goes on as the
     /// next new email (`cardClosed`).
     @State private var cardSent = false
+    /// The card's Discard: once the card has gone, the chat goes on as the next new email too, with
+    /// nothing of the discarded one left to save (`cardClosed`).
+    @State private var cardDiscarded = false
     /// The card's send the chat shows (`ChatNewEmailSend`): the card's draft, and the email its row
     /// named once seen.
     @State private var sendKey: ChatNewEmailSend.Key?
@@ -461,6 +464,7 @@ struct ChatNewThreadView: View {
         guard req.mode == .compose else { return req.composeView(account: account, onOutcome: req.onOutcome) }
         return model.card(for: req, account: account, draftId: card.draftId) { outcome in
             req.onOutcome(outcome)
+            if case .discarded = outcome { cardDiscarded = true }
             guard case .sent = outcome else { return }
             heldMessage?.sent = true
             cardSent = true
@@ -472,24 +476,40 @@ struct ChatNewThreadView: View {
     /// (`sendKey`), and the chat goes on as the next new email to the same people with an empty
     /// field (`ChatNewThreadModel.init(after:)`), in a draft and agent session of its own; the
     /// sent email's saved draft is discarded through compose's Discard, unless its attachments
-    /// could not be read, when it is kept (`discardSavedDraft`). Closed unsent: the words and
-    /// attachments are still here.
+    /// could not be read, when it is kept (`discardSavedDraft`). Discarded: the user dropped the
+    /// email, so the chat goes on as the next new email to the same people in the same way, and
+    /// nothing is left to save; a draft this chat saved earlier stays as it was saved, as compose's
+    /// Discard leaves a saved draft (`ComposeDraftGuards.discardDisposition`). Closed unsent
+    /// otherwise: the words and attachments are still here.
     private func cardClosed() {
         heldMessage?.cardClosed = true
         endHeldMessageIfDone()
+        if cardDiscarded {
+            cardDiscarded = false
+            let discarded = goOnAsNextEmail()
+            DraftSessionRegistry.shared.unregister(discarded.draftId)
+            return
+        }
         guard cardSent else { return }
         cardSent = false
-        let sent = model
-        let next = ChatNewThreadModel(after: sent)
-        model = next
-        DraftSessionRegistry.shared.register(next.draftId)
-        ChatPillState.shared.endSession(for: sent.sessionKey)
+        let sent = goOnAsNextEmail()
         Task {
             if case .refused(let message) = await sent.discardSavedDraft(), DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ChatNewEmail] draft discard after send refused for \(sent.draftId): \(message)")
             }
             DraftSessionRegistry.shared.unregister(sent.draftId)
         }
+    }
+
+    /// The chat goes on as the next new email to the same people (`ChatNewThreadModel.init(after:)`),
+    /// in a draft and agent session of its own. Returns the email it was.
+    private func goOnAsNextEmail() -> ChatNewThreadModel {
+        let previous = model
+        let next = ChatNewThreadModel(after: previous)
+        model = next
+        DraftSessionRegistry.shared.register(next.draftId)
+        ChatPillState.shared.endSession(for: previous.sessionKey)
+        return previous
     }
 
     /// Follows the card's send (`sendKey`): its bubble while its row is in the outbox, then the
