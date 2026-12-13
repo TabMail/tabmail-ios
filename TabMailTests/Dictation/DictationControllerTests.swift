@@ -236,7 +236,7 @@ private final class LearnedWords {
 
 @MainActor
 struct DictationControllerTests {
-    private let context = DictationContext(windowTitle: "Chat", screenText: "Me: hi\n» ‸")
+    private let context = DictationContext(windowTitle: "Chat", screen: "Me: hi", field: "")
     private let recorded = Recorded()
 
     private func controller(
@@ -273,11 +273,12 @@ struct DictationControllerTests {
             emailBody: emailBody,
             corrections: corrections,
             useWords: { texts in recorded.used.withLock { $0.append(texts) } },
-            transcribe: { flac, language, vocabulary, cleanup in
+            transcribe: { flac, language, prepared in
+                let sent = try DictationCleanup.sent(prepared)
                 recorded.uploads.withLock { $0.append(flac) }
                 recorded.languages.withLock { $0.append(language) }
-                recorded.vocabularies.withLock { $0.append(vocabulary) }
-                recorded.cleanups.withLock { $0.append(cleanup) }
+                recorded.vocabularies.withLock { $0.append(sent.vocabulary) }
+                recorded.cleanups.withLock { $0.append(sent.cleanup) }
                 return DictationTranscription(text: try await transcript(), cleanedText: await cleaned())
             },
             warmUp: warmUp ?? { recorded.warmUps.withLock { $0 += 1 } },
@@ -364,7 +365,8 @@ struct DictationControllerTests {
             dictationLanguage: { nil },
             smartDictation: { smart.withLock { $0 } },
             wordFrequencies: { _ in [:] },
-            transcribe: { _, _, _, cleanup in
+            transcribe: { _, _, prepared in
+                let cleanup = try DictationCleanup.sent(prepared).cleanup
                 recorded.cleanups.withLock { $0.append(cleanup) }
                 return DictationTranscription(text: "ask jordan", cleanedText: "Ask Jordan.")
             },
@@ -1169,7 +1171,7 @@ struct DictationControllerTests {
             dictationLanguage: { nil },
             smartDictation: { true },
             wordFrequencies: { _ in [:] },
-            transcribe: { flac, _, _, _ in
+            transcribe: { flac, _, _ in
                 recorded.uploads.withLock { $0.append(flac) }
                 return DictationTranscription(text: "a long dictation", cleanedText: "A long dictation.")
             },
@@ -1209,7 +1211,7 @@ struct DictationControllerTests {
             dictationLanguage: { nil },
             smartDictation: { true },
             wordFrequencies: { _ in [:] },
-            transcribe: { flac, _, _, _ in
+            transcribe: { flac, _, _ in
                 recorded.uploads.withLock { $0.append(flac) }
                 return DictationTranscription(text: "a dictation with pauses", cleanedText: "A dictation with pauses.")
             },
@@ -1581,7 +1583,7 @@ struct DictationControllerTests {
         let task = DictationController.pickTerms(
             context: DictationContext.chatPill(title: "Chat", header: ["From: Kaelthorne Drake"], messages: [], input: "", emailId: nil),
             excluding: [],
-            emailBody: { _ in nil },
+            body: Task { nil },
             wordFrequencies: { words in
                 started.withLock { $0 = true }
                 while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
@@ -1601,7 +1603,7 @@ struct DictationControllerTests {
         let task = DictationController.pickTerms(
             context: DictationContext.chatPill(title: "Chat", header: [], messages: [], input: "", emailId: "email-1"),
             excluding: [],
-            emailBody: { _ in text },
+            body: Task { text },
             wordFrequencies: rareWords { $0 == "Xyvora" })
         #expect(await task.value == ["Xyvora"])
     }
@@ -1736,6 +1738,8 @@ struct DictationControllerTests {
     }
 
     /// Terms not picked within `contextTermsWait` are left out; the dictation goes on without them.
+    /// The email's body, which the requests hide values from, is late too: the dictation goes without
+    /// its cleanup, and the transcript is pasted as heard (owner, 2026-12-13).
     @Test func slowTermsDoNotHoldUpTheDictation() async throws {
         let capture = FakeCapture()
         let controller = controller(
@@ -1752,8 +1756,23 @@ struct DictationControllerTests {
         await dictate(controller, capture: capture, context: context)
 
         #expect(recorded.vocabularies.withLock { $0 } == [["Xyvora"]])
-        #expect(recorded.texts.withLock { $0 }.count == 1)
+        #expect(recorded.cleanups.withLock { $0 } == [nil])
+        #expect(recorded.texts.withLock { $0 } == ["ask jordan about the road map"])
         #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    /// An email body read in time is the requests' scan source, and the cleanup goes as usual.
+    @Test func anEmailBodyReadInTimeKeepsTheCleanup() async throws {
+        let capture = FakeCapture()
+        let controller = controller(capture: capture, emailBody: { _ in "Brevalle Labs" })
+        let context = DictationContext.chatPill(title: "Chat", header: [], messages: [], input: "", emailId: "email-1")
+
+        await dictate(controller, capture: capture, context: context)
+
+        let cleanups = recorded.cleanups.withLock { $0 }
+        try #require(cleanups.count == 1)
+        #expect(cleanups[0] != nil)
+        #expect(recorded.texts.withLock { $0 } == ["Ask Jordan about the roadmap."])
     }
 
     /// Cancelled while its terms are still being picked (the pill went away): the recording is not
@@ -1854,7 +1873,8 @@ struct DictationOptOutFlagTests {
             requestMicrophoneAccess: { true },
             isOnline: { true },
             wordFrequencies: { _ in [:] },
-            transcribe: { flac, _, _, cleanup in
+            transcribe: { flac, _, prepared in
+                let cleanup = try DictationCleanup.sent(prepared).cleanup
                 recorded.uploads.withLock { $0.append(flac) }
                 recorded.cleanups.withLock { $0.append(cleanup) }
                 return DictationTranscription(text: "ask jordan", cleanedText: "Ask Jordan.")
@@ -1862,7 +1882,7 @@ struct DictationOptOutFlagTests {
             warmUp: { recorded.warmUps.withLock { $0 += 1 } }
         )
 
-        controller.start(context: DictationContext(windowTitle: "Chat", screenText: "» ‸"), canUseAI: true) { _ in
+        controller.start(context: DictationContext(windowTitle: "Chat", screen: "", field: ""), canUseAI: true) { _ in
             Issue.record("no text when opted out")
         }
         try? await Task.sleep(for: .milliseconds(100))
@@ -2166,11 +2186,11 @@ struct DictationWaveformTests {
             dictationLanguage: { language },
             smartDictation: { true },
             wordFrequencies: { _ in [:] },
-            transcribe: { _, _, _, _ in try await Task.sleep(for: .seconds(60)); return DictationTranscription(text: "", cleanedText: nil) },
+            transcribe: { _, _, _ in try await Task.sleep(for: .seconds(60)); return DictationTranscription(text: "", cleanedText: nil) },
             warmUp: {},
             speechDetector: FakeSpeechDetector.hearing()
         )
-        controller.start(context: DictationContext(windowTitle: "Chat", screenText: "» ‸"), canUseAI: true) { _ in }
+        controller.start(context: DictationContext(windowTitle: "Chat", screen: "", field: ""), canUseAI: true) { _ in }
         return (controller, capture)
     }
 
@@ -2209,13 +2229,13 @@ struct DictationWaveformTests {
             dictationLanguage: { nil },
             smartDictation: { true },
             wordFrequencies: { _ in [:] },
-            transcribe: { _, _, _, _ in throw DictationError(status: 502, code: "transcription_failed") },
+            transcribe: { _, _, _ in throw DictationError(status: 502, code: "transcription_failed") },
             warmUp: {},
             transcriptionRetryDelays: [.seconds(60)],
             transcriptionRetryNoticeDelay: .milliseconds(300),
             speechDetector: FakeSpeechDetector.hearing()
         )
-        controller.start(context: DictationContext(windowTitle: "Chat", screenText: "» ‸"), canUseAI: true) { _ in }
+        controller.start(context: DictationContext(windowTitle: "Chat", screen: "", field: ""), canUseAI: true) { _ in }
         let waveform = DictationPillView(controller: controller)
         await waitUntil { capture.starts == 1 }
         controller.finish()
@@ -2275,7 +2295,7 @@ struct DictationLanguageSettingTests {
                 isOptedOutOfAI: { false },
                 smartDictation: { true },
                 wordFrequencies: { _ in [:] },
-                transcribe: { _, language, _, _ in
+                transcribe: { _, language, _ in
                     languages.withLock { $0.append(language) }
                     return DictationTranscription(text: "annyeong", cleanedText: "Annyeong.")
                 },
@@ -2283,7 +2303,7 @@ struct DictationLanguageSettingTests {
                 speechDetector: FakeSpeechDetector.hearing()
             )
 
-            controller.start(context: DictationContext(windowTitle: "Chat", screenText: "» ‸"), canUseAI: true) { _ in }
+            controller.start(context: DictationContext(windowTitle: "Chat", screen: "", field: ""), canUseAI: true) { _ in }
             #expect(controller.language == "ko")
             let deadline = ContinuousClock.now + .seconds(5)
             while capture.starts == 0, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
@@ -2326,7 +2346,7 @@ struct DictationLanguageSettingTests {
             speechDetector: FakeSpeechDetector.hearing()
         )
 
-        controller.start(context: DictationContext(windowTitle: "Chat", screenText: "» ‸"), canUseAI: true) { text in
+        controller.start(context: DictationContext(windowTitle: "Chat", screen: "", field: ""), canUseAI: true) { text in
             texts.withLock { $0.append(text) }
         }
         let deadline = ContinuousClock.now + .seconds(5)
@@ -2343,7 +2363,8 @@ struct DictationLanguageSettingTests {
         let audio = try #require((body["audio"] as? String).flatMap { Data(base64Encoded: $0) })
         #expect(try FLACTestDecoder.decode(audio).totalSamples > 0)
         // The cleanup goes in the same request (backend ADR-027).
-        #expect(body["cleanup"] as? [String: String] == DictationCleanup.variables(context: DictationContext(windowTitle: "Chat", screenText: "» ‸"), dictionary: []))
+        let expectedCleanup = try DictationCleanup.sentVariables(context: DictationContext(windowTitle: "Chat", screen: "", field: ""))
+        #expect(body["cleanup"] as? [String: String] == expectedCleanup)
         #expect(texts.withLock { $0 } == ["Cleaned."])
     }
 
@@ -2383,7 +2404,8 @@ struct DictationLanguageSettingTests {
             dictionary: { .init(words: [], learnsWords: false) },
             corrections: nil,
             useWords: { _ in },
-            transcribe: { _, _, _, cleanup in
+            transcribe: { _, _, prepared in
+                let cleanup = try DictationCleanup.sent(prepared).cleanup
                 cleanups.withLock { $0.append(cleanup) }
                 return DictationTranscription(text: "ask jordan", cleanedText: "Ask Jordan.")
             },
@@ -2391,7 +2413,7 @@ struct DictationLanguageSettingTests {
             speechDetector: FakeSpeechDetector.hearing()
         )
         let dictate = {
-            controller.start(context: DictationContext(windowTitle: "Chat", screenText: "» ‸"), canUseAI: true) { _ in }
+            controller.start(context: DictationContext(windowTitle: "Chat", screen: "", field: ""), canUseAI: true) { _ in }
             let starts = capture.starts
             let deadline = ContinuousClock.now + .seconds(5)
             while capture.starts == starts, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }

@@ -46,12 +46,12 @@ final class DictationController {
     /// Recording or transcribing: the microphone button stops (or waits for) this dictation.
     var isActive: Bool { phase == .listening || phase == .transcribing }
 
-    /// The recording (FLAC), its language, the words to spell as given and the cleanup's variables
-    /// (nil: no cleanup, Smart Dictation off) → the transcript and its cleaned-up text.
-    typealias Transcribe = @Sendable (Data, String?, [String], [String: String]?) async throws -> DictationTranscription
-    /// Runs the cleanup prompt over a long dictation's joined text, with the cleanup's variables, and
-    /// returns its reply (`BackendClient.sendCompletionsDirect`).
-    typealias Polish = @Sendable (String, [String: String]) async throws -> String
+    /// The recording (FLAC), its language, and the dictation's prepared words and cleanup inputs
+    /// (`DictationCleanup.Prepared`) → the transcript and its cleaned-up text.
+    typealias Transcribe = @Sendable (Data, String?, DictationCleanup.Prepared) async throws -> DictationTranscription
+    /// Runs the cleanup prompt over a long dictation's joined text, with the dictation's prepared
+    /// cleanup inputs, and returns its reply (`BackendClient.sendCompletionsDirect`).
+    typealias Polish = @Sendable (String, DictationCleanup.Prepared) async throws -> String
     /// Warms the backend for the transcription to come (`BackendClient.warmUpDictation`).
     typealias WarmUp = @Sendable () async -> Void
     /// The plain-text body of an email (its `messageHeader.id`), for terms; nil without one.
@@ -106,6 +106,8 @@ final class DictationController {
     @ObservationIgnored private var learnsWords = false
     /// The field the text is appended to, read to learn the user's corrections.
     @ObservationIgnored private var readInput: (@MainActor () -> String)?
+    /// Reads the body of the email the dictation is about, for terms and for the values its requests hide.
+    @ObservationIgnored private var bodyTask: Task<String?, Never>?
     /// Picks the terms of what the dictation is about while the user speaks.
     @ObservationIgnored private var termsTask: Task<[String], Never>?
     @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -169,25 +171,31 @@ final class DictationController {
     /// speech-to-text model (backend ADR-024), the words to spell as given (backend ADR-025), and the
     /// cleanup's variables, for the cleanup the backend runs in the same request (backend ADR-027).
     static func backendTranscription(_ client: BackendClient) -> Transcribe {
-        { flac, language, vocabulary, cleanup in
-            try await client.transcribeDictation(flac: flac, language: language, vocabulary: vocabulary, cleanup: cleanup)
+        { flac, language, prepared in
+            try await client.transcribeDictation(flac: flac, language: language, prepared: prepared)
         }
     }
 
     /// The polish on the TabMail backend: the cleanup prompt at `POST /completions/chat`, as the app
-    /// sent its cleanup before the backend ran it in the transcription request.
+    /// sent its cleanup before the backend ran it in the transcription request. Its variables and the
+    /// joined text are filtered here with a fresh privacy context (`DictationCleanup.filtered`), not by
+    /// the completions builder, which would read the cleanup's markers as text; the reply is restored
+    /// with the same context, and one it cannot restore fails the polish.
     static func backendPolish(_ client: BackendClient) -> Polish {
-        { text, cleanup in
-            let vars = cleanup.mapValues { JSONValue.string($0) }.merging(["dictation": .string(text)]) { $1 }
+        { text, prepared in
+            let privacy = try PrivacyExchange.fresh(.text, scanOnly: prepared.scanOnly)
+            let filtered = try DictationCleanup.filtered(prepared, dictation: text, by: privacy)
+            let vars = (filtered.cleanup ?? [:]).mapValues { JSONValue.string($0) }
+                .merging(["dictation": .string(filtered.dictation ?? "")]) { $1 }
             let request = CompletionsRequest(
                 messages: [CompletionsMessage(role: "system", content: DictationConfig.cleanupPrompt, vars: vars)],
                 client_timezone: TimeZone.current.identifier,
                 disable_tools: true,
                 web_search_enabled: false
-            )
+            ).flagged(filtered.sent.flagged)
             // Direct: a user waiting on their dictation doesn't queue behind background AI work.
-            // Dictation is not filtered yet: no placeholder leaves through it.
-            return try await client.sendCompletionsDirect(request, privacy: nil).assistant ?? ""
+            let reply = try await client.sendCompletionsDirect(request, privacy: nil).assistant ?? ""
+            return try privacy.restore(text: reply, sent: filtered.sent)
         }
     }
 
@@ -232,8 +240,13 @@ final class DictationController {
         dictionaryTypedCount = dictionary.typedCount
         learnsWords = dictionary.learnsWords
         readInput = input
+        let emailBody = emailBody
+        let bodyTask = Task.detached(priority: .userInitiated) {
+            if let emailId = context.emailId { await emailBody(emailId) } else { String?.none }
+        }
+        self.bodyTask = bodyTask
         termsTask = Self.pickTerms(
-            context: context, excluding: dictionary.words, emailBody: emailBody, wordFrequencies: wordFrequencies)
+            context: context, excluding: dictionary.words, body: bodyTask, wordFrequencies: wordFrequencies)
         envelope = LevelEnvelope()
         level = 0
         hasHeardSpeech = false
@@ -274,18 +287,18 @@ final class DictationController {
     }
 
     /// The terms of what the dictation is about (`DictationContextTerms`): from the context, and
-    /// the email's body when there is one, read on this device; as many as the vocabulary has room
-    /// for beside the dictionary's words. A term is a word the word list sees less often than the
+    /// the email's body when there is one (`body`), read on this device; as many as the vocabulary has
+    /// room for beside the dictionary's words. A term is a word the word list sees less often than the
     /// cutoff (ADR-IOS-101), looked up off the main actor. A cancelled dictation picks none. Only
     /// the terms are sent.
     static func pickTerms(
         context: DictationContext, excluding: [String],
-        emailBody: @escaping EmailBody, wordFrequencies: @escaping ScreenWordFrequencies
+        body: Task<String?, Never>, wordFrequencies: @escaping ScreenWordFrequencies
     ) -> Task<[String], Never> {
         Task.detached(priority: .userInitiated) {
             let started = ContinuousClock.now
-            let body = if let emailId = context.emailId { await emailBody(emailId) } else { String?.none }
-            let text = [context.termsText, body].compactMap { $0 }.joined(separator: "\n")
+            let emailBody = await body.value
+            let text = [context.termsText, emailBody].compactMap { $0 }.joined(separator: "\n")
             let candidates = DictationContextTerms.candidates(in: text)
             let frequencies = await wordFrequencies(candidates)
             guard !Task.isCancelled else { return [] }
@@ -297,10 +310,6 @@ final class DictationController {
     }
 
     /// The terms, if they are picked within `contextTermsWait`; else none.
-    private func contextTerms() async -> [String] {
-        await Self.terms(from: termsTask)
-    }
-
     nonisolated private static func terms(from termsTask: Task<[String], Never>?) async -> [String] {
         guard let termsTask else { return [] }
         return (try? await withTimeout(seconds: DictationConfig.contextTermsWait) { await termsTask.value }) ?? []
@@ -369,14 +378,11 @@ final class DictationController {
     /// language, words and cleanup, prepared once.
     private func uploads(generation current: Int) -> DictationChunkUploads {
         if let chunks { return chunks }
-        let words = dictionaryWords
-        let typedCount = dictionaryTypedCount
         let language = language
-        let termsTask = termsTask
-        let cleanup = cleanupVariables(words: words)
+        let prepare = preparing()
         let uploads = DictationChunkUploads(
             transcribe: transcribeAudio,
-            upload: Task { DictationChunkUploads.Upload(language: language, vocabulary: DictationVocabulary.list(words: words, typedCount: typedCount, terms: await Self.terms(from: termsTask), includesOverflow: cleanup != nil), cleanup: cleanup) },
+            upload: Task { DictationChunkUploads.Upload(language: language, prepared: await prepare()) },
             chunkRetryDelays: chunkRetryDelays,
             lastRetryDelays: transcriptionRetryDelays,
             onLastRetry: { [weak self] in self?.noteRetrying(generation: current) }
@@ -466,15 +472,12 @@ final class DictationController {
     /// Transcribes one recording, every try within `deadline`: past it the request or retry wait
     /// in progress is cancelled and the dictation fails (owner, 2026-10-08).
     private func transcribe(_ flac: Data, language: String?, deadline: ContinuousClock.Instant, generation current: Int) async {
-        let words = dictionaryWords
-        let typedCount = dictionaryTypedCount
-        let terms = await contextTerms()
+        let prepared = await preparing()()
         guard generation == current, !Task.isCancelled else { return }
-        let cleanup = cleanupVariables(words: words)
-        BackgroundSyncLogger.logDebug("[Dictation] uploading \(flac.count) bytes of FLAC, \(words.count) dictionary word(s), \(terms.count) term(s)")
+        BackgroundSyncLogger.logDebug("[Dictation] uploading \(flac.count) bytes of FLAC, \(prepared.dictionary.count) dictionary word(s), \(prepared.vocabulary.count) vocabulary word(s)")
         do {
             let transcription = try await withTimeout(seconds: Self.seconds(max(.zero, deadline - ContinuousClock.now))) { [self] in
-                try await self.transcribeRetrying(flac, language, DictationVocabulary.list(words: words, typedCount: typedCount, terms: terms, includesOverflow: cleanup != nil), cleanup, generation: current)
+                try await self.transcribeRetrying(flac, language, prepared, generation: current)
             }
             guard generation == current, !Task.isCancelled else { return }
             let transcript = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -484,7 +487,7 @@ final class DictationController {
                 return
             }
             useWords([transcript] + [transcription.cleanedText].compactMap { $0 })
-            deliver(cleanup == nil ? transcript : DictationCleanup.pasted(transcript: transcript, cleanedText: transcription.cleanedText))
+            deliver(prepared.sendsCleanup ? DictationCleanup.pasted(transcript: transcript, cleanedText: transcription.cleanedText) : transcript)
         } catch {
             guard generation == current, !Task.isCancelled else { return }
             BackgroundSyncLogger.logDebug("[Dictation] transcription failed: \(error)")
@@ -523,12 +526,12 @@ final class DictationController {
             return
         }
         useWords(heard.flatMap { [$0.text] + [$0.cleanedText].compactMap { $0 } })
-        let cleanup = await uploads.cleanup()
-        let joined = DictationChunkJoin.join(texts.map { .init(text: $0.text.isEmpty || cleanup == nil ? $0.text : DictationCleanup.pasted(transcript: $0.text, cleanedText: $0.cleanedText), overlapped: $0.overlapped) })
+        let prepared = await uploads.prepared()
+        let joined = DictationChunkJoin.join(texts.map { .init(text: $0.text.isEmpty || !prepared.sendsCleanup ? $0.text : DictationCleanup.pasted(transcript: $0.text, cleanedText: $0.cleanedText), overlapped: $0.overlapped) })
         // One chunk already had its whole cleanup; with Smart Dictation off nothing is cleaned up.
         let text: String
-        if parts.count > 1, let cleanup {
-            text = await polished(joined, cleanup: cleanup, deadline: deadline)
+        if parts.count > 1, prepared.sendsCleanup {
+            text = await polished(joined, prepared: prepared, deadline: deadline)
         } else {
             text = joined
         }
@@ -541,7 +544,7 @@ final class DictationController {
     /// (owner, 2026-10-03: "a final polished pass if time permits"), as TabMail Voice's: the chunks'
     /// seams read as one text. Else, or when it fails or comes back empty, `text` as it is: a failed
     /// polish never costs the user their dictation, as a failed cleanup doesn't.
-    private func polished(_ text: String, cleanup: [String: String], deadline: ContinuousClock.Instant) async -> String {
+    private func polished(_ text: String, prepared: DictationCleanup.Prepared, deadline: ContinuousClock.Instant) async -> String {
         let polish = polish
         let clock = ContinuousClock()
         let started = clock.now
@@ -552,7 +555,7 @@ final class DictationController {
         }
         do {
             let reply = try await withTimeout(seconds: Self.seconds(allowed)) {
-                try await polish(text, cleanup)
+                try await polish(text, prepared)
             }
             let polishedText = reply.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !polishedText.isEmpty else {
@@ -567,10 +570,42 @@ final class DictationController {
         }
     }
 
-    /// The cleanup's variables for this dictation, or nil with Smart Dictation off: no cleanup sent.
-    private func cleanupVariables(words: [String]) -> [String: String]? {
-        guard cleansUp else { return nil }
-        return DictationCleanup.variables(context: context ?? DictationContext(windowTitle: "", screenText: ""), dictionary: words)
+    /// Prepares this dictation's request inputs (`DictationCleanup.Prepared`), read from its state now:
+    /// the returned step waits, off the main actor, for the context terms and the email's body, each up
+    /// to `contextTermsWait`. The body is what the requests hide values from, so a body not read by then
+    /// leaves this dictation without its cleanup (the transcript is pasted as heard, as when a cleanup
+    /// fails): no cleanup is sent unchecked against it (owner, 2026-12-13).
+    private func preparing() -> @Sendable () async -> DictationCleanup.Prepared {
+        let context = context ?? .empty
+        let words = dictionaryWords
+        let typedCount = dictionaryTypedCount
+        let cleansUp = cleansUp
+        let termsTask = termsTask
+        let bodyTask = bodyTask
+        return {
+            async let pickedTerms = Self.terms(from: termsTask)
+            async let readBody = Self.body(from: bodyTask)
+            let (terms, body) = await (pickedTerms, readBody)
+            let sendsCleanup = cleansUp && body.inTime
+            if cleansUp, !body.inTime {
+                BackgroundSyncLogger.logDebug("[Dictation] email body not read within \(DictationConfig.contextTermsWait)s; no cleanup for this dictation")
+            }
+            return DictationCleanup.Prepared(
+                context: context, dictionary: words,
+                vocabulary: DictationVocabulary.list(words: words, typedCount: typedCount, terms: terms, includesOverflow: sendsCleanup),
+                emailBody: body.text, sendsCleanup: sendsCleanup)
+        }
+    }
+
+    /// The email's body if it is read within `contextTermsWait`: `inTime` false when it is not
+    /// (`text` nil then); with no email, nil and in time.
+    nonisolated private static func body(from bodyTask: Task<String?, Never>?) async -> (text: String?, inTime: Bool) {
+        guard let bodyTask else { return (nil, true) }
+        do {
+            return (try await withTimeout(seconds: DictationConfig.contextTermsWait) { await bodyTask.value }, true)
+        } catch {
+            return (nil, false)
+        }
     }
 
     /// Ends the dictation with its text, appended to the input field.
@@ -591,14 +626,14 @@ final class DictationController {
     /// that has gone on for `transcriptionRetryNoticeDelay`. Any other failure (signed out, over quota, a refused request, a timeout) fails at
     /// once. As TabMail Voice's `transcribeRetrying` (ADR-DESK-039).
     private func transcribeRetrying(
-        _ flac: Data, _ language: String?, _ vocabulary: [String], _ cleanup: [String: String]?, generation current: Int
+        _ flac: Data, _ language: String?, _ prepared: DictationCleanup.Prepared, generation current: Int
     ) async throws -> DictationTranscription {
         var retry = 0
         while true {
             do {
                 // The note goes once a retry answers: `transcribe` tears down, resetting
                 // `isRetrying` and `showsRetryNote`, with no suspension between.
-                return try await transcribeAudio(flac, language, vocabulary, cleanup)
+                return try await transcribeAudio(flac, language, prepared)
             } catch {
                 guard retry < transcriptionRetryDelays.count, Self.isServerError(error), generation == current, !Task.isCancelled else {
                     throw error
@@ -691,6 +726,8 @@ final class DictationController {
         readInput = nil
         termsTask?.cancel()
         termsTask = nil
+        bodyTask?.cancel()
+        bodyTask = nil
         hasHeardSpeech = false
         endRetrying()
         level = 0

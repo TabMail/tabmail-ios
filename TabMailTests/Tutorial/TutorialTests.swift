@@ -430,7 +430,7 @@ struct TutorialPracticeTests {
         store.isTutorialPractice = true
         await #expect {
             _ = try await BackendClient(llmSession: server.session, isAIOff: { false })
-                .transcribeDictation(flac: Data([0]), language: nil, vocabulary: [])
+                .transcribeDictation(flac: Data([0]), language: nil, prepared: .test())
         } throws: { error in
             if case BackendError.unauthorized = error { return true }
             return false

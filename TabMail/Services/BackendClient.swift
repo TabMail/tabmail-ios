@@ -209,14 +209,15 @@ extension BackendClient {
     /// (OpenRouter speech-to-text behind it; the backend stores neither audio nor text).
     /// Same request as TabMail Voice's `TranscriptionClient`. `language` (ISO-639-1) picks the
     /// backend's speech-to-text model (backend ADR-024); nil sends none (the default model).
-    /// `vocabulary`: words to spell as given (the user's dictionary and the terms of what the
-    /// dictation is about, ADR-IOS-086; backend ADR-025); none sends none. `cleanup`: the cleanup
-    /// prompt's variables (`DictationCleanup.variables`); the backend then cleans up the transcript in
-    /// the same request (backend ADR-027) and answers `cleaned_text` too. Nil sends none.
-    func transcribeDictation(
-        flac: Data, language: String?, vocabulary: [String], cleanup: [String: String]? = nil
-    ) async throws -> DictationTranscription {
+    /// `prepared`: the dictation's words to spell as given (the user's dictionary and the terms of what
+    /// the dictation is about, ADR-IOS-086; backend ADR-025; none sends none) and, with Smart Dictation
+    /// on, the cleanup prompt's variables; the backend then cleans up the transcript in the same
+    /// request (backend ADR-027) and answers `cleaned_text` too. Both are filtered here, with a fresh
+    /// privacy context, as the last step before encoding (`DictationCleanup.filtered`); the request is
+    /// flagged when its cleanup carries a placeholder.
+    func transcribeDictation(flac: Data, language: String?, prepared: DictationCleanup.Prepared) async throws -> DictationTranscription {
         try await refuseDuringTutorial()
+        let (filtered, privacy) = try await Self.filtered(prepared)
         var request = URLRequest(url: baseURL.appending(path: DictationConfig.transcribePath))
         request.httpMethod = "POST"
         request.timeoutInterval = DictationConfig.transcriptionRequestTimeout
@@ -227,8 +228,9 @@ extension BackendClient {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         request.httpBody = try JSONEncoder().encode(TranscriptionBody(
-            audio: flac.base64EncodedString(), format: "flac", language: language, vocabulary: vocabulary.isEmpty ? nil : vocabulary,
-            cleanup: cleanup
+            audio: flac.base64EncodedString(), format: "flac", language: language,
+            vocabulary: filtered.vocabulary.isEmpty ? nil : filtered.vocabulary, cleanup: filtered.cleanup,
+            redacted_placeholders: filtered.sent.flagged ? true : nil
         ))
 
         let (data, response) = try await aiData(for: request)
@@ -239,7 +241,14 @@ extension BackendClient {
         guard let result = try? JSONDecoder().decode(TranscriptionResult.self, from: data) else {
             throw DictationError.invalidResponse
         }
-        return DictationTranscription(text: result.text, cleanedText: result.cleaned_text)
+        return DictationTranscription(
+            text: result.text, cleanedText: DictationCleanup.cleanedText(result.cleaned_text, sent: filtered.sent, by: privacy))
+    }
+
+    /// The dictation's request inputs filtered with a fresh context, off this actor.
+    private nonisolated static func filtered(_ prepared: DictationCleanup.Prepared) async throws -> (DictationCleanup.Filtered, PrivacyExchange) {
+        let privacy = try PrivacyExchange.fresh(.text, scanOnly: prepared.scanOnly)
+        return (try DictationCleanup.filtered(prepared, by: privacy), privacy)
     }
 
     /// Warms the dictation's path to the backend when the mic is tapped (TabMail Voice
@@ -272,6 +281,9 @@ extension BackendClient {
         let vocabulary: [String]?
         /// Left out when nil.
         let cleanup: [String: String]?
+        /// `true` when the cleanup carries a placeholder; left out otherwise. The backend passes it on to the
+        /// cleanup's own request.
+        let redacted_placeholders: Bool?
     }
 
     private struct TranscriptionResult: Decodable {
