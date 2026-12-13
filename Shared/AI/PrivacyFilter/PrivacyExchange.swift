@@ -63,8 +63,33 @@ struct PrivacyExchange: Sendable {
     /// Filters a request's texts, every one in a single filter call so that a value cued in one is hidden in all,
     /// with this exchange's scan-only texts as further cue sources.
     func filter(texts: [String]) throws -> (texts: [String], sent: Sent) {
-        let filtered = try engine.filter.filter(texts: texts, scanOnly: scanOnly, context: context)
-        return (filtered.texts, Sent(carried: try PrivacyRestore.Carried(Set(filtered.written), context: context)))
+        let filtered = try filtered(texts: texts)
+        return (filtered.texts, try sent(carrying: Set(filtered.written)))
+    }
+
+    /// `filter(texts:)` for a request that marks and cuts its filtered texts before it sends them (a dictation's
+    /// cleanup): the filter's whole result, with each text's offset map and every placeholder written. `sent(carrying:)`
+    /// then gives what the request carries once cut.
+    func filtered(texts: [String]) throws -> PrivacyRequestFilter.Filtered {
+        try engine.filter.filter(texts: texts, scanOnly: scanOnly, context: context)
+    }
+
+    /// What a request sent that carries exactly `placeholders`, each one this exchange's filter wrote.
+    func sent(carrying placeholders: Set<PrivacyPlaceholder>) throws -> Sent {
+        Sent(carried: try PrivacyRestore.Carried(placeholders, context: context))
+    }
+
+    /// Every original this exchange's context holds, and every value its scan-only texts' detections find, each as
+    /// written and as read: what a request leaves out rather than sends where the filter cannot hide it (a dictation's
+    /// vocabulary entry that is a word of a value). Reads the context and never changes it.
+    func originals() -> Set<String> {
+        let map = context.snapshot
+        var originals = Set((Array(map.byOriginal.keys) + Array(map.bySpread.keys)).map { String(decoding: $0, as: UTF16.self) })
+        for detection in engine.filter.scanned(scanOnly) {
+            originals.insert(detection.original)
+            if let spread = detection.spread { originals.insert(spread) }
+        }
+        return originals
     }
 
     /// Every message's variables with each string variable filtered, structural keys (`PrivacyRequestFields`) and

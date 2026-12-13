@@ -11,9 +11,16 @@ struct DictationContextTests {
         ChatMessage(role: role, content: content, timestamp: Date())
     }
 
+    /// The screen text as one upload sends it.
+    private func screenText(_ context: DictationContext) throws -> String {
+        let variables = try DictationCleanup.sentVariables(context: context)
+        return try #require(variables["screen_text"])
+    }
+
     /// The prompt's markers: plain lines for what is on screen, `» ` lines for the field being
-    /// dictated into, `‸` where the dictation lands (the end: it is appended).
-    @Test func laysOutThePillAsTheCleanupPromptReadsAScreen() {
+    /// dictated into, `‸` where the dictation lands (the end: it is appended). The context keeps
+    /// the text without them; each upload adds them after filtering.
+    @Test func laysOutThePillAsTheCleanupPromptReadsAScreen() throws {
         let context = DictationContext.chatPill(
             title: "Quarterly planning",
             header: ["From: Jordan Example <jordan@example.com>", "Subject: Quarterly planning"],
@@ -26,7 +33,15 @@ struct DictationContextTests {
         )
 
         #expect(context.windowTitle == "Quarterly planning")
-        #expect(context.screenText == """
+        #expect(context.screen == """
+        From: Jordan Example <jordan@example.com>
+        Subject: Quarterly planning
+        Me: Summarise this
+        TabMail: Jordan asks about the roadmap.
+        """)
+        #expect(context.field == "Reply that I'll send\nthe draft to")
+        let screen = try screenText(context)
+        #expect(screen == """
         From: Jordan Example <jordan@example.com>
         Subject: Quarterly planning
         Me: Summarise this
@@ -38,7 +53,7 @@ struct DictationContextTests {
 
     /// The terms are picked from all of the pill, uncut: its title, the email's header, the chat and
     /// the input, past the cleanup's window.
-    @Test func theTermsAreFromAllOfThePillUncut() {
+    @Test func theTermsAreFromAllOfThePillUncut() throws {
         let long = String(repeating: "and so on ", count: DictationConfig.contextMaxScreenChars / 5)
         let context = DictationContext.chatPill(
             title: "Planning with Xyvora",
@@ -53,40 +68,51 @@ struct DictationContextTests {
         })
         #expect(DictationContextTerms.terms(in: context.termsText, frequencies: frequencies, excluding: [], max: DictationConfig.vocabularyMaxTerms)
             .sorted() == ["Brevalle", "Drake", "Kaelthorne", "Quill", "Xyvora"])
-        #expect(!context.screenText.contains("Brevalle"))
+        let screen = try screenText(context)
+        #expect(!screen.contains("Brevalle"))
     }
 
-    @Test func anEmptyInputIsStillTheFieldWithItsCaret() {
+    @Test func anEmptyInputIsStillTheFieldWithItsCaret() throws {
         let context = DictationContext.chatPill(title: "Chat", header: [], messages: [], input: "")
-        #expect(context.screenText == "» ‸")
+        let screen = try screenText(context)
+        #expect(screen == "» ‸")
+    }
+
+    /// A field ending in a new line has its caret on a line of its own.
+    @Test func aFieldEndingInANewLineHasItsCaretOnTheNextLine() throws {
+        let context = DictationContext.chatPill(title: "Chat", header: ["Subject: Update"], messages: [], input: "Thanks\n")
+        let screen = try screenText(context)
+        #expect(screen == "Subject: Update\n» Thanks\n» ‸")
     }
 
     @Test func keepsOnlyTheLatestChatTurns() {
         let messages = (0..<(DictationConfig.contextMaxChatMessages + 5)).map { message(.user, "turn \($0)") }
         let context = DictationContext.chatPill(title: "Chat", header: [], messages: messages, input: "")
-        let lines = context.screenText.components(separatedBy: "\n")
+        let lines = context.screen.components(separatedBy: "\n")
 
-        #expect(lines.count == DictationConfig.contextMaxChatMessages + 1)
+        #expect(lines.count == DictationConfig.contextMaxChatMessages)
         #expect(lines.first == "Me: turn 5")
     }
 
     /// A long chat is cut from the start: the text nearest the caret is what the cleanup needs.
-    @Test func aLongScreenKeepsTheTextNearestTheCaret() {
+    @Test func aLongScreenKeepsTheTextNearestTheCaret() throws {
         let long = String(repeating: "a", count: DictationConfig.contextMaxScreenChars)
         let context = DictationContext.chatPill(title: "Chat", header: [long], messages: [], input: "hello")
 
-        #expect(context.screenText.count == DictationConfig.contextMaxScreenChars)
-        #expect(context.screenText.hasSuffix("\n» hello‸"))
+        let screen = try screenText(context)
+        #expect(screen.count == DictationConfig.contextMaxScreenChars)
+        #expect(screen.hasSuffix("\n» hello‸"))
     }
 
     /// Owner, 2026-09-28, as in TabMail Voice: the cleanup is a light pass, so it gets only about
     /// a paragraph before the caret (and at most 1.5 s, which the backend enforces, ADR-027).
-    @Test func theCleanupStaysLight() {
+    @Test func theCleanupStaysLight() throws {
         let draft = String(repeating: "Quarterly numbers are in. ", count: 200)
         let context = DictationContext.chatPill(title: "Edit draft", header: ["Subject: Update", draft], messages: [], input: "hello")
 
-        #expect(context.screenText.count <= 500)
-        #expect(context.screenText.hasSuffix("\n» hello‸"))
+        let screen = try screenText(context)
+        #expect(screen.count <= 500)
+        #expect(screen.hasSuffix("\n» hello‸"))
     }
 }
 
@@ -95,9 +121,9 @@ struct DictationCleanupTests {
 
     /// The prompt's variables other than the transcript, which the backend adds (ADR-027): exactly
     /// the keys it accepts, all strings.
-    @Test func sendsWhereTheDictationGoesAndWhatIsOnScreen() {
-        let variables = DictationCleanup.variables(
-            context: DictationContext(windowTitle: "Weekly sync", screenText: "Me: hi\n» ‸"),
+    @Test func sendsWhereTheDictationGoesAndWhatIsOnScreen() throws {
+        let variables = try DictationCleanup.sentVariables(
+            context: DictationContext(windowTitle: "Weekly sync", screen: "Me: hi", field: ""),
             dictionary: ["Xyvora", "Kaelthorne Drake"]
         )
 
@@ -112,51 +138,56 @@ struct DictationCleanupTests {
         ])
     }
 
+    /// Smart Dictation off: no cleanup is sent, only the words.
+    @Test func noCleanupIsSentWithSmartDictationOff() throws {
+        let sent = try DictationCleanup.sent(.test(
+            context: DictationContext(windowTitle: "Weekly sync", screen: "Me: hi", field: ""), dictionary: ["Xyvora"], vocabulary: ["Xyvora"]))
+        #expect(sent.cleanup == nil)
+        #expect(sent.vocabulary == ["Xyvora"])
+        #expect(!sent.sent.flagged)
+    }
+
     /// The backend refuses the whole dictation when a cleanup field is over its limit (ADR-027),
     /// counted in UTF-16 code units. The window title is the email's subject, which its sender
-    /// chooses, so every field is cut to the limit, between characters: a title keeps its start,
-    /// the screen text its end, where the caret is.
-    @Test func everyFieldStaysWithinTheBackendsLimit() {
+    /// chooses, so every field is cut to the limit, between characters: a title keeps its start.
+    @Test func everyFieldStaysWithinTheBackendsLimit() throws {
         let limit = DictationConfig.cleanupFieldMaxUTF16
         // An emoji is two code units: one straddling the limit is left out whole.
         let title = String(repeating: "t", count: limit - 1) + "😀" + "tail"
-        let screen = "head" + "😀" + String(repeating: "s", count: limit - 1) + "‸"
-        let variables = DictationCleanup.variables(context: DictationContext(windowTitle: title, screenText: screen), dictionary: [])
+        let words = (0..<(limit / 4)).map { "w\($0)" }
+        let variables = try DictationCleanup.sentVariables(context: DictationContext(windowTitle: title, screen: "", field: ""), dictionary: words)
 
         #expect(variables["window_title"] == String(repeating: "t", count: limit - 1))
-        #expect(variables["screen_text"] == String(repeating: "s", count: limit - 1) + "‸")
+        #expect(variables["dictionary"]?.hasPrefix("w0\nw1\n") == true)
         for (key, value) in variables {
             #expect(value.utf16.count <= limit, "\(key)")
         }
     }
 
     /// A title one code unit over the limit keeps exactly the limit, its start.
-    @Test func aTitleOverTheLimitKeepsExactlyTheLimit() {
+    @Test func aTitleOverTheLimitKeepsExactlyTheLimit() throws {
         let limit = DictationConfig.cleanupFieldMaxUTF16
-        let variables = DictationCleanup.variables(
-            context: DictationContext(windowTitle: String(repeating: "t", count: limit + 1), screenText: ""), dictionary: []
-        )
+        let variables = try DictationCleanup.sentVariables(
+            context: DictationContext(windowTitle: String(repeating: "t", count: limit + 1), screen: "", field: ""))
         #expect(variables["window_title"] == String(repeating: "t", count: limit))
     }
 
-    @Test func aFieldAtTheLimitIsSentWhole() {
+    @Test func aFieldAtTheLimitIsSentWhole() throws {
         let limit = DictationConfig.cleanupFieldMaxUTF16
         let title = String(repeating: "t", count: limit)
-        let screen = String(repeating: "s", count: limit - 1) + "‸"
-        let variables = DictationCleanup.variables(context: DictationContext(windowTitle: title, screenText: screen), dictionary: [])
+        let variables = try DictationCleanup.sentVariables(context: DictationContext(windowTitle: title, screen: "", field: ""))
 
         #expect(variables["window_title"] == title)
-        #expect(variables["screen_text"] == screen)
     }
 
-    /// The pill's screen text is cut to `contextMaxScreenChars` characters, but a character can be
-    /// many code units: 500 letters with 40 combining marks each are 20,500.
-    @Test func aScreenOfLongCharactersStaysWithinTheLimit() {
+    /// The screen text is cut to `contextMaxScreenChars` characters, but a character can be many
+    /// code units: 500 letters with 40 combining marks each are 20,500.
+    @Test func aScreenOfLongCharactersStaysWithinTheLimit() throws {
         let heavy = "a" + String(repeating: "\u{0301}", count: 40)
         let context = DictationContext.chatPill(title: heavy, header: [String(repeating: heavy, count: DictationConfig.contextMaxScreenChars)], messages: [], input: "")
-        #expect(context.screenText.utf16.count > DictationConfig.cleanupFieldMaxUTF16)
+        #expect(context.screen.utf16.count > DictationConfig.cleanupFieldMaxUTF16)
 
-        let variables = DictationCleanup.variables(context: context, dictionary: [])
+        let variables = try DictationCleanup.sentVariables(context: context)
         #expect(variables.values.allSatisfy { $0.utf16.count <= DictationConfig.cleanupFieldMaxUTF16 })
         #expect(variables["screen_text"]?.hasSuffix("» ‸") == true)
     }

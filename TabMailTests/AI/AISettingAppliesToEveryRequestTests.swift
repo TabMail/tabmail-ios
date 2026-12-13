@@ -102,7 +102,7 @@ struct AISettingAppliesToEveryRequestTests {
         case .maintenance: _ = try await client.sendCompletionsDirect(Self.request, longTimeout: true, privacy: nil)
         case .toolLoop: _ = try await client.sendCompletionsWithTools(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
         case .toolLoopDirect: _ = try await client.sendCompletionsWithToolsDirect(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
-        case .transcription: _ = try await client.transcribeDictation(flac: Data([1, 2, 3]), language: nil, vocabulary: [])
+        case .transcription: _ = try await client.transcribeDictation(flac: Data([1, 2, 3]), language: nil, prepared: .test())
         }
     }
 

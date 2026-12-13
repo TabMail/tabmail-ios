@@ -77,7 +77,9 @@ on the device rather than a model).
   too, which is harmless, since a phrase list only biases the model toward a spelling; a name at a
   sentence's start alone is missed unless it also appears elsewhere.
 - A body not yet indexed just sends the other terms; a body read slower than 0.2 s sends no email
-  terms at all (they are picked together), only the dictionary words.
+  terms at all (they are picked together), only the dictionary words. Since ADR-IOS-123's dictation amendment
+  (2026-12-13) such a dictation also sends no cleanup and no context terms at all: the body is what its requests
+  hide values from.
 - A lowercase term heard right at its start but wrong at its end ("kubctl" for "kubectl") is not
   learned; the user adds it by hand.
 - 200 terms of up to 6 words could exceed AssemblyAI's 1,000-word `keyterms_prompt` total; the

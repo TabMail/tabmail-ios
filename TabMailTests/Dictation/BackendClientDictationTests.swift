@@ -19,7 +19,7 @@ struct BackendClientDictationTests {
             return .json(raw: #"{"text":"ask jordan about the road map"}"#)
         }
 
-        let transcription = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, vocabulary: [])
+        let transcription = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, prepared: .test())
 
         // No cleanup asked for, none returned.
         #expect(transcription == DictationTranscription(text: "ask jordan about the road map", cleanedText: nil))
@@ -41,7 +41,7 @@ struct BackendClientDictationTests {
             return .json(raw: #"{"text":"annyeong"}"#)
         }
 
-        _ = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: "ko", vocabulary: [])
+        _ = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: "ko", prepared: .test())
 
         let request = try #require(seen.withLock { $0 })
         let body = try #require(request.body.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: String] })
@@ -58,7 +58,7 @@ struct BackendClientDictationTests {
             return .json(raw: #"{"text":"ask Xyvora"}"#)
         }
 
-        _ = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, vocabulary: ["Xyvora", "Kaelthorne Drake"])
+        _ = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, prepared: .test(vocabulary: ["Xyvora", "Kaelthorne Drake"]))
 
         let request = try #require(seen.withLock { $0 })
         let body = try #require(request.body.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
@@ -75,9 +75,11 @@ struct BackendClientDictationTests {
             seen.withLock { $0 = request }
             return .json(raw: #"{"text":"ask jordan","cleaned_text":"Ask Jordan.","duration_seconds":1}"#)
         }
-        let cleanup = DictationCleanup.variables(context: DictationContext(windowTitle: "Chat", screenText: "» ‸"), dictionary: ["Xyvora"])
+        let context = DictationContext(windowTitle: "Chat", screen: "", field: "")
+        let cleanup = try DictationCleanup.sentVariables(context: context, dictionary: ["Xyvora"])
 
-        let transcription = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, vocabulary: [], cleanup: cleanup)
+        let transcription = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(
+            flac: flac, language: nil, prepared: .test(context: context, dictionary: ["Xyvora"], sendsCleanup: true))
 
         #expect(transcription == DictationTranscription(text: "ask jordan", cleanedText: "Ask Jordan."))
         let request = try #require(seen.withLock { $0 })
@@ -94,9 +96,8 @@ struct BackendClientDictationTests {
     func theCleanedTextIsAsTheBackendAnswers(raw: String, cleanedText: String?) async throws {
         let http = FakeHTTP.Scenario()
         http.register(path: "/dictation/transcribe", method: "POST", response: .json(raw: raw))
-        let cleanup = DictationCleanup.variables(context: DictationContext(windowTitle: "Chat", screenText: "» ‸"), dictionary: [])
-
-        let transcription = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, vocabulary: [], cleanup: cleanup)
+        let transcription = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(
+            flac: flac, language: nil, prepared: .test(sendsCleanup: true))
 
         #expect(transcription == DictationTranscription(text: "ask jordan", cleanedText: cleanedText))
     }
@@ -119,7 +120,7 @@ struct BackendClientDictationTests {
         http.register(path: "/dictation/transcribe", method: "POST", response: .json(raw: body, statusCode: status))
 
         await #expect(throws: expected) {
-            _ = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, vocabulary: [])
+            _ = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, prepared: .test())
         }
     }
 
@@ -137,7 +138,8 @@ struct BackendClientDictationTests {
         }
         let polish = await DictationController.backendPolish(BackendClient(llmSession: http.session, isAIOff: { false }))
 
-        let reply = try await polish("Part one. Part two.", ["app_name": "Chat", "dictionary": "Xyvora"])
+        let context = DictationContext(windowTitle: "Chat", screen: "", field: "")
+        let reply = try await polish("Part one. Part two.", .test(context: context, dictionary: ["Xyvora"], sendsCleanup: true))
 
         #expect(reply == "Part one and part two.")
         let request = try #require(seen.withLock { $0 })
@@ -145,7 +147,11 @@ struct BackendClientDictationTests {
         let messages = try #require(body["messages"] as? [[String: Any]])
         try #require(messages.count == 1)
         let message = try #require(messages[0] as? [String: String])
-        #expect(message == ["role": "system", "content": "system_prompt_dictate_cleanup", "app_name": "Chat", "dictionary": "Xyvora", "dictation": "Part one. Part two."])
+        let expected = try DictationCleanup.sentVariables(context: context, dictionary: ["Xyvora"]).merging(
+            ["role": "system", "content": "system_prompt_dictate_cleanup", "dictation": "Part one. Part two."]) { $1 }
+        #expect(message == expected)
+        // Nothing to hide: no flag.
+        #expect(body["redacted_placeholders"] == nil)
         #expect(body["disable_tools"] as? Bool == true)
         #expect(body["web_search_enabled"] as? Bool == false)
     }
@@ -196,12 +202,12 @@ struct BackendClientDictationAuthTests {
         let outcome: Result<Void, any Error>
         do {
             try await MainActor.run { try installSession() }
-            #expect(try await client.transcribeDictation(flac: flac, language: nil, vocabulary: []) .text == "ask jordan")
+            #expect(try await client.transcribeDictation(flac: flac, language: nil, prepared: .test()) .text == "ask jordan")
 
             // Signed out, no token is sent and the refusal reads as an ended session.
             _ = await MainActor.run { TabMailAuthService.completeSession(mode: .deactivate, notify: false) }
             await #expect(throws: DictationError.unauthorized) {
-                _ = try await client.transcribeDictation(flac: flac, language: nil, vocabulary: [])
+                _ = try await client.transcribeDictation(flac: flac, language: nil, prepared: .test())
             }
             outcome = .success(())
         } catch {

@@ -14,10 +14,8 @@ final class DictationChunkUploads {
     /// What every upload of the dictation sends beside its audio.
     struct Upload: Sendable {
         let language: String?
-        /// The dictionary's words and the context's terms, to spell as given.
-        let vocabulary: [String]
-        /// The cleanup's variables; nil with Smart Dictation off.
-        let cleanup: [String: String]?
+        /// The words to spell as given and the cleanup's inputs, filtered by each send.
+        let prepared: DictationCleanup.Prepared
     }
 
     /// A transcribed chunk, and whether its audio started inside the one before it.
@@ -95,9 +93,9 @@ final class DictationChunkUploads {
         return (parts, nil)
     }
 
-    /// The cleanup's variables every chunk went with.
-    func cleanup() async -> [String: String]? {
-        await upload.value.cleanup
+    /// The request inputs every chunk went with.
+    func prepared() async -> DictationCleanup.Prepared {
+        await upload.value.prepared
     }
 
     /// The dictation ended: every request and wait stops.
@@ -126,7 +124,7 @@ final class DictationChunkUploads {
         var lastTries = 0
         while true {
             do {
-                return .success(try await transcribe(flac, upload.language, upload.vocabulary, upload.cleanup))
+                return .success(try await transcribe(flac, upload.language, upload.prepared))
             } catch {
                 guard !Task.isCancelled else { return .failure(error) }
                 let isRetryable = DictationController.isServerError(error) || DictationController.backendTimedOut(error)

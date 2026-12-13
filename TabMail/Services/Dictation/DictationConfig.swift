@@ -249,7 +249,7 @@ enum DictationConfig {
     static let contextMaxScreenChars = 500
     /// The backend's limit on each cleanup field (its `transcription.json` `cleanup.maxFieldChars`,
     /// ADR-027), in UTF-16 code units. Over it the backend refuses the whole request, the
-    /// transcription included, so every field is cut to it (`DictationCleanup.variables`).
+    /// transcription included, so every field is cut to it, after filtering (`DictationCleanup.filtered`).
     static let cleanupFieldMaxUTF16 = 20_000
 
     // MARK: Waveform

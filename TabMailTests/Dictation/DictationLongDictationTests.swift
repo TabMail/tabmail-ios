@@ -229,7 +229,7 @@ private final class Pasted: Sendable {
 @MainActor
 struct DictationLongDictationTests {
     private typealias Audio = DictationTestAudio
-    private let context = DictationContext(windowTitle: "Chat", screenText: "Me: hi\n» ‸")
+    private let context = DictationContext(windowTitle: "Chat", screen: "Me: hi", field: "")
     private let pasted = Pasted()
 
     private func controller(
@@ -262,9 +262,12 @@ struct DictationLongDictationTests {
             emailBody: emailBody,
             corrections: nil,
             useWords: useWords,
-            transcribe: transcribe ?? { flac, language, vocabulary, cleanup in try await backend.transcribe(flac, language: language, vocabulary: vocabulary, cleanup: cleanup) },
+            transcribe: transcribe ?? { flac, language, prepared in
+                let sent = try DictationCleanup.sent(prepared)
+                return try await backend.transcribe(flac, language: language, vocabulary: sent.vocabulary, cleanup: sent.cleanup)
+            },
             warmUp: {},
-            polish: { text, cleanup in try await polisher.polish(text, cleanup: cleanup) },
+            polish: { text, prepared in try await polisher.polish(text, cleanup: DictationCleanup.sent(prepared).cleanup ?? [:]) },
             chunkPolishTimeout: polishTimeout,
             transcriptionDeadline: deadline,
             transcriptionRetryDelays: retryDelays,
@@ -472,8 +475,8 @@ struct DictationLongDictationTests {
             emailBody: { _ in nil },
             corrections: nil,
             useWords: { _ in },
-            transcribe: { flac, _, _, cleanup in
-                let index = (try await backend.transcribe(flac, cleanup: cleanup)).text == "raw 0" ? 0 : 1
+            transcribe: { flac, _, prepared in
+                let index = (try await backend.transcribe(flac, cleanup: DictationCleanup.sent(prepared).cleanup)).text == "raw 0" ? 0 : 1
                 return DictationTranscription(text: replies.withLock { $0[index] ?? "" }, cleanedText: nil)
             },
             warmUp: {},
@@ -516,8 +519,8 @@ struct DictationLongDictationTests {
             emailBody: { _ in nil },
             corrections: nil,
             useWords: { _ in },
-            transcribe: { flac, _, _, cleanup in
-                let index = Int((try await backend.transcribe(flac, cleanup: cleanup)).text.dropFirst("raw ".count)) ?? 0
+            transcribe: { flac, _, prepared in
+                let index = Int((try await backend.transcribe(flac, cleanup: DictationCleanup.sent(prepared).cleanup)).text.dropFirst("raw ".count)) ?? 0
                 let reply = index == 0 ? replies[0] : index == 3 ? replies[1] : ""
                 return DictationTranscription(text: reply, cleanedText: reply)
             },
@@ -563,7 +566,7 @@ struct DictationLongDictationTests {
         let backend = ChunkBackend()
         let controller = controller(capture, backend, emailBody: { _ in "We met the team at Brevalle Labs yesterday." }, wordFrequencies: rareWords { $0 == "Brevalle" || $0 == "Labs" })
         let pasted = pasted
-        controller.start(context: DictationContext(windowTitle: "Chat", screenText: "Me: hi\n» ‸", emailId: "email-1"), canUseAI: true) { text in pasted.texts.withLock { $0.append(text) } }
+        controller.start(context: DictationContext(windowTitle: "Chat", screen: "Me: hi", field: "", emailId: "email-1"), canUseAI: true) { text in pasted.texts.withLock { $0.append(text) } }
         await waitUntil { capture.starts == 1 }
 
         await speak(capture, backend, seed: 43, 12, 4)
@@ -593,7 +596,7 @@ struct DictationLongDictationTests {
             emailBody: { _ in "ask " + terms.joined(separator: " and ") + " today" }, smartDictation: smartDictation,
             wordFrequencies: rareWords { $0.hasPrefix("Xyv") })
         let pasted = pasted
-        controller.start(context: DictationContext(windowTitle: "Chat", screenText: "Me: hi\n» ‸", emailId: "email-1"), canUseAI: true) { text in pasted.texts.withLock { $0.append(text) } }
+        controller.start(context: DictationContext(windowTitle: "Chat", screen: "Me: hi", field: "", emailId: "email-1"), canUseAI: true) { text in pasted.texts.withLock { $0.append(text) } }
         await waitUntil { capture.starts == 1 }
 
         await speak(capture, backend, seed: 44, 12, 4)
@@ -753,7 +756,7 @@ struct DictationLongDictationTests {
             return nil
         })
         let pasted = pasted
-        controller.start(context: DictationContext(windowTitle: "Chat", screenText: "Me: hi\n» ‸", emailId: "email-1"), canUseAI: true) { text in pasted.texts.withLock { $0.append(text) } }
+        controller.start(context: DictationContext(windowTitle: "Chat", screen: "Me: hi", field: "", emailId: "email-1"), canUseAI: true) { text in pasted.texts.withLock { $0.append(text) } }
         await waitUntil { capture.starts == 1 }
 
         var random = Audio.Random(seed: 25)
