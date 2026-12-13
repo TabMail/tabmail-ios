@@ -766,7 +766,7 @@ struct DynamicIslandChat: View {
                 }
             } else {
                 // Collapsing ends the recording; its text is still appended to the input.
-                dictation.finish()
+                finishDictation(by: "collapse")
                 speech.stop()
                 isTextFieldFocused = false
                 // Start the 30s idle timer from when chat closes —
@@ -792,7 +792,7 @@ struct DynamicIslandChat: View {
         .onChange(of: isTextFieldFocused) { _, focused in
             isInputFocused = focused
             if focused {
-                dictation.finish()
+                finishDictation(by: "field focus")
                 speech.stop()
             }
         }
@@ -911,7 +911,7 @@ struct DynamicIslandChat: View {
             guard covered else { return }
             autoStartTask?.cancel()
             autoStartTask = nil
-            dictation.finish()
+            finishDictation(by: "cover")
             speech.stop()
         }
         .task {
@@ -1039,7 +1039,7 @@ struct DynamicIslandChat: View {
                 return
             }
             switch dictation.phase {
-            case .listening: dictation.finish()
+            case .listening: finishDictation(by: "mic")
             case .idle: startDictation()
             case .transcribing: break
             }
@@ -1082,8 +1082,8 @@ struct DynamicIslandChat: View {
     /// the field from VoiceOver, on the waveform VoiceOver focuses instead. `focus`: which field
     /// this is, for the keyboard (`InputFocus`).
     func inputField(placeholder: String, showChat: (() -> Void)? = nil, focus: InputFocus = .panel) -> some View {
-        // Dictating: the field's text dims behind the waveform. Tap it to stop listening; the
-        // text is appended when it comes back.
+        // Dictating: the field's text dims behind the waveform, which ignores taps: Send stops and
+        // sends, the mic stops.
         TextField(placeholder, text: typedText, selection: $inputSelection, axis: .vertical)
             .textFieldStyle(.plain)
             .lineLimit(1...6)
@@ -1100,9 +1100,12 @@ struct DynamicIslandChat: View {
             .showChatAction(showChat, isExpanded: isExpanded)
             .overlay {
                 if dictation.isActive {
+                    // A tap on the waveform does nothing: it once stopped the dictation without
+                    // sending, and a Send tap landing just left of the button was lost that way. The
+                    // empty tap keeps the touch from reaching what lies beneath.
                     DictationPillView(controller: dictation)
                         .contentShape(Rectangle())
-                        .onTapGesture { dictation.finish() }
+                        .onTapGesture {}
                         .showChatAction(showChat, isExpanded: isExpanded)
                 }
             }
@@ -1166,7 +1169,7 @@ struct DynamicIslandChat: View {
                 if dictation.phase == .listening {
                     // Send finishes the dictation first; its text, if any, is sent when it lands.
                     sendWhenDictated = true
-                    dictation.finish()
+                    finishDictation(by: "send")
                 } else {
                     sendMessage()
                 }
@@ -1663,6 +1666,14 @@ struct DynamicIslandChat: View {
         if let make = _makeDictation { return make() }
         #endif
         return DictationController()
+    }
+
+    /// Ends a live dictation; the debug log names the control that ended it.
+    private func finishDictation(by control: String) {
+        if dictation.phase == .listening {
+            BackgroundSyncLogger.logDebug("[Dictation] ended by \(control)")
+        }
+        dictation.finish()
     }
 
     private func startDictation(auto: Bool = false) {

@@ -68,8 +68,10 @@ of the input when it comes back, and the contextual cleanup runs.
    (decision 10).
 9. While listening, the send button stays send: tapping it finishes the dictation, then sends
    the input once the text is appended. A dictation that brings back nothing just ends; nothing
-   is sent, and the pending send never carries over to a later dictation. The mic button (and
-   a tap on the waveform) finishes without sending. While the words are transcribed the send
+   is sent, and the pending send never carries over to a later dictation. The mic button
+   finishes without sending. A tap on the waveform does nothing (2026-12-12: it used to finish
+   without sending, and a Send tap that landed just left of the button lost the send that
+   way). While the words are transcribed the send
    button is TabMail Voice's thinking spinner (`DictationSpinner`: a faint track with a blue →
    purple arc circling it, Voice's numbers; owner, 2026-09-28: loading feedback, "our own
    spinner, like the TabMail Voice spinner"); a send tapped earlier goes out when the text
