@@ -3384,12 +3384,17 @@ struct ComposeView: View {
         // not reachable here). Same disposition as this function's three sibling
         // failure arms above, and as `send()`'s queueSend catch: clear the spinner,
         // surface the error, stay open so one ordinary gesture retries.
+        //
+        // Saved: a chat whose card this is goes on without what it handed the card, now kept in
+        // this draft (`ChatNewThreadView`); the `.cancelled` that `.onDisappear` reports next is
+        // then a no-op (`tryResolve`).
         await ComposeDraftGuards.runCheckedDurableSaveThenDismiss(
             save: {
                 await AccountManager.shared.queueDraftSave(
                     draftId: draftId, accountId: rowAccountId)
             },
             dismiss: {
+                onAgentOutcome?(.savedDraft)
                 dismiss()
             },
             onAdmissionFailure: {

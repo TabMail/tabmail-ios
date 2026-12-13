@@ -654,10 +654,10 @@ struct ChatNewThreadTests {
         let closed = try Self.body(of: "private func cardClosed() {", in: view)
         #expect(Self.count("guard cardSent else { return } cardSent = false let sent = goOnAsNextEmail()", in: closed) == 1,
                 "the close discards only after a send")
-        // The card's Discard: the chat goes on as the next email too, and the draft it saved earlier
-        // is kept as saved (compose's Discard keeps a saved draft, #254), never discarded here.
-        #expect(Self.count("if case .discarded = outcome { cardDiscarded = true }", in: view) == 1,
-                "only the card's Discard marks it discarded")
+        // The card's Discard or Save: the chat goes on as the next email too, and the draft saved
+        // earlier is kept as saved (compose's Discard keeps a saved draft, #254), never discarded here.
+        #expect(Self.count("switch outcome { case .discarded, .savedDraft: cardDiscarded = true default: break }", in: view) == 1,
+                "only the card's Discard or Save marks it discarded")
         #expect(Self.count("cardDiscarded = true", in: view) == 1, "nothing else marks it")
         #expect(Self.count("if cardDiscarded { cardDiscarded = false let discarded = goOnAsNextEmail() DraftSessionRegistry.shared.unregister(discarded.draftId) return }", in: closed) == 1,
                 "after a Discard the chat goes on as the next email, before the send's branch, with no draft discard")
