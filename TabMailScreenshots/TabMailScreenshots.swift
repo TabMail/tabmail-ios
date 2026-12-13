@@ -289,6 +289,23 @@ final class TabMailScreenshots: XCTestCase {
 
     // MARK: - 09–10. Settings Screenshots
 
+    // MARK: - The inbox holds a thread's newest email only (no screenshot)
+
+    /// The budget thread's two earlier emails sit in Archive, so the inbox (scenes 02 and 11)
+    /// shows the thread once, by its newest email. Scrolled to its end, past its oldest email
+    /// (the positive control: the list did load its last rows), it has neither earlier email.
+    func test06_InboxHoldsTheThreadOnce() {
+        launchApp(arguments: ["--screenshot-mode"])
+
+        navigateToInbox()
+        require(app.cells.firstMatch, timeout: 10, "the inbox")
+        for _ in 0..<4 { app.swipeUp() }
+        require(showing("5 people viewed your profile"), timeout: 5, "the inbox's oldest email")
+        for words in ["The Q1 budget draft is in the shared folder", "Engineering looks right", "Re: Q1 Budget Review"] {
+            XCTAssertFalse(showing(words).exists, "an archived email of the budget thread is in the inbox: \(words)")
+        }
+    }
+
     func test03_Settings() {
         launchApp(arguments: ["--screenshot-mode"])
 
