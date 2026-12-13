@@ -356,6 +356,41 @@ struct TabMailSessionStoreTests {
     }
 
     @MainActor
+    @Test("the new look choice is asked once, of an install that existed before, never of a fresh one")
+    func newLookChoiceOnlyForAnExistingInstall() {
+        // A fresh install starts in the chat view: never asked, on its first launch or later.
+        let fresh = makeHarness()
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: fresh.store, launchDefaults: fresh.launchDefaults, databaseExists: { false })
+        #expect(!ChatViewNewLookChoice(defaults: fresh.launchDefaults).isDue(aiOn: true))
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: fresh.relaunchedStore(), launchDefaults: fresh.launchDefaults, databaseExists: { true })
+        #expect(!ChatViewNewLookChoice(defaults: fresh.launchDefaults).isDue(aiOn: true))
+
+        // An update: the install had launched before.
+        let updated = makeHarness()
+        updated.launchDefaults.set(true, forKey: "hasLaunchedBefore")
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: updated.store, launchDefaults: updated.launchDefaults, databaseExists: { true })
+        let choice = ChatViewNewLookChoice(defaults: updated.launchDefaults)
+        #expect(choice.isDue(aiOn: true))
+        // Only while the chat view can be on.
+        #expect(!choice.isDue(aiOn: false))
+        // Answered once: never asked again, at this launch or the next.
+        choice.choose(chatView: false)
+        #expect(!choice.isDue(aiOn: true))
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: updated.relaunchedStore(), launchDefaults: updated.launchDefaults, databaseExists: { true })
+        #expect(!ChatViewNewLookChoice(defaults: updated.launchDefaults).isDue(aiOn: true))
+
+        // UserDefaults reset with a database on disk is an existing install too.
+        let spurious = makeHarness()
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: spurious.store, launchDefaults: spurious.launchDefaults, databaseExists: { true })
+        #expect(ChatViewNewLookChoice(defaults: spurious.launchDefaults).isDue(aiOn: true))
+    }
+
+    @MainActor
     @Test(
         "bounded seeded real-refresh schedules preserve pointer finality",
         arguments: SessionFinalityFuzzConfig.seeds

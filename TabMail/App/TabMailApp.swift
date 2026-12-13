@@ -376,6 +376,9 @@ struct TabMailApp: App {
             // The guided tutorial's full-screen welcome is for a first launch
             // only; an update or a signed-out install never sees it.
             TutorialProgress(defaults: launchDefaults).markWelcomePending()
+            // A fresh install starts in the chat view: the "new look" choice
+            // is only for an install that had the classic view.
+            ChatViewNewLookChoice(defaults: launchDefaults).markSettled()
             sessionStore.markCleanupPending()
             if TabMailAuthService.completeSession(
                 mode: .deleteAll,
