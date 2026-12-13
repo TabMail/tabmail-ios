@@ -40,7 +40,7 @@ enum ScreenshotMode {
         let json: [String: Any] = [
             "logged_in": true,
             "has_subscription": true,
-            "email": "alex@gmail.com",
+            "email": "alex@example.com",
             "plan_tier": "Pro",
             "subscription_status": "Active",
             "subscription_provider": "apple",
@@ -103,6 +103,8 @@ enum ScreenshotMode {
         UserDefaults.standard.set(true, forKey: "dictationPromptShown")
         // The chat view's first-open AI summaries notice would cover the chat.
         UserDefaults.standard.set(true, forKey: AISummariesNotice.shownKey)
+        // The one-time "new look" choice would cover the inbox.
+        ChatViewNewLookChoice().markSettled()
 
         // Seed GRDB with demo data
         do {
@@ -116,9 +118,9 @@ enum ScreenshotMode {
                 // --- Accounts (multiple providers for settings screenshot) ---
                 let accountId = "screenshot-account"
                 let accounts: [(id: String, email: String, name: String, provider: String, isPrimary: Bool)] = [
-                    (accountId, "alex@gmail.com", "Alex Morgan", "gmail", true),
-                    ("screenshot-outlook", "alex.morgan@outlook.com", "Alex Morgan", "outlook", false),
-                    ("screenshot-imap", "alex@company.com", "Company Email", "imap", false),
+                    (accountId, "alex@example.com", "Alex Morgan", "gmail", true),
+                    ("screenshot-outlook", "alex.morgan@example.org", "Alex Morgan", "outlook", false),
+                    ("screenshot-imap", "alex@example.net", "Company Email", "imap", false),
                 ]
                 for acct in accounts {
                     try db.execute(
@@ -186,7 +188,7 @@ enum ScreenshotMode {
                     var inReplyTo: String?
                     /// Its recipients: the user's own address, and for the budget thread both colleagues, so
                     /// no email of it reads as a reply to the user alone.
-                    var to = "alex@gmail.com"
+                    var to = "alex@example.com"
                 }
 
                 let messages: [DemoMessage] = [
@@ -196,7 +198,7 @@ enum ScreenshotMode {
                     DemoMessage(
                         messageId: "msg001a",
                         from: "Sarah Chen",
-                        fromAddress: "sarah.chen@company.com",
+                        fromAddress: "sarah.chen@example.com",
                         subject: "Q1 Budget Review",
                         snippet: "Hi both, the Q1 budget draft is in the shared folder...",
                         minutesAgo: 2 * 24 * 60,
@@ -211,13 +213,13 @@ enum ScreenshotMode {
                         replyBody: nil,
                         replyText: nil,
                         folder: "ARCHIVE",
-                        rfc822MessageId: "<q1-budget-1@company.com>",
-                        to: "alex@gmail.com, Mike Johnson <mike.johnson@company.com>"
+                        rfc822MessageId: "<q1-budget-1@example.com>",
+                        to: "alex@example.com, Mike Johnson <mike.johnson@example.com>"
                     ),
                     DemoMessage(
                         messageId: "msg001b",
                         from: "Mike Johnson",
-                        fromAddress: "mike.johnson@company.com",
+                        fromAddress: "mike.johnson@example.com",
                         subject: "Re: Q1 Budget Review",
                         snippet: "Engineering numbers look right...",
                         minutesAgo: 26 * 60,
@@ -232,14 +234,14 @@ enum ScreenshotMode {
                         replyBody: nil,
                         replyText: nil,
                         folder: "ARCHIVE",
-                        rfc822MessageId: "<q1-budget-2@company.com>",
-                        inReplyTo: "<q1-budget-1@company.com>",
-                        to: "Sarah Chen <sarah.chen@company.com>, alex@gmail.com"
+                        rfc822MessageId: "<q1-budget-2@example.com>",
+                        inReplyTo: "<q1-budget-1@example.com>",
+                        to: "Sarah Chen <sarah.chen@example.com>, alex@example.com"
                     ),
                     DemoMessage(
                         messageId: "msg001",
                         from: "Sarah Chen",
-                        fromAddress: "sarah.chen@company.com",
+                        fromAddress: "sarah.chen@example.com",
                         subject: "Q1 Budget Review — Action Needed",
                         snippet: "Hi Alex, please review the attached Q1 budget and confirm the allocations by Friday...",
                         minutesAgo: 12,
@@ -253,9 +255,9 @@ enum ScreenshotMode {
                         reminderContent: "Respond to Sarah about Q1 budget by Friday",
                         replyBody: "Hi Sarah,\n\nThanks for sending this over. I've reviewed the Q1 budget — the marketing adjustment looks reasonable given the campaign results. I'll sign off on the engineering headcount today.\n\nBest,\nAlex",
                         replyText: "Looks good! Marketing is approved, and I'll sign off on the 2 hires today.",
-                        rfc822MessageId: "<q1-budget-3@company.com>",
-                        inReplyTo: "<q1-budget-2@company.com>",
-                        to: "alex@gmail.com, Mike Johnson <mike.johnson@company.com>"
+                        rfc822MessageId: "<q1-budget-3@example.com>",
+                        inReplyTo: "<q1-budget-2@example.com>",
+                        to: "alex@example.com, Mike Johnson <mike.johnson@example.com>"
                     ),
                     DemoMessage(
                         messageId: "msg002",
@@ -296,7 +298,7 @@ enum ScreenshotMode {
                     DemoMessage(
                         messageId: "msg004",
                         from: "David Kim",
-                        fromAddress: "david.kim@company.com",
+                        fromAddress: "david.kim@example.com",
                         subject: "Weekly Team Update — Mar 16",
                         snippet: "Here's the weekly roundup. Highlights: shipped v2.3, onboarded 2 new clients...",
                         minutesAgo: 180,
@@ -332,7 +334,7 @@ enum ScreenshotMode {
                     DemoMessage(
                         messageId: "msg006",
                         from: "Lisa Park",
-                        fromAddress: "lisa.park@company.com",
+                        fromAddress: "lisa.park@example.com",
                         subject: "Design Review: New Onboarding Flow",
                         snippet: "Hey Alex, I've attached the updated mockups for the onboarding redesign...",
                         minutesAgo: 420,
@@ -368,7 +370,7 @@ enum ScreenshotMode {
                     DemoMessage(
                         messageId: "msg008",
                         from: "Emily Torres",
-                        fromAddress: "emily.torres@client.com",
+                        fromAddress: "emily.torres@example.com",
                         subject: "Re: Partnership Proposal — Next Steps",
                         snippet: "Thanks for the detailed proposal, Alex. Our team has reviewed it and we'd like to...",
                         minutesAgo: 45,
@@ -487,7 +489,7 @@ enum ScreenshotMode {
                     startDate: thursdayStart,
                     endDate: thursdayEnd30,
                     isAllDay: false,
-                    attendees: ["emily.torres@client.com"]
+                    attendees: ["emily.torres@example.com"]
                 )
             ],
             templates: [],
@@ -515,7 +517,7 @@ enum ScreenshotMode {
                     endDate: thursdayEnd45,
                     isAllDay: false,
                     changes: ["duration: 30 min → 45 min", "notes: Prepare pilot program terms for 3 enterprise accounts"],
-                    attendees: ["emily.torres@client.com"]
+                    attendees: ["emily.torres@example.com"]
                 )
             ],
             templates: [],

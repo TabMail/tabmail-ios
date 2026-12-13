@@ -362,6 +362,7 @@ struct TabMailApp: App {
         AuthDiagnostics.log("Launch: hasLaunchedBefore=\(hadLaunchedBefore), dbExists=\(dbExists)")
 
         guard !hadLaunchedBefore else {
+            ChatViewNewLookChoice(defaults: launchDefaults).keepClassicUntilAsked()
             return (hadLaunchedBefore, dbExists)
         }
 
@@ -369,6 +370,7 @@ struct TabMailApp: App {
             // Database exists — this is NOT a fresh install. UserDefaults was cleared
             // spuriously (TestFlight, backup restore, etc.). Do NOT nuke the session.
             AuthDiagnostics.log("UserDefaults reset but database exists — skipping session clear (false fresh-install)")
+            ChatViewNewLookChoice(defaults: launchDefaults).keepClassicUntilAsked()
         } else {
             // Truly fresh install. Persist the gate BEFORE destructive work;
             // both app and NSE fail closed until a verified zero-item cleanup.
@@ -376,6 +378,9 @@ struct TabMailApp: App {
             // The guided tutorial's full-screen welcome is for a first launch
             // only; an update or a signed-out install never sees it.
             TutorialProgress(defaults: launchDefaults).markWelcomePending()
+            // A fresh install starts in the chat view: the "new look" choice
+            // is only for an install that had the classic view.
+            ChatViewNewLookChoice(defaults: launchDefaults).markSettled()
             sessionStore.markCleanupPending()
             if TabMailAuthService.completeSession(
                 mode: .deleteAll,
