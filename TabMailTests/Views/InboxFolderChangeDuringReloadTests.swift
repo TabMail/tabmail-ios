@@ -52,7 +52,16 @@ struct InboxFolderChangeDuringReloadTests {
             try Folder.filter(Column("accountId") == Self.account && Column("role") == FolderRole.inbox.rawValue).fetchOne(db)
         })
 
+        // The seam counts every reload diff from the start; it changes the sidebar's folders
+        // only once armed, after the delete, so the diff it acts in has read after the delete.
+        let seam = Seam()
         let store = NavigationStore()
+        InboxViewModel.beforeReloadDiffForTesting = { vm in
+            seam.diffs += 1
+            guard seam.armed, seam.vm == nil else { return }
+            seam.vm = vm
+            store.folders = []
+        }
         store.folders = [folder]
         let root = NavigationStack {
             InboxView(title: "Inbox", folders: [folder], selection: .unified(.inbox),
@@ -84,18 +93,13 @@ struct InboxFolderChangeDuringReloadTests {
         // sidebar's folder set changes in the same main-actor turn.
         let leaving = Array(ids.suffix(3))
         let staying = Array(ids.prefix(3))
-        // Let the appear's own reload settle, so every diff the seam sees reads after the delete.
-        try await Task.sleep(for: .seconds(1))
+        // Wait for the appear's own reload diff, so no diff that read before the delete is still due.
+        try await waitUntil { seam.diffs > 0 }
+        try #require(seam.diffs > 0, "control: the appear's reload reached its diff")
         _ = try await pool.write { db in try MessageHeader.deleteAll(db, keys: leaving) }
         let left = try await pool.read { db in try MessageHeader.filter(keys: leaving).fetchCount(db) }
         try #require(left == 0, "control: the three oldest rows left the database")
-        let seam = Seam()
-        InboxViewModel.beforeReloadDiffForTesting = { vm in
-            seam.diffs += 1
-            guard seam.vm == nil else { return }
-            seam.vm = vm
-            store.folders = []
-        }
+        seam.armed = true
         NotificationCenter.default.post(name: .inboxDataDidChange, object: nil,
                                         userInfo: [Notification.Name.inboxReloadImmediateKey: true])
         func listed() -> [String] { seam.vm?.loadedMessages.map(\.id) ?? [] }
@@ -131,6 +135,7 @@ struct InboxFolderChangeDuringReloadTests {
     private final class Seam {
         var vm: InboxViewModel?
         var diffs = 0
+        var armed = false
     }
 
     private static func insertMail(_ subject: String, messageId: String, account: String, date: Date, pool: DatabasePool) async throws -> String {
