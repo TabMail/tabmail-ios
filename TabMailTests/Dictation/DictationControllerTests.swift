@@ -1947,8 +1947,10 @@ struct DictationOptOutFlagTests {
         #expect(source.contains("|| (!dictation.isActive && !speech.isRecording && !speech.isStarting && !canDictate))"))
     }
 
-    /// While dictating, the input field stays in place with its text dimmed behind the waveform,
-    /// can't be edited, and a tap on it stops listening; otherwise nothing covers it.
+    /// While dictating, the input field stays in place with its text dimmed behind the waveform and
+    /// can't be edited; otherwise nothing covers it. A tap on the waveform does nothing: the dictation
+    /// keeps running and nothing is sent (it once stopped without sending, so a Send tap landing just
+    /// left of the button lost the send). Send stops and sends; the mic stops.
     @Test func theWaveformDimsTheInputInPlace() throws {
         let source = try flatPillSource()
         // The one input field, used by the pill's input bar and the chat's reply field.
@@ -1959,8 +1961,22 @@ struct DictationOptOutFlagTests {
         #expect(beneath.contains(".opacity(dictation.isActive ? DictationConfig.dimmedInputOpacity : 1)"))
         #expect(beneath.contains(".allowsHitTesting(!dictation.isActive)"))
         #expect(beneath.contains(".accessibilityHidden(dictation.isActive)"))
-        let overlay = try slice(field, from: ".overlay {", to: ".onTapGesture { dictation.finish() }")
-        #expect(overlay.contains("if dictation.isActive { DictationPillView(controller: dictation)"))
+        let overlay = String(field[try #require(field.range(of: ".overlay {")).lowerBound...])
+        #expect(overlay.contains("if dictation.isActive {"))
+        // The waveform swallows a tap and does nothing with it: no finish, no send, no cancel.
+        #expect(overlay.contains("DictationPillView(controller: dictation) .contentShape(Rectangle()) .onTapGesture {} .showChatAction(showChat, isExpanded: isExpanded)"))
+        // The overlay's code as written, comments left out, is exactly this: the waveform takes a tap
+        // and does nothing with it (no finish, send or cancel), and nothing lets the touch through to
+        // what lies beneath (no `.allowsHitTesting(false)`, no other gesture). The source is the pin:
+        // a hosted VoiceOver activation of the waveform does not reach the overlay's tap gesture, so a
+        // hosted test passes on the old stop-on-tap code too (red-first, ios#1940).
+        let rawField = try slice(try pillSource(), from: "func inputField(placeholder: String,", to: "var trailingButton: some View")
+        let rawOverlay = rawField[try #require(rawField.range(of: ".overlay {")).lowerBound...]
+        let code = rawOverlay.split(separator: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(code == ".overlay { if dictation.isActive { DictationPillView(controller: dictation) .contentShape(Rectangle()) .onTapGesture {} .showChatAction(showChat, isExpanded: isExpanded) } } } @ViewBuilder")
         #expect(source.components(separatedBy: "DictationPillView(").count == 2)
         #expect(source.components(separatedBy: "TextField(").count == 2)
         #expect(source.contains("inputField(placeholder: PillDictationMode.placeholder( isCompose: isComposeMode, isChatPanel: replyField != nil, offNote: dictationOffNote))"))
@@ -1976,7 +1992,14 @@ struct DictationOptOutFlagTests {
         let source = try flatPillSource()
         let send = try slice(source, from: "// Normal send button", to: ".disabled(!canTapSend)")
         #expect(send.contains("if dictation.phase == .listening {"))
-        #expect(send.contains("sendWhenDictated = true dictation.finish() } else { sendMessage()"))
+        #expect(send.contains("sendWhenDictated = true finishDictation(by: \"send\") } else { sendMessage()"))
+        // Each control that ends a dictation names itself in the debug log, which only a live one writes.
+        let ender = try slice(source, from: "private func finishDictation(by control: String) {", to: "private func startDictation(")
+        #expect(ender.contains("if dictation.phase == .listening { BackgroundSyncLogger.logDebug(\"[Dictation] ended by \\(control)\") } dictation.finish() }"))
+        for control in ["send", "mic", "collapse", "field focus", "cover"] {
+            #expect(source.components(separatedBy: "finishDictation(by: \"\(control)\")").count == 2, "\(control) ends a dictation through the logged path")
+        }
+        #expect(source.components(separatedBy: "dictation.finish()").count == 2, "only finishDictation calls finish")
         #expect(send.contains(".foregroundStyle(canTapSend ? Theme.accent : .secondary.opacity(0.3))"))
         let canTapSend = try slice(source, from: "private var canTapSend: Bool {", to: "private func sendMessage()")
         #expect(canTapSend.contains("canSend || (dictation.phase == .listening && hasTabMailSession && !isWorking && composeReadyToSend)"))
@@ -2017,7 +2040,7 @@ struct DictationOptOutFlagTests {
         #expect(canSend.contains("&& !dictation.isActive"))
 
         let collapse = try slice(source, from: "// Collapsing ends the recording", to: "isTextFieldFocused = false")
-        #expect(collapse.contains("dictation.finish()"))
+        #expect(collapse.contains("finishDictation(by: \"collapse\")"))
     }
 
     /// The "screen" the cleanup reads (ADR-IOS-085 decision 3): the draft's subject and body, or

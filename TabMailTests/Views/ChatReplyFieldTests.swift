@@ -1696,7 +1696,7 @@ struct ChatReplyFieldTests {
         // While dictating, VoiceOver cannot reach the hidden text field: the waveform carries it.
         let pill = try Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
         #expect(Self.count(".accessibilityHidden(dictation.isActive) .showChatAction(showChat, isExpanded: isExpanded)", in: pill) == 1)
-        #expect(Self.count(".onTapGesture { dictation.finish() } .showChatAction(showChat, isExpanded: isExpanded)", in: pill) == 1)
+        #expect(Self.count(".onTapGesture {} .showChatAction(showChat, isExpanded: isExpanded)", in: pill) == 1)
         // A field built without the action offers none (the panel open, the tutorial).
         #expect(ChatReplyField().showChat == nil)
         #expect(ChatReplyField(showChat: {}).showChat != nil)
