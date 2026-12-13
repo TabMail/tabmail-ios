@@ -1935,7 +1935,7 @@ struct ChatReplyFieldTests {
         #expect(Self.count("let host = (composeHostShown ?? composeHostAppeared) && !composeHostCovered", in: island) == 1)
         // A recovered send keeps its origin: the resume carries the cut-off send's request and
         // origin (ChatReplyRecoveryTests sends it through the real chat).
-        #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: origin)", in: island) == 1)
+        #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: origin, privacy: resumable.privacy)", in: island) == 1)
         // A resume continues its turn: the origin the turn started with, from any screen of the thread.
         #expect(Self.count("let origin = resume.origin", in: island) == 1)
         #expect(Self.count("composeOrigin(sessionKey: capturedSessionKey,", in: island) == 2,
@@ -1988,7 +1988,7 @@ struct ChatReplyFieldTests {
         let detailActions = try Self.source("TabMail/Views/Message/MessageDetailView+Actions.swift")
         #expect(Self.count("guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } agentCompose = req", in: detailActions) == 1)
         #expect(Self.count("navigationStore.accounts.first { $0.id == req.fromAccountId }", in: detailActions) == 1)
-        #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin)", in: island) == 1)
+        #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin, privacy: resumable.privacy)", in: island) == 1)
         #expect(Self.count("lastFailedSend = .init(text: text)", in: island) == 1)
         #expect(Self.count("sendAgentChat(failed.text)", in: island) == 1)
         // Re-send of the last turn sends its words again from the panel.

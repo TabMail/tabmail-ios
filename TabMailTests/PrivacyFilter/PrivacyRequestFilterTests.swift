@@ -92,6 +92,21 @@ struct PrivacyRequestFilterTests {
         #expect(after.bytes == before.bytes)
     }
 
+    /// A held value also stands in a text in its JSON string form (a resent JSON answer): there it takes the same
+    /// placeholder, as its plain form does.
+    @Test func jsonEscapedFormOfAHeldValueIsHidden() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let password = #"Qv8"Tn3\w2"#, escaped = #"Qv8\"Tn3\\w2"#
+        let result = try PrivacyRequestFilter(config: config).filter(
+            texts: ["Password: \(password)", #"{"note":"see "# + escaped + #" later"}"#, "Again \(password) here"],
+            context: PrivacyFilterContext(config: config))
+        let placeholder = try #require(result.written.first)
+        #expect(result.texts.count == 3)
+        guard result.texts.count == 3 else { return }
+        #expect(result.texts[1] == #"{"note":"see "# + placeholder.text + #" later"}"#, "the escaped form: \(result.texts[1])")
+        #expect(result.texts[2] == "Again \(placeholder.text) here", "control: the plain form")
+    }
+
     /// A link the filter itself hides keeps the link as read (the writer's escapes undone) as its spread value. The
     /// bound counts the password's value, which the search is built from, and nothing for the link.
     @Test func linkHiddenByTheFilterStoresItsReadingAndCountsNoBytes() throws {

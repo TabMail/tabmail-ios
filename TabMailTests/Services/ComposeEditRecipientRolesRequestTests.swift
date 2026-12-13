@@ -84,7 +84,7 @@ struct ComposeEditRecipientRolesRequestTests {
                 context: context,
                 instruction: "Ask about moving the offsite to Friday",
                 chatHistory: []
-            )
+            , privacy: try .job())
 
             let messages = backend.messages
             #expect(messages.count == 1)
@@ -231,7 +231,7 @@ struct ComposeEditRecipientRolesRequestTests {
             try await service.performInlineEdit(
                 currentSubject: subject, currentBody: body, context: context,
                 instruction: instruction, chatHistory: []
-            )
+            , privacy: try .job())
         })
         let task = Task { @MainActor () -> String in
             try await tool.execute(arguments: [

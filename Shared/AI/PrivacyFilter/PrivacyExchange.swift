@@ -92,14 +92,22 @@ struct PrivacyExchange: Sendable {
     /// parser; one the caller's own reader cannot decode comes back nil (no answer), so its placeholders never reach
     /// the caller.
     func restore(answer: String, sent: Sent) throws -> String? {
+        try Self.restore(answer: answer, reader: reader, engine: engine, carried: sent.carried)
+    }
+
+    /// `restore(answer:sent:)` for `reader` on `engine`: a tool loop's answer (`PrivacyToolLoop`), whose chain holds
+    /// its own context.
+    static func restore(answer: String, reader: Reader, engine: Engine, carried: PrivacyRestore.Carried) throws -> String? {
         switch reader {
         case .text:
-            return try restore(text: answer, sent: sent)
+            return try engine.restore.restore(text: answer, carried: carried)
         case .json(let read):
             guard let object = read(answer) else { return nil }
-            let restored = try engine.restore.restore(jsonObject: object, answer: answer, carried: sent.carried)
+            let restored = try engine.restore.restore(jsonObject: object, answer: answer, carried: carried)
+            // Slashes stay as written: a caller may send this text again (a compose edit's history), and a link the
+            // filter must find again reads `https://`, not `https:\/\/`.
             guard JSONSerialization.isValidJSONObject(restored),
-                  let data = try? JSONSerialization.data(withJSONObject: restored) else { return nil }
+                  let data = try? JSONSerialization.data(withJSONObject: restored, options: [.withoutEscapingSlashes]) else { return nil }
             return String(decoding: data, as: UTF8.self)
         }
     }
@@ -115,4 +123,14 @@ enum PrivacyRequestFields {
 
     /// The request flag's key: the request carries placeholders the backend's instruction explains.
     static let flagKey = "redacted_placeholders"
+
+    /// The user turns' prompt aliases; every `system_prompt_` name is one too.
+    static let userPromptAliases: Set<String> = ["chat_converse", "compose_edit"]
+    static let systemPromptPrefix = "system_prompt_"
+
+    /// Whether a message's `content` names a prompt the backend fills (structure, never touched). Any other content
+    /// is text, an earlier answer a chat resends, and is filtered.
+    static func isPromptAlias(_ content: String) -> Bool {
+        content.hasPrefix(systemPromptPrefix) || userPromptAliases.contains(content)
+    }
 }

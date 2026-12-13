@@ -335,7 +335,7 @@ struct ChatReplyFieldRuntimeTests {
         let marker = "Words written from the email privacy marker"
 
         // A server error throws; the other two answer nothing.
-        let response = (try? await service.sendChatMessage(userText: marker, history: [])) ?? nil
+        let response = (try? await service.sendChatMessage(userText: marker, history: [], privacy: .session(try PrivacySessionContext.bundled()))) ?? nil
 
         #expect(response == nil)
         #expect(http.recordedCalls().count == 1, "the request really went out")

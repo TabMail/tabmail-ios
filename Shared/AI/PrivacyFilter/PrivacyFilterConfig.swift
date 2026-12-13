@@ -21,6 +21,9 @@ enum PrivacyFilterError: Error, Equatable {
     /// A tool round's outputs do not hold its recorded pieces' handles exactly once each, or hold a handle of the round
     /// that names no piece a returned call recorded: the round is not sent.
     case toolRoundHandles
+    /// A packed request field (`PrivacyPackedFields`) holds text that is not a JSON array or object, so its values
+    /// cannot be filtered where they sit: the request is not sent.
+    case packedField
 }
 
 /// The filter's shared config, read from `privacy-filter-config.json`. Thunderbird and Voice ship the same bytes, and

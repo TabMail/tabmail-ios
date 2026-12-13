@@ -262,6 +262,7 @@ actor AIService {
     func sendWithToolsDirect(
         messages: [CompletionsMessage],
         disableTools: Bool = false,
+        privacy: PrivacyToolLoop,
         onSSEEvent: BackendClient.SSEEventHandler? = nil,
         invocation: ToolInvocation = .noninteractive
     ) async throws -> CompletionsResponse {
@@ -274,6 +275,7 @@ actor AIService {
 
         return try await backendClient.sendCompletionsWithToolsDirect(
             request,
+            privacy: privacy,
             onSSEEvent: onSSEEvent,
             invocation: invocation
         )
@@ -286,9 +288,10 @@ actor AIService {
     /// extension) because `backendClient` is file-private to AIService.
     func sendWithToolsDirect(
         request: CompletionsRequest,
+        privacy: PrivacyToolLoop,
         onSSEEvent: BackendClient.SSEEventHandler? = nil,
         invocation: ToolInvocation = .noninteractive
     ) async throws -> CompletionsResponse {
-        try await backendClient.sendCompletionsWithToolsDirect(request, onSSEEvent: onSSEEvent, invocation: invocation)
+        try await backendClient.sendCompletionsWithToolsDirect(request, privacy: privacy, onSSEEvent: onSSEEvent, invocation: invocation)
     }
 }

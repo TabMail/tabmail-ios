@@ -317,7 +317,7 @@ struct ComposeToolGenerationBoundaryTests {
             let service = service
             return { context, subject, body, request in
                 try await service.performInlineEdit(
-                    currentSubject: subject, currentBody: body, context: context, instruction: request, chatHistory: [])
+                    currentSubject: subject, currentBody: body, context: context, instruction: request, chatHistory: [], privacy: try .job())
             }
         }
 
@@ -341,8 +341,9 @@ struct ComposeToolGenerationBoundaryTests {
     /// The tool of `kind` on `backend`, its card going to `router`, and the arguments a model asking
     /// it to write the words sends.
     private static func tool(
-        _ kind: Kind, backend: Backend, router: AgentToolRouter
+        _ kind: Kind, backend: Backend, router: AgentToolRouter, composeEdit: EmailReplyTool.ComposeEdit? = nil
     ) async throws -> (any AgentTool, [String: JSONValue]) {
+        let composeEdit = composeEdit ?? backend.composeEdit
         let db = try TestDatabase.make()
         let translator = MockChatIdTranslator()
         try TestDatabase.insertAccount(db)
@@ -352,13 +353,13 @@ struct ComposeToolGenerationBoundaryTests {
         let ctx = ToolContext(db: db, translator: translator, router: router)
         switch kind {
         case .compose:
-            return (EmailComposeTool(context: ctx, composeEdit: backend.composeEdit), [
+            return (EmailComposeTool(context: ctx, composeEdit: composeEdit), [
                 "to": .array([.string("sam@example.com")]), "subject": .string("Friday"), "request": .string(Backend.writeRequest),
             ])
         case .reply:
-            return (EmailReplyTool(context: ctx, composeEdit: backend.composeEdit), ["unique_id": .int(30), "request": .string(Backend.writeRequest)])
+            return (EmailReplyTool(context: ctx, composeEdit: composeEdit), ["unique_id": .int(30), "request": .string(Backend.writeRequest)])
         case .forward:
-            return (EmailForwardTool(context: ctx, composeEdit: backend.composeEdit), [
+            return (EmailForwardTool(context: ctx, composeEdit: composeEdit), [
                 "unique_id": .int(30), "to": .array([.string("sam@example.com")]), "request": .string(Backend.writeRequest),
             ])
         }
@@ -423,6 +424,43 @@ struct ComposeToolGenerationBoundaryTests {
         }
     }
 
+    /// THE SYSTEM PROPERTY: an agent compose tool's edit (the production `EmailReplyTool.chatComposeEdit`, on the
+    /// chat's AI service) filters on the calling round's context, so a value the turn hid keeps its placeholder there.
+    @Test("A compose tool started in a filtered round writes its words on that round's context", arguments: Kind.allCases)
+    func composeEditUsesTheCallingRoundsContext(kind: Kind) async throws {
+        try await Self.withAIOn {
+            let backend = Backend()
+            defer { backend.http.close() }
+            ChatPillState.shared.aiService = backend.service
+            defer { ChatPillState.shared.aiService = .shared }
+            let router = AgentToolRouter()
+            let (tool, arguments) = try await Self.tool(kind, backend: backend, router: router, composeEdit: EmailReplyTool.chatComposeEdit)
+            let outer = try PrivacyToolLoop(.text, scope: .session(try PrivacySessionContext.bundled()))
+            let sent = try outer.first(PrivacyToolLoopTests.chatRequest(PrivacyToolLoopTests.codeText))
+            let placeholder = try #require(PrivacyToolLoopTests.placeholders(in: PrivacyToolLoopTests.userMessage(sent)).first)
+            var asked = arguments
+            asked["request"] = .string("\(Backend.writeRequest), quoting \(PrivacyToolLoopTests.code)")
+            let invocation = ComposeTestOrigin.invocation.with(privacyRound: outer.roundScope(outer.recorder()))
+            let task = Task { @MainActor () -> String in try await tool.execute(arguments: asked, invocation: invocation) }
+            let deadline = Date().addingTimeInterval(5)
+            while router.composeQueueDepth == 0, Date() < deadline, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            guard let request = router.takeCompose(for: ComposeTestOrigin.inboxHost) else {
+                Issue.record("\(kind.rawValue): the card was never queued")
+                task.cancel()
+                _ = try? await task.value
+                return
+            }
+            request.onOutcome(.cancelled)
+            _ = try? await task.value
+            let write = backend.bodies.filter { $0.contains(Backend.writeRequest) }
+            #expect(write.count == 1, "\(kind.rawValue): one model call wrote the words")
+            #expect(write.first?.contains(placeholder) == true, "\(kind.rawValue): the turn's value keeps its placeholder")
+            #expect(write.first?.contains(PrivacyToolLoopTests.code) == false, "\(kind.rawValue): and is not sent")
+        }
+    }
+
     @Test("The compose editor's chat: a compose tool the model calls there writes nothing and queues no card")
     func composeEditorToolCallWritesNothing() async throws {
         try await Self.withAIOn {
@@ -448,7 +486,7 @@ struct ComposeToolGenerationBoundaryTests {
             let run = Task { @MainActor in
                 try await service.performInlineEdit(
                     currentSubject: "Friday", currentBody: "", context: context,
-                    instruction: Backend.editorInstruction, chatHistory: [], invocation: invocation)
+                    instruction: Backend.editorInstruction, chatHistory: [], privacy: try .job(), invocation: invocation)
             }
             let finished = await BoundedWait.result(of: run, within: .seconds(5))
             if let registered { await registry.register(registered) }

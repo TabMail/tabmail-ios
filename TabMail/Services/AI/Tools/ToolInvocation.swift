@@ -39,6 +39,14 @@ struct ToolInvocation: Sendable {
     /// (`ChatThreadView.fieldMessageWritten`). The field's compose calls it just before it opens the
     /// compose card (ADR-IOS-114 decision 10, amended 2026-11-26).
     let fieldWritten: (@MainActor @Sendable () async -> Void)?
+    /// Set by the tool loop for each round (`PrivacyToolLoop.roundScope`): the round's recorder, where a tool that
+    /// cuts or excerpts records the text, and what a request the tool makes filters with (the agent's compose edit).
+    /// Nil outside a round.
+    private(set) var privacyRound: PrivacyRoundScope?
+    /// Set for a call of a flagged chain: the arguments it forwards to a third party, as the model wrote them
+    /// (`PrivacyToolCall.Prepared.forwarded`), while its other arguments are restored. Nil for a call outside one,
+    /// whose arguments are as the model wrote them.
+    private(set) var forwardedArguments: [String: JSONValue]?
 
     init(
         uiSink: (any AgentUISink)? = nil, sessionKey: String? = nil, fieldReply: ChatFieldReply? = nil,
@@ -51,6 +59,20 @@ struct ToolInvocation: Sendable {
         self.composeOrigin = composeOrigin
         self.fieldWordsKey = fieldWordsKey
         self.fieldWritten = fieldWritten
+    }
+
+    /// This invocation for a round of a tool loop.
+    func with(privacyRound: PrivacyRoundScope) -> ToolInvocation {
+        var copy = self
+        copy.privacyRound = privacyRound
+        return copy
+    }
+
+    /// This invocation for one call, with the arguments it forwards in model form (nil when its chain is unflagged).
+    func with(forwardedArguments: [String: JSONValue]?) -> ToolInvocation {
+        var copy = self
+        copy.forwardedArguments = forwardedArguments
+        return copy
     }
 
     /// The no-UI invocation used by every non-interactive completion caller and

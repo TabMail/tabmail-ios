@@ -120,6 +120,7 @@ struct EmailForwardTool: AgentTool, Sendable {
                     relatedHeader: header,
                     relatedBodyText: relatedBodyText,
                     sender: sender,
+                    privacyRound: invocation.privacyRound,
                     composeEdit: composeEdit
                 )
                 generatedSubject = result.subject

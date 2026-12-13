@@ -684,6 +684,7 @@ struct DynamicIslandChat: View {
                     lastFailedSend = nil
                     sessionTurns = []
                     currentSessionId = nil
+                    session.privacy = nil
                     // Clear stale email context from resumed message-detail sessions —
                     // without this, the next fresh inbox message would incorrectly get
                     // "Regarding [Email](N):" prefix from the expired session's context.
@@ -2159,6 +2160,7 @@ struct DynamicIslandChat: View {
                 context: requestContext,
                 instruction: instruction,
                 chatHistory: editHistory,
+                privacy: try session.privacyScope(),
                 onSSEEvent: makeCompletionsSSEHandler(idleLabel: "Thinking..."),
                 // Owned UI delivery (ADR-IOS-053): compose inline edit enables
                 // calendar/contact tools, so route their confirmation cards to
@@ -2339,6 +2341,9 @@ struct DynamicIslandChat: View {
                         content: "Active subscription required. Go to TabMail Account to subscribe.",
                         timestamp: Date()
                     ))
+                } else if error is PrivacyFilterError {
+                    // As the chat's turn: nothing of the stopped round or answer was sent or shown.
+                    chatMessages.append(ChatMessage(role: .agent, content: Self.privacyStoppedMessage, timestamp: Date()))
                 } else {
                     chatMessages.append(ChatMessage(
                         role: .agent,
@@ -2775,6 +2780,7 @@ struct DynamicIslandChat: View {
             sessionTurns = []
             currentSessionId = nil
             lastFailedSend = nil
+            session.privacy = nil
         }
         // If viewing a past session, adopt its context before sending
         else if !isOnLiveSession, activeSessionIndex < loadedSessions.count {
@@ -2965,10 +2971,12 @@ struct DynamicIslandChat: View {
                 let invocation = ToolInvocation(
                     uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)
                 let response: ChatResponse?
+                let privacy = try session.privacyScope()
                 response = try await TutorialChatScript.response(for: script, invocation: invocation) {
                     try await ChatPillState.shared.aiService.sendChatMessage(
                         userText: enrichedText,
                         history: history,
+                        privacy: privacy,
                         onSSEEvent: makeCompletionsSSEHandler(idleLabel: "Thinking..."),
                         invocation: invocation
                     )
@@ -3065,13 +3073,19 @@ struct DynamicIslandChat: View {
                         content: "Active subscription required. Go to TabMail Account to subscribe.",
                         timestamp: Date()
                     ))
+                } else if error is PrivacyFilterError {
+                    // The privacy filter stopped a round or the answer before anything of it was sent or shown.
+                    // It is not a connection problem, so neither Retry nor a resume is offered: the turn's tool
+                    // actions so far stand, and a new message starts a new turn.
+                    BackgroundSyncLogger.logChatError("Privacy filter stopped the turn: \(error)", userMessage: text)
+                    chatMessages.append(ChatMessage(role: .agent, content: Self.privacyStoppedMessage, timestamp: Date()))
                 } else if let resumable = error as? ChatConnectionLostError {
                     // Cut off mid-turn. Arm the dedicated "tap to retry" affordance
                     // with the saved checkpoint — completed tool calls + prior thinking
                     // are preserved in its conversation_state. No hard error bubble, and
                     // no `lastFailedSend` (that's the separate fork/resend pathway).
                     BackgroundSyncLogger.logChatError("Connection lost (resumable): \(error.localizedDescription)", userMessage: text)
-                    pendingResume = .init(request: resumable.resumeRequest, origin: origin)
+                    pendingResume = .init(request: resumable.resumeRequest, origin: origin, privacy: resumable.privacy)
                 } else {
                     // Connection/server error — enable retry
                     BackgroundSyncLogger.logChatError("Chat error: \(error.localizedDescription)", userMessage: text)
@@ -3094,6 +3108,9 @@ struct DynamicIslandChat: View {
             BackgroundSyncLogger.logDebug("[AIChatRender] sendAgentChat complete")
         }
     }
+
+    /// What the chat shows when the privacy filter stops a turn (`PrivacyFilterError`).
+    static let privacyStoppedMessage = "This answer was stopped to keep private details safe. Anything already done in this turn stands."
 
     // MARK: - Subscription Error Detection
 
@@ -3140,6 +3157,7 @@ struct DynamicIslandChat: View {
             do {
                 let response = try await ChatPillState.shared.aiService.resumeChatMessage(
                     request: resume.request,
+                    privacy: resume.privacy,
                     onSSEEvent: makeCompletionsSSEHandler(idleLabel: "Thinking..."),
                     invocation: ToolInvocation(
                         uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)
@@ -3204,10 +3222,16 @@ struct DynamicIslandChat: View {
                         content: "Active subscription required. Go to TabMail Account to subscribe.",
                         timestamp: Date()
                     ))
+                } else if error is PrivacyFilterError {
+                    // The privacy filter stopped a round or the answer before anything of it was sent or shown.
+                    // It is not a connection problem, so neither Retry nor a resume is offered: the turn's tool
+                    // actions so far stand, and a new message starts a new turn.
+                    BackgroundSyncLogger.logChatError("Privacy filter stopped the turn: \(error)", userMessage: "(resumed)")
+                    chatMessages.append(ChatMessage(role: .agent, content: Self.privacyStoppedMessage, timestamp: Date()))
                 } else if let resumable = error as? ChatConnectionLostError {
                     // Cut off again — keep the affordance armed with the latest checkpoint.
                     BackgroundSyncLogger.logChatError("Connection lost again (resumable)", userMessage: "(resumed)")
-                    pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin)
+                    pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin, privacy: resumable.privacy)
                 } else {
                     // Non-transient failure — surface it; the user's message still has
                     // the fork/resend context menu for a fresh attempt.
@@ -3369,6 +3393,7 @@ struct DynamicIslandChat: View {
         chatMessages = messagesAbove
         currentSessionId = nil
         lastFailedSend = nil
+        session.privacy = nil
         sessionTurns = contextTurns
 
         // Transform __new__ into live session.

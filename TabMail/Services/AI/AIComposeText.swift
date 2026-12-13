@@ -67,7 +67,9 @@ extension AIService {
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[AIService] performComposeText: mode=\(mode.rawValue) wordsLen=\(userText.count) subjectLen=\(subject.count)")
         }
-        guard let text = try await runComposeRequest(request, label: "performComposeText", invocation: invocation) else {
+        // A single request (no tools) on its own context; its answer is the compose text JSON.
+        let privacy = try PrivacyToolLoop(.json { AIResponseParser.jsonObject($0) }, scope: .single())
+        guard let text = try await runComposeRequest(request, label: "performComposeText", privacy: privacy, invocation: invocation) else {
             return nil
         }
         guard let result = Self.parseComposeTextResponse(text) else {

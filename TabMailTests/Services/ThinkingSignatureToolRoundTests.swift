@@ -92,8 +92,8 @@ struct ThinkingSignatureToolRoundTests {
 
         let response: CompletionsResponse
         switch entry {
-        case .queued: response = try await client.sendCompletionsWithTools(Self.request)
-        case .direct: response = try await client.sendCompletionsWithToolsDirect(Self.request)
+        case .queued: response = try await client.sendCompletionsWithTools(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
+        case .direct: response = try await client.sendCompletionsWithToolsDirect(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
         }
 
         #expect(response.assistant == Self.answerText)

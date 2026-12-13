@@ -350,6 +350,97 @@ struct AITextMessageCallerTests {
         }
     }
 
+    /// THE SYSTEM PROPERTY: a reply whose answer the privacy filter refuses costs one model call per process, as a
+    /// summary's: the job joins the queue's refusal memo; a transient failure does not, and is asked again.
+    @Test("A reply the privacy filter refuses is retired for the process; a transient failure is not",
+          arguments: [true, false])
+    func refusedReplyJoinsTheMemo(refused: Bool) async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture(summarized: true, messageId: UUID().uuidString)
+            let http = FakeHTTP.Scenario()
+            let key = ContentKey(rawValue: fixture.header.id)
+            defer {
+                http.close(); fixture.close()
+                Task { try? await SearchIndex.shared.removeMessages(contentKeys: [key]) }
+            }
+            var local = fixture.header
+            local.headerComplete = true
+            local.bodyComplete = true
+            let seeded = local
+            try await fixture.pool.write { try seeded.update($0) }
+            try await SearchIndex.shared.removeMessages(contentKeys: [key])
+            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+                contentKey: key, headerId: seeded.id, messageId: seeded.messageId, subject: seeded.subject,
+                from: "\(seeded.from) <\(seeded.fromAddress)>", to: seeded.to,
+                dateMs: Int64(seeded.date.timeIntervalSince1970 * 1000))])
+            try await SearchIndex.shared.updateBody(contentKey: key, body: "Can you send the budget?")
+
+            http.register(path: "/completions/chat", method: "POST") { _ in
+                // An answer holding a placeholder no request carried, or a server error.
+                guard refused else { return .status(500) }
+                let assistant = #"{"subject":"Re: Plans","body":"Use [CODE_zz9zz].","text_message":"x"}"#
+                let final = (try? JSONSerialization.data(withJSONObject: ["assistant": assistant])) ?? Data()
+                return .bytes(Data(("event: final\ndata: " + String(decoding: final, as: UTF8.self) + "\n\n").utf8),
+                              contentType: "text/event-stream")
+            }
+            let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
+            let queue = ActiveAIQueue()
+            await queue.setDispatchSuppressedForTesting(true)
+            let job = ActiveAIQueue.AIJob(headerId: seeded.id, accountId: "acc1", jobType: .reply, windowExempt: true)
+
+            await queue.executeWholeJobForTesting(job, aiService: service)
+
+            #expect(http.recordedCalls().count >= 1, "control: the reply was asked")
+            #expect(try fixture.row()?.cachedReply == nil, "nothing is written")
+            #expect(await queue.privacyRefusedJobs.contains(job) == refused,
+                    refused ? "a refused reply is not asked again this process" : "a transient failure is asked again")
+        }
+    }
+
+    /// THE SYSTEM PROPERTY: the reply job reads its answer as JSON, so a hidden value holding a quote and a backslash
+    /// is stored exactly.
+    @Test("A reply holding a hidden value with a quote and a backslash is stored with the exact value")
+    func replyRestoresThroughItsReader() async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture(summarized: true, messageId: UUID().uuidString)
+            let http = FakeHTTP.Scenario()
+            let key = ContentKey(rawValue: fixture.header.id)
+            defer {
+                http.close(); fixture.close()
+                Task { try? await SearchIndex.shared.removeMessages(contentKeys: [key]) }
+            }
+            var local = fixture.header
+            local.headerComplete = true
+            local.bodyComplete = true
+            let seeded = local
+            try await fixture.pool.write { try seeded.update($0) }
+            try await SearchIndex.shared.removeMessages(contentKeys: [key])
+            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+                contentKey: key, headerId: seeded.id, messageId: seeded.messageId, subject: seeded.subject,
+                from: "\(seeded.from) <\(seeded.fromAddress)>", to: seeded.to,
+                dateMs: Int64(seeded.date.timeIntervalSince1970 * 1000))])
+            let password = PrivacyToolLoopTests.quotedPassword
+            try await SearchIndex.shared.updateBody(contentKey: key, body: "Password: \(password) for the budget.")
+
+            http.register(path: "/completions/chat", method: "POST") { request in
+                let placeholder = PrivacyToolLoopTests.firstPlaceholder(request.body)
+                let reply: [String: Any] = ["subject": "Re: Plans", "body": "Use \(placeholder)", "text_message": "Use it"]
+                let assistant = String(decoding: (try? JSONSerialization.data(withJSONObject: reply)) ?? Data(), as: UTF8.self)
+                return PrivacyToolLoopTests.stream(["assistant": assistant])
+            }
+            let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
+            let queue = ActiveAIQueue()
+            await queue.setDispatchSuppressedForTesting(true)
+            let job = ActiveAIQueue.AIJob(headerId: seeded.id, accountId: "acc1", jobType: .reply, windowExempt: true)
+
+            await queue.executeWholeJobForTesting(job, aiService: service)
+
+            let sent = String(decoding: http.recordedCalls().first?.body ?? Data(), as: UTF8.self)
+            #expect(!sent.contains("Tn3"), "control: the value was hidden in the request")
+            #expect(try fixture.row()?.cachedReply == "Use \(password)", "the exact value is stored")
+        }
+    }
+
     // MARK: - The "no content" summary
 
     /// The local "no content" summary replaces an earlier summary, and that summary's text

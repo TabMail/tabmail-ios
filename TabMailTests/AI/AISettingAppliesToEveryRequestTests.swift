@@ -100,8 +100,8 @@ struct AISettingAppliesToEveryRequestTests {
         case .completions: _ = try await client.sendCompletions(Self.request, privacy: nil)
         case .completionsDirect: _ = try await client.sendCompletionsDirect(Self.request, privacy: nil)
         case .maintenance: _ = try await client.sendCompletionsDirect(Self.request, longTimeout: true, privacy: nil)
-        case .toolLoop: _ = try await client.sendCompletionsWithTools(Self.request)
-        case .toolLoopDirect: _ = try await client.sendCompletionsWithToolsDirect(Self.request)
+        case .toolLoop: _ = try await client.sendCompletionsWithTools(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
+        case .toolLoopDirect: _ = try await client.sendCompletionsWithToolsDirect(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
         case .transcription: _ = try await client.transcribeDictation(flac: Data([1, 2, 3]), language: nil, vocabulary: [])
         }
     }
@@ -154,7 +154,7 @@ struct AISettingAppliesToEveryRequestTests {
             renderedContent: nil, sessionId: sessionId, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil)
         try await ChatStore.shared.appendTurn(userTurn, admission: nil)
 
-        let answer = try await service.sendChatMessage(userText: typed, history: [])
+        let answer = try await service.sendChatMessage(userText: typed, history: [], privacy: .session(try PrivacySessionContext.bundled()))
 
         let history = try await pool.read { db in
             try ChatTurn.filter(Column("sessionId") == sessionId).order(Column("timestamp").asc).fetchAll(db)
@@ -229,7 +229,7 @@ struct AISettingAppliesToEveryRequestTests {
         // Back on: the next turn is sent at once and answered.
         setting.turnOn()
         let next = try await withRealSetting(aiOff: false) {
-            try await service.sendChatMessage(userText: "And the day after?", history: [])
+            try await service.sendChatMessage(userText: "And the day after?", history: [], privacy: .session(try PrivacySessionContext.bundled()))
         }
         #expect(next?.text == Self.answerText)
         #expect(http.recordedCalls().count == 2)
@@ -249,7 +249,7 @@ struct AISettingAppliesToEveryRequestTests {
         }
         let on = AISettingSwitch()
         let answered = try await BackendClient(llmSession: enabled.session, isAIOff: { on.isOff })
-            .sendCompletionsWithToolsDirect(Self.request)
+            .sendCompletionsWithToolsDirect(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
         #expect(answered.assistant == Self.answerText)
         #expect(tool.runs == 1)
         let enabledCalls = enabled.recordedCalls()
@@ -267,7 +267,7 @@ struct AISettingAppliesToEveryRequestTests {
             return Self.toolRound(tool.name)
         }
         let client = BackendClient(llmSession: http.session, isAIOff: { setting.isOff })
-        await #expect(throws: AIOffError.self) { try await client.sendCompletionsWithToolsDirect(Self.request) }
+        await #expect(throws: AIOffError.self) { try await client.sendCompletionsWithToolsDirect(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single())) }
         #expect(tool.runs == 2, "the requested tool ran exactly once more")
         #expect(http.recordedCalls().count == 1, "no continuation request")
     }
@@ -285,7 +285,7 @@ struct AISettingAppliesToEveryRequestTests {
             relatedTo: "", relatedCc: "", bodyText: "")
         return try await service.performInlineEdit(
             currentSubject: Self.draftSubject, currentBody: Self.draftBody, context: context,
-            instruction: "Make it shorter.", chatHistory: [])
+            instruction: "Make it shorter.", chatHistory: [], privacy: try .job())
     }
 
     /// The chat view's closed field's request (ADR-IOS-114 decision 10, amended 2026-11-26).
@@ -309,12 +309,12 @@ struct AISettingAppliesToEveryRequestTests {
 
         try await withRealSetting(aiOff: false) {
             setting.turnOff()
-            let refused = try await service.resumeChatMessage(request: Self.request)
+            let refused = try await service.resumeChatMessage(request: Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
             #expect(refused == nil)
             #expect(http.recordedCalls().isEmpty)
 
             setting.turnOn()
-            let resumed = try await service.resumeChatMessage(request: Self.request)
+            let resumed = try await service.resumeChatMessage(request: Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
             #expect(resumed?.text == Self.answerText)
             #expect(http.recordedCalls().count == 1)
         }
@@ -418,8 +418,8 @@ struct AISettingAppliesToEveryRequestTests {
     /// Makes the call and returns whether it ended as with AI off at the start.
     private func demoCall(_ call: DemoCall, _ service: AIService) async throws -> Bool {
         switch call {
-        case .send: return try await service.sendChatMessage(userText: "What is on my calendar tomorrow?", history: []) == nil
-        case .resume: return try await service.resumeChatMessage(request: Self.request) == nil
+        case .send: return try await service.sendChatMessage(userText: "What is on my calendar tomorrow?", history: [], privacy: .session(try PrivacySessionContext.bundled())) == nil
+        case .resume: return try await service.resumeChatMessage(request: Self.request, privacy: try PrivacyToolLoop(.text, scope: .single())) == nil
         case .edit: return try await inlineEdit(service).response == AIService.inlineEditWithAIOff.response
         case .composeText: return try await composeText(service) == nil
         }
@@ -439,7 +439,7 @@ struct AISettingAppliesToEveryRequestTests {
         try await withTestDatabase { _ in
             try await withRealSetting(aiOff: aiOff) {
                 try await inDemo {
-                    _ = try await service.sendChatMessage(userText: "What is on my calendar tomorrow?", history: [])
+                    _ = try await service.sendChatMessage(userText: "What is on my calendar tomorrow?", history: [], privacy: .session(try PrivacySessionContext.bundled()))
                     _ = try await inlineEdit(service)
                     await client.warmUpDictation()
                     #expect(http.recordedCalls().count == (aiOff ? 0 : 3), "\(http.recordedCalls().map(\.url))")

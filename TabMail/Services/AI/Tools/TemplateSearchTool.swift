@@ -15,9 +15,25 @@ struct TemplateSearchTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    /// The marketplace list request's query items, from the arguments the call forwards (as the model wrote them)
+    /// when it has them, else the arguments it runs with.
+    static func marketplaceQueryItems(arguments: [String: JSONValue], invocation: ToolInvocation) -> [URLQueryItem] {
+        let forwarded = invocation.forwardedArguments ?? arguments
+        var params: [URLQueryItem] = [URLQueryItem(name: "limit", value: "10")]
+        for (argument, name) in [("query", "search"), ("category", "category"), ("sort", "sort")] {
+            let value = TemplateToolHelpers.stringArg(forwarded, argument)
+            if !value.isEmpty { params.append(URLQueryItem(name: name, value: value)) }
+        }
+        return params
+    }
+
+    /// The local templates are matched with the arguments as the loop gives them (restored); the marketplace, a
+    /// third party, gets the ones the call forwards as the model wrote them (`ToolInvocation.forwardedArguments`).
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         let query = TemplateToolHelpers.stringArg(arguments, "query")
-        let category = TemplateToolHelpers.stringArg(arguments, "category")
-        let sort = TemplateToolHelpers.stringArg(arguments, "sort")
         let translator = ctx.translator
 
         var allResults: [[String: Any]] = []
@@ -86,10 +102,7 @@ struct TemplateSearchTool: AgentTool, Sendable {
             }
 
             if !token.isEmpty {
-                var params: [URLQueryItem] = [URLQueryItem(name: "limit", value: "10")]
-                if !query.isEmpty { params.append(URLQueryItem(name: "search", value: query)) }
-                if !category.isEmpty { params.append(URLQueryItem(name: "category", value: category)) }
-                if !sort.isEmpty { params.append(URLQueryItem(name: "sort", value: sort)) }
+                let params = Self.marketplaceQueryItems(arguments: arguments, invocation: invocation)
 
                 let baseURL = BackendConfig.templatesBaseURL
                 var components = URLComponents(string: "\(baseURL.absoluteString)/list")

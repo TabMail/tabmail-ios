@@ -52,7 +52,7 @@ struct ComposeEditMarkerTests {
         let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
         let result = try await service.performInlineEdit(
             currentSubject: "Re: Offsite", currentBody: "Count me in.", context: context,
-            instruction: "more formal", chatHistory: [])
+            instruction: "more formal", chatHistory: [], privacy: try .job())
         return (result, version.withLock { $0 })
     }
 
@@ -145,7 +145,7 @@ struct ComposeEditMarkerTests {
         let edit: () async throws -> InlineEditResult = {
             try await service.performInlineEdit(
                 currentSubject: "", currentBody: "", context: Self.context(mode: mode),
-                instruction: "tell Pat I will attend", chatHistory: [])
+                instruction: "tell Pat I will attend", chatHistory: [], privacy: try .job())
         }
         if wellFormed {
             let result = try await edit()

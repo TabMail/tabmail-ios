@@ -777,10 +777,10 @@ struct MemorySearchToolTests {
         AITestSetting.set(aiOff: true)
         switch start {
         case .send:
-            #expect(try await AIService.shared.sendChatMessage(userText: "next", history: []) == nil)
+            #expect(try await AIService.shared.sendChatMessage(userText: "next", history: [], privacy: .session(try PrivacySessionContext.bundled())) == nil)
         case .resume:
             let request = CompletionsRequest(messages: [], client_timezone: nil, disable_tools: nil)
-            #expect(try await AIService.shared.resumeChatMessage(request: request) == nil)
+            #expect(try await AIService.shared.resumeChatMessage(request: request, privacy: try PrivacyToolLoop(.text, scope: .single())) == nil)
         }
     }
 
