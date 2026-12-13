@@ -37,6 +37,9 @@ enum SearchConfig {
     /// source stays text in the search screen.
     static let snippetMarkOpen = "\u{1}"
     static let snippetMarkClose = "\u{2}"
+    /// The marks of every `snippet()` call as the privacy filter reads an excerpt (`PrivacyToolRound.excerpt`): the
+    /// match marks above, and the ellipsis each call's SQL passes for a cut edge.
+    static let snippetExcerptMarks = PrivacyRequestFilter.ExcerptMarks(open: "\u{1}", close: "\u{2}", ellipsis: "\u{2026}")
 
     /// Capital `NOT` operators a search query keeps. FTS5 nests each `NOT` (it flattens `AND`
     /// and `OR` chains) and refuses an expression deeper than 256, so a query with more answered
@@ -136,7 +139,7 @@ enum SearchConfig {
     /// listing and search: TB `CHAT_SETTINGS.memorySearchMaxResults` (tabmail-ios#264).
     static let memorySearchMaxResults = 100
 
-    /// Fallback snippet length cap when FTS5 snippet is unavailable. Matches TB
+    /// Fallback snippet length cap (UTF-16 units, as every privacy cut counts) when FTS5 snippet is unavailable. Matches TB
     /// `memory_search.js:202` `content.slice(0, 400)`.
     static let memorySnippetMaxLength = 400
 
@@ -186,8 +189,9 @@ enum SearchSnippet {
         return runs
     }
 
-    /// A search snippet with its match marks removed: the text an agent tool sends. A tool's output is JSON, which
-    /// writes a control character as escape text, so a mark left in would reach the model as `\u0001`.
+    /// A search snippet with its match marks removed. An agent tool uses it only to tell a snippet with no text (a
+    /// vector-only or date-range hit) from one with text: it hands the marked snippet to its round's recorder, whose
+    /// filter deletes the marks, since a mark left in a JSON output would reach the model as `\u0001`.
     static func plain(_ snippet: String) -> String {
         runs(snippet).map(\.text).joined()
     }

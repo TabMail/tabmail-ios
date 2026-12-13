@@ -63,3 +63,13 @@ the BYOK check own their own; a compose edit an agent tool starts filters on the
 failure throws before any transport call: chat and the compose pill show their own message with no retry or resume,
 and the reply job is retired for the process. Trade-off: a turn stopped by the filter loses its answer, while tool
 effects already run stand.
+
+**Amendment (2026-12-12) — the tool sites.** `email_search`, `memory_search`, `web_read` and the PDF page hand their
+cut and excerpted text to the round's recorder; with none, they throw. A search snippet is an excerpt of its own row
+(the email's indexed columns, read by the hit's row and checked to still be that email), and a source past the shared
+config's per-source size sends a fixed note instead. `web_read` reads at most `webReadMaximumBytes` raw bytes and sends
+at most `webReadMaximumUnits` UTF-16 units, with a note when the page was longer (before: 500,000 characters, read
+whole). A PDF page longer than one call's limit is withheld with a note. `email_read` and the reply card's recompute
+send an email's indexed body only when its row is checked again after the read (`AIWriteTarget.stillHolds`), else its
+stored snippet. Trade-off: one more small read per hit page and per indexed-body read, for sending no text the filter
+cannot align with its source.

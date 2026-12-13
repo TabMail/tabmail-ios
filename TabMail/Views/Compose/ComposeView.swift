@@ -2705,6 +2705,11 @@ struct ComposeView: View {
             // Strip embedded .eml sections so the reply context is only the
             // primary message body, not forwarded-as-attachment emails.
             bodyText = EmailFilter.htmlToPlainText(EmailFilter.stripEmbeddedEmlSections(html))
+        } else if let ftsBody = try? await SearchIndex.shared.bodyText(contentKey: ContentKey(rawValue: reply.id)),
+                  !ftsBody.isEmpty,
+                  // The FTS body whole, as the reply job reads it, only while the row is still this email.
+                  (try? await dbPool.read({ db in try AIWriteTarget.stillHolds(reply, db: db) })) == true {
+            bodyText = ftsBody
         } else {
             bodyText = reply.snippet
         }

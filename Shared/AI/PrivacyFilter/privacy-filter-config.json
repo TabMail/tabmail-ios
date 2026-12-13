@@ -29,6 +29,15 @@
     "nonceLength": 16,
     "nonceAlphabet": "abcdefghijklmnopqrstuvwxyz0123456789"
   },
+  "toolSources": {
+    "excerptSourceMaximumUnits": 30000,
+    "webReadMaximumBytes": 400000,
+    "webReadMaximumUnits": 100000,
+    "notes": {
+      "excerptWithheld": "(No preview for this result. Open it to read its text.)",
+      "webPageCut": "(The page was longer; only its beginning is included.)"
+    }
+  },
   "toolCalls": {
     "deviceURLArguments": {"web_read": ["url"], "web_open": ["url"]},
     "nameArguments": {"template_read": ["template_id"], "template_download": ["template_id"]},

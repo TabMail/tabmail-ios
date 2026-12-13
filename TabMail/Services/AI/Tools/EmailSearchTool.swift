@@ -25,6 +25,16 @@ struct EmailSearchTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    /// Each hit's search snippet goes to the round's recorder (`ToolInvocation.privacyRound`) as an excerpt of its
+    /// own FTS row's seven columns (`SearchIndex.hitColumns`), the texts `snippet()` took its window from. A hit
+    /// whose row is gone, now holds another email, or is longer than the per-source size is sent the withheld note;
+    /// a hit with no snippet (vector-only) has no snippet line. With no recorder the call throws.
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+        guard let round = invocation.privacyRound else { throw PrivacyFilterError.noRecorder }
+        let sources = round.engine.config.toolSources
         guard case .string(let query) = arguments["query"],
               !query.trimmingCharacters(in: .whitespaces).isEmpty else {
             return #"{"error": "missing or empty query"}"#
@@ -109,6 +119,7 @@ struct EmailSearchTool: AgentTool, Sendable {
 
         // Resolve headers from GRDB and format matching TB's formatMailList
         let translator = ctx.translator
+        let rows = try await SearchIndex.shared.hitColumns(slice, maxUTF16Units: sources.excerptSourceMaximumUnits)
         var blocks: [String] = []
 
         for hit in slice {
@@ -128,8 +139,16 @@ struct EmailSearchTool: AgentTool, Sendable {
             var lines: [String] = []
             lines.append("unique_id: \(numericId)")
 
-            // The match marks are dropped: the output is JSON, which would send them as escape text.
-            let snippet = SearchSnippet.plain(hit.snippet)
+            // The snippet as the model reads it: an excerpt of the hit's row, its match marks deleted by the filter.
+            let snippet: String
+            if SearchSnippet.plain(hit.snippet).trimmingCharacters(in: .whitespaces).isEmpty {
+                snippet = ""
+            } else if let rowid = hit.ftsRowid, let row = rows[rowid] {
+                snippet = round.recorder.excerpt(hit.snippet, sources: row.columns, marks: SearchConfig.snippetExcerptMarks,
+                                                 withheld: sources.notes.excerptWithheld)
+            } else {
+                snippet = sources.notes.excerptWithheld
+            }
             if let header {
                 lines.append("date: \(ToolFormatters.formatDate(header.date))")
                 lines.append("from: \(ToolFormatters.formatFrom(header))")
@@ -138,14 +157,16 @@ struct EmailSearchTool: AgentTool, Sendable {
                 lines.append("currently_tagged_for: \(header.actionTag?.rawValue ?? "")")
                 lines.append("replied: \(header.isReplied ? "yes" : "no")")
                 // TB formatMailList: search results use FTS snippet, not blurb/todos
-                if !snippet.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !snippet.isEmpty {
                     lines.append("search snippet: \(snippet)")
                 }
             } else {
                 // Fallback to FTS data when header missing
                 let date = Date(timeIntervalSince1970: Double(hit.dateMs) / 1000)
                 lines.append("date: \(ToolFormatters.formatDate(date))")
-                lines.append("search snippet: \(snippet)")
+                if !snippet.isEmpty {
+                    lines.append("search snippet: \(snippet)")
+                }
             }
 
             blocks.append(lines.joined(separator: "\n\n"))

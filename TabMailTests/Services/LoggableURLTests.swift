@@ -79,7 +79,7 @@ struct URLDebugLogTests {
     @Test("A failed fetch logs the link's origin and the error's domain and code, nothing more")
     func failedFetchLogsOriginOnly() async throws {
         let log = try await withDebugLog {
-            let result = try await WebReadTool().execute(arguments: ["url": .string(Self.link)])
+            let result = try await PrivacyToolHarness.output(of: WebReadTool(), arguments: ["url": .string(Self.link)])
             #expect(result.contains("Failed to fetch URL"))
             return AppLogStore.read()
         }

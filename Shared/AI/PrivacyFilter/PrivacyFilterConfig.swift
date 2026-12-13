@@ -24,6 +24,9 @@ enum PrivacyFilterError: Error, Equatable {
     /// A packed request field (`PrivacyPackedFields`) holds text that is not a JSON array or object, so its values
     /// cannot be filtered where they sit: the request is not sent.
     case packedField
+    /// A tool that cuts or excerpts text ran with no recorder (`PrivacyToolRound`) to hand its text to: it writes no
+    /// raw cut or snippet, so the call fails.
+    case noRecorder
 }
 
 /// The filter's shared config, read from `privacy-filter-config.json`. Thunderbird and Voice ship the same bytes, and
@@ -62,6 +65,21 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let handleClose: String
         let nonceLength: Int
         let nonceAlphabet: String
+    }
+
+    /// The bounds and notes of the texts a recording tool reads (`PrivacyToolRound`): an excerpt source over
+    /// `excerptSourceMaximumUnits` UTF-16 units is withheld with `notes.excerptWithheld` and not passed; `web_read`
+    /// reads at most `webReadMaximumBytes` raw bytes and sends at most `webReadMaximumUnits` UTF-16 units of text.
+    struct ToolSources: Decodable, Equatable {
+        let excerptSourceMaximumUnits: Int
+        let webReadMaximumBytes: Int
+        let webReadMaximumUnits: Int
+        let notes: Notes
+
+        struct Notes: Decodable, Equatable {
+            let excerptWithheld: String
+            let webPageCut: String
+        }
     }
 
     /// What a tool call the model wrote with placeholders may receive (`PrivacyToolCall`), by tool name. The names
@@ -230,6 +248,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     let site: Site
     let context: Context
     let toolRound: ToolRound
+    let toolSources: ToolSources
     let toolCalls: ToolCalls
     let deletion: Deletion
     let detection: Detection
@@ -274,6 +293,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if tag.maximumDraws < 1 { return "tag maximum draws" }
         if context.maximumEntries < 1 || context.maximumBytes < 1 { return "context bound" }
         if let problem = toolRoundProblem { return problem }
+        if [toolSources.excerptSourceMaximumUnits, toolSources.webReadMaximumBytes, toolSources.webReadMaximumUnits]
+            .contains(where: { $0 < 1 }) { return "tool source bounds" }
         if let problem = toolCallsProblem { return problem }
         if kinds.isEmpty || Set(kinds).count != kinds.count { return "kinds" }
         // Per scalar, not per Character: `B` + U+0301 is one Character that a Character range would accept.

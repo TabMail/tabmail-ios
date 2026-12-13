@@ -932,7 +932,7 @@ struct PrivacyRequestFilterTests {
 }
 
 /// The highest heap-in-use reading recorded (every malloc zone's bytes in use).
-private final class HeapPeak: Sendable {
+final class HeapPeak: Sendable {
     private let state = Mutex<UInt64>(0)
     func record(_ value: UInt64) { state.withLock { $0 = max($0, value) } }
     var value: UInt64 { state.withLock { $0 } }

@@ -105,7 +105,7 @@ struct MemorySearchToolTests {
         await MemoryIndex.shared.indexTurn(chatHistoryId: "new", sessionId: "s3", role: "user", dateMs: now - 86_400_000, text: "newest_turn_marker")
 
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: arguments)
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
         #expect(!result.contains("missing query"))
         #expect(result.contains("\"totalItems\":3") || result.contains("\"totalItems\": 3"))
         let newest = try #require(result.range(of: "newest_turn_marker"))
@@ -113,6 +113,60 @@ struct MemorySearchToolTests {
         let oldest = try #require(result.range(of: "oldest_turn_marker"))
         #expect(newest.lowerBound < middle.lowerBound)
         #expect(middle.lowerBound < oldest.lowerBound)
+    }
+
+    // MARK: - The privacy filter's recorder
+
+    /// The snippet's window holds the code but not its cue: aligned with its turn, the code is not sent; with no cue
+    /// in the turn the same digits are sent.
+    @Test("A snippet whose window left out its code's cue does not send the code", arguments: [true, false])
+    func snippetKeepsACueOutsideItsWindow(cued: Bool) async throws {
+        let (memPool, memDir) = try await installMemoryIndex()
+        defer { Task { await cleanupMemoryIndex(pool: memPool, dir: memDir) } }
+        let lead = cued ? "Your verification code is:" : "Your shopping list is:"
+        await MemoryIndex.shared.indexTurn(chatHistoryId: "cue", sessionId: "s1", role: "user",
+                                           dateMs: Int64(Date().timeIntervalSince1970 * 1000) - 60_000,
+                                           text: "\(lead) a b c d e f g h i j k l m n o p q r s t 482193 kinkajou")
+        let result = try await PrivacyToolHarness.output(of: try makeTool(), arguments: ["query": .string("kinkajou")])
+        #expect(result.contains("kinkajou"), "control: the turn is listed")
+        #expect(result.contains("482193") == !cued)
+    }
+
+    /// With no snippet the turn is cut at the snippet size; the cut falls inside a code, which is not sent in part.
+    /// The cut leaves three of its digits, too few to be a code on their own, so only the cut's own care withholds them.
+    @Test("A turn with no snippet is cut without sending part of a value")
+    func fallbackCutKeepsAValueWhole() async throws {
+        let (memPool, memDir) = try await installMemoryIndex()
+        defer { Task { await cleanupMemoryIndex(pool: memPool, dir: memDir) } }
+        let lead = String(repeating: "lorem ", count: 65) + "a "
+        #expect(lead.utf16.count + "code 482".utf16.count == SearchConfig.memorySnippetMaxLength,
+                "control: the cut falls inside the code, after three of its digits")
+        await MemoryIndex.shared.indexTurn(chatHistoryId: "cut", sessionId: "s1", role: "user",
+                                           dateMs: Int64(Date().timeIntervalSince1970 * 1000) - 60_000,
+                                           text: lead + "code 482193 and the rest of the turn.")
+        let result = try await PrivacyToolHarness.output(of: try makeTool(), arguments: [:])
+        #expect(result.contains("lorem lorem"), "control: the turn is listed")
+        #expect(!result.contains("code 482"))
+        #expect(!result.contains("4821"))
+    }
+
+    /// A turn over the per-source size is withheld with the note; one at the size is sent. In the astral rows each
+    /// character is two UTF-16 units, so a count in code points passes the row one unit over.
+    @Test("A turn over the per-source size is withheld with the note",
+          arguments: [(false, 0), (false, 1), (true, 0), (true, 1)])
+    func perSourceSize(astral: Bool, over: Int) async throws {
+        let sources = try PrivacyFilterConfigTests.bundledConfig().toolSources
+        let size = sources.excerptSourceMaximumUnits
+        let (memPool, memDir) = try await installMemoryIndex()
+        defer { Task { await cleanupMemoryIndex(pool: memPool, dir: memDir) } }
+        let text = (astral ? String(repeating: "\u{1F600}", count: size / 2) : String(repeating: "word ", count: size / 5))
+            + String(repeating: "a", count: over)
+        #expect(text.utf16.count == size + over)
+        await MemoryIndex.shared.indexTurn(chatHistoryId: "size", sessionId: "s1", role: "user",
+                                           dateMs: Int64(Date().timeIntervalSince1970 * 1000) - 60_000, text: text)
+        let result = try await PrivacyToolHarness.output(of: try makeTool(), arguments: [:])
+        #expect(result.contains("\"totalItems\":1") || result.contains("\"totalItems\": 1"), "control: the turn is listed")
+        #expect(result.contains(sources.notes.excerptWithheld) == (over == 1))
     }
 
     // MARK: - No-query listing: what it lists
@@ -188,14 +242,14 @@ struct MemorySearchToolTests {
             }
             var arguments: [String: JSONValue] = ["page_index": .int(page)]
             if let query { arguments["query"] = .string(query) }
-            shown += try listed(try await tool.execute(arguments: arguments))
+            shown += try listed(try await PrivacyToolHarness.output(of: tool, arguments: arguments))
         }
         #expect(shown.map(\.dateMs) == expected.map(\.dateMs))
         #expect(shown.map(\.role) == expected.map(\.role))
 
         // The next user turn lists afresh: the late turn leads.
         await MemorySearchCache.shared.reset()
-        let next = try listed(try await tool.execute(arguments: query.map { ["query": .string($0)] } ?? [:]))
+        let next = try listed(try await PrivacyToolHarness.output(of: tool, arguments: query.map { ["query": .string($0)] } ?? [:]))
         #expect(next.first?.dateMs == late)
     }
 
@@ -212,7 +266,7 @@ struct MemorySearchToolTests {
         #expect(snippets == [marked])
 
         await MemorySearchCache.shared.reset()
-        let output = try await makeTool().execute(arguments: ["query": .string("kinkajou")])
+        let output = try await PrivacyToolHarness.output(of: makeTool(), arguments: ["query": .string("kinkajou")])
         let data = try #require(output.data(using: .utf8))
         let decoded = try JSONSerialization.jsonObject(with: data)
         let object = try #require(decoded as? [String: Any])
@@ -240,9 +294,9 @@ struct MemorySearchToolTests {
         let expected = (0..<count).reversed().map { base + Int64($0) * 3_600_000 }
 
         let tool = try makeTool()
-        var shown = try listed(try await tool.execute(arguments: ["query": .string(blank)])).map(\.dateMs)
+        var shown = try listed(try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(blank)])).map(\.dateMs)
         await MemoryIndex.shared.indexTurn(chatHistoryId: "late", sessionId: "s", role: "user", dateMs: base + Int64(count) * 3_600_000, text: "late turn")
-        shown += try listed(try await tool.execute(arguments: ["page_index": .int(2)])).map(\.dateMs)
+        shown += try listed(try await PrivacyToolHarness.output(of: tool, arguments: ["page_index": .int(2)])).map(\.dateMs)
         #expect(shown == expected)
     }
 
@@ -277,7 +331,7 @@ struct MemorySearchToolTests {
         }
         let tool = try makeTool()
         let arguments: [String: JSONValue] = query.isEmpty ? [:] : ["query": .string(query)]
-        let stale = Task { try await tool.execute(arguments: arguments) }
+        let stale = Task { try await PrivacyToolHarness.output(of: tool, arguments: arguments) }
         // Long enough for it to have read real scope and be waiting on the reader:
         // if not, its own result below holds no real history and the test fails.
         try await Task.sleep(nanoseconds: 2_000_000_000)
@@ -294,7 +348,7 @@ struct MemorySearchToolTests {
                 }
             }
 
-            let demo = try await tool.execute(arguments: arguments)
+            let demo = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             #expect(demo.contains("demo_history_marker"))
             #expect(!demo.contains("real_history_marker"))
         }
@@ -312,7 +366,7 @@ struct MemorySearchToolTests {
         await DemoRunFixture.indexTurn(chatHistoryId: "demo2", sessionId: "demo:b", role: "assistant", dateMs: base - 3_600_000, text: "demo two")
 
         try await withDemoActive(true) {
-            let demo = try listed(try await makeTool().execute(arguments: [:]))
+            let demo = try listed(try await PrivacyToolHarness.output(of: makeTool(), arguments: [:]))
             #expect(demo.map(\.dateMs) == [base, base - 3_600_000])
             #expect(demo.map(\.role) == ["USER", "AGENT"])
         }
@@ -333,15 +387,15 @@ struct MemorySearchToolTests {
         let tool = try makeTool()
         let arguments: [String: JSONValue] = query.isEmpty ? [:] : ["query": .string(query)]
 
-        let real = try await tool.execute(arguments: arguments)
+        let real = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
         #expect(real.contains("real_history_marker"))
         #expect(!real.contains("demo_history_marker"))
         try await withDemoActive(true) {
-            let demo = try await tool.execute(arguments: arguments)
+            let demo = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             #expect(demo.contains("demo_history_marker"))
             #expect(!demo.contains("real_history_marker"))
         }
-        let back = try await tool.execute(arguments: arguments)
+        let back = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
         #expect(back.contains("real_history_marker"))
         #expect(!back.contains("demo_history_marker"))
     }
@@ -412,7 +466,7 @@ struct MemorySearchToolTests {
             let arguments: [String: JSONValue] = query.isEmpty ? [:] : ["query": .string(query)]
 
             try await withDemoActive(true) {
-                let warmed = try await tool.execute(arguments: arguments)
+                let warmed = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
                 #expect(warmed.contains("demo_history_marker"))
             }
             switch cleanup {
@@ -428,13 +482,13 @@ struct MemorySearchToolTests {
             #expect(try storeRowids(memPool) == Array(repeating: [realRow], count: 3))
 
             try await withDemoActive(true) {
-                let kept = try await tool.execute(arguments: arguments)
+                let kept = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
                 #expect(!kept.contains("demo_history_marker"))
                 #expect(!kept.contains("real_history_marker"))
-                let fresh = try await tool.execute(arguments: ["query": .string("demo_history_marker")])
+                let fresh = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("demo_history_marker")])
                 #expect(!fresh.contains("demo_history_marker"))
             }
-            let real = try await tool.execute(arguments: arguments)
+            let real = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             #expect(real.contains("real_history_marker"))
         }
     }
@@ -458,7 +512,7 @@ struct MemorySearchToolTests {
             #expect(try storeRowids(memPool) == Array(repeating: [realRow, demoRow], count: 3))
             let arguments: [String: JSONValue] = query.isEmpty ? [:] : ["query": .string(query)]
             try await withDemoActive(true) {
-                let warmed = try await tool.execute(arguments: arguments)
+                let warmed = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
                 #expect(warmed.contains("demo_history_marker"))
             }
 
@@ -481,13 +535,13 @@ struct MemorySearchToolTests {
             #expect(try storeRowids(memPool) == Array(repeating: [realRow], count: 3))
 
             try await withDemoActive(true) {
-                let kept = try await tool.execute(arguments: arguments)
+                let kept = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
                 #expect(!kept.contains("demo_history_marker"))
                 #expect(!kept.contains("real_history_marker"))
-                let fresh = try await tool.execute(arguments: ["query": .string("demo_history_marker")])
+                let fresh = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("demo_history_marker")])
                 #expect(!fresh.contains("demo_history_marker"))
             }
-            let real = try await tool.execute(arguments: arguments)
+            let real = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             #expect(real.contains("real_history_marker"))
         }
     }
@@ -548,9 +602,9 @@ struct MemorySearchToolTests {
             #expect(await MemoryIndex.shared.knownChatHistoryIds() == ["real"])
             let realRow = try rowid(of: "real", memPool)
             #expect(Array(try storeRowids(memPool).prefix(2)) == [[realRow], [realRow]], "no keyword or turn row for the demo")
-            let listed = try await tool.execute(arguments: arguments)
+            let listed = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             #expect(!listed.contains("demo_history_marker"))
-            let searched = try await tool.execute(arguments: ["query": .string("demo_history_marker")])
+            let searched = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("demo_history_marker")])
             #expect(!searched.contains("demo_history_marker"))
 
             // The running demo's own turns are still written.
@@ -559,12 +613,12 @@ struct MemorySearchToolTests {
             _ = try await ChatStore.shared.appendTurn(chatTurn(id: "demo-now", sessionId: "demo:b", dateMs: base + 120_000, text: "budget current_demo_marker"), admission: secondRun)
             #expect(await MemoryIndex.shared.knownChatHistoryIds() == ["real", "demo-now"])
             await MemorySearchCache.shared.reset()
-            let current = try await tool.execute(arguments: arguments)
+            let current = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             #expect(current.contains("current_demo_marker"))
             #expect(!current.contains("demo_history_marker"))
 
             await DemoModeService.shared.exit()
-            let real = try await tool.execute(arguments: arguments)
+            let real = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             #expect(real.contains("real_history_marker"))
         }
     }
@@ -638,9 +692,9 @@ struct MemorySearchToolTests {
             let realRow = try rowid(of: "real", memPool)
             #expect(Array(try storeRowids(memPool).prefix(2)) == [[realRow], [realRow]], "no keyword or turn row for the demo")
             await MemorySearchCache.shared.reset()
-            let listed = try await tool.execute(arguments: [:])
+            let listed = try await PrivacyToolHarness.output(of: tool, arguments: [:])
             #expect(!listed.contains("demo_history_marker"))
-            let searched = try await tool.execute(arguments: ["query": .string("demo_history_marker")])
+            let searched = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("demo_history_marker")])
             #expect(!searched.contains("demo_history_marker"))
 
             // The running demo's own turns are still written.
@@ -648,7 +702,7 @@ struct MemorySearchToolTests {
             _ = try await ChatStore.shared.appendTurn(chatTurn(id: "demo-now", sessionId: "demo:b", dateMs: base + 120_000, text: "budget current_demo_marker"), admission: secondRun)
             #expect(await MemoryIndex.shared.knownChatHistoryIds() == ["real", "demo-now"])
             await MemorySearchCache.shared.reset()
-            #expect(try await tool.execute(arguments: [:]).contains("current_demo_marker"))
+            #expect(try await PrivacyToolHarness.output(of: tool, arguments: [:]).contains("current_demo_marker"))
 
             await DemoModeService.shared.exit()
         }
@@ -800,7 +854,7 @@ struct MemorySearchToolTests {
         let held = await holdReader(memPool)
         let tool = try makeTool()
         let arguments: [String: JSONValue] = query.isEmpty ? [:] : ["query": .string(query)]
-        let stale = Task { try await tool.execute(arguments: arguments) }
+        let stale = Task { try await PrivacyToolHarness.output(of: tool, arguments: arguments) }
         // Long enough for it to be waiting on the reader inside the search.
         try await Task.sleep(nanoseconds: 2_000_000_000)
 
@@ -812,7 +866,7 @@ struct MemorySearchToolTests {
 
         await MemoryIndex.shared.indexTurn(chatHistoryId: "new", sessionId: "s", role: "user", dateMs: base + 3_600_000, text: "budget new_history_marker")
         #expect(await MemoryIndex.shared.knownChatHistoryIds().isSuperset(of: ["old", "new"]))
-        let next = try await tool.execute(arguments: arguments)
+        let next = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
         #expect(next.contains("new_history_marker"))
         #expect(next.contains("old_history_marker"))
     }
@@ -837,7 +891,7 @@ struct MemorySearchToolTests {
         try await Task.sleep(nanoseconds: 500_000_000)
         let tool = try makeTool()
         let arguments: [String: JSONValue] = query.isEmpty ? [:] : ["query": .string(query)]
-        let queued = Task { try await tool.execute(arguments: arguments) }
+        let queued = Task { try await PrivacyToolHarness.output(of: tool, arguments: arguments) }
         // Long enough for it to have read the mode and be waiting for the index.
         try await Task.sleep(nanoseconds: 1_000_000_000)
 
@@ -849,7 +903,7 @@ struct MemorySearchToolTests {
             #expect(!result.contains("demo_history_marker"))
             await waitFor(held.finished)
         }
-        let kept = try await tool.execute(arguments: arguments)
+        let kept = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
         #expect(kept.contains("real_history_marker"))
         #expect(!kept.contains("demo_history_marker"))
     }
@@ -873,7 +927,7 @@ struct MemorySearchToolTests {
         await waitFor(held)
         let tool = try makeTool()
         let arguments: [String: JSONValue] = query.isEmpty ? [:] : ["query": .string(query)]
-        let waiting = Task { try await tool.execute(arguments: arguments) }
+        let waiting = Task { try await PrivacyToolHarness.output(of: tool, arguments: arguments) }
         // Long enough for it to have read the mode and be waiting on the cache.
         try await Task.sleep(nanoseconds: 1_000_000_000)
 
@@ -883,11 +937,11 @@ struct MemorySearchToolTests {
             let result = try await waiting.value
             #expect(result.contains("real_history_marker"))
             #expect(!result.contains("demo_history_marker"))
-            let demo = try await tool.execute(arguments: arguments)
+            let demo = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             #expect(demo.contains("demo_history_marker"))
             #expect(!demo.contains("real_history_marker"))
         }
-        let kept = try await tool.execute(arguments: arguments)
+        let kept = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
         #expect(kept.contains("real_history_marker"))
         #expect(!kept.contains("demo_history_marker"))
     }
@@ -939,7 +993,7 @@ struct MemorySearchToolTests {
         let tool = try makeTool()
         var shown: [Int64] = []
         for page in 1...5 {
-            let result = try await tool.execute(arguments: ["query": .string(query), "page_index": .int(page)])
+            let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(query), "page_index": .int(page)])
             let info = try pageInfo(result)
             #expect(info["totalItems"] as? Int == 100)
             #expect(info["totalPages"] as? Int == 5)
@@ -948,7 +1002,7 @@ struct MemorySearchToolTests {
             shown += turns
         }
         #expect(shown == expected)
-        let past = try await tool.execute(arguments: ["query": .string(query), "page_index": .int(6)])
+        let past = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(query), "page_index": .int(6)])
         #expect(try pageInfo(past)["page"] as? Int == 5)
         #expect(try listed(past).map(\.dateMs) == Array(expected.suffix(20)))
     }
@@ -996,15 +1050,15 @@ struct MemorySearchToolTests {
 
         let tool = try makeTool()
         let arguments: [String: JSONValue] = ["query": .string(query)]
-        let real = try await tool.execute(arguments: arguments)
+        let real = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
         #expect(real.contains("real_history_marker"))
         #expect(!real.contains("demo_history_marker"))
         try await withDemoActive(true) {
-            let demo = try await tool.execute(arguments: arguments)
+            let demo = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             #expect(demo.contains("demo_history_marker"))
             #expect(!demo.contains("real_history_marker"))
         }
-        let kept = try await tool.execute(arguments: arguments)
+        let kept = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
         #expect(kept.contains("real_history_marker"))
         #expect(!kept.contains("demo_history_marker"))
     }
@@ -1041,11 +1095,11 @@ struct MemorySearchToolTests {
 
         try await withDemoActive(demo) {
             let tool = try makeTool()
-            let first = try await tool.execute(arguments: arguments)
+            let first = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
             var shown = try listed(first).map(\.dateMs)
             // Every later page too (the last page repeats for a page past it).
             if first.contains("page_index: 2") {
-                shown += try listed(try await tool.execute(arguments: arguments.merging(["page_index": .int(2)]) { $1 })).map(\.dateMs)
+                shown += try listed(try await PrivacyToolHarness.output(of: tool, arguments: arguments.merging(["page_index": .int(2)]) { $1 })).map(\.dateMs)
             }
             #expect(shown == expected, "\(name)")
         }
@@ -1073,9 +1127,9 @@ struct MemorySearchToolTests {
 
         try await withDemoActive(demo) {
             let tool = try makeTool()
-            let whole = try listed(try await tool.execute(arguments: ["from_date": .string(day), "to_date": .string(day)]))
+            let whole = try listed(try await PrivacyToolHarness.output(of: tool, arguments: ["from_date": .string(day), "to_date": .string(day)]))
             #expect(whole.map(\.dateMs) == [nextMidnight - 1, base + 10 * hour, dayStart])
-            let endOnly = try listed(try await tool.execute(arguments: ["to_date": .string(day)]))
+            let endOnly = try listed(try await PrivacyToolHarness.output(of: tool, arguments: ["to_date": .string(day)]))
             #expect(endOnly.map(\.dateMs) == [nextMidnight - 1, base + 10 * hour, dayStart, dayStart - 1])
         }
     }
@@ -1090,7 +1144,7 @@ struct MemorySearchToolTests {
         await MemoryIndex.shared.indexTurn(chatHistoryId: "match", sessionId: "s", role: "user", dateMs: base, text: "the quarterly budget review")
         await MemoryIndex.shared.indexTurn(chatHistoryId: "newer", sessionId: "s", role: "user", dateMs: base + 3_600_000, text: "lunch plans")
 
-        let shown = try listed(try await makeTool().execute(arguments: ["query": .string("budget")]))
+        let shown = try listed(try await PrivacyToolHarness.output(of: makeTool(), arguments: ["query": .string("budget")]))
         #expect(shown.map(\.dateMs) == [base])
     }
 
@@ -1099,7 +1153,7 @@ struct MemorySearchToolTests {
     @Test("page_index as int is accepted")
     func pageIndexInt() async throws {
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: [
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: [
             "query": .string("hello"),
             "page_index": .int(1),
         ])
@@ -1109,7 +1163,7 @@ struct MemorySearchToolTests {
     @Test("page_index as string is accepted")
     func pageIndexString() async throws {
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: [
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: [
             "query": .string("hello"),
             "page_index": .string("2"),
         ])
@@ -1119,7 +1173,7 @@ struct MemorySearchToolTests {
     @Test("Negative page_index clamped to 1")
     func negativePageIndex() async throws {
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: [
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: [
             "query": .string("hello"),
             "page_index": .int(-5),
         ])
@@ -1129,7 +1183,7 @@ struct MemorySearchToolTests {
     @Test("Default page_index is 1")
     func defaultPageIndex() async throws {
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: ["query": .string("hello")])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("hello")])
         #expect(!result.contains("missing query"))
     }
 
@@ -1138,7 +1192,7 @@ struct MemorySearchToolTests {
     @Test("from_date and to_date accepted without crash")
     func dateFilters() async throws {
         try await withTool { tool in
-            let result = try await tool.execute(arguments: [
+            let result = try await PrivacyToolHarness.output(of: tool, arguments: [
                 "query": .string("hello"),
                 "from_date": .string("2024-01-01"),
                 "to_date": .string("2024-12-31"),
@@ -1150,7 +1204,7 @@ struct MemorySearchToolTests {
     @Test("Invalid from_date ignored gracefully")
     func invalidFromDate() async throws {
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: [
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: [
             "query": .string("hello"),
             "from_date": .string("not-a-date"),
         ])
@@ -1162,7 +1216,7 @@ struct MemorySearchToolTests {
     @Test("Valid query with no matching turns returns no results")
     func noMatchingTurns() async throws {
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: ["query": .string("xyznonexistent")])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("xyznonexistent")])
         #expect(result.contains("No relevant memories found"))
         #expect(result.contains("\"totalItems\":0") || result.contains("\"totalItems\": 0"))
     }
@@ -1178,7 +1232,7 @@ struct MemorySearchToolTests {
         await MemoryIndex.shared.indexTurn(chatHistoryId: "a1", sessionId: "s", role: "assistant", dateMs: 1100, text: "Added kylemcgregor successfully")
 
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: ["query": .string("kylemcgregor")])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("kylemcgregor")])
         #expect(result.contains("(USER)"))
         #expect(result.contains("(AGENT)"))
     }
@@ -1191,7 +1245,7 @@ struct MemorySearchToolTests {
         await MemoryIndex.shared.indexTurn(chatHistoryId: "t1", sessionId: "s", role: "user", dateMs: 1000, text: "unique_leak_probe_token")
 
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: ["query": .string("unique_leak_probe_token")])
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("unique_leak_probe_token")])
         // Guard: the `formatted` string must resolve to Swift String, not GRDB.SQL.
         // If map closure return-type infers to SQL, ToolJSON.bridgeValue stringifies
         // its AST into the output. Caught by logmain.log 2026-04-22.

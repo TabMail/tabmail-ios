@@ -114,6 +114,11 @@ struct FTSSearchResult {
     let snippet: String
     let rank: Double
     let dateMs: Int64
+    /// The hit's row in the FTS index when the keyword search found it (`ftsRowid`, global across
+    /// shards: `message_ids`, `message_meta` and the shard row share it) and the year shard holding
+    /// it; nil for a vector-only hit and a date-range scan, which carry no snippet.
+    var ftsRowid: Int64? = nil
+    var shardYear: Int? = nil
 }
 
 actor SearchIndex {
@@ -2048,9 +2053,9 @@ actor SearchIndex {
         let vectorCount = found.vectorCount
 
         // --- Assemble results ---
-        var ftsMap = [Int64: (contentKey: ContentKey, messageId: String, snippet: String, dateMs: Int64)]()
+        var ftsMap = [Int64: (contentKey: ContentKey, messageId: String, snippet: String, dateMs: Int64, year: Int)]()
         for c in ftsCandidates {
-            ftsMap[c.rowid] = (c.contentKey, c.messageId, c.snippet, c.dateMs)
+            ftsMap[c.rowid] = (c.contentKey, c.messageId, c.snippet, c.dateMs, c.shardYear)
         }
 
         var results = [FTSSearchResult]()
@@ -2059,7 +2064,8 @@ actor SearchIndex {
                 // FTS result — has snippet
                 results.append(FTSSearchResult(
                     contentKey: fts.contentKey, messageId: fts.messageId,
-                    snippet: fts.snippet, rank: -hr.finalScore, dateMs: fts.dateMs
+                    snippet: fts.snippet, rank: -hr.finalScore, dateMs: fts.dateMs,
+                    ftsRowid: hr.rowid, shardYear: fts.year
                 ))
             } else {
                 // Vector-only result — fetch metadata (the KNN leg already kept
@@ -2248,6 +2254,7 @@ actor SearchIndex {
     /// FTS candidate for hybrid merge — includes rowid for matching with vector results.
     private struct FTSCandidate {
         let rowid: Int64
+        let shardYear: Int
         let contentKey: ContentKey
         let messageId: String
         let snippet: String
@@ -2277,7 +2284,7 @@ actor SearchIndex {
             let subqueries = knownYears.sorted().map { year -> String in
                 let table = ftsTableName(year: year)
                 var sq = """
-                    SELECT fts.rowid, meta.headerId, fts.msgId, meta.dateMs,
+                    SELECT fts.rowid, \(year) AS shardYear, meta.headerId, fts.msgId, meta.dateMs,
                         snippet(\(table), -1, '\(SearchConfig.snippetMarkOpen)', '\(SearchConfig.snippetMarkClose)', '\u{2026}', \(SearchConfig.snippetTokens)) AS snippet,
                         bm25(\(table), \(SearchConfig.bm25Weights)) AS rank
                     FROM \(table) fts
@@ -2320,7 +2327,7 @@ actor SearchIndex {
             }
             return rows.map { row in
                 FTSCandidate(
-                    rowid: row["rowid"], contentKey: row["headerId"],
+                    rowid: row["rowid"], shardYear: row["shardYear"], contentKey: row["headerId"],
                     messageId: row["msgId"], snippet: row["snippet"],
                     rank: row["rank"], dateMs: row["dateMs"]
                 )
@@ -2444,7 +2451,8 @@ actor SearchIndex {
                 }
                 return FTSSearchResult(
                     contentKey: row["headerId"], messageId: row["msgId"],
-                    snippet: snippet ?? "", rank: row["rank"], dateMs: row["dateMs"]
+                    snippet: snippet ?? "", rank: row["rank"], dateMs: row["dateMs"],
+                    ftsRowid: ftsRowid, shardYear: year
                 )
             }
         }
@@ -2996,6 +3004,61 @@ actor SearchIndex {
 
     /// Whether the FTS database pool is initialized and ready for queries.
     var isReady: Bool { dbPool != nil }
+
+    /// The seven FTS columns of a search hit (`msgId`, `subject`, `from_`, `to_`, `cc`, `bcc`, `body`, in
+    /// the shard's order): the texts `snippet(…, -1, …)` takes a hit's window from.
+    struct HitColumns: Sendable, Equatable {
+        let columns: [String]
+    }
+
+    /// Each keyword hit's seven FTS columns, read by its rowid in its year shard in one read
+    /// transaction (at most one page of hits, `hits.count`). A hit is answered only when the row at
+    /// its rowid is still its email (`message_ids.headerId` there equals the hit's content key: one
+    /// rowid is shared by `message_ids`, `message_meta` and the shard row) and its columns together
+    /// hold at most `maxUTF16Units` UTF-16 units; a hit with no FTS row (vector-only), a reseated row
+    /// and an over-size row are absent from the result. A row is read whatever its body, so a hit
+    /// indexed before its body was fetched still answers with its header columns.
+    ///
+    /// The SQL `length()` sum is a pre-filter only: it counts code points (at most the UTF-16 count)
+    /// and stops at an early U+0000, so it skips only rows the exact count would refuse; the exact
+    /// check is the columns' `utf16.count` here. `coalesce` keeps a NULL column from dropping the row.
+    func hitColumns(_ hits: [FTSSearchResult], maxUTF16Units: Int) throws -> [Int64: HitColumns] {
+        ensureReady()
+        guard let dbPool else { return [:] }
+        var byShard: [Int: [(rowid: Int64, contentKey: ContentKey)]] = [:]
+        for hit in hits {
+            guard let rowid = hit.ftsRowid, let year = hit.shardYear else { continue }
+            byShard[year, default: []].append((rowid, hit.contentKey))
+        }
+        guard !byShard.isEmpty else { return [:] }
+        return try dbPool.read { [self] db in
+            var result: [Int64: HitColumns] = [:]
+            for (year, shardHits) in byShard {
+                let table = ftsTableName(year: year)
+                let expected = Dictionary(shardHits.map { ($0.rowid, $0.contentKey) }, uniquingKeysWith: { first, _ in first })
+                let placeholders = shardHits.map { _ in "?" }.joined(separator: ", ")
+                let sql = """
+                    SELECT f.rowid AS ftsRowid, ids.headerId, f.msgId, f.subject, f.from_, f.to_, f.cc, f.bcc, f.body
+                    FROM \(table) f JOIN message_ids ids ON ids.rowid = f.rowid
+                    WHERE f.rowid IN (\(placeholders))
+                      AND coalesce(length(f.msgId), 0) + coalesce(length(f.subject), 0) + coalesce(length(f.from_), 0)
+                        + coalesce(length(f.to_), 0) + coalesce(length(f.cc), 0) + coalesce(length(f.bcc), 0)
+                        + coalesce(length(f.body), 0) <= ?
+                    """
+                var args: [DatabaseValueConvertible] = shardHits.map(\.rowid)
+                args.append(maxUTF16Units)
+                for row in try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)) {
+                    let rowid: Int64 = row["ftsRowid"]
+                    let headerId: String = row["headerId"]
+                    guard expected[rowid]?.rawValue == headerId else { continue }
+                    let columns: [String] = ["msgId", "subject", "from_", "to_", "cc", "bcc", "body"].map { row[$0] ?? "" }
+                    guard columns.reduce(0, { $0 + $1.utf16.count }) <= maxUTF16Units else { continue }
+                    result[rowid] = HitColumns(columns: columns)
+                }
+            }
+            return result
+        }
+    }
 
     /// Diagnostic: returns a human-readable reason why bodyText() would return nil.
     /// Used by AI queue to log root cause of missing FTS body.

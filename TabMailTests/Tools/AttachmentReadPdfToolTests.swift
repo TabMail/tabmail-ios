@@ -221,7 +221,11 @@ struct AttachmentReadPdfToolTests {
         #expect(stopped.contains("note: stopped at the per-call text limit; continue with start_page 2"))
 
         let cut = try await reader.execute(arguments: ["unique_id": .int(42), "start_page": .int(2)])
-        #expect(cut.contains("note: page 2 is longer than one call can return; only its first 30 of "))
+        // The cut page is withheld whole and still counts as read, so the model moves on.
+        #expect(cut.contains("note: page 2 is longer than one call can return, so its text is not included; it counts as read"))
+        #expect(cut.contains("pages_read: 2\n"))
+        #expect(cut.hasSuffix("[page 2]\n(this page is too long to read here)"))
+        #expect(!cut.contains("Bravo"))
         #expect(!cut.contains("next_start_page"))
     }
 

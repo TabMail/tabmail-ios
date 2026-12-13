@@ -127,7 +127,7 @@ struct SearchSnippetMarksTests {
             try header.insert(db)
         }
         let tool = EmailSearchTool(context: ToolContext(db: pool, translator: MockChatIdTranslator()))
-        let output = try await tool.execute(arguments: ["query": .string("kinkajou"), "from_date": .string("2098-01-01"),
+        let output = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("kinkajou"), "from_date": .string("2098-01-01"),
                                                         "to_date": .string("2098-12-31")])
         let data = try #require(output.data(using: .utf8))
         let decoded = try JSONSerialization.jsonObject(with: data)
