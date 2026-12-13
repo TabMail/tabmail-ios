@@ -1424,6 +1424,11 @@ struct ComposeOutcomeDescribeTests {
         #expect(ComposeOutcome.cancelled.describeForLLM == "User closed the compose window without sending.")
     }
 
+    @Test("savedDraft → 'User saved the email as a draft.'")
+    func savedDraftDescription() {
+        #expect(ComposeOutcome.savedDraft.describeForLLM == "User saved the email as a draft.")
+    }
+
     @Test("failed(reason) → 'Failed: <reason>'")
     func failedDescription() {
         let desc = ComposeOutcome.failed("invalid unique_id").describeForLLM
