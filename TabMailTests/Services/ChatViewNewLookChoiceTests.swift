@@ -105,6 +105,48 @@ struct ChatViewNewLookChoiceTests {
         }
     }
 
+    @Test("the screen says what it asks, its preview is a picture, and the settings path keeps its own line")
+    func screenContent() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted screen")
+        try await withIsolatedDefaults { defaults in
+            try await HostedAccessibility.withAutomation {
+                let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+                let window = UIWindow(windowScene: scene)
+                // A small phone at the largest standard text size: the path's line is at its widest.
+                window.frame = CGRect(x: 0, y: 0, width: 375, height: 812)
+                let controller = UIHostingController(rootView: ChatViewNewLookChoiceView(
+                    onChoose: { _ in }, choice: ChatViewNewLookChoice(defaults: defaults))
+                    .environment(\.dynamicTypeSize, .xxxLarge))
+                window.rootViewController = controller
+                window.makeKeyAndVisible()
+                defer {
+                    window.isHidden = true
+                    window.rootViewController = nil
+                }
+                let wanted = [ChatViewNewLookChoice.title, ChatViewNewLookChoice.message,
+                              ChatViewNewLookChoice.footnoteLead, ChatViewNewLookChoice.footnotePath]
+                @MainActor func labels() -> [String] { HostedAccessibility.labels(in: controller.view) }
+                for _ in 0..<80 where !wanted.allSatisfy(labels().contains) {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                let shown = labels()
+                #expect(wanted.allSatisfy(shown.contains), "each line is on screen on its own; labels=\(shown)")
+                let sample = ChatViewNewLookChoice.previewMessages.flatMap { [$0.sender, $0.text] }.compactMap { $0 }
+                #expect(!shown.contains { label in sample.contains { label.contains($0) } },
+                        "the preview's sample people and words are never read out; labels=\(shown)")
+
+                @MainActor func height(of label: String) -> CGFloat? {
+                    HostedAccessibility.elements(under: controller.view)
+                        .first { $0.accessibilityLabel == label }?.accessibilityFrame.height
+                }
+                let lead = try #require(height(of: ChatViewNewLookChoice.footnoteLead))
+                let path = try #require(height(of: ChatViewNewLookChoice.footnotePath))
+                // The lead is one line at this size; the path, shrunk if it must, is one line too.
+                #expect(path <= lead + 1, "the settings path is on one line: path \(path), lead \(lead)")
+            }
+        }
+    }
+
     @Test("the root view asks at launch while AI is on, after every gate, and the debug menu and screenshot mode are wired")
     func wiring() throws {
         let root = try Self.source("TabMail/Views/RootView.swift")
