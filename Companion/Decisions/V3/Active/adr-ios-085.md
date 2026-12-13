@@ -58,7 +58,7 @@ of the input when it comes back, and the contextual cleanup runs.
 8. While dictating, the input field stays where it is with its text dimmed to a faint hint
    (`DictationConfig.dimmedInputOpacity`), and TabMail Voice's waveform is laid over it
    (`DictationPillView`): following the voice while listening, rippling at rest while the words
-   are transcribed. Tapping it stops listening. Nothing else is shown: no pill shape, warm-up
+   are transcribed. A tap on it does nothing (decision 9). Nothing else is shown: no pill shape, warm-up
    swirl or spinning circle, no language, and no message when a dictation fails; the field just
    comes back (owner, 2026-09-28, after trying the first build on a device: "we don't want this
    to be complicated"). The first build copied Voice's overlay whole: a waveform pill that

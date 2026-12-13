@@ -1965,16 +1965,16 @@ struct DictationOptOutFlagTests {
         #expect(overlay.contains("if dictation.isActive {"))
         // The waveform swallows a tap and does nothing with it: no finish, no send, no cancel.
         #expect(overlay.contains("DictationPillView(controller: dictation) .contentShape(Rectangle()) .onTapGesture {} .showChatAction(showChat, isExpanded: isExpanded)"))
-        // The overlay's code as written, comments left out.
+        // The overlay's code as written, comments left out, is exactly this: the waveform takes a tap
+        // and does nothing with it (no finish, send or cancel), and nothing lets the touch through to
+        // what lies beneath (no `.allowsHitTesting(false)`, no other gesture).
         let rawField = try slice(try pillSource(), from: "func inputField(placeholder: String,", to: "var trailingButton: some View")
         let rawOverlay = rawField[try #require(rawField.range(of: ".overlay {")).lowerBound...]
         let code = rawOverlay.split(separator: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-            .joined(separator: "\n")
-        #expect(code.contains(".onTapGesture {}"))
-        for action in ["finish", "send", "Send", "cancel", "startDictation", "speech."] {
-            #expect(!code.contains(action), "a tap on the waveform must not \(action)")
-        }
+            .joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(code == ".overlay { if dictation.isActive { DictationPillView(controller: dictation) .contentShape(Rectangle()) .onTapGesture {} .showChatAction(showChat, isExpanded: isExpanded) } } } @ViewBuilder")
         #expect(source.components(separatedBy: "DictationPillView(").count == 2)
         #expect(source.components(separatedBy: "TextField(").count == 2)
         #expect(source.contains("inputField(placeholder: PillDictationMode.placeholder( isCompose: isComposeMode, isChatPanel: replyField != nil, offNote: dictationOffNote))"))
