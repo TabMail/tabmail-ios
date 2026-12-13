@@ -1967,7 +1967,9 @@ struct DictationOptOutFlagTests {
         #expect(overlay.contains("DictationPillView(controller: dictation) .contentShape(Rectangle()) .onTapGesture {} .showChatAction(showChat, isExpanded: isExpanded)"))
         // The overlay's code as written, comments left out, is exactly this: the waveform takes a tap
         // and does nothing with it (no finish, send or cancel), and nothing lets the touch through to
-        // what lies beneath (no `.allowsHitTesting(false)`, no other gesture).
+        // what lies beneath (no `.allowsHitTesting(false)`, no other gesture). The source is the pin:
+        // a hosted VoiceOver activation of the waveform does not reach the overlay's tap gesture, so a
+        // hosted test passes on the old stop-on-tap code too (red-first, ios#1940).
         let rawField = try slice(try pillSource(), from: "func inputField(placeholder: String,", to: "var trailingButton: some View")
         let rawOverlay = rawField[try #require(rawField.range(of: ".overlay {")).lowerBound...]
         let code = rawOverlay.split(separator: "\n")

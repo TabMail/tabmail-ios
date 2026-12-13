@@ -16,9 +16,6 @@ import UIKit
 ///     (`composeHostCovered`). Its words would still land in the input (`DictationController.finish`).
 ///  2. An automatic start still in its wait never fires under a card or sheet that came up during
 ///     it (on the email screen's pill, with a control that the same opening starts once).
-///  3. A tap on the waveform does nothing: the dictation keeps listening, so nothing it heard is
-///     appended or sent. It once stopped the dictation without sending, so a Send tap landing just
-///     left of the button lost the send (ios#1940). Send, the control, ends it.
 ///
 /// The pill is hosted on an email with a test database, its dictation made by
 /// `DynamicIslandChat._makeDictation`: a real `DictationController` whose microphone access the
@@ -178,39 +175,6 @@ struct PillCoverStopsDictationTests {
             try await Task.sleep(for: .milliseconds(300))
             return (afterTap, made.anyListening)
         }
-    }
-
-    /// Hosts the open pill with no automatic start and taps its mic, then taps the waveform and
-    /// then Send, each as VoiceOver does. Returns whether the pill's dictation was listening after
-    /// each tap.
-    private func listeningAfterWaveformThenSend(inChat: Bool) async throws -> (afterMic: Bool, afterWaveform: Bool, afterSend: Bool) {
-        try await hosted(inChat: inChat, autoDictation: false, expanded: true) { _, view, made in
-            let mic = HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Dictate" }
-            let labels = HostedAccessibility.labels(in: view)
-            try #require(mic?.accessibilityActivate() ?? false, "the open pill's mic is on screen and takes the tap: \(labels.prefix(24))")
-            try await Task.sleep(for: .milliseconds(300))
-            let afterMic = made.anyListening
-
-            let waveform = HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Listening" }
-            try #require(waveform != nil, "the waveform is on screen while listening: \(HostedAccessibility.labels(in: view).prefix(24))")
-            _ = waveform?.accessibilityActivate()
-            try await Task.sleep(for: .milliseconds(300))
-            let afterWaveform = made.anyListening
-
-            try #require(HostedAccessibility.activate("chatSend", in: view),
-                         "Send is on screen and takes the tap while listening: \(HostedAccessibility.identifiers(in: view).prefix(24))")
-            try await Task.sleep(for: .milliseconds(300))
-            return (afterMic, afterWaveform, made.anyListening)
-        }
-    }
-
-    @Test("In the chat view and on the email screen, a tap on the waveform leaves the dictation listening; Send ends it",
-          arguments: [true, false])
-    func waveformTapDoesNothing(inChat: Bool) async throws {
-        let result = try await listeningAfterWaveformThenSend(inChat: inChat)
-        #expect(result.afterMic, "the mic's tap starts the dictation")
-        #expect(result.afterWaveform, "a tap on the waveform neither stops nor sends: the dictation still listens")
-        #expect(!result.afterSend, "control: Send, tapped the same way, ends the dictation")
     }
 
     @MainActor
