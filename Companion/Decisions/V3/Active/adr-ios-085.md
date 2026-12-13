@@ -21,7 +21,8 @@ of the input when it comes back, and the contextual cleanup runs.
    `DictationCleanup` builds the same prompt variables.
 2. Transcription goes through `BackendClient.transcribeDictation` (the app's auth token,
    `X-Client-Type: ios`), and the cleanup rides in the same request (amendment 2026-09-29 below):
-   the recording carries `cleanup`, the prompt's variables (`DictationCleanup.variables`), and the
+   the recording carries `cleanup`, the prompt's variables (`DictationCleanup.filtered`, through the hidden-value
+   filter: ADR-IOS-123's dictation amendment), and the
    backend answers `cleaned_text` beside the transcript. ~~The cleanup through
    `sendCompletionsDirect` with tools and web search off. The backend already serves the prompt to
    iOS clients, so it needs no change.~~ (2026-09-26 to 2026-09-29.)
