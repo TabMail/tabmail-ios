@@ -12,6 +12,8 @@ struct DebugMenuView: View {
     @State private var showTouchRings = TouchVisualizer.shared.isEnabled
     @State private var demoEnterError: String?
     @State private var showsTutorialWelcome = false
+    @State private var showsNewLookChoice = false
+    @State private var newLookChoiceStatus: String?
     @Bindable private var demoStore = DemoModeStore.shared
     @State private var stuckScanStatus: String?
     @Environment(NavigationStore.self) private var navigationStore
@@ -70,6 +72,28 @@ struct DebugMenuView: View {
                     Label("Reset AI Call Limit (\(demoStore.callsConsumed)/\(DemoModeStore.totalCallBudget) used)", systemImage: "arrow.counterclockwise.circle")
                 }
                 Text("Demo entered here is for demo recording: no demo banner is shown, and your live account stays logged in. Demo data is namespaced (accountId 'demo-account'), real sync is paused, and everything is wiped when you exit from this menu. Your real accounts and data are untouched.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("New Look Choice") {
+                Button {
+                    showsNewLookChoice = true
+                } label: {
+                    Label("Show New Look Choice", systemImage: "bubble.left.and.bubble.right")
+                }
+                Button {
+                    ChatViewNewLookChoice().reset()
+                    newLookChoiceStatus = "Reset: asked again at the next launch while AI is on."
+                } label: {
+                    Label("Reset New Look Choice", systemImage: "arrow.counterclockwise")
+                }
+                if let newLookChoiceStatus {
+                    Text(newLookChoiceStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("The one-time screen an existing install sees after the update. Its answer sets Enable Chat View.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -195,6 +219,11 @@ struct DebugMenuView: View {
             }, onSkip: {
                 showsTutorialWelcome = false
             }, isReplay: true)
+        }
+        .fullScreenCover(isPresented: $showsNewLookChoice) {
+            ChatViewNewLookChoiceView { _ in
+                showsNewLookChoice = false
+            }
         }
     }
 

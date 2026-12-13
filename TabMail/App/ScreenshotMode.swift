@@ -103,6 +103,8 @@ enum ScreenshotMode {
         UserDefaults.standard.set(true, forKey: "dictationPromptShown")
         // The chat view's first-open AI summaries notice would cover the chat.
         UserDefaults.standard.set(true, forKey: AISummariesNotice.shownKey)
+        // The one-time "new look" choice would cover the inbox.
+        ChatViewNewLookChoice().markSettled()
 
         // Seed GRDB with demo data
         do {

@@ -356,6 +356,57 @@ struct TabMailSessionStoreTests {
     }
 
     @MainActor
+    @Test("the new look choice is asked once, of an install that existed before, never of a fresh one")
+    func newLookChoiceOnlyForAnExistingInstall() {
+        // Every key read is seeded in the harness's own suite: a key a suite lacks is read from the
+        // test host's standard defaults (memory 006), which its own launch check wrote.
+        let settled = ChatViewNewLookChoice.settledKey
+        let chatView = ChatViewConfig.enabledKey
+
+        // A fresh install starts in the chat view: never asked, on its first launch or later, and
+        // its Enable Chat View setting is never touched.
+        let fresh = makeHarness()
+        fresh.launchDefaults.set(false, forKey: settled)
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: fresh.store, launchDefaults: fresh.launchDefaults, databaseExists: { false })
+        #expect(!ChatViewNewLookChoice(defaults: fresh.launchDefaults).isDue(aiOn: true))
+        fresh.launchDefaults.set(true, forKey: chatView)
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: fresh.relaunchedStore(), launchDefaults: fresh.launchDefaults, databaseExists: { true })
+        #expect(!ChatViewNewLookChoice(defaults: fresh.launchDefaults).isDue(aiOn: true))
+        #expect(fresh.launchDefaults.bool(forKey: chatView), "a fresh install's chat view stays on")
+
+        // An update: the install had launched before. Until it answers it stays in the classic view,
+        // whatever the setting held, and it is asked while AI is on.
+        let updated = makeHarness()
+        updated.launchDefaults.set(true, forKey: "hasLaunchedBefore")
+        updated.launchDefaults.set(false, forKey: settled)
+        updated.launchDefaults.set(true, forKey: chatView)
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: updated.store, launchDefaults: updated.launchDefaults, databaseExists: { true })
+        let choice = ChatViewNewLookChoice(defaults: updated.launchDefaults)
+        #expect(!updated.launchDefaults.bool(forKey: chatView), "classic until asked")
+        #expect(choice.isDue(aiOn: true))
+        #expect(!choice.isDue(aiOn: false), "only while the chat view can be on")
+        // Answered once: never asked again, and the next launch keeps the answer.
+        choice.choose(chatView: true)
+        #expect(!choice.isDue(aiOn: true))
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: updated.relaunchedStore(), launchDefaults: updated.launchDefaults, databaseExists: { true })
+        #expect(!ChatViewNewLookChoice(defaults: updated.launchDefaults).isDue(aiOn: true))
+        #expect(updated.launchDefaults.bool(forKey: chatView), "the answer stands at the next launch")
+
+        // UserDefaults reset with a database on disk is an existing install too.
+        let spurious = makeHarness()
+        spurious.launchDefaults.set(false, forKey: settled)
+        spurious.launchDefaults.set(true, forKey: chatView)
+        _ = TabMailApp.prepareSessionStorageForLaunch(
+            sessionStore: spurious.store, launchDefaults: spurious.launchDefaults, databaseExists: { true })
+        #expect(ChatViewNewLookChoice(defaults: spurious.launchDefaults).isDue(aiOn: true))
+        #expect(!spurious.launchDefaults.bool(forKey: chatView), "classic until asked")
+    }
+
+    @MainActor
     @Test(
         "bounded seeded real-refresh schedules preserve pointer finality",
         arguments: SessionFinalityFuzzConfig.seeds

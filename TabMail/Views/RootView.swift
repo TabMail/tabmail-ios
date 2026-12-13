@@ -54,6 +54,9 @@ struct RootView: View {
     /// Set when an earlier significant update notice for this version never
     /// returned: the banner offers it instead of an unasked call (#1010).
     @State private var significantUpdateBannerVersion: String?
+    /// The one-time "new look" choice (`ChatViewNewLookChoice`), read once per launch so it
+    /// never replaces a screen the user is on; it shows after every onboarding gate.
+    @State private var showsNewLookChoice: Bool
     /// The one-time database upgrade (ADR-IOS-121): its banner and its screen.
     @State private var databaseUpgrade = DatabaseUpgrade.shared
     @Environment(\.requestAgeRange) private var requestAgeRange
@@ -101,6 +104,7 @@ struct RootView: View {
         let isReturningUser = UserDefaults.standard.bool(forKey: "hasLaunchedBefore")
             && onboardingDone
         _isStartupComplete = State(initialValue: isReturningUser)
+        _showsNewLookChoice = State(initialValue: ChatViewNewLookChoice().isDue(aiOn: ChatViewConfig.isAIOn))
 
     }
 
@@ -280,6 +284,10 @@ struct RootView: View {
                 }
         } else if !isStartupComplete {
             SplashView()
+        } else if showsNewLookChoice {
+            ChatViewNewLookChoiceView { _ in
+                withAnimation { showsNewLookChoice = false }
+            }
         } else {
             VStack(spacing: 0) {
                 if let deletionDate = pendingDeletionDate {
