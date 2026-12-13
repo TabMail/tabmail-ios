@@ -112,8 +112,9 @@ struct ChatViewNewLookChoiceTests {
             try await HostedAccessibility.withAutomation {
                 let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
                 let window = UIWindow(windowScene: scene)
-                // A small phone at the largest standard text size: the path's line is at its widest.
-                window.frame = CGRect(x: 0, y: 0, width: 375, height: 812)
+                // The narrowest screen (the smallest phone with Display Zoom, 320 points) at the
+                // largest standard text size: without its one-line rule the path would wrap here.
+                window.frame = CGRect(x: 0, y: 0, width: 320, height: 568)
                 let controller = UIHostingController(rootView: ChatViewNewLookChoiceView(
                     onChoose: { _ in }, choice: ChatViewNewLookChoice(defaults: defaults))
                     .environment(\.dynamicTypeSize, .xxxLarge))
@@ -139,10 +140,11 @@ struct ChatViewNewLookChoiceTests {
                     HostedAccessibility.elements(under: controller.view)
                         .first { $0.accessibilityLabel == label }?.accessibilityFrame.height
                 }
-                let lead = try #require(height(of: ChatViewNewLookChoice.footnoteLead))
                 let path = try #require(height(of: ChatViewNewLookChoice.footnotePath))
-                // The lead is one line at this size; the path, shrunk if it must, is one line too.
-                #expect(path <= lead + 1, "the settings path is on one line: path \(path), lead \(lead)")
+                let line = UIFont.preferredFont(forTextStyle: .caption1,
+                                                compatibleWith: UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)).lineHeight
+                // One line, shrunk if it must, is at most one caption line high; two would be about twice.
+                #expect(path > 0 && path < line * 1.5, "the settings path is on one line: path \(path), one line \(line)")
             }
         }
     }
