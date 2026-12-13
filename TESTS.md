@@ -1474,6 +1474,15 @@ left it, with a diagnostic line, and is then dismissed so the next test starts c
 account (the forward move never happened, the row is gone, the account is gone) and expects the same
 notice for each.
 
+## Demo data — addresses on reserved example domains
+
+`DemoDataDomainTests` reads the demo and screenshot-mode sources (`ScreenshotMode`, the screenshot
+section of `SearchView`, the demo providers, `Services/Demo/`, the demo account dashboard) and
+fails on any address or Message-ID whose domain is not reserved for examples (example.com,
+example.org, example.net or a `.example` name): that data is shown in App Store screenshots and
+promo videos from a public repository. It also checks the three screenshot accounts stay three
+distinct addresses.
+
 ## Chat view — the new look choice
 
 `TabMailSessionStoreTests.newLookChoiceOnlyForAnExistingInstall` drives the launch check
