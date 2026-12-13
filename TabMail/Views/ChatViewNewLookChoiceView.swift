@@ -55,6 +55,7 @@ struct ChatViewNewLookChoiceView: View {
                         .foregroundStyle(.white)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
+                .accessibilityIdentifier(ChatViewNewLookChoice.tryButtonId)
 
                 Button {
                     answer(chatView: false)
@@ -63,6 +64,7 @@ struct ChatViewNewLookChoiceView: View {
                         .fontWeight(.medium)
                         .foregroundStyle(Theme.textSecondary)
                 }
+                .accessibilityIdentifier(ChatViewNewLookChoice.keepButtonId)
                 .padding(.bottom, 4)
 
                 Text(ChatViewNewLookChoice.footnote)

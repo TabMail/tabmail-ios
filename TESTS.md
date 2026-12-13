@@ -1474,6 +1474,20 @@ left it, with a diagnostic line, and is then dismissed so the next test starts c
 account (the forward move never happened, the row is gone, the account is gone) and expects the same
 notice for each.
 
+## Chat view — the new look choice
+
+`TabMailSessionStoreTests.newLookChoiceOnlyForAnExistingInstall` drives the launch check
+(`TabMailApp.prepareSessionStorageForLaunch`): a fresh install is never asked and its Enable Chat
+View setting is left alone; an install that launched before, or whose UserDefaults were reset with
+its database on disk, stays in the classic view until it answers and is asked while AI is on; an
+answer stands at the next launch. `ChatViewNewLookChoiceTests` pins each answer writing the setting
+and settling the choice, reading recording nothing, the debug reset asking again, the classic view
+kept only until the choice is made, each hosted button (pressed through `HostedAccessibility`)
+recording its own answer, and the wiring by source: RootView reads the choice once at launch with
+`ChatViewConfig.isAIOn`, after every gate and the splash and before the inbox, and drops it once
+answered; screenshot mode settles it; the debug menu shows and resets it. Every key a test reads is
+seeded in its own suite (memory 006).
+
 ## Chat view — the AI summaries notice
 
 `ChatAISummariesNoticeTests` pins the notice's rules without a view: the first-open flag

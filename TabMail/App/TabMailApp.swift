@@ -362,6 +362,7 @@ struct TabMailApp: App {
         AuthDiagnostics.log("Launch: hasLaunchedBefore=\(hadLaunchedBefore), dbExists=\(dbExists)")
 
         guard !hadLaunchedBefore else {
+            ChatViewNewLookChoice(defaults: launchDefaults).keepClassicUntilAsked()
             return (hadLaunchedBefore, dbExists)
         }
 
@@ -369,6 +370,7 @@ struct TabMailApp: App {
             // Database exists — this is NOT a fresh install. UserDefaults was cleared
             // spuriously (TestFlight, backup restore, etc.). Do NOT nuke the session.
             AuthDiagnostics.log("UserDefaults reset but database exists — skipping session clear (false fresh-install)")
+            ChatViewNewLookChoice(defaults: launchDefaults).keepClassicUntilAsked()
         } else {
             // Truly fresh install. Persist the gate BEFORE destructive work;
             // both app and NSE fail closed until a verified zero-item cleanup.

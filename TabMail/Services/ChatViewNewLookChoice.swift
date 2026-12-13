@@ -8,6 +8,8 @@ import Foundation
 /// asked once whether to try the chat view (`ChatViewNewLookChoiceView`). A fresh install starts in
 /// the chat view and is never asked: the launch check settles the choice on a fresh install
 /// (`TabMailApp.prepareSessionStorageForLaunch`), so only an install that existed before is asked.
+/// Until it answers, an existing install stays in the classic view (`keepClassicUntilAsked`), so AI
+/// coming on mid-session, or a launch that is not asked yet, never opens the chat view unasked.
 ///
 /// It is asked only while the chat view can be on (`ChatViewConfig.isAIOn`); an install with AI off
 /// is asked at the first launch after AI comes on. The choice is read once per launch (`RootView`),
@@ -22,6 +24,8 @@ struct ChatViewNewLookChoice {
     static let tryTitle = "Try the new look"
     static let keepTitle = "Keep the classic view"
     static let footnote = "You can switch any time in TabMail Settings > Enable Chat View."
+    static let tryButtonId = "newLookChoice.try"
+    static let keepButtonId = "newLookChoice.keep"
 
     let defaults: UserDefaults
 
@@ -35,6 +39,13 @@ struct ChatViewNewLookChoice {
     /// on. Reading this records nothing.
     func isDue(aiOn: Bool) -> Bool {
         aiOn && !isSettled
+    }
+
+    /// An existing install, at each launch: until the choice is made, the Enable Chat View setting
+    /// is off, so nothing shows or works in the chat view before the user has said yes.
+    func keepClassicUntilAsked() {
+        guard !isSettled else { return }
+        defaults.set(false, forKey: ChatViewConfig.enabledKey)
     }
 
     /// A fresh install: never asked.
