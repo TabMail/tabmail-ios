@@ -197,8 +197,8 @@ struct PillCoverStopsDictationTests {
             try await Task.sleep(for: .milliseconds(300))
             let afterWaveform = made.anyListening
 
-            let send = HostedAccessibility.elements(under: view).first { ($0 as? UIAccessibilityIdentification)?.accessibilityIdentifier == "chatSend" }
-            try #require(send?.accessibilityActivate() ?? false, "Send is on screen and takes the tap while listening")
+            try #require(HostedAccessibility.activate("chatSend", in: view),
+                         "Send is on screen and takes the tap while listening: \(HostedAccessibility.identifiers(in: view).prefix(24))")
             try await Task.sleep(for: .milliseconds(300))
             return (afterMic, afterWaveform, made.anyListening)
         }
