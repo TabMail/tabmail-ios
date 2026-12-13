@@ -154,6 +154,9 @@ struct ChatViewNewLookChoiceTests {
                 "read once at launch, only while the chat view can be on")
         #expect(root.contains("} else if !isStartupComplete { SplashView() } else if showsNewLookChoice { ChatViewNewLookChoiceView { _ in withAnimation { showsNewLookChoice = false } } } else { VStack(spacing: 0) {"),
                 "after every gate and the splash, before the inbox, and gone once answered")
+        let screen = try Self.source("TabMail/Views/ChatViewNewLookChoiceView.swift")
+        #expect(screen.contains("Spacer() .frame(height: 40) Image(\"TabMailLogo\")") && screen.contains(".frame(maxWidth: 200) ChatViewNewLookPreview() Text(ChatViewNewLookChoice.title)"),
+                "the screen shows the chat preview between the logo and the title")
         let screenshot = try Self.source("TabMail/App/ScreenshotMode.swift")
         #expect(screenshot.contains("ChatViewNewLookChoice().markSettled()"), "screenshot mode is never asked")
         let debug = try Self.source("TabMail/Views/Settings/DebugLogView.swift")
