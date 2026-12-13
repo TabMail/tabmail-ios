@@ -76,8 +76,8 @@ struct ChatNewThreadView: View {
     /// The card's Send has a durable outbox row: once the card has gone, the chat goes on as the
     /// next new email (`cardClosed`).
     @State private var cardSent = false
-    /// The card's Discard: once the card has gone, the chat goes on as the next new email too, with
-    /// nothing of the discarded one left to save (`cardClosed`).
+    /// The card's Discard, or its Save as a draft: once the card has gone, the chat goes on as the
+    /// next new email too, with nothing of that one left to save here (`cardClosed`).
     @State private var cardDiscarded = false
     /// The card's send the chat shows (`ChatNewEmailSend`): the card's draft, and the email its row
     /// named once seen.
@@ -464,7 +464,10 @@ struct ChatNewThreadView: View {
         guard req.mode == .compose else { return req.composeView(account: account, onOutcome: req.onOutcome) }
         return model.card(for: req, account: account, draftId: card.draftId) { outcome in
             req.onOutcome(outcome)
-            if case .discarded = outcome { cardDiscarded = true }
+            switch outcome {
+            case .discarded, .savedDraft: cardDiscarded = true
+            default: break
+            }
             guard case .sent = outcome else { return }
             heldMessage?.sent = true
             cardSent = true
@@ -479,7 +482,8 @@ struct ChatNewThreadView: View {
     /// could not be read, when it is kept (`discardSavedDraft`). Discarded: the user dropped the
     /// email, so the chat goes on as the next new email to the same people in the same way, and
     /// nothing is left to save; a draft this chat saved earlier stays as it was saved, as compose's
-    /// Discard leaves a saved draft (`ComposeDraftGuards.discardDisposition`). Closed unsent
+    /// Discard leaves a saved draft (`ComposeDraftGuards.discardDisposition`). Saved as a draft: the
+    /// same, the card's own draft holding the email, so leaving saves no second copy. Closed unsent
     /// otherwise: the words and attachments are still here.
     private func cardClosed() {
         heldMessage?.cardClosed = true

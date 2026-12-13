@@ -15,6 +15,9 @@ enum ComposeOutcome: Sendable {
     case cancelled
     /// The user chose the compose's Discard: the email is not wanted, unlike a plain close.
     case discarded
+    /// The user chose the compose's Save (its "Save Draft?" prompt): the email is kept as a saved
+    /// draft, so a chat that handed it words is done with them, as after a Discard.
+    case savedDraft
     case failed(String)
 }
 
@@ -27,6 +30,7 @@ extension ComposeOutcome {
         case .sent:               return "Email sent successfully."
         case .cancelled:          return "User closed the compose window without sending."
         case .discarded:          return "User discarded the email."
+        case .savedDraft:         return "User saved the email as a draft."
         case .failed(let reason): return "Failed: \(reason)"
         }
     }
@@ -742,9 +746,12 @@ extension AgentToolRouter {
                     if case .sent = outcome, let fieldWordsKey {
                         ChatFieldWords.shared.apply(.completed, to: fieldWordsKey)
                     }
-                    // The card's Discard drops the field's sent words as its send does: the user
-                    // dropped the reply, so they are never handed back to the field.
+                    // The card's Discard or Save drops the field's sent words as its send does: the
+                    // reply was dropped or kept as a draft, so they are never handed back to the field.
                     if case .discarded = outcome, let fieldWordsKey {
+                        ChatFieldWords.shared.apply(.completed, to: fieldWordsKey)
+                    }
+                    if case .savedDraft = outcome, let fieldWordsKey {
                         ChatFieldWords.shared.apply(.completed, to: fieldWordsKey)
                     }
                     guard_.resume(returning: outcome)

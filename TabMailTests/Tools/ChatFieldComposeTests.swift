@@ -355,6 +355,10 @@ struct ChatFieldComposeTests {
         // field for it (`DynamicIslandChat.composeNewEmailFromField`).
         #expect(ChatFieldCompose.Written.card(.discarded) == .discarded(ComposeOutcome.discarded.describeForLLM))
         #expect(ComposeOutcome.discarded.describeForLLM != ComposeOutcome.cancelled.describeForLLM)
+        // The card's Save as a draft is done with the email too: the draft holds it, so the field
+        // empties as after a Discard, and the agent hears it was saved.
+        #expect(ChatFieldCompose.Written.card(.savedDraft) == .discarded(ComposeOutcome.savedDraft.describeForLLM))
+        #expect(ComposeOutcome.savedDraft.describeForLLM == "User saved the email as a draft.")
     }
 
     // MARK: - Who the card goes to
