@@ -574,7 +574,7 @@ final class DictationController {
     /// the returned step waits, off the main actor, for the context terms and the email's body, each up
     /// to `contextTermsWait`. The body is what the requests hide values from, so a body not read by then
     /// leaves this dictation without its cleanup (the transcript is pasted as heard, as when a cleanup
-    /// fails) and without its terms: nothing is sent unchecked against it (owner, 2026-12-13).
+    /// fails) and without its terms: nothing picked from it is sent (owner, 2026-12-13).
     private func preparing() -> @Sendable () async -> DictationCleanup.Prepared {
         let context = context ?? .empty
         let words = dictionaryWords

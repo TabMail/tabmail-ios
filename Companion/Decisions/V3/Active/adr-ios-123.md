@@ -79,8 +79,8 @@ filter. A dictation prepares its inputs once (`DictationCleanup.Prepared`: the w
 without the cleanup prompt's markers, the dictionary, the vocabulary and the email body read for terms), and each send
 filters that copy with its own fresh context, in one call, with the uncut context and the email body as scan-only
 texts (the body is never sent). The body is waited for as long as the context terms are (`contextTermsWait`); a
-body not read by then leaves that dictation without its cleanup and its context terms, so nothing is sent unchecked
-against it. The `» ` and `‸` markers are placed through the filter's offset map around the
+body not read by then leaves that dictation without its cleanup and its context terms, so nothing picked from it is
+sent. The `» ` and `‸` markers are placed through the filter's offset map around the
 filtered field, and each cleanup field is cut to its limit after filtering, never through a placeholder; the request
 is flagged only when what it sends, once cut, carries one. A vocabulary or dictionary entry that the filter changes,
 or that equals, holds or is a word of a hidden value, is left out of the upload; the stored dictionary is unchanged.
