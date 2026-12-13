@@ -144,17 +144,36 @@ final class TabMailScreenshots: XCTestCase {
         // 04. The email's chat — Sarah's email as its summary's text message, the AI Suggestion below
         firstMessage.tap()
         require(showing("Sarah Chen said: Can you confirm the Q1 budget"), timeout: 10, "the summary bubble")
+        // The email is the last of a thread: the chat shows the conversation, from more than one person.
+        require(showing("Sarah Chen said: The Q1 budget draft is in the shared folder"), timeout: 10, "the thread's first email")
+        require(showing("Mike Johnson said: Engineering looks right"), timeout: 10, "the teammate's reply")
         require(app.descendants(matching: .any)["chat.aiSuggestion"], timeout: 10, "the AI Suggestion")
-        // The user is never one of the chat's people: the header names the sender alone (with the
-        // user among them it read "Sarah Chen, alex"), and the reply from scene 06 goes to her only.
+        // The chat's people are Sarah and Mike, never the user (with the user's own address among
+        // the recipients it read "Sarah Chen, alex"); the reply from scene 06 goes to the two of them.
         let names = app.buttons["chatHeaderNames"]
         require(names, timeout: 5, "the chat header's names")
-        XCTAssertTrue(names.label.hasPrefix("Sarah Chen") && !names.label.contains(","),
-                      "the header names the sender alone, not the user: \(names.label)")
+        XCTAssertTrue(names.label.contains("Sarah Chen") && names.label.contains("Mike Johnson")
+                      && !names.label.lowercased().contains("alex"),
+                      "the header names Sarah and Mike, not the user: \(names.label)")
         // The first-open AI summaries notice would cover the chat.
         XCTAssertFalse(app.buttons["Report a concern"].exists, "the AI summaries notice is not up")
         Thread.sleep(forTimeInterval: 3)
         snapshot("04_MessageDetail")
+
+        // 04b. The full email the bubble sums up: a tap on the bubble opens it as a card
+        // (the artwork's callout shows part of it beside the chat)
+        let bubble = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Sarah Chen said: Can you confirm the Q1 budget")).firstMatch
+        bubble.tap()
+        let fullEmail = showing("Please review the attached Q1 budget")
+        require(fullEmail, timeout: 10, "the full email in its card")
+        Thread.sleep(forTimeInterval: 3)
+        snapshot("04b_MessageFull")
+        // The card's grabber, under the chat's header: a drag down from it closes the card.
+        let cardTop = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.135))
+        cardTop.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        XCTAssertTrue(fullEmail.waitForNonExistence(timeout: 5), "the email's card closed")
+        Thread.sleep(forTimeInterval: 2)
 
         // 05. Ask about the email — drag the reply field up to open the TabMail chat panel
         let field = app.descendants(matching: .any)["chatReplyPill"]
