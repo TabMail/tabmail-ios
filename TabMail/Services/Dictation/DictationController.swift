@@ -574,7 +574,7 @@ final class DictationController {
     /// the returned step waits, off the main actor, for the context terms and the email's body, each up
     /// to `contextTermsWait`. The body is what the requests hide values from, so a body not read by then
     /// leaves this dictation without its cleanup (the transcript is pasted as heard, as when a cleanup
-    /// fails): no cleanup is sent unchecked against it (owner, 2026-12-13).
+    /// fails) and without its terms: nothing is sent unchecked against it (owner, 2026-12-13).
     private func preparing() -> @Sendable () async -> DictationCleanup.Prepared {
         let context = context ?? .empty
         let words = dictionaryWords
@@ -586,15 +586,26 @@ final class DictationController {
             async let pickedTerms = Self.terms(from: termsTask)
             async let readBody = Self.body(from: bodyTask)
             let (terms, body) = await (pickedTerms, readBody)
-            let sendsCleanup = cleansUp && body.inTime
-            if cleansUp, !body.inTime {
-                BackgroundSyncLogger.logDebug("[Dictation] email body not read within \(DictationConfig.contextTermsWait)s; no cleanup for this dictation")
-            }
-            return DictationCleanup.Prepared(
-                context: context, dictionary: words,
-                vocabulary: DictationVocabulary.list(words: words, typedCount: typedCount, terms: terms, includesOverflow: sendsCleanup),
-                emailBody: body.text, sendsCleanup: sendsCleanup)
+            return Self.prepared(context: context, words: words, typedCount: typedCount, cleansUp: cleansUp, terms: terms, body: body)
         }
+    }
+
+    /// A dictation's request inputs from what was waited for. A body not read in time (`inTime` false)
+    /// leaves the dictation without its cleanup and without its terms: the terms may have been picked
+    /// from that body after all (its wait and theirs end apart), and no request is checked against it.
+    nonisolated static func prepared(
+        context: DictationContext, words: [String], typedCount: Int?, cleansUp: Bool, terms: [String],
+        body: (text: String?, inTime: Bool)
+    ) -> DictationCleanup.Prepared {
+        let sendsCleanup = cleansUp && body.inTime
+        if !body.inTime {
+            BackgroundSyncLogger.logDebug("[Dictation] email body not read within \(DictationConfig.contextTermsWait)s; no cleanup and no terms for this dictation")
+        }
+        return DictationCleanup.Prepared(
+            context: context, dictionary: words,
+            vocabulary: DictationVocabulary.list(
+                words: words, typedCount: typedCount, terms: body.inTime ? terms : [], includesOverflow: sendsCleanup),
+            emailBody: body.text, sendsCleanup: sendsCleanup)
     }
 
     /// The email's body if it is read within `contextTermsWait`: `inTime` false when it is not

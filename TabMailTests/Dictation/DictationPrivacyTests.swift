@@ -94,6 +94,60 @@ struct DictationPrivacyTests {
         #expect(sent.sent.flagged)
     }
 
+    /// The upload is checked against the email's body, which it never sends: a code cued only there leaves in no
+    /// field.
+    @Test func theUploadIsCheckedAgainstTheEmailBody() async throws {
+        let bodies = Bodies()
+        let http = Self.backend(bodies)
+        let prepared = DictationCleanup.Prepared.test(
+            context: DictationContext(windowTitle: "Chat", screen: "", field: "the number is \(Self.code)"),
+            vocabulary: [Self.code, "Xyvora"], emailBody: Self.codeText, sendsCleanup: true)
+
+        _ = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, prepared: prepared)
+
+        let data = try #require(bodies.data.withLock { $0.first })
+        #expect(!String(decoding: data, as: UTF8.self).contains(Self.code))
+        let body = try Self.object(data)
+        #expect(body["redacted_placeholders"] as? Bool == true)
+        #expect(body["vocabulary"] as? [String] == ["Xyvora"])
+    }
+
+    /// The polish is checked against the email's body too, and its reply comes back with the value.
+    @Test func thePolishIsCheckedAgainstTheEmailBody() async throws {
+        let http = FakeHTTP.Scenario()
+        let bodies = Bodies()
+        http.register(path: "/completions/chat", method: "POST") { request in
+            bodies.data.withLock { $0.append(request.body ?? Data()) }
+            let message = ((try? JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any])?["messages"] as? [[String: Any]])?.first
+            let placeholder = Self.placeholders(in: (message?["dictation"] as? String) ?? "").first ?? ""
+            return PrivacySingleShotTests.finalEvent(["assistant": "Send \(placeholder) now."])
+        }
+        let polish = await DictationController.backendPolish(BackendClient(llmSession: http.session, isAIOff: { false }))
+        let prepared = DictationCleanup.Prepared.test(
+            context: DictationContext(windowTitle: "Chat", screen: "", field: ""), emailBody: Self.codeText, sendsCleanup: true)
+
+        let reply = try await polish("send \(Self.code) now", prepared)
+
+        #expect(reply == "Send \(Self.code) now.")
+        let data = try #require(bodies.data.withLock { $0.first })
+        #expect(!String(decoding: data, as: UTF8.self).contains(Self.code))
+    }
+
+    /// A flagged upload's cleaned-up text with no placeholder in it is pasted as the backend wrote it.
+    @Test func aCleanCleanedTextFromAFlaggedUploadIsKept() async throws {
+        let bodies = Bodies()
+        let http = Self.backend(bodies) { _ in #"{"text":"send the code","cleaned_text":"Send the code now."}"# }
+        let prepared = DictationCleanup.Prepared.test(
+            context: DictationContext(windowTitle: "Chat", screen: "Me: \(Self.codeText)", field: ""), sendsCleanup: true)
+
+        let transcription = try await BackendClient(llmSession: http.session, isAIOff: { false }).transcribeDictation(flac: flac, language: nil, prepared: prepared)
+
+        let data = try #require(bodies.data.withLock { $0.first })
+        let body = try Self.object(data)
+        #expect(body["redacted_placeholders"] as? Bool == true)
+        #expect(transcription == DictationTranscription(text: "send the code", cleanedText: "Send the code now."))
+    }
+
     /// With nothing to hide the cleanup is today's, byte for byte, and the request is not flagged.
     @Test func nothingToHideSendsTheCleanupAsBefore() throws {
         let sent = try DictationCleanup.sent(.test(

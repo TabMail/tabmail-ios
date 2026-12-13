@@ -1775,6 +1775,50 @@ struct DictationControllerTests {
         #expect(recorded.texts.withLock { $0 } == ["Ask Jordan about the roadmap."])
     }
 
+    /// The email's body, read in time, is what the upload's cleanup is checked against: a code cued
+    /// only there is hidden where the field repeats it.
+    @Test func theEmailBodyReadInTimeIsWhatTheUploadIsCheckedAgainst() async throws {
+        let capture = FakeCapture()
+        let controller = controller(capture: capture, emailBody: { _ in "Your verification code is 482193." })
+        let context = DictationContext.chatPill(title: "Chat", header: [], messages: [], input: "the number is 482193", emailId: "email-1")
+
+        await dictate(controller, capture: capture, context: context)
+
+        let cleanups = recorded.cleanups.withLock { $0 }
+        try #require(cleanups.count == 1)
+        let screen = try #require(cleanups[0]?["screen_text"])
+        #expect(!screen.contains("482193"))
+        #expect(screen.hasPrefix("» the number is ["))
+    }
+
+    /// A body not read in time leaves the dictation without its terms as well as its cleanup: the terms
+    /// may have been picked from that body after all, and nothing was checked against it.
+    @Test func aLateBodyDropsTheTermsAndTheCleanup() {
+        let late = DictationController.prepared(
+            context: .empty, words: ["Xyvora"], typedCount: nil, cleansUp: true, terms: ["Brevalle"], body: (nil, false))
+        #expect(late.vocabulary == ["Xyvora"])
+        #expect(!late.sendsCleanup)
+        #expect(late.emailBody == nil)
+
+        let inTime = DictationController.prepared(
+            context: .empty, words: ["Xyvora"], typedCount: nil, cleansUp: true, terms: ["Brevalle"], body: ("Brevalle Labs", true))
+        #expect(inTime.vocabulary.contains("Brevalle"))
+        #expect(inTime.sendsCleanup)
+        #expect(inTime.emailBody == "Brevalle Labs")
+    }
+
+    /// With a late body the dictation goes as with Smart Dictation off: no overflow words, which only
+    /// the cleanup reads.
+    @Test func aLateBodySendsNoOverflowWords() throws {
+        let words = (0..<DictationConfig.vocabularyMaxTerms).map { "Word\($0)" }
+        let late = DictationController.prepared(
+            context: .empty, words: words, typedCount: nil, cleansUp: true, terms: [], body: (nil, false))
+        let withoutOverflow = DictationVocabulary.list(words: words, typedCount: nil, terms: [], includesOverflow: false)
+        let withOverflow = DictationVocabulary.list(words: words, typedCount: nil, terms: [], includesOverflow: true)
+        try #require(withOverflow.count > withoutOverflow.count)
+        #expect(late.vocabulary == withoutOverflow)
+    }
+
     /// Cancelled while its terms are still being picked (the pill went away): the recording is not
     /// uploaded.
     @Test func aDictationCancelledWhileItsTermsArePickedUploadsNothing() async {

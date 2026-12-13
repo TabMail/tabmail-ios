@@ -246,6 +246,7 @@ extension BackendClient {
     }
 
     /// The dictation's request inputs filtered with a fresh context, off this actor.
+    @concurrent
     private nonisolated static func filtered(_ prepared: DictationCleanup.Prepared) async throws -> (DictationCleanup.Filtered, PrivacyExchange) {
         let privacy = try PrivacyExchange.fresh(.text, scanOnly: prepared.scanOnly)
         return (try DictationCleanup.filtered(prepared, by: privacy), privacy)
