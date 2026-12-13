@@ -964,31 +964,11 @@ struct InboxView: View {
             .presentationDragIndicator(.visible)
         }
         .trialFeedbackAutoOpen(isInbox: isInboxView)
-        .onChange(of: navigationStore.folderKeySet) {
-            // Re-resolve matching folders when folder list structure OR any folder role changes.
-            // Key is a Set so ORDER churn from NavigationStore doesn't trigger spurious reloads
-            // — only genuine membership or role changes matter. Without Set, every reorder of
-            // the same 5 folders (e.g., NS emits in creation order, VO writes in accountId
-            // order) triggered a full reset + fetchPage on MainActor.
-            //
-            // Note: the folder ValueObservation in InboxViewModel is the authoritative path;
-            // this .onChange remains as belt-and-suspenders — updateFolders dedupes by the
-            // same Set so double-firing is a no-op.
-            let updated: [Folder]
-            switch selection {
-            case .unified(let role):
-                updated = navigationStore.folders.filter { $0.role == role }
-            case .folder(let folder):
-                if let fresh = navigationStore.folders.first(where: { $0.id == folder.id }) {
-                    updated = [fresh]
-                } else {
-                    updated = [folder]
-                }
-            default:
-                return
-            }
-            viewModel.updateFolders(updated)
-        }
+        // The list's folders follow the database alone: the view model's folder ValueObservation
+        // (`startFolderObservation`) and the reload's self-heal, both asynchronous. A SwiftUI
+        // `.onChange` of the sidebar's folder set used to call `updateFolders` too, and SwiftUI can
+        // run a pending `.onChange` synchronously inside an observed write: inside a reload's diff,
+        // that reset replaced the list mid-diff and its removal pass trapped (ios#1935).
         .onReceive(NotificationCenter.default.publisher(for: .messageDismissedFromDetail).receive(on: DispatchQueue.main)) { notification in
             if let messageId = notification.object as? String {
                 // `dismissMessage()`'s MOVE caller (`MessageDetailView.handleMove`) can
