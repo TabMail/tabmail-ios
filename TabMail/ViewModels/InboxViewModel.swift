@@ -43,6 +43,12 @@ final class InboxViewModel {
     /// reset in between and pin that the stamp predates the read.
     static var afterStampBeforeFullReadForTesting: (@MainActor () async -> Void)?
 
+    /// Test-only interleaving seam: fires in `reloadMessages` after the full read and
+    /// immediately before its synchronous diff, with no suspension in between, so a test can
+    /// change what the view observes in the same main-actor turn as the diff (ios#1935). It gets
+    /// the reloading model, so a test can read the list a hosted view holds.
+    static var beforeReloadDiffForTesting: (@MainActor (InboxViewModel) -> Void)?
+
     /// Test-only interleaving seams around `flushAIBatch`'s by-id read: the
     /// first fires after its stamp is taken and before the read, the second
     /// after the read and before the apply, so a test can land a reset during
@@ -255,15 +261,16 @@ final class InboxViewModel {
         startFolderObservation()
     }
 
-    /// Update folders when NavigationStore emits new data or GRDB folder table changes.
+    /// Update folders when the GRDB folder table changes; the folder ValueObservation
+    /// (`startFolderObservation`) is the only caller, always from its own main-actor Task,
+    /// never inside another write (ios#1935: a synchronous caller inside a reload's diff
+    /// reset the list under it).
     /// Reloads when the folder set OR any folder's role actually changed — unreadCount/metadata
     /// changes are deduped upstream (folder ValueObservation) so they don't retrigger here.
     ///
-    /// Comparison is Set-based (order-independent). NavigationStore's filter preserves
-    /// account creation order; the VO's `ORDER BY accountId` produces a different order
-    /// for the same 5 folders. Without set-based comparison, every NS emission after
-    /// the VO has normalized order triggered a spurious `resetMessages()` + full reload
-    /// just to re-order the same folder list.
+    /// Comparison is Set-based (order-independent): a change of order alone (the VO's
+    /// `ORDER BY accountId` against the order `folders` was built in) must not trigger a
+    /// spurious `resetMessages()` + full reload just to re-order the same folder list.
     func updateFolders(_ newFolders: [Folder]) {
         let oldKeys = Set(folders.map { "\($0.id):\($0.role.rawValue)" })
         let newKeys = Set(newFolders.map { "\($0.id):\($0.role.rawValue)" })
@@ -274,7 +281,7 @@ final class InboxViewModel {
         expandedThreads.removeAll()
         resetMessages()
         // First account scenario: folders were empty at init (sync bailed early),
-        // now folders arrived via NavigationStore — trigger sync so messages get fetched.
+        // now folders arrived through the folder observation — trigger sync so messages get fetched.
         if hadNoFolders && !newFolders.isEmpty {
             startSync()
         }
@@ -519,8 +526,8 @@ final class InboxViewModel {
     }
 
     /// Observe the `folder` table directly via GRDB ValueObservation.
-    /// Authoritative source for `VM.folders` — survives NavigationStore races,
-    /// role flips that don't change IDs, and rapid SwiftUI view-lifecycle churn.
+    /// Authoritative source for `VM.folders` — follows role flips that don't change IDs
+    /// and survives rapid SwiftUI view-lifecycle churn.
     ///
     /// IMPORTANT: This observation is ONLY for the `folder` table. Do NOT use
     /// ValueObservation on `messageHeader` — see PROJECT_MEMORY.md. Message writes
@@ -1216,6 +1223,9 @@ final class InboxViewModel {
             if displayStamp != readStamp { displayStamp = readStamp }
         }
 
+        #if DEBUG
+        Self.beforeReloadDiffForTesting?(self)
+        #endif
         let tDiff = CFAbsoluteTimeGetCurrent()
         if animated {
             withAnimation(.easeInOut(duration: 0.3)) { applyDiff() }
@@ -1269,7 +1279,7 @@ final class InboxViewModel {
     /// sync and async self-heal paths; runs on the main actor.
     private func applyResolvedFolders(_ resolved: [Folder]) {
         guard !resolved.isEmpty else { return }
-        // Set-based comparison — order differences between NavigationStore and
+        // Set-based comparison — order differences between `folders` and the
         // DB query don't count as a mismatch, only membership + role.
         let currentKeys = Set(folders.map { "\($0.id):\($0.role.rawValue)" })
         let resolvedKeys = Set(resolved.map { "\($0.id):\($0.role.rawValue)" })

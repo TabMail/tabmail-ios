@@ -159,7 +159,6 @@ enum ScreenshotMode {
                 }
 
                 // --- Messages ---
-                let inboxFolderId = "\(accountId):INBOX"
                 let now = Date()
 
                 struct DemoMessage {
@@ -182,9 +181,63 @@ enum ScreenshotMode {
                     let replyBody: String?
                     /// The AI Suggestion as a short text message: the chat view's ghost.
                     let replyText: String?
+                    /// The folder the email sits in: an earlier email of a thread sits in Archive, out of the inbox.
+                    var folder = "INBOX"
+                    /// Its Message-ID, and the one it replies to: the chat finds a thread's emails by them.
+                    var rfc822MessageId: String?
+                    var inReplyTo: String?
+                    /// Its recipients: the user's own address, and for the budget thread both colleagues, so
+                    /// no email of it reads as a reply to the user alone.
+                    var to = "alex@gmail.com"
                 }
 
                 let messages: [DemoMessage] = [
+                    // Sarah's budget email is the last of a thread, so its chat shows a conversation:
+                    // her first email, a teammate's reply, then hers. The two earlier ones are archived,
+                    // so the inbox shows the thread's newest email only.
+                    DemoMessage(
+                        messageId: "msg001a",
+                        from: "Sarah Chen",
+                        fromAddress: "sarah.chen@company.com",
+                        subject: "Q1 Budget Review",
+                        snippet: "Hi both, the Q1 budget draft is in the shared folder...",
+                        minutesAgo: 2 * 24 * 60,
+                        isRead: true,
+                        hasAttachments: true,
+                        actionTag: nil,
+                        tagSortOrder: 0,
+                        summaryBlurb: nil,
+                        summaryTodos: nil,
+                        textMessage: "The Q1 budget draft is in the shared folder. Mike, can you check the engineering numbers?",
+                        reminderContent: nil,
+                        replyBody: nil,
+                        replyText: nil,
+                        folder: "ARCHIVE",
+                        rfc822MessageId: "<q1-budget-1@company.com>",
+                        to: "alex@gmail.com, Mike Johnson <mike.johnson@company.com>"
+                    ),
+                    DemoMessage(
+                        messageId: "msg001b",
+                        from: "Mike Johnson",
+                        fromAddress: "mike.johnson@company.com",
+                        subject: "Re: Q1 Budget Review",
+                        snippet: "Engineering numbers look right...",
+                        minutesAgo: 26 * 60,
+                        isRead: true,
+                        hasAttachments: false,
+                        actionTag: nil,
+                        tagSortOrder: 0,
+                        summaryBlurb: nil,
+                        summaryTodos: nil,
+                        textMessage: "Engineering looks right: 2 hires in Q2, and both reqs are ready to go.",
+                        reminderContent: nil,
+                        replyBody: nil,
+                        replyText: nil,
+                        folder: "ARCHIVE",
+                        rfc822MessageId: "<q1-budget-2@company.com>",
+                        inReplyTo: "<q1-budget-1@company.com>",
+                        to: "Sarah Chen <sarah.chen@company.com>, alex@gmail.com"
+                    ),
                     DemoMessage(
                         messageId: "msg001",
                         from: "Sarah Chen",
@@ -201,7 +254,10 @@ enum ScreenshotMode {
                         textMessage: "Can you confirm the Q1 budget by Friday? Marketing is 15% over, and the 2 engineering hires need your sign-off.",
                         reminderContent: "Respond to Sarah about Q1 budget by Friday",
                         replyBody: "Hi Sarah,\n\nThanks for sending this over. I've reviewed the Q1 budget — the marketing adjustment looks reasonable given the campaign results. I'll sign off on the engineering headcount today.\n\nBest,\nAlex",
-                        replyText: "Looks good! Marketing is approved, and I'll sign off on the 2 hires today."
+                        replyText: "Looks good! Marketing is approved, and I'll sign off on the 2 hires today.",
+                        rfc822MessageId: "<q1-budget-3@company.com>",
+                        inReplyTo: "<q1-budget-2@company.com>",
+                        to: "alex@gmail.com, Mike Johnson <mike.johnson@company.com>"
                     ),
                     DemoMessage(
                         messageId: "msg002",
@@ -332,7 +388,7 @@ enum ScreenshotMode {
                 ]
 
                 for msg in messages {
-                    let headerId = "\(accountId):INBOX:\(msg.messageId)"
+                    let headerId = "\(accountId):\(msg.folder):\(msg.messageId)"
                     let msgDate = now.addingTimeInterval(-Double(msg.minutesAgo * 60))
 
                     try db.execute(
@@ -342,15 +398,17 @@ enum ScreenshotMode {
                                 messageId, subject, "from", fromAddress, "to",
                                 date, providerDate, snippet, isRead, isFlagged, hasAttachments,
                                 actionTag, tagSortOrder,
-                                summaryBlurb, summaryTodos, summaryTextMessage, reminderContent
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                summaryBlurb, summaryTodos, summaryTextMessage, reminderContent,
+                                rfc822MessageId, inReplyTo
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                         arguments: [
-                            headerId, inboxFolderId, accountId, "INBOX", true,
-                            msg.messageId, msg.subject, msg.from, msg.fromAddress, "alex@gmail.com",
+                            headerId, "\(accountId):\(msg.folder)", accountId, msg.folder, msg.folder == "INBOX",
+                            msg.messageId, msg.subject, msg.from, msg.fromAddress, msg.to,
                             msgDate, msgDate, msg.snippet, msg.isRead, false, msg.hasAttachments,
                             msg.actionTag, msg.tagSortOrder,
-                            msg.summaryBlurb, msg.summaryTodos, msg.textMessage, msg.reminderContent
+                            msg.summaryBlurb, msg.summaryTodos, msg.textMessage, msg.reminderContent,
+                            msg.rfc822MessageId, msg.inReplyTo
                         ]
                     )
                     // The AI Suggestion goes in as one value, through the value's own writer.

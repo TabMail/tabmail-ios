@@ -319,14 +319,6 @@ final class NavigationStore {
     /// soon as the user has any account).
     var hasAnyAccount: Bool = false
 
-    /// Order-independent identity of the folder set for `.onChange(of:)` watchers
-    /// that only care about membership + role, not order or metadata churn.
-    /// Computing `Set(folders.map { "\($0.id):\($0.role.rawValue)" })` inline at a
-    /// SwiftUI `.onChange(of:)` site overwhelms Swift's type checker — expose as
-    /// a computed property instead.
-    var folderKeySet: Set<String> {
-        Set(folders.map { "\($0.id):\($0.role.rawValue)" })
-    }
     /// True once the initial synchronous DB load has completed.
     /// RootView uses this to show a splash screen until data is ready.
     private(set) var isInitialLoadComplete = false
