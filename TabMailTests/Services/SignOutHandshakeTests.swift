@@ -337,6 +337,35 @@ struct SignOutHandshakeTests {
         }
     }
 
+    @Test("Lock Debug Mode, with its own switch, signs out at the dev project, then turns dev off and locks")
+    func lockWithItsDefaultsSignsOutFirst() async throws {
+        let setting = DevServersTests.devServers(true)
+        let wasUnlocked = await MainActor.run { DebugModeManager.shared.isUnlocked }
+        await MainActor.run { DebugModeManager.shared.isUnlocked = true }
+        func restore() async {
+            await MainActor.run { DebugModeManager.shared.isUnlocked = wasUnlocked }
+            setting.restore()
+        }
+        do {
+            try await withHarness { journal, _, _ in
+                #expect(await DebugModeManager.shared.lock())
+
+                #expect(!TabMailAuthService.hasSession())
+                let logouts = journal.logoutRequests()
+                #expect(logouts.count == 1)
+                guard logouts.count == 1 else { return }
+                #expect(logouts[0].url?.absoluteString == TabMailAuthProject.development.baseURL + "/auth/v1/logout?scope=local")
+                #expect(UserDefaults.standard.object(forKey: "debug_use_dev_servers_dev_project") as? Bool == false)
+                #expect(NSEState.getAuthProject() == .production)
+                #expect(await MainActor.run { DebugModeManager.shared.isUnlocked } == false)
+            }
+        } catch {
+            await restore()
+            throw error
+        }
+        await restore()
+    }
+
     @Test("sign-out releases the registered device on the worker before it ends the session server-side")
     func signOutReleasesDeviceBeforeLogout() async throws {
         try await withHarness { journal, worker, _ in
