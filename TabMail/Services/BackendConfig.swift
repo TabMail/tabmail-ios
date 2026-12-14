@@ -9,6 +9,10 @@ import Foundation
 /// opt-in via Settings > Debug > "Use Dev Servers" toggle, persisted in
 /// UserDefaults. Changing the toggle requires an app restart to take effect
 /// for all services (Device Sync reconnects automatically).
+///
+/// The dev servers are the production names on the dev domain (`tabmail.dev`), and they sign in at the dev
+/// project (`authProject`). The one exception is the Apple sandbox purchase receiver, which stays a production
+/// deployment on `tabmail.ai` (`appleWebhookBaseURL`).
 enum BackendConfig {
     private static let devOverrideKey = "debug_use_dev_servers"
 
@@ -32,7 +36,7 @@ enum BackendConfig {
 
     static var apiBaseURL: URL {
         useDevServers
-            ? URL(string: "https://dev.tabmail.ai")!
+            ? URL(string: "https://api.tabmail.dev")!
             : URL(string: "https://api.tabmail.ai")!
     }
 
@@ -40,7 +44,7 @@ enum BackendConfig {
     /// both from one snapshot, so it asks for its pass at the host its socket then opens.
     static var syncEndpoints: (base: String, webSocket: String) {
         useDevServers
-            ? ("https://sync-dev.tabmail.ai", "wss://sync-dev.tabmail.ai/ws")
+            ? ("https://sync.tabmail.dev", "wss://sync.tabmail.dev/ws")
             : ("https://sync.tabmail.ai", "wss://sync.tabmail.ai/ws")
     }
 
@@ -48,21 +52,33 @@ enum BackendConfig {
 
     static var templatesBaseURL: URL {
         useDevServers
-            ? URL(string: "https://templates-dev.tabmail.ai")!
+            ? URL(string: "https://templates.tabmail.dev")!
             : URL(string: "https://templates.tabmail.ai")!
     }
 
     static var billingBaseURL: URL {
         useDevServers
-            ? URL(string: "https://billing-dev.tabmail.ai")!
+            ? URL(string: "https://billing.tabmail.dev")!
             : URL(string: "https://billing.tabmail.ai")!
     }
 
     /// The forms worker's public, anonymous trial-feedback endpoint (`TrialFeedback`).
     static var trialFeedbackURL: URL {
         useDevServers
-            ? URL(string: "https://forms-dev.tabmail.ai/feedback/trial")!
+            ? URL(string: "https://forms.tabmail.dev/feedback/trial")!
             : URL(string: "https://forms.tabmail.ai/feedback/trial")!
+    }
+
+    /// The push worker. Read once when `PushNotificationService` builds its client, so a toggle change
+    /// takes effect at the next launch.
+    static var pushBaseURL: String {
+        useDevServers ? "https://push.tabmail.dev" : "https://push.tabmail.ai"
+    }
+
+    /// The sign-in project. A session refreshes and signs out at the project that issued it, so switching
+    /// the toggle while signed in leaves a session the other project refuses: sign out first.
+    static var authProject: TabMailAuthProject {
+        TabMailAuthProject.forDevServers(useDevServers)
     }
 
     static var appleWebhookBaseURL: URL {

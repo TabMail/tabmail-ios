@@ -14,9 +14,9 @@ struct PushConfigTests {
         #expect(PushConfig.baseURL.hasPrefix("https://"))
     }
 
-    @Test("baseURL contains tabmail.ai domain")
+    @Test("baseURL is the push worker BackendConfig names")
     func baseURLDomain() {
-        #expect(PushConfig.baseURL.contains("tabmail.ai"))
+        #expect(PushConfig.baseURL == BackendConfig.pushBaseURL)
     }
 
     @Test("silentPushDeadlineSeconds is under iOS 30s limit")

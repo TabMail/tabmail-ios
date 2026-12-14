@@ -168,9 +168,10 @@ actor TabMailTokenCoordinator {
         sessionStore: TabMailSessionStore,
         dataForRequest: @escaping DataForRequest
     ) async -> RefreshResult {
+        let project = BackendConfig.authProject
         do {
             let result = try await CredentialRefreshBackgroundTask.run {
-                try await TabMailSessionRefresh.token(record: record, force: true,
+                try await TabMailSessionRefresh.token(record: record, force: true, project: project,
                     store: sessionStore, transport: dataForRequest)
             }
             // Preserve the existing held-invocation contract. This never changes

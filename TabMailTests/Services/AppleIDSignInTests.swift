@@ -88,7 +88,7 @@ struct AppleIDSignInTests {
 
     @Test("The Apple exchange posts the ID token and the raw nonce to the auth server's id_token grant")
     func appleExchange() throws {
-        let request = try TabMailAuthService.idTokenGrantRequest(provider: .apple, idToken: "test-id-token", nonce: "test-raw-nonce")
+        let request = try TabMailAuthService.idTokenGrantRequest(provider: .apple, idToken: "test-id-token", nonce: "test-raw-nonce", project: .production)
         let url = request.url
         #expect(url?.scheme == "https")
         #expect(url?.host == "auth.tabmail.ai")
@@ -107,7 +107,7 @@ struct AppleIDSignInTests {
 
     @Test("Google and Microsoft exchanges carry no nonce", arguments: [(TabMailProvider.google, "google"), (TabMailProvider.microsoft, "azure")])
     func exchangeWithoutNonce(provider: TabMailProvider, wireName: String) throws {
-        let request = try TabMailAuthService.idTokenGrantRequest(provider: provider, idToken: "test-id-token", nonce: nil)
+        let request = try TabMailAuthService.idTokenGrantRequest(provider: provider, idToken: "test-id-token", nonce: nil, project: .production)
         let path = request.url?.path
         #expect(path == "/auth/v1/token")
         let body = try Self.body(of: request)

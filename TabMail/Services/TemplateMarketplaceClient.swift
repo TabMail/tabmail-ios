@@ -4,7 +4,7 @@
 
 import Foundation
 
-/// API client for the template marketplace worker (templates-dev.tabmail.ai).
+/// API client for the template marketplace worker (`BackendConfig.templatesBaseURL`).
 /// Follows the same auth pattern as DeviceSyncService — reads Supabase JWT from Keychain directly.
 actor TemplateMarketplaceClient {
     static let shared = TemplateMarketplaceClient()

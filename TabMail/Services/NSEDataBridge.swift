@@ -637,13 +637,12 @@ enum NSEDataBridge {
     static func mirrorBackendConfig() {
         guard let suite else { return }
         suite.set(BackendConfig.apiBaseURL.absoluteString, forKey: "nse.backendBaseURL")
-        // Mirror whatever the main-app PushClient actually points at. Until
-        // 2026-04-18 this was hardcoded to prod, which foot-gunned any dev
-        // test that wired a Debug iOS build up to a dev push-worker — the
-        // NSE reconnect flow would POST /subscribe-imap to prod instead.
-        // PushConfig.baseURL is the single source of truth; change that
-        // if you need dev routing and both sides stay in sync.
+        // Mirror whatever the main-app PushClient actually points at, so the
+        // NSE reconnect flow posts /subscribe-imap to the same push worker.
+        // PushConfig.baseURL is the single source of truth.
         suite.set(PushConfig.baseURL, forKey: "nse.pushWorkerURL")
+        // The NSE refreshes the TabMail session at the project that issued it.
+        suite.set(BackendConfig.useDevServers, forKey: "nse.useDevServers")
         // Mirror Google client ID for token refresh in NSE
         if let clientId = Bundle.main.infoDictionary?["GOOGLE_CLIENT_ID"] as? String {
             suite.set(clientId, forKey: "nse.googleClientId")

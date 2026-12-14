@@ -17,9 +17,12 @@ import Foundation
 /// calls on `URLSession.shared` pass it with each request.
 final class OwnServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
 
-    /// The domain whose subdomains are TabMail's own servers. The bare domain is the public website,
-    /// which the app only links to or reads without a token.
-    static let ownServerDomain = "tabmail.ai"
+    /// The domains whose subdomains are TabMail's own servers: production, and the dev servers' domain.
+    /// A bare domain is a public website, which the app only links to or reads without a token.
+    static let ownServerDomains = ["tabmail.ai", "tabmail.dev"]
+
+    /// The dev sign-in project's own host, which is not on a TabMail domain (`TabMailAuthProject`).
+    static let ownServerHosts = [TabMailAuthProject.development.host].compactMap { $0 }
 
     static let shared = OwnServerRedirectPolicy()
 
@@ -31,10 +34,11 @@ final class OwnServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable 
         self.isOwnServer = isOwnServer
     }
 
-    /// Whether `url` addresses one of TabMail's own servers: its host is a subdomain of `ownServerDomain`.
+    /// Whether `url` addresses one of TabMail's own servers: its host is a subdomain of one of
+    /// `ownServerDomains`, or is one of `ownServerHosts`.
     static func isTabMailServer(_ url: URL) -> Bool {
         guard let host = url.host()?.lowercased() else { return false }
-        return host.hasSuffix("." + ownServerDomain)
+        return ownServerDomains.contains { host.hasSuffix("." + $0) } || ownServerHosts.contains(host)
     }
 
     func urlSession(

@@ -53,6 +53,7 @@ enum SharedNSEData {
     static let compositionPromptKey = "nse.compositionPrompt"
     static let backendBaseURLKey = "nse.backendBaseURL"
     static let pushWorkerURLKey = "nse.pushWorkerURL"
+    static let useDevServersKey = "nse.useDevServers"
     static let schemaVersionKey = "nse.schemaVersion"
     static let imapPushEnabledKey = "nse.imapPushEnabled"
     static let lastHistoryIdsKey = "nse.lastHistoryIds"

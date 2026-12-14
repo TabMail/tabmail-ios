@@ -107,10 +107,10 @@ struct DebugMenuView: View {
                         // Reconnect Device Sync to the new server
                         DeviceSyncService.shared.forceReconnect()
                     }
-                Text(useDevServers ? "dev / sync-dev / templates-dev / billing-dev" : "api / sync / templates / billing")
+                Text(useDevServers ? "tabmail.dev servers, dev sign-in project" : "tabmail.ai servers, production sign-in")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Device Sync reconnects automatically. Other services (API, billing) take effect on next app launch.")
+                Text("Sign out before switching, then sign in again: each side accepts only its own sign-in. Device Sync reconnects automatically. Push takes effect on next app launch.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

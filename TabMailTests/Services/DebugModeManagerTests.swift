@@ -186,8 +186,8 @@ struct DebugModeManagerTests {
         mgr.isUnlocked = true
         BackendConfig.useDevServers = true
         let dev = BackendConfig.syncEndpoints
-        #expect(dev.base == "https://sync-dev.tabmail.ai")
-        #expect(dev.webSocket == "wss://sync-dev.tabmail.ai/ws")
+        #expect(dev.base == "https://sync.tabmail.dev")
+        #expect(dev.webSocket == "wss://sync.tabmail.dev/ws")
 
         mgr.isUnlocked = false
         let production = BackendConfig.syncEndpoints

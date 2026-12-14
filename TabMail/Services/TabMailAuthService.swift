@@ -13,9 +13,8 @@ enum TabMailProvider: String {
 
 @MainActor
 final class TabMailAuthService {
-    private static let supabaseURL = "https://auth.tabmail.ai"
-    private static let supabaseAnonKey = "sb_publishable_1mtT87g-94P0yxFgM19Itw_P3ih9PUD"
-    private static let billingURL = "https://billing.tabmail.ai"
+    // The sign-in project and the billing host follow "Use Dev Servers" (`BackendConfig`). Each operation reads
+    // them once, at its start, and uses that reading for every request it makes.
 
     #if DEBUG
     /// Test-only override for the transport behind the sign-out logout request.
@@ -268,10 +267,11 @@ final class TabMailAuthService {
     /// failures on their next register/unregister call until they
     /// re-authenticate.
     private static func logoutRequest(accessToken: String) -> URLRequest {
-        var request = URLRequest(url: URL(string: "\(supabaseURL)/auth/v1/logout?scope=local")!)
+        let project = BackendConfig.authProject
+        var request = URLRequest(url: URL(string: "\(project.baseURL)/auth/v1/logout?scope=local")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(supabaseAnonKey, forHTTPHeaderField: "apikey")
+        request.setValue(project.publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         return request
     }
@@ -340,7 +340,9 @@ final class TabMailAuthService {
     /// `nonce` is the RAW nonce whose SHA-256 the provider's request carried (Apple); Supabase hashes it
     /// and compares it with the token's `nonce` claim.
     func signInWithIdToken(provider: TabMailProvider, idToken: String, nonce: String? = nil) async throws -> TabMailSession {
-        let request = try Self.idTokenGrantRequest(provider: provider, idToken: idToken, nonce: nonce)
+        let project = BackendConfig.authProject
+        let billingBaseURL = BackendConfig.billingBaseURL
+        let request = try Self.idTokenGrantRequest(provider: provider, idToken: idToken, nonce: nonce, project: project)
 
         BackgroundSyncLogger.logDebug("[TabMailAuth] Signing in with \(provider.rawValue) id_token")
 
@@ -379,7 +381,7 @@ final class TabMailAuthService {
         DebugModeManager.invalidateLoggingCache()
 
         // Sync Stripe customer (non-fatal)
-        await syncStripeCustomer(accessToken: session.accessToken)
+        await syncStripeCustomer(accessToken: session.accessToken, billingBaseURL: billingBaseURL)
 
         BackgroundSyncLogger.logDebug("[TabMailAuth] ID token sign-in successful, signed in as: \(session.userEmail)")
         return session
@@ -387,13 +389,14 @@ final class TabMailAuthService {
 
     /// The `grant_type=id_token` exchange: the provider's wire name (its raw value), the ID token, and the
     /// raw nonce only when one is given (Google and Microsoft send none).
-    static func idTokenGrantRequest(provider: TabMailProvider, idToken: String, nonce: String?) throws -> URLRequest {
-        let url = URL(string: "\(Self.supabaseURL)/auth/v1/token?grant_type=id_token")!
+    static func idTokenGrantRequest(provider: TabMailProvider, idToken: String, nonce: String?,
+                                    project: TabMailAuthProject) throws -> URLRequest {
+        let url = URL(string: "\(project.baseURL)/auth/v1/token?grant_type=id_token")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(Self.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        request.setValue("Bearer \(Self.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        request.setValue(project.publishableKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(project.publishableKey)", forHTTPHeaderField: "Authorization")
 
         var body: [String: Any] = ["provider": provider.rawValue, "id_token": idToken]
         if let nonce { body["nonce"] = nonce }
@@ -406,12 +409,13 @@ final class TabMailAuthService {
     /// Send a one-time code to the given email address
     func sendEmailOTP(email: String) async throws {
         try Self.requireSignInStorageReady()
-        let url = URL(string: "\(Self.supabaseURL)/auth/v1/otp")!
+        let project = BackendConfig.authProject
+        let url = URL(string: "\(project.baseURL)/auth/v1/otp")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(Self.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        request.setValue("Bearer \(Self.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        request.setValue(project.publishableKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(project.publishableKey)", forHTTPHeaderField: "Authorization")
 
         let body: [String: Any] = ["email": email, "create_user": false]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -454,12 +458,14 @@ final class TabMailAuthService {
     /// Verify the OTP code and return a session
     func verifyEmailOTP(email: String, code: String) async throws -> TabMailSession {
         try Self.requireSignInStorageReady()
-        let url = URL(string: "\(Self.supabaseURL)/auth/v1/verify")!
+        let project = BackendConfig.authProject
+        let billingBaseURL = BackendConfig.billingBaseURL
+        let url = URL(string: "\(project.baseURL)/auth/v1/verify")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(Self.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        request.setValue("Bearer \(Self.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        request.setValue(project.publishableKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(project.publishableKey)", forHTTPHeaderField: "Authorization")
 
         let body: [String: Any] = ["email": email, "token": code, "type": "email"]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -499,7 +505,7 @@ final class TabMailAuthService {
         DebugModeManager.invalidateLoggingCache()
 
         // Sync Stripe customer (non-fatal)
-        await syncStripeCustomer(accessToken: session.accessToken)
+        await syncStripeCustomer(accessToken: session.accessToken, billingBaseURL: billingBaseURL)
 
         BackgroundSyncLogger.logDebug("[TabMailAuth] Email OTP verified, signed in as: \(session.userEmail)")
         return session
@@ -510,7 +516,8 @@ final class TabMailAuthService {
     /// Update user metadata on the Supabase user record (GoTrue REST API).
     /// Used to persist consent flags (age, terms, privacy) matching the web consent flow.
     static func updateUserMetadata(_ metadata: [String: Any]) async throws {
-        guard let url = URL(string: "\(supabaseURL)/auth/v1/user") else {
+        let project = BackendConfig.authProject
+        guard let url = URL(string: "\(project.baseURL)/auth/v1/user") else {
             throw TabMailAuthError.invalidResponse
         }
 
@@ -528,7 +535,7 @@ final class TabMailAuthService {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(supabaseAnonKey, forHTTPHeaderField: "apikey")
+        request.setValue(project.publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
 
         let body: [String: Any] = ["data": metadata]
@@ -558,9 +565,9 @@ final class TabMailAuthService {
 
     // MARK: - Private
 
-    private func syncStripeCustomer(accessToken: String) async {
+    private func syncStripeCustomer(accessToken: String, billingBaseURL: URL) async {
         do {
-            let url = URL(string: "\(Self.billingURL)/billing/sync-customer")!
+            let url = billingBaseURL.appendingPathComponent("billing/sync-customer")
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")

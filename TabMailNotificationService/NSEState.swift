@@ -54,6 +54,11 @@ enum NSEState {
         suite.string(forKey: SharedNSEData.pushWorkerURLKey) ?? "https://push.tabmail.ai"
     }
 
+    /// The sign-in project the app's "Use Dev Servers" choice names; production until the app mirrors one.
+    static func getAuthProject() -> TabMailAuthProject {
+        TabMailAuthProject.forDevServers(suite.bool(forKey: SharedNSEData.useDevServersKey))
+    }
+
     static func isIMAPPushEnabled() -> Bool {
         suite.bool(forKey: SharedNSEData.imapPushEnabledKey)
     }

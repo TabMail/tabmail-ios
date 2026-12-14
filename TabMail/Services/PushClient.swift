@@ -33,7 +33,7 @@ enum PushCleanupIdentity {
     @TaskLocal static var pinnedAuthToken: String?
 }
 
-/// HTTP client for the push notification worker API (push[-dev].tabmail.ai).
+/// HTTP client for the push notification worker API (`PushConfig.baseURL`).
 /// Separate from BackendClient because the base URL differs.
 /// Auth: Supabase JWT (via TabMailTokenCoordinator) for all endpoints.
 actor PushClient {

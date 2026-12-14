@@ -68,7 +68,7 @@ struct BackendConfigTests {
         #expect(BackendConfig.apiBaseURL.host == "api.tabmail.ai")
         // Unlocked + explicit override → dev.
         UserDefaults.standard.set(true, forKey: "debug_use_dev_servers")
-        #expect(BackendConfig.apiBaseURL.host == "dev.tabmail.ai")
+        #expect(BackendConfig.apiBaseURL.host == "api.tabmail.dev")
         // Locked → always PROD, even with the override still set.
         UserDefaults.standard.set(false, forKey: "debug_mode_unlocked")
         #expect(BackendConfig.apiBaseURL.host == "api.tabmail.ai")

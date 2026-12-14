@@ -320,7 +320,7 @@ struct OwnServerRedirectPolicyTests {
 
     // MARK: - Which servers are TabMail's own
 
-    @Test("TabMail's own servers are the subdomains of its domain", arguments: [
+    @Test("TabMail's own servers are the subdomains of its domains and the dev sign-in host", arguments: [
         ("https://api.tabmail.ai/v1/chat", true),
         ("https://dev.tabmail.ai/v1/chat", true),
         ("https://sync.tabmail.ai/ai-cache/probe", true),
@@ -338,6 +338,20 @@ struct OwnServerRedirectPolicyTests {
         ("https://apple-webhook.tabmail.ai/verify", true),
         ("https://apple-webhook-dev.tabmail.ai/verify", true),
         ("https://API.TabMail.AI/v1/chat", true),
+        ("https://api.tabmail.dev/v1/chat", true),
+        ("https://sync.tabmail.dev/ai-cache/probe", true),
+        ("wss://sync.tabmail.dev/ws", true),
+        ("https://push.tabmail.dev/register-device", true),
+        ("https://billing.tabmail.dev/status", true),
+        ("https://templates.tabmail.dev/search", true),
+        ("https://forms.tabmail.dev/feedback/trial", true),
+        ("https://oyvjfhhkhsbgqwsgtrzd.supabase.co/auth/v1/token", true),
+        ("https://OYVJFHHKHSBGQWSGTRZD.supabase.co/auth/v1/token", true),
+        ("https://tabmail.dev/", false),
+        ("https://other-project.supabase.co/auth/v1/token", false),
+        ("https://x.oyvjfhhkhsbgqwsgtrzd.supabase.co/", false),
+        ("https://api.tabmail.dev.example.com/", false),
+        ("https://notabmail.dev/", false),
         ("https://tabmail.ai/docs/", false),
         ("https://gmail.googleapis.com/gmail/v1/users/me", false),
         ("https://graph.microsoft.com/v1.0/me", false),
@@ -350,21 +364,6 @@ struct OwnServerRedirectPolicyTests {
         let url = try #require(URL(string: address))
         let result = OwnServerRedirectPolicy.isTabMailServer(url)
         #expect(result == isOwn, "\(address)")
-    }
-
-    @Test("Every TabMail endpoint the app is configured with is one of its own servers")
-    func configuredEndpointsAreOwn() throws {
-        var endpoints = [BackendConfig.apiBaseURL, BackendConfig.templatesBaseURL, BackendConfig.billingBaseURL,
-                         BackendConfig.trialFeedbackURL, BackendConfig.appleWebhookBaseURL]
-        for address in [BackendConfig.syncEndpoints.base, BackendConfig.syncEndpoints.webSocket, PushConfig.baseURL] {
-            let url = try #require(URL(string: address))
-            endpoints.append(url)
-        }
-        #expect(endpoints.count == 8)
-        for url in endpoints {
-            let own = OwnServerRedirectPolicy.isTabMailServer(url)
-            #expect(own, "\(url)")
-        }
     }
 
     // MARK: - The decision of the shared policy and of the device sync connection
