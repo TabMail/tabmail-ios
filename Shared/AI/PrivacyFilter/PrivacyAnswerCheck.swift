@@ -66,10 +66,12 @@ struct PrivacyAnswerCheck {
             copied = match.range.upperBound
         }
         units += original[copied...]
+        // The token forms are read as the literal rule reads the request (`PrivacyLiteralProjection`), so a literal
+        // the request sent as a `[TEXT_n]` is a token here in every spelling that one was.
+        let projected = String(decoding: PrivacyLiteralProjection(units).units, as: UTF16.self)
+        if patterns.tagShaped.firstMatch(in: projected, range: NSRange(location: 0, length: projected.utf16.count)) != nil { return true }
+        if patterns.holdsTagDroppedLink(projected) { return true }
         let folded = String(decoding: units, as: UTF16.self).precomposedStringWithCompatibilityMapping
-        let whole = NSRange(folded.startIndex..., in: folded)
-        if patterns.tagShaped.firstMatch(in: folded, range: whole) != nil { return true }
-        if patterns.holdsTagDroppedLink(folded) { return true }
         let tags = Set(issuedTags.union(carried.map(\.tag)).map { Array($0.lowercased().utf16) })
         return Self.holdsBareTag(Array(folded.lowercased().utf16), tags: tags)
     }

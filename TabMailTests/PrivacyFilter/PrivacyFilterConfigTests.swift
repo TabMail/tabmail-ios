@@ -15,8 +15,9 @@ struct PrivacyFilterConfigTests {
 
     @Test func bundledConfigLoads() throws {
         let config = try Self.bundledConfig()
-        #expect(config.kinds == ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD"])
+        #expect(config.kinds == ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "TEXT"])
         #expect(config.siteKind == "LINK")
+        #expect(config.literalKind == "TEXT")
     }
 
     /// The tag space is at least 26 × (36^4 − 26^4): a lower-case first letter, then four letters or digits with at
@@ -62,6 +63,12 @@ struct PrivacyFilterConfigTests {
         ("kind spelling", #""CODE", "LINK""#, #""COD\u0301E", "LINK""#),
         ("kinds", #""CODE", "LINK""#, #""CODE", "CODE", "LINK""#),
         ("site kind", #""siteKind": "LINK""#, #""siteKind": "URL""#),
+        ("literal kind", #""literalKind": "TEXT""#, #""literalKind": "QUOTE""#),
+        ("literal kind", #""literalKind": "TEXT""#, #""literalKind": "LINK""#),
+        // The literal kind is never detected, so no detector may write it and the overlap order leaves it out.
+        ("overlap order", #""overlapOrder": ["CARD""#, #""overlapOrder": ["TEXT", "CARD""#),
+        ("detection kinds", #""kind": "CODE""#, #""kind": "TEXT""#),
+        ("detection kinds", #""kind": "PASSWORD""#, #""kind": "TEXT""#),
         ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-.""#),
         ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789""#),
         ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-]""#),

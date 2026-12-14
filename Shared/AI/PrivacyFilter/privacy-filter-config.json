@@ -1,7 +1,8 @@
 {
   "version": 1,
-  "kinds": ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD"],
+  "kinds": ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "TEXT"],
   "siteKind": "LINK",
+  "literalKind": "TEXT",
   "tag": {
     "length": 5,
     "firstAlphabet": "abcdefghijklmnopqrstuvwxyz",
@@ -63,9 +64,9 @@
       "trailingPunctuation": ".,;:!?'。、，．！？；：",
       "bracketPairs": ["()", "[]", "“”", "‘’", "«»", "「」", "『』", "（）"],
       "parameterNames": [
-        "token", "code", "otp", "key", "auth", "sig", "signature", "session", "ticket", "nonce", "hash", "magic",
+        "token", "code", "otp", "key", "auth", "sig", "signature", "session", "ticket", "nonce", "hash", "magic", "invite",
         "login", "verify", "confirm", "reset", "secret", "access", "access_token", "id_token", "oobcode", "authtoken", "accesstoken", "refreshtoken", "idtoken", "sessionid", "apikey", "password",
-        "pwd", "t", "k", "u", "e", "id", "uid", "user", "user_id", "userid", "email", "mail", "recipient",
+        "pwd", "t", "k", "u", "e", "s", "id", "uid", "user", "user_id", "userid", "email", "mail", "recipient",
         "subscriber", "member", "contact", "useremail", "emailaddress", "rid", "mid",
         "subscriberid", "memberid", "contactid", "recipientid", "username", "customerid", "accountid", "clientid"
       ],

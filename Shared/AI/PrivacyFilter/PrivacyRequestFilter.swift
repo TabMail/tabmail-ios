@@ -176,6 +176,18 @@ struct PrivacyRequestFilter {
                 }
             }
 
+            // A placeholder-shaped literal no span took travels as a placeholder of its own, whose original is the
+            // literal as written, so no source text reaches the model as a token. One inside a detected original or a
+            // hidden link stays in that original. Not a value: never searched again (no spread).
+            for range in prepared.placeholders[position] {
+                let span = view.sentRange(range)
+                guard !span.isEmpty, !span.contains(where: { taken[$0] }) else { continue }
+                for unit in span { taken[unit] = true }
+                replacements.append((span, try placeholder(PrivacyDetection(
+                    kind: config.literalKind, span: span, evidence: span, original: String(decoding: units[span], as: UTF16.self),
+                    site: nil, spread: nil))))
+            }
+
             // Spans that overlap (a known value running into a detection or a hidden link) are hidden as one: their
             // union takes the placeholder of a span that covers it, or else one of its own, of the widest span's kind,
             // so no part of either value is left bare beside the other's placeholder. Ties keep the order found, so on
