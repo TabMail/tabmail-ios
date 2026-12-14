@@ -1,5 +1,5 @@
 {
- "configSHA256": "c79ce981b258a430c9f972831336625333af52e59d14faa300e784cc9487bf0e",
+ "configSHA256": "3761e782c9494f8a09fb3d7d0e23fd0f92b5210cac28dd57266564f91707fd4d",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -1512,6 +1512,59 @@
    ],
    "exact": [],
    "unresolved": false
+  },
+  {
+   "name": "a token in Markdown escapes the request did not carry",
+   "answer": "See \\[CODE\\_h318h\\].",
+   "carried": [],
+   "issuedTags": [],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried token in the normalizer's lenticular brackets",
+   "answer": "Your code is 【CODE_h318h】.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried TEXT token",
+   "answer": "You quoted [TEXT_h318h].",
+   "carried": [
+    {
+     "kind": "TEXT",
+     "tag": "h318h",
+     "site": null
+    }
+   ],
+   "issuedTags": [
+    "h318h"
+   ],
+   "exact": [
+    [
+     11,
+     23
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "a TEXT token the request did not carry",
+   "answer": "You quoted [TEXT_h318h].",
+   "carried": [],
+   "issuedTags": [],
+   "exact": [],
+   "unresolved": true
   }
  ],
  "detection": [
@@ -10033,7 +10086,7 @@
    "offsets": []
   },
   {
-   "name": "placeholder-shaped text is left alone",
+   "name": "a placeholder-shaped literal travels as a TEXT placeholder whose original is the literal",
    "texts": [
     "Your code is 482193",
     "See [CODE_a1b2c] and 482193"
@@ -10041,15 +10094,171 @@
    "scanOnly": [],
    "filtered": [
     "Your code is {1}",
-    "See [CODE_a1b2c] and {1}"
+    "See {2} and {1}"
    ],
    "written": [
     {
      "kind": "CODE",
      "original": "482193",
      "site": null
+    },
+    {
+     "kind": "TEXT",
+     "original": "[CODE_a1b2c]",
+     "site": null
     }
    ],
+   "offsets": []
+  },
+  {
+   "name": "a literal of the TEXT kind itself travels as a TEXT placeholder",
+   "texts": [
+    "Quoted: [TEXT_a1b2c] here"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Quoted: {1} here"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[TEXT_a1b2c]",
+     "site": null
+    }
+   ],
+   "offsets": [
+    [
+     0,
+     8,
+     8
+    ],
+    [
+     0,
+     25,
+     25
+    ]
+   ]
+  },
+  {
+   "name": "two copies of one literal share one TEXT placeholder",
+   "texts": [
+    "[CODE_a1b2c] and [CODE_a1b2c]",
+    "again [CODE_a1b2c]"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "{1} and {1}",
+    "again {1}"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[CODE_a1b2c]",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link literal with a site travels whole as one TEXT placeholder",
+   "texts": [
+    "See [LINK_k2m9q example.com] now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "See {1} now"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[LINK_k2m9q example.com]",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a literal in fullwidth brackets is a literal in its source spelling",
+   "texts": [
+    "Quote: ［CODE_a1b2c］"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Quote: {1}"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "［CODE_a1b2c］",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a literal in the normalizer's lenticular brackets is a literal in its source spelling",
+   "texts": [
+    "Quote: 【CODE_a1b2c】"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Quote: {1}"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "【CODE_a1b2c】",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a literal in fullwidth letters and digits is a literal in its source spelling",
+   "texts": [
+    "Quote: [ＣＯＤＥ＿ａ１ｂ２ｃ] end"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Quote: {1} end"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[ＣＯＤＥ＿ａ１ｂ２ｃ]",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a literal written with Markdown escapes is replaced in its written spelling",
+   "texts": [
+    "See \\[CODE\\_a1b2c\\] here"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "See {1} here"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "\\[CODE\\_a1b2c\\]",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "bracketed text that is not placeholder-shaped is left alone",
+   "texts": [
+    "See [code_a1b2c], [CODE-a1b2c], [CODE_A1B2C] and [draft]"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "See [code_a1b2c], [CODE-a1b2c], [CODE_A1B2C] and [draft]"
+   ],
+   "written": [],
    "offsets": []
   },
   {
@@ -11054,6 +11263,38 @@
    ],
    "answer": "\n {1:8}",
    "restored": null
+  },
+  {
+   "name": "a quoted literal is restored in its source spelling beside a carried code",
+   "texts": [
+    "Put [CODE_a1b2c] in the subject. Your verification code is 482193."
+   ],
+   "answer": "Subject: {1}. Code: {2}.",
+   "restored": "Subject: [CODE_a1b2c]. Code: 482193."
+  },
+  {
+   "name": "a fullwidth literal echoed through its TEXT placeholder is restored in fullwidth",
+   "texts": [
+    "Quote: 【CODE_a1b2c】"
+   ],
+   "answer": "You quoted {1}.",
+   "restored": "You quoted 【CODE_a1b2c】."
+  },
+  {
+   "name": "an escaped label literal is restored as written, never as the carried code",
+   "texts": [
+    "See \\[CODE\\_a1b2c\\] and your verification code is 482193."
+   ],
+   "answer": "The label reads {1}.",
+   "restored": "The label reads \\[CODE\\_a1b2c\\]."
+  },
+  {
+   "name": "an answer writing the literal itself instead of its TEXT placeholder is unresolved",
+   "texts": [
+    "Put [CODE_a1b2c] in the subject."
+   ],
+   "answer": "Subject: [CODE_a1b2c]",
+   "restored": null
   }
  ],
  "chain": [
@@ -11340,7 +11581,7 @@
    ]
   },
   {
-   "name": "a placeholder-shaped run holding a later value passes",
+   "name": "a placeholder-shaped literal holding a later value travels as TEXT and passes",
    "parts": [
     {
      "text": "Ref [LINK_k2m9q 482193.example] here"
@@ -11349,7 +11590,7 @@
    "scanOnly": [],
    "first": [
     {
-     "text": "Ref [LINK_k2m9q 482193.example] here"
+     "text": "Ref {1} here"
     }
    ],
    "rounds": [
@@ -11358,7 +11599,7 @@
       "Your verification code is 482193."
      ],
      "outputs": [
-      "Your verification code is {1}."
+      "Your verification code is {2}."
      ]
     }
    ]
@@ -11514,6 +11755,30 @@
      ],
      "outputs": [
       "Reminder: 482193 expires soon."
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a literal in a later tool output travels as TEXT",
+   "parts": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "scanOnly": [],
+   "first": [
+    {
+     "text": "Hello."
+    }
+   ],
+   "rounds": [
+    {
+     "toolOutputs": [
+      "Ticket [CODE_a1b2c] filed."
+     ],
+     "outputs": [
+      "Ticket {1} filed."
      ]
     }
    ]

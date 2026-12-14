@@ -1,7 +1,8 @@
 {
   "version": 1,
-  "kinds": ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD"],
+  "kinds": ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "TEXT"],
   "siteKind": "LINK",
+  "literalKind": "TEXT",
   "tag": {
     "length": 5,
     "firstAlphabet": "abcdefghijklmnopqrstuvwxyz",

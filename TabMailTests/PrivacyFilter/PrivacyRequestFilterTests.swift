@@ -580,8 +580,9 @@ struct PrivacyRequestFilterTests {
         #expect(bytes == 6)
     }
 
-    /// Text shaped like a placeholder is never rewritten, even where it holds a known value whole.
-    @Test func placeholderShapedTextIsLeftAlone() throws {
+    /// Text shaped like a placeholder travels as a `TEXT` placeholder whose original is the literal exactly, even where
+    /// it holds a known value whole: the value inside it is not replaced on its own.
+    @Test func placeholderShapedTextTravelsWholeAsALiteral() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let context = PrivacyFilterContext(config: config)
         let held = PrivacyPlaceholder(kind: "CODE", tag: "q7rst", site: nil)
@@ -591,7 +592,9 @@ struct PrivacyRequestFilterTests {
         }
         let result = try PrivacyRequestFilter(config: config).filter(texts: ["See [CODE_a1b2c] and a1b2c"], context: context)
         let text = try #require(result.texts.first)
-        #expect(text == "See [CODE_a1b2c] and \(held.text)")
+        let literal = try #require(result.written.first { $0.kind == config.literalKind })
+        #expect(text == "See \(literal.text) and \(held.text)")
+        #expect(context.snapshot.byOriginal[Array("[CODE_a1b2c]".utf16)] == literal)
     }
 
     @Test func failingCallLeavesTheContextUnchanged() throws {

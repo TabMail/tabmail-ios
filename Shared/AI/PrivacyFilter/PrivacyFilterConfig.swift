@@ -244,6 +244,9 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     let version: Int
     let kinds: [String]
     let siteKind: String
+    /// The kind of a placeholder-shaped literal already in the content (`[CODE_1]` in an email): never detected, it
+    /// travels as a placeholder of its own whose original is the literal exactly, so no source text reads as a token.
+    let literalKind: String
     let tag: Tag
     let site: Site
     let context: Context
@@ -301,6 +304,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let upper = UInt32(UInt8(ascii: "A"))...UInt32(UInt8(ascii: "Z"))
         if kinds.contains(where: { $0.isEmpty || !$0.unicodeScalars.allSatisfy({ upper.contains($0.value) }) }) { return "kind spelling" }
         if !kinds.contains(siteKind) { return "site kind" }
+        if !kinds.contains(literalKind) || literalKind == siteKind { return "literal kind" }
         // Exactly the host characters of a link placeholder's site within a label (the dot separates labels): the
         // tag-dropped-link rule and the exact spelling of a link placeholder rely on this set, so a config may not
         // widen or narrow it.
@@ -356,8 +360,10 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     private var codeAndPasswordProblem: String? {
         let code = detection.code, password = detection.password
         // Every other kind once, so every pair of kinds has a winner.
-        if detection.overlapOrder.count != kinds.count - 1 || Set(detection.overlapOrder) != Set(kinds).subtracting([siteKind]) { return "overlap order" }
-        if !kinds.contains(code.kind) || !kinds.contains(password.kind) || code.kind == siteKind || password.kind == siteKind || code.kind == password.kind { return "detection kinds" }
+        // Every detected kind once, so every pair of them has a winner; the literal kind is never detected.
+        if detection.overlapOrder.count != kinds.count - 2 || Set(detection.overlapOrder) != Set(kinds).subtracting([siteKind, literalKind]) { return "overlap order" }
+        if !kinds.contains(code.kind) || !kinds.contains(password.kind) || code.kind == siteKind || password.kind == siteKind || code.kind == password.kind
+            || code.kind == literalKind || password.kind == literalKind { return "detection kinds" }
         // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
         let unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
                         code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation]

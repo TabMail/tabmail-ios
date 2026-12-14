@@ -571,6 +571,44 @@ struct PrivacyToolLoopTests {
         }
     }
 
+    /// The two fullwidth bracket pairs: `［` `］` fold to `[` `]` under NFKC, `【` `】` only under `normalizeUnicode`'s
+    /// own replacements.
+    static let fullwidthBrackets: [(open: String, close: String)] = [("\u{FF3B}", "\u{FF3D}"), ("\u{3010}", "\u{3011}")]
+
+    @Test("A chat answer echoing a token-shaped literal the user quoted in fullwidth brackets is not failed: the wire holds a TEXT placeholder for it and the turn shows the quote as the normalizer shows it",
+          arguments: [0, 1])
+    func fullwidthLiteralEchoIsShown(pair: Int) async throws {
+        let (open, close) = Self.fullwidthBrackets[pair]
+        let literal = "\(open)CODE_a1b2c\(close)"
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST") { request in
+            Self.stream(["assistant": "You wrote \(Self.firstPlaceholder(request.body))."])
+        }
+        let response = try await Self.client(http).sendCompletionsWithToolsDirect(
+            Self.chatRequest("Please quote \(literal) back to me."), privacy: try Self.sessionLoop())
+
+        #expect(response.assistant == "You wrote \(literal).")
+        #expect(AIService.normalizeUnicode(response.assistant ?? "") == "You wrote [CODE_a1b2c].")
+        let body = String(decoding: try #require(http.recordedCalls().first?.body), as: UTF8.self)
+        #expect(Self.placeholders(in: body).first?.hasPrefix("[TEXT_") == true)
+        #expect(!body.contains("CODE_a1b2c"))
+    }
+
+    @Test("A chat answer writing a carried token in fullwidth brackets is an error", arguments: [0, 1])
+    func fullwidthCarriedTokenThrows(pair: Int) async throws {
+        let (open, close) = Self.fullwidthBrackets[pair]
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST") { request in
+            let token = Self.firstPlaceholder(request.body)
+            return Self.stream(["assistant": "Use \(open)\(token.dropFirst().dropLast())\(close)."])
+        }
+        await #expect(throws: PrivacyFilterError.unresolvedAnswer) {
+            _ = try await Self.client(http).sendCompletionsWithToolsDirect(Self.chatRequest(Self.codeText), privacy: try Self.sessionLoop())
+        }
+    }
+
     @Test("A status label shows its real value; one holding an unresolved match is dropped")
     func statusLabelsAreRestored() async throws {
         let http = FakeHTTP.Scenario()

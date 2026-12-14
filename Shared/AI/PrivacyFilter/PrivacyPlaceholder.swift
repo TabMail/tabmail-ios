@@ -85,3 +85,66 @@ struct PrivacyPlaceholderPatterns {
         return "[" + body + "]"
     }
 }
+
+/// A text read as the apps' answer normalizer would show it, for the placeholder grammar only: each Unicode scalar
+/// folded alone (NFKC, then `normalizeUnicode`'s own replacements: `【` and `】` to `[` and `]`, the special spaces to a
+/// space, `…` to `...`), and a Markdown escape (a backslash before ASCII punctuation) read as the character it escapes.
+/// Every projected unit keeps the source units it came from, so a match maps back to the literal's written spelling.
+/// The literal rule and the answer check read text through this one projection, so a literal that a sink would show
+/// as a token is a literal to both.
+struct PrivacyLiteralProjection {
+    /// The projected text, in UTF-16 units.
+    let units: [UInt16]
+    /// Per projected unit, the source units it came from.
+    private let sources: [Range<Int>]
+
+    private static let backslash = UInt16(UInt8(ascii: "\\"))
+    private static let spaces: Set<Unicode.Scalar> = ["\u{00A0}", "\u{202F}", "\u{2007}", "\u{2008}", "\u{2009}", "\u{200A}",
+                                                       "\u{200B}", "\u{2028}", "\u{2029}", "\u{205F}", "\u{3000}"]
+
+    init(_ source: [UInt16]) {
+        var units: [UInt16] = [], sources: [Range<Int>] = []
+        units.reserveCapacity(source.count)
+        sources.reserveCapacity(source.count)
+        var index = 0
+        while index < source.count {
+            var end = index + 1
+            if UTF16.isLeadSurrogate(source[index]), end < source.count, UTF16.isTrailSurrogate(source[end]) { end += 1 }
+            if source[index] == Self.backslash, end < source.count, Self.isASCIIPunctuation(source[end]) {
+                units.append(source[end])
+                sources.append(index..<(end + 1))
+                index = end + 1
+                continue
+            }
+            for unit in Self.folded(String(decoding: source[index..<end], as: UTF16.self)).utf16 {
+                units.append(unit)
+                sources.append(index..<end)
+            }
+            index = end
+        }
+        self.units = units
+        self.sources = sources
+    }
+
+    /// The source units of a non-empty range of projected units.
+    func sourceRange(_ range: Range<Int>) -> Range<Int> {
+        sources[range.lowerBound].lowerBound..<sources[range.upperBound - 1].upperBound
+    }
+
+    /// One scalar as the normalizer folds it.
+    private static func folded(_ scalar: String) -> String {
+        let folded = scalar.precomposedStringWithCompatibilityMapping
+        switch folded {
+        case "\u{3010}": return "["
+        case "\u{3011}": return "]"
+        case "\u{2026}": return "..."
+        default:
+            if folded.unicodeScalars.count == 1, let only = folded.unicodeScalars.first, spaces.contains(only) { return " " }
+            return folded
+        }
+    }
+
+    private static func isASCIIPunctuation(_ unit: UInt16) -> Bool {
+        0x21...0x2F ~= unit || 0x3A...0x40 ~= unit || 0x5B...0x60 ~= unit || 0x7B...0x7E ~= unit
+    }
+}
