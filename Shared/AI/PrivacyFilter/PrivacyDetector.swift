@@ -130,18 +130,22 @@ struct PrivacyDetector {
         }.filter { !$0.span.isEmpty }
     }
 
-    /// The view ranges of text shaped like a placeholder (`[KIND_tag]`, `[LINK_tag site]`), issued or not.
+    /// The view ranges of text shaped like a placeholder (`[KIND_tag]`, `[LINK_tag site]`), issued or not, in any
+    /// spelling the placeholder grammar accepts once the answer normalizer has read it (`PrivacyLiteralProjection`):
+    /// each range is the text as written.
     private func placeholderRanges(_ view: PrivacyReadingView) -> [Range<Int>] {
-        let text = String(decoding: view.units, as: UTF16.self)
-        let matches = patterns.tagShaped.matches(in: text, range: NSRange(location: 0, length: view.units.count))
+        let projection = PrivacyLiteralProjection(view.units)
+        let units = projection.units
+        let text = String(decoding: units, as: UTF16.self)
+        let matches = patterns.tagShaped.matches(in: text, range: NSRange(location: 0, length: units.count))
         return matches.map { match in
             var end = match.range.location + match.range.length
-            if view.units[end - 1] == Self.space {
+            if units[end - 1] == Self.space {
                 var cursor = end
-                while cursor < view.units.count, patterns.hostCharacters.contains(view.units[cursor]) { cursor += 1 }
-                if cursor < view.units.count, view.units[cursor] == Self.closeBracket { end = cursor + 1 }
+                while cursor < units.count, patterns.hostCharacters.contains(units[cursor]) { cursor += 1 }
+                if cursor < units.count, units[cursor] == Self.closeBracket { end = cursor + 1 }
             }
-            return match.range.location..<end
+            return projection.sourceRange(match.range.location..<end)
         }
     }
 }

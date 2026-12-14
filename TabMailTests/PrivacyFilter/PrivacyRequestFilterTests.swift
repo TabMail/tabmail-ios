@@ -580,8 +580,9 @@ struct PrivacyRequestFilterTests {
         #expect(bytes == 6)
     }
 
-    /// Text shaped like a placeholder is never rewritten, even where it holds a known value whole.
-    @Test func placeholderShapedTextIsLeftAlone() throws {
+    /// Text shaped like a placeholder travels as a `TEXT` placeholder whose original is the literal exactly, even where
+    /// it holds a known value whole: the value inside it is not replaced on its own.
+    @Test func placeholderShapedTextTravelsWholeAsALiteral() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let context = PrivacyFilterContext(config: config)
         let held = PrivacyPlaceholder(kind: "CODE", tag: "q7rst", site: nil)
@@ -591,7 +592,47 @@ struct PrivacyRequestFilterTests {
         }
         let result = try PrivacyRequestFilter(config: config).filter(texts: ["See [CODE_a1b2c] and a1b2c"], context: context)
         let text = try #require(result.texts.first)
-        #expect(text == "See [CODE_a1b2c] and \(held.text)")
+        let literal = try #require(result.written.first { $0.kind == config.literalKind })
+        #expect(text == "See \(literal.text) and \(held.text)")
+        #expect(context.snapshot.byOriginal[Array("[CODE_a1b2c]".utf16)] == literal)
+    }
+
+    /// A token-shaped literal inside a personalized link stays inside the link's original: the request holds one link
+    /// placeholder, the context holds no literal entry of its own, and restore writes the link back exactly.
+    @Test func aLiteralInsideAPersonalizedLinkStaysInTheLink() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let context = PrivacyFilterContext(config: config)
+        let link = "https://example.com/reset?token=8f3k2j9dq7&next=[CODE_a1b2c]"
+        let text = "Reset your password: \(link)"
+        let result = try PrivacyRequestFilter(config: config).filter(texts: [text], context: context)
+        #expect(result.written.map(\.kind) == [config.siteKind])
+        let map = context.snapshot.byOriginal
+        #expect(map.count == 1)
+        #expect(!map.values.contains { $0.kind == config.literalKind })
+        #expect(map[Array(link.utf16)] == result.written.first)
+        let carried = try PrivacyRestore.Carried(Set(result.written), context: context)
+        let filtered = try #require(result.texts.first)
+        #expect(try PrivacyRestore(config: config).restore(text: filtered, carried: carried) == text)
+    }
+
+    /// A link label the real HTML writer converted, holding a token-shaped literal: the writer escapes its brackets, the
+    /// literal is a TEXT placeholder in that written spelling, and an answer quoting the label without the escapes
+    /// shows the literal as written there, never the code the same request carries.
+    @Test func aLinkLabelLiteralIsRestoredInTheWritersSpelling() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let context = PrivacyFilterContext(config: config)
+        let html = #"<p><a href="https://example.com/help">[CODE_a1b2c]</a></p><p>Your verification code is 482193.</p>"#
+        let sent = EmailFilter.htmlToPlainText(html)
+        let written = #"\[CODE\_a1b2c\]"#
+        #expect(sent.contains(written), "\(sent)")
+        let result = try PrivacyRequestFilter(config: config).filter(texts: [sent], context: context)
+        let literal = try #require(result.written.first { $0.kind == config.literalKind })
+        let code = try #require(result.written.first { $0.kind == config.detection.code.kind })
+        #expect(context.snapshot.byOriginal[Array(written.utf16)] == literal)
+        let carried = try PrivacyRestore.Carried(Set(result.written), context: context)
+        let answer = "The label reads \(literal.text); the code is \(code.text)."
+        let restored = try PrivacyRestore(config: config).restore(text: answer, carried: carried)
+        #expect(restored == "The label reads \(written); the code is 482193.")
     }
 
     @Test func failingCallLeavesTheContextUnchanged() throws {

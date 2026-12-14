@@ -183,6 +183,8 @@ struct PrivacyFilterChainTests {
     /// The check and a second filter pass agree on seeded texts of plain words, known values in several spellings,
     /// kept links and placeholder-shaped runs, each against its own fresh context holding the same values: a flagged
     /// text is one a second pass changes, and a text the second pass changes while detecting nothing new is flagged.
+    /// A placeholder-shaped literal the second pass sends as a `TEXT` placeholder is no value (the check never looks
+    /// for one), so the change is read with those literals written back.
     @Test func checkAgreesWithASecondFilterPass() throws {
         let (config, filter) = try Self.engine()
         func held() throws -> PrivacyFilterContext {
@@ -200,8 +202,13 @@ struct PrivacyFilterChainTests {
             let count = Int.random(in: 1...6, using: &generator)
             let text = (0..<count).map { _ in pieces.randomElement(using: &generator) ?? "" }.joined(separator: " ")
             let holds = filter.holdsKnownValue(in: [text], context: try held())
-            let again = try filter.filter(texts: [text], scanOnly: [], context: try held(), draw: Self.draw)
-            let changed = again.texts.first != text
+            let againContext = try held()
+            let again = try filter.filter(texts: [text], scanOnly: [], context: againContext, draw: Self.draw)
+            var unliteral = again.texts.first ?? ""
+            for (original, placeholder) in againContext.snapshot.byOriginal where placeholder.kind == config.literalKind {
+                unliteral = unliteral.replacingOccurrences(of: placeholder.text, with: String(decoding: original, as: UTF16.self))
+            }
+            let changed = unliteral != text
             let detects = !filter.detector.detect(inSentText: text).isEmpty
             if holds {
                 flagged += 1
