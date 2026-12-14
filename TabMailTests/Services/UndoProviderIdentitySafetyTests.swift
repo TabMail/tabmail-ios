@@ -1533,8 +1533,9 @@ struct UndoProviderIdentitySafetyTests {
     @Test("A presentation another test left on the host window does not keep the Couldn't undo alert from showing")
     @MainActor
     func foreignLeftoverOnTheHostWindowDoesNotBlockTheNotice() async throws {
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let host = try #require(scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)
+        // Start from a settled host window, so the planted leftover is the only presentation on it
+        // (an earlier suite's own leftover would refuse it).
+        let host = try await activeHostWindow()
         let root = try #require(host.rootViewController)
         // What another suite can leave: an alert that is not a "Couldn't undo" one.
         let other = UIAlertController(title: "Another test's alert", message: nil, preferredStyle: .alert)
