@@ -1380,7 +1380,31 @@ struct UndoProviderIdentitySafetyTests {
         // An earlier test's notice may still be closing: its alert leaves the
         // window a moment after the notice ends.
         await clearNoticesAndSettle(after: "an earlier test, before a hosted case")
+        // The host window is shared with every other hosted suite, and its live RootView also answers
+        // the shared singletons those suites drive (an ended trial's feedback sheet, another alert). A
+        // presentation left up there blocks the notice from presenting ("already presenting"), so each
+        // case starts with nothing presented on it. What was left is printed to name the leaking test.
+        if let leftover = window.rootViewController?.presentedViewController {
+            print("[UndoNoticeTest] presentation left on the host window by an earlier test: "
+                + Self.presentationChain(from: leftover))
+            window.rootViewController?.dismiss(animated: false)
+        }
+        let clear = await eventually { window.rootViewController?.presentedViewController == nil }
+        try #require(clear, "precondition: nothing is presented on the host window before a hosted case")
         return window
+    }
+
+    /// Each controller in a presentation chain, with an alert's title, for the leftover diagnostic.
+    @MainActor
+    private static func presentationChain(from first: UIViewController) -> String {
+        var parts: [String] = []
+        var controller: UIViewController? = first
+        while let current = controller {
+            let title = (current as? UIAlertController)?.title.map { " \"\($0)\"" } ?? ""
+            parts.append("\(type(of: current))\(title)")
+            controller = current.presentedViewController
+        }
+        return parts.joined(separator: " > ")
     }
 
     /// The test host's key window, if its scene is connected.
@@ -1504,6 +1528,32 @@ struct UndoProviderIdentitySafetyTests {
         try #require(refuser.refusals.withLock { $0 } == 1, "precondition: the cancellation commit was refused")
         try #require(PendingSendService.shared.current?.id == outbox.id, "precondition: the Send's toast stays up")
         return (try #require(PendingSendService.shared.undoFailureMessage), outbox.id)
+    }
+
+    @Test("A presentation another test left on the host window does not keep the Couldn't undo alert from showing")
+    @MainActor
+    func foreignLeftoverOnTheHostWindowDoesNotBlockTheNotice() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = try #require(scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)
+        let root = try #require(host.rootViewController)
+        // What another suite can leave: an alert that is not a "Couldn't undo" one.
+        let other = UIAlertController(title: "Another test's alert", message: nil, preferredStyle: .alert)
+        root.present(other, animated: false)
+        try #require(await eventually { root.presentedViewController === other }, "control: the leftover is up")
+
+        let window = try await activeHostWindow()
+        let fixture = try install(provider: .imap)
+        defer {
+            presentedUndoFailureAlert(in: window)?.dismiss(animated: false)
+            UndoService.shared.dismissAll()
+            UndoService.shared.dismissUndoFailure()
+            PendingSendService.shared.dismiss()
+            uninstall(fixture)
+        }
+        let send = try raiseSendUndoFailure(fixture)
+        let shown = await eventually { presentedUndoFailureAlert(in: window) != nil }
+        #expect(shown, "the leftover must not keep the user from seeing the Couldn't undo alert")
+        #expect(presentedUndoFailureAlert(in: window)?.message == send.text)
     }
 
     @Test("A refused Send Undo shows the Couldn't undo alert, and OK ends that notice and keeps the Send")
