@@ -371,6 +371,28 @@ struct AppleIDSignInSessionTests {
     }
 
     /// One Apple sign-in whose sheet returns a made-up token.
+    @Test("An email-code sign-in sends its verify and its billing sync where the setting named at its start, even when the setting changes during the verify", arguments: [false, true])
+    func emailCodeSignInUsesTheSettingAtItsStart(useDevServers: Bool) async throws {
+        let setting = DevServersTests.devServers(useDevServers)
+        defer { setting.restore() }
+        let server = AuthServerStandIn(answer: .session(userId: "email-test-user-\(UUID().uuidString)", accessToken: "test-access"),
+                                       switchesDevServersTo: !useDevServers)
+
+        let (outcome, _, _) = try await Self.withDeviceState(server) {
+            await AppleIDSignInTests.outcome { try await TabMailAuthService().verifyEmailOTP(email: "user@example.com", code: "123456") }
+        }
+
+        #expect(outcome == "signed in")
+        let project: TabMailAuthProject = useDevServers ? .development : .production
+        let seen = server.seen
+        #expect(seen.map(\.path) == ["/auth/v1/verify", "/billing/sync-customer"])
+        guard seen.count == 2 else { return }
+        #expect(seen[0].host == project.host)
+        #expect(seen[0].apikey == project.publishableKey)
+        #expect(seen[1].host == (useDevServers ? "billing.tabmail.dev" : "billing.tabmail.ai"))
+        #expect(seen[1].bearer == "Bearer test-access")
+    }
+
     private static func signIn() async throws -> TabMailSession {
         try await TabMailAuthService().signInWithApple { _ in Data("header.payload.signature".utf8) }
     }
@@ -484,7 +506,7 @@ private final class AuthServerStandIn: Sendable {
             guard let url = request.url else { throw URLError(.badURL) }
             let status: Int
             let body: Data
-            if url.path == "/auth/v1/token" {
+            if url.path == "/auth/v1/token" || url.path == "/auth/v1/verify" {
                 if let switchesDevServersTo { BackendConfig.useDevServers = switchesDevServersTo }
                 switch answer {
                 case .session(let userId, let accessToken):

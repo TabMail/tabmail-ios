@@ -124,7 +124,7 @@ struct DebugMenuView: View {
                 Text(useDevServers ? "tabmail.dev servers, dev sign-in project" : "tabmail.ai servers, production sign-in")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Switching signs you out first: each side accepts only its own sign-in. Device Sync reconnects automatically. Push takes effect on next app launch.")
+                Text("Switching signs you out first: each side accepts only its own sign-in.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

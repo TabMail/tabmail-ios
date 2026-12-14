@@ -229,6 +229,78 @@ struct DevServersTests {
         #expect(recorder.projects == [on ? .production : .development])
         #expect(BackendConfig.useDevServers == on)
         #expect(NSEState.getAuthProject() == (on ? .development : .production))
+        let suite = UserDefaults(suiteName: "group.ai.tabmail")
+        #expect(suite?.string(forKey: "nse.pushWorkerURL") == (on ? "https://push.tabmail.dev" : "https://push.tabmail.ai"))
+        #expect(suite?.string(forKey: "nse.syncBaseURL") == (on ? "https://sync.tabmail.dev" : "https://sync.tabmail.ai"))
+    }
+
+    /// Answers every push worker request with a 200 and records the host it went to.
+    final class PushHostRecorder: URLProtocol, @unchecked Sendable {
+        private static let lock = NSLock()
+        nonisolated(unsafe) private static var recorded: [String] = []
+        static func reset() { lock.withLock { recorded = [] } }
+        static var hosts: [String] { lock.withLock { recorded } }
+        override class func canInit(with request: URLRequest) -> Bool {
+            ["push.tabmail.ai", "push.tabmail.dev"].contains(request.url?.host ?? "")
+        }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            Self.lock.withLock { Self.recorded.append(request.url?.host ?? "") }
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                                cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data())
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        override func stopLoading() {}
+    }
+
+    @Test("The app's push client sends each request to the push worker the setting names when it is sent, not when the client was made")
+    func pushRequestFollowsTheSetting() async {
+        let setting = Self.devServers(false)
+        defer { setting.restore() }
+        PushHostRecorder.reset()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PushHostRecorder.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = PushClient(session: session, authTokenProvider: { "push-test-token" })
+        try? await client.unregisterDevice(deviceId: "push-test-device")
+        BackendConfig.useDevServers = true
+        try? await client.unregisterDevice(deviceId: "push-test-device")
+        #expect(PushHostRecorder.hosts == ["push.tabmail.ai", "push.tabmail.dev"])
+    }
+
+    /// Records the switch Lock asks for, with debug mode's state and the setting at that moment.
+    @MainActor
+    final class LockSwitchRecorder {
+        var seen: [(unlocked: Bool, dev: Bool)] = []
+        let clears: Bool
+        init(clears: Bool) { self.clears = clears }
+        func switchOff() async -> Bool {
+            seen.append((DebugModeManager.shared.isUnlocked, BackendConfig.useDevServers))
+            if clears { BackendConfig.useDevServers = false }
+            return clears
+        }
+    }
+
+    @MainActor
+    @Test("Locking debug mode switches Use Dev Servers off first, and stays unlocked when that switch is refused", arguments: [true, false])
+    func lockSwitchesServersOffFirst(clears: Bool) async {
+        let setting = Self.devServers(true)
+        let wasUnlocked = DebugModeManager.shared.isUnlocked
+        defer {
+            DebugModeManager.shared.isUnlocked = wasUnlocked
+            setting.restore()
+        }
+        DebugModeManager.shared.isUnlocked = true
+        let recorder = LockSwitchRecorder(clears: clears)
+        let locked = await DebugModeManager.shared.lock(switchServersOff: { await recorder.switchOff() })
+        #expect(locked == clears)
+        #expect(recorder.seen.count == 1)
+        #expect(recorder.seen.first?.unlocked == true)
+        #expect(recorder.seen.first?.dev == true)
+        #expect(DebugModeManager.shared.isUnlocked == !clears)
+        #expect(BackendConfig.useDevServers == !clears)
     }
 
     @MainActor
@@ -310,6 +382,25 @@ struct DevServersTests {
         guard requests.count == 1 else { return }
         #expect(requests[0].value(forHTTPHeaderField: "apikey") == project.publishableKey)
         #expect(requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer metadata-access")
+    }
+
+    @MainActor
+    @Test("The user metadata update goes to the project the setting named at its start, even when the setting changes while it waits for its token", arguments: [false, true])
+    func userMetadataUsesTheSettingAtItsStart(useDevServers: Bool) async {
+        let setting = Self.devServers(useDevServers)
+        defer { setting.restore() }
+        let server = RefusingAuthServer()
+        TabMailAuthService._setSignInTransportForTesting { try server.refuse($0) }
+        defer { TabMailAuthService._setSignInTransportForTesting(nil) }
+        _ = try? await TabMailAuthService.updateUserMetadata(["test": true], validToken: {
+            BackendConfig.useDevServers = !useDevServers
+            return .success("metadata-access")
+        })
+        let project: TabMailAuthProject = useDevServers ? .development : .production
+        let requests = server.requests
+        #expect(requests.map { $0.url?.absoluteString } == [project.baseURL + "/auth/v1/user"])
+        guard requests.count == 1 else { return }
+        #expect(requests[0].value(forHTTPHeaderField: "apikey") == project.publishableKey)
     }
 
     @MainActor

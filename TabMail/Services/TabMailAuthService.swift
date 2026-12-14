@@ -518,13 +518,16 @@ final class TabMailAuthService {
 
     /// Update user metadata on the Supabase user record (GoTrue REST API).
     /// Used to persist consent flags (age, terms, privacy) matching the web consent flow.
-    static func updateUserMetadata(_ metadata: [String: Any]) async throws {
+    static func updateUserMetadata(
+        _ metadata: [String: Any],
+        validToken: (() async -> TabMailTokenCoordinator.RefreshResult)? = nil
+    ) async throws {
         let project = BackendConfig.authProject
         guard let url = URL(string: "\(project.baseURL)/auth/v1/user") else {
             throw TabMailAuthError.invalidResponse
         }
 
-        let tokenResult = await TabMailTokenCoordinator.shared.validToken()
+        let tokenResult = if let validToken { await validToken() } else { await TabMailTokenCoordinator.shared.validToken() }
         let accessToken: String
         switch tokenResult {
         case .success(let token):

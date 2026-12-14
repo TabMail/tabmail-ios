@@ -91,10 +91,10 @@ struct NSEDataBridgeTests {
         UserDefaults.standard.removeObject(forKey: "device_sync_auto_enabled")
     }
 
-    @Test("mirrorPushSettings mirrors syncBaseURL from BackendConfig")
+    @Test("mirrorBackendConfig mirrors syncBaseURL from BackendConfig")
     func syncBaseURLMirrored() {
         cleanupSuite()
-        NSEDataBridge.mirrorPushSettings()
+        NSEDataBridge.mirrorBackendConfig()
         let mirrored = suite?.string(forKey: "nse.syncBaseURL")
         #expect(mirrored == BackendConfig.syncBaseURL)
     }
@@ -272,9 +272,8 @@ struct NSEDataBridgeTests {
         NSEDataBridge.mirrorPushSettings()
         #expect(suite?.bool(forKey: "nse.deviceSyncEnabled") == false)
 
-        // filteringApproved + syncBaseURL always written.
+        // filteringApproved always written (syncBaseURL is mirrorBackendConfig's, see syncBaseURLMirrored).
         #expect(suite?.object(forKey: "nse.filteringApproved") != nil)
-        #expect(suite?.string(forKey: "nse.syncBaseURL") == BackendConfig.syncBaseURL)
     }
 
     // MARK: - First-run default persistence (Finding E)

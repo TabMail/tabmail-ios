@@ -37,18 +37,22 @@ enum PushCleanupIdentity {
 /// Separate from BackendClient because the base URL differs.
 /// Auth: Supabase JWT (via TabMailTokenCoordinator) for all endpoints.
 actor PushClient {
-    private let baseURL: URL
+    /// A test's fixed worker; nil in the app, which reads `PushConfig.baseURL` per request.
+    private let injectedBaseURL: URL?
+    /// Read per request, never kept: "Use Dev Servers" changes the worker while the app runs (`DevServersSwitch`),
+    /// and a request must reach the worker that checks the sign-in project its token came from.
+    private var baseURL: URL { injectedBaseURL ?? URL(string: PushConfig.baseURL)! }
     private let session: URLSession
     private let authTokenProvider: @Sendable () async -> String?
 
-    init(baseURL: URL = URL(string: PushConfig.baseURL)!, session: URLSession = sharedEphemeralSession,
+    init(baseURL: URL? = nil, session: URLSession = sharedEphemeralSession,
          authTokenProvider: @escaping @Sendable () async -> String? = {
              switch await TabMailTokenCoordinator.shared.validToken() {
              case .success(let token): return token
              case .permanentFailure, .transientFailure, .noSession: return nil
              }
          }) {
-        self.baseURL = baseURL
+        self.injectedBaseURL = baseURL
         self.session = session
         self.authTokenProvider = authTokenProvider
     }

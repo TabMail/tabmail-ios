@@ -223,6 +223,15 @@ final class DebugModeManager {
         return false
     }
 
+    /// Locks debug mode. Locking turns "Use Dev Servers" off, a change of sign-in project, so it goes through
+    /// `DevServersSwitch` first and stays unlocked, returning false, when that sign-out cannot clear the session.
+    func lock(switchServersOff: () async -> Bool = { await DevServersSwitch.set(false) }) async -> Bool {
+        guard await switchServersOff() else { return false }
+        isUnlocked = false
+        resetTapCount()
+        return true
+    }
+
     /// Resets the tap counter (e.g. when navigating away).
     func resetTapCount() {
         tapCount = 0

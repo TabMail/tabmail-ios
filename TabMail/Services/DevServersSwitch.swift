@@ -17,8 +17,8 @@ enum DevServersSwitch {
         guard BackendConfig.useDevServers != on else { return true }
         if isSignedIn(), !(await signOut()) { return false }
         BackendConfig.useDevServers = on
+        // The extension reads the servers from the App Group: its project, push worker and sync relay.
         NSEDataBridge.mirrorBackendConfig()
-        DeviceSyncService.shared.forceReconnect()
         return true
     }
 }

@@ -321,6 +321,22 @@ struct SignOutHandshakeTests {
         }
     }
 
+    @Test("Use Dev Servers' switch, with its own sign-in check and sign-out, ends the session at the project it came from before it changes the setting")
+    func devServersSwitchSignsOutWithItsDefaults() async throws {
+        let setting = DevServersTests.devServers(true)
+        defer { setting.restore() }
+        try await withHarness { journal, _, _ in
+            #expect(await DevServersSwitch.set(false))
+
+            #expect(!TabMailAuthService.hasSession())
+            #expect(!BackendConfig.useDevServers)
+            let logouts = journal.logoutRequests()
+            #expect(logouts.count == 1)
+            guard logouts.count == 1 else { return }
+            #expect(logouts[0].url?.absoluteString == TabMailAuthProject.development.baseURL + "/auth/v1/logout?scope=local")
+        }
+    }
+
     @Test("sign-out releases the registered device on the worker before it ends the session server-side")
     func signOutReleasesDeviceBeforeLogout() async throws {
         try await withHarness { journal, worker, _ in

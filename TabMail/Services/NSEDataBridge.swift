@@ -644,6 +644,7 @@ enum NSEDataBridge {
         // The NSE refreshes the TabMail session at the project the setting names, which issued it: a change of the
         // setting signs out first (`DevServersSwitch`).
         suite.set(BackendConfig.useDevServers, forKey: "nse.useDevServers")
+        suite.set(BackendConfig.syncBaseURL, forKey: "nse.syncBaseURL")
         // Mirror Google client ID for token refresh in NSE
         if let clientId = Bundle.main.infoDictionary?["GOOGLE_CLIENT_ID"] as? String {
             suite.set(clientId, forKey: "nse.googleClientId")
@@ -672,7 +673,6 @@ enum NSEDataBridge {
         suite.set(PushConfig.nseFilteringApproved, forKey: "nse.filteringApproved")
         let syncEnabled = UserDefaults.standard.object(forKey: "device_sync_auto_enabled") as? Bool ?? true
         suite.set(syncEnabled, forKey: "nse.deviceSyncEnabled")
-        suite.set(BackendConfig.syncBaseURL, forKey: "nse.syncBaseURL")
     }
 
     /// Mirror existing installation identity and delivery configuration for the
