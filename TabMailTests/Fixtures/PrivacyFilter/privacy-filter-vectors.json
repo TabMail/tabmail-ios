@@ -10357,6 +10357,24 @@
    "offsets": []
   },
   {
+   "name": "a literal beside and holding read-through characters keeps its sent span",
+   "texts": [
+    "Thanks 👍️ see [CODE_a1b​2c] now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Thanks 👍️ see {1} now"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[CODE_a1b​2c]",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
    "name": "bracketed text that is not placeholder-shaped is left alone",
    "texts": [
     "See [code_a1b2c], [CODE-a1b2c], [CODE_A1B2C] and [draft]"
