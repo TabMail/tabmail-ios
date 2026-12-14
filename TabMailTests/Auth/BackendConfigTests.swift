@@ -47,9 +47,9 @@ struct BackendConfigTests {
         // Since bfc7b70 ("prod-default backend for debug builds"), ALL builds
         // default to production endpoints — unlocking the debug menu no longer
         // silently flips DEBUG builds to dev. Dev requires the explicit
-        // `debug_use_dev_servers` override on top of the unlock.
+        // `debug_use_dev_servers_dev_project` override on top of the unlock.
         let previousUnlocked = UserDefaults.standard.object(forKey: "debug_mode_unlocked") as? Bool
-        let previousOverride = UserDefaults.standard.object(forKey: "debug_use_dev_servers") as? Bool
+        let previousOverride = UserDefaults.standard.object(forKey: "debug_use_dev_servers_dev_project") as? Bool
         defer {
             if let prev = previousUnlocked {
                 UserDefaults.standard.set(prev, forKey: "debug_mode_unlocked")
@@ -57,17 +57,17 @@ struct BackendConfigTests {
                 UserDefaults.standard.removeObject(forKey: "debug_mode_unlocked")
             }
             if let prev = previousOverride {
-                UserDefaults.standard.set(prev, forKey: "debug_use_dev_servers")
+                UserDefaults.standard.set(prev, forKey: "debug_use_dev_servers_dev_project")
             } else {
-                UserDefaults.standard.removeObject(forKey: "debug_use_dev_servers")
+                UserDefaults.standard.removeObject(forKey: "debug_use_dev_servers_dev_project")
             }
         }
         UserDefaults.standard.set(true, forKey: "debug_mode_unlocked")
         // Unlocked, no explicit override → PROD default.
-        UserDefaults.standard.removeObject(forKey: "debug_use_dev_servers")
+        UserDefaults.standard.removeObject(forKey: "debug_use_dev_servers_dev_project")
         #expect(BackendConfig.apiBaseURL.host == "api.tabmail.ai")
         // Unlocked + explicit override → dev.
-        UserDefaults.standard.set(true, forKey: "debug_use_dev_servers")
+        UserDefaults.standard.set(true, forKey: "debug_use_dev_servers_dev_project")
         #expect(BackendConfig.apiBaseURL.host == "api.tabmail.dev")
         // Locked → always PROD, even with the override still set.
         UserDefaults.standard.set(false, forKey: "debug_mode_unlocked")

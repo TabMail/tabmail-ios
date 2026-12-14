@@ -35,8 +35,9 @@ final class TabMailAuthService {
 
     #if DEBUG
     /// Test-only override for the transport behind a sign-in's requests: the `grant_type=id_token`
-    /// exchange and the billing sync after a session is written. When nil, the shared ephemeral session
-    /// is used. Lets tests answer both and observe them without touching the network.
+    /// exchange, the email code's send and verify, the user metadata update, and the billing sync after a
+    /// session is written. When nil, the shared ephemeral session is used. Lets tests answer them and observe
+    /// them without touching the network.
     private static var signInTransportOverride: TabMailTokenCoordinator.DataForRequest?
     static func _setSignInTransportForTesting(_ transport: TabMailTokenCoordinator.DataForRequest?) {
         signInTransportOverride = transport
@@ -171,6 +172,8 @@ final class TabMailAuthService {
         // The subject about to be destroyed is exactly the one allowed to
         // discharge the debt, so the gate asks about that subject specifically.
         let subject = getSession()?.userId
+        // The session's project, read once: the logout goes where the session came from.
+        let project = BackendConfig.authProject
         if await PushNotificationService.shared.hasRemovedAccountCleanupDebt(forCurrentUser: subject) {
             let flush = Task { await PushNotificationService.shared.retryPendingRemovedAccountCleanups() }
             _ = try? await withTimeout(seconds: PushConfig.signOutCleanupFlushTimeoutSeconds) {
@@ -188,7 +191,7 @@ final class TabMailAuthService {
         if let subject {
             let transport = signOutLogoutTransport
             let handshake = Task {
-                await releasePushRegistrationAndEndAuthSession(subject: subject, transport: transport)
+                await releasePushRegistrationAndEndAuthSession(subject: subject, project: project, transport: transport)
             }
             _ = try? await withTimeout(seconds: PushConfig.signOutHandshakeTimeoutSeconds) {
                 await handshake.value
@@ -229,6 +232,7 @@ final class TabMailAuthService {
     /// bounds its duration and cancels it.
     private static func releasePushRegistrationAndEndAuthSession(
         subject: String,
+        project: TabMailAuthProject,
         transport: TabMailTokenCoordinator.DataForRequest
     ) async {
         guard case .success(let accessToken) = await TabMailTokenCoordinator.shared.validToken() else {
@@ -251,7 +255,7 @@ final class TabMailAuthService {
         }
         guard !Task.isCancelled else { return }
         do {
-            let (_, response) = try await transport(logoutRequest(accessToken: accessToken))
+            let (_, response) = try await transport(logoutRequest(accessToken: accessToken, project: project))
             let status = (response as? HTTPURLResponse).map { String($0.statusCode) } ?? "non-HTTP"
             AuthDiagnostics.log("Sign-out handshake: logout returned \(status)")
         } catch {
@@ -266,8 +270,7 @@ final class TabMailAuthService {
     /// would actually cost those devices is an app-level sign-out there, plus
     /// failures on their next register/unregister call until they
     /// re-authenticate.
-    private static func logoutRequest(accessToken: String) -> URLRequest {
-        let project = BackendConfig.authProject
+    static func logoutRequest(accessToken: String, project: TabMailAuthProject) -> URLRequest {
         var request = URLRequest(url: URL(string: "\(project.baseURL)/auth/v1/logout?scope=local")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -422,7 +425,7 @@ final class TabMailAuthService {
 
         BackgroundSyncLogger.logDebug("[TabMailAuth] Sending OTP to: \(email)")
 
-        let (data, response) = try await sharedEphemeralSession.data(for: request)
+        let (data, response) = try await Self.signInTransport(request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw TabMailAuthError.invalidResponse
         }
@@ -472,7 +475,7 @@ final class TabMailAuthService {
 
         BackgroundSyncLogger.logDebug("[TabMailAuth] Verifying OTP for: \(email)")
 
-        let (data, response) = try await sharedEphemeralSession.data(for: request)
+        let (data, response) = try await Self.signInTransport(request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw TabMailAuthError.invalidResponse
         }
@@ -543,7 +546,7 @@ final class TabMailAuthService {
 
         BackgroundSyncLogger.logDebug("[TabMailAuth] Updating user metadata")
 
-        let (data, response) = try await sharedEphemeralSession.data(for: request)
+        let (data, response) = try await Self.signInTransport(request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw TabMailAuthError.invalidResponse
         }

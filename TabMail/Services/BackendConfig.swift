@@ -14,7 +14,10 @@ import Foundation
 /// project (`authProject`). The one exception is the Apple sandbox purchase receiver, which stays a production
 /// deployment on `tabmail.ai` (`appleWebhookBaseURL`).
 enum BackendConfig {
-    private static let devOverrideKey = "debug_use_dev_servers"
+    /// Not the earlier `debug_use_dev_servers`: the setting now also picks the sign-in project, and an install that had
+    /// it on holds a production session. A new key starts every install on production once, and turning it on signs
+    /// out first (`DevServersSwitch`), so that session never reaches the dev servers.
+    private static let devOverrideKey = "debug_use_dev_servers_dev_project"
 
     /// Whether dev servers are active. Requires debug mode to be unlocked.
     /// When debug mode is locked, always returns false (production servers).

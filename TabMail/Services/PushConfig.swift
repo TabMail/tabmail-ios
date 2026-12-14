@@ -6,8 +6,9 @@ import Foundation
 
 enum PushConfig {
     /// Base URL for push notification worker API: production, or the dev push worker under "Use Dev Servers"
-    /// (`BackendConfig.pushBaseURL`). A registration goes to the worker that checks the same sign-in project
-    /// as the session it carries, and each worker receives its own environment's mail notifications.
+    /// (`BackendConfig.pushBaseURL`). A change of the setting signs out first (`DevServersSwitch`), so once push
+    /// picks up the new worker (at the next launch) a registration goes to the worker that checks the same sign-in
+    /// project as the session it carries, and each worker receives its own environment's mail notifications.
     /// The apnsSandbox flag handles APNs environment routing (sandbox vs production).
     static var baseURL: String { BackendConfig.pushBaseURL }
 

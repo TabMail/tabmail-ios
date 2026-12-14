@@ -641,7 +641,8 @@ enum NSEDataBridge {
         // NSE reconnect flow posts /subscribe-imap to the same push worker.
         // PushConfig.baseURL is the single source of truth.
         suite.set(PushConfig.baseURL, forKey: "nse.pushWorkerURL")
-        // The NSE refreshes the TabMail session at the project that issued it.
+        // The NSE refreshes the TabMail session at the project the setting names, which issued it: a change of the
+        // setting signs out first (`DevServersSwitch`).
         suite.set(BackendConfig.useDevServers, forKey: "nse.useDevServers")
         // Mirror Google client ID for token refresh in NSE
         if let clientId = Bundle.main.infoDictionary?["GOOGLE_CLIENT_ID"] as? String {

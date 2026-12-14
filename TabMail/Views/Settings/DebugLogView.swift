@@ -7,6 +7,8 @@ import UserNotifications
 
 struct DebugMenuView: View {
     @State private var useDevServers = BackendConfig.useDevServers
+    @State private var switchingServers = false
+    @State private var serverSwitchError: String?
     @State private var pushTestResult: String?
     @State private var reminderTestStatus: String?
     @State private var showTouchRings = TouchVisualizer.shared.isEnabled
@@ -99,18 +101,30 @@ struct DebugMenuView: View {
             }
 
             Section("Environment") {
-                Toggle("Use Dev Servers", isOn: $useDevServers)
-                    .onChange(of: useDevServers) { _, newValue in
-                        BackendConfig.useDevServers = newValue
-                        // Re-mirror backend URL to NSE shared UserDefaults
-                        NSEDataBridge.mirrorBackendConfig()
-                        // Reconnect Device Sync to the new server
-                        DeviceSyncService.shared.forceReconnect()
+                // The toggle shows the setting only once the switch made it: a switch signs out first, and is not
+                // made when that sign-out cannot clear the session.
+                Toggle("Use Dev Servers", isOn: Binding(get: { useDevServers }, set: { newValue in
+                    switchingServers = true
+                    serverSwitchError = nil
+                    Task { @MainActor in
+                        if await DevServersSwitch.set(newValue) {
+                            useDevServers = newValue
+                        } else {
+                            serverSwitchError = "Could not sign out, so the servers were not switched. Try again."
+                        }
+                        switchingServers = false
                     }
+                }))
+                .disabled(switchingServers)
+                if let serverSwitchError {
+                    Text(serverSwitchError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 Text(useDevServers ? "tabmail.dev servers, dev sign-in project" : "tabmail.ai servers, production sign-in")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Sign out before switching, then sign in again: each side accepts only its own sign-in. Device Sync reconnects automatically. Push takes effect on next app launch.")
+                Text("Switching signs you out first: each side accepts only its own sign-in. Device Sync reconnects automatically. Push takes effect on next app launch.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

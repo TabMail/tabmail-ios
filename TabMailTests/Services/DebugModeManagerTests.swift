@@ -11,7 +11,7 @@ import Foundation
 struct DebugModeManagerTests {
 
     private let unlockedKey = "debug_mode_unlocked"
-    private let devServersKey = "debug_use_dev_servers"
+    private let devServersKey = "debug_use_dev_servers_dev_project"
 
     /// Reset UserDefaults state before each test.
     private func cleanUp() {

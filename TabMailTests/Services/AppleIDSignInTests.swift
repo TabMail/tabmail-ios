@@ -322,6 +322,37 @@ struct AppleIDSignInSessionTests {
         #expect(seen[1].bearer == "Bearer \(accessToken)")
     }
 
+    @Test("A sign-in sends its exchange and its billing sync where the setting named at its start, even when the setting changes during the exchange; the next sign-in follows the new setting", arguments: [false, true])
+    func signInUsesTheSettingAtItsStart(useDevServers: Bool) async throws {
+        let setting = DevServersTests.devServers(useDevServers)
+        defer { setting.restore() }
+        let server = AuthServerStandIn(answer: .session(userId: "apple-test-user-\(UUID().uuidString)", accessToken: "test-access"),
+                                       switchesDevServersTo: !useDevServers)
+
+        let (outcome, _, _) = try await Self.withDeviceState(server) {
+            await AppleIDSignInTests.outcome { try await Self.signIn() }
+        }
+
+        #expect(outcome == "signed in")
+        let project: TabMailAuthProject = useDevServers ? .development : .production
+        let billingHost = useDevServers ? "billing.tabmail.dev" : "billing.tabmail.ai"
+        let seen = server.seen
+        #expect(seen.map(\.path) == ["/auth/v1/token", "/billing/sync-customer"])
+        guard seen.count == 2 else { return }
+        #expect(seen[0].host == project.host)
+        #expect(seen[0].apikey == project.publishableKey)
+        #expect(seen[1].host == billingHost)
+
+        // The setting changed during the exchange: the next sign-in goes to the other project.
+        let next = AuthServerStandIn(answer: .refusal)
+        _ = try await Self.withDeviceState(next) {
+            await AppleIDSignInTests.outcome { try await Self.signIn() }
+        }
+        let other: TabMailAuthProject = useDevServers ? .production : .development
+        #expect(next.seen.map(\.host) == [other.host ?? "-"])
+        #expect(next.seen.map(\.apikey) == [Optional(other.publishableKey)])
+    }
+
     @Test("A refused or unreadable answer leaves the stored session, the AI choice and the epoch as they were, and syncs nothing", arguments: ["refused", "unreadable"])
     func failedExchange(answer: String) async throws {
         let server = AuthServerStandIn(answer: answer == "refused" ? .refusal : .unreadable)
@@ -414,6 +445,8 @@ private final class AuthServerStandIn: Sendable {
 
     struct Seen: Sendable {
         let path: String
+        let host: String
+        let apikey: String?
         let bearer: String?
         let storedUserId: String?
         let aiChoiceMade: Bool
@@ -421,15 +454,22 @@ private final class AuthServerStandIn: Sendable {
     }
 
     private let answer: Answer
+    /// When set, Use Dev Servers is switched to this while the token exchange is in flight.
+    private let switchesDevServersTo: Bool?
     private let recorded = Mutex<[Seen]>([])
 
-    init(answer: Answer) { self.answer = answer }
+    init(answer: Answer, switchesDevServersTo: Bool? = nil) {
+        self.answer = answer
+        self.switchesDevServersTo = switchesDevServersTo
+    }
 
     var seen: [Seen] { recorded.withLock { $0 } }
 
     func record(_ request: URLRequest, _ state: SignInState) {
         let entry = Seen(
             path: request.url?.path ?? "",
+            host: request.url?.host ?? "",
+            apikey: request.value(forHTTPHeaderField: "apikey"),
             bearer: request.value(forHTTPHeaderField: "Authorization"),
             storedUserId: state.storedUserId,
             aiChoiceMade: state.aiChoiceMade,
@@ -445,6 +485,7 @@ private final class AuthServerStandIn: Sendable {
             let status: Int
             let body: Data
             if url.path == "/auth/v1/token" {
+                if let switchesDevServersTo { BackendConfig.useDevServers = switchesDevServersTo }
                 switch answer {
                 case .session(let userId, let accessToken):
                     status = 200

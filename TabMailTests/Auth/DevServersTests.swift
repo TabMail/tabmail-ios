@@ -20,7 +20,7 @@ struct DevServersTests {
         func restore() {
             let defaults = UserDefaults.standard
             if let unlock { defaults.set(unlock, forKey: "debug_mode_unlocked") } else { defaults.removeObject(forKey: "debug_mode_unlocked") }
-            if let dev { defaults.set(dev, forKey: "debug_use_dev_servers") } else { defaults.removeObject(forKey: "debug_use_dev_servers") }
+            if let dev { defaults.set(dev, forKey: "debug_use_dev_servers_dev_project") } else { defaults.removeObject(forKey: "debug_use_dev_servers_dev_project") }
             NSEDataBridge.mirrorBackendConfig()
             let suite = UserDefaults(suiteName: "group.ai.tabmail")
             if let mirrored { suite?.set(mirrored, forKey: "nse.useDevServers") } else { suite?.removeObject(forKey: "nse.useDevServers") }
@@ -30,7 +30,7 @@ struct DevServersTests {
     static func devServers(_ on: Bool, unlocked: Bool = true) -> Setting {
         let defaults = UserDefaults.standard
         let setting = Setting(unlock: defaults.object(forKey: "debug_mode_unlocked"),
-                              dev: defaults.object(forKey: "debug_use_dev_servers"),
+                              dev: defaults.object(forKey: "debug_use_dev_servers_dev_project"),
                               mirrored: UserDefaults(suiteName: "group.ai.tabmail")?.object(forKey: "nse.useDevServers"))
         defaults.set(unlocked, forKey: "debug_mode_unlocked")
         BackendConfig.useDevServers = on
@@ -191,5 +191,135 @@ struct DevServersTests {
         let token = await NSETokenManager.validAccessToken(sessionStore: h.sessions) { try recorder.answer($0) }
         #expect(token == "fresh")
         Self.expectRefresh(recorder.requests, at: expected)
+    }
+    @Test("The setting stored before it picked the sign-in project is not read: an install that had it on starts on production")
+    func earlierSettingIsNotRead() {
+        let setting = Self.devServers(false)
+        let earlier = UserDefaults.standard.object(forKey: "debug_use_dev_servers")
+        defer {
+            if let earlier { UserDefaults.standard.set(earlier, forKey: "debug_use_dev_servers") } else { UserDefaults.standard.removeObject(forKey: "debug_use_dev_servers") }
+            setting.restore()
+        }
+        UserDefaults.standard.removeObject(forKey: "debug_use_dev_servers_dev_project")
+        UserDefaults.standard.set(true, forKey: "debug_use_dev_servers")
+        #expect(Self.configured() == Self.productionHosts)
+        #expect(BackendConfig.authProject == .production)
+    }
+
+    /// Records each sign-out the switch asks for, with the sign-in project at that moment.
+    @MainActor
+    final class SignOutRecorder {
+        var projects: [TabMailAuthProject] = []
+        let clears: Bool
+        init(clears: Bool) { self.clears = clears }
+        func signOut() async -> Bool {
+            projects.append(BackendConfig.authProject)
+            return clears
+        }
+    }
+
+    @MainActor
+    @Test("Switching while signed in signs out first, at the project the session came from, then switches", arguments: [true, false])
+    func switchSignsOutFirst(on: Bool) async {
+        let setting = Self.devServers(!on)
+        defer { setting.restore() }
+        let recorder = SignOutRecorder(clears: true)
+        let switched = await DevServersSwitch.set(on, isSignedIn: { true }, signOut: { await recorder.signOut() })
+        #expect(switched)
+        #expect(recorder.projects == [on ? .production : .development])
+        #expect(BackendConfig.useDevServers == on)
+        #expect(NSEState.getAuthProject() == (on ? .development : .production))
+    }
+
+    @MainActor
+    @Test("A switch whose sign-out cannot clear the session is not made", arguments: [true, false])
+    func refusedSignOutKeepsTheSetting(on: Bool) async {
+        let setting = Self.devServers(!on)
+        defer { setting.restore() }
+        NSEDataBridge.mirrorBackendConfig()
+        let recorder = SignOutRecorder(clears: false)
+        let switched = await DevServersSwitch.set(on, isSignedIn: { true }, signOut: { await recorder.signOut() })
+        #expect(!switched)
+        #expect(recorder.projects.count == 1)
+        #expect(BackendConfig.useDevServers == !on)
+        #expect(NSEState.getAuthProject() == (on ? .production : .development))
+    }
+
+    @MainActor
+    @Test("Signed out, or asked for the setting it already has, the switch signs nothing out")
+    func noSignOutWhenNothingToSignOut() async {
+        let setting = Self.devServers(false)
+        defer { setting.restore() }
+        let recorder = SignOutRecorder(clears: true)
+        #expect(await DevServersSwitch.set(false, isSignedIn: { true }, signOut: { await recorder.signOut() }))
+        #expect(await DevServersSwitch.set(true, isSignedIn: { false }, signOut: { await recorder.signOut() }))
+        #expect(recorder.projects.isEmpty)
+        #expect(BackendConfig.useDevServers)
+    }
+
+    /// Records the sign-in requests and refuses each with a 400, so nothing is written.
+    final class RefusingAuthServer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [URLRequest] = []
+        var requests: [URLRequest] { lock.withLock { recorded } }
+        func refuse(_ request: URLRequest) throws -> (Data, URLResponse) {
+            lock.withLock { recorded.append(request) }
+            return (Data(#"{"msg":"test refusal"}"#.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
+    @MainActor
+    @Test("The email code is sent and verified at the sign-in project the setting names, with that project's key", arguments: [false, true])
+    func emailCodeFollowsTheSetting(useDevServers: Bool) async {
+        let setting = Self.devServers(useDevServers)
+        defer { setting.restore() }
+        let server = RefusingAuthServer()
+        TabMailAuthService._setSignInTransportForTesting { try server.refuse($0) }
+        defer { TabMailAuthService._setSignInTransportForTesting(nil) }
+        let service = TabMailAuthService()
+        _ = try? await service.sendEmailOTP(email: "user@example.com")
+        _ = try? await service.verifyEmailOTP(email: "user@example.com", code: "123456")
+        let project: TabMailAuthProject = useDevServers ? .development : .production
+        let requests = server.requests
+        #expect(requests.map { $0.url?.absoluteString } == [project.baseURL + "/auth/v1/otp", project.baseURL + "/auth/v1/verify"])
+        for request in requests {
+            #expect(request.value(forHTTPHeaderField: "apikey") == project.publishableKey)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + project.publishableKey)
+        }
+    }
+
+    @MainActor
+    @Test("The user metadata update goes to the sign-in project the setting names, with that project's key", arguments: [false, true])
+    func userMetadataFollowsTheSetting(useDevServers: Bool) async throws {
+        let setting = Self.devServers(useDevServers)
+        let previousSession = TabMailSessionStore.shared.loadActiveSession()?.data
+        let server = RefusingAuthServer()
+        TabMailAuthService._setSignInTransportForTesting { try server.refuse($0) }
+        defer {
+            TabMailAuthService._setSignInTransportForTesting(nil)
+            TabMailAuthService.completeSession(mode: .deactivate, notify: false)
+            if let previousSession { _ = try? TabMailSessionStore.shared.installNewSession(previousSession) }
+            setting.restore()
+        }
+        _ = try TabMailSessionStore.shared.installNewSession(CredentialTestHarness.sessionData(access: "metadata-access", refresh: "metadata-refresh", expired: false))
+        _ = try? await TabMailAuthService.updateUserMetadata(["test": true])
+        let project: TabMailAuthProject = useDevServers ? .development : .production
+        let requests = server.requests
+        #expect(requests.map { $0.url?.absoluteString } == [project.baseURL + "/auth/v1/user"])
+        guard requests.count == 1 else { return }
+        #expect(requests[0].value(forHTTPHeaderField: "apikey") == project.publishableKey)
+        #expect(requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer metadata-access")
+    }
+
+    @MainActor
+    @Test("The logout goes to the project it is built for, with that project's key", arguments: [
+        TabMailAuthProject.production, .development,
+    ])
+    func logoutFollowsTheProject(project: TabMailAuthProject) {
+        let request = TabMailAuthService.logoutRequest(accessToken: "test-access", project: project)
+        #expect(request.url?.absoluteString == project.baseURL + "/auth/v1/logout?scope=local")
+        #expect(request.value(forHTTPHeaderField: "apikey") == project.publishableKey)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-access")
     }
 }

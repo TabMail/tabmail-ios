@@ -5,6 +5,7 @@ Added after the line beginning "- **DisabledReminders**: per-hash CRDT merge (ne
 
 - **actionConfig** (compaction thresholds, 2026-10-05): LWW by `actionConfig_updated_at` via `DeviceSyncService.acceptedActionConfig`; applied straight to the `PromptStore.actionCompactThreshold[Chars]Key` UserDefaults (no echo — the only local-edit hook is the `ActionRulesView` slider setter, demo-guarded); decoded with `try?` so a malformed config never drops the rest of the `prompt_state`; excluded from `SyncField.promptFields` and prompt history. Wire shape matches TB `user_prompts:action_config`.
 - **actionConfig defaults/migration** (2026-10-05): every reader goes through `ActionCompactConfig.local()` → `ActionCompactConfig.resolve` — defaults 200 / 32,000, range `PromptStore.actionCompactThreshold[Chars]Range` (100–500 / 16,000–80,000); a stored value equal to the legacy default 100 / 16,000 with no or epoch-zero `device_sync_ts:actionConfig` (never edited) reads as the new default; all values clamped. Nothing is rewritten at launch. `ActionRulesView` shows the resolved values and a slider edit persists BOTH resolved values before the broadcast stamps the timestamp (after which values are literal). Matches TB `actionCompactConfig.js` and backend floors (ADR-019 amendment).
+- **Relay host** (2026-12-14): the relay is `sync.tabmail.ai`, and `sync.tabmail.dev` under Use Dev Servers; `sync-dev.tabmail.ai` in the body below is retired (ADR-IOS-124).
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Device Prompt Sync & AI Cache Probe

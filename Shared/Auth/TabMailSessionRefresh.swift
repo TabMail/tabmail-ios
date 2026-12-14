@@ -13,7 +13,8 @@ enum TabMailSessionRefresh {
     }
 
     /// `project` is the sign-in project the caller captured at the start of its operation (the app's
-    /// "Use Dev Servers" choice, or the extension's mirror of it): a session refreshes where it was issued.
+    /// "Use Dev Servers" choice, or the extension's mirror of it). A change of that setting signs out first
+    /// (`DevServersSwitch`), so the project it names is the one that issued the session.
     static func token(record: TabMailSessionStore.ActiveSession, force: Bool = false, project: TabMailAuthProject,
                       store: TabMailSessionStore, transport: Transport) async throws -> Result {
         try Task.checkCancellation()

@@ -66,6 +66,8 @@ struct SignOutHandshakeTests {
         /// so a shrunken bound at the consumer turns this success into a
         /// cancellation (issue #110).
         case succeedAfter(seconds: TimeInterval)
+        /// Succeeds after changing Use Dev Servers, the setting that picks the sign-in project.
+        case succeedAfterSwitchingDevServers(to: Bool)
     }
 
     /// What the mocked logout transport does.
@@ -144,6 +146,8 @@ struct SignOutHandshakeTests {
             case .succeedAfter(let seconds):
                 try await Task.sleep(for: .seconds(seconds))
                 journal.append("unregister-device-succeeded-after-\(Int(seconds))s")
+            case .succeedAfterSwitchingDevServers(let on):
+                BackendConfig.useDevServers = on
             }
         }
 
@@ -298,6 +302,24 @@ struct SignOutHandshakeTests {
     /// hung leg was entered, was cancelled, and never returned before sign-out
     /// did — and this guard only separates "finite" from "never returns".
     private var signOutHangGuard: TimeInterval { PushConfig.signOutHandshakeTimeoutSeconds + 120 }
+
+    @Test("The logout goes to the sign-in project the session came from, even when the setting changes during sign-out")
+    func logoutGoesToTheSessionsProject() async throws {
+        let setting = DevServersTests.devServers(true)
+        defer { setting.restore() }
+        try await withHarness(release: .succeedAfterSwitchingDevServers(to: false)) { journal, _, _ in
+            let signedOut = await TabMailAuthService.signOut()
+
+            #expect(signedOut)
+            #expect(!BackendConfig.useDevServers, "the release leg switched the setting")
+            let logouts = journal.logoutRequests()
+            #expect(logouts.count == 1)
+            guard logouts.count == 1 else { return }
+            let project = TabMailAuthProject.development
+            #expect(logouts[0].url?.absoluteString == project.baseURL + "/auth/v1/logout?scope=local")
+            #expect(logouts[0].headers["apikey"] == project.publishableKey)
+        }
+    }
 
     @Test("sign-out releases the registered device on the worker before it ends the session server-side")
     func signOutReleasesDeviceBeforeLogout() async throws {

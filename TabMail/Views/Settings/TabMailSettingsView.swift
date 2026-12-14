@@ -534,8 +534,13 @@ struct TabMailSettingsView: View {
             if debugMode.isUnlocked {
                 Section {
                     Button(role: .destructive) {
-                        debugMode.isUnlocked = false
-                        debugMode.resetTapCount()
+                        // Locking turns Use Dev Servers off, a change of sign-in project, so it signs out first and
+                        // stays unlocked when that sign-out cannot clear the session.
+                        Task { @MainActor in
+                            guard await DevServersSwitch.set(false) else { return }
+                            debugMode.isUnlocked = false
+                            debugMode.resetTapCount()
+                        }
                     } label: {
                         Label("Lock Debug Mode", systemImage: "lock")
                     }
