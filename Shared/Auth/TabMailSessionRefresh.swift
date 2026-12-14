@@ -12,7 +12,10 @@ enum TabMailSessionRefresh {
         let persisted: Bool
     }
 
-    static func token(record: TabMailSessionStore.ActiveSession, force: Bool = false,
+    /// `project` is the sign-in project the caller captured at the start of its operation (the app's
+    /// "Use Dev Servers" choice, or the extension's mirror of it). A change of that setting signs out first
+    /// (`DevServersSwitch`), so the project it names is the one that issued the session.
+    static func token(record: TabMailSessionStore.ActiveSession, force: Bool = false, project: TabMailAuthProject,
                       store: TabMailSessionStore, transport: Transport) async throws -> Result {
         try Task.checkCancellation()
         let session = try JSONDecoder().decode(TabMailSession.self, from: record.data)
@@ -28,8 +31,8 @@ enum TabMailSessionRefresh {
         }
         let completed = try await store.refreshCapturedSession(record) { data in
             let captured = try JSONDecoder().decode(TabMailSession.self, from: data)
-            let publicKey = "sb_publishable_1mtT87g-94P0yxFgM19Itw_P3ih9PUD"
-            var request = URLRequest(url: URL(string: "https://auth.tabmail.ai/auth/v1/token?grant_type=refresh_token")!)
+            let publicKey = project.publishableKey
+            var request = URLRequest(url: URL(string: "\(project.baseURL)/auth/v1/token?grant_type=refresh_token")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 10
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -22,6 +22,7 @@ struct TabMailSettingsView: View {
     @State private var syncService = DeviceSyncService.shared
     @State private var debugMode = DebugModeManager.shared
     @State private var showDebugUnlocked = false
+    @State private var lockError: String?
     @State private var showAcknowledgments = false
     @Environment(NavigationStore.self) private var navigationStore
 
@@ -534,10 +535,17 @@ struct TabMailSettingsView: View {
             if debugMode.isUnlocked {
                 Section {
                     Button(role: .destructive) {
-                        debugMode.isUnlocked = false
-                        debugMode.resetTapCount()
+                        Task { @MainActor in
+                            lockError = await debugMode.lock()
+                                ? nil : "Could not sign out, so debug mode stays unlocked. Try again."
+                        }
                     } label: {
                         Label("Lock Debug Mode", systemImage: "lock")
+                    }
+                    if let lockError {
+                        Text(lockError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
                     }
                 }
             }

@@ -88,7 +88,7 @@ struct AppleIDSignInTests {
 
     @Test("The Apple exchange posts the ID token and the raw nonce to the auth server's id_token grant")
     func appleExchange() throws {
-        let request = try TabMailAuthService.idTokenGrantRequest(provider: .apple, idToken: "test-id-token", nonce: "test-raw-nonce")
+        let request = try TabMailAuthService.idTokenGrantRequest(provider: .apple, idToken: "test-id-token", nonce: "test-raw-nonce", project: .production)
         let url = request.url
         #expect(url?.scheme == "https")
         #expect(url?.host == "auth.tabmail.ai")
@@ -107,7 +107,7 @@ struct AppleIDSignInTests {
 
     @Test("Google and Microsoft exchanges carry no nonce", arguments: [(TabMailProvider.google, "google"), (TabMailProvider.microsoft, "azure")])
     func exchangeWithoutNonce(provider: TabMailProvider, wireName: String) throws {
-        let request = try TabMailAuthService.idTokenGrantRequest(provider: provider, idToken: "test-id-token", nonce: nil)
+        let request = try TabMailAuthService.idTokenGrantRequest(provider: provider, idToken: "test-id-token", nonce: nil, project: .production)
         let path = request.url?.path
         #expect(path == "/auth/v1/token")
         let body = try Self.body(of: request)
@@ -322,6 +322,37 @@ struct AppleIDSignInSessionTests {
         #expect(seen[1].bearer == "Bearer \(accessToken)")
     }
 
+    @Test("A sign-in sends its exchange and its billing sync where the setting named at its start, even when the setting changes during the exchange; the next sign-in follows the new setting", arguments: [false, true])
+    func signInUsesTheSettingAtItsStart(useDevServers: Bool) async throws {
+        let setting = DevServersTests.devServers(useDevServers)
+        defer { setting.restore() }
+        let server = AuthServerStandIn(answer: .session(userId: "apple-test-user-\(UUID().uuidString)", accessToken: "test-access"),
+                                       switchesDevServersTo: !useDevServers)
+
+        let (outcome, _, _) = try await Self.withDeviceState(server) {
+            await AppleIDSignInTests.outcome { try await Self.signIn() }
+        }
+
+        #expect(outcome == "signed in")
+        let project: TabMailAuthProject = useDevServers ? .development : .production
+        let billingHost = useDevServers ? "billing.tabmail.dev" : "billing.tabmail.ai"
+        let seen = server.seen
+        #expect(seen.map(\.path) == ["/auth/v1/token", "/billing/sync-customer"])
+        guard seen.count == 2 else { return }
+        #expect(seen[0].host == project.host)
+        #expect(seen[0].apikey == project.publishableKey)
+        #expect(seen[1].host == billingHost)
+
+        // The setting changed during the exchange: the next sign-in goes to the other project.
+        let next = AuthServerStandIn(answer: .refusal)
+        _ = try await Self.withDeviceState(next) {
+            await AppleIDSignInTests.outcome { try await Self.signIn() }
+        }
+        let other: TabMailAuthProject = useDevServers ? .production : .development
+        #expect(next.seen.map(\.host) == [other.host ?? "-"])
+        #expect(next.seen.map(\.apikey) == [Optional(other.publishableKey)])
+    }
+
     @Test("A refused or unreadable answer leaves the stored session, the AI choice and the epoch as they were, and syncs nothing", arguments: ["refused", "unreadable"])
     func failedExchange(answer: String) async throws {
         let server = AuthServerStandIn(answer: answer == "refused" ? .refusal : .unreadable)
@@ -340,6 +371,28 @@ struct AppleIDSignInSessionTests {
     }
 
     /// One Apple sign-in whose sheet returns a made-up token.
+    @Test("An email-code sign-in sends its verify and its billing sync where the setting named at its start, even when the setting changes during the verify", arguments: [false, true])
+    func emailCodeSignInUsesTheSettingAtItsStart(useDevServers: Bool) async throws {
+        let setting = DevServersTests.devServers(useDevServers)
+        defer { setting.restore() }
+        let server = AuthServerStandIn(answer: .session(userId: "email-test-user-\(UUID().uuidString)", accessToken: "test-access"),
+                                       switchesDevServersTo: !useDevServers)
+
+        let (outcome, _, _) = try await Self.withDeviceState(server) {
+            await AppleIDSignInTests.outcome { try await TabMailAuthService().verifyEmailOTP(email: "user@example.com", code: "123456") }
+        }
+
+        #expect(outcome == "signed in")
+        let project: TabMailAuthProject = useDevServers ? .development : .production
+        let seen = server.seen
+        #expect(seen.map(\.path) == ["/auth/v1/verify", "/billing/sync-customer"])
+        guard seen.count == 2 else { return }
+        #expect(seen[0].host == project.host)
+        #expect(seen[0].apikey == project.publishableKey)
+        #expect(seen[1].host == (useDevServers ? "billing.tabmail.dev" : "billing.tabmail.ai"))
+        #expect(seen[1].bearer == "Bearer test-access")
+    }
+
     private static func signIn() async throws -> TabMailSession {
         try await TabMailAuthService().signInWithApple { _ in Data("header.payload.signature".utf8) }
     }
@@ -414,6 +467,8 @@ private final class AuthServerStandIn: Sendable {
 
     struct Seen: Sendable {
         let path: String
+        let host: String
+        let apikey: String?
         let bearer: String?
         let storedUserId: String?
         let aiChoiceMade: Bool
@@ -421,15 +476,22 @@ private final class AuthServerStandIn: Sendable {
     }
 
     private let answer: Answer
+    /// When set, Use Dev Servers is switched to this while the token exchange is in flight.
+    private let switchesDevServersTo: Bool?
     private let recorded = Mutex<[Seen]>([])
 
-    init(answer: Answer) { self.answer = answer }
+    init(answer: Answer, switchesDevServersTo: Bool? = nil) {
+        self.answer = answer
+        self.switchesDevServersTo = switchesDevServersTo
+    }
 
     var seen: [Seen] { recorded.withLock { $0 } }
 
     func record(_ request: URLRequest, _ state: SignInState) {
         let entry = Seen(
             path: request.url?.path ?? "",
+            host: request.url?.host ?? "",
+            apikey: request.value(forHTTPHeaderField: "apikey"),
             bearer: request.value(forHTTPHeaderField: "Authorization"),
             storedUserId: state.storedUserId,
             aiChoiceMade: state.aiChoiceMade,
@@ -444,7 +506,8 @@ private final class AuthServerStandIn: Sendable {
             guard let url = request.url else { throw URLError(.badURL) }
             let status: Int
             let body: Data
-            if url.path == "/auth/v1/token" {
+            if url.path == "/auth/v1/token" || url.path == "/auth/v1/verify" {
+                if let switchesDevServersTo { BackendConfig.useDevServers = switchesDevServersTo }
                 switch answer {
                 case .session(let userId, let accessToken):
                     status = 200

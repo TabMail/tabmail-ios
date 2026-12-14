@@ -45,12 +45,13 @@ enum NSETokenManager {
             return nil
         }
         NSELog.step("NSE credential: scope=session stage=lookup outcome=loaded")
+        let project = NSEState.getAuthProject()
         do {
             let requestTransport = dataForRequest ?? transport
             let result = try await CredentialRefreshGate.$diagnostic.withValue({ event in
                 NSELog.step("NSE credential: scope=session \(event)")
             }) {
-                try await TabMailSessionRefresh.token(record: record, store: sessionStore) { request in
+                try await TabMailSessionRefresh.token(record: record, project: project, store: sessionStore) { request in
                     NSELog.step("NSE credential: scope=session stage=network outcome=started")
                     let response = try await requestTransport(request)
                     NSELog.step("NSE credential: scope=session stage=network http=\((response.1 as? HTTPURLResponse)?.statusCode ?? 0)")

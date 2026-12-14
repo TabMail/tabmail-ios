@@ -5,12 +5,12 @@
 import Foundation
 
 enum PushConfig {
-    /// Base URL for push notification worker API.
-    /// Always production — Gmail Pub/Sub delivers to a single endpoint (push.tabmail.ai),
-    /// so device registrations must be in the same KV that the prod webhook handler reads.
+    /// Base URL for push notification worker API: production, or the dev push worker under "Use Dev Servers"
+    /// (`BackendConfig.pushBaseURL`). A change of the setting signs out first (`DevServersSwitch`), and `PushClient`
+    /// reads this per request, so a registration goes to the worker that checks the same sign-in project as the
+    /// session it carries, and each worker receives its own environment's mail notifications.
     /// The apnsSandbox flag handles APNs environment routing (sandbox vs production).
-    /// Same rationale as CLAUDE.md rules #9 (one shared backend entitlement store) and #10 (single Stripe).
-    static let baseURL = "https://push.tabmail.ai"
+    static var baseURL: String { BackendConfig.pushBaseURL }
 
     /// Whether to use APNs sandbox or production — derived from the build's
     /// ACTUAL `aps-environment` entitlement (read once from

@@ -28,7 +28,7 @@ us why. One optional question, answered anonymously, is the cheapest signal.
    The sheet applies `.dismissKeyboardOnTap()` itself (and the Form dismisses the keyboard on
    scroll), because the folder list, one of its presenters, installs no tap-to-dismiss recognizer.
 4. **What is sent.** Exactly `{version: 1, reason, comment?}` as `application/json` to
-   `https://forms.tabmail.ai/feedback/trial` (dev servers: `forms-dev.tabmail.ai`), built from
+   `https://forms.tabmail.ai/feedback/trial` (dev servers: `forms.tabmail.dev`), built from
    scratch and posted by `TrialFeedback.send` on the form's session, by default the shared ephemeral
    session (tests inject a fake one; there is no second delivery path): no Authorization or client headers, cookies off. A blank
    comment is left out; any other is sent exactly as typed. The request, endpoint included, is built

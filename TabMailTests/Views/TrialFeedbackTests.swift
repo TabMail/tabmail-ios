@@ -95,7 +95,7 @@ struct TrialFeedbackTests {
         }
     }
 
-    @Test("Production posts to forms.tabmail.ai and the dev servers to forms-dev.tabmail.ai")
+    @Test("Production posts to forms.tabmail.ai and the dev servers to forms.tabmail.dev")
     func endpointHosts() {
         let defaults = UserDefaults.standard
         let unlockKey = "debug_mode_unlocked"
@@ -109,7 +109,7 @@ struct TrialFeedbackTests {
         BackendConfig.useDevServers = false
         #expect(TrialFeedback.request(for: .tooExpensive, comment: "").url?.absoluteString == "https://forms.tabmail.ai/feedback/trial")
         BackendConfig.useDevServers = true
-        #expect(TrialFeedback.request(for: .tooExpensive, comment: "").url?.absoluteString == "https://forms-dev.tabmail.ai/feedback/trial")
+        #expect(TrialFeedback.request(for: .tooExpensive, comment: "").url?.absoluteString == "https://forms.tabmail.dev/feedback/trial")
     }
 
     @Test("Send posts to the server set when it was pressed, even if the setting changes before the post")

@@ -11,7 +11,7 @@ import Foundation
 struct DebugModeManagerTests {
 
     private let unlockedKey = "debug_mode_unlocked"
-    private let devServersKey = "debug_use_dev_servers"
+    private let devServersKey = "debug_use_dev_servers_dev_project"
 
     /// Reset UserDefaults state before each test.
     private func cleanUp() {
@@ -186,8 +186,8 @@ struct DebugModeManagerTests {
         mgr.isUnlocked = true
         BackendConfig.useDevServers = true
         let dev = BackendConfig.syncEndpoints
-        #expect(dev.base == "https://sync-dev.tabmail.ai")
-        #expect(dev.webSocket == "wss://sync-dev.tabmail.ai/ws")
+        #expect(dev.base == "https://sync.tabmail.dev")
+        #expect(dev.webSocket == "wss://sync.tabmail.dev/ws")
 
         mgr.isUnlocked = false
         let production = BackendConfig.syncEndpoints
