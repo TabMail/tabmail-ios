@@ -1,5 +1,5 @@
 {
- "configSHA256": "3761e782c9494f8a09fb3d7d0e23fd0f92b5210cac28dd57266564f91707fd4d",
+ "configSHA256": "c199a89a1b1cc7e12897a9907ca482ad87773a421b007a5219f783dfadd0141c",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -4387,7 +4387,7 @@
   },
   {
    "name": "fragment parameters after an auth word",
-   "input": "https://example.com/verify#s=Xk7mQ2",
+   "input": "https://example.com/verify#q=Xk7mQ2",
    "detections": [
     {
      "kind": "LINK",
@@ -4399,9 +4399,9 @@
       0,
       35
      ],
-     "original": "https://example.com/verify#s=Xk7mQ2",
+     "original": "https://example.com/verify#q=Xk7mQ2",
      "site": "example.com",
-     "spread": "https://example.com/verify#s=Xk7mQ2"
+     "spread": "https://example.com/verify#q=Xk7mQ2"
     }
    ]
   },
@@ -5214,7 +5214,7 @@
   },
   {
    "name": "an identifier under an unlisted name",
-   "input": "https://example.com/p?s=550e8400-e29b-41d4-a716-446655440000",
+   "input": "https://example.com/p?q=550e8400-e29b-41d4-a716-446655440000",
    "detections": [
     {
      "kind": "LINK",
@@ -5226,15 +5226,15 @@
       0,
       60
      ],
-     "original": "https://example.com/p?s=550e8400-e29b-41d4-a716-446655440000",
+     "original": "https://example.com/p?q=550e8400-e29b-41d4-a716-446655440000",
      "site": "example.com",
-     "spread": "https://example.com/p?s=550e8400-e29b-41d4-a716-446655440000"
+     "spread": "https://example.com/p?q=550e8400-e29b-41d4-a716-446655440000"
     }
    ]
   },
   {
    "name": "an identifier fragment parameter",
-   "input": "https://example.com/#s=550e8400-e29b-41d4-a716-446655440000",
+   "input": "https://example.com/#q=550e8400-e29b-41d4-a716-446655440000",
    "detections": [
     {
      "kind": "LINK",
@@ -5246,11 +5246,106 @@
       0,
       59
      ],
-     "original": "https://example.com/#s=550e8400-e29b-41d4-a716-446655440000",
+     "original": "https://example.com/#q=550e8400-e29b-41d4-a716-446655440000",
      "site": "example.com",
-     "spread": "https://example.com/#s=550e8400-e29b-41d4-a716-446655440000"
+     "spread": "https://example.com/#q=550e8400-e29b-41d4-a716-446655440000"
     }
    ]
+  },
+  {
+   "name": "a short value under invite",
+   "input": "https://boards.example.com/b/Kx82mQ?invite=7Lp2",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      47
+     ],
+     "evidence": [
+      0,
+      47
+     ],
+     "original": "https://boards.example.com/b/Kx82mQ?invite=7Lp2",
+     "site": "example.com",
+     "spread": "https://boards.example.com/b/Kx82mQ?invite=7Lp2"
+    }
+   ]
+  },
+  {
+   "name": "invite as one word of a parameter name",
+   "input": "https://example.com/join?team_invite=ab",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      39
+     ],
+     "evidence": [
+      0,
+      39
+     ],
+     "original": "https://example.com/join?team_invite=ab",
+     "site": "example.com",
+     "spread": "https://example.com/join?team_invite=ab"
+    }
+   ]
+  },
+  {
+   "name": "a short hex value under s",
+   "input": "https://www.travel.example.com/trips/view?b=TX5531&s=91af",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      57
+     ],
+     "evidence": [
+      0,
+      57
+     ],
+     "original": "https://www.travel.example.com/trips/view?b=TX5531&s=91af",
+     "site": "example.com",
+     "spread": "https://www.travel.example.com/trips/view?b=TX5531&s=91af"
+    }
+   ]
+  },
+  {
+   "name": "a plain word under s (accepted over-hiding)",
+   "input": "https://blog.example.com/?s=shoes",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      0,
+      33
+     ],
+     "evidence": [
+      0,
+      33
+     ],
+     "original": "https://blog.example.com/?s=shoes",
+     "site": "example.com",
+     "spread": "https://blog.example.com/?s=shoes"
+    }
+   ]
+  },
+  {
+   "name": "a plain word under an unlisted search name",
+   "input": "https://shop.example.com/find?search=shoes",
+   "detections": []
+  },
+  {
+   "name": "s only as one word of a longer name",
+   "input": "https://example.com/p?utm_s=a1",
+   "detections": []
+  },
+  {
+   "name": "invite in the path with nothing after it",
+   "input": "https://example.com/invite",
+   "detections": []
   },
   {
    "name": "malformed percent-encoding in a value",
