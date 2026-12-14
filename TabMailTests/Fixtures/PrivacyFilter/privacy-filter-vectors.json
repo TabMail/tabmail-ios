@@ -1565,6 +1565,30 @@
    "issuedTags": [],
    "exact": [],
    "unresolved": true
+  },
+  {
+   "name": "a token ended by a line separator the request did not carry",
+   "answer": "See [CODE_h318h more.",
+   "carried": [],
+   "issuedTags": [],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a tag-dropped link in the normalizer's lenticular brackets",
+   "answer": "Open 【LINK login.example.com】.",
+   "carried": [],
+   "issuedTags": [],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a tag-dropped link in Markdown escapes",
+   "answer": "Open \\[LINK login.example.com\\].",
+   "carried": [],
+   "issuedTags": [],
+   "exact": [],
+   "unresolved": true
   }
  ],
  "detection": [
@@ -10244,6 +10268,89 @@
     {
      "kind": "TEXT",
      "original": "\\[CODE\\_a1b2c\\]",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link literal in fullwidth brackets is one TEXT placeholder, its site included",
+   "texts": [
+    "See ［LINK_k2m9q example.com］ now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "See {1} now"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "［LINK_k2m9q example.com］",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link literal whose site follows an ideographic space is one TEXT placeholder",
+   "texts": [
+    "See [LINK_k2m9q　example.com] now"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "See {1} now"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[LINK_k2m9q　example.com]",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a link literal after a character the normalizer expands keeps its source span",
+   "texts": [
+    "Note… [LINK_k2m9q example.com] here"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Note… {1} here"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[LINK_k2m9q example.com]",
+     "site": null
+    }
+   ],
+   "offsets": [
+    [
+     0,
+     6,
+     6
+    ],
+    [
+     0,
+     35,
+     23
+    ]
+   ]
+  },
+  {
+   "name": "a literal in letters outside the basic plane is a literal in its source spelling",
+   "texts": [
+    "Quote: [𝐂𝐎𝐃𝐄_𝐚𝟏𝐛𝟐𝐜] end"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Quote: {1} end"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[𝐂𝐎𝐃𝐄_𝐚𝟏𝐛𝟐𝐜]",
      "site": null
     }
    ],

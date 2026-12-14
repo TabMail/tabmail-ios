@@ -131,7 +131,8 @@ struct PrivacyLiteralProjection {
         sources[range.lowerBound].lowerBound..<sources[range.upperBound - 1].upperBound
     }
 
-    /// One scalar as the normalizer folds it.
+    /// One scalar as the normalizer folds it. NFKC already gives `...` for `…` and a plain space for most of the special
+    /// spaces; the cases below mirror `normalizeUnicode`'s own list so the two cannot drift apart.
     private static func folded(_ scalar: String) -> String {
         let folded = scalar.precomposedStringWithCompatibilityMapping
         switch folded {
