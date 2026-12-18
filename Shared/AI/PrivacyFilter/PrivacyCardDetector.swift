@@ -19,8 +19,11 @@ struct PrivacyCardDetector {
         separatorUnits = Set(card.separators.utf16)
     }
 
-    /// The card numbers in `units`, left to right; `evidence` is the whole number, `span` the part hidden. A number
-    /// holding blocked text (a link, an app structure, a placeholder) is not one.
+    /// The card numbers in `units`, left to right; `evidence` is the whole number, `span` the part hidden. Every chain of
+    /// whole groups that is a card counts, from every group: a card next to other digits (a date's year, an amount, the
+    /// next cell's number) may form a card with them too, and either way its own digits are hidden. Overlapping hidden
+    /// parts are one finding, so only the last digits of the last card stay. A chain holding blocked text (a link, an
+    /// app structure, a placeholder) is no card.
     func find(in units: [UInt16], blocked: [Bool]) -> [(span: Range<Int>, evidence: Range<Int>)] {
         // Every run of digits, in order.
         var groups: [Range<Int>] = []
@@ -35,26 +38,25 @@ struct PrivacyCardDetector {
             groups.append(start..<index)
         }
         var found: [(span: Range<Int>, evidence: Range<Int>)] = []
-        var first = 0
-        while first < groups.count {
-            // The longest chain of groups from `first` that is a card number, or none.
-            var last = first, digits = 0, card: Int?
-            while last < groups.count, groups[last].count >= self.card.groupDigitsMinimum,
+        for first in groups.indices {
+            var last = first, digits = 0
+            while last < groups.count, groups[last].count >= card.groupDigitsMinimum,
                   last == first || joined(groups[last - 1], groups[last], in: units) {
                 digits += groups[last].count
-                if digits > self.card.digitsMaximum { break }
-                if digits >= self.card.digitsMinimum, passesLuhn(groups[first...last], in: units) { card = last }
+                if digits > card.digitsMaximum { break }
+                let evidence = groups[first].lowerBound..<groups[last].upperBound
+                if digits >= card.digitsMinimum, passesLuhn(groups[first...last], in: units), !blocked[evidence].contains(true) {
+                    let span = evidence.lowerBound..<hiddenEnd(groups[first...last])
+                    // Windows come by start, so one overlapping the last finding joins it.
+                    if let previous = found.last, span.lowerBound < previous.span.upperBound {
+                        found[found.count - 1] = (span: previous.span.lowerBound..<max(previous.span.upperBound, span.upperBound),
+                                                  evidence: previous.evidence.lowerBound..<max(previous.evidence.upperBound, evidence.upperBound))
+                    } else {
+                        found.append((span: span, evidence: evidence))
+                    }
+                }
                 last += 1
             }
-            guard let end = card else {
-                first += 1
-                continue
-            }
-            let evidence = groups[first].lowerBound..<groups[end].upperBound
-            if !blocked[evidence].contains(true) {
-                found.append((span: groups[first].lowerBound..<hiddenEnd(groups[first...end]), evidence: evidence))
-            }
-            first = end + 1
         }
         return found
     }

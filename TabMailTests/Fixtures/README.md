@@ -164,7 +164,7 @@ same vectors. Never edit by hand.
 `privacy-filter-vectors.json` is shared by every TabMail app that hides values from the AI behind placeholders; each
 app runs the same bytes against the same config (`Shared/AI/PrivacyFilter/privacy-filter-config.json`, whose SHA-256
 the file records). It holds the character deletion before detection, the link site rule, the placeholder spellings,
-the answer check (exact matches and leftovers) and detection of links, one-time codes and passwords (each input
+the answer check (exact matches and leftovers) and detection of links, one-time codes, passwords and full card numbers (each input
 goes through the deletion, then detection; cases that must stay visible have no detections; `htmlDetection` holds
 HTML that each app runs through its own converter, then the deletion and detection, checking kinds and originals; every hidden span is marked by hand, and its offsets are in the text after deletion). `requestFilter` runs whole requests through
 both passes; `chain` runs a first round and later rounds of tool outputs (each with its own scan-only texts when listed)

@@ -96,10 +96,14 @@ The rule, all of its numbers in the config's `detection.card`, so Thunderbird an
   number.
 - **A card:** 13 to 19 digits that pass the Luhn check, every group holding at least 3 digits. This keeps dates in a row
   (`2026-12-10 2026-12-10`, whose digits pass the checksum) from being a card.
-- **Several cards:** from each group, the longest chain that is a card is taken, so two numbers in one row are two cards.
+- **Several cards, and other digits beside a card:** every chain of whole groups that is a card counts, from every
+  group. Overlapping hidden parts become one placeholder. A card next to other digits (a date's year, an amount, the
+  next cell's number) may form a "card" with them, but its own digits are hidden either way, and only the last four
+  digits of a row's last card stay.
 - **The last four stay:** the hidden span ends before the last 4 digits, so the text reads `[CARD_tag] 1111` and an
   answer can still name the card by its ending. The placeholder restores to the hidden part.
 - **Not hidden:** a masked number (`**** 1111`, "ending in 1111") has too few digits.
 
 Trade-off: a 13 to 19 digit reference number that happens to pass the checksum (about one in ten) is hidden too, and
-restored in the answer. The shared vectors hold the cases, the table rows included.
+restored in the answer. So are neighbouring numbers that join across a short gap: two phone numbers in a signature
+(`604.555.0199 | 604.555.0123`) pass the checksum about one time in five, and then part of them is hidden. The shared vectors hold the cases, the table rows included.

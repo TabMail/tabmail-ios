@@ -10115,16 +10115,6 @@
    "detections": []
   },
   {
-   "name": "twelve digits are too few for a card",
-   "input": "Ref 4111 1111 1116 today.",
-   "detections": []
-  },
-  {
-   "name": "a run of more than nineteen digits in one piece is no card",
-   "input": "Tracking 41111111111111111117 sent.",
-   "detections": []
-  },
-  {
    "name": "dates in a row are no card, though their digits pass the checksum",
    "input": "2026-12-10 2026-12-10",
    "detections": []
@@ -10132,6 +10122,166 @@
   {
    "name": "a gap of more than three characters ends a card",
    "input": "4111 1111    1111 1111",
+   "detections": []
+  },
+  {
+   "name": "a card after another card in one row: only the last four of the last stay",
+   "input": "3782 822463 10005 3566 0020 2036 0505",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      0,
+      32
+     ],
+     "evidence": [
+      0,
+      37
+     ],
+     "original": "3782 822463 10005 3566 0020 2036",
+     "site": null,
+     "spread": "3782 822463 10005 3566 0020 2036"
+    }
+   ]
+  },
+  {
+   "name": "a card after a date: only its last four stay",
+   "input": "12/10/2026 5555 5555 5555 4444",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      6,
+      25
+     ],
+     "evidence": [
+      6,
+      30
+     ],
+     "original": "2026 5555 5555 5555",
+     "site": null,
+     "spread": "2026 5555 5555 5555"
+    }
+   ]
+  },
+  {
+   "name": "a card after a blocked structure value is still found",
+   "input": "event_id: 2026 5555 5555 5555 4444",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      15,
+      29
+     ],
+     "evidence": [
+      15,
+      34
+     ],
+     "original": "5555 5555 5555",
+     "site": null,
+     "spread": "5555 5555 5555"
+    }
+   ]
+  },
+  {
+   "name": "a structure value holding card digits is no card",
+   "input": "event_id: 4111111111111111 created",
+   "detections": []
+  },
+  {
+   "name": "a thirteen-digit card",
+   "input": "Card 4222 2222 22222 on file",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      5,
+      16
+     ],
+     "evidence": [
+      5,
+      20
+     ],
+     "original": "4222 2222 2",
+     "site": null,
+     "spread": "4222 2222 2"
+    }
+   ]
+  },
+  {
+   "name": "twelve digits passing the checksum are too few for a card",
+   "input": "Ref 3566 0020 2036 today.",
+   "detections": []
+  },
+  {
+   "name": "a nineteen-digit card with a three-digit group",
+   "input": "Card 6011 1111 1111 1111 102 on file",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      5,
+      23
+     ],
+     "evidence": [
+      5,
+      28
+     ],
+     "original": "6011 1111 1111 111",
+     "site": null,
+     "spread": "6011 1111 1111 111"
+    }
+   ]
+  },
+  {
+   "name": "a run of twenty digits passing the checksum is no card",
+   "input": "Tracking 41111111111111111115 sent.",
+   "detections": []
+  },
+  {
+   "name": "a card split across plain-text table cells",
+   "input": "| 4111 | 1111 | 1111 | 1111 |",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      2,
+      20
+     ],
+     "evidence": [
+      2,
+      27
+     ],
+     "original": "4111 | 1111 | 1111",
+     "site": null,
+     "spread": "4111 | 1111 | 1111"
+    }
+   ]
+  },
+  {
+   "name": "a card split by dots",
+   "input": "Card 4111.1111.1111.1111 used",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      5,
+      19
+     ],
+     "evidence": [
+      5,
+      24
+     ],
+     "original": "4111.1111.1111",
+     "site": null,
+     "spread": "4111.1111.1111"
+    }
+   ]
+  },
+  {
+   "name": "digits split by slashes are no card",
+   "input": "Batch 4111/1111/1111/1111 posted",
    "detections": []
   }
  ],
@@ -10228,6 +10378,16 @@
     {
      "kind": "CARD",
      "original": "4111 1111 1111"
+    }
+   ]
+  },
+  {
+   "name": "a card in the cell after another card: only the last four of the last stay",
+   "html": "<table><tr><td>3782 822463 10005</td><td>3566 0020 2036 0505</td></tr></table>",
+   "detections": [
+    {
+     "kind": "CARD",
+     "original": "3782 822463 10005 3566 0020 2036"
     }
    ]
   }

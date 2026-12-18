@@ -382,12 +382,12 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if !kinds.contains(code.kind) || !kinds.contains(password.kind) || code.kind == siteKind || password.kind == siteKind || code.kind == password.kind
             || code.kind == literalKind || password.kind == literalKind { return "detection kinds" }
         if !kinds.contains(card.kind) || [siteKind, literalKind, code.kind, password.kind].contains(card.kind) { return "detection kinds" }
-        // A separator that is a digit would join every run; a gap of none would join two groups into one.
+        // A separator that is a digit would join every run. The Luhn check reads each digit as its distance from `0`,
+        // so the digits must be ASCII's.
         if card.separators.isEmpty || card.separators.unicodeScalars.contains(where: { $0.value > 0xFFFF })
-            || !Set(card.separators).isDisjoint(with: Set(code.digits)) { return "card characters" }
+            || !Set(card.separators).isDisjoint(with: Set(code.digits)) || !Set(code.digits).isSubset(of: Set("0123456789")) { return "card characters" }
         if card.gapMaximum < 1 || card.groupDigitsMinimum < 1 || card.digitsMinimum < card.groupDigitsMinimum
-            || card.digitsMaximum < card.digitsMinimum || card.keptDigits < 0 || card.keptDigits >= card.digitsMinimum
-            || card.digitsMaximum > Int(Int32.max) { return "card lengths" }
+            || card.digitsMaximum < card.digitsMinimum || card.keptDigits < 0 || card.keptDigits >= card.digitsMinimum { return "card lengths" }
         // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
         let unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
                         code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation]
@@ -453,7 +453,8 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     }
 
     /// How far back from an unheld end a cut keeps its edge: the larger of the code cue window and the longest
-    /// password, so a value or its cue that runs past the end is never cut to a fragment or sent without its cue.
+    /// password, so a value or its cue that runs past the end is never cut to a fragment or sent without its cue. A
+    /// card number (at most `card.digitsMaximum` digits and its gaps) is far shorter than either.
     var unheldEndLookAhead: Int { max(detection.code.cueWindow, detection.password.maximumLength) }
 
     /// Whether every range is two scalar values in order, none of them a surrogate.
