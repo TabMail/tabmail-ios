@@ -74,6 +74,20 @@ struct BulletHiddenValuesTests {
         #expect(engine.state(.kb).hidden.isEmpty)
     }
 
+    @Test("A value standing whole only inside a longer listed value is kept")
+    func valueInsideALongerValueIsKept() {
+        let device = DeviceDefaults()
+        defer { device.dispose() }
+        let long = PrivacyHiddenValue(kind: "CODE", value: "482193-77")
+        let short = PrivacyHiddenValue(kind: "CODE", value: "482193")
+        let a = Bullet(section: "", text: "Ref 482193-77", name: "ffff0000ffff0001", n: 1)
+        device.storeStates([.kb: ([a], [a.name: 1])], hidden: [.kb: [long, short]])
+        let engine = sync(device)
+        _ = engine.add(.kb, [BulletItem(section: "", text: "Another note")])
+        // One search over both values finds only the longer one where both start; each value is searched on its own.
+        #expect(engine.state(.kb).hidden == [short, long])
+    }
+
     @Test("A user edit that removes a value drops it; a reset empties the set")
     func editAndResetPrune() {
         let device = DeviceDefaults()

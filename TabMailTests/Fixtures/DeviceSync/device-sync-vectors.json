@@ -9266,7 +9266,8 @@
               ]
             ],
             "seen": {
-              "0000000a00000001": 1
+              "0000000a00000001": 1,
+              "0000000a00000002": 1
             },
             "hidden": [
               {
@@ -9296,6 +9297,7 @@
               ]
             ],
             "seen": {
+              "0000000a00000001": 1,
               "0000000a00000002": 1
             },
             "hidden": [
@@ -9787,6 +9789,118 @@
         },
         {
           "op": "expect_quiet"
+        }
+      ]
+    },
+    {
+      "id": "hidden-the-same-on-every-part-merges",
+      "rules": [
+        "DS-HIDDEN",
+        "DS-CHUNK-APPLY"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "devices": [
+        {
+          "id": "A",
+          "init": {
+            "state": {
+              "kb": {
+                "bullets": [],
+                "seen": {}
+              }
+            }
+          }
+        }
+      ],
+      "steps": [
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "Z",
+            "snap": "s1",
+            "part": 1,
+            "parts": 2,
+            "bullets": [
+              [
+                "",
+                "Door code 482193",
+                "0000000a00000001",
+                1
+              ]
+            ],
+            "seen": {
+              "0000000a00000001": 1,
+              "0000000a00000002": 1
+            },
+            "hidden": [
+              {
+                "kind": "CODE",
+                "value": "482193"
+              }
+            ]
+          }
+        },
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "Z",
+            "snap": "s1",
+            "part": 2,
+            "parts": 2,
+            "bullets": [
+              [
+                "",
+                "Gate code 771234",
+                "0000000a00000002",
+                1
+              ]
+            ],
+            "seen": {
+              "0000000a00000001": 1,
+              "0000000a00000002": 1
+            },
+            "hidden": [
+              {
+                "kind": "CODE",
+                "value": "482193"
+              }
+            ]
+          }
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Door code 482193",
+              "0000000a00000001",
+              1
+            ],
+            [
+              "",
+              "Gate code 771234",
+              "0000000a00000002",
+              1
+            ]
+          ],
+          "hidden": [
+            {
+              "kind": "CODE",
+              "value": "482193"
+            }
+          ]
         }
       ]
     }
