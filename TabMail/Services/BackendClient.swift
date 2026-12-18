@@ -913,7 +913,7 @@ extension BackendClient {
     func sendCompletions(_ request: CompletionsRequest, privacy: PrivacyExchange?) async throws -> CompletionsResponse {
         await llmSemaphore.acquire()
         defer { llmSemaphore.release() }
-        return try await sendCompletionsInternal(request, privacy: privacy)
+        return try await sendCompletionsInternal(request, privacy: privacy).response
     }
 
     /// Direct variant — bypasses the LLM semaphore. Use for user-initiated calls
@@ -921,12 +921,18 @@ extension BackendClient {
     /// `longTimeout` opts into the maintenance-class resource cap (see llmLongOpSession)
     /// for calls that legitimately run for minutes (manual action-rules compaction).
     func sendCompletionsDirect(_ request: CompletionsRequest, longTimeout: Bool = false, privacy: PrivacyExchange?) async throws -> CompletionsResponse {
-        return try await sendCompletionsInternal(request, longTimeout: longTimeout, privacy: privacy)
+        return try await sendCompletionsInternal(request, longTimeout: longTimeout, privacy: privacy).response
+    }
+
+    /// `sendCompletionsDirect`, also giving what the request sent (nil when it was not filtered): a caller that stores
+    /// text from the answer lists the values the request hid in it (`PrivacyExchange.hiddenValues`).
+    func sendCompletionsDirectWithSent(_ request: CompletionsRequest, privacy: PrivacyExchange) async throws -> (response: CompletionsResponse, sent: PrivacyExchange.Sent?) {
+        try await sendCompletionsInternal(request, privacy: privacy)
     }
 
     /// Shared implementation for both semaphore-gated and direct completions calls.
     /// Uses incremental SSE reader with heartbeat watchdog for stall detection.
-    private func sendCompletionsInternal(_ request: CompletionsRequest, longTimeout: Bool = false, privacy: PrivacyExchange?) async throws -> CompletionsResponse {
+    private func sendCompletionsInternal(_ request: CompletionsRequest, longTimeout: Bool = false, privacy: PrivacyExchange?) async throws -> (response: CompletionsResponse, sent: PrivacyExchange.Sent?) {
         try checkForbiddenBackoff()
 
         let (urlRequest, body, sent) = try await makeCompletionsRequest(request, privacy: privacy)
@@ -950,7 +956,7 @@ extension BackendClient {
                 BackgroundSyncLogger.logDebug("[BackendClient] FULL assistant: \(assistant)")
             }
             #endif
-            return response
+            return (response, sent)
         } catch let error as PrivacyFilterError {
             throw error
         } catch {

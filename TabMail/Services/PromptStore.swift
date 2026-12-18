@@ -173,20 +173,22 @@ struct PromptAccess {
         return store.commitEdit(capture, text: text)
     }
 
-    /// DS-AI step 3: as `commitEdit`, refused with nothing written when the counter moved since the read.
-    func commitAIEdit(_ capture: PromptCapture, text: String) throws -> PromptEditOutcome {
+    /// DS-AI step 3: as `commitEdit`, refused with nothing written when the counter moved since the read. `adding`:
+    /// the values the AI request hid in `text`, added to the field's hidden values even when the text is unchanged.
+    func commitAIEdit(_ capture: PromptCapture, text: String, adding: [PrivacyHiddenValue] = []) throws -> PromptEditOutcome {
         try check()
         try hold.requireUnchanged(since: capture.counter)
-        return store.commitEdit(capture, text: text)
+        return store.commitEdit(capture, text: text, hidden: adding)
     }
 
     /// One read-change-save of `field`'s text: `transform` gets the text as it is now and returns the new
-    /// one, or nil to leave it.
-    func editText(_ field: BulletField, _ transform: (String) -> String?) throws -> PromptEditOutcome {
+    /// one, or nil to leave it. `adding`: the values the AI request hid in what the transform writes, added only
+    /// when the text changes (a duplicate tool write is no change and adds nothing).
+    func editText(_ field: BulletField, adding: [PrivacyHiddenValue] = [], _ transform: (String) -> String?) throws -> PromptEditOutcome {
         try check()
         guard let capture = store.readForEdit(field, counter: hold.counter) else { return .unsaved }
         guard let updated = transform(capture.text) else { return .unchanged }
-        return store.commitEdit(capture, text: updated)
+        return store.commitEdit(capture, text: updated, hidden: Bullets.same(updated, capture.text) ? [] : adding)
     }
 
     func addBullet(_ text: String, to section: PromptSection) throws -> PromptEditOutcome {
@@ -515,8 +517,8 @@ final class PromptStore {
 
     /// An AI writer's write (DS-AI step 3), in a second brief hold: refused with nothing written when the
     /// counter moved since `readBeforeAI`. The result is then dropped.
-    func writeAfterRead(_ capture: PromptCapture, text: String, _ label: String) async -> PromptEditOutcome {
-        await edit(label) { try $0.commitAIEdit(capture, text: text) }
+    func writeAfterRead(_ capture: PromptCapture, text: String, adding: [PrivacyHiddenValue] = [], _ label: String) async -> PromptEditOutcome {
+        await edit(label) { try $0.commitAIEdit(capture, text: text, adding: adding) }
     }
 
     /// A refusal as an edit's outcome.
@@ -552,13 +554,14 @@ final class PromptStore {
     }
 
     /// Saves `text` as the captured field's new text (DS-CAPTURE). Device Sync sends it.
-    fileprivate func commitEdit(_ capture: PromptCapture, text: String) -> PromptEditOutcome {
+    /// The demo's texts keep no hidden values: they are the demo's own, never a request's answer about real mail.
+    fileprivate func commitEdit(_ capture: PromptCapture, text: String, hidden: [PrivacyHiddenValue] = []) -> PromptEditOutcome {
         if DemoModeStore.isDemoActive {
             guard !Bullets.same(text, raw(capture.field)) else { return .unchanged }
             setDemoText(capture.field, text)
             return .saved
         }
-        return Self.outcome(bullets.commitEdit(capture.field, captured: capture.labels, text: text))
+        return Self.outcome(bullets.commitEdit(capture.field, captured: capture.labels, text: text, hidden: hidden))
     }
 
     /// What Settings says when a line holds a section-header mark or the END marker.

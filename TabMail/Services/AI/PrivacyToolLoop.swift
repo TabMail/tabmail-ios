@@ -78,13 +78,15 @@ struct PrivacyLoopScope: Sendable {
     }
 }
 
-/// What a filtered tool loop gives each tool call of a round, on its `ToolInvocation`: the round's recorder, and the
-/// context and sent texts a request the tool makes filters with (`PrivacyLoopScope.nested`).
+/// What a filtered tool loop gives each tool call of a round, on its `ToolInvocation`: the round's recorder, the
+/// context and sent texts a request the tool makes filters with (`PrivacyLoopScope.nested`), and the values the chain
+/// hid that stand whole in given texts (`PrivacyToolLoop.hiddenValues`), for a tool that stores what the model wrote.
 struct PrivacyRoundScope: Sendable {
     let recorder: PrivacyToolRound
     let engine: PrivacyExchange.Engine
     let context: PrivacyFilterContext
     let sent: [String]
+    let hiddenValues: @Sendable (_ stored: [String]) -> [PrivacyHiddenValue]
 }
 
 /// One tool-loop request chain's filter and restore: a chat turn, a reply or compose edit job, a compose text request.
@@ -243,7 +245,8 @@ final class PrivacyToolLoop: Sendable {
     func roundScope(_ recorder: PrivacyToolRound) -> PrivacyRoundScope {
         state.withLock { state in
             PrivacyRoundScope(recorder: recorder, engine: scope.engine, context: state.context,
-                              sent: scope.outer + (state.chain?.chain.sent ?? []))
+                              sent: scope.outer + (state.chain?.chain.sent ?? []),
+                              hiddenValues: { [self] in hiddenValues(stored: $0) })
         }
     }
 

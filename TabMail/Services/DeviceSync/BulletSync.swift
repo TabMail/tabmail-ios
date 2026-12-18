@@ -43,12 +43,14 @@ enum BulletOutgoing: Equatable, Sendable {
 }
 
 /// One field's change in a DS-CAPTURE commit: `result` the operation's bullets for what it captured,
-/// and `skeleton` the field's new skeleton lines when the operation edited them.
+/// `skeleton` the field's new skeleton lines when the operation edited them, and `hidden` the values an AI
+/// request's filter hid in what the operation wrote, added to the field's set (the commit keeps those that stand).
 struct BulletChange: Sendable {
     var field: BulletField
     var captured: [Bullet]
     var result: [BulletItem]
     var skeleton: FieldSkeleton?
+    var hidden: [PrivacyHiddenValue] = []
 }
 
 /// One device's Device Sync of its labelled bullets: the local operations, each one read-change-save
@@ -156,6 +158,7 @@ final class BulletSync {
                     next.head = skeleton.head
                     next.tail = skeleton.tail
                 }
+                next.hidden += change.hidden
                 return next
             })
         }, kind: .edit)

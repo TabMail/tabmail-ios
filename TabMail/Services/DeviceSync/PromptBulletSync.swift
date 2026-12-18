@@ -252,10 +252,12 @@ final class PromptBulletSync {
     }
 
     /// Saves `text` as `field`'s new text, deleting only the `captured` labels whose text it lacks
-    /// (DS-CAPTURE).
+    /// (DS-CAPTURE), and adds `hidden` to the field's hidden values.
     @discardableResult
-    func commitEdit(_ field: BulletField, captured: [Bullet], text: String) -> BulletCommitResult {
-        commit(engine.commitCapture([change(field, captured: captured, text: text)]))
+    func commitEdit(_ field: BulletField, captured: [Bullet], text: String, hidden: [PrivacyHiddenValue] = []) -> BulletCommitResult {
+        var change = change(field, captured: captured, text: text)
+        change.hidden = hidden
+        return commit(engine.commitCapture([change]))
     }
 
     /// DS-ADD of `items`.

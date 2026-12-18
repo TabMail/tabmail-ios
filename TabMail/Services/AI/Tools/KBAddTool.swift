@@ -12,6 +12,16 @@ struct KBAddTool: AgentTool, Sendable {
     let name = "kb_add"
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await write(arguments, hidden: { _ in [] })
+    }
+
+    /// In a filtered tool loop the written bullet keeps the values the chain hid in it, so a later request that sends
+    /// the knowledge base hides them again.
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+        try await write(arguments, hidden: invocation.privacyRound?.hiddenValues ?? { _ in [] })
+    }
+
+    private func write(_ arguments: [String: JSONValue], hidden: ([String]) -> [PrivacyHiddenValue]) async throws -> String {
         // The call belongs to the mode it started in (DS-DEMO): the demo-switch count is taken before anything
         // awaits and the prompt store compares it when the call's turn comes.
         let entered = PromptStore.switchesSeen
@@ -31,13 +41,14 @@ struct KBAddTool: AgentTool, Sendable {
         // Prefix with [Pinned] since kb_add is for explicit user requests (matching TB)
         let pinned = statement.hasPrefix("[Pinned]") ? statement : "[Pinned] \(statement)"
         let patchText = "ADD\n\(pinned)"
+        let adding = hidden([pinned])
 
         // One read-change-save of the KB through the prompt store (DS-CAPTURE); the commit sends it
         // (Device Sync).
         let edit = await { @MainActor () async -> KBToolEdit in
             var patched = false
             let outcome = await PromptStore.shared.edit("kb_add tool", entered: entered) { hold in
-                try hold.editText(.kb) { current in
+                try hold.editText(.kb, adding: adding) { current in
                     guard let updated = KBPatchApplier.applyKBPatch(content: current, patchText: patchText) else { return nil }
                     patched = true
                     return updated

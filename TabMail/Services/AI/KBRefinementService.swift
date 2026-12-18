@@ -97,7 +97,8 @@ actor KBRefinementService {
         // Send to backend (BackendClient.sendCompletions has its own 120s timeout)
         let startTime = Date()
         do {
-            let response = try await backendClient.sendCompletionsDirect(request, privacy: try PrivacyExchange.fresh(.text))
+            let privacy = try PrivacyExchange.fresh(.text)
+            let (response, sent) = try await backendClient.sendCompletionsDirectWithSent(request, privacy: privacy)
 
             let duration = Date().timeIntervalSince(startTime)
             BackgroundSyncLogger.logDebug("[KBRefine] Backend responded in \(String(format: "%.1f", duration))s")
@@ -117,7 +118,9 @@ actor KBRefinementService {
             // mode started or ended (DS-DEMO): the refine result is expendable. A saved write sends it
             // (Device Sync) and updates rawKB, which re-parses reminders via .onChange(of: rawKB) in
             // DynamicIslandChat.
-            let outcome = await PromptStore.shared.writeAfterRead(capture, text: refinedKB, "KB refine")
+            // The values the request hid that stand in the refined KB stay hidden in later requests that send it.
+            let adding = sent.map { privacy.hiddenValues(stored: [refinedKB], sent: $0) } ?? []
+            let outcome = await PromptStore.shared.writeAfterRead(capture, text: refinedKB, adding: adding, "KB refine")
 
             BackgroundSyncLogger.logDebug("[KBRefine] KB refinement complete (\(outcome))")
         } catch {
