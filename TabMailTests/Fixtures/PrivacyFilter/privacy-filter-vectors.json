@@ -10941,6 +10941,31 @@
      "spread": "\u002d----BEGIN PRIVATE KEY\u002d----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIB"
     }
    ]
+  },
+  {
+   "name": "an address with no password before its host's at sign is not taken",
+   "input": "Reach ftp://files.example.com jane@example.com",
+   "detections": []
+  },
+  {
+   "name": "an unsigned two-part JSON web token before a word ends at the space",
+   "input": "Session ey\u004ahbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0 now",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      8,
+      56
+     ],
+     "evidence": [
+      8,
+      56
+     ],
+     "original": "ey\u004ahbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+     "site": null,
+     "spread": "ey\u004ahbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+    }
+   ]
   }
  ],
  "htmlDetection": [
