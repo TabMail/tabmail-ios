@@ -130,7 +130,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     }
 
     /// Full card numbers: groups of digits (the code's `digits`) joined by short gaps, passing the Luhn check, hidden
-    /// but for their last digits.
+    /// whole.
     struct Card: Decodable, Equatable {
         let kind: String
         /// What may stand between two groups of a number: spaces, dashes, a dot, a table's cell border.
