@@ -16125,6 +16125,21 @@
     "Hello there."
    ],
    "hidden": []
+  },
+  {
+   "name": "a value holding a character detection reads through is listed as written",
+   "texts": [
+    "Your verification code is 48\u200b2193."
+   ],
+   "stored": [
+    "Use 48\u200b2193 today."
+   ],
+   "hidden": [
+    {
+     "kind": "CODE",
+     "value": "48\u200b2193"
+    }
+   ]
   }
  ],
  "seeds": [
@@ -16694,23 +16709,23 @@
    "contextEntries": 1
   },
   {
-   "name": "the year rule is for codes only: a phone seed holding a year is hidden",
+   "name": "the year rule is for codes only: a password seed holding a year is hidden",
    "texts": [
-    "Call 555-2026 today."
+    "Try ab2026cd now."
    ],
    "seeded": [
     {
-     "kind": "PHONE",
-     "value": "555-2026"
+     "kind": "PASSWORD",
+     "value": "ab2026cd"
     }
    ],
    "filtered": [
-    "Call {1} today."
+    "Try {1} now."
    ],
    "written": [
     {
-     "kind": "PHONE",
-     "original": "555-2026",
+     "kind": "PASSWORD",
+     "original": "ab2026cd",
      "site": null
     }
    ],
@@ -16735,6 +16750,52 @@
     "See https://example.com/page?ref=%3482193 today"
    ],
    "contextEntries": 0
+  },
+  {
+   "name": "a seed holding a character detection reads through is matched as read",
+   "texts": [
+    "Use 48\u200b2193 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "48\u200b2193"
+    }
+   ],
+   "filtered": [
+    "Use {1} now."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "48\u200b2193",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seed is hidden where the text holds it with a character detection reads through",
+   "texts": [
+    "Use 48\u200b2193 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Use {1} now."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
   }
  ],
  "hiddenListEncoding": [

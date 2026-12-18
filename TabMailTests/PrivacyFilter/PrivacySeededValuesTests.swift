@@ -66,6 +66,30 @@ struct PrivacySeededValuesTests {
         #expect(recorder.seeded == [Self.code])
     }
 
+    /// The round seeds what every call that returned recorded.
+    @Test func everyCallsSeedsAreKept() throws {
+        let recorder = PrivacyToolRound(config: try PrivacyFilterConfigTests.bundledConfig())
+        let other = PrivacyHiddenValue(kind: "CODE", value: "739104")
+        recorder.seed([other])
+        recorder.seed([Self.code])
+        #expect(recorder.seeded == [Self.code, other])
+    }
+
+    /// A later round whose tool output holds a cut seeds its assembled texts with what the chain sent before: a seed the
+    /// chain already sent is dropped and the round goes on, and the other seed is hidden.
+    @Test func aRoundWithACutDropsASeedTheChainAlreadySent() throws {
+        let (config, filter) = try PrivacyFilterChainTests.engine()
+        let context = PrivacyFilterContext(config: config)
+        var chain = try PrivacyFilterChain(filter: filter, context: context, parts: [.text("Earlier: 739104 was sent.")])
+        let round = try chain.round(toolParts: [.pieces([.text("Summary: 739104 and 482193. Body: "),
+                                                         .cut("Nothing to hide in this part of the body.", limit: 20, keepingEnd: false)])],
+                                    seeded: [PrivacyHiddenValue(kind: "CODE", value: "739104"), Self.code])
+        try #require(round.outputs.count == 1)
+        #expect(!round.outputs[0].contains("482193"))
+        #expect(chain.sent.count == 2)
+        try chain.check()
+    }
+
     /// An empty list records nothing and draws no index.
     @Test func anEmptySeedRecordsNothing() throws {
         let recorder = PrivacyToolRound(config: try PrivacyFilterConfigTests.bundledConfig())
@@ -79,6 +103,7 @@ struct PrivacySeededValuesTests {
     @Test func anExchangeSeedsItsRequestAndListsWhatItStores() throws {
         let exchange = try PrivacyExchange.fresh(.text, seeded: [Self.code])
         let (texts, sent) = try exchange.filter(texts: ["Earlier summary: use 482193 to sign in."])
+        try #require(texts.count == 1)
         #expect(!texts[0].contains("482193"))
         #expect(sent.flagged)
         let placeholder = try #require(sent.carried.placeholders.first)
@@ -120,6 +145,7 @@ struct PrivacySeededValuesTests {
         let round = try chain.round(toolOutputs: ["Summary: use 482193 now, then 739104."],
                                     seeded: [Self.code, PrivacyHiddenValue(kind: "CODE", value: "739104")])
         #expect(chain.sent.count == 2)
+        try #require(round.outputs.count == 1)
         #expect(!round.outputs[0].contains("739104"), "a seed the chain did not send is hidden")
         try chain.check()
     }
