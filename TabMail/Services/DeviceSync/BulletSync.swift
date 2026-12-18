@@ -83,6 +83,7 @@ final class BulletSync {
         var snap: String
         var parts: Int
         var seen: [String: Int]
+        var hidden: [PrivacyHiddenValue]
         var received: [Int: String] = [:]
         var bullets: [Int: [Bullet]] = [:]
     }
@@ -233,15 +234,17 @@ final class BulletSync {
         case .success(let valid): bullets = valid
         }
         guard let seen = Self.validSeen(message["seen"]) else { return refuse("seen") }
+        // Optional: a message without it (a released sender) adds no hidden value.
+        let hidden = BulletJSON.hidden(message["hidden"])
 
-        var buffer = buffers[key] ?? Buffer(snap: snap, parts: parts, seen: seen)
+        var buffer = buffers[key] ?? Buffer(snap: snap, parts: parts, seen: seen, hidden: hidden)
         // A part of another snapshot from the same sender for the field replaces what was buffered.
         if buffers[key] == nil || !Bullets.same(buffer.snap, snap) {
-            buffer = Buffer(snap: snap, parts: parts, seen: seen)
+            buffer = Buffer(snap: snap, parts: parts, seen: seen, hidden: hidden)
         }
         let content = BulletJSON.tuples(bullets)
         // R5: parts that disagree drop the snapshot; an identical duplicate part is ignored.
-        if buffer.parts != parts || buffer.seen != seen || (buffer.received[part].map { !Bullets.same($0, content) } ?? false) {
+        if buffer.parts != parts || buffer.seen != seen || buffer.hidden != hidden || (buffer.received[part].map { !Bullets.same($0, content) } ?? false) {
             buffers[key] = nil
             return invalid(field.rawValue, "part")
         }
@@ -254,7 +257,7 @@ final class BulletSync {
         buffers[key] = nil
         var all: [Bullet] = []
         for index in 1...parts { all.append(contentsOf: buffer.bullets[index] ?? []) }
-        return mergeSnapshot(field, bullets: all, seen: seen)
+        return mergeSnapshot(field, bullets: all, seen: seen, hidden: hidden)
     }
 
     /// What to send for `field` now (DS-WIRE, DS-SEEN-OUT, DS-CHUNK).
@@ -270,9 +273,20 @@ final class BulletSync {
         }
         let seen = names.compactMap { name in state.seen[name].map { (name: name, n: $0) } }
         let snap = options.newID()
+        // The hidden values go on every part. When they would make a part over the relay's budget the field is sent
+        // without them: the bullets still sync.
+        if !state.hidden.isEmpty, case .messages(let messages) = parts(field, state, seen: seen, snap: snap, hidden: state.hidden, report: false) {
+            return .messages(messages)
+        }
+        return parts(field, state, seen: seen, snap: snap, hidden: [], report: true)
+    }
+
+    /// `state` cut into the parts the relay's budget allows (DS-CHUNK), each with `seen` and `hidden`; `report` logs
+    /// an oversize field.
+    private func parts(_ field: BulletField, _ state: FieldState, seen: [(name: String, n: Int)], snap: String, hidden: [PrivacyHiddenValue], report: Bool) -> BulletOutgoing {
         let budget = options.budget()
         func message(_ part: Int, _ parts: Int, _ bullets: [Bullet]) -> String {
-            BulletJSON.message(field: field, sender: sender, snap: snap, part: part, parts: parts, bullets: bullets, seen: seen)
+            BulletJSON.message(field: field, sender: sender, snap: snap, part: part, parts: parts, bullets: bullets, seen: seen, hidden: hidden)
         }
         let whole = message(1, 1, state.bullets)
         if BulletJSON.byteLength(whole) <= budget { return .messages([whole]) }
@@ -282,7 +296,7 @@ final class BulletSync {
         // The seen list alone can make the envelope too big for the relay (a field with no live bullet left
         // sends one empty group): nothing is sent, as when one bullet is too big.
         if envelope > budget {
-            options.error("DeviceSync: \(field.rawValue) not sent: the message with no bullet is \(envelope) bytes, over the relay's \(budget)")
+            if report { options.error("DeviceSync: \(field.rawValue) not sent: the message with no bullet is \(envelope) bytes, over the relay's \(budget)") }
             return .oversize(bytes: envelope, budget: budget)
         }
         var groups: [[Bullet]] = []
@@ -291,7 +305,7 @@ final class BulletSync {
         for bullet in state.bullets {
             let bytes = BulletJSON.byteLength(BulletJSON.tuple(bullet))
             if envelope + bytes > budget {
-                options.error("DeviceSync: \(field.rawValue) not sent: one bullet makes a \(envelope + bytes)-byte message, over the relay's \(budget)")
+                if report { options.error("DeviceSync: \(field.rawValue) not sent: one bullet makes a \(envelope + bytes)-byte message, over the relay's \(budget)") }
                 return .oversize(bytes: envelope + bytes, budget: budget)
             }
             let added = group.isEmpty ? bytes : bytes + 1
@@ -307,7 +321,7 @@ final class BulletSync {
         return .messages(groups.enumerated().map { message($0.offset + 1, groups.count, $0.element) })
     }
 
-    private func mergeSnapshot(_ field: BulletField, bullets: [Bullet], seen: [String: Int]) -> BulletReceiveResult {
+    private func mergeSnapshot(_ field: BulletField, bullets: [Bullet], seen: [String: Int], hidden: [PrivacyHiddenValue]) -> BulletReceiveResult {
         // Nothing is merged into an upgrade not saved yet: the upgrade commits all its fields at once.
         if !upgraded().isEmpty { return .unsaved(field) }
         let local = stored(field)
@@ -315,7 +329,11 @@ final class BulletSync {
         case .conflict(let name, let n):
             options.error("DeviceSync: \(field.rawValue) refused: label \(name)/\(n) holds another text or section")
             return .conflict(field)
-        case .merged(let state, let differed):
+        case .merged(var state, let differed):
+            // Both devices' hidden values, kept where they stand in the merged text. They never cause an answer
+            // (`send` is the bullets' difference alone), so two devices that prune differently cannot loop.
+            state.hidden = local.hidden + hidden
+            state = Bullets.pruned(field, state)
             let changed = !Bullets.sameState(local, state)
             if changed, !write([field: state], kind: .sync) { return .unsaved(field) }
             var names: [String] = []
@@ -360,7 +378,7 @@ final class BulletSync {
         var states: [BulletField: FieldState] = [:]
         for (field, change) in changes {
             let before = states[field] ?? stored(field)
-            let after = change(before)
+            let after = Bullets.pruned(field, change(before))
             if !Bullets.sameState(before, after) { states[field] = after }
         }
         let fields = BulletField.allCases.filter { states[$0] != nil }
