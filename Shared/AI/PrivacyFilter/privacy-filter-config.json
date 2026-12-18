@@ -110,7 +110,7 @@
     },
     "password": {
       "kind": "PASSWORD",
-      "labels": ["password", "passcode", "temporary password", "initial password", "mot de passe temporaire", "mot de passe provisoire", "contraseña temporal", "contraseña provisional", "password temporanea", "password provvisoria", "senha temporária", "senha provisória", "hasło tymczasowe", "Initialpasswort", "Startpasswort", "parolanız", "jelszava", "jelszavad", "passordet ditt", "root password", "admin password", "login password", "passwd", "pwd", "pass", "PW", "passphrase", "token", "secret", "secret key", "secret_key", "secret-key", "secretkey", "api key", "api_key", "api-key", "apikey", "access key", "access_key", "access-key", "accesskey", "private key", "private_key", "private-key", "privatekey", "credential", "credentials", "Passwort", "Kennwort", "mot de passe", "contraseña", "clave", "clave temporal", "clave provisional", "senha", "wachtwoord", "lösenord", "lösenordet", "adgangskode", "adgangskoden", "passord", "passordet", "salasana", "salasanasi", "hasło", "heslo", "jelszó", "parola", "şifre", "şifreniz", "şifren", "ŞİFRE", "ŞİFRENİZ", "PAROLANIZ", "пароль", "パスワード", "パスコード", "密码", "密碼", "비밀번호"],
+      "labels": ["password", "passcode", "temporary password", "initial password", "mot de passe temporaire", "mot de passe provisoire", "contraseña temporal", "contraseña provisional", "password temporanea", "password provvisoria", "senha temporária", "senha provisória", "hasło tymczasowe", "Initialpasswort", "Startpasswort", "parolanız", "jelszava", "jelszavad", "passordet ditt", "root password", "admin password", "login password", "passwd", "pwd", "pass", "PW", "passphrase", "token", "secret", "secret key", "secret_key", "secret-key", "secretkey", "api key", "api_key", "api-key", "apikey", "access key", "access_key", "access-key", "accesskey", "private key", "private_key", "private-key", "privatekey", "credential", "credentials", "setup key", "recovery key", "backup key", "Passwort", "Kennwort", "mot de passe", "contraseña", "clave", "clave temporal", "clave provisional", "senha", "wachtwoord", "lösenord", "lösenordet", "adgangskode", "adgangskoden", "passord", "passordet", "salasana", "salasanasi", "hasło", "heslo", "jelszó", "parola", "şifre", "şifreniz", "şifren", "ŞİFRE", "ŞİFRENİZ", "PAROLANIZ", "пароль", "パスワード", "パスコード", "密码", "密碼", "비밀번호"],
       "separatorOnlyLabels": ["pass", "PW"],
       "separators": ":：=—–",
       "separatorWords": ["is", "was", "to", "ist", "war", "lautet", "est", "es", "é", "luidt", "är", "er", "on", "jest", "je", "è", "este", "は", "是", "为", "為", "는", "은"],
@@ -124,6 +124,37 @@
       "digitWithin": 201,
       "lettersOnlyMinimum": 12,
       "maximumLength": 512
+    },
+    "credential": {
+      "kind": "PASSWORD",
+      "wordCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_",
+      "prefixed": [
+        {"prefixes": ["Bearer"], "ignoreCase": true, "wordEdge": true, "spaces": true, "keepPrefix": true, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~+/=-", "minimum": 16, "exact": false},
+        {"prefixes": ["sk-"], "ignoreCase": false, "wordEdge": true, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-", "minimum": 16, "exact": false},
+        {"prefixes": ["sk_live_", "rk_live_", "pk_live_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},
+        {"prefixes": ["sk_test_", "rk_test_", "pk_test_"], "ignoreCase": false, "wordEdge": true, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},
+        {"prefixes": ["whsec_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},
+        {"prefixes": ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},
+        {"prefixes": ["github_pat_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", "minimum": 16, "exact": false},
+        {"prefixes": ["glpat-"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-", "minimum": 16, "exact": false},
+        {"prefixes": ["AKIA", "ASIA"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", "minimum": 16, "exact": true},
+        {"prefixes": ["AIza"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-", "minimum": 35, "exact": true},
+        {"prefixes": ["xoxa-", "xoxb-", "xoxe-", "xoxp-", "xoxr-", "xoxs-"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-", "minimum": 16, "exact": false},
+        {"prefixes": ["npm_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},
+        {"prefixes": ["hf_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false}
+      ],
+      "jsonWebToken": {"start": "eyJ", "part": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"},
+      "privateKey": {"begin": "-----BEGIN ", "end": "-----END ", "label": "PRIVATE KEY", "close": "-----", "words": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ", "wordsMaximum": 40, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="},
+      "addressPassword": {"start": "://", "schemeCharacters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+.-", "userEnd": ":", "passwordEnd": "@", "stops": "/"}
+    },
+    "recovery": {
+      "kind": "CODE",
+      "cues": ["recovery code", "recovery codes", "backup code", "backup codes", "backup verification code", "backup verification codes"],
+      "window": 400,
+      "characters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+      "joiner": "-",
+      "minimum": 6,
+      "maximum": 32
     },
     "card": {
       "kind": "CARD",

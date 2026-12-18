@@ -199,12 +199,15 @@ struct PrivacyToolSitesTests {
 
     /// The text a stopped read holds, 400,000 units of near-values, as one `.cut` piece with an unheld end, against a
     /// context one entry short of its bound: the filter call stays inside the time and heap budgets.
-    @Test("A hostile page read to the raw cap stays inside the budget")
-    func hostilePageStaysInsideTheBudget() throws {
+    // Code-shaped words; then the credential shapes' scans, each with no value to hide, as the context is full: an
+    // address start every few characters whose password run never ends in an `@`, and key prefixes (one ignoring case)
+    // whose bodies are too short.
+    @Test("A hostile page read to the raw cap stays inside the budget", arguments: ["a09999 ", "a://b:", "Bearer sk-Ab9 "])
+    func hostilePageStaysInsideTheBudget(piece: String) throws {
         let (config, filter) = try PrivacyCutTests.engine()
         let values = (0..<(config.context.maximumEntries - 1)).map { "a" + String(format: "%05d", $0) }
         let context = try PrivacyRequestFilterTests.contextAtTheBound(config, values: values)
-        let text = String(repeating: "a09999 ", count: config.toolSources.webReadMaximumBytes / 7 + 1)
+        let text = String(repeating: piece, count: config.toolSources.webReadMaximumBytes / piece.utf8.count + 1)
         let piece = PrivacyRequestFilter.Piece.cut(text, limit: config.toolSources.webReadMaximumUnits, keepingEnd: false,
                                                    unheldEnd: true)
         let before = HeapPeak.inUse()
@@ -230,6 +233,31 @@ struct PrivacyToolSitesTests {
         #expect(elapsed < budget)
         #expect(grown < 64 * 1024 * 1024, "heap in use grew \(grown) bytes")
         #expect((sent.first?.utf16.count ?? .max) <= config.toolSources.webReadMaximumUnits)
+    }
+
+    /// A page as long as a read can be, made of one run a credential rule keeps measuring, is detected in linear time:
+    /// a key prefix whose body runs on through every later prefix, recovery cues whose windows overlap, key headers
+    /// with one end line after them all, and JSON web token starts back to back. The run becomes a value too long for
+    /// the context, so this times the detector alone.
+    @Test("A page of one long credential-shaped run is read in linear time", arguments: [
+        ("sk-", ""),
+        ("backup codes a1b2c3 ", ""),
+        ("-----BEGIN " + "PRIVATE KEY-----\nAAAA\n", "-----END " + "PRIVATE KEY-----"),
+        ("ey" + "Ja.", ""),
+    ])
+    func longCredentialRunIsLinear(piece: String, tail: String) throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let detector = try PrivacyDetector(config: config)
+        let text = String(repeating: piece, count: config.toolSources.webReadMaximumUnits / piece.utf16.count) + tail
+        var found: [PrivacyDetection] = []
+        let elapsed = ContinuousClock().measure { found = detector.detect(inSentText: text) }
+        #if DEBUG
+        let budget = Duration.seconds(10)
+        #else
+        let budget = Duration.seconds(5)
+        #endif
+        #expect(elapsed < budget)
+        #expect(!found.isEmpty)
     }
 
     // MARK: - email_search: the hit's own row
