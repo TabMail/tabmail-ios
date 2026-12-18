@@ -10856,6 +10856,51 @@
    "name": "a bearer body one short of its minimum before a period is not a key",
    "input": "Use Bearer Xk7mQ2pL9rTz4Wb.",
    "detections": []
+  },
+  {
+   "name": "an address password ends at whitespace, before a later address's at sign",
+   "input": "Use ftp://u:Pq7zLm2x@host now, mail a@b.example",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      12,
+      20
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "Pq7zLm2x",
+     "site": null,
+     "spread": "Pq7zLm2x"
+    }
+   ]
+  },
+  {
+   "name": "an address password ends at a slash, before an at sign in the path",
+   "input": "ftp://u:Pq7zLm2x@host/a@b",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      8,
+      16
+     ],
+     "evidence": [
+      0,
+      17
+     ],
+     "original": "Pq7zLm2x",
+     "site": null,
+     "spread": "Pq7zLm2x"
+    }
+   ]
+  },
+  {
+   "name": "an address with no scheme before its colon and slashes is not taken",
+   "input": "see ://u:Pq7zLm2x@host",
+   "detections": []
   }
  ],
  "htmlDetection": [
