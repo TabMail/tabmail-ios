@@ -48,25 +48,32 @@ struct PrivacyRequestFilter {
     static func withJSONForms(_ searched: [[UInt16]: PrivacyPlaceholder]) -> [[UInt16]: PrivacyPlaceholder] {
         var all = searched
         for (value, placeholder) in searched {
-            let text = String(decoding: value, as: UTF16.self)
-            guard let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
-                  let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { continue }
-            let form = Array(quoted.dropFirst().dropLast().utf16)
-            if form != value, all[form] == nil { all[form] = placeholder }
+            if let form = jsonForm(of: value), all[form] == nil { all[form] = placeholder }
         }
         return all
     }
 
-    func filter(texts: [String], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> Filtered {
-        try filter(texts: texts, scanOnly: scanOnly, context: context) { try drawer.draw(excluding: $0) }
+    /// `value` as a JSON string writes it, without its quotes, slashes as written; nil when that is `value` itself.
+    static func jsonForm(of value: [UInt16]) -> [UInt16]? {
+        let text = String(decoding: value, as: UTF16.self)
+        guard let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
+              let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { return nil }
+        let form = Array(quoted.dropFirst().dropLast().utf16)
+        return form == value ? nil : form
+    }
+
+    /// `seeded` are the values stored beside a text the request sends (`seeding`).
+    func filter(texts: [String], scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = [],
+                context: PrivacyFilterContext) throws -> Filtered {
+        try filter(texts: texts, scanOnly: scanOnly, seeded: seeded, context: context) { try drawer.draw(excluding: $0) }
     }
 
     /// `draw` issues a tag not in the given set; tests inject a seeded one.
-    func filter(texts: [String], scanOnly: [String], context: PrivacyFilterContext,
+    func filter(texts: [String], scanOnly: [String], seeded: [PrivacyHiddenValue] = [], context: PrivacyFilterContext,
                 draw: (Set<String>) throws -> String) throws -> Filtered {
         // Detection reads no map, so it runs before the context is locked. Everything after it (the placeholders, the
         // search and the rewrite) runs under the lock, so a caller stays off the main actor.
-        let prepared = prepare(texts: texts, scanOnly: scanOnly)
+        let prepared = seeding(prepare(texts: texts, scanOnly: scanOnly), with: seeded, sentBefore: [])
         return try context.transaction { map in try rewrite(prepared, map: &map, draw: draw).filtered }
     }
 

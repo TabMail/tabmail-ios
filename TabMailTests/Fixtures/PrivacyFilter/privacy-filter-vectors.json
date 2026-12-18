@@ -16039,5 +16039,848 @@
    "restored": "{\"body\": \"Open https://login.example.com/magic?token=7f3a9c2e11\"}",
    "forwarded": "{}"
   }
+ ],
+ "hiddenValues": [
+  {
+   "name": "a code the stored answer repeats is listed; one that stood only in the email is not",
+   "texts": [
+    "Your verification code is 482193. Backup code 739104."
+   ],
+   "stored": [
+    "Use 482193 to sign in."
+   ],
+   "hidden": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a hidden link the stored answer repeats is listed as written",
+   "texts": [
+    "Reset here: https://example.com/reset?token=a1b2c3d4e5f6"
+   ],
+   "stored": [
+    "Reset at https://example.com/reset?token=a1b2c3d4e5f6 today."
+   ],
+   "hidden": [
+    {
+     "kind": "LINK",
+     "value": "https://example.com/reset?token=a1b2c3d4e5f6"
+    }
+   ]
+  },
+  {
+   "name": "every stored text is read, and each value is listed once",
+   "texts": [
+    "Your verification code is 482193. Your password: Tr0ub4dor&3x"
+   ],
+   "stored": [
+    "Code 482193.",
+    "Password Tr0ub4dor&3x, code 482193."
+   ],
+   "hidden": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    },
+    {
+     "kind": "PASSWORD",
+     "value": "Tr0ub4dor&3x"
+    }
+   ]
+  },
+  {
+   "name": "a placeholder-shaped literal is not a value and is not listed",
+   "texts": [
+    "Keep [CODE_h318h] as written. Your verification code is 482193."
+   ],
+   "stored": [
+    "Kept [CODE_h318h] and 482193."
+   ],
+   "hidden": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a value inside a longer word of the stored text is not listed",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "stored": [
+    "Reference A482193 only."
+   ],
+   "hidden": []
+  },
+  {
+   "name": "a request that carried nothing lists nothing",
+   "texts": [
+    "Hello there."
+   ],
+   "stored": [
+    "Hello there."
+   ],
+   "hidden": []
+  }
+ ],
+ "seeds": [
+  {
+   "name": "a seeded code is hidden with no cue",
+   "texts": [
+    "Summary: use 482193 to sign in."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Summary: use {1} to sign in."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seed is hidden in every text that holds it",
+   "texts": [
+    "Summary: use 482193.",
+    "Reminder: 482193 expires soon."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Summary: use {1}.",
+    "Reminder: {1} expires soon."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seed equal to a cued value takes its placeholder",
+   "texts": [
+    "Your verification code is 482193.",
+    "Use 482193."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Your verification code is {1}.",
+    "Use {1}."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seed that stands in no text leaves nothing in the context",
+   "texts": [
+    "Nothing to hide here."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "739104"
+    }
+   ],
+   "filtered": [
+    "Nothing to hide here."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a seed inside a longer word does not stand whole and leaves nothing",
+   "texts": [
+    "Reference A482193 only."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Reference A482193 only."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a seed inside a kept link hides the whole link",
+   "texts": [
+    "See https://example.com/page?ref=482193 today"
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "See {1} today"
+   ],
+   "written": [
+    {
+     "kind": "LINK",
+     "original": "https://example.com/page?ref=482193",
+     "site": "example.com"
+    }
+   ],
+   "contextEntries": 2
+  },
+  {
+   "name": "a seeded link is hidden whole, with the site derived from it",
+   "texts": [
+    "See https://example.com/help/getting-started for details."
+   ],
+   "seeded": [
+    {
+     "kind": "LINK",
+     "value": "https://example.com/help/getting-started"
+    }
+   ],
+   "filtered": [
+    "See {1} for details."
+   ],
+   "written": [
+    {
+     "kind": "LINK",
+     "original": "https://example.com/help/getting-started",
+     "site": "example.com"
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seeded link of another kind is hidden whole with no site",
+   "texts": [
+    "Use https://example.com/help/getting-started now."
+   ],
+   "seeded": [
+    {
+     "kind": "PASSWORD",
+     "value": "https://example.com/help/getting-started"
+    }
+   ],
+   "filtered": [
+    "Use {1} now."
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "https://example.com/help/getting-started",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seeded word of the link kind is hidden where it stands",
+   "texts": [
+    "Your ticket AB12CD34 is open."
+   ],
+   "seeded": [
+    {
+     "kind": "LINK",
+     "value": "AB12CD34"
+    }
+   ],
+   "filtered": [
+    "Your ticket {1} is open."
+   ],
+   "written": [
+    {
+     "kind": "LINK",
+     "original": "AB12CD34",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seed written in a JSON text is hidden in its JSON form",
+   "texts": [
+    "{\"answer\":\"use pa\\\"ss12word now\"}"
+   ],
+   "seeded": [
+    {
+     "kind": "PASSWORD",
+     "value": "pa\"ss12word"
+    }
+   ],
+   "filtered": [
+    "{\"answer\":\"use {1} now\"}"
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "pa\"ss12word",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seed of a kind the config does not have is dropped",
+   "texts": [
+    "Use 482193 now."
+   ],
+   "seeded": [
+    {
+     "kind": "ZIP",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Use 482193 now."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a seed of the literal kind is dropped",
+   "texts": [
+    "Use 482193 now."
+   ],
+   "seeded": [
+    {
+     "kind": "TEXT",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Use 482193 now."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "an empty seed is dropped",
+   "texts": [
+    "Use it now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": ""
+    }
+   ],
+   "filtered": [
+    "Use it now."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a seed holding a line break is dropped",
+   "texts": [
+    "Use 4821\n93 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "4821\n93"
+    }
+   ],
+   "filtered": [
+    "Use 4821\n93 now."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a code seed shorter than the shortest code is dropped",
+   "texts": [
+    "Use 482 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482"
+    }
+   ],
+   "filtered": [
+    "Use 482 now."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a password seed shorter than the shortest password is dropped",
+   "texts": [
+    "Try ab12c now."
+   ],
+   "seeded": [
+    {
+     "kind": "PASSWORD",
+     "value": "ab12c"
+    }
+   ],
+   "filtered": [
+    "Try ab12c now."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a year is never a code seed",
+   "texts": [
+    "Back in 2026 again."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "2026"
+    }
+   ],
+   "filtered": [
+    "Back in 2026 again."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a code seed holding a year is dropped",
+   "texts": [
+    "Due Q4-2026 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "Q4-2026"
+    }
+   ],
+   "filtered": [
+    "Due Q4-2026 now."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a seed the chain already sent bare is dropped",
+   "texts": [
+    "Use 482193 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Use 482193 now."
+   ],
+   "written": [],
+   "sentBefore": [
+    "Earlier: 482193 was sent."
+   ],
+   "contextEntries": 0
+  },
+  {
+   "name": "a seed the chain did not send bare is hidden",
+   "texts": [
+    "Use 482193 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Use {1} now."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "sentBefore": [
+    "Earlier: nothing to hide."
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seeded link the chain already sent bare is dropped",
+   "texts": [
+    "See https://example.com/help/getting-started now."
+   ],
+   "seeded": [
+    {
+     "kind": "LINK",
+     "value": "https://example.com/help/getting-started"
+    }
+   ],
+   "filtered": [
+    "See https://example.com/help/getting-started now."
+   ],
+   "written": [],
+   "sentBefore": [
+    "Earlier: https://example.com/help/getting-started"
+   ],
+   "contextEntries": 0
+  },
+  {
+   "name": "a seed inside a longer seed the chain sent bare is dropped too",
+   "texts": [
+    "Use 482193 now, ref 482193-77."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    },
+    {
+     "kind": "CODE",
+     "value": "482193-77"
+    }
+   ],
+   "filtered": [
+    "Use 482193 now, ref 482193-77."
+   ],
+   "written": [],
+   "sentBefore": [
+    "Earlier 482193-77."
+   ],
+   "contextEntries": 0
+  },
+  {
+   "name": "a bad seed is dropped and a good one beside it is hidden",
+   "texts": [
+    "Use 482193 and 482 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482"
+    },
+    {
+     "kind": "CODE",
+     "value": "482193"
+    },
+    {
+     "kind": "ZIP",
+     "value": "739104"
+    }
+   ],
+   "filtered": [
+    "Use {1} and 482 now."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "482193",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a code seed of the shortest code's length is hidden",
+   "texts": [
+    "Use 4821 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "4821"
+    }
+   ],
+   "filtered": [
+    "Use {1} now."
+   ],
+   "written": [
+    {
+     "kind": "CODE",
+     "original": "4821",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a password seed of the shortest password's length is hidden",
+   "texts": [
+    "Try ab12cd now."
+   ],
+   "seeded": [
+    {
+     "kind": "PASSWORD",
+     "value": "ab12cd"
+    }
+   ],
+   "filtered": [
+    "Try {1} now."
+   ],
+   "written": [
+    {
+     "kind": "PASSWORD",
+     "original": "ab12cd",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a card seed shorter than the shortest card is dropped",
+   "texts": [
+    "Card 411111111111 on file."
+   ],
+   "seeded": [
+    {
+     "kind": "CARD",
+     "value": "411111111111"
+    }
+   ],
+   "filtered": [
+    "Card 411111111111 on file."
+   ],
+   "written": [],
+   "contextEntries": 0
+  },
+  {
+   "name": "a card seed of the shortest card's length is hidden",
+   "texts": [
+    "Card 4111111111111 on file."
+   ],
+   "seeded": [
+    {
+     "kind": "CARD",
+     "value": "4111111111111"
+    }
+   ],
+   "filtered": [
+    "Card {1} on file."
+   ],
+   "written": [
+    {
+     "kind": "CARD",
+     "original": "4111111111111",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "the year rule is for codes only: a phone seed holding a year is hidden",
+   "texts": [
+    "Call 555-2026 today."
+   ],
+   "seeded": [
+    {
+     "kind": "PHONE",
+     "value": "555-2026"
+    }
+   ],
+   "filtered": [
+    "Call {1} today."
+   ],
+   "written": [
+    {
+     "kind": "PHONE",
+     "original": "555-2026",
+     "site": null
+    }
+   ],
+   "contextEntries": 1
+  },
+  {
+   "name": "a seed the chain sent only inside a link, percent-encoded, is dropped",
+   "texts": [
+    "Use 482193 now."
+   ],
+   "seeded": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    }
+   ],
+   "filtered": [
+    "Use 482193 now."
+   ],
+   "written": [],
+   "sentBefore": [
+    "See https://example.com/page?ref=%3482193 today"
+   ],
+   "contextEntries": 0
+  }
+ ],
+ "hiddenListEncoding": [
+  {
+   "name": "a list is sorted by kind then value, without duplicates",
+   "entries": [
+    {
+     "kind": "PASSWORD",
+     "value": "b2c3d4e5"
+    },
+    {
+     "kind": "CODE",
+     "value": "739104"
+    },
+    {
+     "kind": "CODE",
+     "value": "482193"
+    },
+    {
+     "kind": "CODE",
+     "value": "739104"
+    }
+   ],
+   "encoded": "[{\"kind\":\"CODE\",\"value\":\"482193\"},{\"kind\":\"CODE\",\"value\":\"739104\"},{\"kind\":\"PASSWORD\",\"value\":\"b2c3d4e5\"}]"
+  },
+  {
+   "name": "values sort by UTF-16 code units, not by code points",
+   "entries": [
+    {
+     "kind": "CODE",
+     "value": "�482193"
+    },
+    {
+     "kind": "CODE",
+     "value": "😀482193"
+    }
+   ],
+   "encoded": "[{\"kind\":\"CODE\",\"value\":\"😀482193\"},{\"kind\":\"CODE\",\"value\":\"�482193\"}]"
+  },
+  {
+   "name": "two spellings that only render alike are two values",
+   "entries": [
+    {
+     "kind": "PASSWORD",
+     "value": "café-12345"
+    },
+    {
+     "kind": "PASSWORD",
+     "value": "café-12345"
+    }
+   ],
+   "encoded": "[{\"kind\":\"PASSWORD\",\"value\":\"café-12345\"},{\"kind\":\"PASSWORD\",\"value\":\"café-12345\"}]"
+  },
+  {
+   "name": "a link keeps its slashes as written",
+   "entries": [
+    {
+     "kind": "LINK",
+     "value": "https://example.com/a/b"
+    }
+   ],
+   "encoded": "[{\"kind\":\"LINK\",\"value\":\"https://example.com/a/b\"}]"
+  },
+  {
+   "name": "an empty list is no list",
+   "entries": [],
+   "encoded": null
+  },
+  {
+   "name": "kind sorts before value, and one value under two kinds is two entries",
+   "entries": [
+    {
+     "kind": "PASSWORD",
+     "value": "a1234567"
+    },
+    {
+     "kind": "CODE",
+     "value": "z9876543"
+    },
+    {
+     "kind": "PASSWORD",
+     "value": "z9876543"
+    }
+   ],
+   "encoded": "[{\"kind\":\"CODE\",\"value\":\"z9876543\"},{\"kind\":\"PASSWORD\",\"value\":\"a1234567\"},{\"kind\":\"PASSWORD\",\"value\":\"z9876543\"}]"
+  }
+ ],
+ "hiddenListDecoding": [
+  {
+   "name": "a stored list reads back sorted",
+   "stored": "[{\"kind\":\"PASSWORD\",\"value\":\"b2c3d4e5\"},{\"value\":\"482193\",\"kind\":\"CODE\"}]",
+   "entries": [
+    {
+     "kind": "CODE",
+     "value": "482193"
+    },
+    {
+     "kind": "PASSWORD",
+     "value": "b2c3d4e5"
+    }
+   ]
+  },
+  {
+   "name": "an entry of a kind this build does not know is kept",
+   "stored": "[{\"kind\":\"ZIP\",\"value\":\"Z9Z 9Z9\"}]",
+   "entries": [
+    {
+     "kind": "ZIP",
+     "value": "Z9Z 9Z9"
+    }
+   ]
+  },
+  {
+   "name": "an entry without a string kind and value is left out",
+   "stored": "[{\"kind\":\"CODE\"},{\"kind\":\"CODE\",\"value\":482193},{\"kind\":7,\"value\":\"x\"},\"CODE\",{\"kind\":\"CODE\",\"value\":\"739104\"}]",
+   "entries": [
+    {
+     "kind": "CODE",
+     "value": "739104"
+    }
+   ]
+  },
+  {
+   "name": "text that is not a JSON array is no list",
+   "stored": "{\"kind\":\"CODE\",\"value\":\"482193\"}",
+   "entries": []
+  },
+  {
+   "name": "text that is not JSON is no list",
+   "stored": "[{kind:CODE",
+   "entries": []
+  },
+  {
+   "name": "no stored text is no list",
+   "stored": null,
+   "entries": []
+  },
+  {
+   "name": "a null entry is left out",
+   "stored": "[null,{\"kind\":\"CODE\",\"value\":\"739104\"}]",
+   "entries": [
+    {
+     "kind": "CODE",
+     "value": "739104"
+    }
+   ]
+  }
  ]
 }
