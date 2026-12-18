@@ -108,3 +108,20 @@ Trade-off: a 13 to 19 digit reference number that happens to pass the checksum (
 restored in the answer. So are neighbouring numbers that join across a short gap: two phone numbers in a signature
 (`604.555.0199 | 604.555.0123`) give several chains to check, and roughly two times in five one passes, and then
 they are hidden. The shared vectors hold the cases, the table rows included.
+
+**Amendment (2026-12-18) — values stored beside an AI answer.** A value a request hid can stand in the text its answer is
+stored as (a summary, the knowledge base), and a later request may send that text under another context. So the text is
+stored with the values it holds that its request hid: a list of `{"kind", "value"}` entries (`PrivacyHiddenValue`), the
+value exactly as the text holds it, never a placeholder or a tag. A list has one form in every app: sorted by kind
+then value, each compared by UTF-16 code units, without duplicates, absent when empty; text that does not read as a
+list is no list. `hiddenValues` gives the list for the texts a caller stores, after its own reshaping; a literal is never
+listed. A later request seeds the lists of the texts it sends (`seeding`): each value joins the first pass as an
+original the request collected, so the second pass hides it wherever it stands whole, a link holding it included, and a
+listed link is hidden whole as a detected one is. A seed never fails a request: an entry of a kind the config does not
+have or of the literal kind, an empty one, one holding a line break, one shorter than its kind's minimum, a year as a
+code, one standing in no sent text, or one a request chain already sent bare is dropped, and the request is sent as it
+would be without it. Seeds reach every path: the plain texts, the parts (a cut never splits one), a chain's first and
+later rounds, a single exchange, and a tool round, whose calls record the lists of what they return. The shared vectors
+gain `hiddenValues`, `seeds`, `hiddenListEncoding` and `hiddenListDecoding`. Trade-off: the stored lists are new
+copies of values the stored texts already hold, on the device and, for the knowledge base, in Device Sync; they add
+no value that is not already there.

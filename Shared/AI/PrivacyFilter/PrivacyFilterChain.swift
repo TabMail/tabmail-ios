@@ -24,13 +24,14 @@ struct PrivacyFilterChain {
     let outer: [String]
 
     /// Filters the first round: the request's parts and its scan-only texts, in one call. `outer` is what an enclosing
-    /// chain has sent, for a request made inside one of its tools.
+    /// chain has sent, for a request made inside one of its tools. `seeded` are the values stored beside a text the
+    /// parts hold (`PrivacyRequestFilter.seeding`).
     init(filter: PrivacyRequestFilter, context: PrivacyFilterContext, parts: [PrivacyRequestFilter.Part],
-         scanOnly: [String] = [], outer: [String] = []) throws {
+         scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = [], outer: [String] = []) throws {
         self.filter = filter
         self.context = context
         self.outer = outer
-        first = try filter.filter(parts: parts, scanOnly: scanOnly, sentBefore: outer, context: context)
+        first = try filter.filter(parts: parts, scanOnly: scanOnly, seeded: seeded, sentBefore: outer, context: context)
         sent = first.filtered.texts
     }
 
@@ -38,16 +39,19 @@ struct PrivacyFilterChain {
     /// returned), then checks every text of the chain, these included, and throws `frozenPrefix` when one holds a known
     /// value bare. A value cued only in the round's scan-only texts stays in the context when an earlier text holds it
     /// bare, so the round fails and a retry hides it. The outputs join the chain's texts only when the round passes.
-    mutating func round(toolOutputs: [String], scanOnly: [String] = []) throws
+    mutating func round(toolOutputs: [String], scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = []) throws
         -> (outputs: [String], filtered: PrivacyRequestFilter.Filtered) {
-        try round(toolParts: toolOutputs.map(PrivacyRequestFilter.part(toolOutput:)), scanOnly: scanOnly)
+        try round(toolParts: toolOutputs.map(PrivacyRequestFilter.part(toolOutput:)), scanOnly: scanOnly, seeded: seeded)
     }
 
     /// `round(toolOutputs:)` for outputs given as parts: a tool round's outputs split at its recorder's handles
-    /// (`PrivacyToolRound.parts`), so its cuts and excerpts are resolved in the round's one call.
-    mutating func round(toolParts: [PrivacyRequestFilter.Part], scanOnly: [String] = []) throws
-        -> (outputs: [String], filtered: PrivacyRequestFilter.Filtered) {
-        let result = try filter.filter(toolParts: toolParts, scanOnly: scanOnly, sentBefore: outer + sent, context: context)
+    /// (`PrivacyToolRound.parts`), so its cuts and excerpts are resolved in the round's one call. `seeded` are the
+    /// values stored beside a text the outputs hold (a summary a tool read): one the chain already sent bare is dropped,
+    /// so a seed never fails the round.
+    mutating func round(toolParts: [PrivacyRequestFilter.Part], scanOnly: [String] = [],
+                        seeded: [PrivacyHiddenValue] = []) throws -> (outputs: [String], filtered: PrivacyRequestFilter.Filtered) {
+        let result = try filter.filter(toolParts: toolParts, scanOnly: scanOnly, seeded: seeded, sentBefore: outer + sent,
+                                       context: context)
         let texts = sent + result.filtered.texts
         guard !filter.holdsKnownValue(in: texts, context: context) else { throw PrivacyFilterError.frozenPrefix }
         sent = texts

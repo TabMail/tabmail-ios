@@ -131,17 +131,20 @@ final class PrivacyToolLoop: Sendable {
     /// string variable outside `PrivacyRequestFields.structural`, and each packed field's values outside its
     /// structural keys (decoded, filtered where they sit, encoded again; an empty one passes unchanged, one that is not
     /// JSON throws `packedField`). A first round past the bound is filtered once more on a fresh session context.
-    func first(_ request: CompletionsRequest) throws -> CompletionsRequest {
+    /// `seeded` are the values stored beside a text the request holds (the knowledge base, a summary).
+    func first(_ request: CompletionsRequest, seeded: [PrivacyHiddenValue] = []) throws -> CompletionsRequest {
         let messages = try state.withLock { state -> [CompletionsMessage] in
             precondition(state.chain == nil, "a chain's first round is filtered once")
             let (slots, parts) = try Self.slots(of: request.messages)
             let chain: PrivacyFilterChain
             do {
-                chain = try PrivacyFilterChain(filter: scope.engine.filter, context: state.context, parts: parts, outer: scope.outer)
+                chain = try PrivacyFilterChain(filter: scope.engine.filter, context: state.context, parts: parts,
+                                               seeded: seeded, outer: scope.outer)
             } catch PrivacyFilterError.contextBound {
                 guard let session = scope.session else { throw PrivacyFilterError.contextBound }
                 state.context = session.renew()
-                chain = try PrivacyFilterChain(filter: scope.engine.filter, context: state.context, parts: parts, outer: scope.outer)
+                chain = try PrivacyFilterChain(filter: scope.engine.filter, context: state.context, parts: parts,
+                                               seeded: seeded, outer: scope.outer)
             }
             let messages = try Self.messages(request.messages, slots: slots, filtered: chain.first.parts)
             state.chain = HeldChain(chain: chain)
@@ -209,7 +212,8 @@ final class PrivacyToolLoop: Sendable {
     }
 
     /// One later round: the round's outputs, after the ID translator, split at `recorder`'s handles and filtered in
-    /// one call, then the chain's check. Returns each output as the model reads it. Throws, and nothing of the round is
+    /// one call with the values its calls seeded (`PrivacyToolRound.seed`), then the chain's check. Returns each output
+    /// as the model reads it. Throws, and nothing of the round is
     /// sent, on a handle that is missing, repeated or names no piece (`toolRoundHandles`), a bare earlier value
     /// (`frozenPrefix`), or the bound, which also replaces the session's context so its next turn starts fresh.
     func round(outputs: [String], recorder: PrivacyToolRound) throws -> [String] {
@@ -218,7 +222,7 @@ final class PrivacyToolLoop: Sendable {
             let parts = try recorder.parts(outputs: outputs)
             let result: (outputs: [String], filtered: PrivacyRequestFilter.Filtered)
             do {
-                result = try held.chain.round(toolParts: parts)
+                result = try held.chain.round(toolParts: parts, seeded: recorder.seeded)
             } catch PrivacyFilterError.contextBound {
                 scope.session?.renew()
                 throw PrivacyFilterError.contextBound
@@ -241,6 +245,12 @@ final class PrivacyToolLoop: Sendable {
             PrivacyRoundScope(recorder: recorder, engine: scope.engine, context: state.context,
                               sent: scope.outer + (state.chain?.chain.sent ?? []))
         }
+    }
+
+    /// The values the chain hid that stand whole in `stored`, the texts the caller stores from the restored answer
+    /// (`PrivacyRestore.hiddenValues`).
+    func hiddenValues(stored: [String]) -> [PrivacyHiddenValue] {
+        scope.engine.restore.hiddenValues(in: stored, carried: carried)
     }
 
     /// A new recorder for a round, on the scope's config.
