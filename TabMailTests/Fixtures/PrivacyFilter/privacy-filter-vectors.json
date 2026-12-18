@@ -1,5 +1,5 @@
 {
- "configSHA256": "c199a89a1b1cc7e12897a9907ca482ad87773a421b007a5219f783dfadd0141c",
+ "configSHA256": "2dd47adf7669d34996d45b523f99cc25ba12a2c52399b38f878efefcee266978",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -6511,9 +6511,24 @@
    "detections": []
   },
   {
-   "name": "a card number is not a code",
+   "name": "a card number near a code cue is a card, not a code, its last four kept",
    "input": "Card 4111 1111 1111 1111 verification",
-   "detections": []
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      5,
+      19
+     ],
+     "evidence": [
+      5,
+      24
+     ],
+     "original": "4111 1111 1111",
+     "site": null,
+     "spread": "4111 1111 1111"
+    }
+   ]
   },
   {
    "name": "a longer number is not a code",
@@ -9909,6 +9924,215 @@
      "spread": "https://example.com/verify?code=482193"
     }
    ]
+  },
+  {
+   "name": "a card number of one run of digits, its last four kept",
+   "input": "Card 4111111111111111 was charged.",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      5,
+      17
+     ],
+     "evidence": [
+      5,
+      21
+     ],
+     "original": "411111111111",
+     "site": null,
+     "spread": "411111111111"
+    }
+   ]
+  },
+  {
+   "name": "a card number split by spaces",
+   "input": "Charged to 4111 1111 1111 1111 today.",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      11,
+      25
+     ],
+     "evidence": [
+      11,
+      30
+     ],
+     "original": "4111 1111 1111",
+     "site": null,
+     "spread": "4111 1111 1111"
+    }
+   ]
+  },
+  {
+   "name": "a card number split by hyphens",
+   "input": "Card: 5500-0000-0000-0004",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      6,
+      20
+     ],
+     "evidence": [
+      6,
+      25
+     ],
+     "original": "5500-0000-0000",
+     "site": null,
+     "spread": "5500-0000-0000"
+    }
+   ]
+  },
+  {
+   "name": "an American Express number in its 4-6-5 groups",
+   "input": "Amex 3782 822463 10005 on file",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      5,
+      18
+     ],
+     "evidence": [
+      5,
+      22
+     ],
+     "original": "3782 822463 1",
+     "site": null,
+     "spread": "3782 822463 1"
+    }
+   ]
+  },
+  {
+   "name": "a card number in a plain-text table row",
+   "input": "| Card | 4111 1111 1111 1111 | Visa |",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      9,
+      23
+     ],
+     "evidence": [
+      9,
+      28
+     ],
+     "original": "4111 1111 1111",
+     "site": null,
+     "spread": "4111 1111 1111"
+    }
+   ]
+  },
+  {
+   "name": "a card number split across table cells by tabs",
+   "input": "Card\t4111\t1111\t1111\t1111",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      5,
+      19
+     ],
+     "evidence": [
+      5,
+      24
+     ],
+     "original": "4111\t1111\t1111",
+     "site": null,
+     "spread": "4111\t1111\t1111"
+    }
+   ]
+  },
+  {
+   "name": "two card numbers in one row are two cards",
+   "input": "4111 1111 1111 1111 | 5500 0000 0000 0004",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      0,
+      14
+     ],
+     "evidence": [
+      0,
+      19
+     ],
+     "original": "4111 1111 1111",
+     "site": null,
+     "spread": "4111 1111 1111"
+    },
+    {
+     "kind": "CARD",
+     "span": [
+      22,
+      36
+     ],
+     "evidence": [
+      22,
+      41
+     ],
+     "original": "5500 0000 0000",
+     "site": null,
+     "spread": "5500 0000 0000"
+    }
+   ]
+  },
+  {
+   "name": "a card number split by en dashes",
+   "input": "Card 4111–1111–1111–1111.",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      5,
+      19
+     ],
+     "evidence": [
+      5,
+      24
+     ],
+     "original": "4111–1111–1111",
+     "site": null,
+     "spread": "4111–1111–1111"
+    }
+   ]
+  },
+  {
+   "name": "digits failing the card checksum are no card",
+   "input": "Order 4111 1111 1111 1112 shipped.",
+   "detections": []
+  },
+  {
+   "name": "a masked card number is not hidden",
+   "input": "Card **** **** **** 1111 was charged.",
+   "detections": []
+  },
+  {
+   "name": "a card ending is not hidden",
+   "input": "Your card ending in 1111 was charged.",
+   "detections": []
+  },
+  {
+   "name": "twelve digits are too few for a card",
+   "input": "Ref 4111 1111 1116 today.",
+   "detections": []
+  },
+  {
+   "name": "a run of more than nineteen digits in one piece is no card",
+   "input": "Tracking 41111111111111111117 sent.",
+   "detections": []
+  },
+  {
+   "name": "dates in a row are no card, though their digits pass the checksum",
+   "input": "2026-12-10 2026-12-10",
+   "detections": []
+  },
+  {
+   "name": "a gap of more than three characters ends a card",
+   "input": "4111 1111    1111 1111",
+   "detections": []
   }
  ],
  "htmlDetection": [
@@ -9996,6 +10220,16 @@
    "name": "an ordinary word in a row stays",
    "html": "<table><tr><td>Password</td><td>required</td></tr></table>",
    "detections": []
+  },
+  {
+   "name": "a card number split across table cells",
+   "html": "<table><tr><td>Card</td><td>4111</td><td>1111</td><td>1111</td><td>1111</td></tr></table>",
+   "detections": [
+    {
+     "kind": "CARD",
+     "original": "4111 1111 1111"
+    }
+   ]
   }
  ],
  "requestFilter": [
@@ -11305,6 +11539,24 @@
     }
    ],
    "offsets": []
+  },
+  {
+   "name": "a card number is hidden but for its last four",
+   "texts": [
+    "Card 4111 1111 1111 1111 was charged."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Card {1} 1111 was charged."
+   ],
+   "written": [
+    {
+     "kind": "CARD",
+     "original": "4111 1111 1111",
+     "site": null
+    }
+   ],
+   "offsets": []
   }
  ],
  "restore": [
@@ -11515,6 +11767,14 @@
    ],
    "answer": "Subject: [CODE_a1b2c]",
    "restored": null
+  },
+  {
+   "name": "a carried card number is filled",
+   "texts": [
+    "Card 4111 1111 1111 1111 was charged."
+   ],
+   "answer": "The charge went to card {1} 1111.",
+   "restored": "The charge went to card 4111 1111 1111 1111."
   }
  ],
  "chain": [

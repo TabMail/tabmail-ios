@@ -126,6 +126,23 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let overlapOrder: [String]
         let code: Code
         let password: Password
+        let card: Card
+    }
+
+    /// Full card numbers: groups of digits (the code's `digits`) joined by short gaps, passing the Luhn check, hidden
+    /// but for their last digits.
+    struct Card: Decodable, Equatable {
+        let kind: String
+        /// What may stand between two groups of a number: spaces, dashes, a dot, a table's cell border.
+        let separators: String
+        /// The longest gap between two groups, in UTF-16 units of separators (` | ` between two cells).
+        let gapMaximum: Int
+        /// Every group holds at least this many digits, so dates and times in a row (`2026-12-10`) are no card.
+        let groupDigitsMinimum: Int
+        let digitsMinimum: Int
+        let digitsMaximum: Int
+        /// The last digits a hidden number keeps in the text (`[CARD_tag] 1111`).
+        let keptDigits: Int
     }
 
     /// One-time codes: a run of digits, or of upper-case letters and digits, near a code cue.
@@ -358,12 +375,19 @@ struct PrivacyFilterConfig: Decodable, Equatable {
 
     /// The first problem with the code, password and overlap fields, or nil.
     private var codeAndPasswordProblem: String? {
-        let code = detection.code, password = detection.password
+        let code = detection.code, password = detection.password, card = detection.card
         // Every other kind once, so every pair of kinds has a winner.
         // Every detected kind once, so every pair of them has a winner; the literal kind is never detected.
         if detection.overlapOrder.count != kinds.count - 2 || Set(detection.overlapOrder) != Set(kinds).subtracting([siteKind, literalKind]) { return "overlap order" }
         if !kinds.contains(code.kind) || !kinds.contains(password.kind) || code.kind == siteKind || password.kind == siteKind || code.kind == password.kind
             || code.kind == literalKind || password.kind == literalKind { return "detection kinds" }
+        if !kinds.contains(card.kind) || [siteKind, literalKind, code.kind, password.kind].contains(card.kind) { return "detection kinds" }
+        // A separator that is a digit would join every run; a gap of none would join two groups into one.
+        if card.separators.isEmpty || card.separators.unicodeScalars.contains(where: { $0.value > 0xFFFF })
+            || !Set(card.separators).isDisjoint(with: Set(code.digits)) { return "card characters" }
+        if card.gapMaximum < 1 || card.groupDigitsMinimum < 1 || card.digitsMinimum < card.groupDigitsMinimum
+            || card.digitsMaximum < card.digitsMinimum || card.keptDigits < 0 || card.keptDigits >= card.digitsMinimum
+            || card.digitsMaximum > Int(Int32.max) { return "card lengths" }
         // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
         let unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
                         code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation]
