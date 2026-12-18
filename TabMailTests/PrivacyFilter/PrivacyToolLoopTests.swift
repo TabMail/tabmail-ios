@@ -7,44 +7,7 @@ import Synchronization
 import Testing
 @testable import TabMail
 
-/// A client tool registered in the shared registry under its own name: it answers with `body` and records the
-/// arguments it ran with.
-private final class LoopTool: AgentTool, Sendable {
-    let name: String
-    private let body: @Sendable ([String: JSONValue], ToolInvocation) async throws -> String
-    private let calls = Mutex<[[String: JSONValue]]>([])
-
-    /// `name`: a production tool's name for a case that needs that tool's filter rules (the caller puts the tool back).
-    init(name: String? = nil, _ body: @escaping @Sendable ([String: JSONValue], ToolInvocation) async throws -> String) {
-        self.name = name ?? "test_privacy_loop_tool_\(UUID().uuidString.prefix(8))"
-        self.body = body
-    }
-
-    var received: [[String: JSONValue]] { calls.withLock { $0 } }
-
-    func execute(arguments: [String: JSONValue]) async throws -> String {
-        try await execute(arguments: arguments, invocation: .noninteractive)
-    }
-
-    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
-        calls.withLock { $0.append(arguments) }
-        return try await body(arguments, invocation)
-    }
-
-    func register() async -> LoopTool {
-        await ToolRegistry.shared.ensureDefaultToolsRegistered()
-        await ToolRegistry.shared.register(self)
-        return self
-    }
-}
-
 private struct LoopToolFailure: Error {}
-
-/// Counts the requests a fake backend answered, so a handler answers each round in turn.
-private final class Rounds: Sendable {
-    private let count = Mutex(0)
-    func next() -> Int { count.withLock { $0 += 1; return $0 } }
-}
 
 /// The privacy filter on the tool loop (agent chat, the reply job, compose edits): what each round sends, what the
 /// tools get, and what comes back.
