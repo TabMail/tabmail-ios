@@ -10901,6 +10901,46 @@
    "name": "an address with no scheme before its colon and slashes is not taken",
    "input": "see ://u:Pq7zLm2x@host",
    "detections": []
+  },
+  {
+   "name": "an unsigned two-part JSON web token mid-sentence leaves the period",
+   "input": "Here it is ey\u004ahbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0. Use it today.",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      11,
+      59
+     ],
+     "evidence": [
+      11,
+      59
+     ],
+     "original": "ey\u004ahbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+     "site": null,
+     "spread": "ey\u004ahbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+    }
+   ]
+  },
+  {
+   "name": "a private key block with no end line leaves the blank lines after it",
+   "input": "Key:\n\u002d----BEGIN PRIVATE KEY\u002d----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIB\n\n(cut off)",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      5,
+      81
+     ],
+     "evidence": [
+      5,
+      81
+     ],
+     "original": "\u002d----BEGIN PRIVATE KEY\u002d----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIB",
+     "site": null,
+     "spread": "\u002d----BEGIN PRIVATE KEY\u002d----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIB"
+    }
+   ]
   }
  ],
  "htmlDetection": [
