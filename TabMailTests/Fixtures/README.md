@@ -190,6 +190,12 @@ an assembled text holding a cut is also read uncut (so a cue beside the cut coun
 filtered with the sources and those uncut texts. Pieces under a structural key are assembled plainly and never read
 (a cut at its limit, an excerpt withheld). `filtered` is the parts sent, `cuts` the range kept of each
 cut's text after deletion, `withheld` whether each excerpt was withheld, and no sent text holds an `absent` value.
+`hiddenValues` filters `texts`, then lists the values the request hid that stand whole in the `stored` texts (a literal
+never). `seeds` filters `texts` with the `seeded` entries after a chain sent `sentBefore`, as `requestFilter` gives its
+result, `contextEntries` being how many originals the context holds after the call; a dropped entry leaves the texts as
+they were. `hiddenListEncoding` gives a list's stored form (sorted by kind then value, each by UTF-16 code units, no
+duplicates, null when empty) and `hiddenListDecoding` reads stored text back (an entry without a string kind and value
+left out, text that is not a JSON array no list).
 JSON values are read with object keys
 sorted by their UTF-16 code units. Placeholders are
 written `{n}` in first-written order, and JSON is compared decoded. Offsets are UTF-16 code units. Expected sites were computed with
