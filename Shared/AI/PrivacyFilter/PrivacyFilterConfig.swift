@@ -126,7 +126,77 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let overlapOrder: [String]
         let code: Code
         let password: Password
+        let credential: Credential
+        let recovery: Recovery
         let card: Card
+    }
+
+    /// Credentials found by their shape, with no label (D2 9): prefixed keys, JSON web tokens, private key blocks and
+    /// the password in a connection string.
+    struct Credential: Decodable, Equatable {
+        let kind: String
+        /// What a word edge looks at: a prefix needing one may not follow one of these.
+        let wordCharacters: String
+        let prefixed: [Prefixed]
+        let jsonWebToken: JSONWebToken
+        let privateKey: PrivateKey
+        let addressPassword: AddressPassword
+
+        /// A key known by its prefix: the body is a run of at least `minimum` `body` characters; an `exact` entry
+        /// takes exactly `minimum` of them (a word glued after it stays).
+        struct Prefixed: Decodable, Equatable {
+            let prefixes: [String]
+            let ignoreCase: Bool
+            let wordEdge: Bool
+            /// Spaces between the prefix and the body (`Bearer <token>`).
+            let spaces: Bool
+            /// The prefix stays visible; only the body is hidden.
+            let keepPrefix: Bool
+            let body: String
+            let minimum: Int
+            let exact: Bool
+        }
+
+        /// `start` at a word edge, a run of `part` characters, a dot, a part starting `start`, and an optional dot and
+        /// third part.
+        struct JSONWebToken: Decodable, Equatable {
+            let start: String
+            let part: String
+        }
+
+        /// `begin` + up to `wordsMaximum` of `words` ending `label` + `close`, through the `end` line naming `label`;
+        /// with no end line, the base64 (`body`) lines after the header.
+        struct PrivateKey: Decodable, Equatable {
+            let begin: String
+            let end: String
+            let label: String
+            let close: String
+            let words: String
+            let wordsMaximum: Int
+            let body: String
+        }
+
+        /// After `scheme` + `start` + user + `userEnd`, the text up to the last `passwordEnd` before whitespace or a
+        /// `stops` character.
+        struct AddressPassword: Decodable, Equatable {
+            let start: String
+            let schemeCharacters: String
+            let userEnd: String
+            let passwordEnd: String
+            let stops: String
+        }
+    }
+
+    /// Recovery and backup codes (D2 9.6): within `window` units after a cue, each run of `characters` joined by
+    /// single `joiner`s, holding a digit, with `minimum` to `maximum` characters and no year.
+    struct Recovery: Decodable, Equatable {
+        let kind: String
+        let cues: [String]
+        let window: Int
+        let characters: String
+        let joiner: String
+        let minimum: Int
+        let maximum: Int
     }
 
     /// Full card numbers: groups of digits (the code's `digits`) joined by short gaps, passing the Luhn check, hidden
@@ -409,11 +479,36 @@ struct PrivacyFilterConfig: Decodable, Equatable {
             || code.mixedMinimum < 1 || code.mixedMaximum < code.mixedMinimum
             || code.hyphenDigitsMinimum < 1 || code.hyphenDigitsMinimum > code.digitsMaximum { return "code lengths" }
         if code.years.count != 2 || code.years[0] > code.years[1] { return "code years" }
+        if let problem = credentialProblem { return problem }
         // The guard is what keeps an ordinary word from being a password: neither number may turn it off.
         if password.minimumLength < 2 || password.digitWithin < 1 || password.digitWithin > password.maximumLength
             || password.lettersOnlyMinimum < password.minimumLength || password.maximumLength < password.lettersOnlyMinimum
             || password.maximumLength > ceiling || password.blankLinesBeforeValue < 0
             || password.blankLinesBeforeValue > password.maximumLength { return "password lengths" }
+        return nil
+    }
+
+    /// The first problem with the credential shapes and the recovery codes, or nil. They reuse the password and code
+    /// kinds; every character set is read one UTF-16 unit at a time, and an empty one would turn its rule off.
+    private var credentialProblem: String? {
+        let credential = detection.credential, recovery = detection.recovery
+        if credential.kind != detection.password.kind || recovery.kind != detection.code.kind { return "credential kinds" }
+        let isUnitSet = { (set: String) in !set.isEmpty && !set.unicodeScalars.contains { $0.value > 0xFFFF } }
+        let isUnit = { (set: String) in set.utf16.count == 1 && isUnitSet(set) }
+        let key = credential.privateKey, address = credential.addressPassword, token = credential.jsonWebToken
+        let sets = [credential.wordCharacters, token.part, key.words, key.body, address.schemeCharacters, address.stops, recovery.characters]
+        if !sets.allSatisfy(isUnitSet) || ![address.userEnd, address.passwordEnd, recovery.joiner].allSatisfy(isUnit)
+            || [token.start, key.begin, key.end, key.label, key.close, address.start].contains(where: \.isEmpty) { return "credential characters" }
+        if recovery.characters.contains(recovery.joiner) || !Set(detection.code.digits).isSubset(of: Set(recovery.characters)) { return "recovery characters" }
+        if key.wordsMaximum < key.label.count || key.wordsMaximum > Int(Int32.max) { return "credential lengths" }
+        for entry in credential.prefixed {
+            if entry.prefixes.isEmpty || entry.prefixes.contains(where: \.isEmpty) || !isUnitSet(entry.body) { return "credential prefixes" }
+            if entry.minimum < 1 || entry.minimum > Int(Int32.max) { return "credential lengths" }
+        }
+        if credential.prefixed.isEmpty { return "credential prefixes" }
+        if recovery.cues.isEmpty || recovery.cues.contains(where: \.isEmpty) { return "recovery cues" }
+        if recovery.window < 1 || recovery.window > Int(Int32.max) || recovery.minimum < 1 || recovery.maximum < recovery.minimum
+            || recovery.maximum > Int(Int32.max) { return "recovery lengths" }
         return nil
     }
 
@@ -450,9 +545,9 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     }
 
     /// How far back from an unheld end a cut keeps its edge: the larger of the code cue window and the longest
-    /// password, so a value or its cue that runs past the end is never cut to a fragment or sent without its cue. A
+    /// password and the recovery window, so a value or its cue that runs past the end is never cut to a fragment or sent without its cue. A
     /// card number (at most `card.digitsMaximum` digits and its gaps) is far shorter than either.
-    var unheldEndLookAhead: Int { max(detection.code.cueWindow, detection.password.maximumLength) }
+    var unheldEndLookAhead: Int { max(detection.code.cueWindow, detection.password.maximumLength, detection.recovery.window) }
 
     /// Whether every range is two scalar values in order, none of them a surrogate.
     private static func areScalarRanges(_ ranges: [[UInt32]]) -> Bool {

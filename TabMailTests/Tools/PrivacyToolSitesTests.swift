@@ -199,12 +199,15 @@ struct PrivacyToolSitesTests {
 
     /// The text a stopped read holds, 400,000 units of near-values, as one `.cut` piece with an unheld end, against a
     /// context one entry short of its bound: the filter call stays inside the time and heap budgets.
-    @Test("A hostile page read to the raw cap stays inside the budget")
-    func hostilePageStaysInsideTheBudget() throws {
+    // Code-shaped words; then the credential shapes' scans (D2 9), each with no value to hide, as the context is full: an
+    // address start every few characters whose password run never ends in an `@`, and key prefixes (one ignoring case)
+    // whose bodies are too short.
+    @Test("A hostile page read to the raw cap stays inside the budget", arguments: ["a09999 ", "a://b:", "Bearer sk-Ab9 "])
+    func hostilePageStaysInsideTheBudget(piece: String) throws {
         let (config, filter) = try PrivacyCutTests.engine()
         let values = (0..<(config.context.maximumEntries - 1)).map { "a" + String(format: "%05d", $0) }
         let context = try PrivacyRequestFilterTests.contextAtTheBound(config, values: values)
-        let text = String(repeating: "a09999 ", count: config.toolSources.webReadMaximumBytes / 7 + 1)
+        let text = String(repeating: piece, count: config.toolSources.webReadMaximumBytes / piece.utf8.count + 1)
         let piece = PrivacyRequestFilter.Piece.cut(text, limit: config.toolSources.webReadMaximumUnits, keepingEnd: false,
                                                    unheldEnd: true)
         let before = HeapPeak.inUse()

@@ -13,8 +13,15 @@ struct RoundTripKind: Sendable, CustomTestStringConvertible {
     let kind: String
     let text: String
     let original: String
+    /// Which shape of the kind the row is, when the kind has several.
+    var shape: String?
 
-    var testDescription: String { kind }
+    var testDescription: String { shape.map { "\(kind) (\($0))" } ?? kind }
+    /// The value as a one-line field shows it: a summary's blurb and each to-do turn a line break into a space after
+    /// the value is restored (a private key's lines).
+    var oneLine: String { original.replacingOccurrences(of: "\n", with: " ") }
+    /// The rows whose value fits on one line, for a store that keeps one rule per line.
+    static let singleLine = all.filter { !$0.original.contains("\n") }
 
     /// Every kind a detector or the literal rule writes. A new kind is one more row here.
     static let all: [RoundTripKind] = [
@@ -26,7 +33,21 @@ struct RoundTripKind: Sendable, CustomTestStringConvertible {
         RoundTripKind(kind: "CARD", text: "Card 4111 1111 1111 1111 was charged.", original: "4111 1111 1111 1111"),
         // Text already shaped like a placeholder travels as its own placeholder and comes back as written.
         RoundTripKind(kind: "TEXT", text: "Quoted: [TEXT_a1b2c] here", original: "[TEXT_a1b2c]"),
+        // Credentials found by their shape with no label, and a recovery code after its cue (D2 9). Key-shaped
+        // strings are built from pieces so no scanner reads a whole one in this file.
+        RoundTripKind(kind: "PASSWORD", text: "Use " + Self.prefixedKey + " in your app.", original: Self.prefixedKey, shape: "prefixed key"),
+        RoundTripKind(kind: "PASSWORD", text: "Authorization: Bearer " + Self.bearer, original: Self.bearer, shape: "bearer token"),
+        RoundTripKind(kind: "PASSWORD", text: "Session " + Self.webToken + " for you.", original: Self.webToken, shape: "JSON web token"),
+        RoundTripKind(kind: "PASSWORD", text: "Your key:\n" + Self.privateKey + "\nKeep it safe.", original: Self.privateKey, shape: "private key"),
+        RoundTripKind(kind: "PASSWORD", text: "DATABASE_URL=postgres://app:Xk7mQ2pL9r@db.example.com/app", original: "Xk7mQ2pL9r", shape: "connection string"),
+        RoundTripKind(kind: "CODE", text: "Your recovery codes:\n1f3a2-7b9cd\nae41b-90c3f", original: "1f3a2-7b9cd", shape: "recovery code"),
     ]
+
+    static let prefixedKey = "sk" + "-" + "proj" + "Xk7mQ2pL9rTz4Wb8Nc3VaB6d"
+    static let bearer = "Xk7mQ2pL9rTz4Wb8" + "Nc3VaB6dEf1Gh5Jk"
+    static let webToken = "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0." + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    static let privateKey = ["-----BEGIN " + "PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + "BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj",
+                             "MZx3Xk7mQ2pL9rTz4Wb8Nc3VaB6dEf1Gh5Jk", "-----END " + "PRIVATE KEY-----"].joined(separator: "\n")
 
     /// Whether any request body holds the value, as written or JSON-escaped once or twice (a packed field).
     func leaks(in bodies: [Data?]) -> Bool {
@@ -105,7 +126,7 @@ struct PrivacyRoundTripTests {
         }
         kind.expectHidden(requests)
         let summary = NSEResponseParser.parseSummary(try #require(answer?.assistant))
-        #expect(summary.blurb == "About \(kind.original).")
+        #expect(summary.blurb == "About \(kind.oneLine).")
     }
 
     @Test("A chat answer, its thinking and every text the stream shows come back with the exact value", arguments: RoundTripKind.all)
@@ -289,12 +310,13 @@ struct PrivacyRoundTripCallerTests {
                 htmlContent: nil, userName: "Recipient", kbText: "")
         }
         kind.expectHidden(PrivacyRoundTripTests.bodies(http))
-        #expect(result.blurb == "About \(kind.original).")
-        #expect(result.todos == "• Use \(kind.original)")
+        #expect(result.blurb == "About \(kind.oneLine).")
+        #expect(result.todos == "• Use \(kind.oneLine)")
         #expect(result.textMessage == kind.original)
     }
 
-    @Test("The rule compaction stores the exact value in the rule it writes", arguments: RoundTripKind.all)
+    // Rules are one per line, so a value spanning lines (a private key) cannot be one rule; its row is left out here.
+    @Test("The rule compaction stores the exact value in the rule it writes", arguments: RoundTripKind.singleLine)
     func ruleCompaction(kind: RoundTripKind) async throws {
         let key = "device_sync_auto_enabled"
         let savedSync = UserDefaults.standard.object(forKey: key)

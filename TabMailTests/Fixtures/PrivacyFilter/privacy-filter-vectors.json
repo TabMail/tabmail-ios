@@ -1,5 +1,5 @@
 {
- "configSHA256": "2961f249cf6789d45c182dee91acec1c7ae8a87993307653e609d5bc9e60c015",
+ "configSHA256": "59f712a45ef42505f0c84d0fe42bba36753daf17926a37b2b417cac395e49b55",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -10321,6 +10321,350 @@
      "original": "4111111111111111",
      "site": null,
      "spread": "4111111111111111"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed key with no label",
+   "input": "Use sk-projXk7mQ2pL9rTz4Wb8Nc3VaB6d in your app.",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      4,
+      35
+     ],
+     "evidence": [
+      4,
+      35
+     ],
+     "original": "sk-projXk7mQ2pL9rTz4Wb8Nc3VaB6d",
+     "site": null,
+     "spread": "sk-projXk7mQ2pL9rTz4Wb8Nc3VaB6d"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed key of another provider",
+   "input": "New token gl\u0070at-Xk7mQ2pL9rTz4Wb8Nc3V made.",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      36
+     ],
+     "evidence": [
+      10,
+      36
+     ],
+     "original": "gl\u0070at-Xk7mQ2pL9rTz4Wb8Nc3V",
+     "site": null,
+     "spread": "gl\u0070at-Xk7mQ2pL9rTz4Wb8Nc3V"
+    }
+   ]
+  },
+  {
+   "name": "a fixed-length key leaves the word glued after it",
+   "input": "Access key ID AKIAQ2PL9RTZ4WB8NC3VEXTRA created.",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      14,
+      34
+     ],
+     "evidence": [
+      14,
+      34
+     ],
+     "original": "AKIAQ2PL9RTZ4WB8NC3V",
+     "site": null,
+     "spread": "AKIAQ2PL9RTZ4WB8NC3V"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed key too short for its rule stays",
+   "input": "Use sk-short1 here.",
+   "detections": []
+  },
+  {
+   "name": "a prefix that needs a word edge stays inside a word",
+   "input": "The risk-Xk7mQ2pL9rTz4Wb8Nc3VaB6d report",
+   "detections": []
+  },
+  {
+   "name": "a bearer token hides the token and keeps the word",
+   "input": "Authorization: Bearer Xk7mQ2pL9rTz4Wb8Nc3VaB6d",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      22,
+      46
+     ],
+     "evidence": [
+      15,
+      46
+     ],
+     "original": "Xk7mQ2pL9rTz4Wb8Nc3VaB6d",
+     "site": null,
+     "spread": "Xk7mQ2pL9rTz4Wb8Nc3VaB6d"
+    }
+   ]
+  },
+  {
+   "name": "a JSON web token",
+   "input": "Session eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c for you.",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      8,
+      100
+     ],
+     "evidence": [
+      8,
+      100
+     ],
+     "original": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+     "site": null,
+     "spread": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    }
+   ]
+  },
+  {
+   "name": "a lone first part of a token stays",
+   "input": "Header eyJhbGciOiJIUzI1NiJ9 alone",
+   "detections": []
+  },
+  {
+   "name": "a private key block",
+   "input": "Here is your key:\n\u002d----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\nMZx3Xk7mQ2pL9rTz4Wb8\n\u002d----END PRIVATE KEY-----\nKeep it safe.",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      18,
+      157
+     ],
+     "evidence": [
+      18,
+      157
+     ],
+     "original": "\u002d----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\nMZx3Xk7mQ2pL9rTz4Wb8\n\u002d----END PRIVATE KEY-----",
+     "site": null,
+     "spread": "\u002d----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\nMZx3Xk7mQ2pL9rTz4Wb8\n\u002d----END PRIVATE KEY-----"
+    }
+   ]
+  },
+  {
+   "name": "a private key block naming its algorithm",
+   "input": "Key:\n\u002d----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n\u002d----END RSA PRIVATE KEY-----\nThanks",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      5,
+      131
+     ],
+     "evidence": [
+      5,
+      131
+     ],
+     "original": "\u002d----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n\u002d----END RSA PRIVATE KEY-----",
+     "site": null,
+     "spread": "\u002d----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n\u002d----END RSA PRIVATE KEY-----"
+    }
+   ]
+  },
+  {
+   "name": "a private key cut off after its header",
+   "input": "Key starts:\n\u002d----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      12,
+      104
+     ],
+     "evidence": [
+      12,
+      104
+     ],
+     "original": "\u002d----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj",
+     "site": null,
+     "spread": "\u002d----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"
+    }
+   ]
+  },
+  {
+   "name": "a certificate block stays",
+   "input": "Certificate:\n\u002d----BEGIN CERTIFICATE-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n\u002d----END CERTIFICATE-----",
+   "detections": []
+  },
+  {
+   "name": "the password in a connection string",
+   "input": "DATABASE_URL=postgres://app:Xk7mQ2pL9r@db.example.com:5432/main",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      28,
+      38
+     ],
+     "evidence": [
+      13,
+      39
+     ],
+     "original": "Xk7mQ2pL9r",
+     "site": null,
+     "spread": "Xk7mQ2pL9r"
+    }
+   ]
+  },
+  {
+   "name": "a connection string password holding an at sign, with no user",
+   "input": "Use redis://:p4ss@w0rd@cache.example.com/0 now",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      13,
+      22
+     ],
+     "evidence": [
+      4,
+      23
+     ],
+     "original": "p4ss@w0rd",
+     "site": null,
+     "spread": "p4ss@w0rd"
+    }
+   ]
+  },
+  {
+   "name": "a setup key after its label",
+   "input": "Setup key: JBSWY3DPEHPK3PXP",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      11,
+      27
+     ],
+     "evidence": [
+      0,
+      27
+     ],
+     "original": "JBSWY3DPEHPK3PXP",
+     "site": null,
+     "spread": "JBSWY3DPEHPK3PXP"
+    }
+   ]
+  },
+  {
+   "name": "a recovery key after its label",
+   "input": "Recovery key: 7Hk2-pQ9x-Lm4R-zT8w",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      14,
+      33
+     ],
+     "evidence": [
+      0,
+      33
+     ],
+     "original": "7Hk2-pQ9x-Lm4R-zT8w",
+     "site": null,
+     "spread": "7Hk2-pQ9x-Lm4R-zT8w"
+    }
+   ]
+  },
+  {
+   "name": "recovery codes after their cue",
+   "input": "Your recovery codes:\n1f3a2-7b9cd\nae41b-90c3f",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      21,
+      32
+     ],
+     "evidence": [
+      5,
+      32
+     ],
+     "original": "1f3a2-7b9cd",
+     "site": null,
+     "spread": "1f3a2-7b9cd"
+    },
+    {
+     "kind": "CODE",
+     "span": [
+      33,
+      44
+     ],
+     "evidence": [
+      5,
+      44
+     ],
+     "original": "ae41b-90c3f",
+     "site": null,
+     "spread": "ae41b-90c3f"
+    }
+   ]
+  },
+  {
+   "name": "a grouped backup code after its cue",
+   "input": "Backup code: 4829-1736-5520",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      13,
+      27
+     ],
+     "evidence": [
+      0,
+      27
+     ],
+     "original": "4829-1736-5520",
+     "site": null,
+     "spread": "4829-1736-5520"
+    }
+   ]
+  },
+  {
+   "name": "a date after a recovery cue stays",
+   "input": "Recovery codes were made on 2024-12-18 for you.",
+   "detections": []
+  },
+  {
+   "name": "words after a recovery cue stay",
+   "input": "Your recovery codes are ready. Keep them somewhere safe.",
+   "detections": []
+  },
+  {
+   "name": "a mixed recovery code after its cue",
+   "input": "Recovery codes: a1b2c3d4e5",
+   "detections": [
+    {
+     "kind": "CODE",
+     "span": [
+      16,
+      26
+     ],
+     "evidence": [
+      0,
+      26
+     ],
+     "original": "a1b2c3d4e5",
+     "site": null,
+     "spread": "a1b2c3d4e5"
     }
    ]
   }
