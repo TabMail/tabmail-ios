@@ -14,9 +14,22 @@ import Testing
 struct KBHiddenValuesWriterTests {
     let store = PromptStore.shared
 
-    private func quiet() {
-        UserDefaults.standard.set(false, forKey: "device_sync_auto_enabled")
+    /// Device Sync off for the test; returns the restore.
+    private func quiet() -> () -> Void {
+        let key = "device_sync_auto_enabled"
+        let saved = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(false, forKey: key)
         DeviceSyncService.shared.disconnect()
+        return { UserDefaults.standard.set(saved, forKey: key) }
+    }
+
+    /// A chat session of six turns, each the words given.
+    private static func turns(_ words: String) -> [ChatTurn] {
+        ["user", "assistant", "user", "assistant", "user", "assistant"].map { role in
+            ChatTurn(id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000, role: role,
+                     content: words, userMessage: role == "user" ? words : nil, type: "normal", chars: words.count,
+                     renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil)
+        }
     }
 
     private var hidden: [PrivacyHiddenValue] { store.bullets.engine.state(.kb).hidden }
@@ -32,7 +45,8 @@ struct KBHiddenValuesWriterTests {
 
     @Test("kb_add keeps the values the chain hid in the bullet it writes, and no other")
     func kbAddKeepsItsValues() async throws {
-        quiet()
+        let unquiet = quiet()
+        defer { unquiet() }
         let tag = PromptStoreTestCleanup.tag()
         let (loop, output) = try await PrivacyToolHarness.round(
             of: KBAddTool(), arguments: ["statement": .string("\(tag) door code 482193")], request: Self.request("482193", "553311"))
@@ -46,7 +60,8 @@ struct KBHiddenValuesWriterTests {
 
     @Test("reminder_add keeps the values the chain hid in the reminder it writes, and no other")
     func reminderAddKeepsItsValues() async throws {
-        quiet()
+        let unquiet = quiet()
+        defer { unquiet() }
         let tag = PromptStoreTestCleanup.tag()
         let (loop, output) = try await PrivacyToolHarness.round(
             of: ReminderAddTool(), arguments: ["text": .string("\(tag) call about 618204"), "due_date": .string("2099/01/02")],
@@ -61,7 +76,8 @@ struct KBHiddenValuesWriterTests {
 
     @Test("A duplicate kb_add is no change and adds no value")
     func duplicateAddsNothing() async throws {
-        quiet()
+        let unquiet = quiet()
+        defer { unquiet() }
         let tag = PromptStoreTestCleanup.tag()
         let statement: [String: JSONValue] = ["statement": .string("\(tag) door code 482193")]
         #expect(try await KBAddTool().execute(arguments: statement) == "Added to knowledge base.")
@@ -74,7 +90,8 @@ struct KBHiddenValuesWriterTests {
 
     @Test("The refine keeps the values its request hid that stand in the refined knowledge base, with the real value stored")
     func refineKeepsItsValues() async throws {
-        quiet()
+        let unquiet = quiet()
+        defer { unquiet() }
         let restore = AITestSetting.save()
         defer { restore() }
         AITestSetting.set(aiOff: false)
@@ -85,18 +102,41 @@ struct KBHiddenValuesWriterTests {
         }
         defer { http.close() }
         let service = KBRefinementService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }))
-        let words = Self.request("846215", "951326")
-        func turn(_ role: String) -> ChatTurn {
-            ChatTurn(id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000, role: role,
-                     content: words, userMessage: role == "user" ? words : nil, type: "normal", chars: words.count,
-                     renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil)
-        }
-        await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
+        await service.refineKB(sessionTurns: Self.turns(Self.request("846215", "951326")))
         let sent = PrivacySingleShotCallerTests.sentText(http)
         #expect(!sent.contains("846215") && !sent.contains("951326"), "control: the request hid both codes")
         #expect(store.shown(.knowledgeBase).contains { $0.text == "\(tag) door code 846215" }, "the refined KB holds the real value")
         #expect(hidden.contains(Self.code("846215")))
         #expect(!hidden.contains(Self.code("951326")), "a value the request hid that the refined KB does not hold is not kept")
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    /// The refine adds the values its request hid that stand in its answer even when the answer is the knowledge base
+    /// as it was: the request hid a value the knowledge base already held, and the next request must hide it too.
+    @Test("A refine that leaves the knowledge base as it was still keeps the values its request hid there")
+    func refineUnchangedKeepsItsValues() async throws {
+        let unquiet = quiet()
+        defer { unquiet() }
+        let restore = AITestSetting.save()
+        defer { restore() }
+        AITestSetting.set(aiOff: false)
+        let tag = PromptStoreTestCleanup.tag()
+        #expect(try await KBAddTool().execute(arguments: ["statement": .string("\(tag) door code 846215")]) == "Added to knowledge base.")
+        #expect(!hidden.contains(Self.code("846215")), "control: the value is not kept before the refine")
+        let before = store.rawKB
+        let http = FakeHTTP.Scenario()
+        http.register(path: "/completions/chat", method: "POST") { request in
+            let sentKB = PrivacySingleShotCallerTests.message(request.body)?["current_user_kb_md"] as? String ?? ""
+            return PrivacySingleShotTests.finalEvent(["refined_kb": sentKB])
+        }
+        defer { http.close() }
+        let service = KBRefinementService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }))
+        await service.refineKB(sessionTurns: Self.turns(Self.request("846215", "951326")))
+        #expect(http.recordedCalls().count == 1)
+        #expect(!PrivacySingleShotCallerTests.sentText(http).contains("846215"), "control: the request hid the code")
+        #expect(Bullets.same(store.rawKB, before), "the answer is the knowledge base as it was")
+        #expect(hidden.contains(Self.code("846215")))
+        #expect(!hidden.contains(Self.code("951326")))
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
     }
 
