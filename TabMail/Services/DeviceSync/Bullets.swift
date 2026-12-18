@@ -40,12 +40,15 @@ struct FieldSkeleton: Sendable {
     static let none = FieldSkeleton(head: [], tail: [])
 }
 
-/// A field's state: its skeleton, its live bullets in local order and its seen map.
+/// A field's state: its skeleton, its live bullets in local order and its seen map, and (the knowledge base) the
+/// values an AI request's filter hid in what it wrote there, each standing in the field's text (`hidden`, in
+/// `PrivacyHiddenValue.list` order): a later request that sends the text hides them again.
 struct FieldState: Sendable {
     var head: [String]
     var tail: [String]
     var bullets: [Bullet]
     var seen: [String: Int]
+    var hidden: [PrivacyHiddenValue] = []
 }
 
 /// The shared default catalog (DS-DEFAULT): `device-sync-default-catalog.json`, byte-identical in
@@ -461,12 +464,24 @@ enum Bullets {
         return .merged(state: FieldState(head: local.head, tail: local.tail, bullets: dedup(bullets), seen: seen), differed: differed)
     }
 
-    /// Whether two states hold the same bullets in the same order, the same seen map and skeleton.
+    /// Whether two states hold the same bullets in the same order, the same seen map, skeleton and hidden values.
     static func sameState(_ a: FieldState, _ b: FieldState) -> Bool {
         a.bullets.count == b.bullets.count
             && zip(a.bullets, b.bullets).allSatisfy { same($0.section, $1.section) && same($0.text, $1.text) && $0.name == $1.name && $0.n == $1.n }
             && a.seen == b.seen
             && sameLines(a.head, b.head)
             && sameLines(a.tail, b.tail)
+            && a.hidden == b.hidden
+    }
+
+    /// `state` with only the hidden values that still stand whole in its text, each found on its own (the occurrence
+    /// search gives the longest value at a place, so a value standing only inside a longer one is still found), in
+    /// `PrivacyHiddenValue.list` order. Every write runs it, so the set never holds a value the field does not.
+    static func pruned(_ field: BulletField, _ state: FieldState) -> FieldState {
+        guard !state.hidden.isEmpty else { return state }
+        let text = render(field, state)
+        var next = state
+        next.hidden = PrivacyHiddenValue.list(state.hidden.filter { !PrivacyRequestFilter.wholeOccurrences(of: $0.value, in: text).isEmpty })
+        return next
     }
 }

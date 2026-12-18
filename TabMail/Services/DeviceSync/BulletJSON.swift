@@ -42,10 +42,24 @@ enum BulletJSON {
         "[" + bullets.map(tuple).joined(separator: ",") + "]"
     }
 
-    /// A `bullet_state` message: its keys in the order the other apps write them.
-    static func message(field: BulletField, sender: String, snap: String, part: Int, parts: Int, bullets: [Bullet], seen: [(name: String, n: Int)]) -> String {
+    /// A `bullet_state` message: its keys in the order the other apps write them, `hidden` last and only when there
+    /// are hidden values.
+    static func message(field: BulletField, sender: String, snap: String, part: Int, parts: Int, bullets: [Bullet], seen: [(name: String, n: Int)],
+                        hidden: [PrivacyHiddenValue] = []) -> String {
         let seenText = "{" + seen.map { "\(string($0.name)):\($0.n)" }.joined(separator: ",") + "}"
-        return "{\"type\":\"bullet_state\",\"v\":1,\"field\":\(string(field.rawValue)),\"sender\":\(string(sender)),\"snap\":\(string(snap)),\"part\":\(part),\"parts\":\(parts),\"bullets\":\(tuples(bullets)),\"seen\":\(seenText)}"
+        let hiddenText = hidden.isEmpty ? "" : ",\"hidden\":[" + hidden.map { "{\"kind\":\(string($0.kind)),\"value\":\(string($0.value))}" }.joined(separator: ",") + "]"
+        return "{\"type\":\"bullet_state\",\"v\":1,\"field\":\(string(field.rawValue)),\"sender\":\(string(sender)),\"snap\":\(string(snap)),\"part\":\(part),\"parts\":\(parts),\"bullets\":\(tuples(bullets)),\"seen\":\(seenText)\(hiddenText)}"
+    }
+
+    /// The hidden values of a message or a stored state: entries with a string kind and a string value, in
+    /// `PrivacyHiddenValue.list` order. Anything else (not an array, an entry of another shape) is left out, never
+    /// refused: the bullets are merged either way.
+    static func hidden(_ value: Any?) -> [PrivacyHiddenValue] {
+        guard let entries = value as? [Any] else { return [] }
+        return PrivacyHiddenValue.list(entries.compactMap { entry in
+            guard let object = entry as? [String: Any], let kind = object["kind"] as? String, let value = object["value"] as? String else { return nil }
+            return PrivacyHiddenValue(kind: kind, value: value)
+        })
     }
 
     static func byteLength(_ text: String) -> Int {

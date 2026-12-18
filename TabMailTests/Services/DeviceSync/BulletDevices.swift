@@ -45,12 +45,13 @@ final class DeviceDefaults {
 
     /// Writes `states` (field → state) as UserDefaultsBulletStore keeps them, with each field's rendered
     /// text; the fields not given stored empty. The built-in skeletons.
-    func storeStates(_ states: [BulletField: (bullets: [Bullet], seen: [String: Int])]) {
+    func storeStates(_ states: [BulletField: (bullets: [Bullet], seen: [String: Int])], hidden: [BulletField: [PrivacyHiddenValue]] = [:]) {
         var all: [String: Any] = [:]
         for field in BulletField.allCases {
             let skeleton = PromptStore.skeleton(field)
             let given = states[field]
-            let state = FieldState(head: skeleton.head, tail: skeleton.tail, bullets: given?.bullets ?? [], seen: given?.seen ?? [:])
+            let state = FieldState(head: skeleton.head, tail: skeleton.tail, bullets: given?.bullets ?? [], seen: given?.seen ?? [:],
+                                   hidden: hidden[field] ?? [])
             all[field.rawValue] = UserDefaultsBulletStore.encode(state)
             defaults.set(Bullets.render(field, state), forKey: UserDefaultsBulletStore.renderedKeys[field]!)
         }
@@ -227,6 +228,8 @@ final class BulletDevice {
     private(set) var prompts: PromptBulletSync!
     /// What became of the last message delivered from the network.
     private(set) var lastReceived: BulletReceiveResult?
+    /// A device from before hidden values: a message's `hidden` key never reaches its engine.
+    var released = false
 
     init(id: String, store: DeviceDefaults, relay: BulletRelay, name: @escaping (Int) -> String, budget: Int, catalog: DefaultCatalog) {
         self.id = id
@@ -279,11 +282,13 @@ final class BulletDevice {
     /// A message as the connection delivers it: parsed as DeviceSyncService parses it.
     func receive(text: String) {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return }
-        lastReceived = prompts.receive(object)
+        receive(object)
     }
 
     /// A message as JSON values (what DeviceSyncService parsed from the network).
     func receive(_ message: [String: Any]) {
+        var message = message
+        if released { message["hidden"] = nil }
         lastReceived = prompts.receive(message)
     }
 
