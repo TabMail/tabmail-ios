@@ -4,7 +4,7 @@
 
 import Foundation
 
-/// Finds credentials by their shape, with no label (D2 9): keys known by their prefix, JSON web tokens, private key
+/// Finds credentials by their shape, with no label: keys known by their prefix, JSON web tokens, private key
 /// blocks and the password in a connection string; and recovery or backup codes after their cue. A rule looks further
 /// only where its first character is, and every run it measures is reused or not read again, so the whole text costs
 /// time in proportion to its length whatever it holds (a hostile page read to the cap included).

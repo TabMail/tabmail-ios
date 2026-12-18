@@ -33,7 +33,7 @@ struct RoundTripKind: Sendable, CustomTestStringConvertible {
         RoundTripKind(kind: "CARD", text: "Card 4111 1111 1111 1111 was charged.", original: "4111 1111 1111 1111"),
         // Text already shaped like a placeholder travels as its own placeholder and comes back as written.
         RoundTripKind(kind: "TEXT", text: "Quoted: [TEXT_a1b2c] here", original: "[TEXT_a1b2c]"),
-        // Credentials found by their shape with no label, and a recovery code after its cue (D2 9). Key-shaped
+        // Credentials found by their shape with no label, and a recovery code after its cue. Key-shaped
         // strings are built from pieces so no scanner reads a whole one in this file.
         RoundTripKind(kind: "PASSWORD", text: "Use " + Self.prefixedKey + " in your app.", original: Self.prefixedKey, shape: "prefixed key"),
         RoundTripKind(kind: "PASSWORD", text: "Authorization: Bearer " + Self.bearer, original: Self.bearer, shape: "bearer token"),

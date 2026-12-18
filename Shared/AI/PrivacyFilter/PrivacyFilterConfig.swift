@@ -131,7 +131,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let card: Card
     }
 
-    /// Credentials found by their shape, with no label (D2 9): prefixed keys, JSON web tokens, private key blocks and
+    /// Credentials found by their shape, with no label: prefixed keys, JSON web tokens, private key blocks and
     /// the password in a connection string.
     struct Credential: Decodable, Equatable {
         let kind: String
@@ -187,7 +187,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         }
     }
 
-    /// Recovery and backup codes (D2 9.6): within `window` units after a cue, each run of `characters` joined by
+    /// Recovery and backup codes: within `window` units after a cue, each run of `characters` joined by
     /// single `joiner`s, holding a digit, with `minimum` to `maximum` characters and no year.
     struct Recovery: Decodable, Equatable {
         let kind: String

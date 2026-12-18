@@ -216,7 +216,7 @@ struct PrivacyFilterConfigTests {
         ("tool call results", #""unavailable": "A value this call needs was not available, so it was not run.""#, #""unavailable": """#),
         ("tool call results", #""undecodable": "The arguments of this call could not be read, so it was not run.""#, #""undecodable": "\n""#),
         ("tool call results", #""privateName": "This value is private to the user and cannot be used here.""#, #""privateName": """#),
-        // The credential shapes and recovery codes (D2 9): each rule's own field, so none silently turns off.
+        // The credential shapes and recovery codes: each rule's own field, so none silently turns off.
         ("credential kinds", #""credential": {\#n      "kind": "PASSWORD""#, #""credential": {\#n      "kind": "CODE""#),
         ("credential kinds", #""recovery": {\#n      "kind": "CODE""#, #""recovery": {\#n      "kind": "PASSWORD""#),
         ("credential characters", #""jsonWebToken": {"start": "eyJ""#, #""jsonWebToken": {"start": """#),
@@ -230,6 +230,28 @@ struct PrivacyFilterConfigTests {
         ("recovery cues", #""cues": ["recovery code", "#, #""cues": ["", "recovery code", "#),
         ("recovery lengths", #""window": 400"#, #""window": 0"#),
         ("recovery lengths", #""maximum": 32"#, #""maximum": 5"#),
+        ("credential characters", #""wordCharacters": "ABC"#, #""wordCharacters": "𐀀ABC"#),
+        ("credential characters", #""part": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-""#, #""part": """#),
+        ("credential characters", #""words": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ""#, #""words": """#),
+        ("credential characters", #""body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=""#, #""body": "𐀀ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=""#),
+        ("credential characters", #""schemeCharacters": "ABC"#, #""schemeCharacters": "𐀀ABC"#),
+        ("credential characters", #""characters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789","#, #""characters": "𐀀ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789","#),
+        ("credential characters", #""userEnd": ":""#, #""userEnd": "::""#),
+        ("credential characters", #""passwordEnd": "@""#, #""passwordEnd": """#),
+        ("credential characters", #""begin": "-----BEGIN ""#, #""begin": """#),
+        ("credential characters", #""end": "-----END ""#, #""end": """#),
+        ("credential characters", #""label": "PRIVATE KEY""#, #""label": """#),
+        ("credential characters", #""close": "-----""#, #""close": """#),
+        ("credential characters", #""start": "://""#, #""start": """#),
+        ("recovery characters", #""characters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789","#, #""characters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz","#),
+        ("credential prefixes", #""prefixes": ["hf_"]"#, #""prefixes": [""]"#),
+        ("credential prefixes", #""prefixed": [\#n        {"prefixes": ["Bearer"], "ignoreCase": true, "wordEdge": true, "spaces": true, "keepPrefix": true, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~+/=-", "minimum": 16, "exact": false},\#n        {"prefixes": ["sk-"], "ignoreCase": false, "wordEdge": true, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-", "minimum": 16, "exact": false},\#n        {"prefixes": ["sk_live_", "rk_live_", "pk_live_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},\#n        {"prefixes": ["sk_test_", "rk_test_", "pk_test_"], "ignoreCase": false, "wordEdge": true, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},\#n        {"prefixes": ["whsec_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},\#n        {"prefixes": ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},\#n        {"prefixes": ["github_pat_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", "minimum": 16, "exact": false},\#n        {"prefixes": ["glpat-"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-", "minimum": 16, "exact": false},\#n        {"prefixes": ["AKIA", "ASIA"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", "minimum": 16, "exact": true},\#n        {"prefixes": ["AIza"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-", "minimum": 35, "exact": true},\#n        {"prefixes": ["xoxa-", "xoxb-", "xoxe-", "xoxp-", "xoxr-", "xoxs-"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-", "minimum": 16, "exact": false},\#n        {"prefixes": ["npm_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false},\#n        {"prefixes": ["hf_"], "ignoreCase": false, "wordEdge": false, "spaces": false, "keepPrefix": false, "body": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "minimum": 16, "exact": false}\#n      ],"#, #""prefixed": [],"#),
+        ("recovery cues", #""cues": ["recovery code", "recovery codes", "backup code", "backup codes", "backup verification code", "backup verification codes"]"#, #""cues": []"#),
+        ("recovery lengths", #""minimum": 6,"#, #""minimum": 0,"#),
+        ("credential lengths", #""wordsMaximum": 40"#, #""wordsMaximum": 2147483648"#),
+        ("credential lengths", #""minimum": 35"#, #""minimum": 2147483648"#),
+        ("recovery lengths", #""window": 400"#, #""window": 2147483648"#),
+        ("recovery lengths", #""maximum": 32"#, #""maximum": 2147483648"#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
