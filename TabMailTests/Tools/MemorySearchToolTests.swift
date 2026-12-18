@@ -160,6 +160,7 @@ struct MemorySearchToolTests {
             Issue.record("the call was refused")
             return
         }
+        #expect(PrivacyToolLoopTests.string(prepared.arguments["timestamp"]) == String(dateMs), "restored to the exact digits")
         let read = try await makeReadTool().execute(arguments: prepared.arguments)
         #expect(read.contains("kinkajou plan"))
         #expect(!read.contains("other turn"))
