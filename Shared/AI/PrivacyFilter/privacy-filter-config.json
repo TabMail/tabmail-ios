@@ -124,6 +124,14 @@
       "digitWithin": 201,
       "lettersOnlyMinimum": 12,
       "maximumLength": 512
+    },
+    "card": {
+      "kind": "CARD",
+      "separators": " \t\u00a0\u202f\u2009-\u2010\u2011\u2012\u2013\u2014.|",
+      "gapMaximum": 3,
+      "groupDigitsMinimum": 3,
+      "digitsMinimum": 13,
+      "digitsMaximum": 19
     }
   }
 }

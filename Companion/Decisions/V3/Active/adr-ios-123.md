@@ -88,3 +88,23 @@ A `cleaned_text` holding any placeholder counts as no cleanup, so the transcript
 restored, and one that cannot be restored fails the polish, so the chunks' cleanups are pasted. A filter failure
 throws before the upload. Trade-off: a code the user dictates or keeps in their dictionary gets no spelling help, and
 a cleanup that repeats a placeholder is dropped rather than restored.
+
+**Amendment (2026-12-17) — full card numbers.** Full card numbers are a hidden kind, `[CARD_tag]`, with no cue needed.
+The rule, all of its numbers in the config's `detection.card`, so Thunderbird and Voice port it from the same bytes:
+- **Groups:** runs of digits. Two runs join across a gap of at most 3 separators: spaces, tabs, dashes, a dot, or the
+  `|` of a table's cells. The iOS HTML conversion writes a cell as a space, so a number split across cells is one
+  number.
+- **A card:** 13 to 19 digits that pass the Luhn check, every group holding at least 3 digits. This keeps dates in a row
+  (`2026-12-10 2026-12-10`, whose digits pass the checksum) from being a card.
+- **Several cards, and other digits beside a card:** every chain of whole groups that is a card counts, from every
+  group. Overlapping chains become one placeholder. A card next to other digits (a date's year, an amount, the next
+  cell's number) may form a "card" with them, but its own digits are hidden either way.
+- **The whole number is hidden**, last four included (master ruling, 2026-12-17). Keeping the last four visible after
+  the placeholder let a model drop them, and the answer then restored a 12-digit number as the card; distinct
+  placeholders already tell cards apart, and restore brings back the whole number.
+- **Not hidden:** a masked number (`**** 1111`, "ending in 1111") has too few digits.
+
+Trade-off: a 13 to 19 digit reference number that happens to pass the checksum (about one in ten) is hidden too, and
+restored in the answer. So are neighbouring numbers that join across a short gap: two phone numbers in a signature
+(`604.555.0199 | 604.555.0123`) give several chains to check, and roughly two times in five one passes, and then
+they are hidden. The shared vectors hold the cases, the table rows included.
