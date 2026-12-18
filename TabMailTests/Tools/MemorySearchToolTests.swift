@@ -132,6 +132,54 @@ struct MemorySearchToolTests {
         #expect(result.contains("482193") == !cued)
     }
 
+    /// A turn's timestamp is 13 digits, and about one in ten passes the Luhn check, so the filter hides it as a card.
+    /// The key the model copies from memory_search into memory_read still reads that turn: the call's arguments are
+    /// restored before memory_read runs.
+    @Test("A timestamp hidden as a card still reads its turn through memory_read")
+    func cardShapedTimestampReadsItsTurn() async throws {
+        let (memPool, memDir) = try await installMemoryIndex()
+        defer { Task { await cleanupMemoryIndex(pool: memPool, dir: memDir) } }
+        var dateMs = noonUTCThreeDaysAgo()
+        while !Self.passesLuhn(String(dateMs)) { dateMs += 1 }
+        await MemoryIndex.shared.indexTurn(chatHistoryId: "card", sessionId: "s1", role: "user", dateMs: dateMs, text: "kinkajou plan")
+        await MemoryIndex.shared.indexTurn(chatHistoryId: "other", sessionId: "s2", role: "user", dateMs: dateMs + 3_600_000, text: "other turn")
+
+        let (loop, output) = try await PrivacyToolHarness.round(of: try makeTool(), arguments: ["query": .string("kinkajou")])
+        let data = try #require(output.data(using: .utf8))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let results = try #require(object["results"] as? String)
+        #expect(!results.contains(String(dateMs)), "control: the filter hid the timestamp")
+        let line = try #require(results.components(separatedBy: "\n").first { $0.hasPrefix("1. [timestamp: ") })
+        let pattern = try NSRegularExpression(pattern: #"^1\. \[timestamp: (.+)\] "#)
+        let match = try #require(pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)))
+        let written = String(line[try #require(Range(match.range(at: 1), in: line))])
+
+        // The model copies the key as it read it.
+        let call = try #require(String(data: try JSONSerialization.data(withJSONObject: ["timestamp": written, "tolerance_minutes": 1]), encoding: .utf8))
+        guard case .run(let prepared) = BackendClient.preparedCall("memory_read", arguments: call, privacy: loop) else {
+            Issue.record("the call was refused")
+            return
+        }
+        let read = try await makeReadTool().execute(arguments: prepared.arguments)
+        #expect(read.contains("kinkajou plan"))
+        #expect(!read.contains("other turn"))
+    }
+
+    private static func passesLuhn(_ digits: String) -> Bool {
+        let sum = digits.reversed().enumerated().reduce(0) { total, item in
+            let digit = Int(String(item.element))! * (item.offset % 2 == 1 ? 2 : 1)
+            return total + (digit > 9 ? digit - 9 : digit)
+        }
+        return sum % 10 == 0
+    }
+
+    private func makeReadTool() throws -> MemoryReadTool {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let pool = try DatabasePool(path: dir.appendingPathComponent("test.sqlite").path)
+        return MemoryReadTool(context: ToolContext(db: pool, translator: MockChatIdTranslator()))
+    }
+
     /// With no snippet the turn is cut at the snippet size; the cut falls inside a code, which is not sent in part.
     /// The cut leaves three of its digits, too few to be a code on their own, so only the cut's own care withholds them.
     @Test("A turn with no snippet is cut without sending part of a value")
@@ -242,14 +290,14 @@ struct MemorySearchToolTests {
             }
             var arguments: [String: JSONValue] = ["page_index": .int(page)]
             if let query { arguments["query"] = .string(query) }
-            shown += try listed(try await PrivacyToolHarness.output(of: tool, arguments: arguments))
+            shown += try listed(try await PrivacyToolHarness.restoredOutput(of: tool, arguments: arguments))
         }
         #expect(shown.map(\.dateMs) == expected.map(\.dateMs))
         #expect(shown.map(\.role) == expected.map(\.role))
 
         // The next user turn lists afresh: the late turn leads.
         await MemorySearchCache.shared.reset()
-        let next = try listed(try await PrivacyToolHarness.output(of: tool, arguments: query.map { ["query": .string($0)] } ?? [:]))
+        let next = try listed(try await PrivacyToolHarness.restoredOutput(of: tool, arguments: query.map { ["query": .string($0)] } ?? [:]))
         #expect(next.first?.dateMs == late)
     }
 
@@ -294,9 +342,9 @@ struct MemorySearchToolTests {
         let expected = (0..<count).reversed().map { base + Int64($0) * 3_600_000 }
 
         let tool = try makeTool()
-        var shown = try listed(try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(blank)])).map(\.dateMs)
+        var shown = try listed(try await PrivacyToolHarness.restoredOutput(of: tool, arguments: ["query": .string(blank)])).map(\.dateMs)
         await MemoryIndex.shared.indexTurn(chatHistoryId: "late", sessionId: "s", role: "user", dateMs: base + Int64(count) * 3_600_000, text: "late turn")
-        shown += try listed(try await PrivacyToolHarness.output(of: tool, arguments: ["page_index": .int(2)])).map(\.dateMs)
+        shown += try listed(try await PrivacyToolHarness.restoredOutput(of: tool, arguments: ["page_index": .int(2)])).map(\.dateMs)
         #expect(shown == expected)
     }
 
@@ -366,7 +414,7 @@ struct MemorySearchToolTests {
         await DemoRunFixture.indexTurn(chatHistoryId: "demo2", sessionId: "demo:b", role: "assistant", dateMs: base - 3_600_000, text: "demo two")
 
         try await withDemoActive(true) {
-            let demo = try listed(try await PrivacyToolHarness.output(of: makeTool(), arguments: [:]))
+            let demo = try listed(try await PrivacyToolHarness.restoredOutput(of: makeTool(), arguments: [:]))
             #expect(demo.map(\.dateMs) == [base, base - 3_600_000])
             #expect(demo.map(\.role) == ["USER", "AGENT"])
         }
@@ -993,7 +1041,7 @@ struct MemorySearchToolTests {
         let tool = try makeTool()
         var shown: [Int64] = []
         for page in 1...5 {
-            let result = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(query), "page_index": .int(page)])
+            let result = try await PrivacyToolHarness.restoredOutput(of: tool, arguments: ["query": .string(query), "page_index": .int(page)])
             let info = try pageInfo(result)
             #expect(info["totalItems"] as? Int == 100)
             #expect(info["totalPages"] as? Int == 5)
@@ -1002,7 +1050,7 @@ struct MemorySearchToolTests {
             shown += turns
         }
         #expect(shown == expected)
-        let past = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string(query), "page_index": .int(6)])
+        let past = try await PrivacyToolHarness.restoredOutput(of: tool, arguments: ["query": .string(query), "page_index": .int(6)])
         #expect(try pageInfo(past)["page"] as? Int == 5)
         #expect(try listed(past).map(\.dateMs) == Array(expected.suffix(20)))
     }
@@ -1095,11 +1143,11 @@ struct MemorySearchToolTests {
 
         try await withDemoActive(demo) {
             let tool = try makeTool()
-            let first = try await PrivacyToolHarness.output(of: tool, arguments: arguments)
+            let first = try await PrivacyToolHarness.restoredOutput(of: tool, arguments: arguments)
             var shown = try listed(first).map(\.dateMs)
             // Every later page too (the last page repeats for a page past it).
             if first.contains("page_index: 2") {
-                shown += try listed(try await PrivacyToolHarness.output(of: tool, arguments: arguments.merging(["page_index": .int(2)]) { $1 })).map(\.dateMs)
+                shown += try listed(try await PrivacyToolHarness.restoredOutput(of: tool, arguments: arguments.merging(["page_index": .int(2)]) { $1 })).map(\.dateMs)
             }
             #expect(shown == expected, "\(name)")
         }
@@ -1127,9 +1175,9 @@ struct MemorySearchToolTests {
 
         try await withDemoActive(demo) {
             let tool = try makeTool()
-            let whole = try listed(try await PrivacyToolHarness.output(of: tool, arguments: ["from_date": .string(day), "to_date": .string(day)]))
+            let whole = try listed(try await PrivacyToolHarness.restoredOutput(of: tool, arguments: ["from_date": .string(day), "to_date": .string(day)]))
             #expect(whole.map(\.dateMs) == [nextMidnight - 1, base + 10 * hour, dayStart])
-            let endOnly = try listed(try await PrivacyToolHarness.output(of: tool, arguments: ["to_date": .string(day)]))
+            let endOnly = try listed(try await PrivacyToolHarness.restoredOutput(of: tool, arguments: ["to_date": .string(day)]))
             #expect(endOnly.map(\.dateMs) == [nextMidnight - 1, base + 10 * hour, dayStart, dayStart - 1])
         }
     }
@@ -1144,7 +1192,7 @@ struct MemorySearchToolTests {
         await MemoryIndex.shared.indexTurn(chatHistoryId: "match", sessionId: "s", role: "user", dateMs: base, text: "the quarterly budget review")
         await MemoryIndex.shared.indexTurn(chatHistoryId: "newer", sessionId: "s", role: "user", dateMs: base + 3_600_000, text: "lunch plans")
 
-        let shown = try listed(try await PrivacyToolHarness.output(of: makeTool(), arguments: ["query": .string("budget")]))
+        let shown = try listed(try await PrivacyToolHarness.restoredOutput(of: makeTool(), arguments: ["query": .string("budget")]))
         #expect(shown.map(\.dateMs) == [base])
     }
 
