@@ -10811,6 +10811,26 @@
      "spread": "\u002d----BEGIN PRIVATE KEY\u002d----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n\nThanks"
     }
    ]
+  },
+  {
+   "name": "a bearer token at a sentence end leaves the period",
+   "input": "Use Bearer Xk7mQ2pL9rTz4Wb8Nc3VaB6d.",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      11,
+      35
+     ],
+     "evidence": [
+      4,
+      35
+     ],
+     "original": "Xk7mQ2pL9rTz4Wb8Nc3VaB6d",
+     "site": null,
+     "spread": "Xk7mQ2pL9rTz4Wb8Nc3VaB6d"
+    }
+   ]
   }
  ],
  "htmlDetection": [

@@ -13,6 +13,8 @@ struct PrivacyCredentialDetector {
     let recovery: PrivacyFilterConfig.Recovery
     let recoveryCues: PrivacyCues
     let wordUnits: Set<UInt16>
+    /// A credential is a password-kind value, so it ends as a labelled password does.
+    let trailingUnits: Set<UInt16>
     let digitUnits: Set<UInt16>
     let years: ClosedRange<Int>
     let whitespaceRanges: [[UInt32]]
@@ -34,6 +36,7 @@ struct PrivacyCredentialDetector {
         recovery = config.detection.recovery
         recoveryCues = PrivacyCues(recovery.cues)
         wordUnits = Set(credential.wordCharacters.utf16)
+        trailingUnits = Set(config.detection.password.trailingPunctuation.utf16)
         digitUnits = Set(config.detection.code.digits.utf16)
         years = config.detection.code.years[0]...config.detection.code.years[1]
         whitespaceRanges = config.detection.whitespaceRanges
@@ -155,7 +158,9 @@ struct PrivacyCredentialDetector {
                     if bodyStart == afterPrefix { continue }
                 }
                 guard bodyStart < count else { continue }
-                let run = runEnd(from: bodyStart, table: bodyTable[prefix.entry]) - bodyStart
+                // A body never takes the punctuation that ends its sentence (`Bearer <token>.`).
+                var run = runEnd(from: bodyStart, table: bodyTable[prefix.entry]) - bodyStart
+                while run > 0, trailingUnits.contains(units[bodyStart + run - 1]) { run -= 1 }
                 guard run >= entry.minimum else { continue }
                 let bodyEnd = bodyStart + (entry.exact ? entry.minimum : run)
                 found.append(((entry.keepPrefix ? bodyStart : index)..<bodyEnd, index..<bodyEnd))
