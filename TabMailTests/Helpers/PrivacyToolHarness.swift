@@ -11,6 +11,13 @@ import Foundation
 enum PrivacyToolHarness {
     static func output(of tool: any AgentTool, arguments: [String: JSONValue],
                        request: String = "Look this up for me.") async throws -> String {
+        try await round(of: tool, arguments: arguments, request: request).output
+    }
+
+    /// The loop's round for `tool`'s call, and the output as the model reads it: a later call in the same chain
+    /// (`BackendClient.preparedCall(_:arguments:privacy:)` with `loop`) gets the placeholders in it restored.
+    static func round(of tool: any AgentTool, arguments: [String: JSONValue],
+                      request: String = "Look this up for me.") async throws -> (loop: PrivacyToolLoop, output: String) {
         let loop = try PrivacyToolLoop(.text, scope: .single())
         _ = try loop.first(CompletionsRequest(messages: [
             CompletionsMessage(role: "user", content: "chat_converse", vars: ["user_message": .string(request)]),
@@ -19,7 +26,15 @@ enum PrivacyToolHarness {
         let raw = try await tool.execute(arguments: arguments,
                                          invocation: ToolInvocation.noninteractive.with(privacyRound: loop.roundScope(recorder)))
         let outputs = try loop.round(outputs: [raw], recorder: recorder)
-        return outputs[0]
+        return (loop, outputs[0])
+    }
+
+    /// `output(of:)` with every placeholder the filter wrote restored to what it hid, as the app reads the model's
+    /// words back. A tool's own numbers can look like a card (a 13-digit epoch-millisecond timestamp that passes the
+    /// Luhn check), so a test that compares the values a tool listed reads them here.
+    static func restoredOutput(of tool: any AgentTool, arguments: [String: JSONValue]) async throws -> String {
+        let (loop, output) = try await round(of: tool, arguments: arguments)
+        return try loop.scope.engine.restore.restore(text: output, carried: loop.carried)
     }
 
     /// The `error` value of a JSON tool output, decoded (the filter encodes a JSON output again, escaping its slashes).

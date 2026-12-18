@@ -1375,6 +1375,11 @@ final class FakeGraphCalendar: Sendable {
 enum GraphFixture {
     static let utc = TimeZone(identifier: "UTC")!
 
+    /// The one "now" every fixture date in this test process is made from. Each read of the clock would let a
+    /// suite run after the device's midnight build its dates a day later than the static fixtures made before it
+    /// (`GraphSplitFixture.start`), so a series and its occurrences would fall on different days.
+    static let now = Date()
+
     /// A week from today, so no fixture date goes stale, at the UTC time that
     /// puts the device on the same date: noon less half the device's offset,
     /// which is between about 06:00 and 19:00 on the device at any offset from
@@ -1383,7 +1388,7 @@ enum GraphFixture {
     static let start: Date = {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = utc
-        let day = cal.startOfDay(for: Date().addingTimeInterval(7 * 86_400))
+        let day = cal.startOfDay(for: now.addingTimeInterval(7 * 86_400))
         let halfOffset = TimeZone.current.secondsFromGMT(for: day) / 2 / 900 * 900
         return day.addingTimeInterval(Double(12 * 3_600 - halfOffset))
     }()
@@ -1422,7 +1427,7 @@ enum GraphFixture {
     static let acrossUTCMidnight: (from: Date, to: Date) = {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = utc
-        let midnight = cal.startOfDay(for: Date().addingTimeInterval(8 * 86_400))
+        let midnight = cal.startOfDay(for: now.addingTimeInterval(8 * 86_400))
         return (midnight.addingTimeInterval(-3_600), midnight.addingTimeInterval(3_600))
     }()
     static var acrossUTCMidnightIsOneDeviceDay: Bool {
@@ -1434,7 +1439,7 @@ enum GraphFixture {
     static let acrossDeviceMidnight: (from: Date, to: Date) = {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = .current
-        let midnight = cal.startOfDay(for: Date().addingTimeInterval(8 * 86_400))
+        let midnight = cal.startOfDay(for: now.addingTimeInterval(8 * 86_400))
         return (midnight.addingTimeInterval(-3_600), midnight.addingTimeInterval(3_600))
     }()
     static var acrossDeviceMidnightIsOneUTCDay: Bool {
@@ -1462,7 +1467,7 @@ enum GraphFixture {
     static func onDevice(days: Int, hour: Int) -> Date {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = .current
-        let base = cal.startOfDay(for: Date().addingTimeInterval(8 * 86_400))
+        let base = cal.startOfDay(for: now.addingTimeInterval(8 * 86_400))
         let day = cal.date(byAdding: .day, value: days, to: base)!
         return cal.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
     }
