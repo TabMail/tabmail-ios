@@ -141,8 +141,6 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let groupDigitsMinimum: Int
         let digitsMinimum: Int
         let digitsMaximum: Int
-        /// The last digits a hidden number keeps in the text (`[CARD_tag] 1111`).
-        let keptDigits: Int
     }
 
     /// One-time codes: a run of digits, or of upper-case letters and digits, near a code cue.
@@ -382,12 +380,11 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         if !kinds.contains(code.kind) || !kinds.contains(password.kind) || code.kind == siteKind || password.kind == siteKind || code.kind == password.kind
             || code.kind == literalKind || password.kind == literalKind { return "detection kinds" }
         if !kinds.contains(card.kind) || [siteKind, literalKind, code.kind, password.kind].contains(card.kind) { return "detection kinds" }
-        // A separator that is a digit would join every run. The Luhn check reads each digit as its distance from `0`,
-        // so the digits must be ASCII's.
+        // The Luhn check reads each digit as its distance from `0`, so the digits must be ASCII's.
         if card.separators.isEmpty || card.separators.unicodeScalars.contains(where: { $0.value > 0xFFFF })
-            || !Set(card.separators).isDisjoint(with: Set(code.digits)) || !Set(code.digits).isSubset(of: Set("0123456789")) { return "card characters" }
+            || !Set(code.digits).isSubset(of: Set("0123456789")) { return "card characters" }
         if card.gapMaximum < 1 || card.groupDigitsMinimum < 1 || card.digitsMinimum < card.groupDigitsMinimum
-            || card.digitsMaximum < card.digitsMinimum || card.keptDigits < 0 || card.keptDigits >= card.digitsMinimum { return "card lengths" }
+            || card.digitsMaximum < card.digitsMinimum { return "card lengths" }
         // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
         let unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
                         code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation]

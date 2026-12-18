@@ -176,6 +176,8 @@ private let hostileTexts: [String] = {
         "[" + repeated("https://a.example/?t=1 ", 4_300) + "](https://example.com/x)",
         repeated("1 ", 50_000),
         repeated("1-", 50_000),
+        repeated("4111 ", 20_000),
+        repeated("123 ", 25_000),
         repeated("code 482193 ", 8_300),
         repeated("pin ", 25_000),
         repeated("unique_id", 11_000),

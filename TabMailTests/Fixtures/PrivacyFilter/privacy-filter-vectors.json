@@ -1,5 +1,5 @@
 {
- "configSHA256": "2dd47adf7669d34996d45b523f99cc25ba12a2c52399b38f878efefcee266978",
+ "configSHA256": "2961f249cf6789d45c182dee91acec1c7ae8a87993307653e609d5bc9e60c015",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -6511,22 +6511,22 @@
    "detections": []
   },
   {
-   "name": "a card number near a code cue is a card, not a code, its last four kept",
+   "name": "a card number near a code cue is a card, not a code",
    "input": "Card 4111 1111 1111 1111 verification",
    "detections": [
     {
      "kind": "CARD",
      "span": [
       5,
-      19
+      24
      ],
      "evidence": [
       5,
       24
      ],
-     "original": "4111 1111 1111",
+     "original": "4111 1111 1111 1111",
      "site": null,
-     "spread": "4111 1111 1111"
+     "spread": "4111 1111 1111 1111"
     }
    ]
   },
@@ -9926,22 +9926,22 @@
    ]
   },
   {
-   "name": "a card number of one run of digits, its last four kept",
+   "name": "a card number of one run of digits",
    "input": "Card 4111111111111111 was charged.",
    "detections": [
     {
      "kind": "CARD",
      "span": [
       5,
-      17
+      21
      ],
      "evidence": [
       5,
       21
      ],
-     "original": "411111111111",
+     "original": "4111111111111111",
      "site": null,
-     "spread": "411111111111"
+     "spread": "4111111111111111"
     }
    ]
   },
@@ -9953,15 +9953,15 @@
      "kind": "CARD",
      "span": [
       11,
-      25
+      30
      ],
      "evidence": [
       11,
       30
      ],
-     "original": "4111 1111 1111",
+     "original": "4111 1111 1111 1111",
      "site": null,
-     "spread": "4111 1111 1111"
+     "spread": "4111 1111 1111 1111"
     }
    ]
   },
@@ -9973,15 +9973,15 @@
      "kind": "CARD",
      "span": [
       6,
-      20
+      25
      ],
      "evidence": [
       6,
       25
      ],
-     "original": "5500-0000-0000",
+     "original": "5500-0000-0000-0004",
      "site": null,
-     "spread": "5500-0000-0000"
+     "spread": "5500-0000-0000-0004"
     }
    ]
   },
@@ -9993,15 +9993,15 @@
      "kind": "CARD",
      "span": [
       5,
-      18
+      22
      ],
      "evidence": [
       5,
       22
      ],
-     "original": "3782 822463 1",
+     "original": "3782 822463 10005",
      "site": null,
-     "spread": "3782 822463 1"
+     "spread": "3782 822463 10005"
     }
    ]
   },
@@ -10013,15 +10013,15 @@
      "kind": "CARD",
      "span": [
       9,
-      23
+      28
      ],
      "evidence": [
       9,
       28
      ],
-     "original": "4111 1111 1111",
+     "original": "4111 1111 1111 1111",
      "site": null,
-     "spread": "4111 1111 1111"
+     "spread": "4111 1111 1111 1111"
     }
    ]
   },
@@ -10033,15 +10033,15 @@
      "kind": "CARD",
      "span": [
       5,
-      19
+      24
      ],
      "evidence": [
       5,
       24
      ],
-     "original": "4111\t1111\t1111",
+     "original": "4111\t1111\t1111\t1111",
      "site": null,
-     "spread": "4111\t1111\t1111"
+     "spread": "4111\t1111\t1111\t1111"
     }
    ]
   },
@@ -10053,29 +10053,29 @@
      "kind": "CARD",
      "span": [
       0,
-      14
+      19
      ],
      "evidence": [
       0,
       19
      ],
-     "original": "4111 1111 1111",
+     "original": "4111 1111 1111 1111",
      "site": null,
-     "spread": "4111 1111 1111"
+     "spread": "4111 1111 1111 1111"
     },
     {
      "kind": "CARD",
      "span": [
       22,
-      36
+      41
      ],
      "evidence": [
       22,
       41
      ],
-     "original": "5500 0000 0000",
+     "original": "5500 0000 0000 0004",
      "site": null,
-     "spread": "5500 0000 0000"
+     "spread": "5500 0000 0000 0004"
     }
    ]
   },
@@ -10087,15 +10087,15 @@
      "kind": "CARD",
      "span": [
       5,
-      19
+      24
      ],
      "evidence": [
       5,
       24
      ],
-     "original": "4111–1111–1111",
+     "original": "4111–1111–1111–1111",
      "site": null,
-     "spread": "4111–1111–1111"
+     "spread": "4111–1111–1111–1111"
     }
    ]
   },
@@ -10125,42 +10125,42 @@
    "detections": []
   },
   {
-   "name": "a card after another card in one row: only the last four of the last stay",
+   "name": "a card after another card in one row: both are hidden",
    "input": "3782 822463 10005 3566 0020 2036 0505",
    "detections": [
     {
      "kind": "CARD",
      "span": [
       0,
-      32
+      37
      ],
      "evidence": [
       0,
       37
      ],
-     "original": "3782 822463 10005 3566 0020 2036",
+     "original": "3782 822463 10005 3566 0020 2036 0505",
      "site": null,
-     "spread": "3782 822463 10005 3566 0020 2036"
+     "spread": "3782 822463 10005 3566 0020 2036 0505"
     }
    ]
   },
   {
-   "name": "a card after a date: only its last four stay",
+   "name": "a card after a date: all its digits are hidden",
    "input": "12/10/2026 5555 5555 5555 4444",
    "detections": [
     {
      "kind": "CARD",
      "span": [
       6,
-      25
+      30
      ],
      "evidence": [
       6,
       30
      ],
-     "original": "2026 5555 5555 5555",
+     "original": "2026 5555 5555 5555 4444",
      "site": null,
-     "spread": "2026 5555 5555 5555"
+     "spread": "2026 5555 5555 5555 4444"
     }
    ]
   },
@@ -10172,15 +10172,15 @@
      "kind": "CARD",
      "span": [
       15,
-      29
+      34
      ],
      "evidence": [
       15,
       34
      ],
-     "original": "5555 5555 5555",
+     "original": "5555 5555 5555 4444",
      "site": null,
-     "spread": "5555 5555 5555"
+     "spread": "5555 5555 5555 4444"
     }
    ]
   },
@@ -10197,15 +10197,15 @@
      "kind": "CARD",
      "span": [
       5,
-      16
+      20
      ],
      "evidence": [
       5,
       20
      ],
-     "original": "4222 2222 2",
+     "original": "4222 2222 22222",
      "site": null,
-     "spread": "4222 2222 2"
+     "spread": "4222 2222 22222"
     }
    ]
   },
@@ -10222,15 +10222,15 @@
      "kind": "CARD",
      "span": [
       5,
-      23
+      28
      ],
      "evidence": [
       5,
       28
      ],
-     "original": "6011 1111 1111 111",
+     "original": "6011 1111 1111 1111 102",
      "site": null,
-     "spread": "6011 1111 1111 111"
+     "spread": "6011 1111 1111 1111 102"
     }
    ]
   },
@@ -10247,15 +10247,15 @@
      "kind": "CARD",
      "span": [
       2,
-      20
+      27
      ],
      "evidence": [
       2,
       27
      ],
-     "original": "4111 | 1111 | 1111",
+     "original": "4111 | 1111 | 1111 | 1111",
      "site": null,
-     "spread": "4111 | 1111 | 1111"
+     "spread": "4111 | 1111 | 1111 | 1111"
     }
    ]
   },
@@ -10267,15 +10267,15 @@
      "kind": "CARD",
      "span": [
       5,
-      19
+      24
      ],
      "evidence": [
       5,
       24
      ],
-     "original": "4111.1111.1111",
+     "original": "4111.1111.1111.1111",
      "site": null,
-     "spread": "4111.1111.1111"
+     "spread": "4111.1111.1111.1111"
     }
    ]
   },
@@ -10283,6 +10283,46 @@
    "name": "digits split by slashes are no card",
    "input": "Batch 4111/1111/1111/1111 posted",
    "detections": []
+  },
+  {
+   "name": "a card inside a longer card keeps the longer one hidden",
+   "input": "Ref 362 51557 8834 6564 804 paid",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      4,
+      27
+     ],
+     "evidence": [
+      4,
+      27
+     ],
+     "original": "362 51557 8834 6564 804",
+     "site": null,
+     "spread": "362 51557 8834 6564 804"
+    }
+   ]
+  },
+  {
+   "name": "card digits after a password label are one finding, a card",
+   "input": "Password: 4111111111111111",
+   "detections": [
+    {
+     "kind": "CARD",
+     "span": [
+      10,
+      26
+     ],
+     "evidence": [
+      10,
+      26
+     ],
+     "original": "4111111111111111",
+     "site": null,
+     "spread": "4111111111111111"
+    }
+   ]
   }
  ],
  "htmlDetection": [
@@ -10377,17 +10417,17 @@
    "detections": [
     {
      "kind": "CARD",
-     "original": "4111 1111 1111"
+     "original": "4111 1111 1111 1111"
     }
    ]
   },
   {
-   "name": "a card in the cell after another card: only the last four of the last stay",
+   "name": "a card in the cell after another card: both are hidden",
    "html": "<table><tr><td>3782 822463 10005</td><td>3566 0020 2036 0505</td></tr></table>",
    "detections": [
     {
      "kind": "CARD",
-     "original": "3782 822463 10005 3566 0020 2036"
+     "original": "3782 822463 10005 3566 0020 2036 0505"
     }
    ]
   }
@@ -11701,18 +11741,18 @@
    "offsets": []
   },
   {
-   "name": "a card number is hidden but for its last four",
+   "name": "a card number is hidden whole",
    "texts": [
     "Card 4111 1111 1111 1111 was charged."
    ],
    "scanOnly": [],
    "filtered": [
-    "Card {1} 1111 was charged."
+    "Card {1} was charged."
    ],
    "written": [
     {
      "kind": "CARD",
-     "original": "4111 1111 1111",
+     "original": "4111 1111 1111 1111",
      "site": null
     }
    ],
@@ -11933,7 +11973,7 @@
    "texts": [
     "Card 4111 1111 1111 1111 was charged."
    ],
-   "answer": "The charge went to card {1} 1111.",
+   "answer": "The charge went to card {1}.",
    "restored": "The charge went to card 4111 1111 1111 1111."
   }
  ],

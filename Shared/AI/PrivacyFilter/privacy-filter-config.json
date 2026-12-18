@@ -131,8 +131,7 @@
       "gapMaximum": 3,
       "groupDigitsMinimum": 3,
       "digitsMinimum": 13,
-      "digitsMaximum": 19,
-      "keptDigits": 4
+      "digitsMaximum": 19
     }
   }
 }

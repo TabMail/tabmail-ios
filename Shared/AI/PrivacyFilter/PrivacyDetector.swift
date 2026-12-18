@@ -78,7 +78,7 @@ struct PrivacyDetector {
         } + passwords.find(in: units, text: text, codeCues: cues, blocked: blocked).map {
             Finding(kind: config.detection.password.kind, span: $0.span, evidence: $0.evidence, site: nil, spreads: true)
         } + cards.find(in: units, blocked: blocked).map {
-            Finding(kind: config.detection.card.kind, span: $0.span, evidence: $0.evidence, site: nil, spreads: true)
+            Finding(kind: config.detection.card.kind, span: $0, evidence: $0, site: nil, spreads: true)
         }
 
         let sentUnits = Array(sentText.utf16)
