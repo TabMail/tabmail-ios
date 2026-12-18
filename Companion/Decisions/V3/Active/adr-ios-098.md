@@ -56,3 +56,13 @@ back bullets nobody had touched.
 restart, restore or new install; this is fuzzed with seeded runs and checked against the shared vectors.
 The legacy merge keys are discarded at the upgrade. Edits made on a released app arrive as additions only.
 The old merge, its parser and their tests are removed.
+
+**Amended (2026-12-18): the knowledge base's hidden values.** The KB field's stored state also holds the values an AI
+request's filter hid in text it wrote there (`hidden`, `{kind, value}` entries sorted by kind then value by UTF-16 code
+units), so a later request that sends the KB hides them again. Every write keeps only the values still standing whole
+in the field's text. `bullet_state` messages for the KB carry an optional top-level `hidden` key, the same on every
+part (parts that disagree drop the snapshot); a receiver keeps both sets pruned to the merged text and writes when only
+the set changed, but the set never causes an answer, so two devices cannot loop on it. A malformed `hidden` is read as
+absent; a message without it (a released device) adds nothing. When the key would make a part too big, the field is
+sent without it and the bullets still sync. Released receivers read only the keys they name and merge the bullets. The
+shared vectors carry these cases.
