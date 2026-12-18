@@ -10831,6 +10831,31 @@
      "spread": "Xk7mQ2pL9rTz4Wb8Nc3VaB6d"
     }
    ]
+  },
+  {
+   "name": "a bearer token before an ellipsis leaves every period",
+   "input": "Use Bearer Xk7mQ2pL9rTz4Wb8Nc3VaB6d... then retry",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      11,
+      35
+     ],
+     "evidence": [
+      4,
+      35
+     ],
+     "original": "Xk7mQ2pL9rTz4Wb8Nc3VaB6d",
+     "site": null,
+     "spread": "Xk7mQ2pL9rTz4Wb8Nc3VaB6d"
+    }
+   ]
+  },
+  {
+   "name": "a bearer body one short of its minimum before a period is not a key",
+   "input": "Use Bearer Xk7mQ2pL9rTz4Wb.",
+   "detections": []
   }
  ],
  "htmlDetection": [
