@@ -98,6 +98,9 @@ struct KBRefineSnapshot: Codable, Sendable {
         let role: String         // "user" | "assistant"
         let type: String         // "normal" | "greeting" | ...
         let text: String         // dereferenced, role-specific per rules above
+        /// An assistant turn's `privacyValues`: the entries for the tokens `text` holds (D13). Nil for a user turn, and
+        /// in a snapshot queued before entries were kept.
+        var values: String? = nil
 
         /// Build a snapshot Turn from a live `ChatTurn` with the role-aware text
         /// extraction required by `KBRefinementService.buildChatHistory`.
@@ -114,7 +117,7 @@ struct KBRefineSnapshot: Codable, Sendable {
             } else {
                 text = turn.renderedContent ?? turn.content
             }
-            return Turn(role: turn.role, type: turn.type, text: text)
+            return Turn(role: turn.role, type: turn.type, text: text, values: turn.role == "user" ? nil : turn.privacyValues)
         }
     }
 
@@ -147,7 +150,8 @@ struct KBRefineSnapshot: Codable, Sendable {
                 sessionId: sessionId,
                 remindersSnapshot: nil,
                 emailContextJSON: nil,
-                thinkingContent: nil
+                thinkingContent: nil,
+                privacyValues: turn.values
             )
         }
     }

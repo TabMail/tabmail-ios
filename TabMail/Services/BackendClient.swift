@@ -494,9 +494,16 @@ struct CompletionsRequest: Encodable, Sendable {
     /// This request with every message's string variables filtered by `exchange` (structural keys untouched), flagged
     /// when it carries a placeholder. The last step before the request is encoded.
     func filtered(by exchange: PrivacyExchange) throws -> (request: CompletionsRequest, sent: PrivacyExchange.Sent) {
+        // A stored text (`.encoded`) goes with its tokens carried (D13); filtered, every text is `.string` again.
         let (variables, sent) = try exchange.filter(
             messages: messages.map(\.vars),
-            string: { if case .string(let text) = $0 { return text } else { return nil } },
+            text: { value -> PrivacyRequestText? in
+                switch value {
+                case .string(let text): return .fresh(text)
+                case .encoded(let stored): return .encoded(stored)
+                default: return nil
+                }
+            },
             value: { .string($0) })
         var copy = self
         copy.messages = zip(messages, variables).map { CompletionsMessage(role: $0.role, content: $0.content, vars: $1) }
