@@ -148,7 +148,7 @@ extension PrivacyRequestFilter {
         let preparedSources = prepare(texts: sources,
                                       scanned: callerScanned + scanned(others + replacements) + uncutScanned)
         // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
-        let sourceScanned = Array(preparedSources.detections.joined())
+        let sourceScanned = Self.scanOnly(Array(preparedSources.detections.joined()), config: config)
         let (assembled, cuts, withheld, filtered) = try context.transaction { map in
             let protected = try protectedRanges(preparedSources, map: map, key: context.key)
             let sorted = ProtectedRanges(protected)

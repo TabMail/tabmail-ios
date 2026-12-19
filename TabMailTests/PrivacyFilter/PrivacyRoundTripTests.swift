@@ -41,6 +41,9 @@ struct RoundTripKind: Sendable, CustomTestStringConvertible {
         RoundTripKind(kind: "PASSWORD", text: "Your key:\n" + Self.privateKey + "\nKeep it safe.", original: Self.privateKey, shape: "private key"),
         RoundTripKind(kind: "PASSWORD", text: "DATABASE_URL=postgres://app:Xk7mQ2pL9r@db.example.com/app", original: "Xk7mQ2pL9r", shape: "connection string"),
         RoundTripKind(kind: "CODE", text: "Your recovery codes:\n1f3a2-7b9cd\nae41b-90c3f", original: "1f3a2-7b9cd", shape: "recovery code"),
+        // A random-looking value with no cue, and one holding `+`, `/` and `=`, which JSON may escape.
+        RoundTripKind(kind: "ID", text: "Customer cus_NffrFeUfNV2Hib was charged.", original: "cus_NffrFeUfNV2Hib", shape: "prefixed id"),
+        RoundTripKind(kind: "ID", text: "Key a1b2c3d4+e5f6g7h8/i9j0k1l2== here.", original: "a1b2c3d4+e5f6g7h8/i9j0k1l2==", shape: "base64"),
     ]
 
     static let prefixedKey = "sk" + "-" + "proj" + "Xk7mQ2pL9rTz4Wb8Nc3VaB6d"

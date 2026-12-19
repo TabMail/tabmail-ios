@@ -1,5 +1,5 @@
 {
- "configSHA256": "30960a81a5c33f64dcd4b6f069d7aed6e41de103607fa3a6992eb6b6e7e5c99c",
+ "configSHA256": "d346fc5cea2873ba9225b296f6619aef3f223df0bcefc8ec011b71f748f37df6",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -331,6 +331,12 @@
    "id": "h318hm4q7z",
    "site": null,
    "text": "[CARD_h318hm4q7z]"
+  },
+  {
+   "kind": "ID",
+   "id": "h318hm4q7z",
+   "site": null,
+   "text": "[ID_h318hm4q7z]"
   },
   {
    "kind": "LINK",
@@ -5907,6 +5913,20 @@
      "original": "https://example.com/x?token=dQw4w9WgXcQ_Kp2Lm7Rt8sVx",
      "site": "example.com",
      "spread": "https://example.com/x?token=dQw4w9WgXcQ_Kp2Lm7Rt8sVx"
+    },
+    {
+     "kind": "ID",
+     "span": [
+      98,
+      122
+     ],
+     "evidence": [
+      98,
+      122
+     ],
+     "original": "dQw4w9WgXcQ_Kp2Lm7Rt8sVx",
+     "site": null,
+     "spread": "dQw4w9WgXcQ_Kp2Lm7Rt8sVx"
     }
    ]
   },
@@ -8162,22 +8182,22 @@
    ]
   },
   {
-   "name": "a value longer than the cap is hidden up to it",
+   "name": "a mixed value longer than the cap is one random run",
    "input": "Password: a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
    "detections": [
     {
-     "kind": "PASSWORD",
+     "kind": "ID",
      "span": [
       10,
-      522
+      610
      ],
      "evidence": [
-      0,
-      522
+      10,
+      610
      ],
-     "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+     "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
      "site": null,
-     "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     }
    ]
   },
@@ -9187,6 +9207,20 @@
      "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a.",
      "site": null,
      "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a."
+    },
+    {
+     "kind": "ID",
+     "span": [
+      522,
+      562
+     ],
+     "evidence": [
+      522,
+      562
+     ],
+     "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+     "site": null,
+     "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     }
    ]
   },
@@ -9261,42 +9295,42 @@
    ]
   },
   {
-   "name": "a value longer than the cap alone on the next line",
+   "name": "a mixed value longer than the cap alone on the next line is one random run",
    "input": "Token:\na1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
    "detections": [
     {
-     "kind": "PASSWORD",
+     "kind": "ID",
      "span": [
       7,
-      519
+      559
      ],
      "evidence": [
-      0,
-      519
+      7,
+      559
      ],
-     "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+     "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
      "site": null,
-     "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     }
    ]
   },
   {
-   "name": "a value longer than the cap in a row",
+   "name": "a mixed value longer than the cap in a row is one random run",
    "input": "| API key | a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 |",
    "detections": [
     {
-     "kind": "PASSWORD",
+     "kind": "ID",
      "span": [
       12,
-      524
+      564
      ],
      "evidence": [
-      2,
-      524
+      12,
+      564
      ],
-     "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+     "original": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
      "site": null,
-     "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     "spread": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     }
    ]
   },
@@ -10484,22 +10518,22 @@
    ]
   },
   {
-   "name": "a fixed-length key leaves the word glued after it",
+   "name": "a fixed-length key with a word glued after it is one ID with the word",
    "input": "Access key ID AK\u0049AQ2PL9RTZ4WB8NC3VEXTRA created.",
    "detections": [
     {
-     "kind": "PASSWORD",
+     "kind": "ID",
      "span": [
       14,
-      34
+      39
      ],
      "evidence": [
       14,
-      34
+      39
      ],
-     "original": "AK\u0049AQ2PL9RTZ4WB8NC3V",
+     "original": "AK\u0049AQ2PL9RTZ4WB8NC3VEXTRA",
      "site": null,
-     "spread": "AK\u0049AQ2PL9RTZ4WB8NC3V"
+     "spread": "AK\u0049AQ2PL9RTZ4WB8NC3VEXTRA"
     }
    ]
   },
@@ -10510,7 +10544,7 @@
   },
   {
    "name": "a prefix that needs a word edge stays inside a word",
-   "input": "The risk-Xk7mQ2pL9rTz4Wb8Nc3VaB6d report",
+   "input": "The risk-XkmQpLrTzWbNcVaBdQwE report",
    "detections": []
   },
   {
@@ -10554,9 +10588,24 @@
    ]
   },
   {
-   "name": "a lone first part of a token stays",
+   "name": "a lone first part of a token is not a token, only a random run",
    "input": "Header ey\u004ahbGciOiJIUzI1NiJ9 alone",
-   "detections": []
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      7,
+      27
+     ],
+     "evidence": [
+      7,
+      27
+     ],
+     "original": "ey\u004ahbGciOiJIUzI1NiJ9",
+     "site": null,
+     "spread": "ey\u004ahbGciOiJIUzI1NiJ9"
+    }
+   ]
   },
   {
    "name": "a private key block",
@@ -10619,9 +10668,24 @@
    ]
   },
   {
-   "name": "a certificate block stays",
+   "name": "a certificate block is not a key block; its base64 line is a random run",
    "input": "Certificate:\n\u002d----BEGIN CERTIFICATE-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n\u002d----END CERTIFICATE-----",
-   "detections": []
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      41,
+      105
+     ],
+     "evidence": [
+      41,
+      105
+     ],
+     "original": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj",
+     "site": null,
+     "spread": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"
+    }
+   ]
   },
   {
    "name": "the password in a connection string",
@@ -10799,7 +10863,7 @@
   },
   {
    "name": "words shorter or longer than a recovery code stay",
-   "input": "Backup codes: ab1c2 and a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q.",
+   "input": "Backup codes: ab1c2 and abcdefghijklmnopqrstuvwxyz1234567.",
    "detections": []
   },
   {
@@ -10844,13 +10908,28 @@
   },
   {
    "name": "a bearer word glued to its token stays",
-   "input": "Header BearerXk7mQ2pL9rTz4Wb8Nc3VaB6d was sent.",
+   "input": "Header BearerXkmQpLrTzWbNcVaBdQwE was sent.",
    "detections": []
   },
   {
-   "name": "a bearer word at a line end does not take the next line",
+   "name": "a bearer word at a line end does not take the next line; the token there is a random run",
    "input": "Send it as Bearer\nXk7mQ2pL9rTz4Wb8Nc3VaB6d tomorrow.",
-   "detections": []
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      18,
+      42
+     ],
+     "evidence": [
+      18,
+      42
+     ],
+     "original": "Xk7mQ2pL9rTz4Wb8Nc3VaB6d",
+     "site": null,
+     "spread": "Xk7mQ2pL9rTz4Wb8Nc3VaB6d"
+    }
+   ]
   },
   {
    "name": "an unsigned two-part JSON web token at a sentence end keeps the period",
@@ -10873,9 +10952,52 @@
    ]
   },
   {
-   "name": "a JSON web token glued to a word stays",
+   "name": "a JSON web token glued to a word is not a token; its parts are random runs",
    "input": "Here it is abcey\u004ahbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fw",
-   "detections": []
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      11,
+      34
+     ],
+     "evidence": [
+      11,
+      34
+     ],
+     "original": "abcey\u004ahbGciOiJIUzI1NiJ9",
+     "site": null,
+     "spread": "abcey\u004ahbGciOiJIUzI1NiJ9"
+    },
+    {
+     "kind": "ID",
+     "span": [
+      35,
+      62
+     ],
+     "evidence": [
+      35,
+      62
+     ],
+     "original": "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+     "site": null,
+     "spread": "eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+    },
+    {
+     "kind": "ID",
+     "span": [
+      63,
+      83
+     ],
+     "evidence": [
+      63,
+      83
+     ],
+     "original": "SflKxwRJSMeKKF2QT4fw",
+     "site": null,
+     "spread": "SflKxwRJSMeKKF2QT4fw"
+    }
+   ]
   },
   {
    "name": "two private key blocks are each hidden",
@@ -11095,6 +11217,1487 @@
    "name": "an upper-case id holding digits is not a code",
    "input": "Your code is [CODE_48K21M9302]",
    "detections": []
+  },
+  {
+   "name": "a value of one switch longer than the cap is hidden up to it, the password cap",
+   "input": "Password: 111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      522
+     ],
+     "evidence": [
+      0,
+      522
+     ],
+     "original": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "site": null,
+     "spread": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ]
+  },
+  {
+   "name": "a value of one switch longer than the cap alone on the next line, the password cap",
+   "input": "Token:\n111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      7,
+      519
+     ],
+     "evidence": [
+      0,
+      519
+     ],
+     "original": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "site": null,
+     "spread": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ]
+  },
+  {
+   "name": "a value of one switch longer than the cap in a row, the password cap",
+   "input": "| API key | 111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa |",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      12,
+      524
+     ],
+     "evidence": [
+      2,
+      524
+     ],
+     "original": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "site": null,
+     "spread": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ]
+  },
+  {
+   "name": "a Stripe customer id is a random run",
+   "input": "Customer cus_NffrFeUfNV2Hib was charged.",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      9,
+      27
+     ],
+     "evidence": [
+      9,
+      27
+     ],
+     "original": "cus_NffrFeUfNV2Hib",
+     "site": null,
+     "spread": "cus_NffrFeUfNV2Hib"
+    }
+   ]
+  },
+  {
+   "name": "a Stripe payment id is a random run",
+   "input": "Payment pi_3MtwBwLkdIwHu7ix28a3tqPa failed.",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      8,
+      35
+     ],
+     "evidence": [
+      8,
+      35
+     ],
+     "original": "pi_3MtwBwLkdIwHu7ix28a3tqPa",
+     "site": null,
+     "spread": "pi_3MtwBwLkdIwHu7ix28a3tqPa"
+    }
+   ]
+  },
+  {
+   "name": "a path holding an id is one random run with its words",
+   "input": "GET /v1/customers/cus_NffrFeUfNV2Hib.json returned 404",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      5,
+      36
+     ],
+     "evidence": [
+      5,
+      36
+     ],
+     "original": "v1/customers/cus_NffrFeUfNV2Hib",
+     "site": null,
+     "spread": "v1/customers/cus_NffrFeUfNV2Hib"
+    }
+   ]
+  },
+  {
+   "name": "a UUID is a random run",
+   "input": "Request 550e8400-e29b-41d4-a716-446655440000 timed out.",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      8,
+      44
+     ],
+     "evidence": [
+      8,
+      44
+     ],
+     "original": "550e8400-e29b-41d4-a716-446655440000",
+     "site": null,
+     "spread": "550e8400-e29b-41d4-a716-446655440000"
+    }
+   ]
+  },
+  {
+   "name": "a commit id is a random run",
+   "input": "Merged 9fceb02d0ae598e95dc970b74767f19372d61af8 into main.",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      7,
+      47
+     ],
+     "evidence": [
+      7,
+      47
+     ],
+     "original": "9fceb02d0ae598e95dc970b74767f19372d61af8",
+     "site": null,
+     "spread": "9fceb02d0ae598e95dc970b74767f19372d61af8"
+    }
+   ]
+  },
+  {
+   "name": "a tracking number is a random run",
+   "input": "Tracking 1Z999AA10123456784 shipped.",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      9,
+      27
+     ],
+     "evidence": [
+      9,
+      27
+     ],
+     "original": "1Z999AA10123456784",
+     "site": null,
+     "spread": "1Z999AA10123456784"
+    }
+   ]
+  },
+  {
+   "name": "a listed prefix anywhere in the run",
+   "input": "Ref api_cus_NffrFeUfNVHib done",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      25
+     ],
+     "evidence": [
+      4,
+      25
+     ],
+     "original": "api_cus_NffrFeUfNVHib",
+     "site": null,
+     "spread": "api_cus_NffrFeUfNVHib"
+    }
+   ]
+  },
+  {
+   "name": "a short prefixed id",
+   "input": "Ref cus_NffrFeUf done",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      16
+     ],
+     "evidence": [
+      4,
+      16
+     ],
+     "original": "cus_NffrFeUf",
+     "site": null,
+     "spread": "cus_NffrFeUf"
+    }
+   ]
+  },
+  {
+   "name": "a product name with a size is an accepted over-hide",
+   "input": "Buy the iPhone15ProMax-256GB-SpaceBlack today",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      8,
+      39
+     ],
+     "evidence": [
+      8,
+      39
+     ],
+     "original": "iPhone15ProMax-256GB-SpaceBlack",
+     "site": null,
+     "spread": "iPhone15ProMax-256GB-SpaceBlack"
+    }
+   ]
+  },
+  {
+   "name": "a sale name with a year is an accepted over-hide",
+   "input": "See Summer2024Collection-Sale now",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      29
+     ],
+     "evidence": [
+      4,
+      29
+     ],
+     "original": "Summer2024Collection-Sale",
+     "site": null,
+     "spread": "Summer2024Collection-Sale"
+    }
+   ]
+  },
+  {
+   "name": "a timestamp in a long name is hidden",
+   "input": "Open log-20241218T153000Z now",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      5,
+      25
+     ],
+     "evidence": [
+      5,
+      25
+     ],
+     "original": "log-20241218T153000Z",
+     "site": null,
+     "spread": "log-20241218T153000Z"
+    }
+   ]
+  },
+  {
+   "name": "a short timestamp is kept",
+   "input": "Open 20241218T1530Z now",
+   "detections": []
+  },
+  {
+   "name": "a long duration is an accepted over-hide",
+   "input": "Took 12h34m56s-elapsed-run today",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      5,
+      26
+     ],
+     "evidence": [
+      5,
+      26
+     ],
+     "original": "12h34m56s-elapsed-run",
+     "site": null,
+     "spread": "12h34m56s-elapsed-run"
+    }
+   ]
+  },
+  {
+   "name": "a formula is an accepted over-hide",
+   "input": "Mix C12H22O11-solution well",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      22
+     ],
+     "evidence": [
+      4,
+      22
+     ],
+     "original": "C12H22O11-solution",
+     "site": null,
+     "spread": "C12H22O11-solution"
+    }
+   ]
+  },
+  {
+   "name": "a path holding a random piece is one run",
+   "input": "Saved uploads/a1b2c3d4e5f6/report.pdf here",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      6,
+      33
+     ],
+     "evidence": [
+      6,
+      33
+     ],
+     "original": "uploads/a1b2c3d4e5f6/report",
+     "site": null,
+     "spread": "uploads/a1b2c3d4e5f6/report"
+    }
+   ]
+  },
+  {
+   "name": "file, branch and path names of words are kept",
+   "input": "Files Employee_Handbook_2024_Updated_Version.pdf, feature/JIRA-1234-add-user-profile-flow and src/components/UserProfile/UserProfileCard2.tsx changed.",
+   "detections": []
+  },
+  {
+   "name": "words and names with a number are kept",
+   "input": "iPhone15 Windows11-compatible PlayStation5-bundle ChristmasSale2024 BackToSchool2024 COVID-19 top-10-tips-for-better-sleep Summer2024!",
+   "detections": []
+  },
+  {
+   "name": "letter-only values are kept",
+   "input": "Value kQwZpLmRtVxB here",
+   "detections": []
+  },
+  {
+   "name": "a key in short groups is kept",
+   "input": "Key VK7JG-NPHTM-C97JM-9MPGT-3V66T here",
+   "detections": []
+  },
+  {
+   "name": "names, versions and plain paths are kept",
+   "input": "See report_v2.pdf, v1.2.3, src/main/java/com/example, and/or 12/18/2024.",
+   "detections": []
+  },
+  {
+   "name": "short random values are kept",
+   "input": "Refs a1b2c3d4e5, Xk7mQ2pL9, PA-7C21B95DE3 and 7KQZ2RTA-0011 noted.",
+   "detections": []
+  },
+  {
+   "name": "an address with a random local part stays whole",
+   "input": "Write to a1b2c3d4e5f6g7h8i9@example.com today.",
+   "detections": []
+  },
+  {
+   "name": "a random run before an @ that is no address is hidden",
+   "input": "Ref a1b2c3d4e5f6g7h8i9@localhost here",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      22
+     ],
+     "evidence": [
+      4,
+      22
+     ],
+     "original": "a1b2c3d4e5f6g7h8i9",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8i9"
+    }
+   ]
+  },
+  {
+   "name": "a random run stops where an address starts",
+   "input": "Ref a1b2c3d4e5f6g7h8/jane@example.com sent",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      20
+     ],
+     "evidence": [
+      4,
+      20
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a token before an address parameter is not part of the address",
+   "input": "Reply with id=a1b2c3d4e5f6g7h8&email=jane@example.com please",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      14,
+      30
+     ],
+     "evidence": [
+      14,
+      30
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a period ends a run",
+   "input": "File cus_NffrFeUfNVHib.json saved",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      5,
+      22
+     ],
+     "evidence": [
+      5,
+      22
+     ],
+     "original": "cus_NffrFeUfNVHib",
+     "site": null,
+     "spread": "cus_NffrFeUfNVHib"
+    }
+   ]
+  },
+  {
+   "name": "a period ends a run before a host name",
+   "input": "Host a1b2c3d4e5f6g7h8.example.com is up",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      5,
+      21
+     ],
+     "evidence": [
+      5,
+      21
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "leading and trailing separators stay out of the run",
+   "input": "Tag -a1b2c3d4e5f6g7h8- and __a1b2c3d4e5f6g7h8 end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      5,
+      21
+     ],
+     "evidence": [
+      5,
+      21
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    },
+    {
+     "kind": "ID",
+     "span": [
+      29,
+      45
+     ],
+     "evidence": [
+      29,
+      45
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a doubled separator joins",
+   "input": "Tag a1b2c3d4--e5f6g7h8 end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      22
+     ],
+     "evidence": [
+      4,
+      22
+     ],
+     "original": "a1b2c3d4--e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4--e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a run split by an invisible character is one run",
+   "input": "Ref a1b2c3d4​e5f6g7h8 ok",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      21
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "a1b2c3d4​e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a non-ASCII letter ends a run",
+   "input": "Ref a1b2c3d4é5f6g7h8i9j0 ok",
+   "detections": []
+  },
+  {
+   "name": "a full-width digit ends a run",
+   "input": "Ref a1b2c3d4５e6f7g8h9i0 ok",
+   "detections": []
+  },
+  {
+   "name": "a control character ends a run",
+   "input": "Ref a1b2c3d4e5f6g7h8i9j0 ok",
+   "detections": []
+  },
+  {
+   "name": "a placeholder id is never taken",
+   "input": "Use [PASSWORD_a1b2c3d4e5] and [ACCOUNT_7k2qx9md4p] now",
+   "detections": []
+  },
+  {
+   "name": "an issued ID placeholder is never taken",
+   "input": "Use [ID_7k2qx9md4p] now",
+   "detections": []
+  },
+  {
+   "name": "an app structure is never taken",
+   "input": "unique_id: a1b2c3d4e5f6g7h8i9j0",
+   "detections": []
+  },
+  {
+   "name": "a run of 15 letters and digits is kept",
+   "input": "Ref a1b2c3d4-e5f6g7h end",
+   "detections": []
+  },
+  {
+   "name": "a run of 16 letters and digits is hidden",
+   "input": "Ref a1b2c3d4-e5f6g7h8 end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      21
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "a1b2c3d4-e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4-e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "padding never counts toward the run",
+   "input": "Ref a1b2c3d4e5f6g7h== end",
+   "detections": []
+  },
+  {
+   "name": "a mixed piece of 7 is not enough",
+   "input": "Ref a1b2c3d-efghijklm end",
+   "detections": []
+  },
+  {
+   "name": "a mixed piece of 8 is enough",
+   "input": "Ref a1b2c3d4-efghijkl end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      21
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "a1b2c3d4-efghijkl",
+     "site": null,
+     "spread": "a1b2c3d4-efghijkl"
+    }
+   ]
+  },
+  {
+   "name": "one switch is not enough",
+   "input": "Ref abcdefgh12345678 end",
+   "detections": []
+  },
+  {
+   "name": "two switches are enough",
+   "input": "Ref abcdefgh1234567x end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      20
+     ],
+     "evidence": [
+      4,
+      20
+     ],
+     "original": "abcdefgh1234567x",
+     "site": null,
+     "spread": "abcdefgh1234567x"
+    }
+   ]
+  },
+  {
+   "name": "one = of padding is part of the run",
+   "input": "Ref a1b2c3d4e5f6g7h8= end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      21
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "a1b2c3d4e5f6g7h8=",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8="
+    }
+   ]
+  },
+  {
+   "name": "two = of padding are part of the run",
+   "input": "Ref a1b2c3d4e5f6g7h8== end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      22
+     ],
+     "evidence": [
+      4,
+      22
+     ],
+     "original": "a1b2c3d4e5f6g7h8==",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8=="
+    }
+   ]
+  },
+  {
+   "name": "three = are not padding",
+   "input": "Ref a1b2c3d4e5f6g7h8=== end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      20
+     ],
+     "evidence": [
+      4,
+      20
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "= followed by a letter is not padding",
+   "input": "Ref a1b2c3d4e5f6g7h8==x end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      20
+     ],
+     "evidence": [
+      4,
+      20
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a labelled password stays a password on an equal span",
+   "input": "Password: a1b2c3d4e5f6g7h8",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      10,
+      26
+     ],
+     "evidence": [
+      0,
+      26
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a random run beats a code on an equal span",
+   "input": "Backup codes: a1b2c3d4e5f6g7h8",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      14,
+      30
+     ],
+     "evidence": [
+      14,
+      30
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed body of letters in both cases is hidden",
+   "input": "Ref cus_NffrFeUfNVHib end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      21
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "cus_NffrFeUfNVHib",
+     "site": null,
+     "spread": "cus_NffrFeUfNVHib"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed body with one digit at its end is hidden",
+   "input": "Ref cus_abcdefg1 end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      16
+     ],
+     "evidence": [
+      4,
+      16
+     ],
+     "original": "cus_abcdefg1",
+     "site": null,
+     "spread": "cus_abcdefg1"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed body of 7 is kept",
+   "input": "Ref cus_Ab1cdef end",
+   "detections": []
+  },
+  {
+   "name": "a prefixed body of 8 is hidden",
+   "input": "Ref cus_Ab1cdefg end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      16
+     ],
+     "evidence": [
+      4,
+      16
+     ],
+     "original": "cus_Ab1cdefg",
+     "site": null,
+     "spread": "cus_Ab1cdefg"
+    }
+   ]
+  },
+  {
+   "name": "a prefix inside a word is not a prefix",
+   "input": "Ref xcus_NffrFeUfNVHib end",
+   "detections": []
+  },
+  {
+   "name": "an upper-case prefix is not a prefix",
+   "input": "Ref CUS_NffrFeUfNVHib end",
+   "detections": []
+  },
+  {
+   "name": "a doubled underscore after a prefix is not a prefix",
+   "input": "Ref cus__NffrFeUfNVHib end",
+   "detections": []
+  },
+  {
+   "name": "a hyphen after a prefix is not a prefix",
+   "input": "Ref cus-NffrFeUfNVHib end",
+   "detections": []
+  },
+  {
+   "name": "a prefixed body starting with a digit is hidden",
+   "input": "Ref cus_1ffrFeUfNV end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      18
+     ],
+     "evidence": [
+      4,
+      18
+     ],
+     "original": "cus_1ffrFeUfNV",
+     "site": null,
+     "spread": "cus_1ffrFeUfNV"
+    }
+   ]
+  },
+  {
+   "name": "a prefix piece after a slash is hidden",
+   "input": "Ref v1/cus_NffrFeUfNVHib end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      24
+     ],
+     "evidence": [
+      4,
+      24
+     ],
+     "original": "v1/cus_NffrFeUfNVHib",
+     "site": null,
+     "spread": "v1/cus_NffrFeUfNVHib"
+    }
+   ]
+  },
+  {
+   "name": "words after a listed prefix are kept",
+   "input": "sub_category sub_category_2024 in_progress in_progress_v2 in_Progress po_Received acct_Receivable po_20241218 pi_abcdefgh",
+   "detections": []
+  },
+  {
+   "name": "a prefixed word with an upper-case letter inside is taken",
+   "input": "Use in_ProgressBar and prod_server01 here",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      18
+     ],
+     "evidence": [
+      4,
+      18
+     ],
+     "original": "in_ProgressBar",
+     "site": null,
+     "spread": "in_ProgressBar"
+    },
+    {
+     "kind": "ID",
+     "span": [
+      23,
+      36
+     ],
+     "evidence": [
+      23,
+      36
+     ],
+     "original": "prod_server01",
+     "site": null,
+     "spread": "prod_server01"
+    }
+   ]
+  },
+  {
+   "name": "a base64 secret holding a slash is one run",
+   "input": "Secret Zk3mQ9pL2rTx/Vb7Nc4WaB6dHf8JqS1uYe5Gt0Ko here",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      7,
+      47
+     ],
+     "evidence": [
+      7,
+      47
+     ],
+     "original": "Zk3mQ9pL2rTx/Vb7Nc4WaB6dHf8JqS1uYe5Gt0Ko",
+     "site": null,
+     "spread": "Zk3mQ9pL2rTx/Vb7Nc4WaB6dHf8JqS1uYe5Gt0Ko"
+    }
+   ]
+  },
+  {
+   "name": "words joined only by slashes are kept",
+   "input": "Path alpha/beta/gamma/delta here",
+   "detections": []
+  },
+  {
+   "name": "words joined only by plus signs are kept",
+   "input": "Sum one+two+three+four here",
+   "detections": []
+  },
+  {
+   "name": "a random run joined by a slash is hidden",
+   "input": "Ref a1b2c3d4/e5f6g7h8 end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      21
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "a1b2c3d4/e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4/e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a random run joined by a plus sign is hidden",
+   "input": "Ref a1b2c3d4+e5f6g7h8 end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      21
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "a1b2c3d4+e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4+e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a random run joined by an underscore is hidden",
+   "input": "Ref a1b2c3d4_e5f6g7h8 end",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      21
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "a1b2c3d4_e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4_e5f6g7h8"
+    }
+   ]
+  },
+  {
+   "name": "a dotted bearer token is a key, the dotted part included",
+   "input": "Authorization: Bearer ya2\u0039.a0AfH6SMBx3kLmN9pQ",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      22,
+      45
+     ],
+     "evidence": [
+      15,
+      45
+     ],
+     "original": "ya2\u0039.a0AfH6SMBx3kLmN9pQ",
+     "site": null,
+     "spread": "ya2\u0039.a0AfH6SMBx3kLmN9pQ"
+    }
+   ]
+  },
+  {
+   "name": "a letter-only live key body is a key",
+   "input": "Key s\u006b_live_AbCdEfGhIjKlMnOpQrStUvWx here",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      4,
+      36
+     ],
+     "evidence": [
+      4,
+      36
+     ],
+     "original": "s\u006b_live_AbCdEfGhIjKlMnOpQrStUvWx",
+     "site": null,
+     "spread": "s\u006b_live_AbCdEfGhIjKlMnOpQrStUvWx"
+    }
+   ]
+  },
+  {
+   "name": "a letter-only AKIA body is a key",
+   "input": "Key AK\u0049AQWERTYUIOPASDFGH here",
+   "detections": [
+    {
+     "kind": "PASSWORD",
+     "span": [
+      4,
+      24
+     ],
+     "evidence": [
+      4,
+      24
+     ],
+     "original": "AK\u0049AQWERTYUIOPASDFGH",
+     "site": null,
+     "spread": "AK\u0049AQWERTYUIOPASDFGH"
+    }
+   ]
+  },
+  {
+   "name": "a link whose only random part is a prefixed path piece is private",
+   "input": "Dashboard: https://dash.example.com/customers/cus_NffrFeUfNVHib.json",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      11,
+      68
+     ],
+     "evidence": [
+      11,
+      68
+     ],
+     "original": "https://dash.example.com/customers/cus_NffrFeUfNVHib.json",
+     "site": "example.com",
+     "spread": "https://dash.example.com/customers/cus_NffrFeUfNVHib.json"
+    }
+   ]
+  },
+  {
+   "name": "a short public video id stays public",
+   "input": "Watch https://video.example.com/watch?v=dQw4w9WgXcQ now",
+   "detections": []
+  },
+  {
+   "name": "a short public item id stays public",
+   "input": "Buy https://shop.example.com/dp/B08N5WRWNW now",
+   "detections": []
+  },
+  {
+   "name": "a link of words with a year stays public",
+   "input": "Read https://wiki.example.org/wiki/2024_United_States_presidential_election now",
+   "detections": []
+  },
+  {
+   "name": "the label of a kept Markdown link is judged as text",
+   "input": "[a1b2c3d4e5f6g7h8i9](https://example.com/docs)",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      1,
+      19
+     ],
+     "evidence": [
+      1,
+      19
+     ],
+     "original": "a1b2c3d4e5f6g7h8i9",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8i9"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed id in a link parameter makes the link private",
+   "input": "Pay at https://pay.example.com/c?from=cus_NffrFeUf now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      7,
+      50
+     ],
+     "evidence": [
+      7,
+      50
+     ],
+     "original": "https://pay.example.com/c?from=cus_NffrFeUf",
+     "site": "example.com",
+     "spread": "https://pay.example.com/c?from=cus_NffrFeUf"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed body one short in a link parameter leaves the link public",
+   "input": "Pay at https://pay.example.com/c?from=cus_NffrFeU now.",
+   "detections": []
+  },
+  {
+   "name": "a prefixed id as a host label makes the link private",
+   "input": "Open https://cus_NffrFeUf.example.com/c now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      5,
+      39
+     ],
+     "evidence": [
+      5,
+      39
+     ],
+     "original": "https://cus_NffrFeUf.example.com/c",
+     "site": "example.com",
+     "spread": "https://cus_NffrFeUf.example.com/c"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed body one short as a host label leaves the link public",
+   "input": "Open https://cus_NffrFeU.example.com/c now.",
+   "detections": []
+  },
+  {
+   "name": "a random-looking label of the site shows no site",
+   "input": "See https://x.qwerty12uiopasdf.com/?token=abc now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      4,
+      45
+     ],
+     "evidence": [
+      4,
+      45
+     ],
+     "original": "https://x.qwerty12uiopasdf.com/?token=abc",
+     "site": null,
+     "spread": "https://x.qwerty12uiopasdf.com/?token=abc"
+    }
+   ]
+  },
+  {
+   "name": "a site label one short of random-looking shows its site",
+   "input": "See https://x.qwerty12uiopasd.com/?token=abc now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      4,
+      44
+     ],
+     "evidence": [
+      4,
+      44
+     ],
+     "original": "https://x.qwerty12uiopasd.com/?token=abc",
+     "site": "qwerty12uiopasd.com",
+     "spread": "https://x.qwerty12uiopasd.com/?token=abc"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed id as a mailto tag makes the link private",
+   "input": "Mail mailto:team+cus_NffrFeUf@example.com now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      5,
+      41
+     ],
+     "evidence": [
+      5,
+      41
+     ],
+     "original": "mailto:team+cus_NffrFeUf@example.com",
+     "site": "example.com",
+     "spread": "mailto:team+cus_NffrFeUf@example.com"
+    }
+   ]
+  },
+  {
+   "name": "a prefixed body one short as a mailto tag leaves the link public",
+   "input": "Mail mailto:team+cus_NffrFeU@example.com now.",
+   "detections": []
+  },
+  {
+   "name": "a hidden link's label word that is a prefixed id spreads",
+   "input": "Open [cus_NffrFeUf](https://pay.example.com/?token=abc) now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      6,
+      18
+     ],
+     "evidence": [
+      5,
+      55
+     ],
+     "original": "cus_NffrFeUf",
+     "site": "example.com",
+     "spread": "cus_NffrFeUf"
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      20,
+      54
+     ],
+     "evidence": [
+      5,
+      55
+     ],
+     "original": "https://pay.example.com/?token=abc",
+     "site": "example.com",
+     "spread": "https://pay.example.com/?token=abc"
+    }
+   ]
+  },
+  {
+   "name": "a hidden link's label word one short of a prefixed id stays local",
+   "input": "Open [cus_NffrFeU](https://pay.example.com/?token=abc) now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      6,
+      17
+     ],
+     "evidence": [
+      5,
+      54
+     ],
+     "original": "cus_NffrFeU",
+     "site": "example.com",
+     "spread": null
+    },
+    {
+     "kind": "LINK",
+     "span": [
+      19,
+      53
+     ],
+     "evidence": [
+      5,
+      54
+     ],
+     "original": "https://pay.example.com/?token=abc",
+     "site": "example.com",
+     "spread": "https://pay.example.com/?token=abc"
+    }
+   ]
+  },
+  {
+   "name": "a nested link holding a prefixed id makes the outer link private",
+   "input": "Go https://example.com/r?next=https%3A%2F%2Fpay.example.org%2Fc%2Fcus_NffrFeUf now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      3,
+      78
+     ],
+     "evidence": [
+      3,
+      78
+     ],
+     "original": "https://example.com/r?next=https%3A%2F%2Fpay.example.org%2Fc%2Fcus_NffrFeUf",
+     "site": "example.com",
+     "spread": "https://example.com/r?next=https%3A%2F%2Fpay.example.org%2Fc%2Fcus_NffrFeUf"
+    }
+   ]
+  },
+  {
+   "name": "a nested link holding a prefixed body one short leaves the outer link public",
+   "input": "Go https://example.com/r?next=https%3A%2F%2Fpay.example.org%2Fc%2Fcus_NffrFeU now.",
+   "detections": []
+  },
+  {
+   "name": "a nested relative link holding a prefixed id makes the outer link private",
+   "input": "Go https://example.com/r?next=%2Fc%2Fcus_NffrFeUf now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      3,
+      49
+     ],
+     "evidence": [
+      3,
+      49
+     ],
+     "original": "https://example.com/r?next=%2Fc%2Fcus_NffrFeUf",
+     "site": "example.com",
+     "spread": "https://example.com/r?next=%2Fc%2Fcus_NffrFeUf"
+    }
+   ]
+  },
+  {
+   "name": "a nested relative link holding a prefixed body one short leaves the outer link public",
+   "input": "Go https://example.com/r?next=%2Fc%2Fcus_NffrFeU now.",
+   "detections": []
+  },
+  {
+   "name": "a hex link part too short for the random rule is private by the hex test",
+   "input": "See https://example.com/f/deadbeef1 now.",
+   "detections": [
+    {
+     "kind": "LINK",
+     "span": [
+      4,
+      35
+     ],
+     "evidence": [
+      4,
+      35
+     ],
+     "original": "https://example.com/f/deadbeef1",
+     "site": "example.com",
+     "spread": "https://example.com/f/deadbeef1"
+    }
+   ]
+  },
+  {
+   "name": "a hex link part one short of the hex minimum leaves the link public",
+   "input": "See https://example.com/f/deadbe1 now.",
+   "detections": []
+  },
+  {
+   "name": "a kept link's path is never taken as an id",
+   "input": "See https://example.com/k1m2n3p4/q5r6s7t8 now.",
+   "detections": []
+  },
+  {
+   "name": "the same path as plain text is an id",
+   "input": "See k1m2n3p4/q5r6s7t8 now.",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      4,
+      21
+     ],
+     "evidence": [
+      4,
+      21
+     ],
+     "original": "k1m2n3p4/q5r6s7t8",
+     "site": null,
+     "spread": "k1m2n3p4/q5r6s7t8"
+    }
+   ]
+  },
+  {
+   "name": "a run split by plus signs into short mixed pieces is kept",
+   "input": "Parts ab12cd3+ef45gh6+ij78 now.",
+   "detections": []
+  },
+  {
+   "name": "a run split by a plus sign with a mixed piece of eight is hidden",
+   "input": "Parts ab12cd3e+fg45hi6j now.",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      6,
+      23
+     ],
+     "evidence": [
+      6,
+      23
+     ],
+     "original": "ab12cd3e+fg45hi6j",
+     "site": null,
+     "spread": "ab12cd3e+fg45hi6j"
+    }
+   ]
+  },
+  {
+   "name": "an at sign with no local part is no address, so the run after it is hidden",
+   "input": "Ping @a1b2c3d4e5f6g7h8.example.com now.",
+   "detections": [
+    {
+     "kind": "ID",
+     "span": [
+      6,
+      22
+     ],
+     "evidence": [
+      6,
+      22
+     ],
+     "original": "a1b2c3d4e5f6g7h8",
+     "site": null,
+     "spread": "a1b2c3d4e5f6g7h8"
+    }
+   ]
   }
  ],
  "htmlDetection": [
@@ -12565,6 +14168,47 @@
     }
    ],
    "offsets": []
+  },
+  {
+   "name": "two passes: an id one text hides is hidden inside an address in another, and a name with a number stays everywhere",
+   "texts": [
+    "Ref cus_NffrFeUfNVHib for the Windows11-compatible plan.",
+    "Write to cus_NffrFeUfNVHib@example.com about Windows11-compatible."
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "Ref {1} for the Windows11-compatible plan.",
+    "Write to {1}@example.com about Windows11-compatible."
+   ],
+   "written": [
+    {
+     "kind": "ID",
+     "original": "cus_NffrFeUfNVHib",
+     "site": null
+    }
+   ],
+   "offsets": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     56,
+     54
+    ],
+    [
+     1,
+     0,
+     0
+    ],
+    [
+     1,
+     66,
+     64
+    ]
+   ]
   }
  ],
  "restore": [
@@ -12783,6 +14427,14 @@
    ],
    "answer": "The charge went to card {1}.",
    "restored": "The charge went to card 4111 1111 1111 1111."
+  },
+  {
+   "name": "a carried random id is filled",
+   "texts": [
+    "Customer cus_NffrFeUfNV2Hib was charged twice."
+   ],
+   "answer": "Refund {1} for the second charge.",
+   "restored": "Refund cus_NffrFeUfNV2Hib for the second charge."
   }
  ],
  "chain": [
@@ -16284,6 +17936,24 @@
     "kind": "CODE",
     "value": "",
     "id": "2rnzw353cq"
+   },
+   {
+    "name": "a random-looking id",
+    "kind": "ID",
+    "value": "cus_NffrFeUfNV2Hib",
+    "id": "ft5tarjkje"
+   },
+   {
+    "name": "the same value under the password kind is another id",
+    "kind": "PASSWORD",
+    "value": "cus_NffrFeUfNV2Hib",
+    "id": "w9f775vskh"
+   },
+   {
+    "name": "a UUID",
+    "kind": "ID",
+    "value": "550e8400-e29b-41d4-a716-446655440000",
+    "id": "9bb0qmrk6b"
    }
   ]
  },
@@ -16356,7 +18026,7 @@
   },
   {
    "name": "every kind",
-   "text": "[CODE_jeb8351j14][LINK_jeb8351j14][PASSWORD_jeb8351j14][PHONE_jeb8351j14][ADDRESS_jeb8351j14][ACCOUNT_jeb8351j14][CARD_jeb8351j14][TEXT_jeb8351j14]",
+   "text": "[CODE_jeb8351j14][LINK_jeb8351j14][PASSWORD_jeb8351j14][PHONE_jeb8351j14][ADDRESS_jeb8351j14][ACCOUNT_jeb8351j14][CARD_jeb8351j14][ID_jeb8351j14][TEXT_jeb8351j14]",
    "tokens": [
     {
      "kind": "CODE",
@@ -16390,6 +18060,11 @@
     },
     {
      "kind": "CARD",
+     "id": "jeb8351j14",
+     "site": null
+    },
+    {
+     "kind": "ID",
      "id": "jeb8351j14",
      "site": null
     },
@@ -16537,6 +18212,24 @@
    "text": "［CODE_jeb8351j14］",
    "tokens": [],
    "shaped": false
+  },
+  {
+   "name": "an ID token",
+   "text": "[ID_7k2qx9md4p]",
+   "tokens": [
+    {
+     "kind": "ID",
+     "id": "7k2qx9md4p",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "an ID token with a site is not a token",
+   "text": "[ID_7k2qx9md4p example.com]",
+   "tokens": [],
+   "shaped": true
   }
  ],
  "encodedInput": [

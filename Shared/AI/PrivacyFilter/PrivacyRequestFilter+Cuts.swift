@@ -39,8 +39,14 @@ extension PrivacyRequestFilter {
     func protectedRanges(_ prepared: Prepared, map: PrivacyFilterContext.Map, key: PrivacyKey) throws
         -> [[Range<Int>]] {
         var map = map
-        // The copy is kept nowhere; the bound it is held to limits its search, as for every call.
-        let replaced = try rewrite(prepared, map: &map, key: key).replaced
+        // The copy is kept nowhere; the bound it is held to limits its search, as for every call. The texts' random-value
+        // runs are left out of it, as a scan-only text's are (`scanOnly`): their evidence below protects them, and a
+        // source full of them (a log mail a search found) must not pass the bound for values the request never sends.
+        let unsent = Prepared(texts: prepared.texts, sent: prepared.sent, views: prepared.views,
+                              detections: prepared.detections.map { Self.scanOnly($0, config: config) },
+                              extents: prepared.extents, placeholders: prepared.placeholders, scanned: prepared.scanned,
+                              entries: prepared.entries)
+        let replaced = try rewrite(unsent, map: &map, key: key).replaced
         // A Markdown link is kept or dropped whole: its destination read without its `[label](` reads differently.
         return prepared.views.indices.map {
             replaced[$0] + prepared.detections[$0].map(\.evidence) + Self.markdownSources(in: prepared.views[$0])
