@@ -42,6 +42,9 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
     /// The entry's hidden-value entries (`MessageHeader.privacyValues`).
     var privacyValues: String?
 
+    /// The entries for the tokens the AI texts above hold (`StoredPrivacyValues`), JSON, NULL when there are none.
+    var privacyValues: String?
+
     var updatedAt: Date
 
     // GRDB Identifiable: use `key` as the primary key
@@ -204,6 +207,8 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         actionTag: ActionTag? = nil,
         reply: ReplyResult? = nil,
         replyGeneratedAt: Date? = nil,
+        // Every production writer passes its request's entries; the writers fence holds them to it.
+        values: PrivacyValues = .empty,
         db: Database
     ) throws {
         guard let key = cacheKey(
@@ -233,6 +238,7 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         if let actionTag { cache.actionTag = actionTag }
         if let reply { cache.storeSuggestion(reply) }
         if let replyGeneratedAt { cache.replyGeneratedAt = replyGeneratedAt }
+        cache.keepValues(adding: values, patterns: try MessageAICache.storedPatterns())
         cache.updatedAt = Date()
         try cache.save(db)
     }

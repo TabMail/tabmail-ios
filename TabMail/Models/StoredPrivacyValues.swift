@@ -1,0 +1,45 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+
+/// A stored row whose AI texts keep each hidden value as its token (`[KIND_id]`), with the entries for those tokens in
+/// one `privacyValues` column (JSON, NULL when there are none). The message header and the AI cache hold the same AI
+/// fields, so one rule serves both: after every write, the row keeps its own entries plus the request's, cut to the ids
+/// that stand in its AI texts as written. Every writer of these fields goes through `keepValues(adding:patterns:)`.
+protocol StoredPrivacyValues {
+    var privacyValues: String? { get set }
+    /// The AI texts whose tokens the entries serve. The user's own words are left out: they are stored decoded.
+    var privacyValueTexts: [String?] { get }
+}
+
+extension StoredPrivacyValues {
+    var storedPrivacyValues: PrivacyValues { PrivacyValues(json: privacyValues) }
+
+    /// The row's entries after a write: the request's entries (`adding`) and the row's own, an id both hold keeping the
+    /// request's, then only those whose token stands in the row's AI texts now. A rewrite that drops a token drops its
+    /// entry; a later write to another field keeps the entries the earlier one stored.
+    mutating func keepValues(adding: PrivacyValues, patterns: PrivacyPlaceholderPatterns) {
+        let texts = privacyValueTexts.compactMap { $0 }
+        privacyValues = adding.merging(storedPrivacyValues).kept(in: texts, patterns: patterns).json
+    }
+
+    /// The token grammar of the bundled filter config: the one rule restore and the answer check read tokens with. A
+    /// config that cannot load fails the write (ADR-IOS-123: a broken config is a filter failure, never replaced).
+    static func storedPatterns() throws -> PrivacyPlaceholderPatterns {
+        try PrivacyExchange.Engine.bundled.get().restore.check.patterns
+    }
+}
+
+extension MessageAICache: StoredPrivacyValues {
+    var privacyValueTexts: [String?] {
+        [summaryBlurb, summaryTodos, reminderContent, summaryTextMessage, cachedReply, replyTextMessage, replyChangeCommand]
+    }
+}
+
+extension MessageHeader: StoredPrivacyValues {
+    var privacyValueTexts: [String?] {
+        [summaryBlurb, summaryTodos, reminderContent, summaryTextMessage, cachedReply, replyTextMessage, replyChangeCommand]
+    }
+}
