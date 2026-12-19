@@ -177,8 +177,10 @@ struct StoredAnswerWritersTests {
         header.cachedReply = "Use [CODE_k3m9q2x7wd]."
         header.privacyValues = PrivacyValues([Self.code]).json
         let next = ReplyResult(body: "Thanks.", textMessage: nil)
-        #expect(!header.replaceSuggestion(with: next, ifStill: ReplyResult(body: "Use [CODE_k3m9q2x7wd].", textMessage: nil)))
-        #expect(header.replaceSuggestion(with: next, ifStill: ReplyResult(body: "Use 482913.", textMessage: nil)))
+        let overStored = header.replaceSuggestion(with: next, ifStill: ReplyResult(body: "Use [CODE_k3m9q2x7wd].", textMessage: nil))
+        #expect(!overStored)
+        let overShown = header.replaceSuggestion(with: next, ifStill: ReplyResult(body: "Use 482913.", textMessage: nil))
+        #expect(overShown)
         #expect(header.cachedReply == "Thanks.")
     }
 
