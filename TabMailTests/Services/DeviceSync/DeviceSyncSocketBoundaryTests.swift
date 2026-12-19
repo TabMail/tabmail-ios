@@ -88,6 +88,17 @@ private final class LoopbackWebSocketServer: @unchecked Sendable {
         queue.sync { received.removeAll() }
     }
 
+    /// Every message of `type` received so far, decoded, in order.
+    func messages(ofType type: String) -> [[String: Any]] {
+        queue.sync {
+            received.compactMap { text in
+                guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                      object["type"] as? String == type else { return nil }
+                return object
+            }
+        }
+    }
+
     /// Whether a client's handshake has completed.
     var isOpen: Bool { queue.sync { open } }
 
@@ -284,5 +295,94 @@ struct DeviceSyncSocketBoundaryTests {
         peerDefaults.dispose()
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
         if let failure { throw failure }
+    }
+
+    // MARK: - privacy_key (D13 section 3)
+
+    /// A connected socket on a fresh loopback server, with `keys` as the service's key store; `body` runs with it,
+    /// and everything is torn down after.
+    private func withConnectedSocket(keys: PrivacyKeyStore,
+                                     _ body: (DeviceSyncService, LoopbackWebSocketServer) async throws -> Void) async throws {
+        let defaults = UserDefaults.standard
+        let savedAuto = defaults.object(forKey: "device_sync_auto_enabled")
+        defer { defaults.set(savedAuto, forKey: "device_sync_auto_enabled") }
+        let sync = DeviceSyncService.shared
+        let savedKeys = sync.privacyKeys
+        defer { sync.privacyKeys = savedKeys }
+        defaults.set(false, forKey: "device_sync_auto_enabled")
+        sync.disconnect()
+        sync.privacyKeys = keys
+        let server = try LoopbackWebSocketServer()
+        let session = URLSession(configuration: .ephemeral)
+        var failure: Error?
+        do {
+            let port = try await server.start()
+            let socket = session.webSocketTask(with: try #require(URL(string: "ws://127.0.0.1:\(port)")))
+            sync.webSocket = socket
+            socket.resume()
+            let deadline = ContinuousClock.now + .seconds(3)
+            while ContinuousClock.now < deadline, !server.isOpen {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(server.isOpen)
+            try await body(sync, server)
+        } catch {
+            failure = error
+        }
+        sync.disconnect()
+        session.invalidateAndCancel()
+        server.stop()
+        if let failure { throw failure }
+    }
+
+    private func privacyKeys(_ server: LoopbackWebSocketServer, atLeast count: Int) async throws -> [PrivacyKeyStore.Stored] {
+        let limit = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < limit, server.messages(ofType: "privacy_key").count < count {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        return server.messages(ofType: "privacy_key").compactMap(PrivacyKeyExchange.received)
+    }
+
+    @Test("On connect the device sends the key of the account the relay named, made first when it has none")
+    func connectSendsTheConnectedAccountsKey() async throws {
+        let keys = PrivacyKeyStore(service: "ai.tabmail.ios.privacy-key.tests-\(UUID().uuidString)")
+        let first = "00000000-0000-0000-0000-0000000000a1", second = "00000000-0000-0000-0000-0000000000b2"
+        defer { keys.delete(userId: first); keys.delete(userId: second) }
+        let other = try #require(keys.loadOrCreate(userId: second))
+        try await withConnectedSocket(keys: keys) { sync, server in
+            sync.handleMessage(#"{"type":"connected","userId":"\#(first)"}"#)
+            let sent = try await privacyKeys(server, atLeast: 1)
+            let made = try #require(keys.load(userId: first))
+            #expect(sent == [made])
+            #expect(!sent.contains(other))
+        }
+    }
+
+    @Test("A received older key replaces the account's and nothing is sent back; a newer one is answered once with the account's own")
+    func receivedKeysAreAdoptedOrAnswered() async throws {
+        let keys = PrivacyKeyStore(service: "ai.tabmail.ios.privacy-key.tests-\(UUID().uuidString)")
+        let user = "00000000-0000-0000-0000-0000000000c3"
+        defer { keys.delete(userId: user) }
+        let own = PrivacyKeyStore.Stored(key: PrivacyKey.generate().data, created: 2_000)
+        #expect(keys.replace(userId: user, with: own))
+        try await withConnectedSocket(keys: keys) { sync, server in
+            sync.handleMessage(#"{"type":"connected","userId":"\#(user)"}"#)
+            #expect(try await privacyKeys(server, atLeast: 1) == [own])
+            server.forgetReceived()
+
+            let newer = PrivacyKeyStore.Stored(key: PrivacyKey.generate().data, created: 3_000)
+            sync.handleMessage(try #require(PrivacyKeyExchange.message(newer)))
+            #expect(try await privacyKeys(server, atLeast: 1) == [own], "a losing key is answered with the account's own")
+            #expect(keys.load(userId: user) == own)
+            server.forgetReceived()
+
+            sync.handleMessage(#"{"type":"privacy_key","key":"not base64!","created":1}"#)
+            let older = PrivacyKeyStore.Stored(key: PrivacyKey.generate().data, created: 1_000)
+            sync.handleMessage(try #require(PrivacyKeyExchange.message(older)))
+            #expect(keys.load(userId: user) == older, "the winning key is adopted with its own created")
+            sync.handleMessage(try #require(PrivacyKeyExchange.message(older)))
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(server.messages(ofType: "privacy_key").isEmpty, "adopting, an equal key and a malformed message send nothing")
+        }
     }
 }

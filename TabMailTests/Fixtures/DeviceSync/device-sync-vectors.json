@@ -8779,5 +8779,265 @@
         }
       ]
     }
-  ]
+  ],
+  "privacyKey": {
+    "conventions": "A privacy_key message is {\"type\":\"privacy_key\",\"key\":<standard base64 with padding of exactly 32 bytes>,\"created\":<integer milliseconds since 1970, > 0>}. Anything else is ignored: nothing stored, nothing sent. Keys compare by their 32 bytes. The winner is the earlier created; equal created falls to the smaller SHA-256 of the key's 32 bytes, compared as lower-case hex. receive: with held null the received key is stored and nothing is sent; equal keys change nothing and send nothing (whatever their created); a winning received key is stored with its own created and nothing is sent; a winning held key stays and is sent once (reply). converge: every device connects and sends its key; each message is delivered to every other device and handled by receive; final is the one key every device holds, reached within maxMessages messages in total.",
+    "keys": {
+      "K1": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "K2": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      "K3": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+      "smallerSha256": "K1"
+    },
+    "receive": [
+      {
+        "id": "adopt-when-none-held",
+        "held": null,
+        "received": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "store": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "reply": false
+      },
+      {
+        "id": "equal-keys-do-nothing",
+        "held": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "received": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "store": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "reply": false
+      },
+      {
+        "id": "equal-keys-other-created-do-nothing",
+        "held": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "received": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225599995
+        },
+        "store": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "reply": false
+      },
+      {
+        "id": "older-received-is-adopted-with-its-created",
+        "held": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "received": {
+          "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+          "created": 1767225599999
+        },
+        "store": {
+          "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+          "created": 1767225599999
+        },
+        "reply": false
+      },
+      {
+        "id": "older-held-answers-once",
+        "held": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225599999
+        },
+        "received": {
+          "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+          "created": 1767225600000
+        },
+        "store": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225599999
+        },
+        "reply": true
+      },
+      {
+        "id": "tie-smaller-sha256-received-is-adopted",
+        "held": {
+          "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+          "created": 1767225600000
+        },
+        "received": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "store": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "reply": false
+      },
+      {
+        "id": "tie-smaller-sha256-held-answers-once",
+        "held": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "received": {
+          "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+          "created": 1767225600000
+        },
+        "store": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "reply": true
+      }
+    ],
+    "malformed": [
+      {
+        "id": "key-not-base64",
+        "message": {
+          "type": "privacy_key",
+          "key": "not base64!",
+          "created": 1767225600000
+        }
+      },
+      {
+        "id": "key-31-bytes",
+        "message": {
+          "type": "privacy_key",
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ==",
+          "created": 1767225600000
+        }
+      },
+      {
+        "id": "key-33-bytes",
+        "message": {
+          "type": "privacy_key",
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+          "created": 1767225600000
+        }
+      },
+      {
+        "id": "key-unpadded",
+        "message": {
+          "type": "privacy_key",
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          "created": 1767225600000
+        }
+      },
+      {
+        "id": "key-missing",
+        "message": {
+          "type": "privacy_key",
+          "created": 1767225600000
+        }
+      },
+      {
+        "id": "created-missing",
+        "message": {
+          "type": "privacy_key",
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+        }
+      },
+      {
+        "id": "created-string",
+        "message": {
+          "type": "privacy_key",
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": "1767225600000"
+        }
+      },
+      {
+        "id": "created-fraction",
+        "message": {
+          "type": "privacy_key",
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000.5
+        }
+      },
+      {
+        "id": "created-zero",
+        "message": {
+          "type": "privacy_key",
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 0
+        }
+      },
+      {
+        "id": "created-negative",
+        "message": {
+          "type": "privacy_key",
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": -1
+        }
+      }
+    ],
+    "converge": [
+      {
+        "id": "two-devices-older-wins",
+        "devices": [
+          {
+            "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "created": 1767225600000
+          },
+          {
+            "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "created": 1767225599999
+          }
+        ],
+        "final": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225599999
+        },
+        "maxMessages": 3
+      },
+      {
+        "id": "two-devices-tie",
+        "devices": [
+          {
+            "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "created": 1767225600000
+          },
+          {
+            "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "created": 1767225600000
+          }
+        ],
+        "final": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225600000
+        },
+        "maxMessages": 3
+      },
+      {
+        "id": "three-devices",
+        "devices": [
+          {
+            "key": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+            "created": 1767225600001
+          },
+          {
+            "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "created": 1767225600000
+          },
+          {
+            "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "created": 1767225599999
+          }
+        ],
+        "final": {
+          "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "created": 1767225599999
+        },
+        "maxMessages": 9
+      }
+    ]
+  }
 }
