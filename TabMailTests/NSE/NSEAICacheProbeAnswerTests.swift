@@ -81,11 +81,16 @@ struct NSEAICacheProbeAnswerTests {
 
     /// The whole extension path: a Gmail push through `NotificationService.didReceive` with Device Sync on, a peer
     /// that has the message's summary and action, and what the user sees and the merge reads. The probe asks by the
-    /// bare Message-ID (the key every peer answers by), the banner shows the summary (or its reminder) with the hidden
-    /// values, the staged row keeps the stored texts with their entries, and no AI request is sent.
+    /// bare Message-ID (the key every peer answers by), the banner shows the summary (or its reminder, with its due
+    /// date and time) with the hidden values, a reply action rings and a missing action stays quiet as for the
+    /// extension's own run, the staged row keeps the stored texts with their entries and is complete only with both
+    /// a summary and an action, and no AI request is sent.
     @MainActor
-    @Test("A peer's answer reaches the banner decoded and the staged row as stored, with no AI request", arguments: [false, true])
-    func peerHitThroughTheExtension(withReminder: Bool) async throws {
+    @Test("A peer's answer reaches the banner decoded and the staged row as stored, with no AI request",
+          arguments: ["reply", "reply-with-reminder", "summary-only"])
+    func peerHitThroughTheExtension(answerCase: String) async throws {
+        let withReminder = answerCase == "reply-with-reminder"
+        let action: String? = answerCase == "summary-only" ? nil : "reply"
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let stagingPath = dir.appendingPathComponent("nse_staging.sqlite").path
@@ -137,9 +142,12 @@ struct NSEAICacheProbeAnswerTests {
         ]
         if withReminder {
             summary["reminderDate"] = dueDate
+            summary["reminderTime"] = "14:30"
             summary["reminderContent"] = "Enter [CODE_k3m9q2x7wd] by then."
         }
-        let answer = try JSONSerialization.data(withJSONObject: ["results": ["code-1@example.com": ["summary": summary, "action": "reply"]]])
+        var hit: [String: Any] = ["summary": summary]
+        if let action { hit["action"] = action }
+        let answer = try JSONSerialization.data(withJSONObject: ["results": ["code-1@example.com": hit]])
         let probedKeys = Mutex<[[String]]>([])
         let probe: NSEAICacheProbe.Transport = { request in
             let sent = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
@@ -155,6 +163,7 @@ struct NSEAICacheProbeAnswerTests {
 
         let delivered = CredentialTestLatch()
         let shown = Mutex<String?>(nil)
+        let rang = Mutex<(level: UNNotificationInterruptionLevel, sound: Bool)?>(nil)
         let service = NotificationService()
         let content = UNMutableNotificationContent()
         content.title = "New Email"
@@ -169,7 +178,9 @@ struct NSEAICacheProbeAnswerTests {
                                     await NotificationService.$visualCapability.withValue({ true }) {
                                         service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { @Sendable result in
                                             let text = result.body
+                                            let delivery = (level: result.interruptionLevel, sound: result.sound != nil)
                                             shown.withLock { $0 = text }
+                                            rang.withLock { $0 = delivery }
                                             Task { await delivered.signal() }
                                         }
                                         await delivered.wait()
@@ -187,18 +198,23 @@ struct NSEAICacheProbeAnswerTests {
         #expect(aiRequests.withLock { $0 } == 0, "a peer hit sends no AI request")
         let banner = try #require(shown.withLock { $0 })
         if withReminder {
-            #expect(banner.hasSuffix(" \u{2014} Enter 482913 by then."), "banner: \(banner)")
+            #expect(banner.hasSuffix(" at 14:30 \u{2014} Enter 482913 by then."), "banner: \(banner)")
         } else {
             #expect(banner == "Your code is 482913.")
         }
         #expect(!banner.contains("[CODE_"))
+        let delivery = try #require(rang.withLock { $0 })
+        #expect(delivery.level == (action == "reply" ? .active : .passive), "a reply rings; no action stays quiet")
+        #expect(delivery.sound == (action == "reply"))
         let staged = try Self.staged(queue, id: "\(accountId):synthetic-message")
         #expect(staged.summaryBlurb == "Your code is [CODE_k3m9q2x7wd].")
         #expect(staged.summaryTodos == "- Enter [CODE_k3m9q2x7wd]")
         #expect(staged.reminderContent == (withReminder ? "Enter [CODE_k3m9q2x7wd] by then." : nil))
         #expect(staged.reminderDate == (withReminder ? dueDate : nil))
-        #expect(staged.actionTag == "reply")
-        #expect(staged.aiCompleted)
+        #expect(staged.reminderTime == (withReminder ? "14:30" : nil))
+        #expect(staged.actionTag == action)
+        #expect(staged.aiCompleted == (action != nil), "complete only with both a summary and an action")
+        #expect(staged.notified == (action == "reply"), "notified records the ring")
         #expect(PrivacyValues(json: staged.privacyValues) == values)
     }
 }
