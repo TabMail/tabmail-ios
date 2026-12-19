@@ -129,6 +129,26 @@ import Testing
         #expect(try exchange.restore(text: "[CODE_\(oldId)] and [CODE_\(currentId)]", sent: sent) == "\(Self.code) and \(Self.code)")
     }
 
+    /// A value the context learned only from a token written under another key stays in the context: a later call on the
+    /// same context hides a bare repeat of it, with no cue, under the current key's id. Control: a fresh context keeps it.
+    @Test func aValueSeenOnlyUnderAnotherKeyIsHiddenInALaterCall() throws {
+        let other = try #require(PrivacyKey(bytes: Data(repeating: 7, count: PrivacyKey.byteCount)))
+        let oldId = Self.id("CODE", Self.code, key: other)
+        let currentId = Self.id("CODE", Self.code)
+        let later = "Is \(Self.code) still valid?"
+        let (control, _) = try Self.exchange().filter(texts: [PrivacyRequestText.fresh(later)])
+        #expect(control == [later])
+
+        let exchange = try Self.exchange()
+        let (first, _) = try exchange.filter(texts: [
+            Self.stored("Stored [CODE_\(oldId)].", [PrivacyValue(kind: "CODE", id: oldId, value: Self.code)]),
+        ])
+        #expect(first == ["Stored [CODE_\(oldId)]."])
+        let (second, sent) = try exchange.filter(texts: [PrivacyRequestText.fresh(later)])
+        #expect(second == ["Is [CODE_\(currentId)] still valid?"])
+        #expect(try exchange.restore(text: "[CODE_\(currentId)]", sent: sent) == Self.code)
+    }
+
     /// Two values under one id in one request fail it closed: two stored texts whose entries disagree, and an id under
     /// another key that two stored texts give two values.
     @Test func twoValuesUnderOneIdFailTheRequest() throws {

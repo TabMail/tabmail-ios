@@ -144,6 +144,9 @@ struct PrivacyRequestFilter {
             return issued
         }
 
+        // The current-key placeholders of vouched tokens written under another id or site: the token is sent, so its value
+        // stays in the context under this scope's id, and a bare repeat in a later call is hidden too.
+        var aliased: Set<PrivacyPlaceholder> = []
         // The tokens of `sent` whose kind and id are in `entries`, each with its value in the context: under the id this
         // scope's key gives it, and when the token's id or site differs, also as an alias the restore fills. An id that
         // already stands for another value fails the call closed. Tokens with no entry are left to the literal rule.
@@ -166,6 +169,7 @@ struct PrivacyRequestFilter {
                         guard map.ids.insert(written.id).inserted else { throw PrivacyFilterError.idCollision }
                     }
                     map.aliases[written] = units
+                    aliased.insert(current)
                 }
                 found.append((token.range, written))
             }
@@ -288,7 +292,7 @@ struct PrivacyRequestFilter {
         }
         // An original or spread value this call added whose placeholder no sent text carries, written or hidden inside
         // a merged span, leaves the map, unless an earlier round of the chain sent it bare.
-        var kept = seen.union(absorbed)
+        var kept = seen.union(absorbed).union(aliased)
         let unsent = Set(addedOriginals.compactMap { map.byOriginal[$0] } + addedSpreads.compactMap { map.bySpread[$0] })
             .subtracting(kept)
         // The earlier texts are read with the call's own search, as the frozen-prefix check reads them, so the two
