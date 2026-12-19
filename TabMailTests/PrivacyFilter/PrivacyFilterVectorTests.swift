@@ -330,6 +330,128 @@ struct PrivacyFilterVectorTests {
         }
     }
 
+    /// The stored-text vectors: encoded input through the filter, the stored form of an answer, the `values` read rule
+    /// and decode. A text is a fresh string or a stored `{text, values}`; entries are compared in (id, kind) order.
+    struct StoredVectors: Decodable {
+        struct Entry: Decodable {
+            let kind: String
+            let id: String
+            let value: String
+        }
+        struct Stored: Decodable {
+            let text: String
+            let values: [Entry]
+        }
+        enum Text: Decodable {
+            case fresh(String)
+            case stored(Stored)
+
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if let text = try? container.decode(String.self) {
+                    self = .fresh(text)
+                } else {
+                    self = .stored(try container.decode(Stored.self))
+                }
+            }
+        }
+        struct Call: Decodable {
+            let texts: [Text]
+            let filtered: [String]?
+        }
+        struct Input: Decodable {
+            let name: String
+            let calls: [Call]
+            let fails: Bool?
+            let answer: String?
+            let restored: String?
+            let stored: Stored?
+        }
+        struct Decode: Decodable {
+            let name: String
+            let text: String
+            let values: [Entry]
+            let decoded: String
+        }
+        let encodedInput: [Input]
+        let decode: [Decode]
+    }
+
+    static func storedVectors() throws -> StoredVectors {
+        let url = try #require(Bundle(for: Token.self).url(forResource: "privacy-filter-vectors", withExtension: "json"))
+        return try JSONDecoder().decode(StoredVectors.self, from: Data(contentsOf: url))
+    }
+
+    /// Entries as a stored `values` field, read by the read rule.
+    static func values(_ entries: [StoredVectors.Entry]) -> PrivacyValues {
+        PrivacyValues(parsed: entries.map { ["kind": $0.kind, "id": $0.id, "value": $0.value] })
+    }
+
+    static func ordered(_ entries: [PrivacyValue]) -> [[String]] {
+        entries.map { [$0.id, $0.kind, $0.value] }.sorted { ($0[0], $0[1]) < ($1[0], $1[1]) }
+    }
+
+    @Test func encodedInput() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let vectors = try Self.storedVectors().encodedInput
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let exchange = try PrivacyExchange(reader: .text, engine: try PrivacyExchange.Engine(config: config))
+            var sent: PrivacyExchange.Sent?
+            for (number, call) in vector.calls.enumerated() {
+                let texts: [PrivacyRequestText] = call.texts.map {
+                    switch $0 {
+                    case .fresh(let text): .fresh(text)
+                    case .stored(let stored): .encoded(PrivacyEncodedText(text: stored.text, values: Self.values(stored.values)))
+                    }
+                }
+                if vector.fails == true, number == vector.calls.count - 1 {
+                    #expect(throws: PrivacyFilterError.idCollision, "\(vector.name)") { _ = try exchange.filter(texts: texts) }
+                    continue
+                }
+                let result = try exchange.filter(texts: texts)
+                let units = result.texts.map { Array($0.utf16) }, wanted = (call.filtered ?? []).map { Array($0.utf16) }
+                #expect(units == wanted, "\(vector.name) call \(number)")
+                sent = result.sent
+            }
+            guard let answer = vector.answer, let sent, let stored = vector.stored else { continue }
+            let resolution = try exchange.resolve(text: answer, sent: sent)
+            let restored = Array(resolution.restored.utf16), wantedRestored = vector.restored.map { Array($0.utf16) }
+            let text = Array(resolution.encoded.text.utf16), wantedText = Array(stored.text.utf16)
+            let entries = Self.ordered(resolution.encoded.values.entries)
+            let wantedEntries = Self.ordered(stored.values.map { PrivacyValue(kind: $0.kind, id: $0.id, value: $0.value) })
+            #expect(restored == wantedRestored, "\(vector.name)")
+            #expect(text == wantedText, "\(vector.name)")
+            #expect(entries == wantedEntries, "\(vector.name)")
+        }
+    }
+
+    /// The `values` read rule on any stored field, malformed ones included (read through JSON, as storage gives it).
+    @Test func valuesRead() throws {
+        let url = try #require(Bundle(for: Token.self).url(forResource: "privacy-filter-vectors", withExtension: "json"))
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let vectors = try #require(root["valuesRead"] as? [[String: Any]])
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let name = vector["name"] as? String ?? "?"
+            let field = vector["field"] is NSNull ? nil : vector["field"]
+            let wanted = try #require(vector["entries"] as? [[String: String]], "\(name)")
+            let entries = Self.ordered(PrivacyValues(parsed: field).entries)
+            let wantedEntries = wanted.map { [$0["id"] ?? "", $0["kind"] ?? "", $0["value"] ?? ""] }.sorted { ($0[0], $0[1]) < ($1[0], $1[1]) }
+            #expect(entries == wantedEntries, "\(name)")
+        }
+    }
+
+    @Test func decode() throws {
+        let vectors = try Self.storedVectors().decode
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let decoded = Array(PrivacyStoredText.decode(vector.text, values: Self.values(vector.values)).utf16)
+            let wanted = Array(vector.decoded.utf16)
+            #expect(decoded == wanted, "\(vector.name)")
+        }
+    }
+
     /// Each exact match names the placeholder it spells, the site-less spelling of a link included.
     @Test func exactMatchesNameTheirPlaceholder() {
         let code = PrivacyPlaceholder(kind: "CODE", id: "h318hm4q7z", site: nil)

@@ -16538,5 +16538,736 @@
    "tokens": [],
    "shaped": false
   }
+ ],
+ "encodedInput": [
+  {
+   "name": "a vouched token goes out as written and its answer restores and stores it",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your code is [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your code is [CODE_jeb8351j14]."
+     ]
+    }
+   ],
+   "answer": "Use [CODE_jeb8351j14] now.",
+   "restored": "Use 482193 now.",
+   "stored": {
+    "text": "Use [CODE_jeb8351j14] now.",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a vouched token written in upper case goes out with its id in lower case",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your code is [CODE_JEB8351J14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your code is [CODE_jeb8351j14]."
+     ]
+    }
+   ],
+   "answer": "Use [CODE_JEB8351J14].",
+   "restored": "Use 482193.",
+   "stored": {
+    "text": "Use [CODE_jeb8351j14].",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a token whose id is not in the text's entries is a literal",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your code is [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "ze7a34dv7y",
+         "value": "739104"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your code is [TEXT_ea1s3e0dfs]."
+     ]
+    }
+   ],
+   "answer": "Noted.",
+   "restored": "Noted.",
+   "stored": {
+    "text": "Noted.",
+    "values": []
+   }
+  },
+  {
+   "name": "a token of another kind under an entry's id is a literal",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your password is [PASSWORD_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your password is [TEXT_x4meae7rzg]."
+     ]
+    }
+   ],
+   "answer": "Noted.",
+   "restored": "Noted.",
+   "stored": {
+    "text": "Noted.",
+    "values": []
+   }
+  },
+  {
+   "name": "an entry with an empty value vouches for nothing",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your code is [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": ""
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your code is [TEXT_ea1s3e0dfs]."
+     ]
+    }
+   ],
+   "answer": "Noted.",
+   "restored": "Noted.",
+   "stored": {
+    "text": "Noted.",
+    "values": []
+   }
+  },
+  {
+   "name": "a token in fresh text is a literal; an answer repeating it stores it as a TEXT entry and restores the literal",
+   "calls": [
+    {
+     "texts": [
+      "Quote [CODE_jeb8351j14] here."
+     ],
+     "filtered": [
+      "Quote [TEXT_ea1s3e0dfs] here."
+     ]
+    }
+   ],
+   "answer": "It said [TEXT_ea1s3e0dfs].",
+   "restored": "It said [CODE_jeb8351j14].",
+   "stored": {
+    "text": "It said [TEXT_ea1s3e0dfs].",
+    "values": [
+     {
+      "kind": "TEXT",
+      "id": "ea1s3e0dfs",
+      "value": "[CODE_jeb8351j14]"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a bare repeat of a carried value in fresh text is hidden under its id",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Stored [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      },
+      "Please remember 482193 for tomorrow."
+     ],
+     "filtered": [
+      "Stored [CODE_jeb8351j14].",
+      "Please remember [CODE_jeb8351j14] for tomorrow."
+     ]
+    }
+   ],
+   "answer": "It is [CODE_jeb8351j14].",
+   "restored": "It is 482193.",
+   "stored": {
+    "text": "It is [CODE_jeb8351j14].",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a carried value split by an invisible character hides its bare repeat as read",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Stored [CODE_tvsg39cs11].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "tvsg39cs11",
+         "value": "48​2193"
+        }
+       ]
+      },
+      "Please remember 482193 for tomorrow."
+     ],
+     "filtered": [
+      "Stored [CODE_tvsg39cs11].",
+      "Please remember [CODE_tvsg39cs11] for tomorrow."
+     ]
+    }
+   ],
+   "answer": "It is [CODE_tvsg39cs11].",
+   "restored": "It is 48​2193.",
+   "stored": {
+    "text": "It is [CODE_tvsg39cs11].",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "tvsg39cs11",
+      "value": "48​2193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an id under another key is carried as written and a bare repeat takes the current key's id",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Stored [CODE_b8e08xevej].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "b8e08xevej",
+         "value": "482193"
+        }
+       ]
+      },
+      "Please remember 482193 for tomorrow."
+     ],
+     "filtered": [
+      "Stored [CODE_b8e08xevej].",
+      "Please remember [CODE_jeb8351j14] for tomorrow."
+     ]
+    }
+   ],
+   "answer": "[CODE_b8e08xevej] and [CODE_jeb8351j14]",
+   "restored": "482193 and 482193",
+   "stored": {
+    "text": "[CODE_b8e08xevej] and [CODE_jeb8351j14]",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "b8e08xevej",
+      "value": "482193"
+     },
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a value carried under another key's id is hidden in a later call on the same context",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Stored [CODE_b8e08xevej].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "b8e08xevej",
+         "value": "482193"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Stored [CODE_b8e08xevej]."
+     ]
+    },
+    {
+     "texts": [
+      "Is 482193 still valid?"
+     ],
+     "filtered": [
+      "Is [CODE_jeb8351j14] still valid?"
+     ]
+    }
+   ],
+   "answer": "[CODE_jeb8351j14]",
+   "restored": "482193",
+   "stored": {
+    "text": "[CODE_jeb8351j14]",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a vouched link token keeps its site and restores its address",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Open [LINK_vgj4qp0rtg example.com] now.",
+       "values": [
+        {
+         "kind": "LINK",
+         "id": "vgj4qp0rtg",
+         "value": "https://example.com/reset?token=8f3k2j9dq7x"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Open [LINK_vgj4qp0rtg example.com] now."
+     ]
+    }
+   ],
+   "answer": "Open [LINK_vgj4qp0rtg example.com] or [LINK_vgj4qp0rtg].",
+   "restored": "Open https://example.com/reset?token=8f3k2j9dq7x or https://example.com/reset?token=8f3k2j9dq7x.",
+   "stored": {
+    "text": "Open [LINK_vgj4qp0rtg example.com] or [LINK_vgj4qp0rtg].",
+    "values": [
+     {
+      "kind": "LINK",
+      "id": "vgj4qp0rtg",
+      "value": "https://example.com/reset?token=8f3k2j9dq7x"
+     }
+    ]
+   }
+  },
+  {
+   "name": "two stored texts giving one id two values fail the call",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "A [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      },
+      {
+       "text": "B [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "739104"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "fails": true
+  },
+  {
+   "name": "two stored texts giving another key's id two values fail the call",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "A [CODE_b8e08xevej].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "b8e08xevej",
+         "value": "482193"
+        }
+       ]
+      },
+      {
+       "text": "B [CODE_b8e08xevej].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "b8e08xevej",
+         "value": "739104"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "fails": true
+  }
+ ],
+ "valuesRead": [
+  {
+   "name": "entries read as written",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "LINK",
+     "id": "vgj4qp0rtg",
+     "value": "https://example.com/reset?token=8f3k2j9dq7x"
+    }
+   ],
+   "entries": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "LINK",
+     "id": "vgj4qp0rtg",
+     "value": "https://example.com/reset?token=8f3k2j9dq7x"
+    }
+   ]
+  },
+  {
+   "name": "an id is read in lower case",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "JEB8351J14",
+     "value": "482193"
+    }
+   ],
+   "entries": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ]
+  },
+  {
+   "name": "a repeated entry is kept once",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "CODE",
+     "id": "JEB8351J14",
+     "value": "482193"
+    }
+   ],
+   "entries": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ]
+  },
+  {
+   "name": "one kind and id with two values is no entries",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "739104"
+    }
+   ],
+   "entries": []
+  },
+  {
+   "name": "one id under two kinds is two entries",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "PASSWORD",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ],
+   "entries": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "PASSWORD",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ]
+  },
+  {
+   "name": "an empty array is no entries",
+   "field": [],
+   "entries": []
+  },
+  {
+   "name": "a field that is not an array is no entries",
+   "field": {
+    "kind": "CODE",
+    "id": "jeb8351j14",
+    "value": "482193"
+   },
+   "entries": []
+  },
+  {
+   "name": "null is no entries",
+   "field": null,
+   "entries": []
+  },
+  {
+   "name": "an element that is not an object is no entries",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    "x"
+   ],
+   "entries": []
+  },
+  {
+   "name": "an empty kind is no entries",
+   "field": [
+    {
+     "kind": "",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ],
+   "entries": []
+  },
+  {
+   "name": "an empty id is no entries",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "",
+     "value": "482193"
+    }
+   ],
+   "entries": []
+  },
+  {
+   "name": "a value that is not a string is no entries",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": 482193
+    }
+   ],
+   "entries": []
+  },
+  {
+   "name": "a missing value is no entries",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14"
+    }
+   ],
+   "entries": []
+  },
+  {
+   "name": "an empty value is an entry",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": ""
+    }
+   ],
+   "entries": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": ""
+    }
+   ]
+  }
+ ],
+ "decode": [
+  {
+   "name": "each token with an entry is its value",
+   "text": "Code [CODE_jeb8351j14], link [LINK_vgj4qp0rtg example.com].",
+   "values": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "LINK",
+     "id": "vgj4qp0rtg",
+     "value": "https://example.com/reset?token=8f3k2j9dq7x"
+    }
+   ],
+   "decoded": "Code 482193, link https://example.com/reset?token=8f3k2j9dq7x."
+  },
+  {
+   "name": "an id in upper case is decoded",
+   "text": "Code [CODE_JEB8351J14].",
+   "values": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ],
+   "decoded": "Code 482193."
+  },
+  {
+   "name": "a token with no entry stays as written",
+   "text": "Code [CODE_jeb8351j14] and [CODE_7r4hvng5n6].",
+   "values": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ],
+   "decoded": "Code 482193 and [CODE_7r4hvng5n6]."
+  },
+  {
+   "name": "a token of another kind under an entry's id stays as written",
+   "text": "Password [PASSWORD_jeb8351j14].",
+   "values": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ],
+   "decoded": "Password [PASSWORD_jeb8351j14]."
+  },
+  {
+   "name": "a literal's entry is decoded to the literal",
+   "text": "It said [TEXT_ea1s3e0dfs].",
+   "values": [
+    {
+     "kind": "TEXT",
+     "id": "ea1s3e0dfs",
+     "value": "[CODE_jeb8351j14]"
+    }
+   ],
+   "decoded": "It said [CODE_jeb8351j14]."
+  },
+  {
+   "name": "a value is never decoded again",
+   "text": "Code [CODE_jeb8351j14].",
+   "values": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "[CODE_7r4hvng5n6]"
+    },
+    {
+     "kind": "CODE",
+     "id": "7r4hvng5n6",
+     "value": "739104"
+    }
+   ],
+   "decoded": "Code [CODE_7r4hvng5n6]."
+  },
+  {
+   "name": "malformed entries leave the text as written",
+   "text": "Code [CODE_jeb8351j14].",
+   "values": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "739104"
+    }
+   ],
+   "decoded": "Code [CODE_jeb8351j14]."
+  }
  ]
 }
