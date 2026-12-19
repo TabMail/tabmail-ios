@@ -284,19 +284,18 @@ struct PlanPickerView: View {
     /// to describe. A pure function of the trial state, so its copy can be
     /// tested without building the view.
     ///
-    /// The active copy says plainly what subscribing does: it ends this trial
-    /// and starts the subscription's own free trial. It makes no claim about
-    /// dates or when billing starts — that is Apple's purchase sheet's story.
-    /// The same line shows whatever the days left: the app cannot tell an
-    /// older, longer signup trial from a new one by its days left, and a
-    /// shorter "resets" line read as "back to the old trial length" there.
+    /// The active copy says subscribing resets the free trial: the subscription
+    /// starts with its own free trial. It makes no claim about dates or when
+    /// billing starts — that is Apple's purchase sheet's story. (While older,
+    /// longer signup trials were still running, this said "ends this trial and
+    /// starts a new 7-day free trial": "resets" read as "back to the old trial
+    /// length" there. The last of them ended on 2026-11-18.)
     nonisolated static func trialBannerCopy(for trialState: TrialState?) -> (icon: String, text: String, color: Color)? {
         switch trialState {
         case .active(let daysRemaining):
             let unit = daysRemaining == 1 ? "day" : "days"
-            let trialDays = AccountPlanConfig.subscriptionTrialDays
             return ("clock",
-                    "Free trial · \(daysRemaining) \(unit) left. Subscribing ends this trial and starts a new \(trialDays)-day free trial.",
+                    "Free trial · \(daysRemaining) \(unit) left. Subscribing resets your free trial.",
                     .blue)
         case .ended:
             return ("clock.badge.exclamationmark",

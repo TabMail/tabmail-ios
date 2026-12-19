@@ -10,21 +10,19 @@ import Testing
 @Suite("Plan picker trial banner")
 struct PlanPickerTrialBannerTests {
 
-    /// The same explicit line for every running trial, whatever its days
-    /// left: the app cannot tell an older, longer signup trial from a new one
-    /// by its days left.
-    @Test("A running trial shows the days left and that subscribing starts a new 7-day free trial")
+    /// The same line for every running trial, whatever its days left.
+    @Test("A running trial shows the days left and that subscribing resets the free trial")
     func activeTrialBanner() {
         for days in [14, 10, 8, 7, 6, 5, 2] {
             let banner = PlanPickerView.trialBannerCopy(for: .active(daysRemaining: days))
             #expect(banner?.icon == "clock")
-            #expect(banner?.text == "Free trial · \(days) days left. Subscribing ends this trial and starts a new 7-day free trial.")
+            #expect(banner?.text == "Free trial · \(days) days left. Subscribing resets your free trial.")
             #expect(banner?.color == .blue)
         }
 
         let lastDay = PlanPickerView.trialBannerCopy(for: .active(daysRemaining: 1))
         #expect(lastDay?.icon == "clock")
-        #expect(lastDay?.text == "Free trial · 1 day left. Subscribing ends this trial and starts a new 7-day free trial.")
+        #expect(lastDay?.text == "Free trial · 1 day left. Subscribing resets your free trial.")
         #expect(lastDay?.color == .blue)
     }
 
@@ -52,10 +50,10 @@ struct PlanPickerTrialBannerTests {
         let banner = { (info: AccountInfo?) in PlanPickerView.trialBannerCopy(for: info?.trialState(now: now)) }
 
         let running = try WhoamiFixture.runningSignupTrial(daysLeft: 5, reference: now)
-        #expect(banner(running)?.text == "Free trial · 5 days left. Subscribing ends this trial and starts a new 7-day free trial.")
+        #expect(banner(running)?.text == "Free trial · 5 days left. Subscribing resets your free trial.")
 
         let longer = try WhoamiFixture.runningSignupTrial(daysLeft: 10, reference: now)
-        #expect(banner(longer)?.text == "Free trial · 10 days left. Subscribing ends this trial and starts a new 7-day free trial.")
+        #expect(banner(longer)?.text == "Free trial · 10 days left. Subscribing resets your free trial.")
 
         let ended = try WhoamiFixture.expiredSignupTrial(endedDaysAgo: 1, reference: now)
         #expect(banner(ended)?.icon == "clock.badge.exclamationmark")

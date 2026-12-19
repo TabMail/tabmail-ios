@@ -27,10 +27,6 @@ enum AccountPlanConfig {
     /// `subscription_status` values of a web subscription that has ended. Any
     /// other status, and a missing one, means it is still live (ADR-IOS-105).
     static let endedWebSubscriptionStatuses: Set<String> = ["canceled", "incomplete_expired"]
-    /// Length of the free trial a new subscription starts with. Must match the
-    /// introductory offer configured in App Store Connect (and the Stripe trial);
-    /// the plan picker's trial banner names it.
-    static let subscriptionTrialDays = 7
 }
 
 /// The account's free-trial state as the CLIENT sees it.
@@ -140,9 +136,8 @@ extension AccountInfo {
 /// The card never advertises a StoreKit introductory offer: the client-side
 /// trial-badge machinery that read them was deleted when the server-granted
 /// signup trial launched (2026-08-19, issue #55). Each subscription now starts
-/// with its own free trial again (`AccountPlanConfig.subscriptionTrialDays`);
-/// the plan picker's trial banner names it and Apple's purchase sheet shows
-/// its terms — not the card.
+/// with its own free trial again; the plan picker's trial banner says so and
+/// Apple's purchase sheet shows its terms — not the card.
 enum PlanCardCTA {
     /// Purchase button text. Rank-driven upgrade/downgrade direction; ranks are
     /// passed in so this stays free of StoreKit.
