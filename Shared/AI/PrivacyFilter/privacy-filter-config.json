@@ -3,13 +3,10 @@
   "kinds": ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "TEXT"],
   "siteKind": "LINK",
   "literalKind": "TEXT",
-  "tag": {
-    "length": 5,
-    "firstAlphabet": "abcdefghijklmnopqrstuvwxyz",
-    "alphabet": "abcdefghijklmnopqrstuvwxyz0123456789",
-    "digits": "0123456789",
-    "minimumDigits": 1,
-    "maximumDraws": 64
+  "id": {
+    "length": 10,
+    "alphabet": "0123456789abcdefghjkmnpqrstvwxyz",
+    "shapedAlphabet": "abcdefghijklmnopqrstuvwxyz0123456789"
   },
   "site": {
     "characters": "abcdefghijklmnopqrstuvwxyz0123456789-",
