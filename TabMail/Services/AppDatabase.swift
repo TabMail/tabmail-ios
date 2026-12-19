@@ -685,6 +685,11 @@ final class AppDatabase: Sendable {
                     // summary (`NSEStagingDB.ensureSummaryTextMessageColumn` adds it
                     // from the extension too, like `providerDate`).
                     "summaryTextMessage TEXT",
+                    // v9 (2026-12-18): the staged AI texts' hidden-value entries
+                    // (`privacyValues`, D13), staged with the summary
+                    // (`NSEStagingDB.ensurePrivacyValuesColumn` adds it from the
+                    // extension too).
+                    "privacyValues TEXT",
                 ] {
                     do {
                         try db.execute(sql: "ALTER TABLE nse_processed_message ADD COLUMN \(col)")
@@ -4870,6 +4875,25 @@ final class AppDatabase: Sendable {
                     WHERE key = OLD.accountId || ':' || OLD.folderPath || ':' || OLD.rfc822MessageId;
                 END
                 """)
+        }
+
+        // Privacy filter, encoded storage (D13 section 7, approved with its measured checks): each
+        // row that holds stored AI text keeps the entries for the hidden-value tokens in its texts,
+        // as a JSON array `[{kind, id, value}]`, beside them (`PrivacyValues`). The writers keep it
+        // to the tokens their texts hold after each write; the readers decode with it
+        // (`PrivacyStoredText.decode`). NULLABLE and NO BACKFILL: NULL means no entries, and an
+        // older row's text holds no token that needs one. No index: read only from a row already
+        // fetched by its key. `ADD COLUMN` with no default rewrites no row, so it takes the same
+        // time on any database size. Drafts keep their entries inside each turn of
+        // `editHistoryJSON` and get no column.
+        migrator.registerTimedMigration(
+            "v121_addPrivacyValues", foreignKeyChecks: .immediate
+        ) { db in
+            for table in ["messageAICache", "messageHeader", "chatTurn", "chatHistory"] {
+                try db.alter(table: table) { t in
+                    t.add(column: "privacyValues", .text)
+                }
+            }
         }
     }
 
