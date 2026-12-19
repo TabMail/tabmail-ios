@@ -4,6 +4,9 @@
 
 import Testing
 import Foundation
+import GRDB
+import Synchronization
+import UserNotifications
 @testable import TabMail
 
 /// The extension reads a peer's probe answer in the shape the relay sends and the app reads (`AICacheResult`): the
@@ -67,5 +70,131 @@ struct NSEAICacheProbeAnswerTests {
         #expect(hit.summaryBlurb == "Your code is [CODE_a1b2c3d4e5].")
         #expect(hit.shown(hit.summaryBlurb) == "Your code is 482193.")
         #expect(PrivacyValues(json: hit.values.json) == hit.values)
+    }
+
+    /// The whole extension path: a Gmail push through `NotificationService.didReceive` with Device Sync on, a peer
+    /// that has the message's summary and action, and what the user sees and the merge reads. The probe asks by the
+    /// bare Message-ID (the key every peer answers by), the banner shows the summary (or its reminder) with the hidden
+    /// values, the staged row keeps the stored texts with their entries, and no AI request is sent.
+    @MainActor
+    @Test("A peer's answer reaches the banner decoded and the staged row as stored, with no AI request", arguments: [false, true])
+    func peerHitThroughTheExtension(withReminder: Bool) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let stagingPath = dir.appendingPathComponent("nse_staging.sqlite").path
+        #expect(AppDatabase.createNSEStagingDB(atPath: stagingPath))
+        let queue = try DatabaseQueue(path: stagingPath)
+        // The extension opens its own connection to the staging file, owned by work this test
+        // cannot close; the directory goes once every connection to it is gone.
+        defer { TestDatabaseTeardown.registerForProcessExit(pools: [], queues: [queue], directory: dir) }
+        let accountId = "nse-peer-" + UUID().uuidString
+        let suiteName = "nse-peer." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let store = ProviderCredentialStore.shared
+        let h = CredentialTestHarness()
+        let http = FakeHTTP.Scenario()
+        defer {
+            http.close()
+            try? store.remove(accountId: accountId)
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
+        }
+        try store.install(accountId: accountId, tokens: .init(accessToken: "synthetic-access",
+            refreshToken: "synthetic-refresh", expiresAt: Date().addingTimeInterval(3600)))
+        try h.sessions.installNewSession(CredentialTestHarness.sessionData(access: "synthetic-backend", expired: false))
+        defaults.set("{\"user@example.com\":\"\(accountId)\"}", forKey: SharedNSEData.accountMapKey)
+        defaults.set(true, forKey: SharedNSEData.deviceSyncEnabledKey)
+        AIConsentPolicy.recordChoice(aiEnabled: true, in: defaults)
+
+        let body = Data("Your code is 482913.".utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let message = """
+        {"id": "synthetic-message", "threadId": "synthetic-thread",
+         "internalDate": "\(Int(Date().timeIntervalSince1970 * 1000))", "labelIds": ["INBOX", "UNREAD"],
+         "snippet": "Your code",
+         "payload": {"mimeType": "text/plain",
+           "headers": [{"name": "Subject", "value": "Code"}, {"name": "From", "value": "Sender <sender@example.com>"},
+                       {"name": "To", "value": "user@example.com"}, {"name": "Message-ID", "value": "<code-1@example.com>"}],
+           "body": {"size": 20, "data": "\(body)"}}}
+        """
+        http.register(path: "/messages/synthetic-message", response: .json(raw: message))
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let dueDate = formatter.string(from: Date().addingTimeInterval(3 * 86_400))
+        let values = PrivacyValues([NSEStoredSummaryValuesTests.code])
+        var summary: [String: Any] = [
+            "blurb": "Your code is [CODE_k3m9q2x7wd].", "todos": "- Enter [CODE_k3m9q2x7wd]",
+            "values": [["kind": "CODE", "id": "k3m9q2x7wd", "value": "482913"]],
+        ]
+        if withReminder {
+            summary["reminderDate"] = dueDate
+            summary["reminderContent"] = "Enter [CODE_k3m9q2x7wd] by then."
+        }
+        let answer = try JSONSerialization.data(withJSONObject: ["results": ["code-1@example.com": ["summary": summary, "action": "reply"]]])
+        let probedKeys = Mutex<[[String]]>([])
+        let probe: NSEAICacheProbe.Transport = { request in
+            let sent = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            probedKeys.withLock { $0.append(sent?["keys"] as? [String] ?? []) }
+            return (answer, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let aiRequests = Mutex(0)
+        let backend: NSETokenManager.DataForRequest = { request in
+            aiRequests.withLock { $0 += 1 }
+            throw URLError(.notConnectedToInternet)
+        }
+        let refresh: NSEAuthSource.Transport = { _ in throw URLError(.notConnectedToInternet) }
+
+        let delivered = CredentialTestLatch()
+        let shown = Mutex<String?>(nil)
+        let service = NotificationService()
+        let content = UNMutableNotificationContent()
+        content.title = "New Email"
+        content.userInfo = ["provider": "gmail", "accountEmail": "user@example.com", "messageId": "synthetic-message"]
+        await SharedNSEData.$suiteOverride.withValue(.init(defaults: defaults)) {
+            await NSETokenManager.$storeOverride.withValue(h.sessions) {
+                await AuthedHTTP.$sessionOverride.withValue(http.session) {
+                    await NSEAuthSource.$transport.withValue(refresh) {
+                        await BackendNSEClient.$transport.withValue(backend) {
+                            await NSEAICacheProbe.$transport.withValue(probe) {
+                                await NotificationService.$stagingPathOverride.withValue(stagingPath) {
+                                    await NotificationService.$visualCapability.withValue({ true }) {
+                                        service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { @Sendable result in
+                                            let text = result.body
+                                            shown.withLock { $0 = text }
+                                            Task { await delivered.signal() }
+                                        }
+                                        await delivered.wait()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        service.serviceExtensionTimeWillExpire()
+
+        #expect(probedKeys.withLock { $0 } == [["code-1@example.com"]], "the probe asks by the bare Message-ID")
+        #expect(aiRequests.withLock { $0 } == 0, "a peer hit sends no AI request")
+        let banner = try #require(shown.withLock { $0 })
+        if withReminder {
+            #expect(banner.hasSuffix(" \u{2014} Enter 482913 by then."), "banner: \(banner)")
+        } else {
+            #expect(banner == "Your code is 482913.")
+        }
+        #expect(!banner.contains("[CODE_"))
+        let row = try #require(try queue.read { db in
+            try Row.fetchOne(db, sql: "SELECT * FROM nse_processed_message WHERE id = ?", arguments: ["\(accountId):synthetic-message"])
+        })
+        let staged = NSEDataBridge.StagedMessage(row: row)
+        #expect(staged.summaryBlurb == "Your code is [CODE_k3m9q2x7wd].")
+        #expect(staged.summaryTodos == "- Enter [CODE_k3m9q2x7wd]")
+        #expect(staged.reminderContent == (withReminder ? "Enter [CODE_k3m9q2x7wd] by then." : nil))
+        #expect(staged.reminderDate == (withReminder ? dueDate : nil))
+        #expect(staged.actionTag == "reply")
+        #expect(staged.aiCompleted)
+        #expect(PrivacyValues(json: staged.privacyValues) == values)
     }
 }

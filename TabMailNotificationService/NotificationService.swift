@@ -648,13 +648,9 @@ final class NotificationService: UNNotificationServiceExtension {
         }
 
         // ── Step 5.5: AI cache probe — check peers + staging DB before running AI ──
-        // Cross-device probe (respects Device Sync user setting)
-        // Peer probe key must use the provider-canonical folderPath — NOT a
-        // hardcoded "INBOX". For Gmail the two agree; for Outlook/Graph the
-        // folder is the opaque `parentFolderId` and main-app peers store the
-        // AI cache under that.
+        // Cross-device probe (respects Device Sync user setting), keyed by the Message-ID alone.
         if let rfc = msg.rfc822MessageId,
-           let peerHit = await NSEAICacheProbe.probe(accountId: accountId, folderId: msg.folderPath, rfc822MessageId: rfc) {
+           let peerHit = await NSEAICacheProbe.probe(rfc822MessageId: rfc) {
             // Zombie guard — the probe is a real network await (raw URLSession,
             // idle-timer timeout, deliberately NOT deadline-wrapped: it's one
             // small plain-JSON round-trip, not SSE, and the watchdog +
@@ -677,7 +673,10 @@ final class NotificationService: UNNotificationServiceExtension {
                     senderEmail: msg.senderEmail,
                     subject: msg.subject,
                     summaryBlurb: peerHit.shown(peerHit.summaryBlurb),
-                    actionTag: peerHit.actionTag
+                    actionTag: peerHit.actionTag,
+                    reminderContent: peerHit.shown(peerHit.reminderContent),
+                    dueDate: peerHit.reminderDate,
+                    dueTime: peerHit.reminderTime
                 ),
                 accountId: accountId, messageId: msg.messageId,
                 observedUidValidity: msg.observedUidValidity

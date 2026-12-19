@@ -12,6 +12,10 @@ import Foundation
 /// already processed the message.
 enum NSEAICacheProbe {
 
+    /// Sends the probe request. Test seam: tests bind a fake with `$transport.withValue`.
+    typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    @TaskLocal static var transport: Transport = { try await URLSession.shared.data(for: $0, delegate: OwnServerRedirectPolicy.shared) }
+
     /// A peer's answer for one message, in the shape the relay sends and the app reads (`AICacheResult`): the summary's
     /// texts as the peer stored them (stored AI text, each hidden value its `[KIND_id]` token) with their entries
     /// (`values`, read by the shared rule), and the action. A cached reply is not staged by the extension and is not
@@ -56,11 +60,7 @@ enum NSEAICacheProbe {
     /// Probe connected peers for cached AI results.
     /// Returns a CacheHit if any peer has results, nil otherwise.
     /// Respects the user's Device Sync enabled setting.
-    static func probe(
-        accountId: String,
-        folderId: String,
-        rfc822MessageId: String
-    ) async -> CacheHit? {
+    static func probe(rfc822MessageId: String) async -> CacheHit? {
         // Respect user's Device Sync setting
         guard NSEState.isDeviceSyncEnabled() else {
             NSELog.step("NSE probe: Device Sync disabled — skipping")
@@ -75,7 +75,8 @@ enum NSEAICacheProbe {
         let baseURL = NSEState.getSyncBaseURL()
         guard let url = URL(string: "\(baseURL)/ai-cache/probe") else { return nil }
 
-        let key = "\(accountId):\(folderId):\(rfc822MessageId)"
+        // Peers answer by the bare Message-ID, as the app probes (each device's own account and folder ids differ).
+        let key = EmailFilter.normalizeMessageId(rfc822MessageId)
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -84,7 +85,7 @@ enum NSEAICacheProbe {
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["keys": [key]])
         request.timeoutInterval = 3 // Fast timeout — peers should respond quickly
 
-        guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: OwnServerRedirectPolicy.shared),
+        guard let (data, response) = try? await transport(request),
               let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {
             NSELog.step("NSE probe: request failed or non-200")
