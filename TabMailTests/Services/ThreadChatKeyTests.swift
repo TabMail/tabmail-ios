@@ -131,7 +131,7 @@ struct ThreadChatKeyTests {
             try Self.insertAccount(db)
             for header in headers { try TestDatabase.insertAtOldSchema(header, db) }
             for (index, header) in headers.enumerated() {
-                try Self.turn("m\(index)", session: "msg:\(header.accountId):\(header.stableId)", minutesAgo: 5).insert(db)
+                try TestDatabase.insertAtOldSchema(Self.turn("m\(index)", session: "msg:\(header.accountId):\(header.stableId)", minutesAgo: 5), db)
             }
         }
 
@@ -168,7 +168,7 @@ struct ThreadChatKeyTests {
                     let stable = i % 4 != 0 ? "m\(i)@example.com" : "api-\(i)"
                     for t in 0..<turnsPerSession {
                         let turn = Self.turn("s\(s)-\(t)", session: "msg:\(Self.account):\(stable)", minutesAgo: Double(t))
-                        try turn.insert(db)
+                        try TestDatabase.insertAtOldSchema(turn, db)
                         try db.execute(
                             sql: "INSERT INTO chatHistory (id, timestamp, role, content, userMessage, sessionId, chars) VALUES (?, ?, ?, ?, ?, ?, ?)",
                             arguments: [turn.id, turn.timestamp, turn.role, turn.content, turn.userMessage, turn.sessionId, turn.chars])
@@ -176,7 +176,7 @@ struct ThreadChatKeyTests {
                 }
                 for t in 0..<inboxTurns {
                     let turn = Self.turn("i\(t)", session: "inbox-\(t / 10)", minutesAgo: Double(t))
-                    try turn.insert(db)
+                    try TestDatabase.insertAtOldSchema(turn, db)
                     try db.execute(
                         sql: "INSERT INTO chatHistory (id, timestamp, role, content, userMessage, sessionId, chars) VALUES (?, ?, ?, ?, ?, ?, ?)",
                         arguments: [turn.id, turn.timestamp, turn.role, turn.content, turn.userMessage, turn.sessionId, turn.chars])

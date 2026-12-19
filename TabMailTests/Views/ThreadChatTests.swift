@@ -581,7 +581,7 @@ struct ThreadChatTests {
                 Self.turn("t7", session: "demo:msg:\(a):up-2@example.com", minutesAgo: 35, words: "demo second"),
                 Self.turn("t8", session: "inbox-session-id", minutesAgo: 3, words: "inbox chat"),
             ]
-            for turn in turns { try turn.insert(db) }
+            for turn in turns { try TestDatabase.insertAtOldSchema(turn, db) }
             for turn in turns {
                 try db.execute(
                     sql: "INSERT INTO chatHistory (id, timestamp, role, content, userMessage, sessionId, chars) VALUES (?, ?, ?, ?, ?, ?, ?)",
