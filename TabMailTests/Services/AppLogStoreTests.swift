@@ -854,6 +854,7 @@ struct AppLogStoreTests {
                 let contents = AppLogStore.read()
                 #expect(!contents.contains("tool failed"))
                 #expect(!contents.contains("secret user text"))
+                #expect(!contents.contains("User message:"), "the entry's continuation line outlived the clear")
                 #expect(contents.contains("sync_line"))
             }
         }

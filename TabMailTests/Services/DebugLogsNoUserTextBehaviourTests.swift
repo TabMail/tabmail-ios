@@ -58,13 +58,6 @@ struct DebugLogsNoUserTextBehaviourTests {
         }
         let pool = try DatabasePool(path: dir.appendingPathComponent("memory.db").path, configuration: config)
         try await MemoryIndex.shared._testInstallPool(pool)
-        defer {
-            Task {
-                await MemoryIndex.shared._testReset()
-                await MemorySearchCache.shared.reset()
-                TestDatabaseTeardown.retire(pool: pool, directory: dir)
-            }
-        }
 
         let marker = Self.marker()
         let text = "please remember \(marker) for later"
@@ -72,6 +65,11 @@ struct DebugLogsNoUserTextBehaviourTests {
             await MemoryIndex.shared.indexTurn(chatHistoryId: "turn-1", sessionId: "s1", role: "user",
                                                dateMs: Int64(Date().timeIntervalSince1970 * 1000), text: text)
         }
+        // Torn down here, awaited, while this suite still holds the process-global lock.
+        await MemoryIndex.shared._testReset()
+        await MemorySearchCache.shared.reset()
+        TestDatabaseTeardown.retire(pool: pool, directory: dir)
+
         #expect(log.contains("indexTurn WRITE id=turn-1"), "the turn's own line was not written: \(log)")
         #expect(log.contains("chars=\(text.count)"))
         #expect(!log.contains(marker), "the chat turn's text reached the log")

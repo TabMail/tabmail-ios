@@ -60,7 +60,7 @@ struct DebugLogsNoUserTextFenceTests {
         "summary", "blurb", "todos", "summaryBlurb", "summaryTodos",
         "title", "description", "location", "entry", "matches", "replacement",
         "to", "cc", "bcc", "from", "recipients", "recipientsFormatted",
-        "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName",
+        "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName", "fromAddress",
         "head", "removedLine", "args",
     ]
 
@@ -72,9 +72,11 @@ struct DebugLogsNoUserTextFenceTests {
     static let idName = try! NSRegularExpression(
         pattern: #"^(?:\w*(?:Id|ID|Ids|IDs|Uid|UID|Sid)|id|ids|uid|uuid|sid|identifier|compoundKey|contentKey|oldKey|newKey)$"#)
 
-    /// Reduced to a length, a count, an emptiness or a nil check.
+    /// The parts of an expression reduced to a length, a count, an emptiness or
+    /// a nil check. Only these parts are set aside: what is left must hold no
+    /// text either (`relatedCc.isEmpty ? "(empty)" : relatedCc` still logs it).
     static let reduced = try! NSRegularExpression(
-        pattern: #"(?:\.count\b|\.isEmpty\b|[!=]= nil\b|\bBool\()"#)
+        pattern: #"\([^()]*\)\??\.(?:count|isEmpty)\b|[\w.?!\[\]"]+\.(?:count|isEmpty)\b|[\w.?!]+\s*[!=]=\s*nil\b|\bBool\([^()]*\)"#)
 
     /// Reviewed false positives: (file, text the call contains, reason).
     static let allowed: [(file: String, call: String, reason: String)] = [
@@ -205,16 +207,20 @@ struct DebugLogsNoUserTextFenceTests {
 
     /// Why `expression` would put text in a log line, or `nil` when it does not.
     static func violation(in expression: String, alsoText: Set<String> = []) -> String? {
-        let range = NSRange(location: 0, length: (expression as NSString).length)
-        let components = expression
-            .components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).inverted)
-            .filter { !$0.isEmpty }
-        let mentionsId = components.contains { idName.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil }
-        if expression.contains(".prefix(") || expression.contains(".suffix(") {
-            return mentionsId ? nil : "is a preview of text; log its length"
+        func words(_ text: String) -> [String] {
+            text.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).inverted)
+                .filter { !$0.isEmpty }
         }
-        if reduced.firstMatch(in: expression, range: range) != nil { return nil }
-        if mentionsId { return nil }
+        func mentionsId(_ text: String) -> Bool {
+            words(text).contains { idName.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil }
+        }
+        if expression.contains(".prefix(") || expression.contains(".suffix(") {
+            return mentionsId(expression) ? nil : "is a preview of text; log its length"
+        }
+        let rest = reduced.stringByReplacingMatches(
+            in: expression, range: NSRange(location: 0, length: (expression as NSString).length), withTemplate: " ")
+        if mentionsId(rest) { return nil }
+        let components = words(rest)
         if let name = components.first(where: { textNames.contains($0) || alsoText.contains($0) }) {
             return "holds text (`\(name)`); log its length"
         }
@@ -311,6 +317,9 @@ struct DebugLogsNoUserTextFenceTests {
         #"print("[X] \(cal.summary ?? "?")")"#,
         "BackgroundSyncLogger.logDebug(\"\"\"\n  [X] \\(body)\n  \"\"\")",
         #"BackgroundSyncLogger.logDebug("[X] tail=\(jsonStr.suffix(500))")"#,
+        #"BackgroundSyncLogger.logDebug("[X] related_cc=\(relatedCc.isEmpty ? "(empty)" : relatedCc)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] fromAddress=\(fromAddress)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] \(subject.count > 0 ? subject : "none")")"#,
         "let opening = String(text.prefix(80))\nBackgroundSyncLogger.logDebug(\"[X] head=\\(opening)\")",
         "let line = reply.trimmingCharacters(in: .whitespaces)\nBackgroundSyncLogger.logDebug(\"[X] \\(line)\")",
         "let terms = [query]\nBackgroundSyncLogger.logDebug(\"[X] \\(terms)\")",
@@ -329,6 +338,7 @@ struct DebugLogsNoUserTextFenceTests {
         "// BackgroundSyncLogger.logDebug(\"[X] \\(subject)\")",
         "let limit = Int(desc.prefix(while: \\.isNumber))\nBackgroundSyncLogger.logDebug(\"[X] \\(limit)\")",
         "let n = subject.count\nBackgroundSyncLogger.logDebug(\"[X] \\(n)\")",
+        #"BackgroundSyncLogger.logDebug("[X] raw=\((messagePayload["raw"] as? String)?.count ?? 0) n=\(contact.givenName.count + contact.familyName.count)")"#,
     ])
     func passesShape(line: String) {
         #expect(Self.scan(source: line, file: "control.swift").isEmpty, "flagged: \(line)")
