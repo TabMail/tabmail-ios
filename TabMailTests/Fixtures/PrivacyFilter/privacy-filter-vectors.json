@@ -1,5 +1,5 @@
 {
- "configSHA256": "0ac2b6d4190e28663e21d419ecebc2f0185ad7b44c3de2f59271a16a3db95582",
+ "configSHA256": "30960a81a5c33f64dcd4b6f069d7aed6e41de103607fa3a6992eb6b6e7e5c99c",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -16170,6 +16170,17 @@
    "outcome": "run",
    "restored": "{\"sort\": \"482193\"}",
    "forwarded": "{\"sort\": \"{1}\"}"
+  },
+  {
+   "name": "memory_search forwards its query as written and runs with it restored",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "memory_search",
+   "arguments": "{\"query\": \"code {1}\", \"page_index\": 2}",
+   "outcome": "run",
+   "restored": "{\"query\": \"code 482193\", \"page_index\": 2}",
+   "forwarded": "{\"query\": \"code {1}\"}"
   },
   {
    "name": "template_share runs with its free text restored, for the user to confirm",
