@@ -908,14 +908,9 @@ actor GmailProvider: EmailProvider {
         // References/In-Reply-To and a matching Subject; #431).
         let messagePayload = buildSendBody(draft: draft)
 
-        // Log exactly what we're sending — base64 body length + first chars of
-        // plain body + recipients. Helps diagnose "remote shows stale" reports:
-        // if this log's bodyPrefix matches the user's fresh edit, the push
-        // content is correct and any server-side staleness is on Gmail's side.
-        if DebugModeManager.isLoggingEnabled() {
-            let bodyPreview = String(draft.body.prefix(120))
-            BackgroundSyncLogger.logDebug("[Gmail] saveDraft REQUEST: existingId=\(existingDraftId ?? "nil") subject=\(String(draft.subject.prefix(60))) to=\(draft.to) bodyLen=\(draft.body.count) bodyPrefix=\(bodyPreview) rawB64Len=\((messagePayload["raw"] as? String)?.count ?? 0) threadId=\(draft.threadId ?? "nil")")
-        }
+        // Log the shape of what we're sending (lengths, never the text): the
+        // base64 length tells a stale push apart from Gmail-side staleness.
+        BackgroundSyncLogger.logDebug("[Gmail] saveDraft REQUEST: existingId=\(existingDraftId ?? "nil") subjectLen=\(draft.subject.count) to=\(draft.to.count) bodyLen=\(draft.body.count) rawB64Len=\((messagePayload["raw"] as? String)?.count ?? 0) threadId=\(draft.threadId ?? "nil")")
 
         if let existingId = existingDraftId {
             // Update existing draft
@@ -926,7 +921,7 @@ actor GmailProvider: EmailProvider {
                 let draftId = json["id"] as? String ?? existingId
                 let msgId = (json["message"] as? [String: Any])?["id"] as? String
                 let msgSnippet = (json["message"] as? [String: Any])?["snippet"] as? String ?? "<none>"
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Gmail] saveDraft UPDATE RESPONSE: draftId=\(draftId) messageId=\(msgId ?? "nil") responseSnippet=\(String(msgSnippet.prefix(120)))") }
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Gmail] saveDraft UPDATE RESPONSE: draftId=\(draftId) messageId=\(msgId ?? "nil") responseSnippetLen=\(msgSnippet.count)") }
                 return .created(.gmail(resourceId: draftId, containedMessageId: msgId))
             }
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Gmail] saveDraft UPDATE RESPONSE: failed to parse JSON — returning existingId=\(existingId)") }
@@ -941,7 +936,7 @@ actor GmailProvider: EmailProvider {
             }
             let msgId = (json["message"] as? [String: Any])?["id"] as? String
             let msgSnippet = (json["message"] as? [String: Any])?["snippet"] as? String ?? "<none>"
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Gmail] saveDraft CREATE RESPONSE: draftId=\(draftId) messageId=\(msgId ?? "nil") responseSnippet=\(String(msgSnippet.prefix(120)))") }
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Gmail] saveDraft CREATE RESPONSE: draftId=\(draftId) messageId=\(msgId ?? "nil") responseSnippetLen=\(msgSnippet.count)") }
             return .created(.gmail(resourceId: draftId, containedMessageId: msgId))
         }
     }

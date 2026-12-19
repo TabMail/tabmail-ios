@@ -100,7 +100,7 @@ struct CalendarSearchTool: AgentTool, Sendable {
         }
 
         BackgroundSyncLogger.logDebug("[CalendarSearchTool] Page \(pageIndex)/\(totalPages) (\(pageEvents.count) events) tz=\(timeZone?.identifier ?? "device")")
-        BackgroundSyncLogger.logDebug("[CalendarSearchTool] tool_result:\n\(output)\n[CalendarSearchTool] tool_result_end")
+        BackgroundSyncLogger.logDebug("[CalendarSearchTool] tool_result (len=\(output.count))")
         return output
     }
 }

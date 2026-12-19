@@ -152,7 +152,8 @@ struct URLDebugLogTests {
             await #expect(throws: CalDAVError.self) { _ = try await client.get(url: url) }
             return AppLogStore.read()
         }
-        #expect(log.contains("[CalDAV] HTTP 500 GET https://cal.example.com/dav/calendars/home/?…#…: fixture failure"))
+        #expect(log.contains("[CalDAV] HTTP 500 GET https://cal.example.com/dav/calendars/home/?…#… (body len=15)"))
+        #expect(!log.contains("fixture failure"), "the response body is logged by length, never its text")
         #expect(!log.contains(Self.marker))
     }
 }

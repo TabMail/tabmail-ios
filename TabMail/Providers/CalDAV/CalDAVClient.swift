@@ -94,7 +94,7 @@ actor CalDAVClient {
         // CalDAV servers reject PUT with opaque 403/412/etc. and no body —
         // log the ICS we're sending so we can diagnose without smoke-testing
         // the iCloud sandbox blind.
-        BackgroundSyncLogger.logDebug("[CalDAV] PUT \(url.path) precondition=\(precondition) body=\(body.prefix(4000))")
+        BackgroundSyncLogger.logDebug("[CalDAV] PUT \(url.path) precondition=\(precondition) body len=\(body.count)")
         return try await perform(request)
     }
 
@@ -143,7 +143,7 @@ actor CalDAVClient {
         if !(200...299).contains(code) && code != 207 {
             if DebugModeManager.isLoggingEnabled() {
                 if let body = String(data: data, encoding: .utf8) {
-                    BackgroundSyncLogger.logDebug("[CalDAV] HTTP \(code) \(request.httpMethod ?? "") \(LoggableURL.address(request.url)): \(body.prefix(500))")
+                    BackgroundSyncLogger.logDebug("[CalDAV] HTTP \(code) \(request.httpMethod ?? "") \(LoggableURL.address(request.url)) (body len=\(body.count))")
                 }
             }
             throw CalDAVError.httpError(code, data)

@@ -45,24 +45,24 @@ extension AIService {
         let splitBody = EmailFilter.splitMessageAndQuotes(bodyText)
 
         #if DEBUG
-        // Log all prompt variables for debugging (full text, not truncated)
+        // Log the prompt variables for debugging: lengths only, never their text
         BackgroundSyncLogger.logDebug("[AIService] generateReply: === PROMPT VARS ===")
         BackgroundSyncLogger.logDebug("[AIService]   mode=precache_reply")
         BackgroundSyncLogger.logDebug("[AIService]   user_name=\(userName)")
-        BackgroundSyncLogger.logDebug("[AIService]   user_composition_prompt=\(compositionPrompt)")
-        BackgroundSyncLogger.logDebug("[AIService]   recipients_formatted=\(recipientsFormatted)")
-        BackgroundSyncLogger.logDebug("[AIService]   current_subject=\(replySubject)")
+        BackgroundSyncLogger.logDebug("[AIService]   user_composition_prompt len=\(compositionPrompt.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   recipients_formatted len=\(recipientsFormatted.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   current_subject len=\(replySubject.count)")
         BackgroundSyncLogger.logDebug("[AIService]   current_body=(empty)")
         BackgroundSyncLogger.logDebug("[AIService]   user_request=Write a reply to this email.")
-        BackgroundSyncLogger.logDebug("[AIService]   user_kb_content=\(kbText)")
+        BackgroundSyncLogger.logDebug("[AIService]   user_kb_content len=\(kbText.count)")
         BackgroundSyncLogger.logDebug("[AIService]   current_time=\(currentTime)")
-        BackgroundSyncLogger.logDebug("[AIService]   message=\(splitBody.message.prefix(200))")
-        BackgroundSyncLogger.logDebug("[AIService]   quotes_section=\(splitBody.quotes.prefix(200))")
+        BackgroundSyncLogger.logDebug("[AIService]   message len=\(splitBody.message.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   quotes_section len=\(splitBody.quotes.count)")
         BackgroundSyncLogger.logDebug("[AIService]   related_date=\(relatedDate)")
-        BackgroundSyncLogger.logDebug("[AIService]   related_subject=\(relatedSubject)")
-        BackgroundSyncLogger.logDebug("[AIService]   related_from=\(relatedFrom)")
-        BackgroundSyncLogger.logDebug("[AIService]   related_to=\(relatedTo)")
-        BackgroundSyncLogger.logDebug("[AIService]   related_cc=\(relatedCc.isEmpty ? "(empty)" : relatedCc)")
+        BackgroundSyncLogger.logDebug("[AIService]   related_subject len=\(relatedSubject.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   related_from len=\(relatedFrom.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   related_to len=\(relatedTo.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   related_cc len=\(relatedCc.count)")
         BackgroundSyncLogger.logDebug("[AIService] generateReply: === END PROMPT VARS ===")
         #endif
 
@@ -116,14 +116,12 @@ extension AIService {
         BackgroundSyncLogger.logAIProcessing("Reply LLM END in \(llmElapsed)ms")
 
         guard let text = response.assistant, !text.isEmpty else {
-            BackgroundSyncLogger.logDebug("[AIService] Reply: no assistant text in response (error=\(response.error ?? "nil"))")
+            BackgroundSyncLogger.logDebug("[AIService] Reply: no assistant text in response (errorLen=\(response.error?.count ?? 0))")
             return nil
         }
 
         #if DEBUG
-        BackgroundSyncLogger.logDebug("[AIService] generateReply: === RAW RESPONSE ===")
-        BackgroundSyncLogger.logDebug("[AIService]   \(text)")
-        BackgroundSyncLogger.logDebug("[AIService] generateReply: === END RAW RESPONSE ===")
+        BackgroundSyncLogger.logDebug("[AIService] generateReply: raw response (len=\(text.count))")
         #endif
 
         // The reply JSON (body + text message); not that object = no reply this time (retried).
@@ -132,10 +130,7 @@ extension AIService {
             return nil
         }
         #if DEBUG
-        BackgroundSyncLogger.logDebug("[AIService] generateReply: === PARSED BODY ===")
-        BackgroundSyncLogger.logDebug("[AIService]   \(parsed.body)")
-        BackgroundSyncLogger.logDebug("[AIService]   text message: \(parsed.textMessage ?? "nil")")
-        BackgroundSyncLogger.logDebug("[AIService] generateReply: === END PARSED BODY ===")
+        BackgroundSyncLogger.logDebug("[AIService] generateReply: parsed body len=\(parsed.body.count), text message len=\(parsed.textMessage?.count ?? 0)")
         #endif
         return parsed
     }
@@ -166,9 +161,9 @@ extension AIService {
         askPeer: Bool = true
     ) async throws -> ReplyResult? {
         BackgroundSyncLogger.logDebug("[AIService] processReply START for \(messageId)")
-        BackgroundSyncLogger.logDebug("[AIService]   subject=\(subject.prefix(60))")
-        BackgroundSyncLogger.logDebug("[AIService]   from=\(from) fromAddress=\(fromAddress)")
-        BackgroundSyncLogger.logDebug("[AIService]   to=\(to.prefix(80))")
+        BackgroundSyncLogger.logDebug("[AIService]   subject length=\(subject.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   from length=\(from.count) fromAddress length=\(fromAddress.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   to length=\(to.count)")
         BackgroundSyncLogger.logDebug("[AIService]   userName=\(userName)")
         BackgroundSyncLogger.logDebug("[AIService]   bodyText length=\(bodyText.count)")
         BackgroundSyncLogger.logDebug("[AIService]   compositionPrompt length=\(compositionPrompt.count)")
@@ -230,7 +225,7 @@ extension AIService {
         )
 
         if let reply, !reply.body.isEmpty {
-            BackgroundSyncLogger.logDebug("[AIService] Reply generated for \(messageId): \(reply.body.prefix(80))...")
+            BackgroundSyncLogger.logDebug("[AIService] Reply generated for \(messageId) (len=\(reply.body.count))")
         } else {
             BackgroundSyncLogger.logDebug("[AIService] Reply: no content generated for \(messageId)")
         }

@@ -25,7 +25,7 @@ struct KBDelTool: AgentTool, Sendable {
             return #"{"error": "missing statement"}"#
         }
 
-        BackgroundSyncLogger.logDebug("[KBDelTool] Starting with statement='\(statement.prefix(140))' len=\(statement.count)")
+        BackgroundSyncLogger.logDebug("[KBDelTool] Starting (statement len=\(statement.count))")
 
         let patchText = "DEL\n\(statement)"
 

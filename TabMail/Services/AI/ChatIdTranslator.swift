@@ -925,7 +925,7 @@ actor ChatIdTranslator {
         for (realId, numericId) in translatedEventIds {
             if let title = eventTitles[realId], !title.isEmpty {
                 eventTitleCache[numericId] = title
-                BackgroundSyncLogger.logDebug("[AIChatDebug] Cached event title id=\(numericId): '\(title.prefix(40))'")
+                BackgroundSyncLogger.logDebug("[AIChatDebug] Cached event title id=\(numericId) (len=\(title.count))")
             }
         }
 
@@ -1069,7 +1069,7 @@ actor ChatIdTranslator {
             default:
                 continue
             }
-            BackgroundSyncLogger.logDebug("[AIChatDebug]   replacing \(entityType) id=\(numericId) → '\(replacement)'")
+            BackgroundSyncLogger.logDebug("[AIChatDebug]   replacing \(entityType) id=\(numericId) (link len=\(replacement.count))")
             result.replaceSubrange(match.range, with: replacement)
         }
 
@@ -1091,7 +1091,7 @@ actor ChatIdTranslator {
                 let subject = resolveEmailSubject(numericId)
                 let truncated = truncateSubject(subject ?? "Email")
                 let replacement = "[📧 \(truncated)](tabmail://email/\(numericId))"
-                BackgroundSyncLogger.logDebug("[AIChatDebug]   shorthand replacing id=\(numericId) → '\(replacement)'")
+                BackgroundSyncLogger.logDebug("[AIChatDebug]   shorthand replacing id=\(numericId) (link len=\(replacement.count))")
                 result.replaceSubrange(match.range, with: replacement)
             }
         }
@@ -1213,7 +1213,7 @@ actor ChatIdTranslator {
             eventCalendarCache[compoundKey] = info
             persistEventCalendar(compoundKey: compoundKey, info: info)
         }
-        BackgroundSyncLogger.logDebug("[ChatIdTranslator] cacheEventDetail: key='\(compoundKey.prefix(50))' title='\(title.prefix(30))' (detail=\(eventDetailCache.count), cal=\(eventCalendarCache.count))")
+        BackgroundSyncLogger.logDebug("[ChatIdTranslator] cacheEventDetail: key='\(compoundKey.prefix(50))' titleLen=\(title.count) (detail=\(eventDetailCache.count), cal=\(eventCalendarCache.count))")
     }
 
     /// After a calendar create succeeds on the server, repoint the numericId

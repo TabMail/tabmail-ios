@@ -616,7 +616,7 @@ TabMail/Services/AI/Tools/InboxReadTool.swift	InboxReadTool.statement	call	0	NOT
 TabMail/Services/AI/Tools/InboxReadTool.swift	InboxReadTool.statement	call	0	NOT-A-QUERY	prepares the caller's statement through the debug read meter; runs no statement	ReadCostMeter.statement(db, sql: prepared.sql, meter: meter)
 TabMail/Services/AI/Tools/KBDelTool.swift	KBDelTool.execute	sql	0	NOT-A-QUERY	JSON error string	{"error": "failed to delete from knowledge base (statement not found)"}
 TabMail/Services/AI/Tools/KBDelTool.swift	KBDelTool.execute	sql	0	NOT-A-QUERY	JSON error string	{"error": "failed to delete from knowledge base"}
-TabMail/Services/AI/Tools/ReminderDelTool.swift	ReminderDelTool.execute	sql	0	NOT-A-QUERY	log string	[ReminderDelTool] Found match, deleting: '\(matches[0].prefix(140))'
+TabMail/Services/AI/Tools/ReminderDelTool.swift	ReminderDelTool.execute	sql	0	NOT-A-QUERY	log string	[ReminderDelTool] Found match, deleting (len=\(matches[0].count))
 TabMail/Services/AI/Tools/ReminderDelTool.swift	ReminderDelTool.execute	sql	0	NOT-A-QUERY	log string	[ReminderDelTool] No KB match, searching message reminders...
 TabMail/Services/AI/Tools/ReminderDelTool.swift	ReminderDelTool.execute	sql	0	NOT-A-QUERY	user-facing prose string	Multiple reminders match '\(text)'. Please be more specific.
 TabMail/Services/AI/Tools/ReminderDelTool.swift	ReminderDelTool.handleMessageReminderDeletion	sql	0	NOT-A-QUERY	user-facing prose string	Multiple email reminders match '\(text)'. Please be more specific.

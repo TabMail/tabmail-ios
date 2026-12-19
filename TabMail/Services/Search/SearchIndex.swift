@@ -1977,7 +1977,7 @@ actor SearchIndex {
         // `shardList` is inside the gate because it feeds nothing else.
         if DebugModeManager.isLoggingEnabled() {
             let shardList = knownYears.sorted().map(String.init).joined(separator: ", ")
-            BackgroundSyncLogger.logDebug("[SearchIndex] search: raw='\(query.prefix(80))' fts='\(ftsQuery.prefix(100))' limit=\(limit) shards=[\(shardList)]")
+            BackgroundSyncLogger.logDebug("[SearchIndex] search: raw len=\(query.count) fts len=\(ftsQuery.count) limit=\(limit) shards=[\(shardList)]")
         }
 
         // When query parses to empty FTS (e.g., "*") but dates are provided,

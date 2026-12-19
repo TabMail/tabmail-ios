@@ -887,8 +887,8 @@ extension AccountManager {
         let originalAction = previousTag?.rawValue ?? ""
         let userManualTag = tag?.rawValue ?? ""
 
-        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[ManualTag] START messageId=\(messageId) previousTag=\(previousTag?.rawValue ?? "nil") newTag=\(tag?.rawValue ?? "nil") subject=\(subject.prefix(60)) from=\(from.prefix(40))") }
-        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[ManualTag] summaryBlurb=\(summaryBlurb?.prefix(80) ?? "nil") summaryTodos=\(summaryTodos?.prefix(80) ?? "nil")") }
+        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[ManualTag] START messageId=\(messageId) previousTag=\(previousTag?.rawValue ?? "nil") newTag=\(tag?.rawValue ?? "nil") subjectLen=\(subject.count) fromLen=\(from.count)") }
+        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[ManualTag] summaryBlurbLen=\(summaryBlurb?.count ?? 0) summaryTodosLen=\(summaryTodos?.count ?? 0)") }
 
         // A staged-only row (ADR-IOS-049) isn't in GRDB yet — Step 1's
         // fetchOne-guarded write would silently no-op and the user's tag

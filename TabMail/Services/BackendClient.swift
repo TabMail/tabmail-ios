@@ -960,18 +960,12 @@ extension BackendClient {
             let thinkingLen = response.thinking?.count ?? 0
             let tokenInfo = response.token_usage.map { "in=\($0.input_tokens) out=\($0.output_tokens) total=\($0.total_tokens)" } ?? "nil"
             BackgroundSyncLogger.logDebug("[BackendClient] completions response: assistant=\(assistantLen) chars, thinking=\(thinkingLen) chars, tokens=\(tokenInfo)")
-            if assistantLen < 300, let assistant = response.assistant {
-                BackgroundSyncLogger.logDebug("[BackendClient] FULL assistant: \(assistant)")
-            }
             #endif
             return response
         } catch let error as PrivacyFilterError {
             throw error
         } catch {
-            if DebugModeManager.isLoggingEnabled() {
-                let raw = String(data: jsonData.prefix(500), encoding: .utf8) ?? "<binary>"
-                BackgroundSyncLogger.logDebug("[BackendClient] Failed to decode completions response: \(error)\n  Raw body (\(jsonData.count) bytes): \(raw)")
-            }
+            BackgroundSyncLogger.logDebug("[BackendClient] Failed to decode completions response (\(jsonData.count) bytes): \(error)")
             throw error
         }
     }
@@ -1569,8 +1563,7 @@ extension BackendClient {
         } catch {
             let isWellFormedJSON = (try? JSONSerialization.jsonObject(with: finalData)) != nil
             #if DEBUG
-            let raw = String(data: finalData.prefix(500), encoding: .utf8) ?? "<binary>"
-            BackgroundSyncLogger.logDebug("[BackendClient] final decode failed (wellFormedJSON=\(isWellFormedJSON), \(finalData.count) bytes): \(error)\n  Raw: \(raw)")
+            BackgroundSyncLogger.logDebug("[BackendClient] final decode failed (wellFormedJSON=\(isWellFormedJSON), \(finalData.count) bytes): \(error)")
             #endif
             if isWellFormedJSON {
                 throw error  // complete but wrong shape → surface the real decode error

@@ -424,84 +424,32 @@ struct AppLogStoreTests {
         #expect(AppLogStore.filter(text, keepingChannel: .chatError).contains("not really sync"))
     }
 
-    // MARK: - The two bounds on the persisted user span
-    //
-    // `logChatError` runs TWO different caps over `userMessage`, they answer
-    // different questions, and an oracle that conflates them is wrong in one
-    // direction or the other. Named here so every assertion below says which
-    // one it is measuring.
+    // MARK: - The user's message in a chat error
 
-    /// The PRIVACY cap — `prefix(100)`. It decides how much of what the user
-    /// actually TYPED is persisted, and it is the tighter of the two.
-    static let userMessagePrivacyCap = 100
-
-    /// The SIZE cap, in unicode scalars. This is the hard ceiling a single
-    /// oversized grapheme cannot defeat (`MIS-IOS-013`) — `prefix(100)` counts
-    /// extended grapheme clusters and bounds neither scalars nor bytes.
-    static let userMessageScalarCap = 400
-
-    /// The most `DebugModeManager.escapedForLogLine` can expand a span by. It
-    /// rewrites ONE control scalar as the six characters `\uXXXX` and copies
-    /// every other scalar through unchanged.
-    static let escapeExpansionFactor = 6
-
-    /// The ceiling on the POST-escape span these tests read back off disk.
-    ///
-    /// ⚠️ Six times the pre-escape cap, NOT the cap itself, and the difference
-    /// is the code's real guarantee rather than a slack allowance. The caps run
-    /// BEFORE the escaper on purpose (`chatErrorCapsBeforeEscaping` pins that
-    /// order — capping afterwards would slice a generated `\uXXXX` in half), so
-    /// a user message of 400 newlines is 2400 scalars on disk and entirely
-    /// correct. Asserting the pre-escape number against post-escape text would
-    /// fail on CORRECT code for any control-character-heavy message.
-    static var persistedUserSpanCeiling: Int { userMessageScalarCap * escapeExpansionFactor }
-
-    @Test("A newline in logChatError's user message cannot forge another channel's entry")
+    @Test("logChatError keeps a typed newline from forging an entry, and keeps none of the text")
     func chatErrorUserMessageCannotForgeAnotherChannel() {
         // `logChatError`'s `userMessage` is LITERAL user-typed chat input —
-        // `AIChat` passes `userText` straight through — and the writer is
-        // ALWAYS-ON, so this reaches production on every device. Unescaped, a user
-        // who types a newline followed by `[x] [AUTH] …` writes a second PHYSICAL
-        // line that `entryTag` parses as a genuine AUTH entry.
-        //
-        // The INVARIANT, not the mechanism: nothing a user can type produces an
-        // entry attributed to a channel they never wrote on, their own text stays
-        // wholly inside the CHAT entry that carries it, and clearing CHAT takes
-        // all of it. Escaping is one way to get there; the properties are what is
-        // pinned.
-        //
-        // Before consolidation the same forgery was confined to `chat_error.log`
-        // and harmless. The shared file is what makes it cross-channel.
+        // `AIChat` passes `userText` straight through. A user who types a newline
+        // followed by `[x] [AUTH] …` must not write a line that `entryTag` parses
+        // as a genuine AUTH entry, and none of what they typed reaches the log:
+        // the continuation line carries its length only.
         withTempLog { _ in
             withDebugLogging(true) {
                 let stamp = UUID().uuidString.prefix(8)
                 let chatMarker = Self.marker(for: .chatError, stamp)
                 let forged = "forged-\(stamp)"
-                BackgroundSyncLogger.logChatError(
-                    chatMarker,
-                    userMessage: "help\n[x] [AUTH] \(forged) someone@example.com")
+                let typed = "help\n[x] [AUTH] \(forged) someone@example.com"
+                BackgroundSyncLogger.logChatError(chatMarker, userMessage: typed)
 
-                // 1. No AUTH entry carries it. Scoped to this test's own stamp
-                //    rather than to the AUTH channel being empty: `AuthDiagnostics`
-                //    is always-on, so a task escaping an earlier test can land real
-                //    AUTH entries in this same redirected file.
+                // Scoped to this test's own stamp rather than to the AUTH channel
+                // being empty: `AuthDiagnostics` is always-on, so a task escaping
+                // an earlier test can land real AUTH entries in this same file.
                 #expect(!AppLogStore.read(channel: .auth).contains(forged),
                         "user-typed text forged an AUTH entry")
-
-                // 2. The real CHAT entry is still whole — head AND continuation.
-                //    A forged line that STARTS a new entry ends the CHAT run, so
-                //    the user's own text is cut out of the one channel it belongs
-                //    to and the export the reporter reads is silently truncated.
+                #expect(!AppLogStore.read().contains(forged), "user-typed text reached the log")
                 let chat = AppLogStore.read(channel: .chatError)
                 #expect(chat.contains(chatMarker), "the CHAT entry's own head is missing")
-                #expect(chat.contains(forged),
-                        "the user's text was truncated out of its own channel")
-
-                // 3. Clearing CHAT takes all of it. A forged tail that no channel
-                //    owns outlives every clear the UI offers short of "Clear All".
-                AppLogStore.clear(channel: .chatError)
-                #expect(!AppLogStore.read().contains(forged),
-                        "a forged remainder survived clear(channel: .chatError)")
+                #expect(Self.userMessageSpan(in: chat, after: chatMarker) == "len=\(typed.count)")
             }
         }
     }
@@ -639,220 +587,28 @@ struct AppLogStoreTests {
         }
     }
 
-    @Test("logChatError bounds how much of the user's text it persists")
-    func chatErrorUserMessageIsCapped() {
-        // Nothing in the tree writes a `userMessage` longer than a chat prompt,
-        // so deleting the cap outright leaves every other test in this file
-        // green. The INVARIANT: what lands on disk is bounded by the CAP, not by
-        // how much the user happened to type.
+    @Test("logChatError persists no text the user typed, whatever its shape", arguments: [
+        String(repeating: "a", count: 300),
+        String(repeating: "\r\n", count: 100),
+        "a" + String(repeating: "\u{0301}", count: 5000),
+    ])
+    func chatErrorUserMessageNeverPersisted(typed: String) {
+        // Debug logs carry names, ids, operations and lengths, never the text the
+        // user typed (it can be the email itself: a reply typed in the reply
+        // field). Long ordinary text, control characters and one grapheme that
+        // carries thousands of combining marks all leave the same thing behind:
+        // the length.
         withTempLog { _ in
             withDebugLogging(true) {
                 let stamp = String(UUID().uuidString.prefix(8))
                 let chatMarker = Self.marker(for: .chatError, stamp)
-                let head = "head-\(stamp)"
-                let tail = "tail-\(stamp)"
-                // `tail` sits far past the cap, so it can only reach the file if
-                // no cap ran at all.
-                BackgroundSyncLogger.logChatError(
-                    chatMarker,
-                    userMessage: head + String(repeating: "a", count: 500) + tail)
-
-                let chat = AppLogStore.read(channel: .chatError)
-                #expect(chat.contains(chatMarker), "the CHAT entry is missing entirely")
-                // Non-vacuity: the HEAD of the user's text is still there, so
-                // this measures a cap rather than a writer that dropped the span.
-                #expect(chat.contains(head), "the user span was dropped, not capped")
-                #expect(!chat.contains(tail),
-                        "the whole user message was persisted — the cap is gone")
-
-                // And the persisted span itself is bounded, independently of
-                // where either marker happens to fall inside it. The UNIVERSAL
-                // ceiling — what holds for any input at all — is the pre-escape
-                // scalar cap times the escaper's maximum expansion. The tighter
-                // privacy bound on ordinary text is pinned separately by
-                // `chatErrorPrivacyCapBoundsOrdinaryText`, which is where an
-                // exact number can honestly be asserted.
-                guard let span = Self.userMessageSpan(in: chat, after: chatMarker) else {
-                    Issue.record("no `User message:` continuation line in: \(chat)")
-                    return
-                }
-                #expect(span.unicodeScalars.count <= Self.persistedUserSpanCeiling,
-                        "persisted user span is \(span.unicodeScalars.count) scalars")
-            }
-        }
-    }
-
-    @Test("The privacy cap bounds ORDINARY text, not just a pathological grapheme")
-    func chatErrorPrivacyCapBoundsOrdinaryText() {
-        // Two caps run over `userMessage` and only ONE of them answers "how much
-        // of what the user typed is persisted". Delete `prefix(100)` and keep the
-        // 400-scalar size cap and every other test in this file stays green while
-        // four times the intended user text lands on disk — the size cap cannot
-        // stand in for the privacy cap, because it was never asking that question.
-        //
-        // ASCII deliberately: `escapedForLogLine` copies every printable scalar
-        // through unchanged, so for this input the on-disk span IS what the
-        // pre-escape cap produced and the bound can be stated tightly instead of
-        // through the escaper's worst-case expansion.
-        withTempLog { _ in
-            withDebugLogging(true) {
-                let stamp = String(UUID().uuidString.prefix(8))
-                let chatMarker = Self.marker(for: .chatError, stamp)
-                let head = "head-\(stamp)"
-                // Comfortably past the privacy cap but INSIDE the size cap, so
-                // only the privacy cap can be what bounds the result.
-                let typed = head + String(repeating: "a", count: Self.userMessagePrivacyCap * 3)
-                #expect(typed.unicodeScalars.count < Self.userMessageScalarCap,
-                        "the input reaches the SIZE cap — this input cannot discriminate")
                 BackgroundSyncLogger.logChatError(chatMarker, userMessage: typed)
-
                 let chat = AppLogStore.read(channel: .chatError)
                 guard let span = Self.userMessageSpan(in: chat, after: chatMarker) else {
                     Issue.record("no `User message:` continuation line in: \(chat)")
                     return
                 }
-                // Non-vacuity: the head of the user's text survived, so this is
-                // measuring a cap rather than a writer that dropped the span.
-                #expect(span.contains(head), "the user span was dropped, not capped")
-                #expect(span.unicodeScalars.count <= Self.userMessagePrivacyCap,
-                        "persisted span is \(span.unicodeScalars.count) scalars — the \(Self.userMessagePrivacyCap)-character privacy cap is gone")
-            }
-        }
-    }
-
-    @Test("An escaped user span may legitimately exceed the pre-escape scalar cap")
-    func escapedUserSpanMayExceedTheScalarCap() {
-        // This is the input that makes the ORACLE, not the code, the thing under
-        // test. `"\r\n"` is ONE extended grapheme cluster carrying TWO control
-        // scalars, so a hundred of them pass `prefix(100)` as 200 scalars, sit
-        // inside the 400-scalar size cap untouched, and the escaper then rewrites
-        // every one of them as six characters. 1200 scalars on disk, from a
-        // completely correct implementation.
-        //
-        // An assertion of `<= 400` on this post-escape span — which is what two
-        // tests here used to make — therefore fails on CORRECT code. The bound
-        // the code actually guarantees is the pre-escape cap times the escaper's
-        // maximum expansion, and this test is what keeps that constant honest:
-        // loosen the ceiling below what escaping can produce and it goes red.
-        withTempLog { _ in
-            withDebugLogging(true) {
-                let stamp = String(UUID().uuidString.prefix(8))
-                let chatMarker = Self.marker(for: .chatError, stamp)
-                let crlf = String(repeating: "\r\n", count: Self.userMessagePrivacyCap)
-                // Precondition, and the whole reason this input discriminates.
-                #expect(crlf.count == Self.userMessagePrivacyCap,
-                        "the payload is not \(Self.userMessagePrivacyCap) grapheme clusters")
-                #expect(crlf.unicodeScalars.count == Self.userMessagePrivacyCap * 2)
-                BackgroundSyncLogger.logChatError(chatMarker, userMessage: crlf)
-
-                let chat = AppLogStore.read(channel: .chatError)
-                guard let span = Self.userMessageSpan(in: chat, after: chatMarker) else {
-                    Issue.record("no `User message:` continuation line in: \(chat)")
-                    return
-                }
-                // Strictly ABOVE the pre-escape cap, and still within the ceiling.
-                #expect(span.unicodeScalars.count > Self.userMessageScalarCap,
-                        "escaping did not expand the span — this input cannot discriminate")
-                #expect(span.unicodeScalars.count <= Self.persistedUserSpanCeiling,
-                        "persisted span is \(span.unicodeScalars.count) scalars")
-                // Every backslash in it still introduces a COMPLETE escape — the
-                // expansion above came from escaping, not from a sliced sequence.
-                let truncated = Self.truncatedEscape(in: span)
-                #expect(truncated == nil, "a sliced escape survived: \(truncated ?? "")")
-            }
-        }
-    }
-
-    @Test("logChatError caps the user's text BEFORE escaping it, never after")
-    func chatErrorCapsBeforeEscaping() {
-        // Escape-first-cap-second slices the escape sequence the escaper just
-        // generated: 99 `a`s plus a newline escapes to 99 `a`s plus a six-scalar
-        // sequence = 105 characters, and a 100-character cap then cuts INSIDE it
-        // and leaves a lone backslash behind.
-        //
-        // The INVARIANT, not the mechanism: whatever survives the cap, every
-        // backslash in the persisted span still introduces a COMPLETE escape
-        // sequence. A half-written one renders as something the user never typed,
-        // and — because the escaper is deliberately not injective — cannot be
-        // told apart from text they did.
-        withTempLog { _ in
-            withDebugLogging(true) {
-                let stamp = String(UUID().uuidString.prefix(8))
-                let chatMarker = Self.marker(for: .chatError, stamp)
-                BackgroundSyncLogger.logChatError(
-                    chatMarker,
-                    userMessage: String(repeating: "a", count: 99) + "\n")
-
-                let chat = AppLogStore.read(channel: .chatError)
-                guard let span = Self.userMessageSpan(in: chat, after: chatMarker) else {
-                    Issue.record("no `User message:` continuation line in: \(chat)")
-                    return
-                }
-                // Non-vacuity: the newline WAS escaped, so there is an escape
-                // sequence present for a mis-ordering to be able to slice. Without
-                // this the assertion below is satisfied by an empty span.
-                #expect(span.unicodeScalars.contains("\u{5C}"),
-                        "nothing was escaped — this input cannot discriminate")
-                let truncated = Self.truncatedEscape(in: span)
-                #expect(truncated == nil, "a sliced escape survived: \(truncated ?? "")")
-            }
-        }
-    }
-
-    @Test("One grapheme carrying thousands of combining marks cannot erase the log")
-    func chatErrorBoundsOneOversizedGrapheme() {
-        // `prefix(100)` counts extended grapheme CLUSTERS, and `"a"` followed by
-        // several thousand combining acutes is ONE cluster — so a Character cap
-        // passes it through whole (`MIS-IOS-013`: a SIZE question asked with a
-        // grapheme-level API).
-        //
-        // The consequence is not a long line. The entry then has no newline until
-        // its own terminal one, so `trimTail` — which keeps the last `keepBytes`
-        // and advances past the FIRST newline in that tail — is left with nothing
-        // to retain. Before `trimTail` gained its empty guard the rewrite replaced
-        // the whole log with an EMPTY file, erasing every channel at once; it now
-        // abandons the trim and leaves the log untrimmed instead. This test pins
-        // the OUTCOME: an unrelated channel's history survives. ⚠️ It does NOT
-        // demonstrate the store's guards — the façade's 400-scalar cap cuts this
-        // input long before it reaches either `maxEntryScalars` or the trim
-        // threshold, so what is exercised here is the FAÇADE bound alone. The
-        // store's two guards are covered separately.
-        withTempLog { _ in
-            withDebugLogging(true) {
-                // Small caps so the oversized-entry path is reachable without megabytes,
-                // exactly as `trimKeepsWholeEntries` does.
-                AppLogStore.maxBytesOverride.withLock { $0 = 4096 }
-                AppLogStore.keepBytesOverride.withLock { $0 = 1024 }
-
-                let stamp = String(UUID().uuidString.prefix(8))
-                let survivor = Self.marker(for: .sync, stamp)
-                let chatMarker = Self.marker(for: .chatError, stamp)
-                AppLogStore.append(survivor, channel: .sync)
-
-                let oneCluster = "a" + String(repeating: "\u{0301}", count: 5000)
-                // Precondition, and the whole reason a Character cap is not a size
-                // bound: thousands of scalars, ONE Character.
-                #expect(oneCluster.count == 1, "the payload is not a single grapheme cluster")
-                #expect(oneCluster.unicodeScalars.count == 5001)
-                BackgroundSyncLogger.logChatError(chatMarker, userMessage: oneCluster)
-
-                let contents = AppLogStore.read()
-                #expect(contents != "(no log)", "one oversized entry erased the whole log")
-                #expect(contents.contains(survivor),
-                        "an unrelated channel's history was erased by one oversized entry")
-
-                guard let span = Self.userMessageSpan(in: AppLogStore.read(channel: .chatError),
-                                                      after: chatMarker) else {
-                    Issue.record("no `User message:` continuation line in: \(contents)")
-                    return
-                }
-                // 5001 scalars is what a Character-only cap lets through; the
-                // ceiling here is the pre-escape scalar cap times the escaper's
-                // maximum expansion, which is the bound the code guarantees for
-                // ANY input (combining acutes are not control scalars, so this
-                // particular span is not expanded at all).
-                #expect(span.unicodeScalars.count <= Self.persistedUserSpanCeiling,
-                        "persisted span is \(span.unicodeScalars.count) scalars — unbounded")
+                #expect(span == "len=\(typed.count)")
             }
         }
     }
@@ -1708,36 +1464,5 @@ extension AppLogStoreTests {
         var span = String.UnicodeScalarView()
         for scalar in scalars[prefix.count...] { span.append(scalar) }
         return String(span)
-    }
-
-    /// A description of the first backslash in `span` that does NOT introduce a
-    /// complete `\uXXXX` escape, or `nil` when every one of them does.
-    ///
-    /// This is the oracle for "the cap ran BEFORE the escaper", stated as a
-    /// property of the persisted text rather than as the order of two statements.
-    /// Scalar-wise, per `MIS-IOS-013`: the question is about scalar positions, and
-    /// the span may carry combining marks that a grapheme-level walk would fold
-    /// into a neighbour.
-    static func truncatedEscape(in span: String) -> String? {
-        let scalars = Array(span.unicodeScalars)
-        let hexDigits = Set("0123456789abcdefABCDEF".unicodeScalars)
-        var index = 0
-        while index < scalars.count {
-            guard scalars[index] == "\u{5C}" else {
-                index += 1
-                continue
-            }
-            guard index + 5 < scalars.count else {
-                return "backslash at \(index) with only \(scalars.count - index - 1) scalars after it"
-            }
-            guard scalars[index + 1] == "u" else {
-                return "backslash at \(index) is not followed by `u`"
-            }
-            for offset in 2...5 where !hexDigits.contains(scalars[index + offset]) {
-                return "backslash at \(index) is followed by a non-hex digit"
-            }
-            index += 6
-        }
-        return nil
     }
 }

@@ -338,7 +338,7 @@ actor ProactiveNotifyService {
                 try await center.add(request)
                 ReachedOutStore.markNotified(hash: r.hash)
                 delivered = true
-                BackgroundSyncLogger.logDebug("[ProactiveNotify] Delivered overdue notification: \(r.content.prefix(60))")
+                BackgroundSyncLogger.logDebug("[ProactiveNotify] Delivered overdue notification (len=\(r.content.count))")
             } catch {
                 BackgroundSyncLogger.logDebug("[ProactiveNotify] Failed to deliver overdue notification: \(error)")
             }
@@ -399,7 +399,7 @@ actor ProactiveNotifyService {
 
             do {
                 try await center.add(request)
-                BackgroundSyncLogger.logDebug("[ProactiveNotify] Delivered notification: \(r.content.prefix(60))")
+                BackgroundSyncLogger.logDebug("[ProactiveNotify] Delivered notification (len=\(r.content.count))")
             } catch {
                 BackgroundSyncLogger.logDebug("[ProactiveNotify] Failed to deliver notification: \(error)")
             }

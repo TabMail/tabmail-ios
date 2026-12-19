@@ -175,7 +175,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
         var data = try await request(path: path)
         var pages = 1
         while true {
-            BackgroundSyncLogger.logDebug("[ExchangeCalendar] \(logLabel) page \(pages): \(String(data: data, encoding: .utf8)?.prefix(500) ?? "nil")")
+            BackgroundSyncLogger.logDebug("[ExchangeCalendar] \(logLabel) page \(pages): \(data.count) bytes")
             let page = try JSONDecoder().decode(MSPage<Item>.self, from: data)
             if take(page.value) { return }
             guard let link = page.nextLink else { return }
@@ -296,14 +296,12 @@ actor ExchangeCalendarProvider: CalendarProvider {
         let body = try JSONSerialization.data(withJSONObject: createEventJSON(event))
         if DebugModeManager.isLoggingEnabled() {
             if let bodyStr = String(data: body, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] createEvent POST body=\(bodyStr.prefix(4000))")
+                BackgroundSyncLogger.logDebug("[ExchangeCalendar] createEvent POST body len=\(bodyStr.count)")
             }
         }
         let data = try await request(path: "\(calPath)/events", method: "POST", body: body)
         if DebugModeManager.isLoggingEnabled() {
-            if let respStr = String(data: data, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] createEvent response=\(respStr.prefix(4000))")
-            }
+            BackgroundSyncLogger.logDebug("[ExchangeCalendar] createEvent response: \(data.count) bytes")
         }
         let created = try JSONDecoder().decode(MSEvent.self, from: data)
         return toGCalEvent(created)
@@ -353,15 +351,13 @@ actor ExchangeCalendarProvider: CalendarProvider {
         // if a wrong-time symptom came from a wrong-time request.
         if DebugModeManager.isLoggingEnabled() {
             if let bodyStr = String(data: body, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] updateEvent PATCH body=\(bodyStr.prefix(4000))")
+                BackgroundSyncLogger.logDebug("[ExchangeCalendar] updateEvent PATCH body len=\(bodyStr.count)")
             }
         }
         let data = try await request(
             path: "/events/\(encodedEventId)", method: "PATCH", body: body, headers: ifMatch.map { ["If-Match": $0] } ?? [:])
         if DebugModeManager.isLoggingEnabled() {
-            if let respStr = String(data: data, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] updateEvent response=\(respStr.prefix(4000))")
-            }
+            BackgroundSyncLogger.logDebug("[ExchangeCalendar] updateEvent response: \(data.count) bytes")
         }
         let updated = try JSONDecoder().decode(MSEvent.self, from: data)
         return toGCalEvent(updated)
@@ -992,14 +988,12 @@ actor ExchangeCalendarProvider: CalendarProvider {
         let body = try JSONSerialization.data(withJSONObject: json)
         if DebugModeManager.isLoggingEnabled() {
             if let bodyStr = String(data: body, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] updateOccurrence PATCH body=\(bodyStr.prefix(4000))")
+                BackgroundSyncLogger.logDebug("[ExchangeCalendar] updateOccurrence PATCH body len=\(bodyStr.count)")
             }
         }
         let data = try await request(path: "/events/\(encodedInstanceId)", method: "PATCH", body: body)
         if DebugModeManager.isLoggingEnabled() {
-            if let respStr = String(data: data, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] updateOccurrence response=\(respStr.prefix(4000))")
-            }
+            BackgroundSyncLogger.logDebug("[ExchangeCalendar] updateOccurrence response: \(data.count) bytes")
         }
         let updated = try JSONDecoder().decode(MSEvent.self, from: data)
         return toGCalEvent(updated)
@@ -1130,14 +1124,12 @@ actor ExchangeCalendarProvider: CalendarProvider {
         let createBody = try JSONSerialization.data(withJSONObject: createJSON)
         if DebugModeManager.isLoggingEnabled() {
             if let bodyStr = String(data: createBody, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] splitSeries new-series POST body=\(bodyStr.prefix(4000))")
+                BackgroundSyncLogger.logDebug("[ExchangeCalendar] splitSeries new-series POST body len=\(bodyStr.count)")
             }
         }
         let data = try await request(path: "\(calPath)/events", method: "POST", body: createBody)
         if DebugModeManager.isLoggingEnabled() {
-            if let respStr = String(data: data, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] splitSeries new-series response=\(respStr.prefix(4000))")
-            }
+            BackgroundSyncLogger.logDebug("[ExchangeCalendar] splitSeries new-series response: \(data.count) bytes")
         }
         let created = toGCalEvent(try JSONDecoder().decode(MSEvent.self, from: data))
         guard let createdId = created.id, !createdId.isEmpty else {
@@ -2674,7 +2666,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
     private func writeSplitCap(seriesId: String, body: Data) async throws {
         if DebugModeManager.isLoggingEnabled() {
             if let bodyStr = String(data: body, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] splitSeries cap PATCH body=\(bodyStr.prefix(4000))")
+                BackgroundSyncLogger.logDebug("[ExchangeCalendar] splitSeries cap PATCH body len=\(bodyStr.count)")
             }
         }
         let encodedMasterId = try Self.encodedGraphPathSegment(seriesId, context: "Graph series master id")
@@ -2683,9 +2675,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
         // master's start/end/recurrence after capping, to diagnose visible
         // "occurrence moved to earlier day" symptoms after a split.
         if DebugModeManager.isLoggingEnabled() {
-            if let capRespStr = String(data: capRespData, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[ExchangeCalendar] splitSeries cap PATCH response=\(capRespStr.prefix(4000))")
-            }
+            BackgroundSyncLogger.logDebug("[ExchangeCalendar] splitSeries cap PATCH response: \(capRespData.count) bytes")
         }
     }
 

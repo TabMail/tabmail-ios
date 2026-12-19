@@ -6501,7 +6501,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // The timeout runs this in an unstructured task: removal can land
             // between the entry check and its start, so no connection opens then.
             if await self.openingTornDown(nil) { throw ProviderError.notConnected }
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[SMTP] Sending via \(self.smtpHost):\(self.smtpPort) from=\(self.senderEmail) to=\(draft.to) attachments=\(draft.attachments.count)") }
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[SMTP] Sending via \(self.smtpHost):\(self.smtpPort) from=\(self.senderEmail) to=\(draft.to.count) attachments=\(draft.attachments.count)") }
             // Built before connecting: a recipient SwiftMail cannot read fails the
             // send without opening a connection.
             let email = try Self.buildEmail(from: draft, senderEmail: self.senderEmail)
@@ -8120,7 +8120,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // Both date sources failed — treat as fetch failure. The message is likely
             // still being indexed by the server (happens right after APPEND). Skipping
             // here means it never enters GRDB with a broken 1970 date. Next sync retries.
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] Date parse failed for message: \(info.subject ?? "unknown") (id: \(info.messageId?.description ?? "?")) — treating as fetch failure, will retry") }
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] Date parse failed for message (id: \(info.messageId?.description ?? "?")) — treating as fetch failure, will retry") }
             return nil
         }
 

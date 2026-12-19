@@ -612,7 +612,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         BackgroundSyncLogger.logDebug("[GoogleCalendar] Listed \(normalized.count) calendars")
         if DebugModeManager.isLoggingEnabled() {
             for cal in normalized {
-                BackgroundSyncLogger.logDebug("[GoogleCalendar]   id=\(cal.id) name='\(cal.summary ?? "?")' primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
+                BackgroundSyncLogger.logDebug("[GoogleCalendar]   id=\(cal.id) name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
             }
         }
         return normalized
@@ -705,12 +705,10 @@ actor GoogleCalendarProvider: CalendarProvider {
         }
 
         let path = "/calendars/\(encodedCalId)/events?\(queryItems.joined(separator: "&"))"
-        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents calendarId='\(calendarId)' path=\(path)")
+        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents calendarId='\(calendarId)' params=\(queryItems.count) queryLen=\(query?.count ?? 0)")
         let data = try await request(path: path)
         if DebugModeManager.isLoggingEnabled() {
-            if let preview = String(data: data, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents response (first 800 chars): \(preview.prefix(800))")
-            }
+            BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents response: \(data.count) bytes")
         }
         let response = try JSONDecoder().decode(GCalEventListResponse.self, from: data)
         let raw = response.items ?? []
@@ -723,7 +721,7 @@ actor GoogleCalendarProvider: CalendarProvider {
                     && (ev.location?.isEmpty ?? true)
                     && (ev.description?.isEmpty ?? true)
                 let marker = isEmpty ? "EMPTY" : "ok"
-                BackgroundSyncLogger.logDebug("[GoogleCalendar]   [\(marker)] id=\(ev.id ?? "?") iCalUID=\(ev.iCalUID ?? "?") eventType=\(ev.eventType ?? "?") kind=\(ev.kind ?? "?") visibility=\(ev.visibility ?? "?") status=\(ev.status ?? "?") summary='\(ev.summary ?? "")' attendees=\(ev.attendees?.count ?? 0) location='\(ev.location ?? "")' desc.len=\(ev.description?.count ?? 0) htmlLink=\(ev.htmlLink ?? "?")")
+                BackgroundSyncLogger.logDebug("[GoogleCalendar]   [\(marker)] id=\(ev.id ?? "?") iCalUID=\(ev.iCalUID ?? "?") eventType=\(ev.eventType ?? "?") kind=\(ev.kind ?? "?") visibility=\(ev.visibility ?? "?") status=\(ev.status ?? "?") summaryLen=\(ev.summary?.count ?? 0) attendees=\(ev.attendees?.count ?? 0) locationLen=\(ev.location?.count ?? 0) desc.len=\(ev.description?.count ?? 0) htmlLink=\(ev.htmlLink ?? "?")")
             }
         }
         return filtered

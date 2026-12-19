@@ -28,7 +28,7 @@ struct ReminderDelTool: AgentTool, Sendable {
             return #"{"error": "missing text"}"#
         }
 
-        BackgroundSyncLogger.logDebug("[ReminderDelTool] Searching for reminder matching '\(text.prefix(140))'")
+        BackgroundSyncLogger.logDebug("[ReminderDelTool] Searching for reminder (len=\(text.count))")
 
         // The search and the delete in one hold of the prompt store: the reminder deleted is one the
         // search found in the knowledge base as it is now, never one that arrived after an earlier read
@@ -40,7 +40,7 @@ struct ReminderDelTool: AgentTool, Sendable {
                 try hold.editText(.kb) { current in
                     matches = Self.reminderStatements(in: current, matching: textLower)
                     guard matches.count == 1 else { return nil }
-                    BackgroundSyncLogger.logDebug("[ReminderDelTool] Found match, deleting: '\(matches[0].prefix(140))'")
+                    BackgroundSyncLogger.logDebug("[ReminderDelTool] Found match, deleting (len=\(matches[0].count))")
                     return KBPatchApplier.applyKBPatch(content: current, patchText: "DEL\n\(matches[0])")
                 }
             }
@@ -107,7 +107,7 @@ struct ReminderDelTool: AgentTool, Sendable {
 
         if messageMatches.count == 1 {
             let reminder = messageMatches[0]
-            BackgroundSyncLogger.logDebug("[ReminderDelTool] Found email-reminder, snoozing: '\(reminder.content.prefix(140))'")
+            BackgroundSyncLogger.logDebug("[ReminderDelTool] Found email-reminder, snoozing (len=\(reminder.content.count))")
             // Refused, with nothing written, when the change counter moved since the call started (DS-DEMO).
             guard DisabledRemindersStore.setEnabled(hash: reminder.hash, enabled: false, since: started) else {
                 return #"{"error": "could not save the change; try again"}"#
@@ -126,7 +126,7 @@ struct ReminderDelTool: AgentTool, Sendable {
             return ToolJSON.string(from: resultDict)
         }
 
-        BackgroundSyncLogger.logDebug("[ReminderDelTool] No matching reminder found for '\(text)'")
+        BackgroundSyncLogger.logDebug("[ReminderDelTool] No matching reminder found (len=\(text.count))")
         return #"{"error": "No reminder found matching '\#(text)'."}"#
     }
 }

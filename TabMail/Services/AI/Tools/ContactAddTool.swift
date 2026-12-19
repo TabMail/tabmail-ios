@@ -73,7 +73,7 @@ struct ContactAddTool: AgentTool, Sendable {
             let contactName = CNContactStoreHelper.displayName(contact)
             let contactEmail = CNContactStoreHelper.primaryEmail(contact)
             let containerId = CNContactStoreHelper.containerIdentifier(forContactIdentifier: contact.identifier) ?? ""
-            BackgroundSyncLogger.logDebug("[ContactAddTool] Created contact: \(contact.givenName) \(contact.familyName) id=\(contact.identifier.prefix(20))")
+            BackgroundSyncLogger.logDebug("[ContactAddTool] Created contact (name len=\(contact.givenName.count + contact.familyName.count)) id=\(contact.identifier.prefix(20))")
             // Return contact_id so processToolOutputForLLM creates a numeric mapping for pills
             return [
                 "Contact created successfully.",

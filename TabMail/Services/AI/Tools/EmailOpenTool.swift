@@ -58,7 +58,7 @@ struct EmailOpenTool: AgentTool, Sendable {
         }
 
         let subject = header.subject.isEmpty ? "(No subject)" : header.subject
-        BackgroundSyncLogger.logDebug("[EmailOpenTool] Opening email numericId=\(numericId) realId=\(realId.prefix(30)) subject=\(subject.prefix(40))")
+        BackgroundSyncLogger.logDebug("[EmailOpenTool] Opening email numericId=\(numericId) realId=\(realId.prefix(30)) subjectLen=\(subject.count)")
 
         return ToolJSON.string(from: [
             "success": true,
