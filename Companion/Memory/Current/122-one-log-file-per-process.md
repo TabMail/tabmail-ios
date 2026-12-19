@@ -419,3 +419,8 @@ further routed file cites a per-subsystem log file, or a future change moves `ta
 It does **not** cover `Companion/Memory/History/` or `Companion/Process/History/`, which are
 snapshots and are supposed to read as of their date.
 <!-- preserved-block-end -->
+
+**Amendment (2026-12-19).** `logChatError` no longer writes any of the user's typed text: its
+continuation line is `User message: len=N`, shown only with debug logging on. Hazard 3's
+`prefix(100)` cap and the user-span escaping it describes are gone with the span; the message span
+is still bounded and escaped in the facade.

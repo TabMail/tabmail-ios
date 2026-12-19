@@ -78,7 +78,7 @@ enum BackgroundSyncLogger {
     /// `chat_error.log` and harmless; the shared file is what makes it
     /// cross-channel. `userMessage` never reaches the file, only its length.
     ///
-    /// The `\n  User message: ` separator BETWEEN the two spans is deliberate and
+    /// The `\n  User message: ` separator before the length is deliberate and
     /// stays a literal: `AppLogStore.read(channel:)` attributes a continuation
     /// line upward to this entry, so escaping the newline we write ourselves
     /// would destroy the two-line shape the reader needs. Escape the span, never
@@ -250,7 +250,7 @@ enum BackgroundSyncLogger {
     /// site wrote.
     ///
     /// ⚠️ THE WHOLE RENDERED LINE IS ESCAPED HERE, IN THE FAÇADE, exactly as
-    /// `logChatError` escapes its two spans. `AppLogStore` is line-oriented and
+    /// `logChatError` escapes its message span. `AppLogStore` is line-oriented and
     /// `entryTag` accepts any physical line shaped `[..] [TAG] `, so a value
     /// carrying `"\n[x] [AUTH] …"` forges an AUTH entry, truncates the real
     /// entry on a channel-filtered read, and survives `clear(channel: .queue)`.
