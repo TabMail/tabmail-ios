@@ -99,7 +99,7 @@ struct PrivacySingleShotCallerTests {
 
     // MARK: - Each caller
 
-    @Test("The summary call reads its answer as JSON first: a password holding a quote and a backslash comes back exact")
+    @Test("The summary call reads its answer as JSON first and returns it in its stored form: each field keeps the token, and its entry decodes to the password exactly, quote and backslash included")
     func summaryCallerReadsJSON() async throws {
         let http = Self.echoing { p in
             ["assistant": #"{"summary": "Password \#(p).", "todos": ["Use \#(p)"], "reminder": null, "text_message": "\#(p)"}"#]
@@ -111,9 +111,13 @@ struct PrivacySingleShotCallerTests {
                                               date: Date(), bodyText: Self.passwordText, htmlContent: nil, userName: "Recipient", kbText: "")
         }
         #expect(!Self.sentText(http).contains(Self.password))
-        #expect(result.blurb == "Password \(Self.password).")
-        #expect(result.todos == "• Use \(Self.password)")
-        #expect(result.textMessage == Self.password)
+        // Stored as answered (D13): the token stays, and the result's entries decode it.
+        let token = try #require(Shot.placeholders(in: result.blurb ?? "").first)
+        #expect(result.blurb == "Password \(token).")
+        #expect(result.todos == "• Use \(token)")
+        #expect(result.textMessage == token)
+        #expect(PrivacyStoredText.decode(result.blurb ?? "", values: result.values) == "Password \(Self.password).")
+        #expect(PrivacyStoredText.decode(result.textMessage ?? "", values: result.values) == Self.password)
     }
 
     @Test("The action vote sends its email filtered and flagged")
@@ -130,6 +134,29 @@ struct PrivacySingleShotCallerTests {
         }
         #expect(http.recordedCalls().count == 1)
         #expect(!Self.sentText(http).contains(Shot.code), "the code leaves in the clear")
+        let isFlagged = try Self.flagged(http)
+        #expect(isFlagged)
+    }
+
+    @Test("The action vote sends a stored summary in its stored form: its token goes out as written, never as a literal, and the value never leaves")
+    func actionCallerCarriesTheStoredSummary() async throws {
+        let http = Self.echoing { _ in ["assistant": #"{"action": "archive"}"#] }
+        defer { http.close() }
+        let service = Self.service(http)
+        let token = "[CODE_k3m9q2x7wd]"
+        let stored = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: Shot.code)])
+        _ = try await withAIOn {
+            try await service.classifyAction(
+                subject: "Sign in", from: "Sender", fromAddress: "sender@example.com", bodyText: "Nothing to hide here.",
+                htmlContent: nil,
+                summary: SummaryResult(blurb: "Code \(token).", todos: "Use \(token)", reminderDate: nil, reminderTime: nil,
+                                       reminderContent: nil, textMessage: nil, values: stored),
+                userName: "Recipient", actionPrompt: "", recipientStatus: "")
+        }
+        let sent = Self.sentText(http)
+        #expect(sent.contains("Code \(token)."), "the stored summary's token is carried as written")
+        #expect(sent.contains("Use \(token)"), "the stored to-dos' token is carried as written")
+        #expect(!sent.contains(Shot.code))
         let isFlagged = try Self.flagged(http)
         #expect(isFlagged)
     }
