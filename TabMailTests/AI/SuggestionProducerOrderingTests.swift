@@ -150,7 +150,7 @@ struct SuggestionProducerOrderingTests {
             #expect(backend.replyRequests == 1, "control: the job is waiting for its reply")
 
             if editLands {
-                #expect(await ComposeView.writeCachedReplyToDB(Self.edit, replacing: nil, replyTo: fixture.header, db: fixture.pool) == .written,
+                #expect(await ComposeView.writeCachedReplyToDB(Self.edit, values: .empty, replacing: nil, replyTo: fixture.header, db: fixture.pool) == .written,
                         "control: the edit is stored while the job waits")
             }
             backend.release()
@@ -180,7 +180,7 @@ struct SuggestionProducerOrderingTests {
             #expect(backend.replyRequests == 1, "control: the direct path is waiting for its reply")
 
             if editLands {
-                #expect(await ComposeView.writeCachedReplyToDB(Self.edit, replacing: nil, replyTo: fixture.header, db: fixture.pool) == .written,
+                #expect(await ComposeView.writeCachedReplyToDB(Self.edit, values: .empty, replacing: nil, replyTo: fixture.header, db: fixture.pool) == .written,
                         "control: the edit is stored while the direct path waits")
             }
             backend.release()
@@ -215,7 +215,7 @@ struct SuggestionProducerOrderingTests {
         try await withAIEnabled {
             let fixture = try Fixture()
             let shown = ReplyResult(body: "Shown reply", textMessage: "Shown text")
-            #expect(await ComposeView.writeCachedReplyToDB(shown, replacing: nil, replyTo: fixture.header, db: fixture.pool) == .written,
+            #expect(await ComposeView.writeCachedReplyToDB(shown, values: .empty, replacing: nil, replyTo: fixture.header, db: fixture.pool) == .written,
                     "control: the card shows a stored suggestion")
             let backend = HeldBackend()
             let changes = ChangeCounter(fixture.header.id)
@@ -233,7 +233,7 @@ struct SuggestionProducerOrderingTests {
             switch during {
             case .nothing: break
             case .edit:
-                #expect(await ComposeView.writeCachedReplyToDB(Self.edit, replacing: shown, replyTo: fixture.header, db: fixture.pool) == .written,
+                #expect(await ComposeView.writeCachedReplyToDB(Self.edit, values: .empty, replacing: shown, replyTo: fixture.header, db: fixture.pool) == .written,
                         "control: the edit is stored while the recompute waits")
             case .close:
                 recompute.cancel()
@@ -261,7 +261,7 @@ struct SuggestionProducerOrderingTests {
         try await withAIEnabled {
             let fixture = try Fixture()
             let shown = ReplyResult(body: "Shown reply", textMessage: "Shown text")
-            #expect(await ComposeView.writeCachedReplyToDB(shown, replacing: nil, replyTo: fixture.header, db: fixture.pool) == .written,
+            #expect(await ComposeView.writeCachedReplyToDB(shown, values: .empty, replacing: nil, replyTo: fixture.header, db: fixture.pool) == .written,
                     "control: the card shows a stored suggestion")
             let backend = HeldBackend()
             backend.release()
@@ -379,7 +379,7 @@ struct SuggestionProducerOrderingTests {
             }
         }
 
-        let outcome = await ComposeView.writeCachedReplyToDB(Self.edit, replacing: nil, replyTo: fixture.header, db: fixture.pool)
+        let outcome = await ComposeView.writeCachedReplyToDB(Self.edit, values: .empty, replacing: nil, replyTo: fixture.header, db: fixture.pool)
         // The change is posted on the main actor after the write; let it arrive.
         try await Task.sleep(for: .milliseconds(200))
 

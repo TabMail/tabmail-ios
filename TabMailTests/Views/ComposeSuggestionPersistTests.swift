@@ -822,7 +822,7 @@ struct ComposeSuggestionPersistTests {
         let source = try composeSource()
         let edit = try functionBody("private func applyInlineEdit(", before: "struct SuggestionEdit {", in: source)
         let gate = try #require(edit.range(of: "let edit = Self.suggestionEdit("))
-        let save = try #require(edit.range(of: "await Self.writeCachedReplyToDB(value, replacing: previous, replyTo: reply, db: dbPool)"))
+        let save = try #require(edit.range(of: "await Self.writeCachedReplyToDB(storedValue, values: values, replacing: previous, replyTo: reply, db: dbPool)"))
         let fade = try #require(edit.range(of: "withAnimation(.easeOut(duration: 0.4)) {"))
         #expect(gate.lowerBound < save.lowerBound && save.lowerBound < fade.lowerBound)
         // The one write runs only for the email the decision named, never the card's own email
@@ -1261,7 +1261,7 @@ struct ComposeSuggestionPersistTests {
     func recomputeStoresOnlyThroughTheQueuedStore() throws {
         let body = try functionBody(
             "nonisolated static func recomputedReply(", before: "nonisolated static func recomputedReplyForChosen(", in: composeSource())
-        #expect(body.contains("outcome = await writeCachedReplyToDB(result, replacing: read.1, replyTo: reply, db: dbPool)"))
+        #expect(body.contains("outcome = await writeCachedReplyToDB(\n                        answered.stored, values: answered.values, replacing: read.1, replyTo: reply, db: dbPool)"))
         #expect(body.components(separatedBy: "writeCachedReplyToDB(").count - 1 == 1, "one store, the queued one")
         #expect(!body.contains("dbPool.write"), "no direct write beside the queued store")
     }

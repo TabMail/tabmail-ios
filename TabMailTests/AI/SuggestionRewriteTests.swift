@@ -365,14 +365,14 @@ struct SuggestionRewriteRouteTests {
                          ReplyResult(body: Self.shown, textMessage: "other"),
                          ReplyResult(body: Self.shown, textMessage: Self.shownText, changeCommand: "other")] {
             let fixture = try await fixture()
-            let outcome = await ComposeView.writeCachedReplyToDB(edit, replacing: expected, replyTo: fixture.header, db: fixture.db)
+            let outcome = await ComposeView.writeCachedReplyToDB(edit, values: .empty, replacing: expected, replyTo: fixture.header, db: fixture.db)
             #expect(outcome == .dropped)
             #expect(try await row(fixture.db, fixture.header.id).suggestion == Self.shownReply)
             let cache = try await fixture.db.read { try MessageAICache.fetchAll($0) }
             #expect(cache.allSatisfy { $0.cachedReply != Self.editedBody }, "the losing write touches neither store")
         }
         let fixture = try await fixture()
-        #expect(await ComposeView.writeCachedReplyToDB(edit, replacing: Self.shownReply, replyTo: fixture.header, db: fixture.db) == .written)
+        #expect(await ComposeView.writeCachedReplyToDB(edit, values: .empty, replacing: Self.shownReply, replyTo: fixture.header, db: fixture.db) == .written)
         #expect(try await row(fixture.db, fixture.header.id).suggestion == edit)
     }
 
@@ -380,7 +380,7 @@ struct SuggestionRewriteRouteTests {
     func editWritesThroughToTheCache() async throws {
         let fixture = try await fixture()
         let edit = ReplyResult(body: Self.editedBody, textMessage: Self.editedText, changeCommand: Self.editedCommand)
-        #expect(await ComposeView.writeCachedReplyToDB(edit, replacing: Self.shownReply, replyTo: fixture.header, db: fixture.db) == .written)
+        #expect(await ComposeView.writeCachedReplyToDB(edit, values: .empty, replacing: Self.shownReply, replyTo: fixture.header, db: fixture.db) == .written)
         var cleared = fixture.header
         cleared.cachedReply = nil
         cleared.replyTextMessage = nil
@@ -405,7 +405,7 @@ struct SuggestionRewriteRouteTests {
             let outcome = try await fixture.db.write { db -> AIWriteOutcome in
                 let captured = try AIWriteTarget.capture(message: newer, db: db)
                 let target = try #require(captured)
-                return try AccountManager.storeSuggestion(value, replacing: expected, target: target, db: db)
+                return try AccountManager.storeSuggestion(value, values: .empty, replacing: expected, target: target, db: db)
             }
             #expect(outcome == .written)
         }
@@ -475,7 +475,7 @@ struct SuggestionRewriteRouteTests {
             recipients: recipients, subject: subject, accountId: accountId, accounts: [])
         let edited = ReplyResult(body: Self.editedBody, textMessage: Self.editedText, changeCommand: Self.editedCommand)
         if let target {
-            await ComposeView.writeCachedReplyToDB(edited, replacing: Self.shownReply, replyTo: target, db: fixture.db)
+            await ComposeView.writeCachedReplyToDB(edited, values: .empty, replacing: Self.shownReply, replyTo: target, db: fixture.db)
         }
         let stored = try await row(fixture.db, header.id).suggestion
         switch edit {
@@ -527,7 +527,7 @@ struct SuggestionRewriteRouteTests {
             showingSuggestion: true, isForward: false, replyTo: header,
             recipients: envelope.recipients, subject: envelope.subject, accountId: nil, accounts: []))
         let edited = ReplyResult(body: Self.editedBody, textMessage: Self.editedText, changeCommand: Self.editedCommand)
-        let outcome = await ComposeView.writeCachedReplyToDB(edited, replacing: shown, replyTo: target, db: fixture.db)
+        let outcome = await ComposeView.writeCachedReplyToDB(edited, values: .empty, replacing: shown, replyTo: target, db: fixture.db)
 
         let row = try await row(fixture.db, header.id)
         if newerStoredMeanwhile {
@@ -593,7 +593,7 @@ struct SuggestionRewriteRouteTests {
             #expect(edit.edited == expected, "edit \(index): the card shows the whole edited value")
             let value = try #require(edit.edited)
             let target = try #require(edit.target, "control: the suggestion's own card targets its email")
-            let outcome = await ComposeView.writeCachedReplyToDB(value, replacing: shown, replyTo: target, db: fixture.db)
+            let outcome = await ComposeView.writeCachedReplyToDB(value, values: .empty, replacing: shown, replyTo: target, db: fixture.db)
             #expect(outcome == .written, "edit \(index): stored over the value the card showed")
             shown = edit.edited
 
@@ -625,7 +625,7 @@ struct SuggestionRewriteRouteTests {
             subject = envelope.subject
         }
         func apply(_ newSubject: String?, _ body: String?, _ to: RecipientDelta?, _ cc: RecipientDelta?,
-                   _ bcc: RecipientDelta?, _ text: String?, _ command: String?) async {
+                   _ bcc: RecipientDelta?, _ text: String?, _ command: String?, _ stored: PrivacyEncodedText?) async {
             let previous = shown
             let edit = ComposeView.suggestionEdit(
                 body: body, textMessage: text, changeCommand: command,
@@ -637,7 +637,7 @@ struct SuggestionRewriteRouteTests {
             if let value = edit.edited {
                 applied.append(value)
                 if let target = edit.target {
-                    await ComposeView.writeCachedReplyToDB(value, replacing: previous, replyTo: target, db: db)
+                    await ComposeView.writeCachedReplyToDB(value, values: .empty, replacing: previous, replyTo: target, db: db)
                 }
             }
         }
@@ -651,7 +651,7 @@ struct SuggestionRewriteRouteTests {
         let base = DynamicIslandChat.editBase(anchor: anchor, draftSubject: card.subject,
                                               draftBody: card.shown?.body, draftSuggestion: card.shown)
         await card.apply(result.subject, result.body, result.toDelta, result.ccDelta, result.bccDelta,
-                         result.textMessage, result.changeCommand)
+                         result.textMessage, result.changeCommand, result.stored)
         return DynamicIslandChat.editTurn(instruction: request, subject: base.subject, body: base.body,
                                           atRequest: base.atRequest, assistantResponse: result.raw)
     }
