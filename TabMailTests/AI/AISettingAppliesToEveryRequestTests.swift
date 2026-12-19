@@ -544,7 +544,7 @@ struct AISettingAppliesToEveryRequestTests {
         }
     }
 
-    private func process(_ service: AIService) async throws -> (summary: SummaryResult, action: ActionTag?, reply: String?)? {
+    private func process(_ service: AIService) async throws -> (summary: SummaryResult, action: ActionTag?, reply: PrivacyEncodedText?)? {
         // `rfc822MessageId: nil` skips the Device Sync probe, so both prompts run.
         try await service.process(
             messageId: "msg-1", rfc822MessageId: nil, accountEmail: "recipient@example.com",
