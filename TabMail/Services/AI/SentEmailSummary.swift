@@ -187,6 +187,7 @@ enum SentEmailSummary {
                     reminderTime: summary.reminderTime,
                     reminderContent: summary.reminderContent,
                     summaryTextMessage: summary.textMessage,
+                    values: summary.values,
                     db: db)
                 // A Sent copy that arrived before the summary returned takes it now, under the
                 // Message-ID the copy carries (its provider's own, when it gave one: `SentCopyLink`).

@@ -318,6 +318,11 @@ enum JSONValue: Sendable, Codable {
     case array([JSONValue])
     case dictionary([String: JSONValue])
     case null
+    /// A stored AI text with its entries (D13). Only `fromAny` makes it, from a `PrivacyEncodedText` in a request's
+    /// variables; decoding never does. It never encodes: the privacy filter turns it into `.string`
+    /// (`CompletionsRequest.filtered(by:)`), so a request that skipped the filter sends nothing. A switch over this type
+    /// handles it on its own, never as its text: read as plain, its tokens would go out unmarked.
+    case encoded(PrivacyEncodedText)
 
     /// The whole number this value holds: an `.int`, or a `.double` with no
     /// fractional part that fits in `Int`. nil for anything else.
@@ -374,6 +379,7 @@ enum JSONValue: Sendable, Codable {
         case .array(let v): try container.encode(v)
         case .dictionary(let v): try container.encode(v)
         case .null: try container.encodeNil()
+        case .encoded: throw Self.unfiltered(container.codingPath)
         }
     }
 
@@ -386,15 +392,23 @@ enum JSONValue: Sendable, Codable {
         case .array(let v): try container.encode(v, forKey: key)
         case .dictionary(let v): try container.encode(v, forKey: key)
         case .null: try container.encodeNil(forKey: key)
+        case .encoded: throw Self.unfiltered(container.codingPath + [key])
         }
+    }
+
+    /// The error an `.encoded` value throws when a request is encoded without the privacy filter.
+    private static func unfiltered(_ path: [any CodingKey]) -> EncodingError {
+        EncodingError.invalidValue(
+            "stored AI text", EncodingError.Context(codingPath: path, debugDescription: "stored AI text sent unfiltered"))
     }
 
     /// Convert an `Any` produced by `Shared/AI/PromptVariables` into a JSONValue for
     /// serialization. Supports the primitive set the builder emits: String, Bool,
-    /// Int, Double. Falls back to string description for anything unexpected.
+    /// Int, Double, and a stored AI text (`.encoded`). Falls back to string description for anything unexpected.
     static func fromAny(_ value: Any) -> JSONValue {
         switch value {
         case let s as String: return .string(s)
+        case let e as PrivacyEncodedText: return .encoded(e)
         case let b as Bool: return .bool(b)
         case let i as Int: return .int(i)
         case let d as Double: return .double(d)

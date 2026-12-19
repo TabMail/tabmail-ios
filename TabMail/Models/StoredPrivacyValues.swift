@@ -43,3 +43,13 @@ extension MessageHeader: StoredPrivacyValues {
         [summaryBlurb, summaryTodos, reminderContent, summaryTextMessage, cachedReply, replyTextMessage, replyChangeCommand]
     }
 }
+
+extension ReplyResult {
+    /// This reply as shown: each token with an entry in `values` decoded, in the body, text version and change command.
+    func decoded(with values: PrivacyValues) -> ReplyResult {
+        ReplyResult(
+            body: PrivacyStoredText.decode(body, values: values),
+            textMessage: textMessage.map { PrivacyStoredText.decode($0, values: values) },
+            changeCommand: changeCommand.map { PrivacyStoredText.decode($0, values: values) })
+    }
+}

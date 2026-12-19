@@ -308,7 +308,7 @@ struct ChatSwipeTestScene: View {
                   let target = try AIWriteTarget.capture(message: header, db: db) else { return .dropped }
             // Through the one central writer (header and cache together), over the value stored.
             let late = ReplyResult(body: fullReply, textMessage: lateSuggestion)
-            return try AccountManager.storeSuggestion(late, replacing: header.suggestion, target: target, db: db)
+            return try AccountManager.storeSuggestion(late, values: .empty, replacing: header.suggestionAsShown, target: target, db: db)
         }
         NSLog("[cv9diag] late suggestion written")
         NotificationCenter.default.post(name: .messageDataDidChange, object: id)
@@ -335,10 +335,10 @@ struct ChatSwipeTestScene: View {
             guard let header = try MessageHeader.fetchOne(db, key: id),
                   let target = try AIWriteTarget.capture(message: header, db: db) else { return .dropped }
             // Through the one central writer, over the value stored: only the reply's body changes.
-            let stored = header.suggestion
+            let stored = header.suggestionAsShown
             let rewritten = ReplyResult(
                 body: rewrittenReply, textMessage: stored?.textMessage, changeCommand: stored?.changeCommand)
-            return try AccountManager.storeSuggestion(rewritten, replacing: stored, target: target, db: db)
+            return try AccountManager.storeSuggestion(rewritten, values: .empty, replacing: stored, target: target, db: db)
         }
     }
 

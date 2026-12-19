@@ -43,7 +43,7 @@ struct SummaryResultTests {
         let shared = AIResponseParser.parseSummaryResponse(
             #"{"todos": [], "summary": "S.", "reminder": null, "text_message": "Hi there."}"#
         )
-        let result = SummaryResult(from: shared)
+        let result = SummaryResult(from: shared, values: .empty)
         #expect(result.blurb == "S.")
         #expect(result.textMessage == "Hi there.")
     }

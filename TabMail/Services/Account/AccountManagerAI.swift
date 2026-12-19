@@ -410,20 +410,22 @@ extension AccountManager {
     /// still holds `expected`. The row and its AI cache entry are written in this one transaction,
     /// so a header rebuilt from the cache (`MessageAICache.restoreIfCached`) gets this value.
     /// `.dropped` when the identity moved or the stored suggestion is no longer `expected`.
+    /// `value` is the stored form (each hidden value its token) and `values` the entries for its tokens (D13).
     nonisolated static func storeSuggestion(
-        _ value: ReplyResult, replacing expected: ReplyResult?, target: AIWriteTarget,
+        _ value: ReplyResult, values: PrivacyValues, replacing expected: ReplyResult?, target: AIWriteTarget,
         generatedAt: Date? = nil, db: Database
     ) throws -> AIWriteOutcome {
         var replaced = false
         let outcome = try aiGuardedHeaderWrite(db, target: target) { msg, db in
             guard msg.replaceSuggestion(with: value, ifStill: expected) else { return }
             replaced = true
+            msg.keepValues(adding: values, patterns: try MessageHeader.storedPatterns())
             try msg.save(db)
             // The filtered sentinel (an empty body) is not cached: there is nothing to restore.
             guard !value.body.isEmpty else { return }
             try MessageAICache.writeThrough(
                 accountId: msg.accountId, folderPath: msg.folderPath, rfc822MessageId: msg.rfc822MessageId,
-                reply: value, replyGeneratedAt: generatedAt, db: db)
+                reply: value, replyGeneratedAt: generatedAt, values: values, db: db)
         }
         return replaced ? outcome : .dropped
     }
@@ -689,6 +691,8 @@ extension AccountManager {
                                     }
                                 }
 
+                                // Stored as answered, each hidden value its token, with the entries for them (D13).
+                                msg.keepValues(adding: summary.values, patterns: try MessageHeader.storedPatterns())
                                 try msg.save(db)
 
                                 try MessageAICache.writeThrough(
@@ -703,6 +707,7 @@ extension AccountManager {
                                     summaryTextMessage: summary.textMessage,
                                     actionTag: cacheActionTag,
                                     reply: msg.suggestion,
+                                    values: msg.storedPrivacyValues,
                                     db: db
                                 )
                             }
@@ -808,7 +813,7 @@ extension AccountManager {
                 // and its redrive. Let the identity guard make the one
                 // authoritative decision instead.
                 do {
-                    let reply = try await aiService.processReply(
+                    let answered = try await aiService.processReply(
                         messageId: messageId,
                         rfc822MessageId: rfc822MessageId,
                         accountEmail: accountEmail,
@@ -823,13 +828,15 @@ extension AccountManager {
                         kbText: kbText,
                         compositionPrompt: compositionPrompt
                     )
-                    if let reply {
+                    if let answered {
+                        // Stored as answered, each hidden value its token, with its entries (D13).
+                        let reply = answered.stored
                         // T4.V7 site 7.
                         // This path runs only for a row with no reply stored (`needsReply`), so it
                         // stores only over none: a reply or an edit stored meanwhile wins.
                         let outcome = (try? await dbPool.write { db in
                             try AccountManager.storeSuggestion(
-                                reply, replacing: nil, target: target, generatedAt: Date(), db: db)
+                                reply, values: answered.values, replacing: nil, target: target, generatedAt: Date(), db: db)
                         }) ?? .dropped
                         if DebugModeManager.isLoggingEnabled() {
                             print("[AI] Reply \(reply.body.isEmpty ? "filtered (sentinel)" : "precomputed") for direct path \(messageId), stored: \(outcome == .written)")

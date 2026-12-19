@@ -167,6 +167,8 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         if let reply = cached.suggestion, !reply.body.isEmpty {
             _ = header.replaceSuggestion(with: reply, ifStill: nil)
         }
+        // The texts copied above keep their tokens; the header takes the entry's values for them.
+        header.keepValues(adding: cached.storedPrivacyValues, patterns: try storedPatterns())
 
         cached.updatedAt = Date()
         // The entry is saved under the header's own key (the lookup key when the header has no

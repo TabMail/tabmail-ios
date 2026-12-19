@@ -4,6 +4,24 @@
 
 import Foundation
 
+/// A reply as the model answered it (D13): `shown` for use now, each hidden value restored; `stored`, each hidden value
+/// its token, with `values` holding the entries for them. An answer to a request that hid nothing is the same in both,
+/// with no entries.
+struct AnsweredReply: Sendable {
+    let shown: ReplyResult
+    let stored: ReplyResult
+    let values: PrivacyValues
+
+    /// A reply that held nothing hidden (a peer's, the filtered sentinel): shown and stored as it is.
+    init(plain reply: ReplyResult) {
+        shown = reply; stored = reply; values = .empty
+    }
+
+    init(shown: ReplyResult, stored: ReplyResult, values: PrivacyValues) {
+        self.shown = shown; self.stored = stored; self.values = values
+    }
+}
+
 extension AIService {
 
     // MARK: - Reply Generation
@@ -26,7 +44,7 @@ extension AIService {
         relatedFrom: String,
         relatedTo: String,
         relatedCc: String
-    ) async throws -> ReplyResult? {
+    ) async throws -> AnsweredReply? {
         guard !disableLLMCalls else {
             BackgroundSyncLogger.logDebug("[AIService] generateReply: SKIP — LLM calls disabled")
             return nil
@@ -137,7 +155,13 @@ extension AIService {
         BackgroundSyncLogger.logDebug("[AIService]   text message: \(parsed.textMessage ?? "nil")")
         BackgroundSyncLogger.logDebug("[AIService] generateReply: === END PARSED BODY ===")
         #endif
-        return parsed
+        // The stored form, parsed from the encoded answer: the same JSON with each hidden value its token.
+        guard let encoded = response.privacyEncoded?.assistant else { return AnsweredReply(plain: parsed) }
+        guard let stored = AIResponseParser.parseReplyResponse(encoded.text) else {
+            BackgroundSyncLogger.logDebug("[AIService] Reply: stored form is not the reply JSON (\(encoded.text.count) chars)")
+            return nil
+        }
+        return AnsweredReply(shown: parsed, stored: stored, values: encoded.values)
     }
 
     // MARK: - Reply Processing (standalone step, called after summary+action)
@@ -164,7 +188,7 @@ extension AIService {
         kbText: String,
         compositionPrompt: String,
         askPeer: Bool = true
-    ) async throws -> ReplyResult? {
+    ) async throws -> AnsweredReply? {
         BackgroundSyncLogger.logDebug("[AIService] processReply START for \(messageId)")
         BackgroundSyncLogger.logDebug("[AIService]   subject=\(subject.prefix(60))")
         BackgroundSyncLogger.logDebug("[AIService]   from=\(from) fromAddress=\(fromAddress)")
@@ -180,7 +204,7 @@ extension AIService {
         let isSelfSent = EmailFilter.isSelfSent(fromAddress)
         if isNoReply || isSelfSent {
             BackgroundSyncLogger.logDebug("[AIService] Reply: skipping \(messageId) — noReply=\(isNoReply) self=\(isSelfSent)")
-            return .filtered // empty sentinel: filtered, no reply needed (distinct from nil = error/retry)
+            return AnsweredReply(plain: .filtered) // empty sentinel: filtered, no reply needed (distinct from nil = error/retry)
         }
 
         // Format date for prompt — match TB's formatTimestampForAgent
@@ -207,7 +231,7 @@ extension AIService {
                let peerReply = cached.reply, !peerReply.isEmpty {
                 BackgroundSyncLogger.logDebug("[AIService] Reply Device Sync HIT for \(messageId)")
                 // A peer (Thunderbird) has no text message for its reply.
-                return ReplyResult(body: peerReply, textMessage: nil)
+                return AnsweredReply(plain: ReplyResult(body: peerReply, textMessage: nil))
             }
         }
 
@@ -229,8 +253,8 @@ extension AIService {
             relatedCc: ""  // iOS MessageHeader doesn't store CC; empty for now (matches TB when ccList is empty)
         )
 
-        if let reply, !reply.body.isEmpty {
-            BackgroundSyncLogger.logDebug("[AIService] Reply generated for \(messageId): \(reply.body.prefix(80))...")
+        if let reply, !reply.shown.body.isEmpty {
+            BackgroundSyncLogger.logDebug("[AIService] Reply generated for \(messageId): \(reply.shown.body.prefix(80))...")
         } else {
             BackgroundSyncLogger.logDebug("[AIService] Reply: no content generated for \(messageId)")
         }
