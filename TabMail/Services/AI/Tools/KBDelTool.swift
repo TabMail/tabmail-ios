@@ -40,7 +40,7 @@ struct KBDelTool: AgentTool, Sendable {
                         empty = true
                         return nil
                     }
-                    // The statement (restored words) is matched against the decoded lines (D13).
+                    // The statement (restored words) is matched against the decoded lines.
                     guard let updated = KBPatchApplier.deleteDecoded(content: current.text, values: current.values, patchText: patchText) else { return nil }
                     patched = true
                     return PrivacyEncodedText(text: updated, values: current.values)

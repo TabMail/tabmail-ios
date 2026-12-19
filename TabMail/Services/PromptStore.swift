@@ -123,7 +123,7 @@ enum PromptSection: CaseIterable, Sendable {
 /// commit (DS-AI) is refused once that moved, which a demo switch does too (DS-DEMO).
 struct PromptCapture: Sendable {
     let field: BulletField
-    /// Stored AI text (D13): its ids stand for values, whose entries are `values`. A request sends the two together
+    /// Stored AI text: its ids stand for values, whose entries are `values`. A request sends the two together
     /// (`encoded`); a lookup by the user's words compares the decoded text.
     let text: String
     let values: PrivacyValues
@@ -171,7 +171,7 @@ struct PromptAccess {
     }
 
     /// Saves `text` as the captured field's new text (DS-CAPTURE). `values` are the entries the writer holds for the
-    /// ids in it (stored AI text, D13); each bullet keeps those of the ids standing in it.
+    /// ids in it (stored AI text); each bullet keeps those of the ids standing in it.
     func commitEdit(_ capture: PromptCapture, text: String, values: PrivacyValues = .empty) throws -> PromptEditOutcome {
         try check()
         return store.commitEdit(capture, text: text, values: values)
@@ -185,7 +185,7 @@ struct PromptAccess {
     }
 
     /// One read-change-save of `field`'s text: `transform` gets the text as it is now, stored and encoded with its
-    /// entries (D13), and returns the new one with the entries of the ids it holds, or nil to leave it.
+    /// entries, and returns the new one with the entries of the ids it holds, or nil to leave it.
     func editText(_ field: BulletField, _ transform: (PrivacyEncodedText) -> PrivacyEncodedText?) throws -> PromptEditOutcome {
         try check()
         guard let capture = store.readForEdit(field, counter: hold.counter) else { return .unsaved }
@@ -613,14 +613,14 @@ final class PromptStore {
 
     // MARK: - Full prompt output (for LLM calls)
 
-    /// Full composition prompt including templates, as a request sends it: stored text with its entries (D13). The
+    /// Full composition prompt including templates, as a request sends it: stored text with its entries. The
     /// templates hold their values decoded (fresh text).
     func compositionMarkdown() -> PrivacyEncodedText {
         let composition = encoded(.composition)
         return PrivacyEncodedText(text: Self.injectingTemplates(templatesAsPrompt(), into: composition.text), values: composition.values)
     }
 
-    /// `field` as a request sends it (D13): the stored text and its entries; the demo's plain overlay with none.
+    /// `field` as a request sends it: the stored text and its entries; the demo's plain overlay with none.
     private func encoded(_ field: BulletField) -> PrivacyEncodedText {
         if DemoModeStore.isDemoActive { return PrivacyEncodedText(text: raw(field), values: .empty) }
         return bullets.encoded(field)
@@ -641,12 +641,12 @@ final class PromptStore {
         return String(before) + "\n\n" + templatePrompt + "\n\n" + String(after)
     }
 
-    /// The action rules as a request sends them: stored text with its entries (D13).
+    /// The action rules as a request sends them: stored text with its entries.
     func actionMarkdown() -> PrivacyEncodedText {
         encoded(.action)
     }
 
-    /// The knowledge base as a request sends it: stored text with its entries (D13).
+    /// The knowledge base as a request sends it: stored text with its entries.
     func kbText() -> PrivacyEncodedText {
         encoded(.kb)
     }
@@ -692,7 +692,7 @@ final class PromptStore {
         storedSnapshot(.action)
     }
 
-    /// `field` as a request sends it (D13), from `UserDefaults` (thread-safe): the text rendered from the stored state
+    /// `field` as a request sends it, from `UserDefaults` (thread-safe): the text rendered from the stored state
     /// and the entries of its bullets, both from one read, so the text never holds an id whose entry the read missed.
     /// A state that can't be read gives the stored text with no entries (its ids then go out as written). Demo-aware:
     /// the demo's overlay, plain, with none.

@@ -47,7 +47,7 @@ struct ToolInvocation: Sendable {
     /// (`PrivacyToolCall.Prepared.forwarded`), while its other arguments are restored. Nil for a call outside one,
     /// whose arguments are as the model wrote them.
     private(set) var forwardedArguments: [String: JSONValue]?
-    /// Set with `forwardedArguments`: those of them that are text as the tool stores them (D13), each with its entries
+    /// Set with `forwardedArguments`: those of them that are text as the tool stores them, each with its entries
     /// (`PrivacyToolCall.Prepared.stored`). Read through `storedArgument`.
     private(set) var storedArguments: [String: PrivacyEncodedText]?
 
@@ -80,7 +80,7 @@ struct ToolInvocation: Sendable {
         return copy
     }
 
-    /// The text argument `name` as a tool stores it (D13, stored AI text): on a call of a flagged chain, the model's own
+    /// The text argument `name` as a tool stores it (stored AI text): on a call of a flagged chain, the model's own
     /// form, its ids in place, with their entries; on any other call `restored`, the argument as the call gave it (its
     /// chain hid nothing), with none. A flagged call that did not give it in the model's form throws `noModelForm`.
     func storedArgument(_ name: String, restored: String) throws -> PrivacyEncodedText {

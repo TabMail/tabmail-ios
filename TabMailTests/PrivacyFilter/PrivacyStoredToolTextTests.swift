@@ -6,7 +6,7 @@ import Foundation
 import Testing
 @testable import TabMail
 
-/// Stored AI text in the knowledge-base tools (D13): a tool stores the model's own form of its text argument, and a
+/// Stored AI text in the knowledge-base tools: a tool stores the model's own form of its text argument, and a
 /// delete matches the user's words against each stored line as it reads decoded.
 @Suite("Stored AI text in the knowledge-base tools")
 struct PrivacyStoredToolTextTests {

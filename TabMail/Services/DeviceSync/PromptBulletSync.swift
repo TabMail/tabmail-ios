@@ -121,7 +121,7 @@ final class UserDefaultsBulletStore: BulletStore {
             "bullets": state.bullets.map { [$0.section, $0.text, $0.name, $0.n] as [Any] },
             "seen": state.seen,
         ]
-        // Each bullet's privacy entries beside the tuples, as the wire carries them (D13).
+        // Each bullet's privacy entries beside the tuples, as the wire carries them.
         let rows: [[Any]] = state.bullets.filter { !$0.values.isEmpty }.map { bullet in
             [bullet.name, bullet.n, bullet.values.entries.map { ["kind": $0.kind, "id": $0.id, "value": $0.value] }] as [Any]
         }
@@ -157,7 +157,7 @@ struct ShownBullet: Identifiable, Sendable {
     /// one: two bullets whose texts differ only that way are two rows (`Bullets.same` keeps them apart).
     var id: [UInt8] { Array(text.utf8) }
 
-    /// The text as a person sees it: stored AI text (D13), decoded with its labels' entries.
+    /// The text as a person sees it: stored AI text, decoded with its labels' entries.
     var decoded: String { PrivacyStoredText.decode(text, values: Bullets.fieldValues(labels)) }
 
     init(text: String, labels: [Bullet]) {
@@ -263,13 +263,13 @@ final class PromptBulletSync {
 
     /// `field`'s text as the app shows it, and the labels it shows (DS-CAPTURE), to pass to
     /// `commitEdit`; no labels while an upgrade is unsaved (R22), when nothing may be committed.
-    /// The text is stored AI text (D13): `values` holds the entries of the ids standing in its bullets.
+    /// The text is stored AI text: `values` holds the entries of the ids standing in its bullets.
     func readForEdit(_ field: BulletField) -> (text: String, values: PrivacyValues, captured: [Bullet]?) {
         let (state, captured) = engine.capture(field, sections: Bullets.displayedSections(field))
         return (Bullets.render(field, state), Bullets.fieldValues(state.bullets), captured)
     }
 
-    /// The text as a request sends it: the stored text with its entries (D13).
+    /// The text as a request sends it: the stored text with its entries.
     func encoded(_ field: BulletField) -> PrivacyEncodedText {
         let state = engine.state(field)
         return PrivacyEncodedText(text: Bullets.render(field, state), values: Bullets.fieldValues(state.bullets))

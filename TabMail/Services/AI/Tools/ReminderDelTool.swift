@@ -44,7 +44,7 @@ struct ReminderDelTool: AgentTool, Sendable {
             var matches: [String] = []
             let outcome = await PromptStore.shared.edit("reminder_del tool", entered: entered) { hold in
                 try hold.editText(.kb) { current in
-                    // Stored AI text (D13): the words are matched against each line decoded; the stored line is deleted.
+                    // Stored AI text: the words are matched against each line decoded; the stored line is deleted.
                     let found = Self.reminderStatements(in: current, matching: textLower)
                     matches = found.map(\.statement)
                     guard found.count == 1 else { return nil }

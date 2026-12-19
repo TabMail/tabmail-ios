@@ -187,7 +187,7 @@ actor AIService {
                     reminderTime: ps.reminderTime?.isEmpty == true ? nil : ps.reminderTime,
                     reminderContent: ps.reminderContent?.isEmpty == true ? nil : ps.reminderContent,
                     textMessage: nil, // a peer (Thunderbird) summary has no text message
-                    values: ps.values // its stored form's entries (D13)
+                    values: ps.values // its stored form's entries
                 )
             }
             if let pa = cached.action {

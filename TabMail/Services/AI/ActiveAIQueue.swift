@@ -1342,7 +1342,7 @@ actor ActiveAIQueue {
                 try? await dbPool.write { db in
                     _ = try AccountManager.aiGuardedHeaderWrite(db, target: target) { msg, db in
                         var changed = false
-                        // The peer's entries for what this write takes (D13); the row keeps those its texts hold.
+                        // The peer's entries for what this write takes; the row keeps those its texts hold.
                         var peerValues = PrivacyValues.empty
                         if let ps = cached.summary, msg.summaryBlurb == nil {
                             let blurb = ps.blurb.isEmpty ? nil : ps.blurb

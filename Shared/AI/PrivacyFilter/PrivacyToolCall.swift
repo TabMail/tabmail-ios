@@ -35,7 +35,7 @@ struct PrivacyToolCall {
         /// This tool's free-text arguments that leave the device for a third party, as the model wrote them
         /// (`modelFormArguments`). The tool sends these, and uses `arguments` for anything it does on the device.
         let forwarded: [String: Any]
-        /// The same arguments, those that are text, as the tool stores them (D13): the model's text with its ids in
+        /// The same arguments, those that are text, as the tool stores them: the model's text with its ids in
         /// place (in lower case), and the entries of the ids standing in it.
         let stored: [String: PrivacyEncodedText]
     }

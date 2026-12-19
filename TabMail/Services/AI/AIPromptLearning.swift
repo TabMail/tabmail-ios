@@ -102,7 +102,7 @@ extension AIService {
                 return
             }
 
-            // Parse strict JSON: { "patch": "..." }. Read from the answer's stored form (D13): its ids in place, as the
+            // Parse strict JSON: { "patch": "..." }. Read from the answer's stored form: its ids in place, as the
             // stored rules it is matched against hold them, with their entries saved beside them.
             let answer = response.privacyEncoded?.assistant ?? PrivacyEncodedText(text: assistantText, values: .empty)
             guard let patchText = Self.parsePatchResponse(answer.text), !patchText.isEmpty else {
@@ -253,7 +253,7 @@ extension AIService {
                 return .failed(message: "Empty response from server")
             }
 
-            // Parse strict JSON: { "patch": "...", "reason": "<code>"? }, from the answer's stored form (D13), as above.
+            // Parse strict JSON: { "patch": "...", "reason": "<code>"? }, from the answer's stored form, as above.
             let answer = response.privacyEncoded?.assistant ?? PrivacyEncodedText(text: assistantText, values: .empty)
             guard let parsed = Self.parseCompactResponse(answer.text) else {
                 if DebugModeManager.isLoggingEnabled() {

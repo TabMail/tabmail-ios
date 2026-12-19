@@ -245,7 +245,7 @@ enum PromptVariables {
 
 /// Per-account context bundle. Main app pulls from Account + PromptStore;
 /// NSE pulls from SharedNSEData mirror.
-/// The knowledge base and the action rules are stored AI text (D13), each with its entries, so a request carries their
+/// The knowledge base and the action rules are stored AI text, each with its entries, so a request carries their
 /// ids: the variables hold them as `PrivacyEncodedText`, which each caller's filter sends encoded.
 struct AccountContext: Sendable {
     let userName: String

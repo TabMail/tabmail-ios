@@ -615,8 +615,8 @@ enum NSEDataBridge {
         }
     }
 
-    /// Mirror prompt store values, the rules and knowledge base each with the entries of their ids (stored AI text,
-    /// D13), so the extension's request carries them as the app's does.
+    /// Mirror prompt store values, the rules and knowledge base each with the entries of their ids (stored AI
+    /// text), so the extension's request carries them as the app's does.
     /// Call from PromptStore.didSet and after Device Sync applies incoming state.
     static func mirrorPrompts() {
         guard let suite else { return }

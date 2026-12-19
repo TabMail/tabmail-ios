@@ -32,7 +32,7 @@ struct KBAddTool: AgentTool, Sendable {
 
         BackgroundSyncLogger.logDebug("[KBAddTool] Starting (statement len=\(statement.count))")
 
-        // Stored AI text (D13): the model's own form of the statement, its ids in place, with their entries.
+        // Stored AI text: the model's own form of the statement, its ids in place, with their entries.
         let stored = try invocation.storedArgument("statement", restored: statement)
         let storedStatement = AIService.normalizeUnicode(stored.text).trimmingCharacters(in: .whitespaces)
 

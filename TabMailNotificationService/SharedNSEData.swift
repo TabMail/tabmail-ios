@@ -50,7 +50,7 @@ enum SharedNSEData {
     static let userNameKey = "nse.userName"
     static let actionPromptKey = "nse.actionPrompt"
     static let kbTextKey = "nse.kbText"
-    /// The entries of the ids in `actionPromptKey`'s and `kbTextKey`'s text (stored AI text, D13), as
+    /// The entries of the ids in `actionPromptKey`'s and `kbTextKey`'s text (stored AI text), as
     /// `PrivacyValues.json`; absent when there are none.
     static let actionValuesKey = "nse.actionValues"
     static let kbValuesKey = "nse.kbValues"

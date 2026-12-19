@@ -133,7 +133,7 @@ enum ReminderBuilder {
         // reminders the demo agent adds via reminder_add DO show as cards,
         // while the user's real KB reminders never do.
         let messageReminders = await collectMessageReminders(demoActive: demoActive)
-        // Stored AI text (D13): a reminder is shown, and its disabled hash keyed, on the decoded text, so a reminder
+        // Stored AI text: a reminder is shown, and its disabled hash keyed, on the decoded text, so a reminder
         // reads and keys the same whether its line was stored plain or encoded.
         let kb = PromptStore.kbTextSnapshot()
         let kbParsed = KBReminderParser.parse(PrivacyStoredText.decode(kb.text, values: kb.values))

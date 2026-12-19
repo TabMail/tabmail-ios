@@ -37,7 +37,7 @@ enum KBPatchApplier {
         return currentContent
     }
 
-    /// `applyKBPatch` of a DEL patch on stored AI text (D13): `patchText`'s statements, the user's or the model's
+    /// `applyKBPatch` of a DEL patch on stored AI text: `patchText`'s statements, the user's or the model's
     /// restored words, are matched against `content`'s lines decoded with `values`, and the stored lines they matched
     /// are removed. Nil when one is not found. With no entries it is `applyKBPatch`.
     static func deleteDecoded(content: String, values: PrivacyValues, patchText: String) -> String? {

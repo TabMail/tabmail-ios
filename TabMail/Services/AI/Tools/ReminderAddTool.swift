@@ -63,7 +63,7 @@ struct ReminderAddTool: AgentTool, Sendable {
         let entry = formatReminderEntry(text: text, dueDate: dueDate, dueTime: dueTime)
         BackgroundSyncLogger.logDebug("[ReminderAddTool] Formatted entry (len=\(entry.count))")
 
-        // Stored AI text (D13): the knowledge base keeps the model's own form of the text, its ids in place, with their
+        // Stored AI text: the knowledge base keeps the model's own form of the text, its ids in place, with their
         // entries. The result the model reads is the entry as the call gave it (the round's filter hides it again).
         let stored = try invocation.storedArgument("text", restored: text)
         let storedEntry = formatReminderEntry(

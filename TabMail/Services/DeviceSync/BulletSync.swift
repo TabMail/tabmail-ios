@@ -230,7 +230,7 @@ final class BulletSync {
         let bullets: [Bullet]
         switch Self.validBullets(field, message["bullets"]) {
         case .failure(let reason): return refuse(reason.rawValue)
-        // The part's privacy entries beside its bullets (D13): a malformed field reads as none, and they are not part
+        // The part's privacy entries beside its bullets: a malformed field reads as none, and they are not part
         // of the check that the parts agree (`content` is the tuples alone).
         case .success(let valid): bullets = BulletJSON.withLabelValues(valid, message["values"])
         }

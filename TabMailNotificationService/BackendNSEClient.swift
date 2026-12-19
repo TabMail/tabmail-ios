@@ -47,7 +47,7 @@ enum BackendNSEClient {
         privacy: PrivacyExchange
     ) async throws -> CompletionsResponse? {
         guard let authToken else { return nil }
-        // The knowledge base and rules are stored AI text with their entries (D13): sent with their ids carried.
+        // The knowledge base and rules are stored AI text with their entries: sent with their ids carried.
         let (filtered, sent) = try privacy.filter(messages: [variables.raw], text: { value -> PrivacyRequestText? in
             switch value {
             case let text as String: return .fresh(text)
