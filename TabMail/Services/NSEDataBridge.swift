@@ -2351,7 +2351,10 @@ enum NSEDataBridge {
                                                 msg.reminderDate, msg.reminderTime, msg.reminderContent,
                                                 msg.summaryTextMessage
                                             ])
-                                        if db.changesCount > 0 { aiFieldsChanged = true }
+                                        if db.changesCount > 0 {
+                                            aiFieldsChanged = true
+                                            try keepStagedValues(MessageHeader.self, key: headerId, staged: msg.privacyValues, db: db)
+                                        }
                                     }
 
                                     // 3. Action — apply when staged (terminal AI
@@ -3693,6 +3696,17 @@ enum NSEDataBridge {
         var privacyValues: String? = nil
     }
 
+    /// After the merge wrote the staged summary into a row by SQL: the row keeps its own entries plus the staged ones,
+    /// cut to the tokens its AI texts hold (`StoredPrivacyValues`), so its reply's entries stay beside the new summary's.
+    static func keepStagedValues<Row: StoredPrivacyValues & FetchableRecord & PersistableRecord>(
+        _: Row.Type, key: String, staged: String?, db: GRDB.Database
+    ) throws {
+        guard var row = try Row.fetchOne(db, key: key) else { return }
+        let before = row.privacyValues
+        row.keepValues(adding: PrivacyValues(json: staged), patterns: try Row.storedPatterns())
+        if row.privacyValues != before { try row.update(db, columns: ["privacyValues"]) }
+    }
+
     /// Value-guarded UPSERT of the extension's AI result into `messageAICache` — the ONE
     /// place the merge writes that table, so both merge branches (an existing or a newly
     /// created header) share one encoding.
@@ -3742,6 +3756,7 @@ enum NSEDataBridge {
                 cacheKey, rfc822MessageId, msg.summaryBlurb, msg.summaryTodos, msg.summaryTextMessage,
                 msg.actionTag, Date(timeIntervalSince1970: msg.processedAt)
             ])
+        try keepStagedValues(MessageAICache.self, key: cacheKey, staged: msg.privacyValues, db: db)
     }
 
     /// Body of the "insert new MessageHeader from NSE staging" branch of
@@ -3870,6 +3885,7 @@ enum NSEDataBridge {
                 header.reminderTime = msg.reminderTime
                 header.reminderContent = msg.reminderContent
                 header.summaryTextMessage = msg.summaryTextMessage
+                header.keepValues(adding: PrivacyValues(json: msg.privacyValues), patterns: try MessageHeader.storedPatterns())
             }
             if let aiRaw = msg.actionTag, let aiTag = ActionTag(rawValue: aiRaw) {
                 header.actionTag = aiTag

@@ -748,6 +748,11 @@ final class NotificationService: UNNotificationServiceExtension {
         var summaryBlurb: String?, summaryTodos: String?, actionTag: String?
         var reminderDate: String?, reminderTime: String?, reminderContent: String?
         var summaryTextMessage: String?
+        // The summary as staged for the app (D13): the stored form, each hidden value its token, with the entries for
+        // them (`storedValues`); the restored fields above are for this notification and the action vote. A request
+        // that hid nothing stages the answer as it came, with no entries. Nil while no summary was parsed.
+        var stagedSummary: NSEResponseParser.SummaryResult?
+        var storedValues: PrivacyValues = .empty
 
         // Gate 1 — Privacy opt-out. Flag lives in the App Group suite so this
         // process can see it. When set, NSE posts a plain (non-AI) banner and
@@ -913,6 +918,8 @@ final class NotificationService: UNNotificationServiceExtension {
                 reminderDate = parsed.reminderDate; reminderTime = parsed.reminderTime
                 reminderContent = parsed.reminderContent
                 summaryTextMessage = parsed.textMessage
+                stagedSummary = resp.encoded.map { NSEResponseParser.parseSummary($0.text) } ?? parsed
+                storedValues = resp.encoded?.values ?? .empty
                 // SHAPE, NOT CONTENT — see the step4 OK line above. The blurb
                 // is an AI summary OF THE USER'S EMAIL, and `NSELog.step`'s
                 // `privacy: .public` unified-log channel is persisted on
@@ -926,12 +933,13 @@ final class NotificationService: UNNotificationServiceExtension {
                 // Surface the summary before the action vote returns, so a merge
                 // landing mid-vote shows it. aiCompleted stays 0 until step 7.
                 if let db {
+                    let staged = stagedSummary ?? parsed
                     NSEStagingDB.stageSummary(
                         db: db, accountId: accountId, message: msg,
-                        summaryBlurb: summaryBlurb, summaryTodos: summaryTodos,
-                        reminderDate: reminderDate, reminderTime: reminderTime,
-                        reminderContent: reminderContent,
-                        summaryTextMessage: summaryTextMessage)
+                        summaryBlurb: staged.blurb, summaryTodos: staged.todos,
+                        reminderDate: staged.reminderDate, reminderTime: staged.reminderTime,
+                        reminderContent: staged.reminderContent,
+                        summaryTextMessage: staged.textMessage, privacyValues: storedValues.json)
                 }
                 // Upgrade the partial to header+summary — actionTag stays nil,
                 // the vote hasn't returned yet. A watchdog/timeout firing from
@@ -1030,9 +1038,10 @@ final class NotificationService: UNNotificationServiceExtension {
             let persisted = NSEStagingDB.persistProcessedMessage(
                 db: db, accountId: accountId, accountEmail: accountEmail, provider: provider,
                 message: msg, renderedBody: rendered,
-                summaryBlurb: summaryBlurb, summaryTodos: summaryTodos,
-                actionTag: actionTag, reminderDate: reminderDate, reminderTime: reminderTime,
-                reminderContent: reminderContent, summaryTextMessage: summaryTextMessage,
+                summaryBlurb: stagedSummary?.blurb, summaryTodos: stagedSummary?.todos,
+                actionTag: actionTag, reminderDate: stagedSummary?.reminderDate, reminderTime: stagedSummary?.reminderTime,
+                reminderContent: stagedSummary?.reminderContent, summaryTextMessage: stagedSummary?.textMessage,
+                privacyValues: storedValues.json,
                 historyId: info["historyId"],
                 aiCompleted: aiDone, notified: active
             )
