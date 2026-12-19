@@ -814,7 +814,7 @@ struct SearchView: View {
                 remoteResults: remoteRowsAtFTSPublish
             ) + remoteRowsAtFTSPublish
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[Search] debounce merge: fts=\(ftsResults.count) →searchResults=\(searchResults.count) +legacyExtras=\(legacyExtras.count) +remote=\(remoteRowsAtFTSPublish.count) ⇒ results=\(results.count) query='\(trimmed.prefix(40))'")
+                BackgroundSyncLogger.logDebug("[Search] debounce merge: fts=\(ftsResults.count) →searchResults=\(searchResults.count) +legacyExtras=\(legacyExtras.count) +remote=\(remoteRowsAtFTSPublish.count) ⇒ results=\(results.count) queryLen=\(trimmed.count)")
             }
         }
     }

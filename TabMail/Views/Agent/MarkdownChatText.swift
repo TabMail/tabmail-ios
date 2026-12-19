@@ -350,7 +350,7 @@ struct MarkdownChatText: View {
             processed = content
         } else {
             processed = await ChatIdTranslator.shared.processResponseForDisplay(content)
-            BackgroundSyncLogger.logDebug("[AIChatDebug] processResponseForDisplay (\(processed.count) chars): \(processed.prefix(200))")
+            BackgroundSyncLogger.logDebug("[AIChatDebug] processResponseForDisplay (\(processed.count) chars)")
         }
         // Sentinel pre-pass: extract pills BEFORE line classification so the
         // classifier (and its block-level branches) never see tabmail:// links.
@@ -875,7 +875,7 @@ struct ChatPillChip: View {
             }
         case "event":
             if let detail = await ChatIdTranslator.shared.resolveEventDetail(numericId) {
-                BackgroundSyncLogger.logDebug("[AIChatDebug] Event pill tapped: numericId=\(numericId) title=\(detail.title.prefix(40))")
+                BackgroundSyncLogger.logDebug("[AIChatDebug] Event pill tapped: numericId=\(numericId) titleLen=\(detail.title.count)")
                 await present(.event(detail))
             } else {
                 BackgroundSyncLogger.logDebug("[AIChatDebug] Event pill tapped but could not resolve detail for numericId=\(numericId)")
@@ -889,7 +889,7 @@ struct ChatPillChip: View {
             }
         default:
             if let detail = await ChatIdTranslator.shared.resolveEmailDetail(numericId) {
-                BackgroundSyncLogger.logDebug("[AIChatDebug] Pill tapped: numericId=\(numericId) subject=\(detail.subject.prefix(40))")
+                BackgroundSyncLogger.logDebug("[AIChatDebug] Pill tapped: numericId=\(numericId) subjectLen=\(detail.subject.count)")
                 await present(.email(detail))
             } else {
                 BackgroundSyncLogger.logDebug("[AIChatDebug] Pill tapped but could not resolve detail for numericId=\(numericId)")

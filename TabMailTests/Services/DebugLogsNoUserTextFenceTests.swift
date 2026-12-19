@@ -35,6 +35,7 @@ struct DebugLogsNoUserTextFenceTests {
         "TabMail/Services/AI/",
         "TabMail/Services/Search/",
         "TabMail/Providers/",
+        "TabMail/Views/",
     ]
     static let scopeFiles: Set<String> = [
         "TabMail/Services/BackendClient.swift",
@@ -76,7 +77,7 @@ struct DebugLogsNoUserTextFenceTests {
     /// a nil check. Only these parts are set aside: what is left must hold no
     /// text either (`relatedCc.isEmpty ? "(empty)" : relatedCc` still logs it).
     static let reduced = try! NSRegularExpression(
-        pattern: #"\([^()]*\)\??\.(?:count|isEmpty)\b|[\w.?!\[\]"]+\.(?:count|isEmpty)\b|[\w.?!]+\s*[!=]=\s*nil\b|\bBool\([^()]*\)"#)
+        pattern: #"\([^()]*\)\??\.(?:count|isEmpty)\b|[\w.?!\[\]"]+\.(?:count|isEmpty|\w+Count)\b|[\w.?!]+\s*[!=]=\s*nil\b|\bBool\([^()]*\)"#)
 
     /// Reviewed false positives: (file, text the call contains, reason).
     static let allowed: [(file: String, call: String, reason: String)] = [
@@ -98,6 +99,16 @@ struct DebugLogsNoUserTextFenceTests {
          "the SQL text only; every value is a bound argument"),
         ("TabMail/Services/BackendClient.swift", "key_prefix=",
          "a BYOK smoke test's key prefix: the provider's scheme plus at most a few characters, never the key"),
+        ("TabMail/Views/Shared/AutoSizingHTMLView.swift", "body ContentKey changed",
+         "`render` prints a content key's first 12 characters, an id"),
+        ("TabMail/Views/Shared/AutoSizingHTMLView.swift", "fp=\\(fp)",
+         "`fp` is four bytes of a SHA-256 digest of the page"),
+        ("TabMail/Views/Inbox/InboxView.swift", "listSelectionBinding.set",
+         "the old and new selected message ids"),
+        ("TabMail/Views/Inbox/InboxView.swift", "toolbar.principal eval title=",
+         "the inbox's title: a folder or account name"),
+        ("TabMail/Views/Account/PlanPickerView.swift", "verify-purchase returned",
+         "the backend's error reply to a purchase check: server text, no mail or chat"),
     ]
 
     struct Finding: CustomStringConvertible {
@@ -338,6 +349,7 @@ struct DebugLogsNoUserTextFenceTests {
         "// BackgroundSyncLogger.logDebug(\"[X] \\(subject)\")",
         "let limit = Int(desc.prefix(while: \\.isNumber))\nBackgroundSyncLogger.logDebug(\"[X] \\(limit)\")",
         "let n = subject.count\nBackgroundSyncLogger.logDebug(\"[X] \\(n)\")",
+        #"BackgroundSyncLogger.logDebug("[X] attachments=\(content.attachmentCount)")"#,
         #"BackgroundSyncLogger.logDebug("[X] raw=\((messagePayload["raw"] as? String)?.count ?? 0) n=\(contact.givenName.count + contact.familyName.count)")"#,
     ])
     func passesShape(line: String) {

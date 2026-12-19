@@ -154,7 +154,7 @@ struct RemindersSettingsView: View {
         guard reminder.source == "kb" else { return }
 
         guard let shown = KBReminderDeletion.shown(for: reminder, in: shownKB) else {
-            BackgroundSyncLogger.logDebug("[RemindersSettings] KB line not found for reminder: \(reminder.content.prefix(80))")
+            BackgroundSyncLogger.logDebug("[RemindersSettings] KB line not found for reminder (len=\(reminder.content.count))")
             reminders.remove(at: index)
             return
         }
@@ -164,12 +164,12 @@ struct RemindersSettingsView: View {
         Task {
             let outcome = await deleting.value
             guard outcome == .saved || outcome == .unchanged else {
-                BackgroundSyncLogger.logDebug("[RemindersSettings] KB reminder delete failed for: \(shown.text.prefix(80)) (\(outcome))")
+                BackgroundSyncLogger.logDebug("[RemindersSettings] KB reminder delete failed (len=\(shown.text.count)) (\(outcome))")
                 return
             }
             // `.unchanged`: the labels were already removed.
             reminders.removeAll { $0.source == "kb" && $0.content == content }
-            BackgroundSyncLogger.logDebug("[RemindersSettings] Deleted KB reminder: \(shown.text.prefix(80))")
+            BackgroundSyncLogger.logDebug("[RemindersSettings] Deleted KB reminder (len=\(shown.text.count))")
         }
     }
 

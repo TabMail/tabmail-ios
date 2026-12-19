@@ -248,8 +248,6 @@ enum EmailHTMLWrapper {
             content = unwrapFullHTMLDocument(body)
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[HTMLDebug] wrapHTML: after unwrap, outputLen=\(content.count), delta=\(body.count - content.count)")
-                let preview = String(content.prefix(300))
-                BackgroundSyncLogger.logDebug("[HTMLDebug] wrapHTML: unwrapped content preview: \(preview)")
             }
         } else {
             if DebugModeManager.isLoggingEnabled() {
@@ -815,9 +813,7 @@ enum EmailHTMLWrapper {
 
             if filtered.isEmpty {
                 if isDbg {
-                    let bodyText = nsCSS.substring(with: bodyRange)
-                    let preview = String(bodyText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-                    BackgroundSyncLogger.logDebug("[HTMLDebug] neutralizeCSSRules: REMOVING rule selector='\(selectorText.trimmingCharacters(in: .whitespacesAndNewlines))' preview='\(preview)'")
+                    BackgroundSyncLogger.logDebug("[HTMLDebug] neutralizeCSSRules: REMOVING rule selectorLen=\(selectorText.count) bodyLen=\(bodyRange.length)")
                 }
                 let swiftRange = Range(fullRange, in: result)!
                 result.replaceSubrange(swiftRange, with: "")
