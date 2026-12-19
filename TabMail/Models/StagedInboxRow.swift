@@ -57,10 +57,6 @@ struct StagedInboxRow: Sendable, Equatable {
     /// `observedUidValidity`.
     var privacyValues: String? = nil
 
-    /// The staged AI text's hidden-value entries (`nse_processed_message.privacyValues`, D13): the extension stages its
-    /// summary as answered, each hidden value its token, so the row shows it decoded with these.
-    var privacyValues: String? = nil
-
     /// Matches the eventual GRDB `MessageHeader.id` for this message.
     var headerId: String {
         MessageIdentity.headerId(accountId: accountId, folderPath: folderPath, messageId: messageId)
