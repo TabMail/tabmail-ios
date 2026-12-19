@@ -85,20 +85,17 @@ struct PrivacyValuesReadProofTests {
     /// A chat opened: its turns by time (`ChatStore.loadContextSession`'s read) and their display messages; with
     /// `decode`, each turn's texts decoded with its entries first.
     static func chatOpen(_ db: Database, decode: Bool) throws -> Int {
-        var turns = try ChatTurn
+        let turns = try ChatTurn
             .filter(Column("sessionId") == chatSession)
             .order(Column("timestamp").asc)
             .fetchAll(db)
-        if decode {
-            turns = turns.map { turn in
-                var shown = turn
-                let values = PrivacyValues(json: turn.privacyValues)
-                shown.content = PrivacyStoredText.decode(turn.content, values: values)
-                shown.renderedContent = turn.renderedContent.map { PrivacyStoredText.decode($0, values: values) }
-                return shown
-            }
+        let messages = ThreadChatReader.chatMessages(for: turns)
+        guard decode else { return messages.count }
+        // Each turn's shown text (`chatMessages`' choice) decoded with the turn's own entries.
+        let shown = turns.map { turn in
+            PrivacyStoredText.decode(turn.renderedContent ?? turn.content, values: PrivacyValues(json: turn.privacyValues))
         }
-        return ThreadChatReader.chatMessages(for: turns).count
+        return min(messages.count, shown.count)
     }
 
     // MARK: Helpers
