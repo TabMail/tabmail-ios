@@ -15,7 +15,7 @@ struct StoredAnswerWritersTests {
     typealias Shot = PrivacySingleShotTests
 
     static let code = PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")
-    static let link = PrivacyValue(kind: "LINK", id: "w9e3tu6p1z", value: "https://example.com/s/Hq72Lm?t=4kT9")
+    static let link = PrivacyValue(kind: "LINK", id: "w9e3t46p1z", value: "https://example.com/s/Hq72Lm?t=4kT9")
 
     static func header(_ id: String = "100") -> MessageHeader {
         var header = MessageHeader(messageId: id, subject: "Sign in", from: "Sender", fromAddress: "sender@example.com",
@@ -153,7 +153,7 @@ struct StoredAnswerWritersTests {
             try MessageAICache.writeThrough(accountId: "acc1", folderPath: "INBOX", rfc822MessageId: header.rfc822MessageId,
                                             summaryBlurb: header.summaryBlurb, values: PrivacyValues([Self.code]), db: db)
             let target = try #require(try AIWriteTarget.capture(message: header, db: db))
-            let reply = ReplyResult(body: "Open [LINK_w9e3tu6p1z example.com].", textMessage: nil)
+            let reply = ReplyResult(body: "Open [LINK_w9e3t46p1z example.com].", textMessage: nil)
             #expect(try AccountManager.storeSuggestion(reply, values: PrivacyValues([Self.link]), replacing: nil,
                                                        target: target, db: db) == .written)
         }

@@ -398,8 +398,8 @@ struct AITextMessageCallerTests {
     }
 
     /// THE SYSTEM PROPERTY: the reply job reads its answer as JSON, so a hidden value holding a quote and a backslash
-    /// is stored exactly.
-    @Test("A reply holding a hidden value with a quote and a backslash is stored with the exact value")
+    /// is kept exactly: the row stores its id, its entries hold the exact value, and the suggestion shows it (D13).
+    @Test("A reply holding a hidden value with a quote and a backslash is stored with its id and shown with the exact value")
     func replyRestoresThroughItsReader() async throws {
         try await withAIEnabled {
             let fixture = try Fixture(summarized: true, messageId: UUID().uuidString)
@@ -437,7 +437,10 @@ struct AITextMessageCallerTests {
 
             let sent = String(decoding: http.recordedCalls().first?.body ?? Data(), as: UTF8.self)
             #expect(!sent.contains("Tn3"), "control: the value was hidden in the request")
-            #expect(try fixture.row()?.cachedReply == "Use \(password)", "the exact value is stored")
+            let row = try #require(try fixture.row())
+            #expect(row.cachedReply?.contains("Tn3") == false, "the stored reply holds the value's id, not the value")
+            #expect(row.storedPrivacyValues.entries.contains { $0.value == password }, "its entries hold the exact value")
+            #expect(row.suggestionAsShown?.body == "Use \(password)", "the suggestion shows the exact value")
         }
     }
 

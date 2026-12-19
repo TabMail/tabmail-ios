@@ -530,13 +530,13 @@ struct ComposeSuggestionPersistTests {
         // The accepted edit records its turn with the text version and command it was requested on
         // (the base's, read once), so a later resend or rewind restores the whole suggestion.
         let base = try #require(rest.range(of: "let atRequest = base.atRequest\n"))
-        let record = try #require(rest.range(of: """
-            editHistory.append(Self.editTurn(
-                                instruction: instruction, subject: currentSubject, body: currentBody,
-                                atRequest: atRequest, assistantResponse: result.raw))
-            """))
+        let record = try #require(rest.range(of: "editHistory.append(Self.editTurn(\n"))
         #expect(base.lowerBound < record.lowerBound && result.lowerBound < record.lowerBound,
                 "the accepted edit records its turn with the request's text version")
+        // ... the answer in its stored form with its entries (D13).
+        let turn = rest[record.upperBound...].prefix(400)
+        #expect(turn.contains("atRequest: atRequest, assistantResponse: result.stored?.text ?? result.raw,"))
+        #expect(turn.contains("assistantValues: result.stored?.values ?? .empty))"))
     }
 
     /// The choice itself, without the view: a restored turn wins over the card's draft, which a
@@ -827,7 +827,7 @@ struct ComposeSuggestionPersistTests {
         #expect(gate.lowerBound < save.lowerBound && save.lowerBound < fade.lowerBound)
         // The one write runs only for the email the decision named, never the card's own email
         // in its place: an edit the decision keeps in the card is never stored.
-        let target = try #require(edit.range(of: "if let value = edit.edited, let reply = edit.target {"))
+        let target = try #require(edit.range(of: "if let value = edit.edited, let reply = edit.target, let (storedValue, values) = Self.storedEdit(value, answer: stored) {"))
         let between = String(edit[target.upperBound..<save.lowerBound])
         #expect(gate.lowerBound < target.lowerBound && between.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 "the write sits directly inside the decision's target: \(between)")

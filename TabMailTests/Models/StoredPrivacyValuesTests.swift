@@ -12,7 +12,7 @@ import GRDB
 @Suite("Stored AI text: each row keeps the entries for the tokens it holds")
 struct StoredPrivacyValuesTests {
     private let code = PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")
-    private let link = PrivacyValue(kind: "LINK", id: "w9e3tu6p1z", value: "https://example.com/s/Hq72Lm?t=4kT9")
+    private let link = PrivacyValue(kind: "LINK", id: "w9e3t46p1z", value: "https://example.com/s/Hq72Lm?t=4kT9")
     private let spare = PrivacyValue(kind: "CODE", id: "p4n8v2r6xa", value: "771204")
 
     private func entry(_ db: DatabaseQueue, _ messageId: String) throws -> MessageAICache? {
@@ -42,7 +42,7 @@ struct StoredPrivacyValuesTests {
     func laterWriteKeepsEarlierEntries() throws {
         let db = try TestDatabase.make()
         try write(db, blurb: "Your sign-in code is [CODE_k3m9q2x7wd].", values: [code])
-        try write(db, reply: ReplyResult(body: "Open [LINK_w9e3tu6p1z example.com] to confirm.", textMessage: nil, changeCommand: nil),
+        try write(db, reply: ReplyResult(body: "Open [LINK_w9e3t46p1z example.com] to confirm.", textMessage: nil, changeCommand: nil),
                   values: [link])
         #expect(try entry(db, "m@example.com")?.storedPrivacyValues == PrivacyValues([code, link]))
     }
@@ -79,7 +79,7 @@ struct StoredPrivacyValuesTests {
                                    snippet: "", folderId: "acc1:INBOX", accountId: "acc1", folderPath: "INBOX",
                                    isInInbox: true)
         header.summaryBlurb = "Your sign-in code is [CODE_k3m9q2x7wd]."
-        header.cachedReply = "Open [LINK_w9e3tu6p1z] to confirm."
+        header.cachedReply = "Open [LINK_w9e3t46p1z] to confirm."
         header.keepValues(adding: PrivacyValues([code, link, spare]), patterns: try MessageHeader.storedPatterns())
         #expect(header.storedPrivacyValues == PrivacyValues([code, link]))
         header.cachedReply = "Confirmed."

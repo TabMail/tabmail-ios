@@ -13,7 +13,7 @@ import GRDB
 @Suite("NSE staging keeps the stored summary's hidden-value entries", .serialized)
 struct NSEStoredSummaryValuesTests {
     static let code = PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")
-    static let link = PrivacyValue(kind: "LINK", id: "w9e3tu6p1z", value: "https://example.com/s/Hq72Lm?t=4kT9")
+    static let link = PrivacyValue(kind: "LINK", id: "w9e3t46p1z", value: "https://example.com/s/Hq72Lm?t=4kT9")
 
     private static func metadata(_ messageId: String) -> NSEMessageMetadata {
         NSEMessageMetadata(
@@ -68,7 +68,7 @@ struct NSEStoredSummaryValuesTests {
             to: "acc1@example.com", date: Date(), snippet: "s", folderId: "acc1:INBOX", accountId: "acc1",
             folderPath: "INBOX", isInInbox: true)
         header.rfc822MessageId = meta.rfc822MessageId
-        header.cachedReply = "Open [LINK_w9e3tu6p1z example.com]."
+        header.cachedReply = "Open [LINK_w9e3t46p1z example.com]."
         header.privacyValues = PrivacyValues([Self.link]).json
         let original = header
         try await pool.write { db in
@@ -91,7 +91,7 @@ struct NSEStoredSummaryValuesTests {
         let both = PrivacyValues([Self.code, Self.link])
         let after = try #require(try await pool.read { try MessageHeader.fetchOne($0, key: original.id) })
         #expect(after.summaryBlurb == "Your code is [CODE_k3m9q2x7wd].")
-        #expect(after.cachedReply == "Open [LINK_w9e3tu6p1z example.com].")
+        #expect(after.cachedReply == "Open [LINK_w9e3t46p1z example.com].")
         #expect(after.storedPrivacyValues == both)
         let key = try #require(MessageAICache.cacheKey(accountId: "acc1", folderPath: "INBOX", rfc822MessageId: meta.rfc822MessageId))
         let cache = try #require(try await pool.read { try MessageAICache.fetchOne($0, key: key) })
