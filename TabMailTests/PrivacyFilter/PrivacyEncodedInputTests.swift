@@ -131,6 +131,19 @@ import Testing
         #expect(Array(restored.utf16) == Array(split.utf16))
     }
 
+    /// A stored literal and a stored link are never searched for: carrying them leaves no search form in the context.
+    @Test func aStoredLiteralOrLinkHasNoSearchForm() throws {
+        let literal = "[CODE_\(Self.id("CODE", Self.code))]"
+        let literalId = Self.id("TEXT", literal), linkId = Self.id("LINK", Self.url)
+        let text = "It said [TEXT_\(literalId)]; open [LINK_\(linkId) example.com]."
+        let exchange = try Self.exchange()
+        let (texts, _) = try exchange.filter(texts: [Self.stored(text, [
+            PrivacyValue(kind: "TEXT", id: literalId, value: literal), PrivacyValue(kind: "LINK", id: linkId, value: Self.url),
+        ])])
+        #expect(texts == [text])
+        #expect(exchange.context.snapshot.bySpread.isEmpty)
+    }
+
     /// An id made under another key (before the devices converged) is carried as written and restores; a bare repeat
     /// in fresh text takes the current key's id, which restores to the same value.
     @Test func anIdUnderAnotherKeyIsCarriedBesideTheCurrentOne() throws {
