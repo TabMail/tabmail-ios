@@ -35,10 +35,20 @@ struct DebugLogsNoUserTextBehaviourTests {
 
     @Test("A keyword search logs its arguments by count, never the query")
     func searchLogsNoQuery() async throws {
+        // The search reads year shards; one indexed header makes sure one exists,
+        // whatever ran before this test.
+        let hid = "test_debuglog_search:INBOX:1"
+        let record = FTSHeaderRecord(contentKey: ContentKey(rawValue: hid), headerId: hid,
+                                     messageId: "<debuglog1@example.com>", subject: "Quarterly report",
+                                     from: "alice@example.com", to: "bob@example.com",
+                                     dateMs: Int64(Date().timeIntervalSince1970 * 1000))
+        _ = try await SearchIndex.shared.indexHeaders([record])
+
         let marker = Self.marker()
         let log = try await withDebugLog {
             _ = try await SearchIndex.shared.keywordSearch(query: marker)
         }
+        try await SearchIndex.shared.removeMessages(contentKeys: [ContentKey(rawValue: hid)])
         #expect(log.contains("[SearchIndex] FTS-only args="), "the search's own line was not written: \(log)")
         #expect(!log.contains(marker), "the search query reached the log")
     }
