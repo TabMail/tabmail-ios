@@ -106,12 +106,18 @@ final class UserDefaultsBulletStore: BulletStore {
     }
 
     static func encode(_ state: FieldState) -> [String: Any] {
-        [
+        var value: [String: Any] = [
             "head": state.head,
             "tail": state.tail,
             "bullets": state.bullets.map { [$0.section, $0.text, $0.name, $0.n] as [Any] },
             "seen": state.seen,
         ]
+        // Each bullet's privacy entries beside the tuples, as the wire carries them (D13).
+        let rows: [[Any]] = state.bullets.filter { !$0.values.isEmpty }.map { bullet in
+            [bullet.name, bullet.n, bullet.values.entries.map { ["kind": $0.kind, "id": $0.id, "value": $0.value] }] as [Any]
+        }
+        if !rows.isEmpty { value["values"] = rows }
+        return value
     }
 
     static func decode(_ value: [String: Any]) -> FieldState? {
@@ -128,7 +134,8 @@ final class UserDefaultsBulletStore: BulletStore {
             guard let n = BulletJSON.count(raw, least: 0) else { return nil }
             seen[name] = n
         }
-        return FieldState(head: head, tail: tail, bullets: bullets, seen: seen)
+        // Kept before entries existed, or malformed: none.
+        return FieldState(head: head, tail: tail, bullets: BulletJSON.withLabelValues(bullets, value["values"]), seen: seen)
     }
 }
 
