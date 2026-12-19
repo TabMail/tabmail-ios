@@ -318,8 +318,8 @@ enum JSONValue: Sendable, Codable {
     case array([JSONValue])
     case dictionary([String: JSONValue])
     case null
-    /// A stored AI text with its entries (D13). Only `fromAny` makes it, from a `PrivacyEncodedText` in a request's
-    /// variables; decoding never does. It never encodes: the privacy filter turns it into `.string`
+    /// A stored AI text with its entries (D13), put in a request's variables by the code that builds it (directly, or
+    /// by `fromAny` from a `PrivacyEncodedText`); decoding never makes it. It never encodes: the privacy filter turns it into `.string`
     /// (`CompletionsRequest.filtered(by:)`), so a request that skipped the filter sends nothing. A switch over this type
     /// handles it on its own, never as its text: read as plain, its tokens would go out unmarked.
     case encoded(PrivacyEncodedText)

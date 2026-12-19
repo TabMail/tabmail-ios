@@ -16,6 +16,7 @@ extension AIService {
         from: String,
         summaryBlurb: String?,
         summaryTodos: String?,
+        summaryValues: PrivacyValues,
         originalAction: String,
         userManualTag: String,
         actionCapture: PromptCapture,
@@ -65,8 +66,9 @@ extension AIService {
         let vars: [String: JSONValue] = [
             "subject": .string(subject),
             "from_sender": .string(from),
-            "summary_blurb": .string(blurb),
-            "todos": .string(summaryTodos ?? ""),
+            // The stored summary in its stored form (D13): its tokens carried with their entries.
+            "summary_blurb": .encoded(PrivacyEncodedText(text: blurb, values: summaryValues)),
+            "todos": .encoded(PrivacyEncodedText(text: summaryTodos ?? "", values: summaryValues)),
             "original_agent_action": .string(originalAction),
             "original_user_action_prompt": .string(""),  // TB stores write-once per message; iOS not yet tracked
             "user_manual_tag": .string(userManualTag),

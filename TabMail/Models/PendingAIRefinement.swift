@@ -39,6 +39,9 @@ struct ActionRefineSnapshot: Codable, Sendable {
     /// The email's content key, minted at the gesture: the drain reads the email's body under it as a scan source for
     /// the privacy filter.
     var contentKey: String? = nil
+    /// The email's `privacyValues` at the gesture: the entries for the tokens its stored summary holds (D13). The drain
+    /// sends the summary with them, so the tokens are carried. Nil in a snapshot queued before it was kept.
+    var privacyValues: String? = nil
 
     /// Dedup key for the `pendingAIRefinement` PK.
     /// Collapses re-teaches of the same (message, tag) into one row via UPSERT.
@@ -69,7 +72,8 @@ extension ActionRefineSnapshot {
             userManualTag: userManualTag,
             contentKey: ContentKey.forHeader(
                 accountId: message.accountId, folderPath: message.folderPath, providerMessageId: message.messageId,
-                rfc822MessageId: message.rfc822MessageId, space: space).rawValue
+                rfc822MessageId: message.rfc822MessageId, space: space).rawValue,
+            privacyValues: message.privacyValues
         )
     }
 }

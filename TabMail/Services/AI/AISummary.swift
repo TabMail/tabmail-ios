@@ -34,11 +34,6 @@ struct SummaryResult: Sendable {
         self.values = values
     }
 
-    /// The blurb as a request sends it again: its tokens go out as they are and come back restorable.
-    var requestBlurb: PrivacyRequestText? {
-        blurb.map { .encoded(PrivacyEncodedText(text: $0, values: values)) }
-    }
-
     static let empty = SummaryResult(blurb: nil, todos: nil, reminderDate: nil, reminderTime: nil, reminderContent: nil, textMessage: nil)
 }
 
