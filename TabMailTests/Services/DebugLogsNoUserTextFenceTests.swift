@@ -43,6 +43,7 @@ struct DebugLogsNoUserTextFenceTests {
         "TabMail/Services/Search/",
         "TabMail/Providers/",
         "TabMail/Views/",
+        "TabMail/ViewModels/",
     ]
     static let scopeFiles: Set<String> = [
         "TabMail/Services/BackendClient.swift",
@@ -71,6 +72,9 @@ struct DebugLogsNoUserTextFenceTests {
         "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName", "fromAddress",
         "head", "removedLine", "args",
         "processed", "replyText", "newSubject", "newBody", "editHistoryJSON", "html", "chunk", "bodyTag",
+        // A thread id without the provider's own id is built from the subject
+        // (`ThreadUtils.computeSubjectThreadId`), so thread ids count as text.
+        "threadId", "computedThreadId", "tid", "ctid",
     ]
 
     /// Script variables that hold page text: the quote detector's text and lines.
@@ -80,9 +84,10 @@ struct DebugLogsNoUserTextFenceTests {
     static let binding = try! NSRegularExpression(
         pattern: #"\b(?:let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*([^\n]+)"#)
 
-    /// An interpolation whose name says it is an id is not text.
+    /// An interpolation whose name says it is an id is not text; a thread id is
+    /// (see `textNames`).
     static let idName = try! NSRegularExpression(
-        pattern: #"^(?:\w*(?:Id|ID|Ids|IDs|Uid|UID|Sid)|id|ids|uid|uuid|sid|identifier|compoundKey|contentKey|oldKey|newKey)$"#)
+        pattern: #"^(?!(?:\w*[tT]hreadId|tid|ctid)$)(?:\w*(?:Id|ID|Ids|IDs|Uid|UID|Sid)|id|ids|uid|uuid|sid|rid|identifier|compoundKey|contentKey|oldKey|newKey)$"#)
 
     /// The parts of an expression reduced to a length, a count, an emptiness or
     /// a nil check. Only these parts are set aside: what is left must hold no
@@ -120,6 +125,8 @@ struct DebugLogsNoUserTextFenceTests {
          "the inbox's title: a folder or account name"),
         ("TabMail/Views/Account/PlanPickerView.swift", "verify-purchase returned",
          "the backend's error reply to a purchase check: server text, no mail or chat"),
+        ("TabMail/Providers/GmailProvider.swift", "saveDraft REQUEST:",
+         "`draft.threadId` here is Gmail's own thread id, never a subject-built one"),
     ]
 
     struct Finding: CustomStringConvertible {
@@ -518,6 +525,7 @@ struct DebugLogsNoUserTextFenceTests {
         #"BackgroundSyncLogger.logDebug("[X] tail=\(jsonStr.suffix(500))")"#,
         #"BackgroundSyncLogger.logDebug("[X] related_cc=\(relatedCc.isEmpty ? "(empty)" : relatedCc)")"#,
         #"BackgroundSyncLogger.logDebug("[X] fromAddress=\(fromAddress)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] threadId=\(msg.threadId ?? "nil") ctid=\(r.computedThreadId)")"#,
         #"BackgroundSyncLogger.logDebug("[X] \(subject.count > 0 ? subject : "none")")"#,
         "let opening = String(text.prefix(80))\nBackgroundSyncLogger.logDebug(\"[X] head=\\(opening)\")",
         "let line = reply.trimmingCharacters(in: .whitespaces)\nBackgroundSyncLogger.logDebug(\"[X] \\(line)\")",
@@ -561,6 +569,7 @@ struct DebugLogsNoUserTextFenceTests {
         "let limit = Int(desc.prefix(while: \\.isNumber))\nBackgroundSyncLogger.logDebug(\"[X] \\(limit)\")",
         "let n = subject.count\nBackgroundSyncLogger.logDebug(\"[X] \\(n)\")",
         #"BackgroundSyncLogger.logDebug("[X] attachments=\(content.attachmentCount)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] adopt id=\(rid.prefix(40)) threadIdLen=\(msg.computedThreadId.count)")"#,
         #"BackgroundSyncLogger.logDebug("[X] raw=\((messagePayload["raw"] as? String)?.count ?? 0) n=\(contact.givenName.count + contact.familyName.count)")"#,
         #"BackgroundSyncLogger.logDebug("[X] subjectLen=\((newSubject?.count).map(String.init) ?? "nil")")"#,
         "_log('[X] len=' + (el.innerText || '').length + ' html=' + body.innerHTML.length);",
