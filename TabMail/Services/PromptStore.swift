@@ -15,6 +15,36 @@ struct PromptHistoryEntry: Codable, Identifiable, Hashable {
     let action: String
     let kb: String
     let templatesJSON: String // JSON-encoded [ReplyTemplate]
+    /// The entries of each bullet field's ids when the entry was recorded (the fields are stored AI text), keyed by the
+    /// field's name; none on an entry recorded before entries were kept, which then restores and shows its ids as written.
+    var privacyValues: [String: String]? = nil
+
+    /// `field`'s text as recorded, with the entries of its ids.
+    func stored(_ field: BulletField) -> PrivacyEncodedText {
+        let text: String
+        switch field {
+        case .kb: text = kb
+        case .composition: text = composition
+        case .action: text = action
+        }
+        return PrivacyEncodedText(text: text, values: PrivacyValues(json: privacyValues?[field.rawValue]))
+    }
+
+    /// `field`'s text as a person reads it: each id with an entry decoded to its value.
+    func shown(_ field: BulletField) -> String {
+        let stored = stored(field)
+        return PrivacyStoredText.decode(stored.text, values: stored.values)
+    }
+
+    /// The entries of every bullet field's stored state, for a new entry recorded now.
+    static func currentValues(defaults: UserDefaults) -> [String: String] {
+        var byField: [String: String] = [:]
+        for field in BulletField.allCases {
+            let values = UserDefaultsBulletStore.readState(field, defaults: defaults).map { Bullets.fieldValues($0.bullets) } ?? .empty
+            if let json = values.json { byField[field.rawValue] = json }
+        }
+        return byField
+    }
 
     var date: Date {
         Date.fromISO8601(timestamp) ?? .distantPast
@@ -1027,7 +1057,8 @@ final class PromptStore {
             composition: defaults.string(forKey: Keys.composition) ?? "",
             action: defaults.string(forKey: Keys.action) ?? "",
             kb: defaults.string(forKey: Keys.kb) ?? "",
-            templatesJSON: templatesStr
+            templatesJSON: templatesStr,
+            privacyValues: PromptHistoryEntry.currentValues(defaults: defaults)
         )
 
         var history = loadHistory()
@@ -1059,7 +1090,7 @@ final class PromptStore {
         // DS-COUNTER: an accepted restore renews the counter even when it changes no bullet text (the
         // commit renews it only when something was committed), so an AI write read before it is refused.
         semaphore.renewCounter()
-        bullets.restore([.composition: entry.composition, .action: entry.action, .kb: entry.kb])
+        bullets.restore(Dictionary(uniqueKeysWithValues: BulletField.allCases.map { ($0, entry.stored($0)) }))
         applySyncedTemplates(entry.decodedTemplates)
         DeviceSyncService.shared.debouncedBroadcast(fields: [.templates])
     }

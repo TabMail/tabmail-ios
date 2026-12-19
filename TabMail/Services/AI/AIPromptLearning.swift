@@ -113,7 +113,8 @@ extension AIService {
             BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: parsed patch (len=\(patchText.count))")
 
             // Apply the patch to current user_action.md
-            guard let updated = ActionPatchApplier.applyActionPatch(content: currentUserActionMd, patchText: patchText) else {
+            guard let updated = ActionPatchApplier.applyActionPatch(
+                content: currentUserActionMd, patchText: patchText, values: actionCapture.values.merging(answer.values)) else {
                 BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: FAIL patch application failed")
                 return
             }
@@ -287,7 +288,8 @@ extension AIService {
             }
 
             // Apply the patch
-            guard let updated = ActionPatchApplier.applyActionPatch(content: currentUserActionMd, patchText: patchText) else {
+            guard let updated = ActionPatchApplier.applyActionPatch(
+                content: currentUserActionMd, patchText: patchText, values: actionCapture.values.merging(answer.values)) else {
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[AIService] compactActionRules: FAIL patch application failed")
                 }

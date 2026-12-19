@@ -327,15 +327,20 @@ final class PromptBulletSync {
     /// R13: a history entry's texts put back as one captured edit, in the sections this app shows (R6):
     /// labels whose text the entry lacks are deleted, its texts added, the writer name kept.
     @discardableResult
-    func restore(_ texts: [BulletField: String]) -> BulletCommitResult {
+    func restore(_ texts: [BulletField: PrivacyEncodedText]) -> BulletCommitResult {
         var changes: [BulletChange] = []
         for field in BulletField.allCases {
-            guard let text = texts[field] else { continue }
+            guard let stored = texts[field] else { continue }
             let shown = Bullets.displayedSections(field)
             guard let captured = engine.capture(field, sections: shown).captured else {
                 return BulletCommitResult(outcome: .unsaved, fields: [])
             }
-            let result = Bullets.parse(field, text).bullets.filter { item in shown.contains { Bullets.same($0, item.section) } }
+            // Each restored bullet takes the field's entries; the commit keeps those of the ids its text holds.
+            let result = Bullets.parse(field, stored.text).bullets.filter { item in shown.contains { Bullets.same($0, item.section) } }.map { item in
+                var kept = item
+                kept.values = stored.values
+                return kept
+            }
             changes.append(BulletChange(field: field, captured: captured, result: result, skeleton: nil))
         }
         return commit(engine.commitCapture(changes))

@@ -967,7 +967,8 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
             composition: store.rawComposition,
             action: store.rawAction,
             kb: store.rawKB,
-            templatesJSON: templatesStr
+            templatesJSON: templatesStr,
+            privacyValues: PromptHistoryEntry.currentValues(defaults: .standard)
         )
         var history = try access.loadHistory()
         history.append(entry)

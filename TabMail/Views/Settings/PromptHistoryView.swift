@@ -90,7 +90,8 @@ struct PromptHistoryView: View {
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
                 return (try? String(data: encoder.encode(store.templates), encoding: .utf8)) ?? "[]"
-            }()
+            }(),
+            privacyValues: PromptHistoryEntry.currentValues(defaults: .standard)
         )
     }
 }
@@ -193,8 +194,8 @@ private struct PromptHistoryDetailView: View {
                     field: "composition",
                     label: "Composition",
                     icon: "pencil.line",
-                    beforeText: entry.composition,
-                    afterText: afterState.composition
+                    beforeText: entry.shown(.composition),
+                    afterText: afterState.shown(.composition)
                 )
             }
 
@@ -203,8 +204,8 @@ private struct PromptHistoryDetailView: View {
                     field: "action",
                     label: "Action Rules",
                     icon: "tag",
-                    beforeText: entry.action,
-                    afterText: afterState.action
+                    beforeText: entry.shown(.action),
+                    afterText: afterState.shown(.action)
                 )
             }
 
@@ -213,8 +214,8 @@ private struct PromptHistoryDetailView: View {
                     field: "kb",
                     label: "Knowledge Base",
                     icon: "book",
-                    beforeText: entry.kb,
-                    afterText: afterState.kb
+                    beforeText: entry.shown(.kb),
+                    afterText: afterState.shown(.kb)
                 )
             }
 

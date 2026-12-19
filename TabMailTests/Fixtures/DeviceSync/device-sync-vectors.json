@@ -8782,7 +8782,7 @@
     {
       "id": "values-travel-with-their-bullet",
       "rules": [
-        "D13-VALUES",
+        "DS-VALUES",
         "DS-ADD",
         "DS-SEND"
       ],
@@ -8888,7 +8888,7 @@
     {
       "id": "values-union-on-a-label-both-hold",
       "rules": [
-        "D13-VALUES",
+        "DS-VALUES",
         "DS-MERGE-1",
         "DS-SEND"
       ],
@@ -9048,7 +9048,7 @@
     {
       "id": "values-kept-when-the-incoming-label-has-none",
       "rules": [
-        "D13-VALUES",
+        "DS-VALUES",
         "DS-MERGE-1",
         "DS-SEND"
       ],
@@ -9162,7 +9162,7 @@
     {
       "id": "values-malformed-read-as-none",
       "rules": [
-        "D13-VALUES",
+        "DS-VALUES",
         "DS-VALIDATE"
       ],
       "fields": [
@@ -9240,7 +9240,7 @@
     {
       "id": "values-are-not-part-of-the-parts-agree-check",
       "rules": [
-        "D13-VALUES",
+        "DS-VALUES",
         "DS-CHUNK-APPLY",
         "R5"
       ],
@@ -9370,7 +9370,7 @@
     {
       "id": "values-count-toward-oversize",
       "rules": [
-        "D13-VALUES",
+        "DS-VALUES",
         "DS-OVERSIZE"
       ],
       "fields": [
@@ -9446,7 +9446,7 @@
     {
       "id": "id-without-an-entry-still-travels",
       "rules": [
-        "D13-VALUES",
+        "DS-VALUES",
         "DS-ADD",
         "DS-SEND"
       ],
@@ -9507,7 +9507,7 @@
     {
       "id": "dedup-keeps-both-labels-entries",
       "rules": [
-        "D13-VALUES",
+        "DS-VALUES",
         "DS-DEDUP",
         "DS-MERGE-5"
       ],
@@ -9887,9 +9887,9 @@
     ]
   },
   "probe": {
-    "note": "The AI-cache probe: a device answers a probe for a message from its stored summary and cached reply, and the asking device stores what it receives. Stored AI text travels as stored, its hidden values as keyed ids, with the entries of those ids: a summary's inside the summary (`values`), a reply's beside it (`replyValues`). `stored` is the answering device's record for the message, `answer` what it sends for it (only the fields asked for: those `stored` holds), `kept` the asking device's record after it receives `answer` (its timestamp left out). A case without `stored` is an answer as another app or an older version may send it. Entries are read as D13 reads every `values` field: anything but a list, an entry that is not an object with string `kind`, `id` and `value` (`kind` and `id` not empty), or one id (kind and lower-cased id) given two values makes the whole field no entries ([]); ids are lower-cased; an entry given twice is kept once, at its first place. A text whose ids have no entries is still sent and kept: its ids show as ids.",
+    "note": "The AI-cache probe: a device answers a probe for a message from its stored summary and cached reply, and the asking device stores what it receives. Stored AI text travels as stored, its hidden values as keyed ids, with the entries of those ids: a summary's inside the summary (`values`), a reply's beside it (`replyValues`). `stored` is the answering device's record for the message, `answer` what it sends for it (only the fields asked for: those `stored` holds), `kept` the asking device's record after it receives `answer` (its timestamp left out). A case without `stored` is an answer as another app or an older version may send it. Entries are read as every `values` field is read: anything but a list, an entry that is not an object with string `kind`, `id` and `value` (`kind` and `id` not empty), or one id (kind and lower-cased id) given two values makes the whole field no entries ([]); ids are lower-cased; an entry given twice is kept once, at its first place. A text whose ids have no entries is still sent and kept: its ids show as ids.",
     "rules": [
-      "D13-VALUES"
+      "DS-VALUES"
     ],
     "cases": [
       {
