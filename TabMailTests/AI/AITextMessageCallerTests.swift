@@ -717,14 +717,26 @@ struct AITextMessageCallerTests {
         try await withAIEnabled {
             let fixture = try Fixture()
             let backend = Backend()
-            defer { backend.close(); fixture.close() }
+            let key = ContentKey(rawValue: fixture.header.id)
+            defer {
+                backend.close(); fixture.close()
+                Task { try? await SearchIndex.shared.removeMessages(contentKeys: [key]) }
+            }
             let service = AIService(backendClient: BackendClient(llmSession: backend.http.session), peerProbe: Self.peerWithEntries)
+            // The job reads the email's text from the search index.
+            let h = fixture.header
+            try await SearchIndex.shared.removeMessages(contentKeys: [key])
+            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+                contentKey: key, headerId: h.id, messageId: h.messageId, subject: h.subject,
+                from: "\(h.from) <\(h.fromAddress)>", to: h.to,
+                dateMs: Int64(h.date.timeIntervalSince1970 * 1000))])
+            try await SearchIndex.shared.updateBody(contentKey: key, body: "Can you send the budget?")
 
-            // Each job adopts its own field: the summary job the summary, the reply job the reply.
-            let summaryRetry = await runJob(.summary, fixture, service)
-            let retry = await runJob(.reply, fixture, service)
+            // One whole job, as the drain runs it: its peer check writes the peer's summary and reply together.
+            await ActiveAIQueue().executeWholeJobForTesting(
+                ActiveAIQueue.AIJob(headerId: h.id, accountId: "acc1", jobType: .summary, windowExempt: true),
+                aiService: service)
 
-            #expect(!summaryRetry && !retry)
             #expect(backend.prompts.isEmpty, "control: no model call, the peer's results are stored")
             let row = try fixture.row()
             #expect(row?.summaryBlurb == "Gate code [CODE_k3m9q2x7wd].", "the row keeps the id")

@@ -39,7 +39,7 @@ struct StoredAITextReadFenceTests {
         // Presence, emptiness, a fixed text or a length: no token is read.
         "TabMail/Models/ChatThread.swift": ["oneCopyEach": 2],
         "TabMail/Services/AI/ActiveAIQueue+ChatSummaries.swift": ["enqueueChatSummaries": 1, "restoreSummariesFromCache": 1],
-        "TabMail/Services/AI/ActiveAIQueue.swift": ["summaryDone": 2, "replyDone": 2, "executeJob": 8],
+        "TabMail/Services/AI/ActiveAIQueue.swift": ["summaryDone": 2, "replyDone": 2],
         "TabMail/Services/Account/AccountManagerAI.swift": ["processOpenedMessage": 3, "applyManualTag": 2],
         "TabMail/Services/NSEDataBridge.swift": ["stageKey": 3],
         "TabMail/Views/Chat/ChatReplyField.swift": ["suggestionPhase": 1],
@@ -58,10 +58,9 @@ struct StoredAITextReadFenceTests {
         "TabMail/Services/AI/SentEmailSummary.swift": ["write": 1],
         "TabMail/Views/Chat/AISummariesNotice.swift": ["reportContent": 2],
         "TabMail/Views/Chat/ChatNewThread.swift": ["card": 1],
-        // Device Sync: a peer's summary, and the answer to a peer's probe, travel as restored text until the peer
-        // entries are carried. (`executeJob`'s count above holds its peer path too.)
-        "TabMail/Services/AI/AIService.swift": ["process": 2],
-        "TabMail/Views/RootView.swift": ["body": 12],
+        // Device Sync: the cache answer's coding keys (`.reminderContent` names the wire key, it reads no row); the answer
+        // carries its entries in its `values` and `replyValues`.
+        "TabMail/Services/DeviceSyncService.swift": ["init": 1, "encode": 1],
         // Fixed demo and screenshot text, and a contact suggestion (not AI text).
         "TabMail/Services/Demo/DemoSeed.swift": ["seedMessages": 9],
         "TabMail/App/ScreenshotMode.swift": ["seedIfNeeded": 3],
