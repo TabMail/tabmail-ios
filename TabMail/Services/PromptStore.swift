@@ -697,18 +697,17 @@ final class PromptStore {
     /// A state that can't be read gives the stored text with no entries (its ids then go out as written). Demo-aware:
     /// the demo's overlay, plain, with none.
     nonisolated static func storedSnapshot(_ field: BulletField) -> PrivacyEncodedText {
-        guard DemoModeStore.isDemoActive else { return realSnapshot(field) }
-        let key = UserDefaultsBulletStore.renderedKeys[field] ?? ""
-        return PrivacyEncodedText(text: UserDefaults.standard.string(forKey: storageKey(key)) ?? "", values: .empty)
-    }
-
-    /// `storedSnapshot` of the real field, whatever the mode (the extension's mirror).
-    nonisolated static func realSnapshot(_ field: BulletField) -> PrivacyEncodedText {
         let defaults = UserDefaults.standard
-        if let state = UserDefaultsBulletStore.readState(field, defaults: defaults) {
+        let key = UserDefaultsBulletStore.renderedKeys[field] ?? ""
+        if !DemoModeStore.isDemoActive, let state = UserDefaultsBulletStore.readState(field, defaults: defaults) {
             return PrivacyEncodedText(text: Bullets.render(field, state), values: Bullets.fieldValues(state.bullets))
         }
-        return PrivacyEncodedText(text: defaults.string(forKey: UserDefaultsBulletStore.renderedKeys[field] ?? "") ?? "", values: .empty)
+        return PrivacyEncodedText(text: defaults.string(forKey: storageKey(key)) ?? "", values: .empty)
+    }
+
+    /// The entries of the real field's bullets, whatever the mode (the extension's mirror).
+    nonisolated static func realValues(_ field: BulletField) -> PrivacyValues {
+        UserDefaultsBulletStore.readState(field, defaults: .standard).map { Bullets.fieldValues($0.bullets) } ?? .empty
     }
 
     /// Note: compositionMarkdown() includes template injection and must stay on MainActor.

@@ -318,7 +318,7 @@ final class BulletDevice {
     /// A text read (DS-CAPTURE), its `section` replaced by `texts`, saved: what the AI's KB and rule
     /// edits do with the text they read. A read refused while an upgrade was unsaved saves nothing (R22).
     @discardableResult
-    func commitRead(_ field: BulletField, _ section: String, _ read: (text: String, captured: [Bullet]?), _ texts: [String]) -> BulletCommitResult {
+    func commitRead(_ field: BulletField, _ section: String, _ read: (text: String, values: PrivacyValues, captured: [Bullet]?), _ texts: [String]) -> BulletCommitResult {
         guard let captured = read.captured else { return BulletCommitResult(outcome: .unsaved, fields: []) }
         let parsed = Bullets.parse(field, read.text)
         let others = parsed.bullets.filter { !Bullets.same($0.section, section) }

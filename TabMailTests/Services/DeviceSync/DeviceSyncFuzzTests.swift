@@ -87,7 +87,7 @@ private final class Fuzz {
     private var cleared = false
     /// Messages whose `seen` broke DS-SEEN-OUT: kept for the test, as a throw would land in the sender.
     private(set) var violations: [String] = []
-    private var reads: [String: (field: BulletField, section: String, read: (text: String, captured: [Bullet]?))] = [:]
+    private var reads: [String: (field: BulletField, section: String, read: (text: String, values: PrivacyValues, captured: [Bullet]?))] = [:]
     private var backups: [String: DeviceDefaults] = [:]
     private var stores: [DeviceDefaults] = []
     private var unique = 0

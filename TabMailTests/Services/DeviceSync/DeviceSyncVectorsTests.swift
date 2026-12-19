@@ -82,7 +82,7 @@ private final class ScenarioRun {
     var devices: [String: BulletDevice] = [:]
     var stores: [DeviceDefaults] = []
     var backups: [String: DeviceDefaults] = [:]
-    var captures: [String: (device: BulletDevice, field: BulletField, section: String, read: (text: String, captured: [Bullet]?))] = [:]
+    var captures: [String: (device: BulletDevice, field: BulletField, section: String, read: (text: String, values: PrivacyValues, captured: [Bullet]?))] = [:]
     let specs: [String: (index: Int, spec: [String: Any])]
     /// The step running, for the expectations' messages.
     var at = ""
