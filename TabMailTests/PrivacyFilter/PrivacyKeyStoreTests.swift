@@ -23,6 +23,29 @@ struct PrivacyKeyStoreTests {
         #expect(store.load(userId: "user-a") == nil)
     }
 
+    /// The key a request uses: in demo mode the process key, signed in or not, with nothing stored; otherwise the
+    /// account's, made by the app and only read by the extension; no account is `noKey`.
+    @Test func aRequestUsesTheDemoKeyInDemoModeAndTheAccountsKeyOtherwise() throws {
+        let store = Self.store()
+        defer { store.delete(userId: "user-a") }
+        let demoKey = PrivacyKeyStore.processKey
+        #expect(try PrivacyKeyStore.resolve(userId: nil, isExtension: false, demo: true, store: store) == demoKey)
+        #expect(try PrivacyKeyStore.resolve(userId: "user-a", isExtension: false, demo: true, store: store) == demoKey)
+        #expect(store.load(userId: "user-a") == nil)
+
+        #expect(throws: PrivacyFilterError.noKey) {
+            _ = try PrivacyKeyStore.resolve(userId: nil, isExtension: false, demo: false, store: store)
+        }
+        #expect(throws: PrivacyFilterError.noKey) {
+            _ = try PrivacyKeyStore.resolve(userId: "user-a", isExtension: true, demo: false, store: store)
+        }
+        #expect(store.load(userId: "user-a") == nil)
+        let made = try PrivacyKeyStore.resolve(userId: "user-a", isExtension: false, demo: false, store: store)
+        #expect(made != demoKey)
+        #expect(store.load(userId: "user-a")?.privacyKey == made)
+        #expect(try PrivacyKeyStore.resolve(userId: "user-a", isExtension: true, demo: false, store: store) == made)
+    }
+
     /// The app makes an account's key once and reads the same key after; the extension reads that key; another account
     /// has a key of its own.
     @Test func aKeyIsMadeOnceAndReadByBothProcesses() throws {

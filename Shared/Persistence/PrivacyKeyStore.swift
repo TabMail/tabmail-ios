@@ -4,6 +4,7 @@
 
 import Foundation
 import Security
+import Synchronization
 
 /// Each TabMail account's privacy key (`PrivacyKey`), in the Keychain the app and the notification extension share,
 /// stored under the account id. The app creates it; the extension only reads it, so an extension that finds none
@@ -24,15 +25,25 @@ struct PrivacyKeyStore: Sendable {
     let service: String
     static let accessGroup = BodyAssetConfig.appGroup
 
-    /// The signed-in account's key. In the app a missing key is made here, once, and stored; the extension never
-    /// makes one. No session, or a key that cannot be read or stored, is `noKey`. The unit-test host signs nobody in:
-    /// there every request uses one random key made for the process and never stored (`unitTestHostKey`).
+    /// The signed-in account's key (`resolve`). The unit-test host signs nobody in: there every request uses the
+    /// process key.
     static func current() throws -> PrivacyKey {
-        if isUnitTestHost { return unitTestHostKey }
+        if isUnitTestHost { return processKey }
         let userId = TabMailSessionStore.shared.loadActiveSession()
             .flatMap { try? JSONDecoder().decode(TabMailSession.self, from: $0.data) }?.userId
-        return try shared.key(userId: userId, creating: !isExtension)
+        return try resolve(userId: userId, isExtension: isExtension, demo: demoActive.withLock { $0 }, store: shared)
     }
+
+    /// The key a request uses. In demo mode, signed in or not, the process key: a demo stores nothing it would need
+    /// later and syncs no key, so its key is never stored. Otherwise the account's: in the app a missing key is made,
+    /// once, and stored; the extension never makes one. No account, or a key that cannot be read or stored, is `noKey`.
+    static func resolve(userId: String?, isExtension: Bool, demo: Bool, store: PrivacyKeyStore) throws -> PrivacyKey {
+        if demo { return processKey }
+        return try store.key(userId: userId, creating: !isExtension)
+    }
+
+    /// Whether demo mode is on: set only by the app's demo mode state (`DemoModeStore.isActive`), read by `current`.
+    static let demoActive = Mutex(false)
 
     /// `userId`'s key, made and stored first when `creating` and it has none. No account, or no key to read, is `noKey`.
     func key(userId: String?, creating: Bool) throws -> PrivacyKey {
@@ -44,8 +55,8 @@ struct PrivacyKeyStore: Sendable {
 
     /// Whether this process is the unit-test host, as `NetworkMonitor` and `ReminderBuilder` tell it.
     static var isUnitTestHost: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
-    /// The unit-test host's key: random for each process, never stored.
-    static let unitTestHostKey = PrivacyKey.generate()
+    /// The key of the unit-test host and of demo mode: random for each process, never stored.
+    static let processKey = PrivacyKey.generate()
 
     /// Whether this process is an app extension (the notification extension), which only reads keys.
     static var isExtension: Bool { Bundle.main.bundleURL.pathExtension == "appex" }

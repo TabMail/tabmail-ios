@@ -94,6 +94,20 @@ struct DemoModeStoreTests {
         DemoModeStore.shared._resetForTests()
     }
 
+    @Test("The privacy key's demo flag follows demo mode")
+    func privacyKeyDemoFlagFollowsDemoMode() {
+        DemoModeStore.shared._resetForTests()
+        defer { DemoModeStore.shared._resetForTests() }
+        let before = PrivacyKeyStore.demoActive.withLock { $0 }
+        DemoModeStore.shared.isActive = true
+        let during = PrivacyKeyStore.demoActive.withLock { $0 }
+        DemoModeStore.shared.isActive = false
+        let after = PrivacyKeyStore.demoActive.withLock { $0 }
+        #expect(before == false)
+        #expect(during == true)
+        #expect(after == false)
+    }
+
     // MARK: - Chat turn admission (#231)
 
     /// A demo turn is admitted only while the demo run it was started in still
