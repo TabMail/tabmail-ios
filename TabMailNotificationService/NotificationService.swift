@@ -676,7 +676,7 @@ final class NotificationService: UNNotificationServiceExtension {
                     senderName: msg.senderName,
                     senderEmail: msg.senderEmail,
                     subject: msg.subject,
-                    summaryBlurb: peerHit.summaryBlurb,
+                    summaryBlurb: peerHit.shown(peerHit.summaryBlurb),
                     actionTag: peerHit.actionTag
                 ),
                 accountId: accountId, messageId: msg.messageId,
@@ -697,8 +697,12 @@ final class NotificationService: UNNotificationServiceExtension {
                 _ = NSEStagingDB.persistProcessedMessage(
                     db: db, accountId: accountId, accountEmail: accountEmail, provider: provider,
                     message: msg, renderedBody: rendered,
+                    // The peer's texts as it stored them, with their entries: staged exactly as this
+                    // extension stages its own summary (stored text plus `privacyValues`).
                     summaryBlurb: peerHit.summaryBlurb, summaryTodos: peerHit.summaryTodos,
-                    actionTag: peerHit.actionTag, reminderDate: nil, reminderTime: nil, reminderContent: nil,
+                    actionTag: peerHit.actionTag, reminderDate: peerHit.reminderDate,
+                    reminderTime: peerHit.reminderTime, reminderContent: peerHit.reminderContent,
+                    privacyValues: peerHit.values.json,
                     historyId: info["historyId"], aiCompleted: peerHit.summaryBlurb != nil && peerHit.actionTag != nil,
                     notified: active)
             }
