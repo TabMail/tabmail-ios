@@ -158,6 +158,8 @@ struct PrivacyRestoreTests {
         #expect(restore.trimCutToken("Code [CODE_h3", carried: []) == "Code [CODE_h3")
         #expect(restore.trimCutToken("Code [CODE_h3", carried: [Self.code]) == "Code ")
         #expect(restore.trimCutToken("Code [CODE_k2", carried: [Self.code]) == "Code [CODE_k2")
+        // A model may write an id's letters in upper case: the cut start is still the carried token's.
+        #expect(restore.trimCutToken("Code [CODE_H3", carried: [Self.code]) == "Code ")
         #expect(restore.trimCutToken("Code \(Self.code.text)", carried: [Self.code]) == "Code \(Self.code.text)")
         #expect(restore.trimCutToken("Code \(Self.code.text), again [CODE_h3", carried: [Self.code]) == "Code \(Self.code.text), again ")
     }

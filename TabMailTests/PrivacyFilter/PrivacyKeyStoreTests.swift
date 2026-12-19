@@ -7,7 +7,7 @@ import Testing
 @testable import TabMail
 
 /// The account key's store, on a Keychain service of the test's own so the app's key is never touched.
-@Suite(.serialized)
+@Suite(.serialized, .processGlobalState)
 struct PrivacyKeyStoreTests {
     static func store() -> PrivacyKeyStore {
         PrivacyKeyStore(service: "ai.tabmail.ios.privacy-key.tests-\(UUID().uuidString)")
@@ -44,6 +44,30 @@ struct PrivacyKeyStoreTests {
         #expect(made != demoKey)
         #expect(store.load(userId: "user-a")?.privacyKey == made)
         #expect(try PrivacyKeyStore.resolve(userId: "user-a", isExtension: true, demo: false, store: store) == made)
+    }
+
+    /// The key for a stored session: its account's key, made in the app and only read by the extension; no session, or
+    /// one that cannot be read, is no account; demo mode (the flag demo mode sets) uses the process key.
+    @Test func theStoredSessionsAccountAndDemoModePickTheKey() throws {
+        let store = Self.store()
+        defer { store.delete(userId: "user-a") }
+        let session = Data(#"{"access_token":"a","refresh_token":"r","expires_at":0,"user":{"id":"user-a","email":"a@example.com"}}"#.utf8)
+
+        #expect(throws: PrivacyFilterError.noKey) { _ = try PrivacyKeyStore.current(session: nil, isExtension: false, store: store) }
+        #expect(throws: PrivacyFilterError.noKey) {
+            _ = try PrivacyKeyStore.current(session: Data("{}".utf8), isExtension: false, store: store)
+        }
+        #expect(throws: PrivacyFilterError.noKey) { _ = try PrivacyKeyStore.current(session: session, isExtension: true, store: store) }
+        let made = try PrivacyKeyStore.current(session: session, isExtension: false, store: store)
+        let stored = store.load(userId: "user-a")?.privacyKey
+        #expect(stored == made)
+        #expect(try PrivacyKeyStore.current(session: session, isExtension: true, store: store) == made)
+
+        PrivacyKeyStore.demoActive.withLock { $0 = true }
+        defer { PrivacyKeyStore.demoActive.withLock { $0 = false } }
+        let demoKey = PrivacyKeyStore.processKey
+        #expect(try PrivacyKeyStore.current(session: nil, isExtension: false, store: store) == demoKey)
+        #expect(try PrivacyKeyStore.current(session: session, isExtension: false, store: store) == demoKey)
     }
 
     /// The app makes an account's key once and reads the same key after; the extension reads that key; another account

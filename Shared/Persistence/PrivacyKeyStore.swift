@@ -29,9 +29,14 @@ struct PrivacyKeyStore: Sendable {
     /// process key.
     static func current() throws -> PrivacyKey {
         if isUnitTestHost { return processKey }
-        let userId = TabMailSessionStore.shared.loadActiveSession()
-            .flatMap { try? JSONDecoder().decode(TabMailSession.self, from: $0.data) }?.userId
-        return try resolve(userId: userId, isExtension: isExtension, demo: demoActive.withLock { $0 }, store: shared)
+        return try current(session: TabMailSessionStore.shared.loadActiveSession()?.data, isExtension: isExtension, store: shared)
+    }
+
+    /// The key for the stored session `session` (a `TabMailSession`'s JSON; nil or unreadable is no account), in demo
+    /// mode as `demoActive` says now.
+    static func current(session: Data?, isExtension: Bool, store: PrivacyKeyStore) throws -> PrivacyKey {
+        let userId = session.flatMap { try? JSONDecoder().decode(TabMailSession.self, from: $0) }?.userId
+        return try resolve(userId: userId, isExtension: isExtension, demo: demoActive.withLock { $0 }, store: store)
     }
 
     /// The key a request uses. In demo mode, signed in or not, the process key: a demo stores nothing it would need
