@@ -18,6 +18,13 @@ struct NSEAICacheProbeAnswerTests {
     nonisolated static let probeIDs: [String] = DeviceSyncSharedFiles.probeCases.map { $0["id"] as! String }
     static let key = "acc1:INBOX:m1@example.com"
 
+    private static func staged(_ queue: DatabaseQueue, id: String) throws -> NSEDataBridge.StagedMessage {
+        let row = try #require(try queue.read { db in
+            try Row.fetchOne(db, sql: "SELECT * FROM nse_processed_message WHERE id = ?", arguments: [id])
+        })
+        return NSEDataBridge.StagedMessage(row: row)
+    }
+
     private static func body(_ answer: Any) throws -> Data {
         try JSONSerialization.data(withJSONObject: ["results": [key: answer]])
     }
@@ -185,10 +192,7 @@ struct NSEAICacheProbeAnswerTests {
             #expect(banner == "Your code is 482913.")
         }
         #expect(!banner.contains("[CODE_"))
-        let row = try #require(try queue.read { db in
-            try Row.fetchOne(db, sql: "SELECT * FROM nse_processed_message WHERE id = ?", arguments: ["\(accountId):synthetic-message"])
-        })
-        let staged = NSEDataBridge.StagedMessage(row: row)
+        let staged = try Self.staged(queue, id: "\(accountId):synthetic-message")
         #expect(staged.summaryBlurb == "Your code is [CODE_k3m9q2x7wd].")
         #expect(staged.summaryTodos == "- Enter [CODE_k3m9q2x7wd]")
         #expect(staged.reminderContent == (withReminder ? "Enter [CODE_k3m9q2x7wd] by then." : nil))
