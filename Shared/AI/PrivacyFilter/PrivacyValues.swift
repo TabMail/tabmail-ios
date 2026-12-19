@@ -27,18 +27,29 @@ struct PrivacyValues: Equatable, Sendable {
         entries = byId.values.sorted { $0.id < $1.id }
     }
 
-    /// The stored JSON read back. Malformed JSON, or any element that is not an object with a string `kind`, `id` and
-    /// `value`, reads as no entry, never an error: a text whose entries are gone shows its ids as ids.
+    /// The stored JSON read back, by the rule every app reads it with. Anything malformed (not an array, or any element
+    /// that is not an object with a string `kind`, `id` and `value`), or one id given two different entries, reads as
+    /// no entries, never an error: a text whose entries are gone shows its ids as ids. A repeated entry is kept once.
     init(json: String?) {
         guard let json, let array = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any] else {
             self = .empty
             return
         }
-        self.init(array.compactMap { element in
+        var byId: [String: PrivacyValue] = [:]
+        for element in array {
             guard let object = element as? [String: Any], let kind = object["kind"] as? String,
-                  let id = object["id"] as? String, let value = object["value"] as? String else { return nil }
-            return PrivacyValue(kind: kind, id: id, value: value)
-        })
+                  let id = object["id"] as? String, let value = object["value"] as? String else {
+                self = .empty
+                return
+            }
+            let entry = PrivacyValue(kind: kind, id: id, value: value)
+            if let held = byId[id], held != entry {
+                self = .empty
+                return
+            }
+            byId[id] = entry
+        }
+        self.init(byId.values)
     }
 
     var isEmpty: Bool { entries.isEmpty }

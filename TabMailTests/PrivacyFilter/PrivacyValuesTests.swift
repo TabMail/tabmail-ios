@@ -31,10 +31,15 @@ struct PrivacyValuesTests {
         #expect(PrivacyValues(json: values.json) == values)
     }
 
-    /// No entries store nothing (the column stays NULL), and anything malformed reads as no entry, never an error.
+    /// No entries store nothing (the column stays NULL), and anything malformed reads as no entry, never an error: a
+    /// malformed element empties the whole field, as does one id given two different entries.
     @Test(arguments: [
         nil, "", "not json", "{}", #"{"kind":"CODE"}"#, "[]", "[1, null, \"x\"]",
         #"[{"kind":"CODE","id":"a000000000"}]"#, #"[{"kind":"CODE","id":7,"value":"482193"}]"#,
+        #"[{"kind":"CODE","id":"a000000000","value":"482193"}, {"kind":1}]"#,
+        #"[{"kind":"CODE","id":"a000000000","value":"482193"}, null]"#,
+        #"[{"kind":"CODE","id":"a000000000","value":"482193"}, {"kind":"CODE","id":"a000000000","value":"615028"}]"#,
+        #"[{"kind":"CODE","id":"a000000000","value":"482193"}, {"kind":"PHONE","id":"a000000000","value":"482193"}]"#,
     ] as [String?])
     func malformedOrEmptyReadsAsNoEntry(json: String?) {
         let values = PrivacyValues(json: json)
@@ -42,10 +47,11 @@ struct PrivacyValuesTests {
         #expect(values.json == nil)
     }
 
-    /// A well-formed entry among malformed ones is kept, with only its three fields.
-    @Test func wellFormedEntriesAmongMalformedOnesAreKept() {
-        let values = PrivacyValues(json: #"[{"kind":"CODE","id":"a000000000","value":"482193","extra":1}, {"kind":1}, null]"#)
-        #expect(values.entries == [PrivacyValue(kind: "CODE", id: "a000000000", value: "482193")])
+    /// Well-formed entries are kept with only their three fields, and an entry given twice is kept once.
+    @Test func wellFormedEntriesAreReadAndARepeatIsKeptOnce() {
+        let values = PrivacyValues(json: #"[{"kind":"CODE","id":"a000000000","value":"482193","extra":1}, {"kind":"CODE","id":"a000000000","value":"482193"}, {"kind":"CODE","id":"c000000000","value":"730461"}]"#)
+        #expect(values.entries == [PrivacyValue(kind: "CODE", id: "a000000000", value: "482193"),
+                                   PrivacyValue(kind: "CODE", id: "c000000000", value: "730461")])
     }
 
     /// Merging keeps both texts' entries; an id both hold keeps the receiver's.
