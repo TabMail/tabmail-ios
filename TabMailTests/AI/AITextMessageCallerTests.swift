@@ -694,6 +694,75 @@ struct AITextMessageCallerTests {
         }
     }
 
+    /// Another device's summary and reply holding a hidden value as its id, each with its entry (stored AI text).
+    static let peerCode = PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "731904")
+    static let peerWithEntries: AIService.PeerProbe = { keys in
+        Dictionary(uniqueKeysWithValues: keys.map { key in
+            (key, AICacheResult(
+                summary: AICacheSummary(blurb: "Gate code [CODE_k3m9q2x7wd].", todos: nil, detailed: nil,
+                                        reminderDate: nil, reminderTime: nil, reminderContent: nil,
+                                        values: PrivacyValues([AITextMessageCallerTests.peerCode])),
+                action: "reply", reply: "Use [CODE_k3m9q2x7wd] at the gate.",
+                replyValues: PrivacyValues([AITextMessageCallerTests.peerCode])))
+        })
+    }
+
+    /// `text` as a person reads it, with the entries the row keeps.
+    private static func shown(_ text: String?, _ json: String?) -> String? {
+        text.map { PrivacyStoredText.decode($0, values: PrivacyValues(json: json)) }
+    }
+
+    @Test("The queue stores another device's summary and reply with their entries: the row and the cache keep the ids, and each reads as the value")
+    func queuePeerResultKeepsEntries() async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture()
+            let backend = Backend()
+            defer { backend.close(); fixture.close() }
+            let service = AIService(backendClient: BackendClient(llmSession: backend.http.session), peerProbe: Self.peerWithEntries)
+
+            let retry = await runJob(.reply, fixture, service)
+
+            #expect(!retry)
+            #expect(backend.prompts.isEmpty, "control: no model call, the peer's results are stored")
+            let row = try fixture.row()
+            #expect(row?.summaryBlurb == "Gate code [CODE_k3m9q2x7wd].", "the row keeps the id")
+            #expect(row?.cachedReply == "Use [CODE_k3m9q2x7wd] at the gate.")
+            #expect(Self.shown(row?.summaryBlurb, row?.privacyValues) == "Gate code 731904.", "the summary reads as the value")
+            #expect(Self.shown(row?.cachedReply, row?.privacyValues) == "Use 731904 at the gate.", "the reply reads as the value")
+            let cache = try fixture.cache()
+            #expect(Self.shown(cache?.summaryBlurb, cache?.privacyValues) == "Gate code 731904.")
+            #expect(Self.shown(cache?.cachedReply, cache?.privacyValues) == "Use 731904 at the gate.")
+        }
+    }
+
+    @Test("Opening an email another device already summarized stores its summary and reply with their entries")
+    func directPathPeerResultKeepsEntries() async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture()
+            let backend = Backend()
+            defer { backend.close(); fixture.close() }
+            let service = AIService(backendClient: BackendClient(llmSession: backend.http.session), peerProbe: Self.peerWithEntries)
+
+            await AccountManager.shared.processMessage(
+                fixture.header, body: try fixture.body, account: fixture.account, target: fixture.target, aiService: service)
+
+            // The direct path runs detached; wait for both writes, bounded.
+            let deadline = Date().addingTimeInterval(20)
+            var row = try fixture.row()
+            while (row?.summaryBlurb == nil || row?.cachedReply == nil), Date() < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+                row = try fixture.row()
+            }
+            #expect(row?.summaryBlurb == "Gate code [CODE_k3m9q2x7wd].", "the row keeps the id")
+            #expect(Self.shown(row?.summaryBlurb, row?.privacyValues) == "Gate code 731904.", "the summary reads as the value")
+            #expect(Self.shown(row?.cachedReply, row?.privacyValues) == "Use 731904 at the gate.", "the reply reads as the value")
+            let cache = try fixture.cache()
+            #expect(Self.shown(cache?.summaryBlurb, cache?.privacyValues) == "Gate code 731904.")
+            #expect(Self.shown(cache?.cachedReply, cache?.privacyValues) == "Use 731904 at the gate.")
+            #expect(backend.prompts.isEmpty)
+        }
+    }
+
     @Test("A queue job that adopts another device's action keeps this device's summary and reply text messages")
     func queuePeerActionKeepsLocalPairs() async throws {
         try await withAIEnabled {
