@@ -56,7 +56,9 @@ struct DynamicIslandChat: View {
     @Binding var isWorking: Bool
     /// Applies an edit's result, or a resend's or rewind's restore, to the draft; awaited under the
     /// compose agent fence, so the draft and the suggestion's write are settled before the next step.
-    var onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?) async -> Void)?
+    /// The last argument is the edit answer's stored form (`InlineEditResult.stored`); nil for a restore or a
+    /// scripted edit, which put back text no answer stands behind.
+    var onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?, PrivacyEncodedText?) async -> Void)?
     var onAgentReply: ((String) -> Void)?
     /// The chat view's reply field (`ChatReplyField`): collapsed, this pill is [mic] [field] [Send]
     /// on the thread's newest email instead of the Chat capsule.
@@ -363,7 +365,7 @@ struct DynamicIslandChat: View {
         isExpanded: Binding<Bool>,
         isInputFocused: Binding<Bool> = .constant(false),
         isWorking: Binding<Bool> = .constant(false),
-        onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?) async -> Void)? = nil,
+        onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?, PrivacyEncodedText?) async -> Void)? = nil,
         onAgentReply: ((String) -> Void)? = nil,
         replyField: ChatReplyField? = nil,
         onFieldSend: ((String) -> Void)? = nil,
@@ -1768,7 +1770,7 @@ struct DynamicIslandChat: View {
         isWorking = true
         Task { @MainActor in
             await TutorialCoordinator.shared.runPracticeReplyEdit { reply in
-                await onDraftUpdate?(nil, reply.body, nil, nil, nil, reply.textMessage, nil)
+                await onDraftUpdate?(nil, reply.body, nil, nil, nil, reply.textMessage, nil, nil)
             }
             isWorking = false
         }
@@ -2064,10 +2066,10 @@ struct DynamicIslandChat: View {
     /// Recipients are not tracked in editHistory: nil keeps the current values. Internal for testability.
     static func restoreDraft(
         _ anchor: InlineEditTurn,
-        through apply: (String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?) async -> Void
+        through apply: (String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?, PrivacyEncodedText?) async -> Void
     ) async {
         await apply(anchor.subjectAtRequest, anchor.bodyAtRequest, nil, nil, nil,
-                    anchor.textMessageAtRequest, anchor.changeCommandAtRequest)
+                    anchor.textMessageAtRequest, anchor.changeCommandAtRequest, nil)
     }
 
     private func sendComposeEdit(_ instruction: String, agentAdmissionAcquired: Bool = false, from anchor: InlineEditTurn? = nil) {
@@ -2189,7 +2191,7 @@ struct DynamicIslandChat: View {
                 guard !Task.isCancelled else { return }
 
                 // Update the draft, awaited: its suggestion write lands while this request is admitted.
-                await onDraftUpdate?(result.subject, result.body, result.toDelta, result.ccDelta, result.bccDelta, result.textMessage, result.changeCommand)
+                await onDraftUpdate?(result.subject, result.body, result.toDelta, result.ccDelta, result.bccDelta, result.textMessage, result.changeCommand, result.stored)
 
                 // Show conversational response as chat bubble
                 let responseText = result.response ?? "Done."

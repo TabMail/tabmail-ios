@@ -1918,10 +1918,10 @@ struct ComposeView: View {
                         skipDraftAutoSave: showingSuggestion,
                         isExpanded: $chatExpanded,
                         isWorking: $aiWorking,
-                        onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta, textMessage, changeCommand in
+                        onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta, textMessage, changeCommand, stored in
                             await applyInlineEdit(
                                 subject: newSubject, body: newBody, toDelta: toDelta, ccDelta: ccDelta, bccDelta: bccDelta,
-                                textMessage: textMessage, changeCommand: changeCommand)
+                                textMessage: textMessage, changeCommand: changeCommand, stored: stored)
                         },
                         onAgentReply: { reply in
                             showAgentToast(reply)
@@ -2533,7 +2533,8 @@ struct ComposeView: View {
         ccDelta: RecipientDelta?,
         bccDelta: RecipientDelta?,
         textMessage: String?,
-        changeCommand: String?
+        changeCommand: String?,
+        stored: PrivacyEncodedText?
     ) async {
         func desc(_ d: RecipientDelta?) -> String {
             guard let d else { return "nil" }
@@ -2569,8 +2570,8 @@ struct ComposeView: View {
             // The edit wrote this body, with the text version it returned (none: summarized at Send).
             writtenEmail = edit.edited
         }
-        if let value = edit.edited, let reply = edit.target {
-            await Self.writeCachedReplyToDB(value, replacing: previous, replyTo: reply, db: dbPool)
+        if let value = edit.edited, let reply = edit.target, let (storedValue, values) = Self.storedEdit(value, answer: stored) {
+            await Self.writeCachedReplyToDB(storedValue, values: values, replacing: previous, replyTo: reply, db: dbPool)
         }
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: mutation applied instance=\(instanceToken) draftId=\(draftId)")
@@ -2613,6 +2614,18 @@ struct ComposeView: View {
     /// The suggestion a caller hands the card, as the card shows it and later compares its edit
     /// against (`shownSuggestion`): the stored value when given whole, else a bare body (the
     /// agent's own draft, never stored). Nil when neither is given.
+    /// The AI Suggestion an edit stores (D13): `shown` in its stored form, each hidden value its token, with the entries
+    /// for them, read from the edit's stored answer. An edit whose request hid nothing (no `answer`) stores as shown. Nil
+    /// when the stored answer is not the edit JSON: nothing is stored.
+    static func storedEdit(_ shown: ReplyResult, answer: PrivacyEncodedText?) -> (ReplyResult, PrivacyValues)? {
+        guard let answer else { return (shown, .empty) }
+        guard let parsed = AIService.parseInlineEditResponse(answer.text), let body = parsed.body else {
+            BackgroundSyncLogger.logDebug("[ComposeView] storedEdit: stored answer is not the edit JSON (\(answer.text.count) chars), not stored")
+            return nil
+        }
+        return (ReplyResult(body: body, textMessage: parsed.textMessage, changeCommand: parsed.changeCommand), answer.values)
+    }
+
     static func givenSuggestion(_ suggestion: ReplyResult?, suggestedBody: String?) -> ReplyResult? {
         if let suggestion, !suggestion.body.isEmpty { return suggestion }
         if let suggestedBody, !suggestedBody.isEmpty { return ReplyResult(body: suggestedBody, textMessage: nil) }

@@ -158,6 +158,9 @@ struct InlineEditResult: Sendable {
     /// view as the line under the AI Suggestion (`ChatAlternativeLink`).
     let changeCommand: String?
     let raw: String        // Raw LLM response for storing in chat history
+    /// The answer's stored form (D13): `raw` with each hidden value its token, and the entries for them. Nil when the
+    /// request hid nothing; `raw` is then stored as it is.
+    var stored: PrivacyEncodedText? = nil
 }
 
 extension AIService {
@@ -310,14 +313,15 @@ extension AIService {
     ) async throws -> InlineEditResult {
         // The answer is read as the compose edit JSON, so it is restored through that object.
         let loop = try PrivacyToolLoop(.json { AIResponseParser.jsonObject($0) }, scope: privacy)
-        guard let text = try await runComposeRequest(request, label: label, privacy: loop, onSSEEvent: onSSEEvent, invocation: invocation) else {
+        guard let (text, stored) = try await runComposeRequest(request, label: label, privacy: loop, onSSEEvent: onSSEEvent, invocation: invocation) else {
             return Self.inlineEditWithAIOff
         }
-        guard let result = Self.parseInlineEditResponse(text) else {
+        guard var result = Self.parseInlineEditResponse(text) else {
             // Not the compose edit JSON: the edit failed, and the draft stays as it was.
             BackgroundSyncLogger.logDebug("[AIService] \(label): response is not the compose edit JSON (\(text.count) chars)")
             throw InlineEditFailure(message: "The edit could not be read. Please try again.")
         }
+        result.stored = stored
         if DebugModeManager.isLoggingEnabled() {
             let toDesc = result.toDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
             let ccDesc = result.ccDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
@@ -334,7 +338,7 @@ extension AIService {
     func runComposeRequest(
         _ request: CompletionsRequest, label: String, privacy: PrivacyToolLoop,
         onSSEEvent: BackendClient.SSEEventHandler? = nil, invocation: ToolInvocation = .noninteractive
-    ) async throws -> String? {
+    ) async throws -> (text: String, stored: PrivacyEncodedText?)? {
         // Demo Mode budget. One request = one count.
         let inDemo = await MainActor.run { DemoModeStore.shared.isActive }
         if inDemo {
@@ -384,7 +388,7 @@ extension AIService {
 
         BackgroundSyncLogger.logDebug("[AIService] \(label): raw response length=\(text.count)")
         BackgroundSyncLogger.logDebug("[AIService]   response preview: \(text.prefix(200))")
-        return text
+        return (text, response.privacyEncoded?.assistant)
     }
 
     /// Read a compose edit as the backend sends it to a client at the JSON protocol
