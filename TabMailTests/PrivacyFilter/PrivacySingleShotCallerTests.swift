@@ -111,7 +111,7 @@ struct PrivacySingleShotCallerTests {
                                               date: Date(), bodyText: Self.passwordText, htmlContent: nil, userName: "Recipient", kbText: "")
         }
         #expect(!Self.sentText(http).contains(Self.password))
-        // Stored as answered (D13): the token stays, and the result's entries decode it.
+        // Stored as answered: the token stays, and the result's entries decode it.
         let token = try #require(Shot.placeholders(in: result.blurb ?? "").first)
         #expect(result.blurb == "Password \(token).")
         #expect(result.todos == "• Use \(token)")

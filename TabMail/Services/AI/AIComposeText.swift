@@ -69,7 +69,7 @@ extension AIService {
         }
         // A single request (no tools) on its own context; its answer is the compose text JSON.
         let privacy = try PrivacyToolLoop(.json { AIResponseParser.jsonObject($0) }, scope: .single())
-        // The words the user sends: read restored (an act sink, D13); no stored form.
+        // The words the user sends: read restored (an act sink); no stored form.
         guard let text = try await runComposeRequest(request, label: "performComposeText", privacy: privacy, invocation: invocation)?.text else {
             return nil
         }

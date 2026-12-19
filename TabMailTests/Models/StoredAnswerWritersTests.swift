@@ -7,7 +7,7 @@ import Foundation
 import GRDB
 @testable import TabMail
 
-/// Each writer of AI text stores the answer as answered (D13): every hidden value stays its token, and the row keeps
+/// Each writer of AI text stores the answer as answered: every hidden value stays its token, and the row keeps
 /// the entries for them. What is shown now, and what a writer compares with what was shown, is the decoded form.
 @Suite("Stored AI answers: each writer stores the stored form with its entries", .serialized)
 struct StoredAnswerWritersTests {

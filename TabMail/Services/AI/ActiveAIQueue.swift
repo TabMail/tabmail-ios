@@ -1594,7 +1594,7 @@ actor ActiveAIQueue {
                     msg.reminderTime = summary.reminderTime
                     msg.reminderContent = summary.reminderContent
                     msg.summaryTextMessage = summary.textMessage
-                    // Stored as answered, each hidden value its token, with the entries for them (D13).
+                    // Stored as answered, each hidden value its token, with the entries for them.
                     msg.keepValues(adding: summary.values, patterns: try MessageHeader.storedPatterns())
                     try msg.save(db)
 
@@ -1821,7 +1821,7 @@ actor ActiveAIQueue {
                 askPeer: !job.forChat
             )
             if let answered {
-                // Stored as answered, each hidden value its token, with its entries (D13).
+                // Stored as answered, each hidden value its token, with its entries.
                 let reply = answered.stored
                 // T4.V7 site 4.
                 // Stored only over what this job read as it started (none, or the filtered

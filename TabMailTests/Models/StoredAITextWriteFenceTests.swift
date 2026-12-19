@@ -6,7 +6,7 @@ import Foundation
 import Testing
 
 /// Stored AI text is kept as answered, each hidden value its token, and the row keeps the entries that decode its
-/// tokens (D13). A write of that text that does not keep the entries leaves tokens nothing can decode, which the
+/// tokens. A write of that text that does not keep the entries leaves tokens nothing can decode, which the
 /// user then sees as ids. So every function in the app and extension sources that writes one of the stored AI text
 /// fields, by a Swift assignment or an SQL `SET`, calls `keepValues` or `keepStagedValues`, or is listed below with
 /// its exact count and the reason it needs no entries. The second test plants writes into the real sources and

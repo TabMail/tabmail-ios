@@ -9,7 +9,7 @@ import GRDB
 struct ChatResponse: Sendable {
     let text: String
     let thinking: String?
-    /// The answer's stored form (D13), cleaned as `text` is: each hidden value its token, with the entries for them.
+    /// The answer's stored form, cleaned as `text` is: each hidden value its token, with the entries for them.
     /// Nil when the request hid nothing; `text` is then stored as it is.
     var stored: PrivacyEncodedText? = nil
 }

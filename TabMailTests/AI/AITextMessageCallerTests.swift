@@ -398,7 +398,7 @@ struct AITextMessageCallerTests {
     }
 
     /// THE SYSTEM PROPERTY: the reply job reads its answer as JSON, so a hidden value holding a quote and a backslash
-    /// is kept exactly: the row stores its id, its entries hold the exact value, and the suggestion shows it (D13).
+    /// is kept exactly: the row stores its id, its entries hold the exact value, and the suggestion shows it.
     @Test("A reply holding a hidden value with a quote and a backslash is stored with its id and shown with the exact value")
     func replyRestoresThroughItsReader() async throws {
         try await withAIEnabled {

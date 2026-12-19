@@ -195,7 +195,7 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
         /// Optional: history saved by older builds has none and decodes nil.
         let textMessageAtRequest: String?
         let changeCommandAtRequest: String?
-        /// The entries for the tokens `assistantResponse` holds (D13), JSON; optional like the two above.
+        /// The entries for the tokens `assistantResponse` holds, JSON; optional like the two above.
         let assistantValues: String?
     }
 

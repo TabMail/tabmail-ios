@@ -6,7 +6,7 @@ import Foundation
 
 /// Main app's SummaryResult — wraps the shared AIResponseParser.SummaryResult.
 /// Conforms to Sendable for async processing in the main app.
-/// Its texts are the stored form (D13): each value the request hid stays its token, and `values` holds the entries for
+/// Its texts are the stored form: each value the request hid stays its token, and `values` holds the entries for
 /// them. They are stored as they are, and a request that sends them again sends them as `.encoded`.
 struct SummaryResult: Sendable {
     let blurb: String?
@@ -118,7 +118,7 @@ extension AIService {
         // Decoded as sent: the reply is JSON (protocol 2.0.0), so rewriting characters first, as
         // the labelled text once was, can break it (curly quotes become bare ASCII quotes inside
         // a JSON string). The NSE parses the same text the same way.
-        // Parsed from the stored form (D13): an answer to a flagged request keeps each hidden value as its token, with
+        // Parsed from the stored form: an answer to a flagged request keeps each hidden value as its token, with
         // its entries; one to a request that hid nothing is stored as it came.
         if let encoded = response.privacyEncoded?.assistant {
             return parseSummaryResponse(encoded.text, values: encoded.values)

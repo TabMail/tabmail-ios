@@ -473,7 +473,7 @@ actor ChatStore {
                 if let thinking = turn.thinkingContent {
                     vars["thinking"] = .string(thinking)
                 }
-                // The stored answer resent with its tokens carried (D13); a turn stored before it kept entries
+                // The stored answer resent with its tokens carried; a turn stored before it kept entries
                 // goes as it is (no entries: its tokens, if any, are literals).
                 return CompletionsMessage(
                     role: "assistant",

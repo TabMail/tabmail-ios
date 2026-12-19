@@ -124,7 +124,7 @@ struct InlineEditTurn: Sendable {
     var textMessageAtRequest: String? = nil
     /// The change command stored with `bodyAtRequest`, kept like `textMessageAtRequest`.
     var changeCommandAtRequest: String? = nil
-    /// The entries for the tokens `assistantResponse` holds (D13): it is the edit answer's stored form. Empty for an
+    /// The entries for the tokens `assistantResponse` holds: it is the edit answer's stored form. Empty for an
     /// answer to a request that hid nothing, and for history saved before entries were kept.
     var assistantValues: PrivacyValues = .empty
 }
@@ -161,7 +161,7 @@ struct InlineEditResult: Sendable {
     /// view as the line under the AI Suggestion (`ChatAlternativeLink`).
     let changeCommand: String?
     let raw: String        // Raw LLM response for storing in chat history
-    /// The answer's stored form (D13): `raw` with each hidden value its token, and the entries for them. Nil when the
+    /// The answer's stored form: `raw` with each hidden value its token, and the entries for them. Nil when the
     /// request hid nothing; `raw` is then stored as it is.
     var stored: PrivacyEncodedText? = nil
 }
@@ -270,7 +270,7 @@ extension AIService {
                 lines.append("Assistant response:\n\(turn.assistantResponse)")
                 lines.append("")
             }
-            // The earlier answers in their stored form, carried with their entries (D13). The rest of the history is
+            // The earlier answers in their stored form, carried with their entries. The rest of the history is
             // the draft and the user's words, which hold no tokens of their own.
             let values = chatHistory.reduce(PrivacyValues.empty) { $0.merging($1.assistantValues) }
             vars["edit_conversation_history"] = .encoded(PrivacyEncodedText(text: lines.joined(separator: "\n"), values: values))

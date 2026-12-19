@@ -42,7 +42,7 @@ extension AIService {
             metadata: metadata, body: body, summary: summaryCtx, account: account,
             recipientStatus: recipientStatus
         )
-        // The summary goes out in its stored form (D13): its tokens carried with their entries, so the filter sends them
+        // The summary goes out in its stored form: its tokens carried with their entries, so the filter sends them
         // as they are and a value repeated in the email is hidden under the same id. Read as plain text, a token would
         // go out as a literal.
         for (key, text) in [("summary", summary.blurb), ("todo", summary.todos)] {

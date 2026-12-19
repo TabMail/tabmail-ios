@@ -2229,11 +2229,11 @@ struct DynamicIslandChat: View {
                 // Record in edit history for continuous editing (with draft state)
                 editHistory.append(Self.editTurn(
                     instruction: instruction, subject: currentSubject, body: currentBody,
-                    // The answer in its stored form, with its entries (D13); as it came when the request hid nothing.
+                    // The answer in its stored form, with its entries; as it came when the request hid nothing.
                     atRequest: atRequest, assistantResponse: result.stored?.text ?? result.raw,
                     assistantValues: result.stored?.values ?? .empty))
 
-                // Persist assistant turn to GRDB, in its stored form (D13): the edit answer's `response` with each
+                // Persist assistant turn to GRDB, in its stored form: the edit answer's `response` with each
                 // hidden value its token, and the entries for them; as shown when the request hid nothing.
                 let storedResponse = result.stored.flatMap { AIService.parseInlineEditResponse($0.text)?.response }
                 let storedText = result.stored == nil ? responseText : (storedResponse ?? "Done.")
@@ -3110,7 +3110,7 @@ struct DynamicIslandChat: View {
     // MARK: - Subscription Error Detection
 
     /// Returns true if the error indicates the user needs an active subscription (402 or 403).
-    /// A chat answer as the chat stores and shows it (D13). The turn holds the stored form (each hidden value its
+    /// A chat answer as the chat stores and shows it. The turn holds the stored form (each hidden value its
     /// token) with its entries, rendered with its email pills; the text shown now is that rendering decoded. An answer
     /// to a request that hid nothing is stored and shown as it came.
     static func answerTurn(_ response: ChatResponse?, replyText: String, sessionId: String?) async -> (turn: ChatTurn, shown: String) {

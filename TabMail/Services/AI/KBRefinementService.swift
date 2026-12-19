@@ -81,7 +81,7 @@ actor KBRefinementService {
             content: "system_prompt_kb_refine",
             vars: [
                 "current_user_kb_md": .string(currentKB),
-                // The answers in their stored form, carried with their entries (D13); the user's words are fresh.
+                // The answers in their stored form, carried with their entries; the user's words are fresh.
                 "chat_history": .encoded(PrivacyEncodedText(
                     text: chatHistory,
                     values: meaningful.reduce(PrivacyValues.empty) { $0.merging(PrivacyValues(json: $1.privacyValues)) })),

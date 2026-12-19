@@ -2614,7 +2614,7 @@ struct ComposeView: View {
     /// The suggestion a caller hands the card, as the card shows it and later compares its edit
     /// against (`shownSuggestion`): the stored value when given whole, else a bare body (the
     /// agent's own draft, never stored). Nil when neither is given.
-    /// The AI Suggestion an edit stores (D13): `shown` in its stored form, each hidden value its token, with the entries
+    /// The AI Suggestion an edit stores: `shown` in its stored form, each hidden value its token, with the entries
     /// for them, read from the edit's stored answer. An edit whose request hid nothing (no `answer`) stores as shown. Nil
     /// when the stored answer is not the edit JSON: nothing is stored.
     static func storedEdit(_ shown: ReplyResult, answer: PrivacyEncodedText?) -> (ReplyResult, PrivacyValues)? {
@@ -2745,7 +2745,7 @@ struct ComposeView: View {
                 kbText: kbText,
                 compositionPrompt: compositionPrompt
             )
-            // Shown restored; stored as answered, each hidden value its token, with its entries (D13).
+            // Shown restored; stored as answered, each hidden value its token, with its entries.
             if let answered, !answered.shown.body.isEmpty {
                 let result = answered.shown
                 // The row at `reply.id` can hold a different email by now (a UIDVALIDITY
@@ -3450,7 +3450,7 @@ struct ComposeView: View {
     /// suggestion. Internal for testability.
     nonisolated static func storedSuggestionAtOpen(for reply: MessageHeader, db: Database) throws -> ReplyResult? {
         guard try AIWriteTarget.stillHolds(reply, db: db) else { return nil }
-        // Shown decoded (D13); the card passes it back as the `expected` of its stores.
+        // Shown decoded; the card passes it back as the `expected` of its stores.
         return try MessageHeader.fetchOne(db, key: reply.id)?.suggestionAsShown
     }
 

@@ -533,7 +533,7 @@ struct ComposeSuggestionPersistTests {
         let record = try #require(rest.range(of: "editHistory.append(Self.editTurn(\n"))
         #expect(base.lowerBound < record.lowerBound && result.lowerBound < record.lowerBound,
                 "the accepted edit records its turn with the request's text version")
-        // ... the answer in its stored form with its entries (D13).
+        // ... the answer in its stored form with its entries.
         let turn = rest[record.upperBound...].prefix(400)
         #expect(turn.contains("atRequest: atRequest, assistantResponse: result.stored?.text ?? result.raw,"))
         #expect(turn.contains("assistantValues: result.stored?.values ?? .empty))"))

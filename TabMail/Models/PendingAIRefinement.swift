@@ -39,7 +39,7 @@ struct ActionRefineSnapshot: Codable, Sendable {
     /// The email's content key, minted at the gesture: the drain reads the email's body under it as a scan source for
     /// the privacy filter.
     var contentKey: String? = nil
-    /// The email's `privacyValues` at the gesture: the entries for the tokens its stored summary holds (D13). The drain
+    /// The email's `privacyValues` at the gesture: the entries for the tokens its stored summary holds. The drain
     /// sends the summary with them, so the tokens are carried. Nil in a snapshot queued before it was kept.
     var privacyValues: String? = nil
 
@@ -98,7 +98,7 @@ struct KBRefineSnapshot: Codable, Sendable {
         let role: String         // "user" | "assistant"
         let type: String         // "normal" | "greeting" | ...
         let text: String         // dereferenced, role-specific per rules above
-        /// An assistant turn's `privacyValues`: the entries for the tokens `text` holds (D13). Nil for a user turn, and
+        /// An assistant turn's `privacyValues`: the entries for the tokens `text` holds. Nil for a user turn, and
         /// in a snapshot queued before entries were kept.
         var values: String? = nil
 

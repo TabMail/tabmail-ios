@@ -8,7 +8,7 @@ import GRDB
 @testable import TabMail
 
 /// The extension stages its summary as answered, each hidden value its token, with the entries for them in
-/// `nse_processed_message.privacyValues` (D13). The staged row, the inbox row built from it, and the header and cache
+/// `nse_processed_message.privacyValues`. The staged row, the inbox row built from it, and the header and cache
 /// the merge writes all keep the entries, beside any the row already held.
 @Suite("NSE staging keeps the stored summary's hidden-value entries", .serialized)
 struct NSEStoredSummaryValuesTests {

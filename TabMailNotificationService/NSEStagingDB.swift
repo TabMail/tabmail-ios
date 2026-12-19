@@ -367,7 +367,7 @@ enum NSEStagingDB {
                         message.observedUidValidity,
                         message.providerDate?.timeIntervalSince1970,
                         summaryTextMessage,
-                        // The entries for the tokens the summary fields hold (D13), JSON; NULL when none.
+                        // The entries for the tokens the summary fields hold, JSON; NULL when none.
                         privacyValues
                     ])
             }

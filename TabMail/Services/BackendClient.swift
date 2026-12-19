@@ -318,7 +318,7 @@ enum JSONValue: Sendable, Codable {
     case array([JSONValue])
     case dictionary([String: JSONValue])
     case null
-    /// A stored AI text with its entries (D13), put in a request's variables by the code that builds it (directly, or
+    /// A stored AI text with its entries, put in a request's variables by the code that builds it (directly, or
     /// by `fromAny` from a `PrivacyEncodedText`); decoding never makes it. It never encodes: the privacy filter turns it into `.string`
     /// (`CompletionsRequest.filtered(by:)`), so a request that skipped the filter sends nothing. A switch over this type
     /// handles it on its own, never as its text: read as plain, its tokens would go out unmarked.
@@ -423,7 +423,7 @@ struct CompletionsMessage: Encodable, Sendable {
     let role: String
     let content: String
     let vars: [String: JSONValue]
-    /// Set when `content` is a stored AI text (an earlier answer the chat resends): the entries for its tokens (D13).
+    /// Set when `content` is a stored AI text (an earlier answer the chat resends): the entries for its tokens.
     /// Never sent: the privacy filter sends `content` with its tokens carried and clears this
     /// (`PrivacyToolLoop.first`). A message encoded with it still set throws, so a request that skipped the filter
     /// sends nothing. Nil: `content` is fresh text or a prompt alias.
@@ -494,7 +494,7 @@ struct CompletionsRequest: Encodable, Sendable {
     /// This request with every message's string variables filtered by `exchange` (structural keys untouched), flagged
     /// when it carries a placeholder. The last step before the request is encoded.
     func filtered(by exchange: PrivacyExchange) throws -> (request: CompletionsRequest, sent: PrivacyExchange.Sent) {
-        // A stored text (`.encoded`) goes with its tokens carried (D13); filtered, every text is `.string` again.
+        // A stored text (`.encoded`) goes with its tokens carried; filtered, every text is `.string` again.
         let (variables, sent) = try exchange.filter(
             messages: messages.map(\.vars),
             text: { value -> PrivacyRequestText? in

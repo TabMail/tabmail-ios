@@ -4,7 +4,7 @@
 
 import Foundation
 
-/// A reply as the model answered it (D13): `shown` for use now, each hidden value restored; `stored`, each hidden value
+/// A reply as the model answered it: `shown` for use now, each hidden value restored; `stored`, each hidden value
 /// its token, with `values` holding the entries for them. An answer to a request that hid nothing is the same in both,
 /// with no entries.
 struct AnsweredReply: Sendable {

@@ -600,7 +600,7 @@ extension MessageHeader {
         cachedReply.map { ReplyResult(body: $0, textMessage: replyTextMessage, changeCommand: replyChangeCommand) }
     }
 
-    /// The AI Suggestion as shown: each token with an entry in the row's `privacyValues` decoded (D13). Every `expected`
+    /// The AI Suggestion as shown: each token with an entry in the row's `privacyValues` decoded. Every `expected`
     /// a writer passes to `replaceSuggestion` is in this form.
     var suggestionAsShown: ReplyResult? {
         suggestion.map { $0.decoded(with: storedPrivacyValues) }
@@ -612,7 +612,7 @@ extension MessageHeader {
     /// never lands over a suggestion other than the one it was asked on. Applied to the row read in
     /// the writer's own guarded transaction; the caller saves the row and the AI cache in it.
     /// Returns whether it replaced.
-    /// `value` is the stored form (each hidden value its token, D13); `expected` is the shown form, as the writer saw
+    /// `value` is the stored form (each hidden value its token); `expected` is the shown form, as the writer saw
     /// it, and is compared with `suggestionAsShown`.
     mutating func replaceSuggestion(with value: ReplyResult, ifStill expected: ReplyResult?) -> Bool {
         guard suggestionAsShown == expected else { return false }

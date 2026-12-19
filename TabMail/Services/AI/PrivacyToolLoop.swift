@@ -158,7 +158,7 @@ final class PrivacyToolLoop: Sendable {
         var parts: [PrivacyRequestFilter.Part] = []
         for (index, message) in messages.enumerated() {
             // An earlier answer the request resends is text whatever it starts with; only another role names a prompt.
-            // A stored answer the chat resends (`contentValues`) goes with its tokens carried (D13).
+            // A stored answer the chat resends (`contentValues`) goes with its tokens carried.
             if let values = message.contentValues {
                 slots.append((index, nil))
                 parts.append(.encoded(PrivacyEncodedText(text: message.content, values: values)))

@@ -67,7 +67,7 @@ struct ChatStoreTurnsToMessagesTests {
         let messages = await ChatStore.shared.turnsToMessages([turn])
         #expect(messages.count == 1)
         // A resent assistant turn is stored AI text: it carries its entries, which the privacy filter clears as it
-        // sends it, and it cannot be encoded before (D13). The JSON shape is that of the message the filter sends.
+        // sends it, and it cannot be encoded before. The JSON shape is that of the message the filter sends.
         let message = try #require(messages.first)
         #expect(message.contentValues != nil)
         #expect(throws: EncodingError.self) { try JSONEncoder().encode(message) }
@@ -93,7 +93,7 @@ struct ChatStoreTurnsToMessagesTests {
         let messages = await ChatStore.shared.turnsToMessages([turn])
         #expect(messages.count == 1)
         // A resent assistant turn is stored AI text: it carries its entries, which the privacy filter clears as it
-        // sends it, and it cannot be encoded before (D13). The JSON shape is that of the message the filter sends.
+        // sends it, and it cannot be encoded before. The JSON shape is that of the message the filter sends.
         let message = try #require(messages.first)
         #expect(message.contentValues != nil)
         #expect(throws: EncodingError.self) { try JSONEncoder().encode(message) }

@@ -66,7 +66,7 @@ extension AIService {
         let vars: [String: JSONValue] = [
             "subject": .string(subject),
             "from_sender": .string(from),
-            // The stored summary in its stored form (D13): its tokens carried with their entries.
+            // The stored summary in its stored form: its tokens carried with their entries.
             "summary_blurb": .encoded(PrivacyEncodedText(text: blurb, values: summaryValues)),
             "todos": .encoded(PrivacyEncodedText(text: summaryTodos ?? "", values: summaryValues)),
             "original_agent_action": .string(originalAction),

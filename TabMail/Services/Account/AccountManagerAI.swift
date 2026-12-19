@@ -410,7 +410,7 @@ extension AccountManager {
     /// still holds `expected`. The row and its AI cache entry are written in this one transaction,
     /// so a header rebuilt from the cache (`MessageAICache.restoreIfCached`) gets this value.
     /// `.dropped` when the identity moved or the stored suggestion is no longer `expected`.
-    /// `value` is the stored form (each hidden value its token) and `values` the entries for its tokens (D13).
+    /// `value` is the stored form (each hidden value its token) and `values` the entries for its tokens.
     nonisolated static func storeSuggestion(
         _ value: ReplyResult, values: PrivacyValues, replacing expected: ReplyResult?, target: AIWriteTarget,
         generatedAt: Date? = nil, db: Database
@@ -691,7 +691,7 @@ extension AccountManager {
                                     }
                                 }
 
-                                // Stored as answered, each hidden value its token, with the entries for them (D13).
+                                // Stored as answered, each hidden value its token, with the entries for them.
                                 msg.keepValues(adding: summary.values, patterns: try MessageHeader.storedPatterns())
                                 try msg.save(db)
 
@@ -829,7 +829,7 @@ extension AccountManager {
                         compositionPrompt: compositionPrompt
                     )
                     if let answered {
-                        // Stored as answered, each hidden value its token, with its entries (D13).
+                        // Stored as answered, each hidden value its token, with its entries.
                         let reply = answered.stored
                         // T4.V7 site 7.
                         // This path runs only for a row with no reply stored (`needsReply`), so it

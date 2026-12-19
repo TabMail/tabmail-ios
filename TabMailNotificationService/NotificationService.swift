@@ -747,7 +747,7 @@ final class NotificationService: UNNotificationServiceExtension {
         let authToken = await NSETokenManager.validAccessToken()
         var summaryBlurb: String?, summaryTodos: String?, actionTag: String?
         var reminderDate: String?, reminderTime: String?, reminderContent: String?
-        // The summary as staged for the app (D13): the stored form, each hidden value its token, with the entries for
+        // The summary as staged for the app: the stored form, each hidden value its token, with the entries for
         // them (`storedValues`); the restored fields above are for this notification and the action vote. A request
         // that hid nothing stages the answer as it came, with no entries. Nil while no summary was parsed.
         var stagedSummary: NSEResponseParser.SummaryResult?
