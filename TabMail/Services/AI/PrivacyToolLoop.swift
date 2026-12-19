@@ -158,11 +158,22 @@ final class PrivacyToolLoop: Sendable {
         var parts: [PrivacyRequestFilter.Part] = []
         for (index, message) in messages.enumerated() {
             // An earlier answer the request resends is text whatever it starts with; only another role names a prompt.
-            if message.role == "assistant" || !PrivacyRequestFields.isPromptAlias(message.content) {
+            // A stored answer the chat resends (`contentValues`) goes with its tokens carried (D13).
+            if let values = message.contentValues {
+                slots.append((index, nil))
+                parts.append(.encoded(PrivacyEncodedText(text: message.content, values: values)))
+            } else if message.role == "assistant" || !PrivacyRequestFields.isPromptAlias(message.content) {
                 slots.append((index, nil))
                 parts.append(.text(message.content))
             }
             for key in message.vars.keys.sorted() where !PrivacyRequestFields.structural.contains(key) {
+                if case .encoded(let stored) = message.vars[key] {
+                    // A packed field never holds stored text; one that did would be sent unparsed, so it is refused.
+                    guard PrivacyPackedFields.structuralKeys[key] == nil else { throw PrivacyFilterError.packedField }
+                    slots.append((index, key))
+                    parts.append(.encoded(stored))
+                    continue
+                }
                 guard case .string(let text) = message.vars[key] else { continue }
                 if let structural = PrivacyPackedFields.structuralKeys[key] {
                     guard !text.isEmpty else { continue }

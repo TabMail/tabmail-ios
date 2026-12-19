@@ -9,6 +9,18 @@ import GRDB
 struct ChatResponse: Sendable {
     let text: String
     let thinking: String?
+    /// The answer's stored form (D13), cleaned as `text` is: each hidden value its token, with the entries for them.
+    /// Nil when the request hid nothing; `text` is then stored as it is.
+    var stored: PrivacyEncodedText? = nil
+}
+
+extension AIService {
+    /// The stored form of a chat answer, cleaned as the shown text is (`normalizeUnicode` + trim).
+    static func storedChatAnswer(_ response: CompletionsResponse) -> PrivacyEncodedText? {
+        response.privacyEncoded?.assistant.map {
+            PrivacyEncodedText(text: normalizeUnicode($0.text.trimmingCharacters(in: .whitespacesAndNewlines)), values: $0.values)
+        }
+    }
 }
 
 extension AIService {
@@ -159,7 +171,7 @@ extension AIService {
         }
         BackgroundSyncLogger.logDebug("[AIChatDebug] sendChatMessage raw response (\(cleaned.count) chars):")
         BackgroundSyncLogger.logDebug("[AIChatDebug]   \(cleaned.prefix(300))")
-        return ChatResponse(text: cleaned, thinking: response.thinking)
+        return ChatResponse(text: cleaned, thinking: response.thinking, stored: Self.storedChatAnswer(response))
     }
 
     /// Resume an agent-chat turn that was cut off in transit (the caller caught a
@@ -247,7 +259,7 @@ extension AIService {
             BackgroundSyncLogger.logDebug("[AIService] resumeChatMessage: empty response after normalization")
             return nil
         }
-        return ChatResponse(text: cleaned, thinking: response.thinking)
+        return ChatResponse(text: cleaned, thinking: response.thinking, stored: Self.storedChatAnswer(response))
     }
 
     /// Get the user's display name for chat system prompt.

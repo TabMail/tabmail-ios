@@ -230,7 +230,8 @@ actor ChatStore {
                 userMessage: turn.role == "user" ? (turn.renderedContent ?? turn.userMessage) : nil,
                 sessionId: turn.sessionId,
                 chars: turn.chars,
-                type: turn.type
+                type: turn.type,
+                privacyValues: turn.privacyValues
             )
             try historyTurn.save(db) // save = INSERT OR REPLACE (updates if session gets more turns)
 
@@ -472,10 +473,13 @@ actor ChatStore {
                 if let thinking = turn.thinkingContent {
                     vars["thinking"] = .string(thinking)
                 }
+                // The stored answer resent with its tokens carried (D13); a turn stored before it kept entries
+                // goes as it is (no entries: its tokens, if any, are literals).
                 return CompletionsMessage(
                     role: "assistant",
                     content: turn.content,
-                    vars: vars
+                    vars: vars,
+                    contentValues: PrivacyValues(json: turn.privacyValues)
                 )
             default:
                 return nil

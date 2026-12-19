@@ -397,7 +397,7 @@ enum JSONValue: Sendable, Codable {
     }
 
     /// The error an `.encoded` value throws when a request is encoded without the privacy filter.
-    private static func unfiltered(_ path: [any CodingKey]) -> EncodingError {
+    static func unfiltered(_ path: [any CodingKey]) -> EncodingError {
         EncodingError.invalidValue(
             "stored AI text", EncodingError.Context(codingPath: path, debugDescription: "stored AI text sent unfiltered"))
     }
@@ -423,9 +423,15 @@ struct CompletionsMessage: Encodable, Sendable {
     let role: String
     let content: String
     let vars: [String: JSONValue]
+    /// Set when `content` is a stored AI text (an earlier answer the chat resends): the entries for its tokens (D13).
+    /// Never sent: the privacy filter sends `content` with its tokens carried and clears this
+    /// (`PrivacyToolLoop.first`). A message encoded with it still set throws, so a request that skipped the filter
+    /// sends nothing. Nil: `content` is fresh text or a prompt alias.
+    var contentValues: PrivacyValues? = nil
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: DynamicCodingKey.self)
+        if contentValues != nil { throw JSONValue.unfiltered(container.codingPath + [DynamicCodingKey("content")]) }
         try container.encode(role, forKey: DynamicCodingKey("role"))
         try container.encode(content, forKey: DynamicCodingKey("content"))
         for (key, value) in vars {
