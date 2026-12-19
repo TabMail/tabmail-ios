@@ -86,7 +86,7 @@ struct PrivacyRequestFilterTests {
         let context = PrivacyFilterContext(config: config)
         _ = try filter.filter(texts: [Self.code("482193")], context: context)
         let taken = PrivacyKey.test.id(kind: "CODE", value: Array("615028".utf16))
-        try context.transaction { map in map.ids.insert(taken) }
+        try context.transaction { map in _ = map.ids.insert(taken) }
         let before = context.snapshot
         #expect(throws: PrivacyFilterError.idCollision) {
             _ = try filter.filter(texts: [Self.code("739104"), Self.code("615028")], context: context)
@@ -448,10 +448,10 @@ struct PrivacyRequestFilterTests {
         _ = try roomyFilter.filter(texts: texts, context: roomy)
         let link = try #require(roomy.snapshot.byOriginal.values.first { $0.kind == config.siteKind })
         let collides = PrivacyFilterContext(config: roomyConfig)
-        try collides.transaction { map in map.ids.insert(link.id) }
+        try collides.transaction { map in _ = map.ids.insert(link.id) }
         #expect(throws: PrivacyFilterError.idCollision) { _ = try roomyFilter.filter(texts: texts, context: collides) }
         let context = PrivacyFilterContext(config: config)
-        try context.transaction { map in map.ids.insert(link.id) }
+        try context.transaction { map in _ = map.ids.insert(link.id) }
         #expect(throws: PrivacyFilterError.contextBound) { _ = try filter.filter(texts: texts, context: context) }
         #expect(context.snapshot.byOriginal.isEmpty)
     }
@@ -662,7 +662,7 @@ struct PrivacyRequestFilterTests {
         let filter = try PrivacyRequestFilter(config: config)
         let context = PrivacyFilterContext(config: config)
         _ = try filter.filter(texts: [Self.code("482193")], context: context)
-        try context.transaction { map in map.ids.insert(PrivacyKey.test.id(kind: "CODE", value: Array("615028".utf16))) }
+        try context.transaction { map in _ = map.ids.insert(PrivacyKey.test.id(kind: "CODE", value: Array("615028".utf16))) }
         let before = context.snapshot
         // The second value's id is taken, so the call fails after the first value is already in its working map.
         #expect(throws: PrivacyFilterError.idCollision) {

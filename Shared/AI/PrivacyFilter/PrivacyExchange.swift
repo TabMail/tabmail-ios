@@ -120,31 +120,46 @@ struct PrivacyExchange: Sendable {
 
     /// A text answer restored, or `unresolvedAnswer`.
     func restore(text answer: String, sent: Sent) throws -> String {
-        try engine.restore.restore(text: answer, carried: sent.carried)
+        try resolve(text: answer, sent: sent).restored
+    }
+
+    /// `restore(text:sent:)` with the stored form beside it.
+    func resolve(text answer: String, sent: Sent) throws -> PrivacyRestore.Resolution {
+        try engine.restore.resolve(text: answer, carried: sent.carried)
     }
 
     /// The answer as the caller's reader reads it, restored. A JSON answer comes back re-encoded for the caller's
     /// parser; one the caller's own reader cannot decode comes back nil (no answer), so its placeholders never reach
     /// the caller.
     func restore(answer: String, sent: Sent) throws -> String? {
-        try Self.restore(answer: answer, reader: reader, engine: engine, carried: sent.carried)
+        try resolve(answer: answer, sent: sent)?.restored
     }
 
-    /// `restore(answer:sent:)` for `reader` on `engine`: a tool loop's answer (`PrivacyToolLoop`), whose chain holds
-    /// its own context.
-    static func restore(answer: String, reader: Reader, engine: Engine, carried: PrivacyRestore.Carried) throws -> String? {
+    /// `restore(answer:sent:)` with the stored form beside it: what a caller that stores the answer reads.
+    func resolve(answer: String, sent: Sent) throws -> PrivacyRestore.Resolution? {
+        try Self.resolve(answer: answer, reader: reader, engine: engine, carried: sent.carried)
+    }
+
+    /// `resolve(answer:sent:)` for `reader` on `engine`: a tool loop's answer (`PrivacyToolLoop`), whose chain holds
+    /// its own context. A JSON answer's two forms are each re-encoded the same way, so the caller's parser reads both.
+    static func resolve(answer: String, reader: Reader, engine: Engine, carried: PrivacyRestore.Carried) throws -> PrivacyRestore.Resolution? {
         switch reader {
         case .text:
-            return try engine.restore.restore(text: answer, carried: carried)
+            return try engine.restore.resolve(text: answer, carried: carried)
         case .json(let read):
             guard let object = read(answer) else { return nil }
-            let restored = try engine.restore.restore(jsonObject: object, answer: answer, carried: carried)
-            // Slashes stay as written: a caller may send this text again (a compose edit's history), and a link the
-            // filter must find again reads `https://`, not `https:\/\/`.
-            guard JSONSerialization.isValidJSONObject(restored),
-                  let data = try? JSONSerialization.data(withJSONObject: restored, options: [.withoutEscapingSlashes]) else { return nil }
-            return String(decoding: data, as: UTF8.self)
+            let resolved = try engine.restore.resolve(jsonObject: object, answer: answer, carried: carried)
+            guard let restored = json(resolved.restored), let encoded = json(resolved.encoded) else { return nil }
+            return PrivacyRestore.Resolution(restored: restored, encoded: PrivacyEncodedText(text: encoded, values: resolved.values))
         }
+    }
+
+    /// A JSON tree as text. Slashes stay as written: a caller may send this text again (a compose edit's history), and
+    /// a link the filter must find again reads `https://`, not `https:\/\/`.
+    private static func json(_ object: Any) -> String? {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 }
 

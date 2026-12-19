@@ -256,9 +256,9 @@ final class PrivacyToolLoop: Sendable {
         return try BackendClient.restored(
             response,
             answer: { [reader, engine = scope.engine] in
-                try PrivacyExchange.restore(answer: $0, reader: reader, engine: engine, carried: carried)
+                try PrivacyExchange.resolve(answer: $0, reader: reader, engine: engine, carried: carried)
             },
-            text: { [engine = scope.engine] in try engine.restore.restore(text: $0, carried: carried) })
+            text: { [engine = scope.engine] in try engine.restore.resolve(text: $0, carried: carried) })
     }
 
     /// A text the UI shows from the stream (a status label, an error line) restored, or nil when it holds an
