@@ -124,6 +124,9 @@ struct InlineEditTurn: Sendable {
     var textMessageAtRequest: String? = nil
     /// The change command stored with `bodyAtRequest`, kept like `textMessageAtRequest`.
     var changeCommandAtRequest: String? = nil
+    /// The entries for the tokens `assistantResponse` holds (D13): it is the edit answer's stored form. Empty for an
+    /// answer to a request that hid nothing, and for history saved before entries were kept.
+    var assistantValues: PrivacyValues = .empty
 }
 
 /// Delta for one recipient field (To / Cc / Bcc) extracted from the LLM response.
@@ -267,7 +270,10 @@ extension AIService {
                 lines.append("Assistant response:\n\(turn.assistantResponse)")
                 lines.append("")
             }
-            vars["edit_conversation_history"] = .string(lines.joined(separator: "\n"))
+            // The earlier answers in their stored form, carried with their entries (D13). The rest of the history is
+            // the draft and the user's words, which hold no tokens of their own.
+            let values = chatHistory.reduce(PrivacyValues.empty) { $0.merging($1.assistantValues) }
+            vars["edit_conversation_history"] = .encoded(PrivacyEncodedText(text: lines.joined(separator: "\n"), values: values))
         } else {
             vars["edit_conversation_history"] = .string("")
         }

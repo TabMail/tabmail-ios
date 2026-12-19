@@ -2033,7 +2033,8 @@ struct DynamicIslandChat: View {
     /// suggestion, so a resend or rewind puts the whole value back. Internal for testability.
     nonisolated static func editTurn(
         instruction: String, subject: String, body: String,
-        atRequest: (textMessage: String?, changeCommand: String?), assistantResponse: String
+        atRequest: (textMessage: String?, changeCommand: String?), assistantResponse: String,
+        assistantValues: PrivacyValues = .empty
     ) -> InlineEditTurn {
         InlineEditTurn(
             userRequest: instruction,
@@ -2041,7 +2042,8 @@ struct DynamicIslandChat: View {
             subjectAtRequest: subject,
             assistantResponse: assistantResponse,
             textMessageAtRequest: atRequest.textMessage,
-            changeCommandAtRequest: atRequest.changeCommand
+            changeCommandAtRequest: atRequest.changeCommand,
+            assistantValues: assistantValues
         )
     }
 
@@ -2227,7 +2229,9 @@ struct DynamicIslandChat: View {
                 // Record in edit history for continuous editing (with draft state)
                 editHistory.append(Self.editTurn(
                     instruction: instruction, subject: currentSubject, body: currentBody,
-                    atRequest: atRequest, assistantResponse: result.raw))
+                    // The answer in its stored form, with its entries (D13); as it came when the request hid nothing.
+                    atRequest: atRequest, assistantResponse: result.stored?.text ?? result.raw,
+                    assistantValues: result.stored?.values ?? .empty))
 
                 // Persist assistant turn to GRDB, in its stored form (D13): the edit answer's `response` with each
                 // hidden value its token, and the entries for them; as shown when the request hid nothing.

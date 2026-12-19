@@ -195,6 +195,8 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
         /// Optional: history saved by older builds has none and decodes nil.
         let textMessageAtRequest: String?
         let changeCommandAtRequest: String?
+        /// The entries for the tokens `assistantResponse` holds (D13), JSON; optional like the two above.
+        let assistantValues: String?
     }
 
     var editHistory: [InlineEditTurn] {
@@ -204,7 +206,8 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
             InlineEditTurn(userRequest: $0.userRequest, bodyAtRequest: $0.bodyAtRequest,
                            subjectAtRequest: $0.subjectAtRequest, assistantResponse: $0.assistantResponse,
                            textMessageAtRequest: $0.textMessageAtRequest,
-                           changeCommandAtRequest: $0.changeCommandAtRequest)
+                           changeCommandAtRequest: $0.changeCommandAtRequest,
+                           assistantValues: PrivacyValues(json: $0.assistantValues))
         }
     }
 
@@ -213,7 +216,8 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
             EditTurnCodable(userRequest: $0.userRequest, bodyAtRequest: $0.bodyAtRequest,
                             subjectAtRequest: $0.subjectAtRequest, assistantResponse: $0.assistantResponse,
                             textMessageAtRequest: $0.textMessageAtRequest,
-                            changeCommandAtRequest: $0.changeCommandAtRequest)
+                            changeCommandAtRequest: $0.changeCommandAtRequest,
+                            assistantValues: $0.assistantValues.json)
         }
         guard let data = try? JSONEncoder().encode(codable) else { return nil }
         return String(data: data, encoding: .utf8)
