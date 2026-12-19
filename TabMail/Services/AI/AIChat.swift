@@ -233,12 +233,12 @@ extension AIService {
         // accounting there stays untouched).
         if let error = response.error {
             BackgroundSyncLogger.logDebug("[AIService] resumeChatMessage error: \(error)")
-            BackgroundSyncLogger.logChatError("Server error (resume): \(error)", userMessage: "(resumed)")
+            BackgroundSyncLogger.logChatError("Server error (resume): \(error)")
             throw ChatError.serverError(error)
         }
         guard let text = response.assistant, !text.isEmpty else {
             BackgroundSyncLogger.logDebug("[AIService] resumeChatMessage: empty response")
-            BackgroundSyncLogger.logChatError("Empty assistant response from server (resume)", userMessage: "(resumed)")
+            BackgroundSyncLogger.logChatError("Empty assistant response from server (resume)")
             return nil
         }
         let cleaned = Self.normalizeUnicode(text.trimmingCharacters(in: .whitespacesAndNewlines))

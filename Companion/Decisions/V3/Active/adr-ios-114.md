@@ -908,7 +908,9 @@ same AI result, kept as long as the email itself is shown.
    log either (debug logging keeps it), following the rule that diagnostic logging is debug-gated.
    **Amended 2026-12-19:** debug logging no longer keeps the words either. `logChatError` adds
    only their length (`User message: len=N`), because debug logs carry names, ids, operations and
-   lengths, never user or model text (`DebugLogsNoUserTextFenceTests`).
+   lengths, never user or model text, in the AI services and tools, search and the providers
+   (`DebugLogsNoUserTextFenceTests`); the chat view's own lines are a follow-up. A resumed turn
+   logs no user message at all.
    **The Sending bubble is read from the outbox (rebuild, 2026-11-09):** every outbox row whose
    In-Reply-To is the Message-ID of an email in the chat, from any account, and whose own email is
    not one of the chat's emails yet, shows as

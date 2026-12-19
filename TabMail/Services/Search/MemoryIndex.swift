@@ -269,8 +269,7 @@ actor MemoryIndex {
                 return
             }
             if DebugModeManager.isLoggingEnabled() {
-                let head = String(text.prefix(80)).replacingOccurrences(of: "\n", with: "\\n")
-                BackgroundSyncLogger.logDebug("[MemoryIndex] indexTurn WRITE id=\(chatHistoryId.prefix(20)) sid=\(sessionId?.prefix(30) ?? "nil") role=\(role) chars=\(text.count) head=\(head)")
+                BackgroundSyncLogger.logDebug("[MemoryIndex] indexTurn WRITE id=\(chatHistoryId.prefix(20)) sid=\(sessionId?.prefix(30) ?? "nil") role=\(role) chars=\(text.count)")
             }
         } catch {
             // Suspension abort (ADR-IOS-041) is benign — Stage A re-indexes the

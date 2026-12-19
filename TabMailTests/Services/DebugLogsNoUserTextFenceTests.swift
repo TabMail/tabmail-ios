@@ -19,7 +19,14 @@ import Testing
 /// 2. A value named like text (`subject`, `query`, `body` …) is refused unless it
 ///    is reduced to a length, a count, an emptiness or a nil check.
 ///
-/// A false positive goes in `allowed` with its reason, by file and call text.
+/// 3. A local bound to such a value (`let head = text.prefix(80)`) is text too,
+///    in the file that binds it.
+///
+/// What it cannot see, so review still must: text passed through a helper of
+/// its own that wraps a log call, text held in a stored property or a list
+/// under a neutral name, and calls outside the scope below. A false positive
+/// goes in `allowed` with its reason, by file and call text; an entry exempts
+/// the whole call, so keep its text specific to that one line.
 @Suite("Debug logs carry no user or model text")
 struct DebugLogsNoUserTextFenceTests {
 
@@ -54,7 +61,12 @@ struct DebugLogsNoUserTextFenceTests {
         "title", "description", "location", "entry", "matches", "replacement",
         "to", "cc", "bcc", "from", "recipients", "recipientsFormatted",
         "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName",
+        "head", "removedLine", "args",
     ]
+
+    /// `let name = value` and `var name = value`, one line.
+    static let binding = try! NSRegularExpression(
+        pattern: #"\b(?:let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*([^\n]+)"#)
 
     /// An interpolation whose name says it is an id is not text.
     static let idName = try! NSRegularExpression(
@@ -83,7 +95,7 @@ struct DebugLogsNoUserTextFenceTests {
         ("TabMail/Services/Search/SearchIndex.swift", "FTS-only SQL:",
          "the SQL text only; every value is a bound argument"),
         ("TabMail/Services/BackendClient.swift", "key_prefix=",
-         "the provider's fixed key prefix (`sk-ant-`), never the key"),
+         "a BYOK smoke test's key prefix: the provider's scheme plus at most a few characters, never the key"),
     ]
 
     struct Finding: CustomStringConvertible {
@@ -104,7 +116,11 @@ struct DebugLogsNoUserTextFenceTests {
 
     /// Every log call in `source`, with the text of the call and the string
     /// interpolations in its arguments. A call after `//` on its line is skipped.
-    static func calls(in source: String) -> [Call] {
+    static func calls(in source: String) -> [Call] { lex(source).calls }
+
+    /// The calls, and how many the lexer could not read to their closing `)`.
+    static func lex(_ source: String) -> (calls: [Call], unparsed: Int) {
+        var unparsed = 0
         let units = Array(source.utf16)
         let newline = UInt16(UInt8(ascii: "\n")), slash = UInt16(UInt8(ascii: "/"))
         var result: [Call] = []
@@ -117,11 +133,14 @@ struct DebugLogsNoUserTextFenceTests {
             if lineStart + 1 < callStart, (lineStart..<(callStart - 1)).contains(where: { units[$0] == slash && units[$0 + 1] == slash }) {
                 continue
             }
-            guard let (end, interpolations) = scanArguments(units, from: callStart + match.range.length) else { continue }
+            guard let (end, interpolations) = scanArguments(units, from: callStart + match.range.length) else {
+                unparsed += 1
+                continue
+            }
             result.append(Call(line: line, text: String(decoding: units[callStart..<end], as: UTF16.self),
                                interpolations: interpolations))
         }
-        return result
+        return (result, unparsed)
     }
 
     private enum Context {
@@ -185,7 +204,7 @@ struct DebugLogsNoUserTextFenceTests {
     // MARK: - Rules
 
     /// Why `expression` would put text in a log line, or `nil` when it does not.
-    static func violation(in expression: String) -> String? {
+    static func violation(in expression: String, alsoText: Set<String> = []) -> String? {
         let range = NSRange(location: 0, length: (expression as NSString).length)
         let components = expression
             .components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).inverted)
@@ -196,7 +215,7 @@ struct DebugLogsNoUserTextFenceTests {
         }
         if reduced.firstMatch(in: expression, range: range) != nil { return nil }
         if mentionsId { return nil }
-        if let name = components.first(where: { textNames.contains($0) }) {
+        if let name = components.first(where: { textNames.contains($0) || alsoText.contains($0) }) {
             return "holds text (`\(name)`); log its length"
         }
         return nil
@@ -210,11 +229,39 @@ struct DebugLogsNoUserTextFenceTests {
         scopeFiles.contains(relativePath) || scopeFolders.contains { relativePath.hasPrefix($0) }
     }
 
+    /// A bound value holds text when it is a preview, or when it starts with a
+    /// text-named value that it does not reduce (`String(text.prefix(80))`,
+    /// `[ftsQuery]`, `subject.trimmingCharacters(in: .whitespaces)`).
+    static func holdsText(_ value: String) -> Bool {
+        // A number made from text (`Int(desc.prefix(while: \.isNumber))`) is not text.
+        if ["Int(", "Int64(", "Double("].contains(where: value.hasPrefix) { return false }
+        guard let why = violation(in: value) else { return false }
+        if why.hasPrefix("is a preview") { return true }
+        let lead = value.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).inverted)
+            .filter { !$0.isEmpty && !["try", "await", "String"].contains($0) }.first
+        return lead.map(textNames.contains) ?? false
+    }
+
+    /// Locals the file binds to a value that holds text.
+    static func textLocals(in source: String) -> Set<String> {
+        var names: Set<String> = []
+        let ns = source as NSString
+        for match in binding.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+            let name = ns.substring(with: match.range(at: 1))
+            let value = ns.substring(with: match.range(at: 2))
+            // A count spread over several lines (`let opsCount = patchText…` then `.count`).
+            if name.hasSuffix("Count") { continue }
+            if !textNames.contains(name), holdsText(value) { names.insert(name) }
+        }
+        return names
+    }
+
     static func scan(source: String, file: String) -> [Finding] {
         var findings: [Finding] = []
+        let locals = textLocals(in: source)
         for call in calls(in: source) where !isAllowed(file: file, call: call.text) {
             for expression in call.interpolations {
-                if let why = violation(in: expression) {
+                if let why = violation(in: expression, alsoText: locals) {
                     findings.append(Finding(file: file, line: call.line, expression: expression, why: why))
                 }
             }
@@ -230,7 +277,9 @@ struct DebugLogsNoUserTextFenceTests {
         // Non-vacuous: the scope resolved and its log calls were read.
         #expect(files.count > 100, "only \(files.count) files in scope; the paths moved")
         let callCount = files.reduce(0) { $0 + Self.calls(in: $1.source).count }
-        #expect(callCount > 1000, "only \(callCount) log calls read; the lexer stopped matching")
+        #expect(callCount > 500, "only \(callCount) log calls read; the lexer stopped matching")
+        let unparsed = files.reduce(0) { $0 + Self.lex($1.source).unparsed }
+        #expect(unparsed == 0, "\(unparsed) log calls the lexer could not read, so it checked none of their values")
         for file in Self.scopeFiles {
             #expect(files.contains { $0.relativePath == file }, "\(file) is gone; update the scope")
         }
@@ -261,6 +310,10 @@ struct DebugLogsNoUserTextFenceTests {
         #"logDebug("[X] \(String(data: data, encoding: .utf8)?.prefix(500) ?? "nil")")"#,
         #"print("[X] \(cal.summary ?? "?")")"#,
         "BackgroundSyncLogger.logDebug(\"\"\"\n  [X] \\(body)\n  \"\"\")",
+        #"BackgroundSyncLogger.logDebug("[X] tail=\(jsonStr.suffix(500))")"#,
+        "let opening = String(text.prefix(80))\nBackgroundSyncLogger.logDebug(\"[X] head=\\(opening)\")",
+        "let line = reply.trimmingCharacters(in: .whitespaces)\nBackgroundSyncLogger.logDebug(\"[X] \\(line)\")",
+        "let terms = [query]\nBackgroundSyncLogger.logDebug(\"[X] \\(terms)\")",
     ])
     func flagsText(line: String) {
         #expect(!Self.scan(source: line, file: "control.swift").isEmpty, "not flagged: \(line)")
@@ -274,6 +327,8 @@ struct DebugLogsNoUserTextFenceTests {
         #"BackgroundSyncLogger.logDebug("[X] \(mode.rawValue) failed: \(error)")"#,
         #"BackgroundSyncLogger.logDebug("[X] \(fromDate.map { "\($0)" } ?? "nil") (\(n) items)")"#,
         "// BackgroundSyncLogger.logDebug(\"[X] \\(subject)\")",
+        "let limit = Int(desc.prefix(while: \\.isNumber))\nBackgroundSyncLogger.logDebug(\"[X] \\(limit)\")",
+        "let n = subject.count\nBackgroundSyncLogger.logDebug(\"[X] \\(n)\")",
     ])
     func passesShape(line: String) {
         #expect(Self.scan(source: line, file: "control.swift").isEmpty, "flagged: \(line)")

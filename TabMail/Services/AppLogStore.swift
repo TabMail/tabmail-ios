@@ -54,11 +54,10 @@ import Synchronization
 /// and this file neither strengthens nor weakens it.
 ///
 /// THREE channels do NOT leave that to their call sites. `logChatError` bounds and
-/// escapes BOTH of its spans inside the façade — the literal user-typed
-/// `userMessage`, AND the `message` line, which carries the backend's own error
-/// string at most of its production call sites — because that writer is always-on:
-/// unescaped, a newline followed by `[x] [AUTH] …` in EITHER span forges an entry
-/// on ANOTHER channel in this shared file. `logQueue` escapes its FULLY RENDERED
+/// escapes its `message` line inside the façade (it carries the backend's own error
+/// string at most of its production call sites; of the user's message it writes
+/// only the length) because that writer is always-on: unescaped, a newline
+/// followed by `[x] [AUTH] …` forges an entry on ANOTHER channel in this shared file. `logQueue` escapes its FULLY RENDERED
 /// line for the same reason with a different trigger: its lines interpolate IMAP
 /// mailbox paths, folder names and provider error descriptions, all
 /// server/user-authored, at dozens of sites that would each have to remember.
@@ -68,7 +67,7 @@ import Synchronization
 ///
 /// SIZE, unlike escaping, is bounded HERE for every channel: `append` truncates
 /// at `maxEntryScalars`, so no façade can hand the file an entry longer than a
-/// trim's retained tail. `logChatError`'s own caps stay where they are and are
+/// trim's retained tail. `logChatError`'s own cap stays where it is and is
 /// deliberately redundant with it.
 enum AppLogStore {
     /// Filename in Application Support / TabMail.
@@ -98,13 +97,11 @@ enum AppLogStore {
     /// than only the
     /// one that bounds its own spans.
     ///
-    /// This is a SIZE bound and only a size bound.
-    /// `BackgroundSyncLogger.logChatError` keeps its own, far tighter
-    /// `prefix(100)` on `userMessage`; that one is a PRIVACY bound — it decides
-    /// how much of what the user actually typed is persisted — and neither
-    /// substitutes for the other.
+    /// This is a SIZE bound and only a size bound. It decides nothing about
+    /// privacy: what a line may contain is the writer's duty (debug lines carry
+    /// lengths, never user text; `DebugLogsNoUserTextFenceTests`).
     ///
-    /// Deliberately redundant with both that bound and with `trimTail`'s refusal
+    /// Deliberately redundant with `logChatError`'s own cap and with `trimTail`'s refusal
     /// to write an empty file: three independent things have to fail before one
     /// oversized entry can cost the log. Scalars, never `Character`s —
     /// `prefix(n)` counts extended grapheme clusters and one cluster can carry an
@@ -171,9 +168,7 @@ enum AppLogStore {
     /// `message` may span multiple lines; only the first carries the tag, and
     /// `read(channel:)` attributes the rest to it.
     static func append(_ message: String, channel: AppLogChannel) {
-        // SIZE bound, applied to EVERY channel — see `maxEntryScalars`. The
-        // PRIVACY bound on the one span of literal user text lives in
-        // `BackgroundSyncLogger.logChatError` and is a different, tighter thing.
+        // SIZE bound, applied to EVERY channel — see `maxEntryScalars`.
         let bounded = String(String.UnicodeScalarView(message.unicodeScalars.prefix(maxEntryScalars)))
         let entry = "[\(Date().iso8601String())] [\(channel.tag)] \(bounded)\n"
         appendRaw(entry)

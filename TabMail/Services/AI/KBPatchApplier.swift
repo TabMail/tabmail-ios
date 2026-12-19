@@ -83,7 +83,7 @@ enum KBPatchApplier {
                         let removedLine = contentLines[i]
                         contentLines.remove(at: i)
                         contentRemoved = true
-                        BackgroundSyncLogger.logDebug("[KBPatchApplier] Successfully removed content: \(removedLine)")
+                        BackgroundSyncLogger.logDebug("[KBPatchApplier] Successfully removed content (len=\(removedLine.count))")
                         break
                     }
                 }

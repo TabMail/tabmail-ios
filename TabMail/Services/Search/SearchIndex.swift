@@ -2318,7 +2318,7 @@ actor SearchIndex {
             // production. Kept, not deleted (debug code is preserved here); the gate is
             // the fix.
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[SearchIndex] FTS candidates args: \(args)")
+                BackgroundSyncLogger.logDebug("[SearchIndex] FTS candidates args=\(args.count)")
             }
 
             let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
@@ -2411,7 +2411,7 @@ actor SearchIndex {
             // whole bind-argument array on every search in production. Kept, not deleted.
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[SearchIndex] FTS-only SQL: \(sql.prefix(300))")
-                BackgroundSyncLogger.logDebug("[SearchIndex] FTS-only args: \(args)")
+                BackgroundSyncLogger.logDebug("[SearchIndex] FTS-only args=\(args.count)")
             }
             let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
             if DebugModeManager.isLoggingEnabled() {
