@@ -23,13 +23,13 @@ enum BulletField: String, CaseIterable, Sendable {
 struct BulletItem: Sendable {
     var section: String
     var text: String
-    /// The privacy entries the writer holds for the ids in `text` (stored AI text is kept encoded, D13).
+    /// The privacy entries the writer holds for the ids in `text` (stored AI text is kept encoded).
     var values: PrivacyValues = .empty
 }
 
 /// A bullet: its section and text, its label (`name`, `n`), and `values`, the privacy entries of the ids standing in
 /// its text. The entries are stored and travel with the bullet, are never a difference that sends an answer (DS-SEND),
-/// and on a label both sides hold are the union of both sides' (D13 section 3).
+/// and on a label both sides hold are the union of both sides'.
 struct Bullet: Sendable {
     var section: String
     var text: String
@@ -337,9 +337,9 @@ enum Bullets {
         return result
     }
 
-    // MARK: - Entries (D13)
+    // MARK: - Entries
 
-    /// The entries of `lists` for the ids standing in `text`, each id once, the first list's entry first. The ids are
+    /// The entries of `lists` for the ids standing in `text`, each kind and id once, the first list's entry first. The ids are
     /// read with the bundled config's token rule (`PrivacyValues.kept`), the one every reader of stored text uses.
     /// With no readable config the union is kept uncut: an entry is never lost, and it decodes only its own token.
     static func valuesFor(_ text: String, _ lists: PrivacyValues...) -> PrivacyValues {
@@ -348,7 +348,7 @@ enum Bullets {
         return union.kept(in: [text], patterns: patterns)
     }
 
-    /// Every entry of `bullets`, each id once: what a reader of the field's whole text decodes it with, and what a
+    /// Every entry of `bullets`, each kind and id once: what a reader of the field's whole text decodes it with, and what a
     /// request sends with it.
     static func fieldValues(_ bullets: [Bullet]) -> PrivacyValues {
         PrivacyValues(bullets.flatMap(\.values.entries))

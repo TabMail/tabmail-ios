@@ -43,14 +43,14 @@ private func pair(_ value: Any?) throws -> (section: String, text: String) {
     return (pair[0], pair[1])
 }
 
-/// A `live` entry: [section, text, name, n], and a fifth element, the bullet's entries (D13), when it has any.
+/// A `live` entry: [section, text, name, n], and a fifth element, the bullet's entries, when it has any.
 private func tuple(_ value: Any?) throws -> Bullet {
     guard let tuple = value as? [Any], tuple.count == 4 || tuple.count == 5, let section = tuple[0] as? String,
           let text = tuple[1] as? String, let name = tuple[2] as? String, let n = tuple[3] as? Int
     else { throw DeviceSyncTestError("not a bullet tuple: \(String(describing: value))") }
     var bullet = Bullet(section: section, text: text, name: name, n: n)
     if tuple.count == 5 {
-        bullet.values = BulletJSON.readValues(tuple[4])
+        bullet.values = PrivacyValues(parsed: tuple[4])
         guard !bullet.values.isEmpty else { throw DeviceSyncTestError("a fifth element with no entries: \(tuple)") }
     }
     return bullet
@@ -175,7 +175,7 @@ private final class ScenarioRun {
             try named(step["device"]).restart()
         case "add":
             try named(step["device"]).add(try bulletField(step["field"]), step["section"] as! String, step["text"] as! String,
-                                          values: BulletJSON.readValues(step["values"]))
+                                          values: PrivacyValues(parsed: step["values"]))
         case "delete":
             try named(step["device"]).delete(try bulletField(step["field"]), step["section"] as! String, step["text"] as! String)
         case "edit":
@@ -377,7 +377,7 @@ struct DeviceSyncVectorsTests {
         #expect(bytes(Bullets.render(field, head: again.head, tail: again.tail, bullets: labelled(again.bullets))) == bytes(rendered), "rendered again")
     }
 
-    /// The AI-cache probe (D13): what this app answers for a stored record, and what it keeps from an answer. The app
+    /// The AI-cache probe: what this app answers for a stored record, and what it keeps from an answer. The app
     /// keeps a record's entries with its texts, so a stored record is the answer built from its texts and their entries.
     @Test("probe", arguments: probeIDs)
     func probe(id: String) throws {
@@ -396,12 +396,12 @@ struct DeviceSyncVectorsTests {
                 sent.reminderDate = text(reminder?["date"])
                 sent.reminderTime = text(reminder?["time"])
                 sent.reminderContent = text(reminder?["content"])
-                sent.values = BulletJSON.readValues(summary["values"])
+                sent.values = PrivacyValues(parsed: summary["values"])
                 result.summary = sent
             }
             if let reply = stored["reply"] as? [String: Any] {
                 result.reply = reply["reply"] as? String
-                result.replyValues = BulletJSON.readValues(reply["values"])
+                result.replyValues = PrivacyValues(parsed: reply["values"])
             }
             let wire = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: Any])
             if let expected = answer["summary"] as? [String: Any] {
@@ -426,13 +426,13 @@ struct DeviceSyncVectorsTests {
             #expect(summary.detailed == text(expected["detailed"]), "kept detailed")
             #expect(summary.reminderDate == text(reminder?["date"]), "kept reminder date")
             #expect(summary.reminderContent == text(reminder?["content"]), "kept reminder content")
-            #expect(summary.values == BulletJSON.readValues(expected["values"]), "kept summary values")
+            #expect(summary.values == PrivacyValues(parsed: expected["values"]), "kept summary values")
         } else {
             #expect(received.summary == nil, "kept summary")
         }
         let keptReply = kept["reply"] as? [String: Any]
         #expect(received.reply == text(keptReply?["reply"]), "kept reply")
-        #expect(received.replyValues == BulletJSON.readValues(keptReply?["values"]), "kept replyValues")
+        #expect(received.replyValues == PrivacyValues(parsed: keptReply?["values"]), "kept replyValues")
     }
 
     @Test("scenario", arguments: scenarioIDs)

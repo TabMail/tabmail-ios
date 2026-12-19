@@ -59,34 +59,15 @@ enum BulletJSON {
     }
 
     /// The entries a `values` field (of a message part or the stored state) gives each label. A malformed row reads as
-    /// none and never refuses its bullets (D13 section 2).
+    /// none and never refuses its bullets.
     static func labelValues(_ raw: Any?) -> [BulletLabelKey: PrivacyValues] {
         guard let rows = raw as? [Any] else { return [:] }
         var byLabel: [BulletLabelKey: PrivacyValues] = [:]
         for row in rows {
             guard let row = row as? [Any], row.count == 3, let name = row[0] as? String, let n = count(row[1], least: 0) else { continue }
-            byLabel[BulletLabelKey(name: name, n: n)] = readValues(row[2])
+            byLabel[BulletLabelKey(name: name, n: n)] = PrivacyValues(parsed: row[2])
         }
         return byLabel
-    }
-
-    /// A list of entries as read from the wire or storage: empty unless it is an array whose every element has a
-    /// non-empty string `kind` and `id` and a string `value`, with no id holding two values (ids are read in lower
-    /// case; a repeat of the same value is kept once). The same rule as the other apps' `readValues`.
-    static func readValues(_ raw: Any?) -> PrivacyValues {
-        guard let list = raw as? [Any] else { return .empty }
-        var byId: [String: PrivacyValue] = [:]
-        for element in list {
-            guard let object = element as? [String: Any], let kind = object["kind"] as? String, !kind.isEmpty,
-                  let id = object["id"] as? String, !id.isEmpty, let value = object["value"] as? String else { return .empty }
-            let entry = PrivacyValue(kind: kind, id: id.lowercased(), value: value)
-            if let held = byId[entry.id] {
-                if held.value != entry.value { return .empty }
-            } else {
-                byId[entry.id] = entry
-            }
-        }
-        return PrivacyValues(byId.values)
     }
 
     /// `bullets` each with the entries `raw` (a `values` field) gives its label, kept to the ids standing in its text.
