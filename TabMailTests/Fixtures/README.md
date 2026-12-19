@@ -190,15 +190,20 @@ an assembled text holding a cut is also read uncut (so a cue beside the cut coun
 filtered with the sources and those uncut texts. Pieces under a structural key are assembled plainly and never read
 (a cut at its limit, an excerpt withheld). `filtered` is the parts sent, `cuts` the range kept of each
 cut's text after deletion, `withheld` whether each excerpt was withheld, and no sent text holds an `absent` value.
-`hiddenValues` filters `texts`, then lists the values the request hid that stand whole in the `stored` texts (a literal
-never). `seeds` filters `texts` with the `seeded` entries after a chain sent `sentBefore`, as `requestFilter` gives its
-result, `contextEntries` being how many originals the context holds after the call; a dropped entry leaves the texts as
-they were. `hiddenListEncoding` gives a list's stored form (sorted by kind then value, each by UTF-16 code units, no
-duplicates, null when empty) and `hiddenListDecoding` reads stored text back (an entry without a string kind and value
-left out, text that is not a JSON array no list).
+`keyedIds` pins the id a value stands under: HMAC-SHA256 over the kind in UTF-8, one 0x00 byte and the value's
+UTF-16LE code units, keyed with the hex `key`; its first 50 bits (from the first byte's high bit) are written as 10
+characters of the config's `id.alphabet` (Crockford base32 in lower case), 5 bits each, high bits first. The exact code
+units count: two spellings of one value (precomposed and decomposed) are two ids. `idGrammar` reads each `text` as
+written (the answer check projects it first, as `answers` shows): `tokens` are the `[KIND_id]` and `[LINK_id site]`
+tokens it holds (a listed kind as written, upper case; exactly 10 `id.alphabet` characters in any letter case, read
+lower case, with no alias for i, l or o; a site only on the site kind), and `shaped` is whether it holds a token-shaped
+run, the form the literal rule and the answer check act on: a listed kind, `_`, then either a run of
+`id.shapedAlphabet` characters or exactly 10 `id.alphabet` characters in any letter case, ended by `]` or a space.
+`answers` lists each request's `carried` placeholders by `kind`, `id` and `site`, and the ids the scope issued
+(`issuedIds`); a carried id is matched in any letter case.
 JSON values are read with object keys
 sorted by their UTF-16 code units. Placeholders are
-written `{n}` in first-written order, and JSON is compared decoded. Offsets are UTF-16 code units. Expected sites were computed with
+written `{n}` in first-written order (`{n:k}` is its first `k` UTF-16 units), and JSON is compared decoded. Offsets are UTF-16 code units. Expected sites were computed with
 an encoder independent of the app's, following [RFC 3492 (Punycode)](https://www.rfc-editor.org/rfc/rfc3492). Hosts
 are `example` names and IANA's reserved test names ([IANA reserved domains](https://www.iana.org/domains/reserved)).
 A Swift string cannot hold an unpaired surrogate, so the iOS test works out its own expected output for those deletion

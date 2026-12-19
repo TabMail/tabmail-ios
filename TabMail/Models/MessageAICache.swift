@@ -39,6 +39,8 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
     var replyTextMessage: String?
     /// The reply's change command (`MessageHeader.replyChangeCommand`).
     var replyChangeCommand: String?
+    /// The entry's hidden-value entries (`MessageHeader.privacyValues`).
+    var privacyValues: String?
 
     var updatedAt: Date
 

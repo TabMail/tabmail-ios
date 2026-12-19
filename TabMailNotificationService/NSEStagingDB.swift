@@ -48,6 +48,7 @@ enum NSEStagingDB {
         ensureObservedUidValidityColumn(db: queue)
         ensureProviderDateColumn(db: queue)
         ensureSummaryTextMessageColumn(db: queue)
+        ensurePrivacyValuesColumn(db: queue)
         return queue
     }
 
@@ -147,6 +148,28 @@ enum NSEStagingDB {
             }
         } catch {
             NSELog.error("ensureSummaryTextMessageColumn failed: \(error)")
+        }
+    }
+
+    /// Add `nse_processed_message.privacyValues` (the staged AI texts' hidden-value entries)
+    /// when the column is missing, so an upgraded file has it even when the extension runs before
+    /// the app's first launch after the update. Same shape and reasoning as
+    /// `ensureObservedUidValidityColumn`.
+    static func ensurePrivacyValuesColumn(db: DatabaseQueue) {
+        do {
+            try db.write { db in
+                guard try db.tableExists("nse_processed_message") else { return }
+                let columns = Set(
+                    try Row.fetchAll(db, sql: "PRAGMA table_info(nse_processed_message)")
+                        .map { $0["name"] as String }
+                )
+                guard !columns.contains("privacyValues") else { return }
+                try db.execute(
+                    sql: "ALTER TABLE nse_processed_message ADD COLUMN privacyValues TEXT"
+                )
+            }
+        } catch {
+            NSELog.error("ensurePrivacyValuesColumn failed: \(error)")
         }
     }
 

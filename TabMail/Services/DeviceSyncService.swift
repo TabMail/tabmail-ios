@@ -121,6 +121,10 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
     }
 
     @ObservationIgnored var connectEnvironment = ConnectEnvironment.live
+    /// Where the accounts' privacy keys are kept; tests give a store of their own.
+    @ObservationIgnored var privacyKeys = PrivacyKeyStore.shared
+    /// The account this socket's `connected` named, whose privacy key is sent and replaced; nil while disconnected.
+    @ObservationIgnored private var privacyKeyUserId: String?
 
     /// The socket's address for one connect: the connect's socket address with its one-time pass,
     /// never the sign-in token.
@@ -664,6 +668,10 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
             if !DemoModeStore.isDemoActive { receiveBulletState(object) }
             return
         }
+        if let object, object["type"] as? String == PrivacyKeyExchange.type {
+            if !DemoModeStore.isDemoActive { receivePrivacyKey(object) }
+            return
+        }
 
         struct IncomingMessage: Decodable {
             let type: String
@@ -689,10 +697,14 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
                 isConnecting = false
                 isConnected = true
                 reconnectAttempts = 0
+                // The account the relay authenticated this socket as: its key is the one sent and replaced here, so
+                // a sign-in to another account never sends the previous account's key.
+                privacyKeyUserId = msg.userId.flatMap { $0.isEmpty ? nil : $0 }
                 // The bullet fields always go out on connect, read through the prompt store (DS-SEND),
                 // then the prompt_state fields.
                 PromptStore.shared.bullets.send = { [weak self] message in self?.sendBulletMessage(message) }
                 guard !DemoModeStore.isDemoActive else { break }
+                sendPrivacyKey()
                 applyReceived("connected") { [weak self] access in
                     try access.sendAll()
                     self?.broadcastAllFields()
@@ -828,10 +840,41 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
     /// The connection ended: the engine forgets incomplete snapshots, and a message received on it is never
     /// applied (DS-RECEIVE): peers send their state on the next connect.
     private func connectionEnded() {
+        privacyKeyUserId = nil
         PromptStore.shared.bullets.disconnected()
         connectionID = UUID()
         waitingReceives = 0
         heldParts = 0
+    }
+
+    /// Sends the connected account's privacy key, made first when it has none (`PrivacyKeyExchange`).
+    private func sendPrivacyKey() {
+        guard let userId = privacyKeyUserId, let stored = privacyKeys.loadOrCreate(userId: userId) else { return }
+        sendPrivacyKeyMessage(stored)
+    }
+
+    /// A received `privacy_key`: a winning key replaces the connected account's, and a losing one is answered once with
+    /// the account's own. A malformed message is ignored.
+    private func receivePrivacyKey(_ object: [String: Any]) {
+        guard let userId = privacyKeyUserId, let received = PrivacyKeyExchange.received(object) else { return }
+        let held = privacyKeys.load(userId: userId)
+        switch PrivacyKeyExchange.receive(held: held, received: received) {
+        case .keep:
+            DeviceSyncLogger.log("PRIVACY_KEY keep")
+        case .adopt(let adopted):
+            let written = privacyKeys.replace(userId: userId, with: adopted)
+            DeviceSyncLogger.log("PRIVACY_KEY adopt written=\(written)")
+        case .answer:
+            DeviceSyncLogger.log("PRIVACY_KEY answer")
+            if let held { sendPrivacyKeyMessage(held) }
+        }
+    }
+
+    private func sendPrivacyKeyMessage(_ stored: PrivacyKeyStore.Stored) {
+        guard let ws = webSocket, isConnected, let text = PrivacyKeyExchange.message(stored) else { return }
+        ws.send(.string(text)) { error in
+            if let error { BackgroundSyncLogger.logDebug("[DeviceSync] privacy_key send failed: \(Self.redactedTransportError(error))") }
+        }
     }
 
     /// Sends one `bullet_state` message while connected.

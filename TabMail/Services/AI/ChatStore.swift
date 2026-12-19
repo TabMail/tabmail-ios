@@ -25,6 +25,9 @@ struct ChatTurn: Codable, FetchableRecord, PersistableRecord, Sendable {
     let remindersSnapshot: String? // v20: JSON array of reminders shown when session started (first turn only)
     let emailContextJSON: String?  // v22: JSON with email context for message-detail sessions (first turn only)
     let thinkingContent: String?   // v29: extended thinking / reasoning content from the LLM
+    /// The turn's hidden-value entries: the entries for the hidden-value tokens its stored AI texts hold, a JSON `[{kind, id, value}]` (`PrivacyValues`, v121); nil when there are none. A `var` with a default so the memberwise
+    /// init keeps it optional.
+    var privacyValues: String? = nil
 
     /// Generate a unique turn ID matching TB's `generateTurnId()`.
     static func generateId() -> String {
@@ -42,7 +45,7 @@ struct ChatTurn: Codable, FetchableRecord, PersistableRecord, Sendable {
             userMessage: userMessage, type: type, chars: chars,
             renderedContent: renderedContent, sessionId: sessionId,
             remindersSnapshot: remindersSnapshot, emailContextJSON: emailContextJSON,
-            thinkingContent: thinkingContent)
+            thinkingContent: thinkingContent, privacyValues: privacyValues)
     }
 }
 
@@ -63,6 +66,8 @@ struct ChatHistoryTurn: Codable, FetchableRecord, PersistableRecord, Sendable {
     let sessionId: String?
     let chars: Int
     let type: String        // v52: "normal" | "greeting" | "welcome_back" | "session_break" — enables memory search filter parity with KBRefinementService
+    /// The turn's hidden-value entries (`ChatTurn.privacyValues`).
+    var privacyValues: String? = nil
 }
 
 // MARK: - ChatStore

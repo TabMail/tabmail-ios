@@ -24,9 +24,10 @@ struct PrivacyAnswerCheck {
         patterns = try PrivacyPlaceholderPatterns(config: config)
     }
 
-    /// Every exact fillable spelling of a carried placeholder in `answer`, left to right. A spelling runs from a `[`
-    /// to the next `]` and holds no other bracket, so matches never overlap. The `]` is looked for only as far as the
-    /// longest carried spelling reaches, so a long run of brackets costs linear time.
+    /// Every fillable spelling of a carried placeholder in `answer`, left to right, its id in any letter case (a
+    /// model that upper-cases an id still writes the same id; the kind is matched as written). A spelling runs from a
+    /// `[` to the next `]` and holds no other bracket, so matches never overlap. The `]` is looked for only as far as
+    /// the longest carried spelling reaches, so a long run of brackets costs linear time.
     static func exactMatches(in answer: String, carried: [PrivacyPlaceholder]) -> [Match] {
         var spellings: [[UInt16]: PrivacyPlaceholder] = [:]
         for placeholder in carried {
@@ -43,7 +44,7 @@ struct PrivacyAnswerCheck {
                 index += 1
                 continue
             }
-            if let placeholder = spellings[Array(units[index...end])] {
+            if let placeholder = spellings[Self.foldingIdCase(units[index...end])] {
                 matches.append(Match(range: index..<(end + 1), placeholder: placeholder))
                 index = end + 1
             } else {
@@ -53,10 +54,21 @@ struct PrivacyAnswerCheck {
         return matches
     }
 
-    /// Whether `answer` holds, besides the exact spellings of `carried`: (1) a tag this scope issued in any form
-    /// (bare, another kind, another case, escaped), matched after NFKC folding and lower-casing at ASCII
-    /// letter-and-digit boundaries; (2) a tag-shaped placeholder; (3) a link placeholder whose tag was dropped.
-    func isUnresolved(_ answer: String, carried: [PrivacyPlaceholder], issuedTags: Set<String>) -> Bool {
+    /// `spelling` with every ASCII upper-case letter after its first `_` in lower case: the id (and a site, which is
+    /// written in lower case) read in any letter case, the kind before it as written.
+    static func foldingIdCase(_ spelling: ArraySlice<UInt16>) -> [UInt16] {
+        let underscore = UInt16(UInt8(ascii: "_"))
+        let upper = UInt16(UInt8(ascii: "A"))...UInt16(UInt8(ascii: "Z"))
+        var folded = Array(spelling)
+        guard let start = folded.firstIndex(of: underscore) else { return folded }
+        for index in start..<folded.count where upper.contains(folded[index]) { folded[index] += 0x20 }
+        return folded
+    }
+
+    /// Whether `answer` holds, besides the fillable spellings of `carried`: (1) an id this scope issued in any form
+    /// (bare, another kind, escaped), matched after NFKC folding and lower-casing at ASCII letter-and-digit
+    /// boundaries; (2) a token-shaped run; (3) a link placeholder whose id was dropped.
+    func isUnresolved(_ answer: String, carried: [PrivacyPlaceholder], issuedIds: Set<String>) -> Bool {
         let original = Array(answer.utf16)
         var units: [UInt16] = []
         var copied = 0
@@ -72,7 +84,7 @@ struct PrivacyAnswerCheck {
         if patterns.tagShaped.firstMatch(in: projected, range: NSRange(location: 0, length: projected.utf16.count)) != nil { return true }
         if patterns.holdsTagDroppedLink(projected) { return true }
         let folded = String(decoding: units, as: UTF16.self).precomposedStringWithCompatibilityMapping
-        let tags = Set(issuedTags.union(carried.map(\.tag)).map { Array($0.lowercased().utf16) })
+        let tags = Set(issuedIds.union(carried.map(\.id)).map { Array($0.lowercased().utf16) })
         return Self.holdsBareTag(Array(folded.lowercased().utf16), tags: tags)
     }
 

@@ -24,20 +24,30 @@ struct PrivacyExchange: Sendable {
         var flagged: Bool { !carried.placeholders.isEmpty }
     }
 
-    /// The filter and restore built once from the bundled config, shared by every exchange.
+    /// The filter and restore built once from the bundled config, shared by every exchange, and where a new context's
+    /// key comes from.
     struct Engine: Sendable {
         let config: PrivacyFilterConfig
         let filter: PrivacyRequestFilter
         let restore: PrivacyRestore
+        /// The signed-in account's key (`PrivacyKeyStore.current`), read when each context starts; tests give a fixed one.
+        let key: @Sendable () throws -> PrivacyKey
 
-        init(config: PrivacyFilterConfig) throws {
+        init(config: PrivacyFilterConfig, key: @escaping @Sendable () throws -> PrivacyKey) throws {
             self.config = config
             filter = try PrivacyRequestFilter(config: config)
             restore = try PrivacyRestore(config: config)
+            self.key = key
         }
 
         static let bundled: Result<Engine, PrivacyFilterError> = PrivacyFilterConfig.bundled.flatMap { config in
-            Result { try Engine(config: config) }.mapError { $0 as? PrivacyFilterError ?? .invalidConfig("engine") }
+            Result { try Engine(config: config, key: PrivacyKeyStore.current) }
+                .mapError { $0 as? PrivacyFilterError ?? .invalidConfig("engine") }
+        }
+
+        /// A fresh context on the signed-in account's key; no key is `noKey`, and nothing is sent.
+        func context() throws -> PrivacyFilterContext {
+            PrivacyFilterContext(config: config, key: try key())
         }
     }
 
@@ -47,27 +57,30 @@ struct PrivacyExchange: Sendable {
     /// Texts the request does not send but whose cued values it hides wherever the request repeats them: the email
     /// a request's stored summary was written from, when the summary repeats a value without its label.
     let scanOnly: [String]
-    /// The values stored beside a text the request sends, which it hides wherever they stand whole
-    /// (`PrivacyRequestFilter.seeding`).
-    let seeded: [PrivacyHiddenValue]
 
-    init(reader: Reader, engine: Engine, scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = []) {
+    init(reader: Reader, engine: Engine, scanOnly: [String] = []) throws {
         self.reader = reader
         self.engine = engine
         self.scanOnly = scanOnly
-        self.seeded = seeded
-        context = PrivacyFilterContext(config: engine.config)
+        context = try engine.context()
     }
 
     /// A fresh exchange on the bundled engine. A bundled config that cannot be read fails every request.
-    static func fresh(_ reader: Reader, scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = []) throws -> PrivacyExchange {
-        PrivacyExchange(reader: reader, engine: try Engine.bundled.get(), scanOnly: scanOnly, seeded: seeded)
+    static func fresh(_ reader: Reader, scanOnly: [String] = []) throws -> PrivacyExchange {
+        try PrivacyExchange(reader: reader, engine: try Engine.bundled.get(), scanOnly: scanOnly)
     }
 
     /// Filters a request's texts, every one in a single filter call so that a value cued in one is hidden in all,
     /// with this exchange's scan-only texts as further cue sources.
     func filter(texts: [String]) throws -> (texts: [String], sent: Sent) {
-        let filtered = try filtered(texts: texts)
+        try filter(texts: texts.map(PrivacyRequestText.fresh))
+    }
+
+    /// `filter(texts:)` with each text marked fresh or encoded: an encoded text's vouched tokens go out as written and
+    /// are carried, so the answer restores them (`PrivacyRequestText`).
+    func filter(texts: [PrivacyRequestText]) throws -> (texts: [String], sent: Sent) {
+        let filtered = try engine.filter.filter(texts: texts.map(\.text), entries: texts.map(\.values), scanOnly: scanOnly,
+                                                context: context)
         return (filtered.texts, try sent(carrying: Set(filtered.written)))
     }
 
@@ -75,13 +88,7 @@ struct PrivacyExchange: Sendable {
     /// cleanup): the filter's whole result, with each text's offset map and every placeholder written. `sent(carrying:)`
     /// then gives what the request carries once cut.
     func filtered(texts: [String]) throws -> PrivacyRequestFilter.Filtered {
-        try engine.filter.filter(texts: texts, scanOnly: scanOnly, seeded: seeded, context: context)
-    }
-
-    /// The values `sent` hid that stand whole in `stored`, the texts the caller stores from the restored answer: the
-    /// list stored beside them (`PrivacyRestore.hiddenValues`).
-    func hiddenValues(stored: [String], sent: Sent) -> [PrivacyHiddenValue] {
-        engine.restore.hiddenValues(in: stored, carried: sent.carried)
+        try engine.filter.filter(texts: texts, scanOnly: scanOnly, context: context)
     }
 
     /// What a request sent that carries exactly `placeholders`, each one this exchange's filter wrote.
@@ -106,10 +113,17 @@ struct PrivacyExchange: Sendable {
     /// non-string values untouched, all messages in one filter call.
     func filter<Value>(messages: [[String: Value]], string: (Value) -> String?, value: (String) -> Value) throws
         -> (messages: [[String: Value]], sent: Sent) {
-        var slots: [(message: Int, key: String, text: String)] = []
+        try filter(messages: messages, text: { string($0).map(PrivacyRequestText.fresh) }, value: value)
+    }
+
+    /// `filter(messages:string:value:)` with each string variable marked fresh or encoded by `text`; every variable
+    /// `text` gives a text is written back with `value` of its filtered text.
+    func filter<Value>(messages: [[String: Value]], text: (Value) -> PrivacyRequestText?, value: (String) -> Value) throws
+        -> (messages: [[String: Value]], sent: Sent) {
+        var slots: [(message: Int, key: String, text: PrivacyRequestText)] = []
         for (index, variables) in messages.enumerated() {
             for key in variables.keys.sorted() where !PrivacyRequestFields.structural.contains(key) {
-                if let text = variables[key].flatMap(string) { slots.append((index, key, text)) }
+                if let text = variables[key].flatMap(text) { slots.append((index, key, text)) }
             }
         }
         let (texts, sent) = try filter(texts: slots.map(\.text))
@@ -120,31 +134,46 @@ struct PrivacyExchange: Sendable {
 
     /// A text answer restored, or `unresolvedAnswer`.
     func restore(text answer: String, sent: Sent) throws -> String {
-        try engine.restore.restore(text: answer, carried: sent.carried)
+        try resolve(text: answer, sent: sent).restored
+    }
+
+    /// `restore(text:sent:)` with the stored form beside it.
+    func resolve(text answer: String, sent: Sent) throws -> PrivacyRestore.Resolution {
+        try engine.restore.resolve(text: answer, carried: sent.carried)
     }
 
     /// The answer as the caller's reader reads it, restored. A JSON answer comes back re-encoded for the caller's
     /// parser; one the caller's own reader cannot decode comes back nil (no answer), so its placeholders never reach
     /// the caller.
     func restore(answer: String, sent: Sent) throws -> String? {
-        try Self.restore(answer: answer, reader: reader, engine: engine, carried: sent.carried)
+        try resolve(answer: answer, sent: sent)?.restored
     }
 
-    /// `restore(answer:sent:)` for `reader` on `engine`: a tool loop's answer (`PrivacyToolLoop`), whose chain holds
-    /// its own context.
-    static func restore(answer: String, reader: Reader, engine: Engine, carried: PrivacyRestore.Carried) throws -> String? {
+    /// `restore(answer:sent:)` with the stored form beside it: what a caller that stores the answer reads.
+    func resolve(answer: String, sent: Sent) throws -> PrivacyRestore.Resolution? {
+        try Self.resolve(answer: answer, reader: reader, engine: engine, carried: sent.carried)
+    }
+
+    /// `resolve(answer:sent:)` for `reader` on `engine`: a tool loop's answer (`PrivacyToolLoop`), whose chain holds
+    /// its own context. A JSON answer's two forms are each re-encoded the same way, so the caller's parser reads both.
+    static func resolve(answer: String, reader: Reader, engine: Engine, carried: PrivacyRestore.Carried) throws -> PrivacyRestore.Resolution? {
         switch reader {
         case .text:
-            return try engine.restore.restore(text: answer, carried: carried)
+            return try engine.restore.resolve(text: answer, carried: carried)
         case .json(let read):
             guard let object = read(answer) else { return nil }
-            let restored = try engine.restore.restore(jsonObject: object, answer: answer, carried: carried)
-            // Slashes stay as written: a caller may send this text again (a compose edit's history), and a link the
-            // filter must find again reads `https://`, not `https:\/\/`.
-            guard JSONSerialization.isValidJSONObject(restored),
-                  let data = try? JSONSerialization.data(withJSONObject: restored, options: [.withoutEscapingSlashes]) else { return nil }
-            return String(decoding: data, as: UTF8.self)
+            let resolved = try engine.restore.resolve(jsonObject: object, answer: answer, carried: carried)
+            guard let restored = json(resolved.restored), let encoded = json(resolved.encoded) else { return nil }
+            return PrivacyRestore.Resolution(restored: restored, encoded: PrivacyEncodedText(text: encoded, values: resolved.values))
         }
+    }
+
+    /// A JSON tree as text. Slashes stay as written: a caller may send this text again (a compose edit's history), and
+    /// a link the filter must find again reads `https://`, not `https:\/\/`.
+    private static func json(_ object: Any) -> String? {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 }
 

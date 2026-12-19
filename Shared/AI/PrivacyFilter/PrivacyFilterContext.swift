@@ -15,8 +15,13 @@ final class PrivacyFilterContext: Sendable {
         var byOriginal: [[UInt16]: PrivacyPlaceholder] = [:]
         /// A value as read (`PrivacyDetection.spread`) to the placeholder that hides its other whole occurrences.
         var bySpread: [[UInt16]: PrivacyPlaceholder] = [:]
-        /// Every tag the scope issued, so no tag is issued twice.
-        var tags: Set<String> = []
+        /// Every id the scope issued. A new original whose id is already here is a different value under the same id:
+        /// the call fails closed (`idCollision`).
+        var ids: Set<String> = []
+        /// A stored text's token whose id is not the one this scope's key gives its value (an id made under another key
+        /// before the devices converged, or a site spelled otherwise), to that value: restore fills it, and its id is
+        /// in `ids`, so no other value can take it.
+        var aliases: [PrivacyPlaceholder: [UInt16]] = [:]
         /// UTF-8 bytes of the spread values the occurrence search is built from (`PrivacyRequestFilter.searchedAgain`),
         /// for the bound: the memory and time of the search follow them. Originals and links are not counted; the
         /// entry bound limits those.
@@ -24,10 +29,13 @@ final class PrivacyFilterContext: Sendable {
     }
 
     let bound: PrivacyFilterConfig.Context
+    /// The account's key every id of this scope is made with, read once when the scope starts.
+    let key: PrivacyKey
     private let map = Mutex(Map())
 
-    init(config: PrivacyFilterConfig) {
+    init(config: PrivacyFilterConfig, key: PrivacyKey) {
         bound = config.context
+        self.key = key
     }
 
     /// Runs `change` on a copy of the map under the lock and keeps the copy only if `change` returns and the copy is

@@ -517,6 +517,14 @@ struct CompletionsResponse: Decodable, Sendable {
     let error_code: String?         // "byok_key_rejected" | "byok_rate_limited" | "byok_provider_down" | "byok_other"
     let error_detail: String?
     let retry_after_seconds: Int?
+    /// A flagged answer's stored form, set by `BackendClient.restored`; never read from the wire. Nil when the request
+    /// hid nothing: the answer is then stored as it came, with no entries.
+    var privacyEncoded: PrivacyEncodedAnswer?
+
+    private enum CodingKeys: String, CodingKey {
+        case assistant, token_usage, error, refined_kb, thinking, byok_routed, byok_provider, byok_tier, byok_skip_reason,
+             error_code, error_detail, retry_after_seconds
+    }
 
     /// A new field is also passed through in `BackendClient.restored`, which rebuilds a flagged answer field by field.
     init(
@@ -546,6 +554,12 @@ struct CompletionsResponse: Decodable, Sendable {
         self.error_detail = error_detail
         self.retry_after_seconds = retry_after_seconds
     }
+}
+
+/// The stored form of a flagged answer's stored fields (`CompletionsResponse.privacyEncoded`).
+struct PrivacyEncodedAnswer: Sendable {
+    let assistant: PrivacyEncodedText?
+    let refinedKB: PrivacyEncodedText?
 }
 
 // MARK: - BYOK wire types
@@ -968,20 +982,23 @@ extension BackendClient {
     /// caller reads it, `refined_kb` as text, both an error when unresolved. The side fields no single request's
     /// caller shows (`thinking`, `error`, `error_detail`) are restored for display, and dropped when unresolved.
     static func restored(_ response: CompletionsResponse, privacy: PrivacyExchange, sent: PrivacyExchange.Sent) throws -> CompletionsResponse {
-        try restored(response, answer: { try privacy.restore(answer: $0, sent: sent) },
-                     text: { try privacy.restore(text: $0, sent: sent) })
+        try restored(response, answer: { try privacy.resolve(answer: $0, sent: sent) },
+                     text: { try privacy.resolve(text: $0, sent: sent) })
     }
 
     /// `restored(_:privacy:sent:)` with the restore given as its two reads: `answer` as the caller reads the answer,
-    /// `text` for every other field. A tool loop's answer comes here too (`PrivacyToolLoop.restored`).
-    static func restored(_ response: CompletionsResponse, answer: (String) throws -> String?,
-                         text: (String) throws -> String) throws -> CompletionsResponse {
-        func side(_ value: String?) -> String? { value.flatMap { try? text($0) } }
-        return CompletionsResponse(
-            assistant: try response.assistant.flatMap { try answer($0) },
+    /// `text` for every other field. A tool loop's answer comes here too (`PrivacyToolLoop.restored`). The answer and
+    /// the refined KB, the fields a caller stores, also carry their stored form (`privacyEncoded`).
+    static func restored(_ response: CompletionsResponse, answer: (String) throws -> PrivacyRestore.Resolution?,
+                         text: (String) throws -> PrivacyRestore.Resolution) throws -> CompletionsResponse {
+        func side(_ value: String?) -> String? { value.flatMap { try? text($0).restored } }
+        let assistant = try response.assistant.flatMap { try answer($0) }
+        let refinedKB = try response.refined_kb.map { try text($0) }
+        var restored = CompletionsResponse(
+            assistant: assistant?.restored,
             token_usage: response.token_usage,
             error: side(response.error),
-            refined_kb: try response.refined_kb.map { try text($0) },
+            refined_kb: refinedKB?.restored,
             thinking: side(response.thinking),
             byok_routed: response.byok_routed,
             byok_provider: response.byok_provider,
@@ -991,6 +1008,8 @@ extension BackendClient {
             error_detail: side(response.error_detail),
             retry_after_seconds: response.retry_after_seconds
         )
+        restored.privacyEncoded = PrivacyEncodedAnswer(assistant: assistant?.encoded, refinedKB: refinedKB?.encoded)
+        return restored
     }
 
     /// `request` filtered off this actor: one filter can take a noticeable time on hostile input (the context's whole

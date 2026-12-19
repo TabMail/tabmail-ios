@@ -63,7 +63,7 @@ struct PrivacyCutTests {
         let after = context.snapshot
         #expect(after.byOriginal == before.byOriginal)
         #expect(after.bySpread == before.bySpread)
-        #expect(after.tags == before.tags)
+        #expect(after.ids == before.ids)
         #expect(after.bytes == before.bytes)
     }
 
@@ -136,8 +136,8 @@ struct PrivacyCutTests {
 
     // MARK: - placeholderSafeCut
 
-    static let placeholder = PrivacyPlaceholder(kind: "CODE", tag: "h318h", site: nil)
-    static let other = PrivacyPlaceholder(kind: "LINK", tag: "k2m9q", site: "example.com")
+    static let placeholder = PrivacyPlaceholder(kind: "CODE", id: "h318hm4q7z", site: nil)
+    static let other = PrivacyPlaceholder(kind: "LINK", id: "k2m9qw5r3t", site: "example.com")
 
     /// A placeholder is kept whole or dropped whole, and only the kept ones are carried.
     @Test func placeholderIsKeptOrDroppedWhole() {
@@ -160,7 +160,7 @@ struct PrivacyCutTests {
         let result = PrivacyRequestFilter.placeholderSafeCut(text, limit: 1000, written: [Self.other, Self.placeholder])
         #expect(result.text == text)
         #expect(result.kept == [Self.other, Self.placeholder])
-        let absent = PrivacyPlaceholder(kind: "CODE", tag: "z7z7z", site: nil)
+        let absent = PrivacyPlaceholder(kind: "CODE", id: "z7z7zq4r7t", site: nil)
         let none = PrivacyRequestFilter.placeholderSafeCut(text, limit: 1000, written: [absent])
         #expect(none.kept.isEmpty)
     }
@@ -248,7 +248,7 @@ struct PrivacyCutTests {
     /// one long bracketed run: each cut is one pass and finishes inside the limit.
     @Test(arguments: [0, 1, 2])
     func hostilePlaceholderCutStaysInsideTheBudget(_ shape: Int) throws {
-        let written = (0..<4096).map { PrivacyPlaceholder(kind: "CODE", tag: String(format: "t%04d", $0), site: nil) }
+        let written = (0..<4096).map { PrivacyPlaceholder(kind: "CODE", id: String(format: "t%09d", $0), site: nil) }
         let text: String
         switch shape {
         case 0: text = String(repeating: written.map(\.text).joined(separator: " "), count: 2)

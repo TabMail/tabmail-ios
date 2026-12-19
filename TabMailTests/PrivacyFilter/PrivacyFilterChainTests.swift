@@ -80,7 +80,7 @@ struct PrivacyFilterChainTests {
         let map = context.snapshot
         #expect(Array(map.byOriginal.keys) == [Array("482193".utf16)])
         #expect(Array(map.bySpread.keys) == [Array("482193".utf16)])
-        #expect(map.tags.count == 1)
+        #expect(map.ids.count == 1)
         #expect(map.bytes == 6)
         let retry = try PrivacyFilterChain(filter: filter, context: context, parts: [.text(link)])
         let retried = retry.first.filtered.texts.first ?? ""
@@ -173,13 +173,6 @@ struct PrivacyFilterChainTests {
         #expect(throws: PrivacyFilterError.frozenPrefix) { try chain.check() }
     }
 
-    /// Tags the seeded tests issue, in order, so a placeholder's spelling is known before the call.
-    static let tags = ["h318h", "k2m9q", "q1zzz", "q2zzz", "q3zzz", "q4zzz", "q5zzz", "q6zzz", "q7zzz", "q8zzz", "q9zzz"]
-
-    static func draw(_ used: Set<String>) throws -> String {
-        try #require(tags.first { !used.contains($0) })
-    }
-
     /// The check and a second filter pass agree on seeded texts of plain words, known values in several spellings,
     /// kept links and placeholder-shaped runs, each against its own fresh context holding the same values: a flagged
     /// text is one a second pass changes, and a text the second pass changes while detecting nothing new is flagged.
@@ -189,12 +182,12 @@ struct PrivacyFilterChainTests {
         let (config, filter) = try Self.engine()
         func held() throws -> PrivacyFilterContext {
             let context = PrivacyFilterContext(config: config)
-            _ = try filter.filter(texts: [Self.cue, "Password: Xk7/mQ2p9"], scanOnly: [], context: context, draw: Self.draw)
+            _ = try filter.filter(texts: [Self.cue, "Password: Xk7/mQ2p9"], context: context)
             return context
         }
         let pieces = ["Hello", "again,", "482193", "4821930", "482\u{200B}193", "A482193", "Xk7/mQ2p9", "Xk7", "739104",
                       "https://example.com/page?ref=482193", "https://example.com/help/%34%38%32%31%39%33",
-                      "https://example.com/page?ref=739104", "[CODE_h318h]", "[CODE_a1b2c]", "[LINK_q9zzz 482193.example]",
+                      "https://example.com/page?ref=739104", "[CODE_jeb8351j14]", "[CODE_JEB8351J14]", "[CODE_a1b2c]", "[LINK_q9zzz 482193.example]",
                       "(482193)", "now."]
         var generator = SplitMix64(seed: 0x2B)
         var flagged = 0, clear = 0
@@ -203,7 +196,7 @@ struct PrivacyFilterChainTests {
             let text = (0..<count).map { _ in pieces.randomElement(using: &generator) ?? "" }.joined(separator: " ")
             let holds = filter.holdsKnownValue(in: [text], context: try held())
             let againContext = try held()
-            let again = try filter.filter(texts: [text], scanOnly: [], context: againContext, draw: Self.draw)
+            let again = try filter.filter(texts: [text], context: againContext)
             var unliteral = again.texts.first ?? ""
             for (original, placeholder) in againContext.snapshot.byOriginal where placeholder.kind == config.literalKind {
                 unliteral = unliteral.replacingOccurrences(of: placeholder.text, with: String(decoding: original, as: UTF16.self))
@@ -340,8 +333,8 @@ struct PrivacyFilterChainTests {
                 let strings = PrivacyJSONValues.strings(in: tree, structural: []).map(spell)
                 return ["json": PrivacyJSONValues.replacing(in: tree, structural: [], with: strings),
                         "structural": structural.sorted()]
-            case .pieces:
-                Issue.record("a filtered part holds no pieces")
+            case .pieces, .encoded:
+                Issue.record("a filtered part is a text or JSON part")
                 return [:]
             }
         }

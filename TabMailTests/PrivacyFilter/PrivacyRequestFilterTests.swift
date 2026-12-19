@@ -35,12 +35,12 @@ struct PrivacyRequestFilterTests {
         let again = try #require(second.texts.first)
         #expect(again == "Again: \(placeholder.text)")
         #expect(second.written.first == placeholder)
-        // A later call writes a known placeholder it did not issue, and a new one with a tag not issued before.
+        // A later call writes a known placeholder it did not issue, and a new one with an id not issued before.
         #expect(second.written.count == 2)
-        #expect(Set(second.written.map(\.tag)).count == 2)
+        #expect(Set(second.written.map(\.id)).count == 2)
         let map = context.snapshot
-        #expect(map.tags.count == 2)
-        #expect(Set(map.byOriginal.values.map(\.tag)) == map.tags)
+        #expect(map.ids.count == 2)
+        #expect(Set(map.byOriginal.values.map(\.id)) == map.ids)
         // A placeholder the context holds from an earlier call is carried only by a call that writes it, and a call
         // that finds it again only in a scan-only text leaves the entry it found where it was.
         let beforeThird = context.snapshot
@@ -50,29 +50,52 @@ struct PrivacyRequestFilterTests {
         let afterThird = context.snapshot
         #expect(afterThird.byOriginal == beforeThird.byOriginal)
         #expect(afterThird.bySpread == beforeThird.bySpread)
-        #expect(afterThird.tags == beforeThird.tags)
+        #expect(afterThird.ids == beforeThird.ids)
         #expect(afterThird.bytes == beforeThird.bytes)
         let fourth = try filter.filter(texts: ["Again: 482193"], context: context)
         #expect(fourth.texts == ["Again: \(placeholder.text)"])
     }
 
-    /// The tags the context has issued reach the drawer, in one call and across calls, so no two originals in the
-    /// scope share a tag. The drawer here repeats a tag unless it is told it is taken.
-    @Test func issuedTagsReachTheDrawer() throws {
+    /// A placeholder's id is its value's keyed id under the context's key, the same in one call and across calls and
+    /// in another context on the same key, and a different key gives another id.
+    @Test func idsAreTheValuesKeyedIds() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let filter = try PrivacyRequestFilter(config: config)
-        let draw: (Set<String>) throws -> String = { used in used.contains("q1zzz") ? "q2zzz" : "q1zzz" }
         let together = PrivacyFilterContext(config: config)
-        _ = try filter.filter(texts: [Self.code("482193"), Self.code("739104")], scanOnly: [], context: together, draw: draw)
+        _ = try filter.filter(texts: [Self.code("482193"), Self.code("739104")], context: together)
         let apart = PrivacyFilterContext(config: config)
-        _ = try filter.filter(texts: [Self.code("482193")], scanOnly: [], context: apart, draw: draw)
-        _ = try filter.filter(texts: [Self.code("739104")], scanOnly: [], context: apart, draw: draw)
+        _ = try filter.filter(texts: [Self.code("482193")], context: apart)
+        _ = try filter.filter(texts: [Self.code("739104")], context: apart)
+        let expected = Set(["482193", "739104"].map { PrivacyKey.test.id(kind: "CODE", value: Array($0.utf16)) })
+        #expect(expected.contains("jeb8351j14"))
         for context in [together, apart] {
             let map = context.snapshot
-            let tags = Set(map.byOriginal.values.map(\.tag))
-            #expect(tags == ["q1zzz", "q2zzz"])
-            #expect(map.tags.count == 2)
+            #expect(Set(map.byOriginal.values.map(\.id)) == expected)
+            #expect(map.ids == expected)
         }
+        let other = PrivacyFilterContext(config: config, key: try #require(PrivacyKey(bytes: Data(repeating: 7, count: 32))))
+        let elsewhere = try filter.filter(texts: [Self.code("482193")], context: other)
+        #expect(elsewhere.written.map(\.id) != ["jeb8351j14"])
+    }
+
+    /// Two different values under one id in a scope fail the call closed, and the context keeps nothing from it. A
+    /// real collision needs 2^25 values, so the scope here already holds the second value's id with no value behind it.
+    @Test func anIdCollisionFailsClosed() throws {
+        let config = try PrivacyFilterConfigTests.bundledConfig()
+        let filter = try PrivacyRequestFilter(config: config)
+        let context = PrivacyFilterContext(config: config)
+        _ = try filter.filter(texts: [Self.code("482193")], context: context)
+        let taken = PrivacyKey.test.id(kind: "CODE", value: Array("615028".utf16))
+        try context.transaction { map in _ = map.ids.insert(taken) }
+        let before = context.snapshot
+        #expect(throws: PrivacyFilterError.idCollision) {
+            _ = try filter.filter(texts: [Self.code("739104"), Self.code("615028")], context: context)
+        }
+        let after = context.snapshot
+        #expect(after.byOriginal == before.byOriginal)
+        #expect(after.bySpread == before.bySpread)
+        #expect(after.ids == before.ids)
+        #expect(after.bytes == before.bytes)
     }
 
     /// The entry bound counts originals, not spread values: two spellings of one code are two originals that share one
@@ -88,7 +111,7 @@ struct PrivacyRequestFilterTests {
         let after = context.snapshot
         #expect(after.byOriginal == before.byOriginal)
         #expect(after.bySpread == before.bySpread)
-        #expect(after.tags == before.tags)
+        #expect(after.ids == before.ids)
         #expect(after.bytes == before.bytes)
     }
 
@@ -170,11 +193,7 @@ struct PrivacyRequestFilterTests {
             let texts = ["Password: \(password)", text]
             let prepared = filter.prepare(texts: texts, scanOnly: [])
             var map = context.snapshot
-            let rewritten = try filter.rewrite(prepared, map: &map) { used in
-                var tag: String
-                repeat { tag = String(format: "t%04x", Int.random(in: 0..<0xFFFF, using: &random)) } while used.contains(tag)
-                return tag
-            }
+            let rewritten = try filter.rewrite(prepared, map: &map, key: context.key)
             let index = PrivacyOccurrenceIndex(Array(filter.searchedValues(in: map).keys))
             for (position, spans) in rewritten.replaced.enumerated() {
                 let label = "seed \(seed) round \(round) text \(position): \(texts[position])"
@@ -208,7 +227,7 @@ struct PrivacyRequestFilterTests {
         let after = context.snapshot
         #expect(after.byOriginal == before.byOriginal)
         #expect(after.bySpread == before.bySpread)
-        #expect(after.tags == before.tags)
+        #expect(after.ids == before.ids)
         #expect(after.bytes == before.bytes)
         // One more entry still fits.
         _ = try filter.filter(texts: [Self.code("739104")], context: context)
@@ -238,7 +257,7 @@ struct PrivacyRequestFilterTests {
         let empty = context.snapshot
         #expect(empty.byOriginal.isEmpty)
         #expect(empty.bySpread.isEmpty)
-        #expect(empty.tags.isEmpty)
+        #expect(empty.ids.isEmpty)
         #expect(empty.bytes == 0)
         let sent = try filter.filter(texts: ["Bring 482193 today."], scanOnly: [Self.code("482193")], context: context)
         let placeholder = try #require(sent.written.first)
@@ -246,7 +265,7 @@ struct PrivacyRequestFilterTests {
         let kept = context.snapshot
         #expect(kept.byOriginal[Array("482193".utf16)] == placeholder)
         #expect(kept.bySpread[Array("482193".utf16)] == placeholder)
-        #expect(kept.tags == [placeholder.tag])
+        #expect(kept.ids == [placeholder.id])
         #expect(kept.bytes == 6)
         // A later call reads what the context kept: the value sent before is hidden with no cue of its own.
         let later = try filter.filter(texts: ["Again: 482193"], context: context)
@@ -268,7 +287,7 @@ struct PrivacyRequestFilterTests {
         #expect(map.byOriginal[Array("482193".utf16)] == placeholder)
         #expect(map.byOriginal[Array("482\u{200B}193".utf16)] == nil)
         #expect(map.byOriginal.count == 1)
-        #expect(map.tags == [placeholder.tag])
+        #expect(map.ids == [placeholder.id])
         #expect(map.bytes == 6)
         let later = try filter.filter(texts: ["Again: 482193"], context: context)
         #expect(later.texts == ["Again: \(placeholder.text)"])
@@ -288,7 +307,7 @@ struct PrivacyRequestFilterTests {
         let prepared = PrivacyRequestFilter.Prepared(texts: [text], sent: [sent], views: [view], detections: [[wide, inner]],
                                                      extents: [[]], placeholders: [[]], scanned: [])
         var map = PrivacyFilterContext(config: config).snapshot
-        let result = try filter.rewrite(prepared, map: &map) { used in used.contains("q1zzz") ? "q2zzz" : "q1zzz" }
+        let result = try filter.rewrite(prepared, map: &map, key: .test)
         let written = result.filtered.written
         #expect(written.count == 1)
         #expect(result.filtered.texts == ["ab \(written.first?.text ?? "") cd"])
@@ -413,24 +432,27 @@ struct PrivacyRequestFilterTests {
     }
 
     /// The working map is checked against the bound once the first pass has filled it, before the search is built
-    /// from it or a link is hidden: here a tag draw the link pass would make fails, and the bound is what the call
-    /// reports.
+    /// from it or a link is hidden: here the link pass would hit an id collision (the scope already holds the link's
+    /// id with no value behind it), and the bound is what the call reports.
     @Test func workingMapIsCheckedBeforeTheSearch() throws {
         let config = try Self.config(maximumEntries: 1, maximumBytes: 1_048_576)
         let filter = try PrivacyRequestFilter(config: config)
-        let context = PrivacyFilterContext(config: config)
         let codes = config.context.maximumEntries + 1
-        var draws = 0
         let texts = (0..<codes).map { Self.code(String(format: "%06d", 600_000 + $0)) }
             + ["See https://example.com/page?ref=600000 today"]
-        #expect(throws: PrivacyFilterError.contextBound) {
-            _ = try filter.filter(texts: texts, scanOnly: [], context: context) { _ in
-                draws += 1
-                if draws > codes { throw PrivacyFilterError.tagDrawExhausted }
-                return "q\(draws)zzz"
-            }
-        }
-        #expect(draws == codes)
+        // The link's id, from a filter with room for every entry (the filter's own config holds the bound it checks).
+        // With that room, the same call reaches the link pass and reports the collision.
+        let roomyConfig = try Self.config(maximumEntries: 100, maximumBytes: 1_048_576)
+        let roomyFilter = try PrivacyRequestFilter(config: roomyConfig)
+        let roomy = PrivacyFilterContext(config: roomyConfig)
+        _ = try roomyFilter.filter(texts: texts, context: roomy)
+        let link = try #require(roomy.snapshot.byOriginal.values.first { $0.kind == config.siteKind })
+        let collides = PrivacyFilterContext(config: roomyConfig)
+        try collides.transaction { map in _ = map.ids.insert(link.id) }
+        #expect(throws: PrivacyFilterError.idCollision) { _ = try roomyFilter.filter(texts: texts, context: collides) }
+        let context = PrivacyFilterContext(config: config)
+        try context.transaction { map in _ = map.ids.insert(link.id) }
+        #expect(throws: PrivacyFilterError.contextBound) { _ = try filter.filter(texts: texts, context: context) }
         #expect(context.snapshot.byOriginal.isEmpty)
     }
 
@@ -481,7 +503,7 @@ struct PrivacyRequestFilterTests {
             let map = context.snapshot
             #expect(map.byOriginal.count == 1)
             #expect(map.bySpread.count == 1)
-            #expect(map.tags.count == 1)
+            #expect(map.ids.count == 1)
             #expect(map.bytes == 6)
         }
     }
@@ -498,7 +520,7 @@ struct PrivacyRequestFilterTests {
         #expect(result.texts == ["Nothing to hide here."])
         #expect(context.snapshot.byOriginal.isEmpty)
         #expect(context.snapshot.bySpread.isEmpty)
-        #expect(context.snapshot.tags.isEmpty)
+        #expect(context.snapshot.ids.isEmpty)
 
         let codes = (0..<past).map { Self.code(String(format: "%06d", 700_000 + $0)) }
         #expect(throws: PrivacyFilterError.contextBound) {
@@ -520,7 +542,7 @@ struct PrivacyRequestFilterTests {
         let after = context.snapshot
         #expect(after.byOriginal == before.byOriginal)
         #expect(after.bySpread == before.bySpread)
-        #expect(after.tags == before.tags)
+        #expect(after.ids == before.ids)
         #expect(after.bytes == before.bytes)
     }
 
@@ -585,7 +607,7 @@ struct PrivacyRequestFilterTests {
     @Test func placeholderShapedTextTravelsWholeAsALiteral() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let context = PrivacyFilterContext(config: config)
-        let held = PrivacyPlaceholder(kind: "CODE", tag: "q7rst", site: nil)
+        let held = PrivacyPlaceholder(kind: "CODE", id: "q7rstq7rst", site: nil)
         try context.transaction { map in
             map.bySpread[Array("a1b2c".utf16)] = held
             map.byOriginal[Array("a1b2c".utf16)] = held
@@ -640,20 +662,16 @@ struct PrivacyRequestFilterTests {
         let filter = try PrivacyRequestFilter(config: config)
         let context = PrivacyFilterContext(config: config)
         _ = try filter.filter(texts: [Self.code("482193")], context: context)
+        try context.transaction { map in _ = map.ids.insert(PrivacyKey.test.id(kind: "CODE", value: Array("615028".utf16))) }
         let before = context.snapshot
-        var draws = 0
-        #expect(throws: PrivacyFilterError.tagDrawExhausted) {
-            _ = try filter.filter(texts: [Self.code("739104"), Self.code("615028")], scanOnly: [], context: context) { _ in
-                draws += 1
-                if draws == 2 { throw PrivacyFilterError.tagDrawExhausted }
-                return "q\(draws)zzz"
-            }
+        // The second value's id is taken, so the call fails after the first value is already in its working map.
+        #expect(throws: PrivacyFilterError.idCollision) {
+            _ = try filter.filter(texts: [Self.code("739104"), Self.code("615028")], context: context)
         }
-        #expect(draws == 2)
         let after = context.snapshot
         #expect(after.byOriginal == before.byOriginal)
         #expect(after.bySpread == before.bySpread)
-        #expect(after.tags == before.tags)
+        #expect(after.ids == before.ids)
     }
 
     // MARK: - Offsets
@@ -700,7 +718,7 @@ struct PrivacyRequestFilterTests {
     // MARK: - Parallel calls
 
     /// Parallel calls on one context, each at a seeded random moment: every original ends with one placeholder, no
-    /// tag is issued twice, and each call wrote the placeholder the context holds for its value.
+    /// id is issued twice, and each call wrote the placeholder the context holds for its value.
     @Test(arguments: [UInt64(1), 0x5EED, 0xC0FFEE])
     func parallelCallsLoseNoEntry(seed: UInt64) async throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
@@ -724,8 +742,8 @@ struct PrivacyRequestFilterTests {
             return try await group.reduce(into: []) { $0 += $1 }
         }
         let map = context.snapshot
-        #expect(Set(map.byOriginal.values.map(\.tag)).count == map.byOriginal.count, "seed \(seed)")
-        #expect(map.tags.count == map.byOriginal.count, "seed \(seed)")
+        #expect(Set(map.byOriginal.values.map(\.id)).count == map.byOriginal.count, "seed \(seed)")
+        #expect(map.ids.count == map.byOriginal.count, "seed \(seed)")
         for (value, text) in results {
             let placeholder = try #require(map.byOriginal[Array(value.utf16)], "seed \(seed)")
             #expect(text == Self.code(placeholder.text), "seed \(seed)")
@@ -898,7 +916,7 @@ struct PrivacyRequestFilterTests {
         let context = PrivacyFilterContext(config: config)
         try context.transaction { map in
             for (number, value) in values.enumerated() {
-                let placeholder = PrivacyPlaceholder(kind: "CODE", tag: "t\(number)", site: nil)
+                let placeholder = PrivacyPlaceholder(kind: "CODE", id: String(format: "t%09d", number), site: nil)
                 map.byOriginal[Array(value.utf16)] = placeholder
                 map.bySpread[Array(value.utf16)] = placeholder
                 map.bytes += value.utf8.count
@@ -941,7 +959,7 @@ struct PrivacyRequestFilterTests {
         let context = PrivacyFilterContext(config: config)
         try context.transaction { map in
             for (number, link) in links.enumerated() {
-                let placeholder = PrivacyPlaceholder(kind: config.siteKind, tag: "t\(number)", site: "example.com")
+                let placeholder = PrivacyPlaceholder(kind: config.siteKind, id: String(format: "t%09d", number), site: "example.com")
                 map.byOriginal[Array(link.utf16)] = placeholder
                 map.bySpread[Array(link.utf16)] = placeholder
             }

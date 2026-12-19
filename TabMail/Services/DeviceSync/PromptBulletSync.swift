@@ -111,7 +111,6 @@ final class UserDefaultsBulletStore: BulletStore {
             "tail": state.tail,
             "bullets": state.bullets.map { [$0.section, $0.text, $0.name, $0.n] as [Any] },
             "seen": state.seen,
-            "hidden": state.hidden.map { ["kind": $0.kind, "value": $0.value] },
         ]
     }
 
@@ -129,8 +128,7 @@ final class UserDefaultsBulletStore: BulletStore {
             guard let n = BulletJSON.count(raw, least: 0) else { return nil }
             seen[name] = n
         }
-        // Kept before hidden values existed: none.
-        return FieldState(head: head, tail: tail, bullets: bullets, seen: seen, hidden: BulletJSON.hidden(value["hidden"]))
+        return FieldState(head: head, tail: tail, bullets: bullets, seen: seen)
     }
 }
 

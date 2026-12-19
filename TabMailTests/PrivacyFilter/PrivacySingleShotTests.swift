@@ -111,12 +111,12 @@ struct PrivacySingleShotTests {
 
     @Test("A request with nothing to hide is not flagged, and its answer comes back untouched")
     func unflaggedRequestIsUntouched() async throws {
-        let http = Self.echoing { _ in ["assistant": "See [CODE_zz9zz] and [Link 1]."] }
+        let http = Self.echoing { _ in ["assistant": "See [CODE_zz9zzq4r7t] and [Link 1]."] }
         defer { http.close() }
         let client = BackendClient(llmSession: http.session, isAIOff: { false })
         let response = try await client.sendCompletions(
             Self.request(["body": .string("See you at lunch.")]), privacy: try PrivacyExchange.fresh(.text))
-        #expect(response.assistant == "See [CODE_zz9zz] and [Link 1].")
+        #expect(response.assistant == "See [CODE_zz9zzq4r7t] and [Link 1].")
         let sent = try Self.object(http.recordedCalls().first?.body)
         #expect(sent["redacted_placeholders"] == nil)
     }
@@ -125,7 +125,7 @@ struct PrivacySingleShotTests {
 
     @Test("A flagged answer holding a placeholder the request did not carry is an error, not an empty answer")
     func unresolvedAnswerIsAnError() async throws {
-        let http = Self.echoing { ["assistant": "Use \($0) or [CODE_zz9zz]."] }
+        let http = Self.echoing { ["assistant": "Use \($0) or [CODE_zz9zzq4r7t]."] }
         defer { http.close() }
         let client = BackendClient(llmSession: http.session, isAIOff: { false })
         await #expect(throws: PrivacyFilterError.unresolvedAnswer) {
@@ -137,8 +137,8 @@ struct PrivacySingleShotTests {
     @Test("The refined knowledge base is restored and unresolved is an error; side fields are restored or dropped")
     func sideFieldsAreRestoredOrDropped() async throws {
         let http = Self.echoing { placeholder in
-            ["assistant": "", "refined_kb": "- Door code \(placeholder)", "thinking": "About [CODE_zz9zz].",
-             "error": "Saw \(placeholder)", "error_detail": "[CODE_zz9zz]"]
+            ["assistant": "", "refined_kb": "- Door code \(placeholder)", "thinking": "About [CODE_zz9zzq4r7t].",
+             "error": "Saw \(placeholder)", "error_detail": "[CODE_zz9zzq4r7t]"]
         }
         defer { http.close() }
         let client = BackendClient(llmSession: http.session, isAIOff: { false })
@@ -148,7 +148,7 @@ struct PrivacySingleShotTests {
         #expect(response.error == "Saw \(Self.code)")
         #expect(response.thinking == nil && response.error_detail == nil, "an unresolved side field is dropped")
 
-        let bad = Self.echoing { _ in ["assistant": "", "refined_kb": "- Door code [CODE_zz9zz]"] }
+        let bad = Self.echoing { _ in ["assistant": "", "refined_kb": "- Door code [CODE_zz9zzq4r7t]"] }
         defer { bad.close() }
         await #expect(throws: PrivacyFilterError.unresolvedAnswer) {
             _ = try await BackendClient(llmSession: bad.session, isAIOff: { false }).sendCompletions(
@@ -162,25 +162,25 @@ struct PrivacySingleShotTests {
         let exchange = try PrivacyExchange.fresh(reader)
         try exchange.context.transaction { map in
             map.byOriginal[Array(original.utf16)] = placeholder
-            map.tags.insert(placeholder.tag)
+            map.ids.insert(placeholder.id)
         }
         return (exchange, PrivacyExchange.Sent(carried: try PrivacyRestore.Carried([placeholder], context: exchange.context)))
     }
 
-    static let password = PrivacyPlaceholder(kind: "PASSWORD", tag: "h318h", site: nil)
+    static let password = PrivacyPlaceholder(kind: "PASSWORD", id: "h318hm4q7z", site: nil)
 
     @Test("Every JSON reader decodes a password holding a quote or a backslash to its exact value",
           arguments: [#"Qv8"rTn3Lw2"#, #"Qv8\rTn3Lw2"#, #"Qv8\"Tn3\\w2"#])
     func jsonReadersKeepExactValues(original: String) throws {
         let (summary, sent) = try Self.exchange(.json { AIResponseParser.jsonObject($0) }, original: original, placeholder: Self.password)
-        let summaryAnswer = #"{"summary": "Password [PASSWORD_h318h].", "todos": [], "reminder": null, "text_message": "[PASSWORD_h318h]"}"#
+        let summaryAnswer = #"{"summary": "Password [PASSWORD_h318hm4q7z].", "todos": [], "reminder": null, "text_message": "[PASSWORD_h318hm4q7z]"}"#
         let summaryRestored = try summary.restore(answer: summaryAnswer, sent: sent)
         let parsed = AIResponseParser.parseSummaryResponse(try #require(summaryRestored))
         #expect(parsed.blurb == "Password \(original).")
         #expect(parsed.textMessage == original)
 
         let (patch, patchSent) = try Self.exchange(.json { AIService.patchJSONObject($0) }, original: original, placeholder: Self.password)
-        let patchAnswer = "```json\n{\"patch\": \"ADD\\nUse [PASSWORD_h318h]\", \"reason\": \"merged\"}\n```"
+        let patchAnswer = "```json\n{\"patch\": \"ADD\\nUse [PASSWORD_h318hm4q7z]\", \"reason\": \"merged\"}\n```"
         let patchRestored = try patch.restore(answer: patchAnswer, sent: patchSent)
         let restored = try #require(patchRestored)
         #expect(AIService.parsePatchResponse(restored) == "ADD\nUse \(original)")
@@ -191,13 +191,13 @@ struct PrivacySingleShotTests {
     @Test("A JSON answer its own reader cannot decode reaches the caller as no answer, never in model form")
     func undecodableJSONIsNoAnswer() throws {
         let (exchange, sent) = try Self.exchange(.json { AIResponseParser.jsonObject($0) }, original: "Qv8rTn3Lw2", placeholder: Self.password)
-        let undecodable = try exchange.restore(answer: "Password [PASSWORD_h318h]", sent: sent)
+        let undecodable = try exchange.restore(answer: "Password [PASSWORD_h318hm4q7z]", sent: sent)
         #expect(undecodable == nil)
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
-            _ = try exchange.restore(answer: #"{"summary": "[PASSWORD_zz9zz]"}"#, sent: sent)
+            _ = try exchange.restore(answer: #"{"summary": "[PASSWORD_zz9zzq4r7t]"}"#, sent: sent)
         }
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
-            _ = try exchange.restore(answer: #"{"[PASSWORD_h318h]": "x"}"#, sent: sent)
+            _ = try exchange.restore(answer: #"{"[PASSWORD_h318hm4q7z]": "x"}"#, sent: sent)
         }
     }
 
@@ -222,7 +222,7 @@ struct PrivacySingleShotTests {
         return (result, seen.withLock { $0 })
     }
 
-    @Test("Each extension vote is its own filtered, flagged request; a value cued only in the body is hidden in todo and summary")
+    @Test("Each extension vote is its own filtered, flagged request; a value cued only in the body is hidden in todo and summary under its one keyed id")
     func extensionVotesAreFilteredEachWithItsOwnContext() async throws {
         let (vote, requests) = await Self.withExtensionBackend({ _ in #"{"action": "archive"}"# }) {
             await BackendNSEClient.sendActionVote(
@@ -243,7 +243,8 @@ struct PrivacySingleShotTests {
             let object = try Self.object(data)
             #expect(object["redacted_placeholders"] as? Bool == true)
         }
-        #expect(tags.count > 1, "each vote draws its own placeholder from its own context")
+        // Each vote has its own context, and the value's id is keyed: every vote writes the same one.
+        #expect(tags.count == 1, "each vote writes the value's one keyed id")
     }
 
     @Test("The extension summary is restored through its reader; an unresolved one throws, distinct from a failed call")
@@ -260,7 +261,7 @@ struct PrivacySingleShotTests {
         #expect(message["email_date"] as? String == "Mon")
 
         await #expect(throws: PrivacyFilterError.unresolvedAnswer) {
-            _ = try await Self.withExtensionBackend({ _ in #"{"summary": "Code [CODE_zz9zz]."}"# }) {
+            _ = try await Self.withExtensionBackend({ _ in #"{"summary": "Code [CODE_zz9zzq4r7t]."}"# }) {
                 try await BackendNSEClient.sendCompletions(
                     promptAlias: "system_prompt_summary", variables: vars, authToken: "synthetic-token", privacy: try PrivacyExchange.fresh(reader))
             }
@@ -288,7 +289,7 @@ struct PrivacySingleShotTests {
         defer { Task { try? await SearchIndex.shared.removeMessages(contentKeys: keys) } }
 
         // Every answer holds a placeholder the request did not carry.
-        let http = Self.echoing { _ in ["assistant": #"{"summary": "Code [CODE_zz9zz].", "todos": [], "reminder": null, "text_message": "x"}"#] }
+        let http = Self.echoing { _ in ["assistant": #"{"summary": "Code [CODE_zz9zzq4r7t].", "todos": [], "reminder": null, "text_message": "x"}"#] }
         defer { http.close() }
         try await AITestSetting.with(aiOff: false) {
             let service = AIService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }), peerProbe: { _ in nil })
