@@ -22,7 +22,7 @@ struct PrivacyRestore {
         fileprivate let originals: [PrivacyPlaceholder: String]
 
         /// `placeholders` are the ones the filter wrote into the texts the chain sent. Each has exactly one original in
-        /// the context (a new original draws a new tag; another spelling of a value reuses its holder's placeholder
+        /// the context (a new original gets an id of its own; another spelling of a value reuses its holder's placeholder
         /// with no entry of its own), so the map is inverted over them. One with no original did not come from this
         /// context, so nothing can be restored and the answer is refused.
         init(_ placeholders: Set<PrivacyPlaceholder>, context: PrivacyFilterContext) throws {

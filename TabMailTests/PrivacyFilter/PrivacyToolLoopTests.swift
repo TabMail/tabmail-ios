@@ -148,10 +148,10 @@ struct PrivacyToolLoopTests {
     func unflaggedSingleRequestIsUntouched() async throws {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
-        http.register(path: "/completions/chat", method: "POST", response: Self.stream(["assistant": "See [CODE_zz9zz]."]))
+        http.register(path: "/completions/chat", method: "POST", response: Self.stream(["assistant": "See [CODE_zz9zzq4r7t]."]))
         let response = try await Self.client(http).sendCompletionsWithToolsDirect(
             Self.chatRequest("See you at lunch."), privacy: try PrivacyToolLoop(.text, scope: .single()))
-        #expect(response.assistant == "See [CODE_zz9zz].")
+        #expect(response.assistant == "See [CODE_zz9zzq4r7t].")
         let sent = try Self.object(http.recordedCalls().first?.body)
         #expect(sent["redacted_placeholders"] == nil)
     }

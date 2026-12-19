@@ -23,7 +23,7 @@ struct PrivacyFilterVectorTests {
         }
         struct Placeholder: Decodable {
             let kind: String
-            let tag: String
+            let id: String
             let site: String?
             /// The written spelling, given in the placeholder vectors only.
             let text: String?
@@ -32,7 +32,7 @@ struct PrivacyFilterVectorTests {
             let name: String
             let answer: String
             let carried: [Placeholder]
-            let issuedTags: [String]
+            let issuedIds: [String]
             let exact: [[Int]]
             let unresolved: Bool
         }
@@ -100,6 +100,26 @@ struct PrivacyFilterVectorTests {
             let json: Bool?
         }
         let restore: [Restore]
+        /// The id each value stands under with `key` (hex).
+        struct KeyedIds: Decodable {
+            struct Case: Decodable {
+                let name: String
+                let kind: String
+                let value: String
+                let id: String
+            }
+            let key: String
+            let cases: [Case]
+        }
+        let keyedIds: KeyedIds
+        /// The tokens a text holds as written, and whether it holds a token-shaped run.
+        struct Grammar: Decodable {
+            let name: String
+            let text: String
+            let tokens: [Placeholder]
+            let shaped: Bool
+        }
+        let idGrammar: [Grammar]
     }
 
     private final class Token {}
@@ -110,7 +130,7 @@ struct PrivacyFilterVectorTests {
     }
 
     static func placeholder(_ vector: Vectors.Placeholder) -> PrivacyPlaceholder {
-        PrivacyPlaceholder(kind: vector.kind, tag: vector.tag, site: vector.site)
+        PrivacyPlaceholder(kind: vector.kind, id: vector.id, site: vector.site)
     }
 
     /// The vectors were written for exactly these config bytes; a changed config fails here, never in a vector.
@@ -198,13 +218,39 @@ struct PrivacyFilterVectorTests {
         }
     }
 
+    /// Each value's id under the vectors' key, which is also the tests' key.
+    @Test func keyedIds() throws {
+        let vectors = try Self.vectors().keyedIds
+        let hex = Array(vectors.key.utf8)
+        let bytes = try stride(from: 0, to: hex.count, by: 2).map { index in
+            try #require(UInt8(String(decoding: hex[index..<index + 2], as: UTF8.self), radix: 16))
+        }
+        let key = try #require(PrivacyKey(bytes: Data(bytes)))
+        #expect(key == PrivacyKey.test)
+        for vector in vectors.cases {
+            #expect(key.id(kind: vector.kind, value: Array(vector.value.utf16)) == vector.id, "\(vector.name)")
+        }
+    }
+
+    /// The tokens each text holds, in order, and whether it holds a token-shaped run.
+    @Test func idGrammar() throws {
+        let patterns = try PrivacyPlaceholderPatterns(config: try PrivacyFilterConfigTests.bundledConfig())
+        for vector in try Self.vectors().idGrammar {
+            let tokens = patterns.tokens(in: vector.text).map(\.placeholder)
+            #expect(tokens == vector.tokens.map(Self.placeholder), "\(vector.name)")
+            let range = NSRange(location: 0, length: (vector.text as NSString).length)
+            let shaped = patterns.tagShaped.firstMatch(in: vector.text, range: range) != nil
+            #expect(shaped == vector.shaped, "\(vector.name)")
+        }
+    }
+
     @Test func answers() throws {
         let check = try PrivacyAnswerCheck(config: try PrivacyFilterConfigTests.bundledConfig())
         for vector in try Self.vectors().answers {
             let carried = vector.carried.map(Self.placeholder)
             let exact = PrivacyAnswerCheck.exactMatches(in: vector.answer, carried: carried).map { [$0.range.lowerBound, $0.range.upperBound] }
             #expect(exact == vector.exact, "\(vector.name)")
-            let unresolved = check.isUnresolved(vector.answer, carried: carried, issuedTags: Set(vector.issuedTags))
+            let unresolved = check.isUnresolved(vector.answer, carried: carried, issuedIds: Set(vector.issuedIds))
             #expect(unresolved == vector.unresolved, "\(vector.name)")
         }
     }
@@ -286,9 +332,9 @@ struct PrivacyFilterVectorTests {
 
     /// Each exact match names the placeholder it spells, the site-less spelling of a link included.
     @Test func exactMatchesNameTheirPlaceholder() {
-        let code = PrivacyPlaceholder(kind: "CODE", tag: "h318h", site: nil)
-        let link = PrivacyPlaceholder(kind: "LINK", tag: "k2m9q", site: "example.com")
-        let matches = PrivacyAnswerCheck.exactMatches(in: "[LINK_k2m9q] [CODE_h318h] [LINK_k2m9q example.com]", carried: [code, link])
+        let code = PrivacyPlaceholder(kind: "CODE", id: "h318hm4q7z", site: nil)
+        let link = PrivacyPlaceholder(kind: "LINK", id: "k2m9qw5r3t", site: "example.com")
+        let matches = PrivacyAnswerCheck.exactMatches(in: "[LINK_k2m9qw5r3t] [CODE_h318hm4q7z] [LINK_k2m9qw5r3t example.com]", carried: [code, link])
         #expect(matches.map(\.placeholder) == [link, code, link])
     }
 
@@ -296,11 +342,11 @@ struct PrivacyFilterVectorTests {
     /// closing one costs linear time, not a scan to the end from every bracket.
     @Test func aLongBracketRunIsReadInLinearTime() throws {
         let check = try PrivacyAnswerCheck(config: try PrivacyFilterConfigTests.bundledConfig())
-        let code = PrivacyPlaceholder(kind: "CODE", tag: "h318h", site: nil)
+        let code = PrivacyPlaceholder(kind: "CODE", id: "h318hm4q7z", site: nil)
         let answer = String(repeating: "[", count: 400_000)
         let elapsed = ContinuousClock().measure {
             _ = PrivacyAnswerCheck.exactMatches(in: answer, carried: [code])
-            _ = check.isUnresolved(answer, carried: [code], issuedTags: [code.tag])
+            _ = check.isUnresolved(answer, carried: [code], issuedIds: [code.id])
         }
         #expect(elapsed < .seconds(10))
     }
@@ -357,12 +403,12 @@ struct PrivacyFilterVectorTests {
             if form.isEmpty {
                 result += placeholder.text
             } else if form == "-" {
-                result += "[\(placeholder.kind)_\(placeholder.tag)]"
+                result += "[\(placeholder.kind)_\(placeholder.id)]"
             } else if form.hasPrefix(":") {
                 let count = try #require(Int(form.dropFirst()))
                 result += String(decoding: Array(placeholder.text.utf16).prefix(count), as: UTF16.self)
             } else if form.hasPrefix("@") {
-                result += "[\(placeholder.kind)_\(placeholder.tag) \(form.dropFirst())]"
+                result += "[\(placeholder.kind)_\(placeholder.id) \(form.dropFirst())]"
             } else {
                 Issue.record("\(answer): unknown form \(form)")
             }

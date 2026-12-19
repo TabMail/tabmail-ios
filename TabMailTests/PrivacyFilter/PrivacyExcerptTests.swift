@@ -57,7 +57,7 @@ struct PrivacyExcerptTests {
         let after = context.snapshot
         #expect(after.byOriginal == before.byOriginal)
         #expect(after.bySpread == before.bySpread)
-        #expect(after.tags == before.tags)
+        #expect(after.ids == before.ids)
         #expect(after.bytes == before.bytes)
     }
 

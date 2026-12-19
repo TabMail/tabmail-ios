@@ -13,25 +13,24 @@ final class PrivacySessionContext: Sendable {
     let engine: PrivacyExchange.Engine
     private let current: Mutex<PrivacyFilterContext>
 
-    init(engine: PrivacyExchange.Engine) {
+    init(engine: PrivacyExchange.Engine) throws {
         self.engine = engine
-        current = Mutex(PrivacyFilterContext(config: engine.config))
+        current = Mutex(try engine.context())
     }
 
     /// A session context on the bundled engine. A bundled config that cannot be read fails every request.
     static func bundled() throws -> PrivacySessionContext {
-        PrivacySessionContext(engine: try PrivacyExchange.Engine.bundled.get())
+        try PrivacySessionContext(engine: try PrivacyExchange.Engine.bundled.get())
     }
 
     var context: PrivacyFilterContext { current.withLock { $0 } }
 
     /// Replaces the context with a fresh one and returns it.
     @discardableResult
-    func renew() -> PrivacyFilterContext {
-        current.withLock { current in
-            current = PrivacyFilterContext(config: engine.config)
-            return current
-        }
+    func renew() throws -> PrivacyFilterContext {
+        let fresh = try engine.context()
+        current.withLock { $0 = fresh }
+        return fresh
     }
 }
 
@@ -51,14 +50,14 @@ struct PrivacyLoopScope: Sendable {
     /// A job's own fresh context: a reply job, or a compose edit whose caller holds no context.
     static func job() throws -> PrivacyLoopScope {
         let engine = try PrivacyExchange.Engine.bundled.get()
-        return PrivacyLoopScope(engine: engine, context: PrivacyFilterContext(config: engine.config), outer: [],
+        return PrivacyLoopScope(engine: engine, context: try engine.context(), outer: [],
                                 session: nil, flagsEveryRequest: true)
     }
 
     /// A single request's fresh context (a compose text request, the BYOK check).
     static func single() throws -> PrivacyLoopScope {
         let engine = try PrivacyExchange.Engine.bundled.get()
-        return PrivacyLoopScope(engine: engine, context: PrivacyFilterContext(config: engine.config), outer: [],
+        return PrivacyLoopScope(engine: engine, context: try engine.context(), outer: [],
                                 session: nil, flagsEveryRequest: false)
     }
 
@@ -140,7 +139,7 @@ final class PrivacyToolLoop: Sendable {
                 chain = try PrivacyFilterChain(filter: scope.engine.filter, context: state.context, parts: parts, outer: scope.outer)
             } catch PrivacyFilterError.contextBound {
                 guard let session = scope.session else { throw PrivacyFilterError.contextBound }
-                state.context = session.renew()
+                state.context = try session.renew()
                 chain = try PrivacyFilterChain(filter: scope.engine.filter, context: state.context, parts: parts, outer: scope.outer)
             }
             let messages = try Self.messages(request.messages, slots: slots, filtered: chain.first.parts)
@@ -220,7 +219,8 @@ final class PrivacyToolLoop: Sendable {
             do {
                 result = try held.chain.round(toolParts: parts)
             } catch PrivacyFilterError.contextBound {
-                scope.session?.renew()
+                // With no key the old context stays; the next turn's first round renews again and fails `noKey`.
+                _ = try? scope.session?.renew()
                 throw PrivacyFilterError.contextBound
             }
             state.chain = held

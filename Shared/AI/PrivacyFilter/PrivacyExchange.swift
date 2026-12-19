@@ -24,20 +24,30 @@ struct PrivacyExchange: Sendable {
         var flagged: Bool { !carried.placeholders.isEmpty }
     }
 
-    /// The filter and restore built once from the bundled config, shared by every exchange.
+    /// The filter and restore built once from the bundled config, shared by every exchange, and where a new context's
+    /// key comes from.
     struct Engine: Sendable {
         let config: PrivacyFilterConfig
         let filter: PrivacyRequestFilter
         let restore: PrivacyRestore
+        /// The signed-in account's key (`PrivacyKeyStore.current`), read when each context starts; tests give a fixed one.
+        let key: @Sendable () throws -> PrivacyKey
 
-        init(config: PrivacyFilterConfig) throws {
+        init(config: PrivacyFilterConfig, key: @escaping @Sendable () throws -> PrivacyKey) throws {
             self.config = config
             filter = try PrivacyRequestFilter(config: config)
             restore = try PrivacyRestore(config: config)
+            self.key = key
         }
 
         static let bundled: Result<Engine, PrivacyFilterError> = PrivacyFilterConfig.bundled.flatMap { config in
-            Result { try Engine(config: config) }.mapError { $0 as? PrivacyFilterError ?? .invalidConfig("engine") }
+            Result { try Engine(config: config, key: PrivacyKeyStore.current) }
+                .mapError { $0 as? PrivacyFilterError ?? .invalidConfig("engine") }
+        }
+
+        /// A fresh context on the signed-in account's key; no key is `noKey`, and nothing is sent.
+        func context() throws -> PrivacyFilterContext {
+            PrivacyFilterContext(config: config, key: try key())
         }
     }
 
@@ -48,16 +58,16 @@ struct PrivacyExchange: Sendable {
     /// a request's stored summary was written from, when the summary repeats a value without its label.
     let scanOnly: [String]
 
-    init(reader: Reader, engine: Engine, scanOnly: [String] = []) {
+    init(reader: Reader, engine: Engine, scanOnly: [String] = []) throws {
         self.reader = reader
         self.engine = engine
         self.scanOnly = scanOnly
-        context = PrivacyFilterContext(config: engine.config)
+        context = try engine.context()
     }
 
     /// A fresh exchange on the bundled engine. A bundled config that cannot be read fails every request.
     static func fresh(_ reader: Reader, scanOnly: [String] = []) throws -> PrivacyExchange {
-        PrivacyExchange(reader: reader, engine: try Engine.bundled.get(), scanOnly: scanOnly)
+        try PrivacyExchange(reader: reader, engine: try Engine.bundled.get(), scanOnly: scanOnly)
     }
 
     /// Filters a request's texts, every one in a single filter call so that a value cued in one is hidden in all,

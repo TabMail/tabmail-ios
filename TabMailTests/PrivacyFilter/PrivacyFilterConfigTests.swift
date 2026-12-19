@@ -20,39 +20,25 @@ struct PrivacyFilterConfigTests {
         #expect(config.literalKind == "TEXT")
     }
 
-    /// The tag space is at least 26 × (36^4 − 26^4): a lower-case first letter, then four letters or digits with at
-    /// least one digit. The unresolved rules and the guess-space argument both rely on it.
-    @Test func tagSpaceIsAtLeastTheFormatsFigure() throws {
-        let tag = try Self.bundledConfig().tag
-        let first = Double(tag.firstAlphabet.count)
-        let all = Double(tag.alphabet.count)
-        let letters = all - Double(tag.digits.count)
-        let rest = Double(tag.length - 1)
-        let space = first * (pow(all, rest) - pow(letters, rest))
-        let formatsFigure: Double = 26 * (pow(36.0, 4.0) - pow(26.0, 4.0))
-        #expect(tag.minimumDigits == 1)
-        #expect(space >= formatsFigure)
+    /// The id is ten Crockford base32 characters (50 bits of the keyed hash) and the shaped run reads lower-case letters
+    /// and digits: the shared vectors and the token grammar rely on both.
+    @Test func idFormatIsTheVectorsFormat() throws {
+        let id = try Self.bundledConfig().id
+        #expect(id.length == PrivacyKey.idLength)
+        #expect(id.alphabet == PrivacyKey.alphabet)
+        #expect(id.shapedAlphabet == "abcdefghijklmnopqrstuvwxyz0123456789")
     }
 
-    /// Each edit that would narrow the tag or break a pattern part makes the config fail to load.
+    /// Each edit that would change the id or break a pattern part makes the config fail to load.
     @Test(arguments: [
-        ("tag length", #""length": 5"#, #""length": 4"#),
-        ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "abcdefghijklmnopqrstuvwxyzABC0123456789""#),
-        ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "abcdefghijklmnopqrstuvwxyz012345678""#),
-        ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "aabcdefghijklmnopqrstuvwxyz0123456789""#),
-        ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "aabcdefghijklmnopqrstuvwxyz""#),
-        ("tag digits", #""digits": "0123456789",\#n    "minimumDigits""#, #""digits": "00123456789",\#n    "minimumDigits""#),
-        ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 5"#),
-        ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz0""#),
-        ("tag digits", #""digits": "0123456789",\#n    "minimumDigits""#, #""digits": "012345678",\#n    "minimumDigits""#),
-        ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 0"#),
-        ("tag minimum digits", #""minimumDigits": 1"#, #""minimumDigits": 2"#),
-        // Same length, one character swapped: the exact-set half of each check, not the count.
-        ("tag first alphabet", #""firstAlphabet": "abcdefghijklmnopqrstuvwxyz""#, #""firstAlphabet": "abcdefghijklmnopqrstuvwxy0""#),
-        ("tag alphabet", #""alphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""alphabet": "abcdefghijklmnopqrstuvwxyz012345678A""#),
-        ("tag digits", #""digits": "0123456789",\#n    "minimumDigits""#, #""digits": "012345678a",\#n    "minimumDigits""#),
+        ("id length", #""length": 10"#, #""length": 9"#),
+        ("id length", #""length": 10"#, #""length": 11"#),
+        ("id alphabet", #""alphabet": "0123456789abcdefghjkmnpqrstvwxyz""#, #""alphabet": "0123456789abcdefghijkmnpqrstvwxy""#),
+        // Same set, another order: the order is the encoding.
+        ("id alphabet", #""alphabet": "0123456789abcdefghjkmnpqrstvwxyz""#, #""alphabet": "1023456789abcdefghjkmnpqrstvwxyz""#),
+        ("id shaped alphabet", #""shapedAlphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""shapedAlphabet": "abcdefghijklmnopqrstuvwxyz012345678""#),
+        ("id shaped alphabet", #""shapedAlphabet": "abcdefghijklmnopqrstuvwxyz0123456789""#, #""shapedAlphabet": "abcdefghijklmnopqrstuvwxyz012345678A""#),
         ("site characters", #""characters": "abcdefghijklmnopqrstuvwxyz0123456789-""#, #""characters": "abcdefghijklmnopqrstuvwxyz0123456789_""#),
-        ("tag maximum draws", #""maximumDraws": 64"#, #""maximumDraws": 0"#),
         ("context bound", #""maximumEntries": 4096"#, #""maximumEntries": 0"#),
         ("context bound", #""maximumBytes": 393216"#, #""maximumBytes": 0"#),
         ("tool source bounds", #""excerptSourceMaximumUnits": 30000"#, #""excerptSourceMaximumUnits": 0"#),
@@ -262,16 +248,6 @@ struct PrivacyFilterConfigTests {
         let bundled = try Self.bundledConfig()
         #expect(PrivacyFilterConfig.decode(Data(edited.utf8)) == .failure(.invalidConfig(problem)))
         #expect(PrivacyFilterConfig.decode(Data(text.utf8)) == .success(bundled))
-    }
-
-    /// A longer tag only grows the space, so it loads.
-    @Test func aLongerTagLoads() throws {
-        let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))
-        let text = try String(contentsOf: url, encoding: .utf8)
-        #expect(text.contains(#""length": 5"#))
-        let edited = text.replacingOccurrences(of: #""length": 5"#, with: #""length": 6"#)
-        let config = try PrivacyFilterConfig.decode(Data(edited.utf8)).get()
-        #expect(config.tag.length == 6)
     }
 
     @Test func undecodableConfigIsRefused() {

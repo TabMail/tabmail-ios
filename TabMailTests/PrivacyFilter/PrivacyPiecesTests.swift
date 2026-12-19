@@ -183,7 +183,7 @@ struct PrivacyPiecesTests {
             #expect(sent == Array(repeating: "Hello kinkajou there.\u{2026}", count: 20) + ["Hello kinkajou "])
             #expect(context.snapshot.byOriginal.isEmpty)
             #expect(context.snapshot.bySpread.isEmpty)
-            #expect(context.snapshot.tags.isEmpty)
+            #expect(context.snapshot.ids.isEmpty)
         }
     }
 
@@ -201,7 +201,7 @@ struct PrivacyPiecesTests {
         let after = context.snapshot
         #expect(after.byOriginal == before.byOriginal)
         #expect(after.bySpread == before.bySpread)
-        #expect(after.tags == before.tags)
+        #expect(after.ids == before.ids)
         #expect(after.bytes == before.bytes)
     }
 
