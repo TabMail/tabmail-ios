@@ -976,7 +976,11 @@ struct PrivacyRequestFilterTests {
     @Test func hostileRequestAtTheByteBoundStaysInsideTheBudget() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         var random = SplitMix64(seed: 0x5EED)
-        let alphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789._-")
+        // Letters and dots only, so no value holds a new value of its own: a value mixing letters and digits is a
+        // random-looking id, and `_` or `-` lets a key prefix form (`hf_` and 16 letters, as this seed gave), either of
+        // which the filter would hide as a new value, passing the bound by design. So the run measures the search over
+        // known values.
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz.")
         let length = config.context.maximumBytes / config.context.maximumEntries
         let values = (0..<config.context.maximumEntries).map { _ in
             String((0..<length).map { _ in alphabet[Int.random(in: 0..<alphabet.count, using: &random)] })

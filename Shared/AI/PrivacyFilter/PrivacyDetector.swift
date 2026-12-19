@@ -6,7 +6,7 @@ import Foundation
 
 /// Finds the values a sent text carries that are hidden from the AI: links that carry personal data (with the label
 /// words hidden with them), one-time codes, recovery codes, passwords and other credentials (after a label or by their
-/// shape), and full card numbers. Links come first and own their text:
+/// shape), full card numbers, and random-looking ids and keys. Links come first and own their text:
 /// nothing inside a link, hidden or kept, is another kind's. Among the other kinds the longest span wins, and on equal
 /// spans the config's kind order. No detection starts inside text shaped like a placeholder.
 struct PrivacyDetector {
@@ -26,6 +26,7 @@ struct PrivacyDetector {
     let passwords: PrivacyPasswordDetector
     let cards: PrivacyCardDetector
     let credentials: PrivacyCredentialDetector
+    let randoms: PrivacyRandomDetector
     let codeCues: PrivacyCues
     let nonCues: PrivacyCues
 
@@ -39,6 +40,7 @@ struct PrivacyDetector {
         passwords = PrivacyPasswordDetector(config: config)
         cards = PrivacyCardDetector(config: config)
         credentials = PrivacyCredentialDetector(config: config)
+        randoms = PrivacyRandomDetector(config: config)
         codeCues = PrivacyCues(config.detection.code.cues)
         nonCues = PrivacyCues(config.detection.code.nonCues)
     }
@@ -86,6 +88,8 @@ struct PrivacyDetector {
             Finding(kind: config.detection.credential.kind, span: $0.span, evidence: $0.evidence, site: nil, spreads: true)
         } + credentials.recoveryCodes(in: units, text: text, blocked: blocked).map {
             Finding(kind: config.detection.recovery.kind, span: $0.span, evidence: $0.evidence, site: nil, spreads: true)
+        } + randoms.find(in: units, blocked: blocked).map {
+            Finding(kind: config.detection.random.kind, span: $0, evidence: $0, site: nil, spreads: true)
         }
 
         let sentUnits = Array(sentText.utf16)

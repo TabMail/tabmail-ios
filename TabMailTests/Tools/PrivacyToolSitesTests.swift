@@ -452,7 +452,7 @@ struct PrivacyToolSitesTests {
     @Test("An over-size hit is sent the note; the page's other hit sends its snippet")
     func overSizeHitIsWithheld() async throws {
         let sources = try Self.sources
-        let marker = "toolsitessize\(UUID().uuidString.prefix(8).lowercased())"
+        let marker = "toolsitessize" + String(UUID().uuidString.lowercased().filter(\.isLetter).prefix(6))
         let date = try Self.dateMs(year: 2093)
         let small = Self.record("toolsites:INBOX:\(marker)-small", subject: "\(marker) small", dateMs: date)
         let large = Self.record("toolsites:INBOX:\(marker)-large", subject: "\(marker) large", dateMs: date + 1)
