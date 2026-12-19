@@ -47,6 +47,9 @@ struct ToolInvocation: Sendable {
     /// (`PrivacyToolCall.Prepared.forwarded`), while its other arguments are restored. Nil for a call outside one,
     /// whose arguments are as the model wrote them.
     private(set) var forwardedArguments: [String: JSONValue]?
+    /// Set with `forwardedArguments`: those of them that are text as the tool stores them (D13), each with its entries
+    /// (`PrivacyToolCall.Prepared.stored`). Read through `storedArgument`.
+    private(set) var storedArguments: [String: PrivacyEncodedText]?
 
     init(
         uiSink: (any AgentUISink)? = nil, sessionKey: String? = nil, fieldReply: ChatFieldReply? = nil,
@@ -68,11 +71,22 @@ struct ToolInvocation: Sendable {
         return copy
     }
 
-    /// This invocation for one call, with the arguments it forwards in model form (nil when its chain is unflagged).
-    func with(forwardedArguments: [String: JSONValue]?) -> ToolInvocation {
+    /// This invocation for one call, with the arguments it forwards in model form and their stored forms (nil when its
+    /// chain is unflagged).
+    func with(forwardedArguments: [String: JSONValue]?, stored: [String: PrivacyEncodedText]?) -> ToolInvocation {
         var copy = self
         copy.forwardedArguments = forwardedArguments
+        copy.storedArguments = stored
         return copy
+    }
+
+    /// The text argument `name` as a tool stores it (D13, stored AI text): on a call of a flagged chain, the model's own
+    /// form, its ids in place, with their entries; on any other call `restored`, the argument as the call gave it (its
+    /// chain hid nothing), with none. A flagged call that did not give it in the model's form throws `noModelForm`.
+    func storedArgument(_ name: String, restored: String) throws -> PrivacyEncodedText {
+        guard let storedArguments else { return PrivacyEncodedText(text: restored, values: .empty) }
+        guard let stored = storedArguments[name] else { throw PrivacyFilterError.noModelForm }
+        return stored
     }
 
     /// The no-UI invocation used by every non-interactive completion caller and

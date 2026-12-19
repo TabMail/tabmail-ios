@@ -26,7 +26,7 @@ enum BackendNSEClient {
 
     /// Wrapper around `[String: Any]` so it can cross concurrent task boundaries.
     /// Safe because callers only ever put JSON-primitive values (String, Bool,
-    /// Int, Double) into `raw`, and the dictionary is read-only after construction.
+    /// Int, Double) and `PrivacyEncodedText` (Sendable) into `raw`, and the dictionary is read-only after construction.
     struct Vars: @unchecked Sendable {
         let raw: [String: Any]
         init(_ raw: [String: Any]) { self.raw = raw }
@@ -47,7 +47,14 @@ enum BackendNSEClient {
         privacy: PrivacyExchange
     ) async throws -> CompletionsResponse? {
         guard let authToken else { return nil }
-        let (filtered, sent) = try privacy.filter(messages: [variables.raw], string: { $0 as? String }, value: { $0 })
+        // The knowledge base and rules are stored AI text with their entries (D13): sent with their ids carried.
+        let (filtered, sent) = try privacy.filter(messages: [variables.raw], text: { value -> PrivacyRequestText? in
+            switch value {
+            case let text as String: return .fresh(text)
+            case let encoded as PrivacyEncodedText: return .encoded(encoded)
+            default: return nil
+            }
+        }, value: { $0 })
         #if DEBUG
         NSELog.step("NSE privacy filter: \(sent.carried.placeholders.count) placeholders, flagged=\(sent.flagged)")
         #endif

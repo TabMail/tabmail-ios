@@ -277,10 +277,13 @@ actor ActiveAIQueue {
     /// Snapshot of MainActor state needed to launch AI jobs.
     private struct DispatchConfig {
         let aiService: AIService
-        let kbText: String
-        let actionPrompt: String
-        let compositionPrompt: String
+        let kbText: PrivacyEncodedText
+        let actionPrompt: PrivacyEncodedText
+        let compositionPrompt: PrivacyEncodedText
     }
+
+    /// A test seam's knowledge base and rules: empty, with no entries.
+    private static let noText = PrivacyEncodedText(text: "", values: .empty)
 
     // .normal-tier (ADR-IOS-056): this queue processes newly-synced inbox mail
     // during the boot/push drain — sync-level work, not deep historical
@@ -305,7 +308,7 @@ actor ActiveAIQueue {
         _ job: AIJob, message: MessageHeader, plainText: String,
         account: Account, target: AIWriteTarget, aiService: AIService
     ) async -> Bool {
-        let config = DispatchConfig(aiService: aiService, kbText: "", actionPrompt: "", compositionPrompt: "")
+        let config = DispatchConfig(aiService: aiService, kbText: Self.noText, actionPrompt: Self.noText, compositionPrompt: Self.noText)
         switch job.jobType {
         case .summary:
             return await executeSummaryJob(job, message: message, plainText: plainText, account: account, target: target, config: config)
@@ -319,7 +322,7 @@ actor ActiveAIQueue {
     /// Test seam: run one whole job as the drain does, from its own database read through the
     /// Device Sync peer check to its executor, with an injected AI service.
     func executeWholeJobForTesting(_ job: AIJob, aiService: AIService) async {
-        let config = DispatchConfig(aiService: aiService, kbText: "", actionPrompt: "", compositionPrompt: "")
+        let config = DispatchConfig(aiService: aiService, kbText: Self.noText, actionPrompt: Self.noText, compositionPrompt: Self.noText)
         _ = await executeJob(job, config: config)
     }
 

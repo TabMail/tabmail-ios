@@ -615,14 +615,19 @@ enum NSEDataBridge {
         }
     }
 
-    /// Mirror prompt store values.
+    /// Mirror prompt store values: the real fields (never the demo's overlay), each as stored AI text with the
+    /// entries of its ids (D13), so the extension's request carries them as the app's does.
     /// Call from PromptStore.didSet and after Device Sync applies incoming state.
     static func mirrorPrompts() {
         guard let suite else { return }
-        let defaults = UserDefaults.standard
-        suite.set(defaults.string(forKey: "user_prompts:user_composition.md") ?? "", forKey: "nse.compositionPrompt")
-        suite.set(defaults.string(forKey: "user_prompts:user_action.md") ?? "", forKey: "nse.actionPrompt")
-        suite.set(defaults.string(forKey: "user_prompts:user_kb.md") ?? "", forKey: "nse.kbText")
+        let composition = PromptStore.realSnapshot(.composition)
+        let action = PromptStore.realSnapshot(.action)
+        let kb = PromptStore.realSnapshot(.kb)
+        suite.set(composition.text, forKey: "nse.compositionPrompt")
+        suite.set(action.text, forKey: "nse.actionPrompt")
+        suite.set(action.values.json, forKey: "nse.actionValues")
+        suite.set(kb.text, forKey: "nse.kbText")
+        suite.set(kb.values.json, forKey: "nse.kbValues")
     }
 
     /// Mirror user display name.

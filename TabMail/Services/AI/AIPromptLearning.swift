@@ -72,7 +72,7 @@ extension AIService {
             "original_agent_action": .string(originalAction),
             "original_user_action_prompt": .string(""),  // TB stores write-once per message; iOS not yet tracked
             "user_manual_tag": .string(userManualTag),
-            "current_user_action_md": .string(currentUserActionMd),
+            "current_user_action_md": .encoded(PrivacyEncodedText(text: currentUserActionMd, values: actionCapture.values)),
             "action_compact_threshold": .int(compactThreshold),
             "action_compact_threshold_chars": .int(compactThresholdChars),
         ]
@@ -102,8 +102,10 @@ extension AIService {
                 return
             }
 
-            // Parse strict JSON: { "patch": "..." }
-            guard let patchText = Self.parsePatchResponse(assistantText), !patchText.isEmpty else {
+            // Parse strict JSON: { "patch": "..." }. Read from the answer's stored form (D13): its ids in place, as the
+            // stored rules it is matched against hold them, with their entries saved beside them.
+            let answer = response.privacyEncoded?.assistant ?? PrivacyEncodedText(text: assistantText, values: .empty)
+            guard let patchText = Self.parsePatchResponse(answer.text), !patchText.isEmpty else {
                 BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: FAIL no patch in response (len=\(assistantText.count))")
                 return
             }
@@ -127,7 +129,8 @@ extension AIService {
             // or ended (ADR-IOS-038), and the patch is dropped.
             let beforeLen = currentUserActionMd.count
             let afterLen = updated.count
-            let outcome = await PromptStore.shared.writeAfterRead(actionCapture, text: updated, "action-rule refine")
+            let outcome = await PromptStore.shared.writeAfterRead(
+                actionCapture, text: updated, values: actionCapture.values.merging(answer.values), "action-rule refine")
             BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: user_action.md \(outcome) (before=\(beforeLen) after=\(afterLen))")
 
         } catch {
@@ -203,7 +206,7 @@ extension AIService {
 
         // Build compact-only request: action_compact_only=true, email-metadata as empty strings
         let vars: [String: JSONValue] = [
-            "current_user_action_md": .string(currentUserActionMd),
+            "current_user_action_md": .encoded(PrivacyEncodedText(text: currentUserActionMd, values: actionCapture.values)),
             "action_compact_threshold": .int(compactThreshold),
             "action_compact_threshold_chars": .int(compactThresholdChars),
             "action_compact_only": .bool(true),
@@ -250,8 +253,9 @@ extension AIService {
                 return .failed(message: "Empty response from server")
             }
 
-            // Parse strict JSON: { "patch": "...", "reason": "<code>"? }
-            guard let parsed = Self.parseCompactResponse(assistantText) else {
+            // Parse strict JSON: { "patch": "...", "reason": "<code>"? }, from the answer's stored form (D13), as above.
+            let answer = response.privacyEncoded?.assistant ?? PrivacyEncodedText(text: assistantText, values: .empty)
+            guard let parsed = Self.parseCompactResponse(answer.text) else {
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[AIService] compactActionRules: FAIL no patch in response (len=\(assistantText.count))")
                 }
@@ -306,7 +310,8 @@ extension AIService {
             // caller never reports "Merged N rules" for a dropped write.
             let beforeLen = currentUserActionMd.count
             let afterLen = updated.count
-            let outcome = await PromptStore.shared.writeAfterRead(actionCapture, text: updated, "compact action rules")
+            let outcome = await PromptStore.shared.writeAfterRead(
+                actionCapture, text: updated, values: actionCapture.values.merging(answer.values), "compact action rules")
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[AIService] compactActionRules: user_action.md \(outcome) (before=\(beforeLen) after=\(afterLen) ops=\(opsCount))")
             }

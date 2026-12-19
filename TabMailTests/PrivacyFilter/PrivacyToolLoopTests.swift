@@ -519,7 +519,7 @@ struct PrivacyToolLoopTests {
 
         let items = TemplateSearchTool.marketplaceQueryItems(
             arguments: ["query": .string(Self.code), "sort": .string("popular")],
-            invocation: ToolInvocation.noninteractive.with(forwardedArguments: modelForm))
+            invocation: ToolInvocation.noninteractive.with(forwardedArguments: modelForm, stored: nil))
         #expect(items.first { $0.name == "search" }?.value == placeholder, "the marketplace gets the model's form")
         #expect(items.first { $0.name == "sort" }?.value == "popular", "a value with nothing hidden passes as written")
         let unfiltered = TemplateSearchTool.marketplaceQueryItems(

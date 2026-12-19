@@ -825,8 +825,8 @@ final class NotificationService: UNNotificationServiceExtension {
             )
             let account = AccountContext(
                 userName: NSEState.getUserName() ?? "User",
-                kbText: NSEState.getKBText() ?? "",
-                actionPrompt: NSEState.getActionPrompt() ?? ""
+                kbText: NSEState.getKBText(),
+                actionPrompt: NSEState.getActionPrompt()
             )
 
             // "cc" needs positive evidence: the RECEIVING account's address (push

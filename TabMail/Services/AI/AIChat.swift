@@ -85,7 +85,7 @@ extension AIService {
             content: "system_prompt_agent",
             vars: [
                 "user_name": .string(userName),
-                "user_kb_content": .string(kbText),
+                "user_kb_content": .encoded(kbText),
                 "user_reminders_json": remindersTree,
                 "recent_chat_history": .string(""), // Empty — multi-turn context passed as conversation messages, not in system prompt
             ]
@@ -112,7 +112,7 @@ extension AIService {
         messages.append(userMessage)
 
         BackgroundSyncLogger.logDebug("[AIService] sendChatMessage: \(messages.count) messages (system + \(historyMessages.count) session turns + user)")
-        BackgroundSyncLogger.logDebug("[AIService]   userName=\(userName), kbLen=\(kbText.count), userTextLen=\(userText.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   userName=\(userName), kbLen=\(kbText.text.count), userTextLen=\(userText.count)")
 
         // Send via completions — server-side tools (search_web, date_to_day) auto-execute in backend
         // Uses Direct variant: agent chat is user-initiated and should not wait behind background AI.

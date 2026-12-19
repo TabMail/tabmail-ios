@@ -34,12 +34,16 @@ enum NSEState {
         suite.string(forKey: SharedNSEData.userNameKey)
     }
 
-    static func getActionPrompt() -> String? {
-        suite.string(forKey: SharedNSEData.actionPromptKey)
+    /// The action rules as the summary's request sends them: stored AI text with its entries (D13).
+    static func getActionPrompt() -> PrivacyEncodedText {
+        PrivacyEncodedText(text: suite.string(forKey: SharedNSEData.actionPromptKey) ?? "",
+                           values: PrivacyValues(json: suite.string(forKey: SharedNSEData.actionValuesKey)))
     }
 
-    static func getKBText() -> String? {
-        suite.string(forKey: SharedNSEData.kbTextKey)
+    /// The knowledge base as the summary's request sends it: stored AI text with its entries (D13).
+    static func getKBText() -> PrivacyEncodedText {
+        PrivacyEncodedText(text: suite.string(forKey: SharedNSEData.kbTextKey) ?? "",
+                           values: PrivacyValues(json: suite.string(forKey: SharedNSEData.kbValuesKey)))
     }
 
     static func getCompositionPrompt() -> String? {

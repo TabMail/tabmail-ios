@@ -150,8 +150,8 @@ actor AIService {
         htmlContent: String?,
         hasExistingAction: Bool,
         userName: String,
-        kbText: String,
-        actionPrompt: String,
+        kbText: PrivacyEncodedText,
+        actionPrompt: PrivacyEncodedText,
         recipientStatus: String,
         isSentByUser: Bool
     ) async throws -> (summary: SummaryResult, action: ActionTag?, reply: String?)? {
