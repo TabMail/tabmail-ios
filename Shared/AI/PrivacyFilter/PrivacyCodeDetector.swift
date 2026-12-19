@@ -100,7 +100,7 @@ struct PrivacyCodeDetector {
     }
 
     /// A run of exactly four digits in `piece` that is a year in the configured range.
-    func holdsYear(_ piece: Range<Int>, in units: [UInt16]) -> Bool {
+    private func holdsYear(_ piece: Range<Int>, in units: [UInt16]) -> Bool {
         var index = piece.lowerBound
         while index < piece.upperBound {
             guard digitUnits.contains(units[index]) else {

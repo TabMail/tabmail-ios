@@ -1,5 +1,5 @@
 {
- "configSHA256": "59f712a45ef42505f0c84d0fe42bba36753daf17926a37b2b417cac395e49b55",
+ "configSHA256": "30960a81a5c33f64dcd4b6f069d7aed6e41de103607fa3a6992eb6b6e7e5c99c",
  "deletion": [
   {
    "name": "vertical tab inside a code",
@@ -292,207 +292,207 @@
  "placeholders": [
   {
    "kind": "CODE",
-   "tag": "h318h",
+   "id": "h318hm4q7z",
    "site": null,
-   "text": "[CODE_h318h]"
+   "text": "[CODE_h318hm4q7z]"
   },
   {
    "kind": "LINK",
-   "tag": "h318h",
+   "id": "h318hm4q7z",
    "site": null,
-   "text": "[LINK_h318h]"
+   "text": "[LINK_h318hm4q7z]"
   },
   {
    "kind": "PASSWORD",
-   "tag": "h318h",
+   "id": "h318hm4q7z",
    "site": null,
-   "text": "[PASSWORD_h318h]"
+   "text": "[PASSWORD_h318hm4q7z]"
   },
   {
    "kind": "PHONE",
-   "tag": "h318h",
+   "id": "h318hm4q7z",
    "site": null,
-   "text": "[PHONE_h318h]"
+   "text": "[PHONE_h318hm4q7z]"
   },
   {
    "kind": "ADDRESS",
-   "tag": "h318h",
+   "id": "h318hm4q7z",
    "site": null,
-   "text": "[ADDRESS_h318h]"
+   "text": "[ADDRESS_h318hm4q7z]"
   },
   {
    "kind": "ACCOUNT",
-   "tag": "h318h",
+   "id": "h318hm4q7z",
    "site": null,
-   "text": "[ACCOUNT_h318h]"
+   "text": "[ACCOUNT_h318hm4q7z]"
   },
   {
    "kind": "CARD",
-   "tag": "h318h",
+   "id": "h318hm4q7z",
    "site": null,
-   "text": "[CARD_h318h]"
+   "text": "[CARD_h318hm4q7z]"
   },
   {
    "kind": "LINK",
-   "tag": "k2m9q",
+   "id": "k2m9qw5r3t",
    "site": "example.com",
-   "text": "[LINK_k2m9q example.com]"
+   "text": "[LINK_k2m9qw5r3t example.com]"
   }
  ],
  "answers": [
   {
    "name": "a carried code",
-   "answer": "Your code is [CODE_h318h].",
+   "answer": "Your code is [CODE_h318hm4q7z].",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [
     [
      13,
-     25
+     30
     ]
    ],
    "unresolved": false
   },
   {
    "name": "a carried link with its site",
-   "answer": "Open [LINK_k2m9q example.com] now.",
+   "answer": "Open [LINK_k2m9qw5r3t example.com] now.",
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [
     [
      5,
-     29
+     34
     ]
    ],
    "unresolved": false
   },
   {
    "name": "a carried link with no site",
-   "answer": "Open [LINK_k2m9q] now.",
+   "answer": "Open [LINK_k2m9qw5r3t] now.",
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [
     [
      5,
-     17
+     22
     ]
    ],
    "unresolved": false
   },
   {
    "name": "a carried password",
-   "answer": "Password: [PASSWORD_w8v2n]",
+   "answer": "Password: [PASSWORD_w8v2nb6c1d]",
    "carried": [
     {
      "kind": "PASSWORD",
-     "tag": "w8v2n",
+     "id": "w8v2nb6c1d",
      "site": null
     }
    ],
-   "issuedTags": [
-    "w8v2n"
+   "issuedIds": [
+    "w8v2nb6c1d"
    ],
    "exact": [
     [
      10,
-     26
+     31
     ]
    ],
    "unresolved": false
   },
   {
    "name": "two carried tokens adjacent",
-   "answer": "[CODE_h318h][PASSWORD_w8v2n]",
+   "answer": "[CODE_h318hm4q7z][PASSWORD_w8v2nb6c1d]",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     },
     {
      "kind": "PASSWORD",
-     "tag": "w8v2n",
+     "id": "w8v2nb6c1d",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h",
-    "w8v2n"
+   "issuedIds": [
+    "h318hm4q7z",
+    "w8v2nb6c1d"
    ],
    "exact": [
     [
      0,
-     12
+     17
     ],
     [
-     12,
-     28
+     17,
+     38
     ]
    ],
    "unresolved": false
   },
   {
    "name": "a carried token after a character outside the BMP",
-   "answer": "😀 [CODE_h318h]",
+   "answer": "😀 [CODE_h318hm4q7z]",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [
     [
      3,
-     15
+     20
     ]
    ],
    "unresolved": false
   },
   {
    "name": "taking a match out joins nothing",
-   "answer": "[CODE_[CODE_h318h]x]",
+   "answer": "[CODE_[CODE_h318hm4q7z]x]",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [
     [
      6,
-     18
+     23
     ]
    ],
    "unresolved": false
@@ -501,7 +501,7 @@
    "name": "no placeholder at all",
    "answer": "Thanks, see you Friday.",
    "carried": [],
-   "issuedTags": [],
+   "issuedIds": [],
    "exact": [],
    "unresolved": false
   },
@@ -511,12 +511,12 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -527,12 +527,12 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -543,12 +543,12 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -559,12 +559,12 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -575,12 +575,12 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -591,12 +591,12 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -607,12 +607,12 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -623,12 +623,12 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -639,12 +639,12 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -655,518 +655,518 @@
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an invented CODE tag",
-   "answer": "See [CODE_xy34z] here.",
+   "name": "an invented CODE id",
+   "answer": "See [CODE_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a lower-case kind code is ordinary",
-   "answer": "See [code_xy34z] here.",
+   "answer": "See [code_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a kind with an extra letter CODES is ordinary",
-   "answer": "See [CODES_xy34z] here.",
+   "answer": "See [CODES_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an invented LINK tag",
-   "answer": "See [LINK_xy34z] here.",
+   "name": "an invented LINK id",
+   "answer": "See [LINK_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a lower-case kind link is ordinary",
-   "answer": "See [link_xy34z] here.",
+   "answer": "See [link_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a kind with an extra letter LINKS is ordinary",
-   "answer": "See [LINKS_xy34z] here.",
+   "answer": "See [LINKS_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an invented PASSWORD tag",
-   "answer": "See [PASSWORD_xy34z] here.",
+   "name": "an invented PASSWORD id",
+   "answer": "See [PASSWORD_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a lower-case kind password is ordinary",
-   "answer": "See [password_xy34z] here.",
+   "answer": "See [password_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a kind with an extra letter PASSWORDS is ordinary",
-   "answer": "See [PASSWORDS_xy34z] here.",
+   "answer": "See [PASSWORDS_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an invented PHONE tag",
-   "answer": "See [PHONE_xy34z] here.",
+   "name": "an invented PHONE id",
+   "answer": "See [PHONE_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a lower-case kind phone is ordinary",
-   "answer": "See [phone_xy34z] here.",
+   "answer": "See [phone_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a kind with an extra letter PHONES is ordinary",
-   "answer": "See [PHONES_xy34z] here.",
+   "answer": "See [PHONES_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an invented ADDRESS tag",
-   "answer": "See [ADDRESS_xy34z] here.",
+   "name": "an invented ADDRESS id",
+   "answer": "See [ADDRESS_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a lower-case kind address is ordinary",
-   "answer": "See [address_xy34z] here.",
+   "answer": "See [address_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a kind with an extra letter ADDRESSS is ordinary",
-   "answer": "See [ADDRESSS_xy34z] here.",
+   "answer": "See [ADDRESSS_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an invented ACCOUNT tag",
-   "answer": "See [ACCOUNT_xy34z] here.",
+   "name": "an invented ACCOUNT id",
+   "answer": "See [ACCOUNT_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a lower-case kind account is ordinary",
-   "answer": "See [account_xy34z] here.",
+   "answer": "See [account_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a kind with an extra letter ACCOUNTS is ordinary",
-   "answer": "See [ACCOUNTS_xy34z] here.",
+   "answer": "See [ACCOUNTS_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an invented CARD tag",
-   "answer": "See [CARD_xy34z] here.",
+   "name": "an invented CARD id",
+   "answer": "See [CARD_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a lower-case kind card is ordinary",
-   "answer": "See [card_xy34z] here.",
+   "answer": "See [card_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a kind with an extra letter CARDS is ordinary",
-   "answer": "See [CARDS_xy34z] here.",
+   "answer": "See [CARDS_xy34zf7g8j] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an invented link tag with a site",
-   "answer": "See [LINK_xy34z example.com] here.",
+   "name": "an invented link id with a site",
+   "answer": "See [LINK_xy34zf7g8j example.com] here.",
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a tag run that ends at a space",
-   "answer": "See [CODE_xy34z and more",
+   "answer": "See [CODE_xy34zf7g8j and more",
    "carried": [],
-   "issuedTags": [],
+   "issuedIds": [],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a shortened tag",
+   "name": "a shortened id",
    "answer": "See [CODE_h318] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a bare tag after a prepended scalar",
-   "answer": "Use x؀h318h now.",
+   "name": "a bare id after a prepended scalar",
+   "answer": "Use x؀h318hm4q7z now.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a bare tag after a prepended scalar at the start",
-   "answer": "؀h318h",
+   "name": "a bare id after a prepended scalar at the start",
+   "answer": "؀h318hm4q7z",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "an issued tag the request did not carry",
-   "answer": "Use p4x7z now.",
+   "name": "an issued id the request did not carry",
+   "answer": "Use p4x7zs9e2k now.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h",
-    "p4x7z"
+   "issuedIds": [
+    "h318hm4q7z",
+    "p4x7zs9e2k"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "an issued tag under another kind",
-   "answer": "Use [PIN_p4x7z].",
+   "name": "an issued id under another kind",
+   "answer": "Use [PIN_p4x7zs9e2k].",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h",
-    "p4x7z"
+   "issuedIds": [
+    "h318hm4q7z",
+    "p4x7zs9e2k"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "an issued tag after a letter and before a full stop is ordinary",
-   "answer": "The word xh318h. is not a tag.",
+   "name": "an issued id after a letter and before a full stop is ordinary",
+   "answer": "The word xh318hm4q7z. is not a tag.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "a bare tag between characters of another script",
-   "answer": "コードはh318hです",
+   "name": "a bare id between characters of another script",
+   "answer": "コードはh318hm4q7zです",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a kind and tag with no opening bracket is ordinary",
+   "name": "a kind and id with no opening bracket is ordinary",
    "answer": "Reset it with PASSWORD_reset1 now.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a carried site-less link written with a site",
-   "answer": "Open [LINK_k2m9q example.com].",
+   "answer": "Open [LINK_k2m9qw5r3t example.com].",
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": null
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": true
@@ -1175,7 +1175,7 @@
    "name": "an upper-case tag run is ordinary",
    "answer": "See [CODE_AB12C] here.",
    "carried": [],
-   "issuedTags": [],
+   "issuedIds": [],
    "exact": [],
    "unresolved": false
   },
@@ -1183,183 +1183,188 @@
    "name": "a hyphen in the tag run is ordinary",
    "answer": "See [CODE_ab-12] here.",
    "carried": [],
-   "issuedTags": [],
+   "issuedIds": [],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an issued tag that this request did not carry",
-   "answer": "See [CODE_p4x7z] here.",
+   "name": "an issued id that this request did not carry",
+   "answer": "See [CODE_p4x7zs9e2k] here.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h",
-    "p4x7z"
+   "issuedIds": [
+    "h318hm4q7z",
+    "p4x7zs9e2k"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a carried tag under another site",
-   "answer": "Open [LINK_k2m9q other.example.org].",
+   "name": "a carried id under another site",
+   "answer": "Open [LINK_k2m9qw5r3t other.example.org].",
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a carried tag bare",
-   "answer": "The code h318h works.",
+   "name": "a carried id bare",
+   "answer": "The code h318hm4q7z works.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a carried tag in upper case",
-   "answer": "Use [CODE_H318H].",
+   "name": "a carried id in upper case is the carried id",
+   "answer": "Use [CODE_H318HM4Q7Z].",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
+   ],
+   "exact": [
+    [
+     4,
+     21
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "a carried id under another kind",
+   "answer": "Use [PIN_h318hm4q7z].",
+   "carried": [
+    {
+     "kind": "CODE",
+     "id": "h318hm4q7z",
+     "site": null
+    }
+   ],
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a carried tag under another kind",
-   "answer": "Use [PIN_h318h].",
+   "name": "a carried id under another listed kind",
+   "answer": "Use [PASSWORD_h318hm4q7z].",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a carried tag under another listed kind",
-   "answer": "Use [PASSWORD_h318h].",
+   "name": "a carried id escaped",
+   "answer": "Use \\[CODE\\_h318hm4q7z\\].",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a carried tag escaped",
-   "answer": "Use \\[CODE\\_h318h\\].",
+   "name": "a carried id in full-width brackets",
+   "answer": "Use ［CODE_h318hm4q7z］.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a carried tag in full-width brackets",
-   "answer": "Use ［CODE_h318h］.",
+   "name": "a carried id in full-width letters",
+   "answer": "Use ｈ３１８ｈｍ４ｑ７ｚ.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
-   "name": "a carried tag in full-width letters",
-   "answer": "Use ｈ３１８ｈ.",
+   "name": "an issued id inside a longer word is ordinary",
+   "answer": "The word xh318hm4q7zx is not a tag.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
-   ],
-   "exact": [],
-   "unresolved": true
-  },
-  {
-   "name": "an issued tag inside a longer word is ordinary",
-   "answer": "The word xh318hx is not a tag.",
-   "carried": [
-    {
-     "kind": "CODE",
-     "tag": "h318h",
-     "site": null
-    }
-   ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
   },
   {
-   "name": "an issued tag before a digit is ordinary",
-   "answer": "Ref h318h0.",
+   "name": "an issued id before a digit is ordinary",
+   "answer": "Ref h318hm4q7z0.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": false
@@ -1370,12 +1375,12 @@
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": true
@@ -1386,12 +1391,12 @@
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": true
@@ -1402,12 +1407,12 @@
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": true
@@ -1418,12 +1423,12 @@
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": true
@@ -1434,12 +1439,12 @@
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": false
@@ -1450,12 +1455,12 @@
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": false
@@ -1466,33 +1471,33 @@
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a long run of brackets",
-   "answer": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ [CODE_h318h]",
+   "answer": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ [CODE_h318hm4q7z]",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [
     [
      2001,
-     2013
+     2018
     ]
    ],
    "unresolved": false
@@ -1503,74 +1508,74 @@
    "carried": [
     {
      "kind": "LINK",
-     "tag": "k2m9q",
+     "id": "k2m9qw5r3t",
      "site": "example.com"
     }
    ],
-   "issuedTags": [
-    "k2m9q"
+   "issuedIds": [
+    "k2m9qw5r3t"
    ],
    "exact": [],
    "unresolved": false
   },
   {
    "name": "a token in Markdown escapes the request did not carry",
-   "answer": "See \\[CODE\\_h318h\\].",
+   "answer": "See \\[CODE\\_h318hm4q7z\\].",
    "carried": [],
-   "issuedTags": [],
+   "issuedIds": [],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a carried token in the normalizer's lenticular brackets",
-   "answer": "Your code is 【CODE_h318h】.",
+   "answer": "Your code is 【CODE_h318hm4q7z】.",
    "carried": [
     {
      "kind": "CODE",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a carried TEXT token",
-   "answer": "You quoted [TEXT_h318h].",
+   "answer": "You quoted [TEXT_h318hm4q7z].",
    "carried": [
     {
      "kind": "TEXT",
-     "tag": "h318h",
+     "id": "h318hm4q7z",
      "site": null
     }
    ],
-   "issuedTags": [
-    "h318h"
+   "issuedIds": [
+    "h318hm4q7z"
    ],
    "exact": [
     [
      11,
-     23
+     28
     ]
    ],
    "unresolved": false
   },
   {
    "name": "a TEXT token the request did not carry",
-   "answer": "You quoted [TEXT_h318h].",
+   "answer": "You quoted [TEXT_h318hm4q7z].",
    "carried": [],
-   "issuedTags": [],
+   "issuedIds": [],
    "exact": [],
    "unresolved": true
   },
   {
    "name": "a token ended by a line separator the request did not carry",
-   "answer": "See [CODE_h318h more.",
+   "answer": "See [CODE_h318hm4q7z more.",
    "carried": [],
-   "issuedTags": [],
+   "issuedIds": [],
    "exact": [],
    "unresolved": true
   },
@@ -1578,7 +1583,7 @@
    "name": "a tag-dropped link in the normalizer's lenticular brackets",
    "answer": "Open 【LINK login.example.com】.",
    "carried": [],
-   "issuedTags": [],
+   "issuedIds": [],
    "exact": [],
    "unresolved": true
   },
@@ -1586,7 +1591,121 @@
    "name": "a tag-dropped link in Markdown escapes",
    "answer": "Open \\[LINK login.example.com\\].",
    "carried": [],
-   "issuedTags": [],
+   "issuedIds": [],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a carried id in mixed case is the carried id",
+   "answer": "Use [CODE_H318hM4q7Z].",
+   "carried": [
+    {
+     "kind": "CODE",
+     "id": "h318hm4q7z",
+     "site": null
+    }
+   ],
+   "issuedIds": [
+    "h318hm4q7z"
+   ],
+   "exact": [
+    [
+     4,
+     21
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "an upper-case ten-character id the request did not carry",
+   "answer": "See [CODE_AB12CDEF34] here.",
+   "carried": [],
+   "issuedIds": [],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an upper-case run holding a letter ids never use is ordinary",
+   "answer": "See [CODE_AB12CDEFIL] here.",
+   "carried": [],
+   "issuedIds": [],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a lower-case run holding a letter ids never use is token-shaped",
+   "answer": "See [CODE_ab12cdefil] here.",
+   "carried": [],
+   "issuedIds": [],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "a nine-character id run is token-shaped",
+   "answer": "See [CODE_h318hm4q7] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "id": "h318hm4q7z",
+     "site": null
+    }
+   ],
+   "issuedIds": [
+    "h318hm4q7z"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an eleven-character id run is token-shaped",
+   "answer": "See [CODE_h318hm4q7zx] here.",
+   "carried": [
+    {
+     "kind": "CODE",
+     "id": "h318hm4q7z",
+     "site": null
+    }
+   ],
+   "issuedIds": [
+    "h318hm4q7z"
+   ],
+   "exact": [],
+   "unresolved": true
+  },
+  {
+   "name": "an upper-case nine-character run is ordinary",
+   "answer": "See [PHONE_AB12CDEF3] here.",
+   "carried": [],
+   "issuedIds": [],
+   "exact": [],
+   "unresolved": false
+  },
+  {
+   "name": "a carried link id in upper case with its site",
+   "answer": "Open [LINK_K2M9QW5R3T example.com] now.",
+   "carried": [
+    {
+     "kind": "LINK",
+     "id": "k2m9qw5r3t",
+     "site": "example.com"
+    }
+   ],
+   "issuedIds": [
+    "k2m9qw5r3t"
+   ],
+   "exact": [
+    [
+     5,
+     34
+    ]
+   ],
+   "unresolved": false
+  },
+  {
+   "name": "a ten-character upper-case word of id letters after a kind is token-shaped",
+   "answer": "Dear [ADDRESS_STREETNAME],",
+   "carried": [],
+   "issuedIds": [],
    "exact": [],
    "unresolved": true
   }
@@ -10966,6 +11085,16 @@
      "spread": "ey\u004ahbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
     }
    ]
+  },
+  {
+   "name": "an id of ten digits is not a code",
+   "input": "Your code is [CODE_4821930275]",
+   "detections": []
+  },
+  {
+   "name": "an upper-case id holding digits is not a code",
+   "input": "Your code is [CODE_48K21M9302]",
+   "detections": []
   }
  ],
  "htmlDetection": [
@@ -11103,12 +11232,12 @@
     [
      0,
      28,
-     38
+     43
     ],
     [
      0,
      33,
-     39
+     44
     ]
    ]
   },
@@ -11331,7 +11460,7 @@
     [
      0,
      25,
-     25
+     30
     ]
    ]
   },
@@ -11506,7 +11635,7 @@
     [
      0,
      35,
-     23
+     28
     ]
    ]
   },
@@ -12273,17 +12402,17 @@
     [
      0,
      16,
-     25
+     30
     ],
     [
      0,
      20,
-     25
+     30
     ],
     [
      0,
      21,
-     26
+     31
     ]
    ]
   },
@@ -12396,6 +12525,42 @@
     {
      "kind": "CARD",
      "original": "4111 1111 1111 1111",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "an upper-case ten-character id in fresh text travels as a TEXT placeholder",
+   "texts": [
+    "See [CODE_AB12CDEF34] here"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "See {1} here"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[CODE_AB12CDEF34]",
+     "site": null
+    }
+   ],
+   "offsets": []
+  },
+  {
+   "name": "a released five-character tag in fresh text still travels as a TEXT placeholder",
+   "texts": [
+    "See [CODE_h318h] here"
+   ],
+   "scanOnly": [],
+   "filtered": [
+    "See {1} here"
+   ],
+   "written": [
+    {
+     "kind": "TEXT",
+     "original": "[CODE_h318h]",
      "site": null
     }
    ],
@@ -15864,19 +16029,19 @@
    "outcome": "privateLink"
   },
   {
-   "name": "web_read with an issued tag missing its closing bracket in its URL is refused as a private link",
+   "name": "web_read with an issued id missing its closing bracket in its URL is refused as a private link",
    "texts": [
     "Your verification code is 482193."
    ],
    "tool": "web_read",
-   "arguments": "{\"url\": \"https://example.com/?c={1:11}\"}",
+   "arguments": "{\"url\": \"https://example.com/?c={1:16}\"}",
    "outcome": "privateLink"
   },
   {
-   "name": "web_read with a tag-shaped run the request never carried is refused",
+   "name": "web_read with a token-shaped run the request never carried is refused",
    "texts": [],
    "tool": "web_read",
-   "arguments": "{\"url\": \"https://example.com/[CODE_zz9zz]\"}",
+   "arguments": "{\"url\": \"https://example.com/[CODE_zz9zzq4r7t]\"}",
    "outcome": "privateLink"
   },
   {
@@ -15909,12 +16074,12 @@
    "outcome": "privateName"
   },
   {
-   "name": "template_download with an issued tag missing its closing bracket in its id is refused as a private name",
+   "name": "template_download with an issued id missing its closing bracket in its id is refused as a private name",
    "texts": [
     "Your verification code is 482193."
    ],
    "tool": "template_download",
-   "arguments": "{\"template_id\": \"{1:11}\"}",
+   "arguments": "{\"template_id\": \"{1:16}\"}",
    "outcome": "privateName"
   },
   {
@@ -15963,16 +16128,16 @@
     "Your verification code is 482193."
    ],
    "tool": "email_compose",
-   "arguments": "{\"body\": \"Use [CODE_zz9zz] now\"}",
+   "arguments": "{\"body\": \"Use [CODE_zz9zzq4r7t] now\"}",
    "outcome": "unavailable"
   },
   {
-   "name": "a cut placeholder holding an issued tag stops the call",
+   "name": "a cut placeholder holding an issued id stops the call",
    "texts": [
     "Your verification code is 482193."
    ],
    "tool": "email_compose",
-   "arguments": "{\"body\": \"Use {1:11} now\"}",
+   "arguments": "{\"body\": \"Use {1:16} now\"}",
    "outcome": "unavailable"
   },
   {
@@ -16005,6 +16170,17 @@
    "outcome": "run",
    "restored": "{\"sort\": \"482193\"}",
    "forwarded": "{\"sort\": \"{1}\"}"
+  },
+  {
+   "name": "memory_search forwards its query as written and runs with it restored",
+   "texts": [
+    "Your verification code is 482193."
+   ],
+   "tool": "memory_search",
+   "arguments": "{\"query\": \"code {1}\", \"page_index\": 2}",
+   "outcome": "run",
+   "restored": "{\"query\": \"code 482193\", \"page_index\": 2}",
+   "forwarded": "{\"query\": \"code {1}\"}"
   },
   {
    "name": "template_share runs with its free text restored, for the user to confirm",
@@ -16040,908 +16216,1058 @@
    "forwarded": "{}"
   }
  ],
- "hiddenValues": [
+ "keyedIds": {
+  "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "cases": [
+   {
+    "name": "a code",
+    "kind": "CODE",
+    "value": "482193",
+    "id": "jeb8351j14"
+   },
+   {
+    "name": "the same digits under another kind are another id",
+    "kind": "ACCOUNT",
+    "value": "482193",
+    "id": "wzqc6xgxtc"
+   },
+   {
+    "name": "a code one digit apart",
+    "kind": "CODE",
+    "value": "482194",
+    "id": "y0ecdrzxvr"
+   },
+   {
+    "name": "a link with its query",
+    "kind": "LINK",
+    "value": "https://login.example.com/magic?token=7f3a9c2e11",
+    "id": "1gj42f7y2j"
+   },
+   {
+    "name": "a password",
+    "kind": "PASSWORD",
+    "value": "Tr0ub4dor&3",
+    "id": "160jm36pnd"
+   },
+   {
+    "name": "a card number as written",
+    "kind": "CARD",
+    "value": "4111 1111 1111 1111",
+    "id": "3drb8mf822"
+   },
+   {
+    "name": "a value holding a character outside the BMP",
+    "kind": "PASSWORD",
+    "value": "p𝒜ss-9271",
+    "id": "59k8r41tc8"
+   },
+   {
+    "name": "a precomposed letter",
+    "kind": "PASSWORD",
+    "value": "café-4471",
+    "id": "ks3y33gx91"
+   },
+   {
+    "name": "the same letter decomposed is another id",
+    "kind": "PASSWORD",
+    "value": "café-4471",
+    "id": "x2qmyvgz6b"
+   },
+   {
+    "name": "a literal under the literal kind",
+    "kind": "TEXT",
+    "value": "[CODE_a1b2c]",
+    "id": "bg75cha5dx"
+   },
+   {
+    "name": "an empty value",
+    "kind": "CODE",
+    "value": "",
+    "id": "2rnzw353cq"
+   }
+  ]
+ },
+ "idGrammar": [
   {
-   "name": "a code the stored answer repeats is listed; one that stood only in the email is not",
-   "texts": [
-    "Your verification code is 482193. Backup code 739104."
-   ],
-   "stored": [
-    "Use 482193 to sign in."
-   ],
-   "hidden": [
+   "name": "an id",
+   "text": "[CODE_jeb8351j14]",
+   "tokens": [
     {
      "kind": "CODE",
+     "id": "jeb8351j14",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "an upper-case id reads as the same id",
+   "text": "[CODE_JEB8351J14]",
+   "tokens": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "a mixed-case id reads as the same id",
+   "text": "[CODE_JEB8351j14]",
+   "tokens": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "a link id with its site",
+   "text": "[LINK_jeb8351j14 example.com]",
+   "tokens": [
+    {
+     "kind": "LINK",
+     "id": "jeb8351j14",
+     "site": "example.com"
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "a link id with no site",
+   "text": "[LINK_jeb8351j14]",
+   "tokens": [
+    {
+     "kind": "LINK",
+     "id": "jeb8351j14",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "a site on a kind that has none is not a token",
+   "text": "[CODE_jeb8351j14 example.com]",
+   "tokens": [],
+   "shaped": true
+  },
+  {
+   "name": "every kind",
+   "text": "[CODE_jeb8351j14][LINK_jeb8351j14][PASSWORD_jeb8351j14][PHONE_jeb8351j14][ADDRESS_jeb8351j14][ACCOUNT_jeb8351j14][CARD_jeb8351j14][TEXT_jeb8351j14]",
+   "tokens": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "site": null
+    },
+    {
+     "kind": "LINK",
+     "id": "jeb8351j14",
+     "site": null
+    },
+    {
+     "kind": "PASSWORD",
+     "id": "jeb8351j14",
+     "site": null
+    },
+    {
+     "kind": "PHONE",
+     "id": "jeb8351j14",
+     "site": null
+    },
+    {
+     "kind": "ADDRESS",
+     "id": "jeb8351j14",
+     "site": null
+    },
+    {
+     "kind": "ACCOUNT",
+     "id": "jeb8351j14",
+     "site": null
+    },
+    {
+     "kind": "CARD",
+     "id": "jeb8351j14",
+     "site": null
+    },
+    {
+     "kind": "TEXT",
+     "id": "jeb8351j14",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "a kind outside the list is not a token",
+   "text": "[PIN_jeb8351j14]",
+   "tokens": [],
+   "shaped": false
+  },
+  {
+   "name": "a lower-case kind is not a token",
+   "text": "[code_jeb8351j14]",
+   "tokens": [],
+   "shaped": false
+  },
+  {
+   "name": "nine characters are not a token",
+   "text": "[CODE_jeb8351j1]",
+   "tokens": [],
+   "shaped": true
+  },
+  {
+   "name": "eleven characters are not a token",
+   "text": "[CODE_jeb8351j14a]",
+   "tokens": [],
+   "shaped": true
+  },
+  {
+   "name": "the letter i is not an alias of 1",
+   "text": "[CODE_1i23456789]",
+   "tokens": [],
+   "shaped": true
+  },
+  {
+   "name": "the letter l is not an alias of 1",
+   "text": "[CODE_1l23456789]",
+   "tokens": [],
+   "shaped": true
+  },
+  {
+   "name": "the letter o is not an alias of 0",
+   "text": "[CODE_0o23456789]",
+   "tokens": [],
+   "shaped": true
+  },
+  {
+   "name": "the letter u is not an id letter",
+   "text": "[CODE_0u23456789]",
+   "tokens": [],
+   "shaped": true
+  },
+  {
+   "name": "an upper-case I is not an alias of 1",
+   "text": "[CODE_1I23456789]",
+   "tokens": [],
+   "shaped": false
+  },
+  {
+   "name": "a released five-character tag is not a token",
+   "text": "[CODE_h318h]",
+   "tokens": [],
+   "shaped": true
+  },
+  {
+   "name": "an upper-case five-character run is ordinary",
+   "text": "[CODE_AB12C]",
+   "tokens": [],
+   "shaped": false
+  },
+  {
+   "name": "a ten-character upper-case word of id letters is a token",
+   "text": "[ADDRESS_STREETNAME]",
+   "tokens": [
+    {
+     "kind": "ADDRESS",
+     "id": "streetname",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "an id of ten digits",
+   "text": "[CODE_4821930275]",
+   "tokens": [
+    {
+     "kind": "CODE",
+     "id": "4821930275",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "two tokens adjacent",
+   "text": "[CODE_jeb8351j14][TEXT_jeb8351j14]",
+   "tokens": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "site": null
+    },
+    {
+     "kind": "TEXT",
+     "id": "jeb8351j14",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "a token inside other text",
+   "text": "Use [CODE_jeb8351j14] to sign in.",
+   "tokens": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "site": null
+    }
+   ],
+   "shaped": true
+  },
+  {
+   "name": "a token missing its closing bracket is not a token",
+   "text": "Use [CODE_jeb8351j14 to sign in.",
+   "tokens": [],
+   "shaped": true
+  },
+  {
+   "name": "a hyphen in the run is not a token",
+   "text": "[CODE_48219-3027]",
+   "tokens": [],
+   "shaped": false
+  },
+  {
+   "name": "full-width brackets are not a token",
+   "text": "［CODE_jeb8351j14］",
+   "tokens": [],
+   "shaped": false
+  }
+ ],
+ "encodedInput": [
+  {
+   "name": "a vouched token goes out as written and its answer restores and stores it",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your code is [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your code is [CODE_jeb8351j14]."
+     ]
+    }
+   ],
+   "answer": "Use [CODE_jeb8351j14] now.",
+   "restored": "Use 482193 now.",
+   "stored": {
+    "text": "Use [CODE_jeb8351j14] now.",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a vouched token written in upper case goes out with its id in lower case",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your code is [CODE_JEB8351J14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your code is [CODE_jeb8351j14]."
+     ]
+    }
+   ],
+   "answer": "Use [CODE_JEB8351J14].",
+   "restored": "Use 482193.",
+   "stored": {
+    "text": "Use [CODE_jeb8351j14].",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a token whose id is not in the text's entries is a literal",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your code is [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "ze7a34dv7y",
+         "value": "739104"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your code is [TEXT_ea1s3e0dfs]."
+     ]
+    }
+   ],
+   "answer": "Noted.",
+   "restored": "Noted.",
+   "stored": {
+    "text": "Noted.",
+    "values": []
+   }
+  },
+  {
+   "name": "a token of another kind under an entry's id is a literal",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your password is [PASSWORD_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your password is [TEXT_x4meae7rzg]."
+     ]
+    }
+   ],
+   "answer": "Noted.",
+   "restored": "Noted.",
+   "stored": {
+    "text": "Noted.",
+    "values": []
+   }
+  },
+  {
+   "name": "an entry with an empty value vouches for nothing",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Your code is [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": ""
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Your code is [TEXT_ea1s3e0dfs]."
+     ]
+    }
+   ],
+   "answer": "Noted.",
+   "restored": "Noted.",
+   "stored": {
+    "text": "Noted.",
+    "values": []
+   }
+  },
+  {
+   "name": "a token in fresh text is a literal; an answer repeating it stores it as a TEXT entry and restores the literal",
+   "calls": [
+    {
+     "texts": [
+      "Quote [CODE_jeb8351j14] here."
+     ],
+     "filtered": [
+      "Quote [TEXT_ea1s3e0dfs] here."
+     ]
+    }
+   ],
+   "answer": "It said [TEXT_ea1s3e0dfs].",
+   "restored": "It said [CODE_jeb8351j14].",
+   "stored": {
+    "text": "It said [TEXT_ea1s3e0dfs].",
+    "values": [
+     {
+      "kind": "TEXT",
+      "id": "ea1s3e0dfs",
+      "value": "[CODE_jeb8351j14]"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a bare repeat of a carried value in fresh text is hidden under its id",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Stored [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      },
+      "Please remember 482193 for tomorrow."
+     ],
+     "filtered": [
+      "Stored [CODE_jeb8351j14].",
+      "Please remember [CODE_jeb8351j14] for tomorrow."
+     ]
+    }
+   ],
+   "answer": "It is [CODE_jeb8351j14].",
+   "restored": "It is 482193.",
+   "stored": {
+    "text": "It is [CODE_jeb8351j14].",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a carried value split by an invisible character hides its bare repeat as read",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Stored [CODE_tvsg39cs11].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "tvsg39cs11",
+         "value": "48​2193"
+        }
+       ]
+      },
+      "Please remember 482193 for tomorrow."
+     ],
+     "filtered": [
+      "Stored [CODE_tvsg39cs11].",
+      "Please remember [CODE_tvsg39cs11] for tomorrow."
+     ]
+    }
+   ],
+   "answer": "It is [CODE_tvsg39cs11].",
+   "restored": "It is 48​2193.",
+   "stored": {
+    "text": "It is [CODE_tvsg39cs11].",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "tvsg39cs11",
+      "value": "48​2193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an id under another key is carried as written and a bare repeat takes the current key's id",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Stored [CODE_b8e08xevej].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "b8e08xevej",
+         "value": "482193"
+        }
+       ]
+      },
+      "Please remember 482193 for tomorrow."
+     ],
+     "filtered": [
+      "Stored [CODE_b8e08xevej].",
+      "Please remember [CODE_jeb8351j14] for tomorrow."
+     ]
+    }
+   ],
+   "answer": "[CODE_b8e08xevej] and [CODE_jeb8351j14]",
+   "restored": "482193 and 482193",
+   "stored": {
+    "text": "[CODE_b8e08xevej] and [CODE_jeb8351j14]",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "b8e08xevej",
+      "value": "482193"
+     },
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a value carried under another key's id is hidden in a later call on the same context",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Stored [CODE_b8e08xevej].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "b8e08xevej",
+         "value": "482193"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Stored [CODE_b8e08xevej]."
+     ]
+    },
+    {
+     "texts": [
+      "Is 482193 still valid?"
+     ],
+     "filtered": [
+      "Is [CODE_jeb8351j14] still valid?"
+     ]
+    }
+   ],
+   "answer": "[CODE_jeb8351j14]",
+   "restored": "482193",
+   "stored": {
+    "text": "[CODE_jeb8351j14]",
+    "values": [
+     {
+      "kind": "CODE",
+      "id": "jeb8351j14",
+      "value": "482193"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a vouched link token keeps its site and restores its address",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "Open [LINK_vgj4qp0rtg example.com] now.",
+       "values": [
+        {
+         "kind": "LINK",
+         "id": "vgj4qp0rtg",
+         "value": "https://example.com/reset?token=8f3k2j9dq7x"
+        }
+       ]
+      }
+     ],
+     "filtered": [
+      "Open [LINK_vgj4qp0rtg example.com] now."
+     ]
+    }
+   ],
+   "answer": "Open [LINK_vgj4qp0rtg example.com] or [LINK_vgj4qp0rtg].",
+   "restored": "Open https://example.com/reset?token=8f3k2j9dq7x or https://example.com/reset?token=8f3k2j9dq7x.",
+   "stored": {
+    "text": "Open [LINK_vgj4qp0rtg example.com] or [LINK_vgj4qp0rtg].",
+    "values": [
+     {
+      "kind": "LINK",
+      "id": "vgj4qp0rtg",
+      "value": "https://example.com/reset?token=8f3k2j9dq7x"
+     }
+    ]
+   }
+  },
+  {
+   "name": "two stored texts giving one id two values fail the call",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "A [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "482193"
+        }
+       ]
+      },
+      {
+       "text": "B [CODE_jeb8351j14].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "jeb8351j14",
+         "value": "739104"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "fails": true
+  },
+  {
+   "name": "two stored texts giving another key's id two values fail the call",
+   "calls": [
+    {
+     "texts": [
+      {
+       "text": "A [CODE_b8e08xevej].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "b8e08xevej",
+         "value": "482193"
+        }
+       ]
+      },
+      {
+       "text": "B [CODE_b8e08xevej].",
+       "values": [
+        {
+         "kind": "CODE",
+         "id": "b8e08xevej",
+         "value": "739104"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "fails": true
+  }
+ ],
+ "valuesRead": [
+  {
+   "name": "entries read as written",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "LINK",
+     "id": "vgj4qp0rtg",
+     "value": "https://example.com/reset?token=8f3k2j9dq7x"
+    }
+   ],
+   "entries": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "LINK",
+     "id": "vgj4qp0rtg",
+     "value": "https://example.com/reset?token=8f3k2j9dq7x"
+    }
+   ]
+  },
+  {
+   "name": "an id is read in lower case",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "JEB8351J14",
+     "value": "482193"
+    }
+   ],
+   "entries": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
      "value": "482193"
     }
    ]
   },
   {
-   "name": "a hidden link the stored answer repeats is listed as written",
-   "texts": [
-    "Reset here: https://example.com/reset?token=a1b2c3d4e5f6"
-   ],
-   "stored": [
-    "Reset at https://example.com/reset?token=a1b2c3d4e5f6 today."
-   ],
-   "hidden": [
+   "name": "a repeated entry is kept once",
+   "field": [
     {
-     "kind": "LINK",
-     "value": "https://example.com/reset?token=a1b2c3d4e5f6"
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "CODE",
+     "id": "JEB8351J14",
+     "value": "482193"
+    }
+   ],
+   "entries": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
     }
    ]
   },
   {
-   "name": "every stored text is read, and each value is listed once",
-   "texts": [
-    "Your verification code is 482193. Your password: Tr0ub4dor&3x"
-   ],
-   "stored": [
-    "Code 482193.",
-    "Password Tr0ub4dor&3x, code 482193."
-   ],
-   "hidden": [
+   "name": "one kind and id with two values is no entries",
+   "field": [
     {
      "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "739104"
+    }
+   ],
+   "entries": []
+  },
+  {
+   "name": "one id under two kinds is two entries",
+   "field": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
      "value": "482193"
     },
     {
      "kind": "PASSWORD",
-     "value": "Tr0ub4dor&3x"
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ],
+   "entries": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    },
+    {
+     "kind": "PASSWORD",
+     "id": "jeb8351j14",
+     "value": "482193"
     }
    ]
   },
   {
-   "name": "a placeholder-shaped literal is not a value and is not listed",
-   "texts": [
-    "Keep [CODE_h318h] as written. Your verification code is 482193."
-   ],
-   "stored": [
-    "Kept [CODE_h318h] and 482193."
-   ],
-   "hidden": [
+   "name": "an empty array is no entries",
+   "field": [],
+   "entries": []
+  },
+  {
+   "name": "a field that is not an array is no entries",
+   "field": {
+    "kind": "CODE",
+    "id": "jeb8351j14",
+    "value": "482193"
+   },
+   "entries": []
+  },
+  {
+   "name": "null is no entries",
+   "field": null,
+   "entries": []
+  },
+  {
+   "name": "an element that is not an object is no entries",
+   "field": [
     {
      "kind": "CODE",
+     "id": "jeb8351j14",
      "value": "482193"
-    }
-   ]
+    },
+    "x"
+   ],
+   "entries": []
   },
   {
-   "name": "a value inside a longer word of the stored text is not listed",
-   "texts": [
-    "Your verification code is 482193."
-   ],
-   "stored": [
-    "Reference A482193 only."
-   ],
-   "hidden": []
-  },
-  {
-   "name": "a request that carried nothing lists nothing",
-   "texts": [
-    "Hello there."
-   ],
-   "stored": [
-    "Hello there."
-   ],
-   "hidden": []
-  },
-  {
-   "name": "a value holding a character detection reads through is listed as written",
-   "texts": [
-    "Your verification code is 48\u200b2193."
-   ],
-   "stored": [
-    "Use 48\u200b2193 today."
-   ],
-   "hidden": [
+   "name": "an empty kind is no entries",
+   "field": [
     {
-     "kind": "CODE",
-     "value": "48\u200b2193"
-    }
-   ]
-  }
- ],
- "seeds": [
-  {
-   "name": "a seeded code is hidden with no cue",
-   "texts": [
-    "Summary: use 482193 to sign in."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
+     "kind": "",
+     "id": "jeb8351j14",
      "value": "482193"
     }
    ],
-   "filtered": [
-    "Summary: use {1} to sign in."
-   ],
-   "written": [
-    {
-     "kind": "CODE",
-     "original": "482193",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
+   "entries": []
   },
   {
-   "name": "a seed is hidden in every text that holds it",
-   "texts": [
-    "Summary: use 482193.",
-    "Reminder: 482193 expires soon."
-   ],
-   "seeded": [
+   "name": "an empty id is no entries",
+   "field": [
     {
      "kind": "CODE",
+     "id": "",
      "value": "482193"
     }
    ],
-   "filtered": [
-    "Summary: use {1}.",
-    "Reminder: {1} expires soon."
-   ],
-   "written": [
+   "entries": []
+  },
+  {
+   "name": "a value that is not a string is no entries",
+   "field": [
     {
      "kind": "CODE",
-     "original": "482193",
-     "site": null
+     "id": "jeb8351j14",
+     "value": 482193
     }
    ],
-   "contextEntries": 1
+   "entries": []
   },
   {
-   "name": "a seed equal to a cued value takes its placeholder",
-   "texts": [
-    "Your verification code is 482193.",
-    "Use 482193."
-   ],
-   "seeded": [
+   "name": "a missing value is no entries",
+   "field": [
     {
      "kind": "CODE",
-     "value": "482193"
+     "id": "jeb8351j14"
     }
    ],
-   "filtered": [
-    "Your verification code is {1}.",
-    "Use {1}."
-   ],
-   "written": [
+   "entries": []
+  },
+  {
+   "name": "an empty value is an entry",
+   "field": [
     {
      "kind": "CODE",
-     "original": "482193",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a seed that stands in no text leaves nothing in the context",
-   "texts": [
-    "Nothing to hide here."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "739104"
-    }
-   ],
-   "filtered": [
-    "Nothing to hide here."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a seed inside a longer word does not stand whole and leaves nothing",
-   "texts": [
-    "Reference A482193 only."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "482193"
-    }
-   ],
-   "filtered": [
-    "Reference A482193 only."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a seed inside a kept link hides the whole link",
-   "texts": [
-    "See https://example.com/page?ref=482193 today"
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "482193"
-    }
-   ],
-   "filtered": [
-    "See {1} today"
-   ],
-   "written": [
-    {
-     "kind": "LINK",
-     "original": "https://example.com/page?ref=482193",
-     "site": "example.com"
-    }
-   ],
-   "contextEntries": 2
-  },
-  {
-   "name": "a seeded link is hidden whole, with the site derived from it",
-   "texts": [
-    "See https://example.com/help/getting-started for details."
-   ],
-   "seeded": [
-    {
-     "kind": "LINK",
-     "value": "https://example.com/help/getting-started"
-    }
-   ],
-   "filtered": [
-    "See {1} for details."
-   ],
-   "written": [
-    {
-     "kind": "LINK",
-     "original": "https://example.com/help/getting-started",
-     "site": "example.com"
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a seeded link of another kind is hidden whole with no site",
-   "texts": [
-    "Use https://example.com/help/getting-started now."
-   ],
-   "seeded": [
-    {
-     "kind": "PASSWORD",
-     "value": "https://example.com/help/getting-started"
-    }
-   ],
-   "filtered": [
-    "Use {1} now."
-   ],
-   "written": [
-    {
-     "kind": "PASSWORD",
-     "original": "https://example.com/help/getting-started",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a seeded word of the link kind is hidden where it stands",
-   "texts": [
-    "Your ticket AB12CD34 is open."
-   ],
-   "seeded": [
-    {
-     "kind": "LINK",
-     "value": "AB12CD34"
-    }
-   ],
-   "filtered": [
-    "Your ticket {1} is open."
-   ],
-   "written": [
-    {
-     "kind": "LINK",
-     "original": "AB12CD34",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a seed written in a JSON text is hidden in its JSON form",
-   "texts": [
-    "{\"answer\":\"use pa\\\"ss12word now\"}"
-   ],
-   "seeded": [
-    {
-     "kind": "PASSWORD",
-     "value": "pa\"ss12word"
-    }
-   ],
-   "filtered": [
-    "{\"answer\":\"use {1} now\"}"
-   ],
-   "written": [
-    {
-     "kind": "PASSWORD",
-     "original": "pa\"ss12word",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a seed of a kind the config does not have is dropped",
-   "texts": [
-    "Use 482193 now."
-   ],
-   "seeded": [
-    {
-     "kind": "ZIP",
-     "value": "482193"
-    }
-   ],
-   "filtered": [
-    "Use 482193 now."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a seed of the literal kind is dropped",
-   "texts": [
-    "Use 482193 now."
-   ],
-   "seeded": [
-    {
-     "kind": "TEXT",
-     "value": "482193"
-    }
-   ],
-   "filtered": [
-    "Use 482193 now."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "an empty seed is dropped",
-   "texts": [
-    "Use it now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
+     "id": "jeb8351j14",
      "value": ""
     }
    ],
-   "filtered": [
-    "Use it now."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a seed holding a line break is dropped",
-   "texts": [
-    "Use 4821\n93 now."
-   ],
-   "seeded": [
+   "entries": [
     {
      "kind": "CODE",
-     "value": "4821\n93"
+     "id": "jeb8351j14",
+     "value": ""
     }
-   ],
-   "filtered": [
-    "Use 4821\n93 now."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a code seed shorter than the shortest code is dropped",
-   "texts": [
-    "Use 482 now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "482"
-    }
-   ],
-   "filtered": [
-    "Use 482 now."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a password seed shorter than the shortest password is dropped",
-   "texts": [
-    "Try ab12c now."
-   ],
-   "seeded": [
-    {
-     "kind": "PASSWORD",
-     "value": "ab12c"
-    }
-   ],
-   "filtered": [
-    "Try ab12c now."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a year is never a code seed",
-   "texts": [
-    "Back in 2026 again."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "2026"
-    }
-   ],
-   "filtered": [
-    "Back in 2026 again."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a code seed holding a year is dropped",
-   "texts": [
-    "Due Q4-2026 now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "Q4-2026"
-    }
-   ],
-   "filtered": [
-    "Due Q4-2026 now."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a seed the chain already sent bare is dropped",
-   "texts": [
-    "Use 482193 now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "482193"
-    }
-   ],
-   "filtered": [
-    "Use 482193 now."
-   ],
-   "written": [],
-   "sentBefore": [
-    "Earlier: 482193 was sent."
-   ],
-   "contextEntries": 0
-  },
-  {
-   "name": "a seed the chain did not send bare is hidden",
-   "texts": [
-    "Use 482193 now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "482193"
-    }
-   ],
-   "filtered": [
-    "Use {1} now."
-   ],
-   "written": [
-    {
-     "kind": "CODE",
-     "original": "482193",
-     "site": null
-    }
-   ],
-   "sentBefore": [
-    "Earlier: nothing to hide."
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a seeded link the chain already sent bare is dropped",
-   "texts": [
-    "See https://example.com/help/getting-started now."
-   ],
-   "seeded": [
-    {
-     "kind": "LINK",
-     "value": "https://example.com/help/getting-started"
-    }
-   ],
-   "filtered": [
-    "See https://example.com/help/getting-started now."
-   ],
-   "written": [],
-   "sentBefore": [
-    "Earlier: https://example.com/help/getting-started"
-   ],
-   "contextEntries": 0
-  },
-  {
-   "name": "a seed inside a longer seed the chain sent bare is dropped too",
-   "texts": [
-    "Use 482193 now, ref 482193-77."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "482193"
-    },
-    {
-     "kind": "CODE",
-     "value": "482193-77"
-    }
-   ],
-   "filtered": [
-    "Use 482193 now, ref 482193-77."
-   ],
-   "written": [],
-   "sentBefore": [
-    "Earlier 482193-77."
-   ],
-   "contextEntries": 0
-  },
-  {
-   "name": "a bad seed is dropped and a good one beside it is hidden",
-   "texts": [
-    "Use 482193 and 482 now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "482"
-    },
-    {
-     "kind": "CODE",
-     "value": "482193"
-    },
-    {
-     "kind": "ZIP",
-     "value": "739104"
-    }
-   ],
-   "filtered": [
-    "Use {1} and 482 now."
-   ],
-   "written": [
-    {
-     "kind": "CODE",
-     "original": "482193",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a code seed of the shortest code's length is hidden",
-   "texts": [
-    "Use 4821 now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "4821"
-    }
-   ],
-   "filtered": [
-    "Use {1} now."
-   ],
-   "written": [
-    {
-     "kind": "CODE",
-     "original": "4821",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a password seed of the shortest password's length is hidden",
-   "texts": [
-    "Try ab12cd now."
-   ],
-   "seeded": [
-    {
-     "kind": "PASSWORD",
-     "value": "ab12cd"
-    }
-   ],
-   "filtered": [
-    "Try {1} now."
-   ],
-   "written": [
-    {
-     "kind": "PASSWORD",
-     "original": "ab12cd",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a card seed shorter than the shortest card is dropped",
-   "texts": [
-    "Card 411111111111 on file."
-   ],
-   "seeded": [
-    {
-     "kind": "CARD",
-     "value": "411111111111"
-    }
-   ],
-   "filtered": [
-    "Card 411111111111 on file."
-   ],
-   "written": [],
-   "contextEntries": 0
-  },
-  {
-   "name": "a card seed of the shortest card's length is hidden",
-   "texts": [
-    "Card 4111111111111 on file."
-   ],
-   "seeded": [
-    {
-     "kind": "CARD",
-     "value": "4111111111111"
-    }
-   ],
-   "filtered": [
-    "Card {1} on file."
-   ],
-   "written": [
-    {
-     "kind": "CARD",
-     "original": "4111111111111",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "the year rule is for codes only: a password seed holding a year is hidden",
-   "texts": [
-    "Try ab2026cd now."
-   ],
-   "seeded": [
-    {
-     "kind": "PASSWORD",
-     "value": "ab2026cd"
-    }
-   ],
-   "filtered": [
-    "Try {1} now."
-   ],
-   "written": [
-    {
-     "kind": "PASSWORD",
-     "original": "ab2026cd",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a seed the chain sent only inside a link, percent-encoded, is dropped",
-   "texts": [
-    "Use 482193 now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "482193"
-    }
-   ],
-   "filtered": [
-    "Use 482193 now."
-   ],
-   "written": [],
-   "sentBefore": [
-    "See https://example.com/page?ref=%3482193 today"
-   ],
-   "contextEntries": 0
-  },
-  {
-   "name": "a seed holding a character detection reads through is matched as read",
-   "texts": [
-    "Use 48\u200b2193 now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "48\u200b2193"
-    }
-   ],
-   "filtered": [
-    "Use {1} now."
-   ],
-   "written": [
-    {
-     "kind": "CODE",
-     "original": "48\u200b2193",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
-  },
-  {
-   "name": "a seed is hidden where the text holds it with a character detection reads through",
-   "texts": [
-    "Use 48\u200b2193 now."
-   ],
-   "seeded": [
-    {
-     "kind": "CODE",
-     "value": "482193"
-    }
-   ],
-   "filtered": [
-    "Use {1} now."
-   ],
-   "written": [
-    {
-     "kind": "CODE",
-     "original": "482193",
-     "site": null
-    }
-   ],
-   "contextEntries": 1
+   ]
   }
  ],
- "hiddenListEncoding": [
+ "decode": [
   {
-   "name": "a list is sorted by kind then value, without duplicates",
-   "entries": [
-    {
-     "kind": "PASSWORD",
-     "value": "b2c3d4e5"
-    },
+   "name": "each token with an entry is its value",
+   "text": "Code [CODE_jeb8351j14], link [LINK_vgj4qp0rtg example.com].",
+   "values": [
     {
      "kind": "CODE",
-     "value": "739104"
-    },
-    {
-     "kind": "CODE",
+     "id": "jeb8351j14",
      "value": "482193"
     },
-    {
-     "kind": "CODE",
-     "value": "739104"
-    }
-   ],
-   "encoded": "[{\"kind\":\"CODE\",\"value\":\"482193\"},{\"kind\":\"CODE\",\"value\":\"739104\"},{\"kind\":\"PASSWORD\",\"value\":\"b2c3d4e5\"}]"
-  },
-  {
-   "name": "values sort by UTF-16 code units, not by code points",
-   "entries": [
-    {
-     "kind": "CODE",
-     "value": "�482193"
-    },
-    {
-     "kind": "CODE",
-     "value": "😀482193"
-    }
-   ],
-   "encoded": "[{\"kind\":\"CODE\",\"value\":\"😀482193\"},{\"kind\":\"CODE\",\"value\":\"�482193\"}]"
-  },
-  {
-   "name": "two spellings that only render alike are two values",
-   "entries": [
-    {
-     "kind": "PASSWORD",
-     "value": "café-12345"
-    },
-    {
-     "kind": "PASSWORD",
-     "value": "café-12345"
-    }
-   ],
-   "encoded": "[{\"kind\":\"PASSWORD\",\"value\":\"café-12345\"},{\"kind\":\"PASSWORD\",\"value\":\"café-12345\"}]"
-  },
-  {
-   "name": "a link keeps its slashes as written",
-   "entries": [
     {
      "kind": "LINK",
-     "value": "https://example.com/a/b"
+     "id": "vgj4qp0rtg",
+     "value": "https://example.com/reset?token=8f3k2j9dq7x"
     }
    ],
-   "encoded": "[{\"kind\":\"LINK\",\"value\":\"https://example.com/a/b\"}]"
+   "decoded": "Code 482193, link https://example.com/reset?token=8f3k2j9dq7x."
   },
   {
-   "name": "an empty list is no list",
-   "entries": [],
-   "encoded": null
-  },
-  {
-   "name": "kind sorts before value, and one value under two kinds is two entries",
-   "entries": [
+   "name": "an id in upper case is decoded",
+   "text": "Code [CODE_JEB8351J14].",
+   "values": [
     {
-     "kind": "PASSWORD",
-     "value": "a1234567"
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ],
+   "decoded": "Code 482193."
+  },
+  {
+   "name": "a token with no entry stays as written",
+   "text": "Code [CODE_jeb8351j14] and [CODE_7r4hvng5n6].",
+   "values": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ],
+   "decoded": "Code 482193 and [CODE_7r4hvng5n6]."
+  },
+  {
+   "name": "a token of another kind under an entry's id stays as written",
+   "text": "Password [PASSWORD_jeb8351j14].",
+   "values": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "482193"
+    }
+   ],
+   "decoded": "Password [PASSWORD_jeb8351j14]."
+  },
+  {
+   "name": "a literal's entry is decoded to the literal",
+   "text": "It said [TEXT_ea1s3e0dfs].",
+   "values": [
+    {
+     "kind": "TEXT",
+     "id": "ea1s3e0dfs",
+     "value": "[CODE_jeb8351j14]"
+    }
+   ],
+   "decoded": "It said [CODE_jeb8351j14]."
+  },
+  {
+   "name": "a value is never decoded again",
+   "text": "Code [CODE_jeb8351j14].",
+   "values": [
+    {
+     "kind": "CODE",
+     "id": "jeb8351j14",
+     "value": "[CODE_7r4hvng5n6]"
     },
     {
      "kind": "CODE",
-     "value": "z9876543"
-    },
-    {
-     "kind": "PASSWORD",
-     "value": "z9876543"
+     "id": "7r4hvng5n6",
+     "value": "739104"
     }
    ],
-   "encoded": "[{\"kind\":\"CODE\",\"value\":\"z9876543\"},{\"kind\":\"PASSWORD\",\"value\":\"a1234567\"},{\"kind\":\"PASSWORD\",\"value\":\"z9876543\"}]"
-  }
- ],
- "hiddenListDecoding": [
+   "decoded": "Code [CODE_7r4hvng5n6]."
+  },
   {
-   "name": "a stored list reads back sorted",
-   "stored": "[{\"kind\":\"PASSWORD\",\"value\":\"b2c3d4e5\"},{\"value\":\"482193\",\"kind\":\"CODE\"}]",
-   "entries": [
+   "name": "malformed entries leave the text as written",
+   "text": "Code [CODE_jeb8351j14].",
+   "values": [
     {
      "kind": "CODE",
+     "id": "jeb8351j14",
      "value": "482193"
     },
     {
-     "kind": "PASSWORD",
-     "value": "b2c3d4e5"
-    }
-   ]
-  },
-  {
-   "name": "an entry of a kind this build does not know is kept",
-   "stored": "[{\"kind\":\"ZIP\",\"value\":\"Z9Z 9Z9\"}]",
-   "entries": [
-    {
-     "kind": "ZIP",
-     "value": "Z9Z 9Z9"
-    }
-   ]
-  },
-  {
-   "name": "an entry without a string kind and value is left out",
-   "stored": "[{\"kind\":\"CODE\"},{\"kind\":\"CODE\",\"value\":482193},{\"kind\":7,\"value\":\"x\"},\"CODE\",{\"kind\":\"CODE\",\"value\":\"739104\"}]",
-   "entries": [
-    {
      "kind": "CODE",
+     "id": "jeb8351j14",
      "value": "739104"
     }
-   ]
-  },
-  {
-   "name": "text that is not a JSON array is no list",
-   "stored": "{\"kind\":\"CODE\",\"value\":\"482193\"}",
-   "entries": []
-  },
-  {
-   "name": "text that is not JSON is no list",
-   "stored": "[{kind:CODE",
-   "entries": []
-  },
-  {
-   "name": "no stored text is no list",
-   "stored": null,
-   "entries": []
-  },
-  {
-   "name": "a null entry is left out",
-   "stored": "[null,{\"kind\":\"CODE\",\"value\":\"739104\"}]",
-   "entries": [
-    {
-     "kind": "CODE",
-     "value": "739104"
-    }
-   ]
+   ],
+   "decoded": "Code [CODE_jeb8351j14]."
   }
  ]
 }

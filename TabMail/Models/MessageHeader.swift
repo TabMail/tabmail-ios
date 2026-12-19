@@ -188,6 +188,8 @@ struct MessageHeader: Codable, Equatable, FetchableRecord, PersistableRecord, Id
     /// A short command that would change `cachedReply`, from the same reply result or its latest
     /// edit; the reply field's example while the AI Suggestion shows. Nil like `replyTextMessage`.
     var replyChangeCommand: String?
+    /// The row's hidden-value entries: the entries for the hidden-value tokens its stored AI texts hold, a JSON `[{kind, id, value}]` (`PrivacyValues`, v121); nil when there are none.
+    var privacyValues: String?
 
     /// Whether this header's FTS indexing is complete (GRDB + FTS two-phase write).
     /// Set after indexHeadersForFTS succeeds. Body queue requires headerComplete=1

@@ -138,7 +138,7 @@ struct PrivacySingleShotCallerTests {
     func knowledgeBaseCallerIsFiltered() async throws {
         let restore = quiet()
         defer { restore() }
-        let http = Self.echoing { _ in ["refined_kb": "- Door code [CODE_zz9zz]"] }
+        let http = Self.echoing { _ in ["refined_kb": "- Door code [CODE_zz9zzq4r7t]"] }
         defer { http.close() }
         let before = store.rawKB
         await withAIOn {
@@ -269,7 +269,7 @@ struct PrivacySingleShotCallerTests {
         #expect(persisted().contains("\(tag) merged \(Self.password)"))
 
         let before = persisted()
-        let bad = Self.echoing { _ in ["assistant": #"{"patch": "ADD\ndelete\n\#(tag) wrong [PASSWORD_zz9zz]"}"#] }
+        let bad = Self.echoing { _ in ["assistant": #"{"patch": "ADD\ndelete\n\#(tag) wrong [PASSWORD_zz9zzq4r7t]"}"#] }
         defer { bad.close() }
         let refused = await withAIOn { await Self.service(bad).compactActionRulesNow() }
         if case .applied = refused { Issue.record("an unresolved patch was applied") }
@@ -297,12 +297,12 @@ struct PrivacySingleShotCallerTests {
 
     @Test("An extension request with nothing to hide is not flagged, and its answer comes back untouched")
     nonisolated func extensionUnflaggedRequestIsUntouched() async throws {
-        let (answer, requests) = try await Shot.withExtensionBackend({ _ in "See [CODE_zz9zz]." }) {
+        let (answer, requests) = try await Shot.withExtensionBackend({ _ in "See [CODE_zz9zzq4r7t]." }) {
             try await BackendNSEClient.sendCompletions(
                 promptAlias: "system_prompt_action", variables: BackendNSEClient.Vars(["body": "See you at lunch."]),
                 authToken: "synthetic-token", privacy: try PrivacyExchange.fresh(.text))
         }
-        #expect(answer?.assistant == "See [CODE_zz9zz].")
+        #expect(answer?.assistant == "See [CODE_zz9zzq4r7t].")
         let object = try Shot.object(requests.first)
         #expect(object["redacted_placeholders"] == nil)
     }
@@ -384,7 +384,7 @@ struct PrivacySingleShotCallerTests {
         try await ChatSummaryExecutionTests.index(email, body: Shot.codeText)
 
         // Every answer holds a placeholder the request did not carry.
-        let http = Self.echoing { _ in ["assistant": "[CODE_zz9zz]"] }
+        let http = Self.echoing { _ in ["assistant": "[CODE_zz9zzq4r7t]"] }
         defer { http.close() }
         let job = ActiveAIQueue.AIJob(headerId: email.id, accountId: email.accountId, jobType: .action, windowExempt: true)
         try await withAIOn {

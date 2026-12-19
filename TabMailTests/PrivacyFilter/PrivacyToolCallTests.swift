@@ -68,14 +68,15 @@ struct PrivacyToolCallTests {
     }
 
     /// The rules name tools by the backend's names. Every name they list for iOS is a registered iOS tool, so a renamed
-    /// tool cannot fall out of its rule unnoticed (`web_open` is Voice's).
+    /// tool cannot fall out of its rule unnoticed (`web_open` is Voice's; `task_add` and `task_edit` are Thunderbird's).
     @Test func theRulesNameRegisteredTools() throws {
         let config = try PrivacyFilterConfigTests.bundledConfig()
         let registered = Set(ToolRegistry.makeDefaultTools().map(\.name))
         let rules = config.toolCalls
         let named = Set(rules.deviceURLArguments.keys).union(rules.nameArguments.keys).union(rules.modelFormArguments.keys)
-        let voiceOnly: Set<String> = ["web_open"]
-        #expect(named.subtracting(voiceOnly).isSubset(of: registered), "\(named.subtracting(voiceOnly).subtracting(registered))")
+        let otherApps: Set<String> = ["web_open", "task_add", "task_edit"]
+        #expect(named.subtracting(otherApps).isSubset(of: registered), "\(named.subtracting(otherApps).subtracting(registered))")
+        #expect(registered.isDisjoint(with: otherApps))
         #expect(registered.contains("web_read"))
     }
 }

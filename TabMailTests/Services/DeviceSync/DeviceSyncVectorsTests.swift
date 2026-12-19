@@ -116,12 +116,10 @@ private final class ScenarioRun {
         }
         if let object = value as? [String: Any], let states = object["state"] as? [String: [String: Any]] {
             var given: [BulletField: (bullets: [Bullet], seen: [String: Int])] = [:]
-            var hidden: [BulletField: [PrivacyHiddenValue]] = [:]
             for (name, state) in states {
                 given[try bulletField(name)] = (try (state["bullets"] as? [Any] ?? []).map(tuple), try seenMap(state["seen"] ?? [String: Any]()))
-                hidden[try bulletField(name)] = try hiddenList(state["hidden"] ?? [Any]())
             }
-            store.storeStates(given, hidden: hidden)
+            store.storeStates(given)
             return store
         }
         throw DeviceSyncTestError("unknown init \(String(describing: value))")
@@ -136,7 +134,6 @@ private final class ScenarioRun {
         }
         let device = BulletDevice(id: id, store: store, relay: relay, name: { "\(hex8(index))\(hex8($0))" },
                                   budget: scenario["budget"] as? Int ?? BulletSyncConfig.messageMaxBytes, catalog: catalog)
-        device.released = spec["released"] as? Bool ?? false
         devices[id] = device
         device.start()
         return device
@@ -240,15 +237,6 @@ private final class ScenarioRun {
         }
     }
 
-    /// A vector's `[{kind, value}]`, exactly as written (no sorting: an expectation names the order).
-    func hiddenList(_ value: Any) throws -> [PrivacyHiddenValue] {
-        guard let entries = value as? [[String: String]] else { throw DeviceSyncTestError("bad hidden \(value)") }
-        return try entries.map { entry in
-            guard let kind = entry["kind"], let text = entry["value"] else { throw DeviceSyncTestError("bad hidden entry \(entry)") }
-            return PrivacyHiddenValue(kind: kind, value: text)
-        }
-    }
-
     func expectState(_ step: [String: Any]) throws {
         let device = try named(step["device"])
         let field = try bulletField(step["field"])
@@ -274,10 +262,6 @@ private final class ScenarioRun {
         }
         if let seen = step["seen"] {
             #expect(seenBytes(state.seen) == seenBytes(try seenMap(seen)), "\(what) seen")
-        }
-        if let hidden = step["hidden"] {
-            // In order, compared by UTF-16 code units (`PrivacyHiddenValue` ==).
-            #expect(state.hidden == (try hiddenList(hidden)), "\(what) hidden")
         }
         // Once stored, the rendered text every reader reads is the stored state's (DS-ATOMIC).
         if let stored = device.store.storedState(field) {

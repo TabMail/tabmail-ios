@@ -7,8 +7,8 @@ import Testing
 @testable import TabMail
 
 struct PrivacyRestoreTests {
-    static let code = PrivacyPlaceholder(kind: "CODE", tag: "h318h", site: nil)
-    static let other = PrivacyPlaceholder(kind: "CODE", tag: "k2m9q", site: nil)
+    static let code = PrivacyPlaceholder(kind: "CODE", id: "h318hm4q7z", site: nil)
+    static let other = PrivacyPlaceholder(kind: "CODE", id: "k2m9qw5r3t", site: nil)
 
     /// A context holding `originals`, as the filter would leave it.
     static func context(_ originals: [String: PrivacyPlaceholder]) throws -> PrivacyFilterContext {
@@ -16,7 +16,7 @@ struct PrivacyRestoreTests {
         try context.transaction { map in
             for (original, placeholder) in originals {
                 map.byOriginal[Array(original.utf16)] = placeholder
-                map.tags.insert(placeholder.tag)
+                map.ids.insert(placeholder.id)
             }
         }
         return context
@@ -50,16 +50,16 @@ struct PrivacyRestoreTests {
         let same = try restore.restore(text: "Code \(Self.code.text)", carried: carried, projection: { $0 })
         #expect(same == "Code 482193")
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
-            _ = try restore.restore(text: "Code \(Self.code.text)", carried: carried, projection: { $0 + " [CODE_zz9zz]" })
+            _ = try restore.restore(text: "Code \(Self.code.text)", carried: carried, projection: { $0 + " [CODE_zz9zzq4r7t]" })
         }
     }
 
     /// The projection is of the trimmed answer: a cut token the trim drops is not read again through it.
     @Test func theProjectionReadsTheTrimmedAnswer() throws {
-        let link = PrivacyPlaceholder(kind: "LINK", tag: "k2m9q", site: "example.com")
+        let link = PrivacyPlaceholder(kind: "LINK", id: "k2m9qw5r3t", site: "example.com")
         let context = try Self.context(["https://example.com/start?token=abc123": link])
         let carried = try PrivacyRestore.Carried([link], context: context)
-        let restored = try Self.restore().restore(text: "Open [LINK_k2m9q exa", carried: carried, projection: { $0 })
+        let restored = try Self.restore().restore(text: "Open [LINK_k2m9qw5r3t exa", carried: carried, projection: { $0 })
         #expect(restored == "Open ")
     }
 
@@ -77,13 +77,13 @@ struct PrivacyRestoreTests {
     /// The check reads the model form before the fill on every path: an original holding a tag-shaped run is
     /// restored, not refused.
     @Test func anOriginalHoldingAPlaceholderShapeIsRestored() throws {
-        let original = "pw[CODE_zz9zz]x"
+        let original = "pw[CODE_zz9zzq4r7t]x"
         let context = try Self.context([original: Self.code])
         let carried = try PrivacyRestore.Carried([Self.code], context: context)
         let restore = try Self.restore()
         let text = try restore.restore(text: "Value: \(Self.code.text)", carried: carried)
         #expect(text == "Value: \(original)")
-        let raw = #"{"summary": "Value: [CODE_h318h]"}"#
+        let raw = #"{"summary": "Value: [CODE_h318hm4q7z]"}"#
         let decoded = try restore.restore(decoded: "Value: \(Self.code.text)", answer: raw, carried: carried)
         #expect(decoded == "Value: \(original)")
         let tree = try restore.restore(jsonObject: try JSONSerialization.jsonObject(with: Data(raw.utf8)), answer: raw, carried: carried)
@@ -96,15 +96,15 @@ struct PrivacyRestoreTests {
         let context = try Self.context(["482193": Self.code])
         let carried = try PrivacyRestore.Carried([Self.code], context: context)
         let restore = try Self.restore()
-        let escaped = #"{"summary": "\u005bCODE_zz9zz]"}"#
+        let escaped = #"{"summary": "\u005bCODE_zz9zzq4r7t]"}"#
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
-            _ = try restore.restore(decoded: "[CODE_zz9zz]", answer: escaped, carried: carried)
+            _ = try restore.restore(decoded: "[CODE_zz9zzq4r7t]", answer: escaped, carried: carried)
         }
-        let rawOnly = #"{"summary": "ok", "note": "[CODE_zz9zz]"}"#
+        let rawOnly = #"{"summary": "ok", "note": "[CODE_zz9zzq4r7t]"}"#
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
             _ = try restore.restore(decoded: "ok", answer: rawOnly, carried: carried)
         }
-        let raw = #"{"summary": "Code [CODE_h318h]"}"#
+        let raw = #"{"summary": "Code [CODE_h318hm4q7z]"}"#
         let filled = try restore.restore(decoded: "Code \(Self.code.text)", answer: raw, carried: carried)
         #expect(filled == "Code 482193")
     }
@@ -114,7 +114,7 @@ struct PrivacyRestoreTests {
     @Test func aTreesRawAnswerIsChecked() throws {
         let context = try Self.context(["482193": Self.code])
         let carried = try PrivacyRestore.Carried([Self.code], context: context)
-        let raw = #"{"summary": "Code [CODE_h318h\u005d"}"#
+        let raw = #"{"summary": "Code [CODE_h318hm4q7z\u005d"}"#
         let object = try JSONSerialization.jsonObject(with: Data(raw.utf8))
         #expect((object as? NSDictionary) == (["summary": "Code \(Self.code.text)"] as NSDictionary))
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
@@ -134,7 +134,7 @@ struct PrivacyRestoreTests {
             _ = try restore.restore(jsonObject: [Self.code.text: 1], answer: "", carried: carried)
         }
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
-            _ = try restore.restore(jsonObject: ["[CODE_zz9zz]": 1], answer: "", carried: carried)
+            _ = try restore.restore(jsonObject: ["[CODE_zz9zzq4r7t]": 1], answer: "", carried: carried)
         }
     }
 
@@ -145,10 +145,10 @@ struct PrivacyRestoreTests {
         let carried = try PrivacyRestore.Carried([Self.code], context: context)
         let restore = try Self.restore()
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
-            _ = try restore.restore(text: "Code \(Self.code.text), see \(Self.other.tag)", carried: carried)
+            _ = try restore.restore(text: "Code \(Self.code.text), see \(Self.other.id)", carried: carried)
         }
         #expect(throws: PrivacyFilterError.unresolvedAnswer) {
-            _ = try restore.restore(jsonObject: [Self.code.tag: 1], answer: "", carried: carried)
+            _ = try restore.restore(jsonObject: [Self.code.id: 1], answer: "", carried: carried)
         }
     }
 
@@ -158,6 +158,8 @@ struct PrivacyRestoreTests {
         #expect(restore.trimCutToken("Code [CODE_h3", carried: []) == "Code [CODE_h3")
         #expect(restore.trimCutToken("Code [CODE_h3", carried: [Self.code]) == "Code ")
         #expect(restore.trimCutToken("Code [CODE_k2", carried: [Self.code]) == "Code [CODE_k2")
+        // A model may write an id's letters in upper case: the cut start is still the carried token's.
+        #expect(restore.trimCutToken("Code [CODE_H3", carried: [Self.code]) == "Code ")
         #expect(restore.trimCutToken("Code \(Self.code.text)", carried: [Self.code]) == "Code \(Self.code.text)")
         #expect(restore.trimCutToken("Code \(Self.code.text), again [CODE_h3", carried: [Self.code]) == "Code \(Self.code.text), again ")
     }

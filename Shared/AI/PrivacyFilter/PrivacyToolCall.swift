@@ -81,7 +81,7 @@ struct PrivacyToolCall {
         (keys ?? []).contains { key in
             guard let value = arguments[key] else { return false }
             return PrivacyJSONValues.strings(in: value, structural: []).contains {
-                restore.check.isUnresolved($0, carried: [], issuedTags: carried.issuedTags)
+                restore.check.isUnresolved($0, carried: [], issuedIds: carried.issuedIds)
             }
         }
     }

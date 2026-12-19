@@ -3687,6 +3687,10 @@ enum NSEDataBridge {
         /// summary; nil for rows staged before the column existed. Same `var`-with-default
         /// contract as `observedUidValidity`.
         var summaryTextMessage: String? = nil
+        /// The staged AI texts' hidden-value entries (`MessageHeader.privacyValues`); nil for
+        /// rows staged before the column existed. Same `var`-with-default contract as
+        /// `observedUidValidity`.
+        var privacyValues: String? = nil
     }
 
     /// Value-guarded UPSERT of the extension's AI result into `messageAICache` — the ONE
@@ -4159,7 +4163,10 @@ extension NSEDataBridge.StagedMessage {
             providerDate: providerDate,
             // Missing on a staging table the extension has not opened since the update
             // (`NSEStagingDB.ensureSummaryTextMessageColumn`): decodes nil, like `providerDate`.
-            summaryTextMessage: row["summaryTextMessage"] as String?
+            summaryTextMessage: row["summaryTextMessage"] as String?,
+            // Missing until the extension opens the staging file after the update
+            // (`NSEStagingDB.ensurePrivacyValuesColumn`): decodes nil.
+            privacyValues: row["privacyValues"] as String?
         )
     }
 
@@ -4207,7 +4214,8 @@ extension NSEDataBridge.StagedMessage {
             // "is this an epoch at all" normalizer and rejects BOTH nil and the
             // `0` sentinel (RFC 3501 §2.3.1.1 `nz-number`), so an unreported
             // epoch stays unknown rather than becoming a false trust claim.
-            observedUidValidity: SyncEngine.knownUidValidity(observedUidValidity)
+            observedUidValidity: SyncEngine.knownUidValidity(observedUidValidity),
+            privacyValues: privacyValues
         )
     }
 

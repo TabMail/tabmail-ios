@@ -39,6 +39,7 @@ final class DemoModeStore {
     var isActive: Bool = false {
         didSet {
             Self.activeMirror.withLock { $0 = isActive }
+            PrivacyKeyStore.demoActive.withLock { $0 = isActive }
             // Turning on starts a new demo run with its own admission; turning
             // off ends it (exit has already revoked it, see `revokeAdmission`).
             if isActive != oldValue {

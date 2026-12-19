@@ -8,8 +8,10 @@ import Foundation
 enum PrivacyFilterError: Error, Equatable {
     /// `privacy-filter-config.json` is missing, does not decode, or breaks a fixed point of the placeholder format.
     case invalidConfig(String)
-    /// The tag drawer reached its configured redraw cap without a usable tag.
-    case tagDrawExhausted
+    /// Two different values of one request's context stand under one keyed id: the request is not sent.
+    case idCollision
+    /// No privacy key is readable for the signed-in account: nothing can be hidden, so the request is not sent.
+    case noKey
     /// A filter call would take its context past the configured bound; the context keeps no change from it.
     case contextBound
     /// An answer holds a placeholder-like run its request did not carry, or a carried one in an altered form: it is not
@@ -33,13 +35,14 @@ enum PrivacyFilterError: Error, Equatable {
 /// the shared test vectors record its SHA-256, so the apps cannot drift apart. Every number, alphabet and list the
 /// filter uses comes from here. The placeholder patterns are built from its parts (`PrivacyPlaceholder`).
 struct PrivacyFilterConfig: Decodable, Equatable {
-    struct Tag: Decodable, Equatable {
+    /// A placeholder's id: the first `5 * length` bits of the value's keyed hash (`PrivacyKey`), written in
+    /// `alphabet` (Crockford base32, lower case) and read in any letter case. `shapedAlphabet` is the lower-case run
+    /// the token-shaped rule also reads (`PrivacyPlaceholderPatterns`): what the drawn tags of released apps were
+    /// written in, so a run of it is never read as ordinary text.
+    struct Id: Decodable, Equatable {
         let length: Int
-        let firstAlphabet: String
         let alphabet: String
-        let digits: String
-        let minimumDigits: Int
-        let maximumDraws: Int
+        let shapedAlphabet: String
     }
 
     struct Site: Decodable, Equatable {
@@ -332,7 +335,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
     /// The kind of a placeholder-shaped literal already in the content (`[CODE_1]` in an email): never detected, it
     /// travels as a placeholder of its own whose original is the literal exactly, so no source text reads as a token.
     let literalKind: String
-    let tag: Tag
+    let id: Id
     let site: Site
     let context: Context
     let toolRound: ToolRound
@@ -366,19 +369,15 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         return .success(config)
     }
 
-    /// The first fixed point of the placeholder format this config breaks, or nil. The tag is at least five
-    /// characters, starts with a lower-case letter and holds a digit, from lower-case letters and digits only: the
-    /// guess space and the unresolved rules rely on all of it, so a longer tag is allowed and nothing narrower is.
+    /// The first fixed point of the placeholder format this config breaks, or nil. The id is exactly ten Crockford
+    /// base32 characters in their own order (each one 5 bits of the keyed hash, so the order is the encoding), and the
+    /// token-shaped run reads lower-case letters and digits: the shared vectors pin all of it.
     var problem: String? {
         let lower = "abcdefghijklmnopqrstuvwxyz"
         let digitSet = "0123456789"
-        if tag.length < 5 { return "tag length" }
-        if Set(tag.firstAlphabet) != Set(lower) || tag.firstAlphabet.count != lower.count { return "tag first alphabet" }
-        if Set(tag.alphabet) != Set(lower + digitSet) || tag.alphabet.count != lower.count + digitSet.count { return "tag alphabet" }
-        if Set(tag.digits) != Set(digitSet) || tag.digits.count != digitSet.count { return "tag digits" }
-        // Exactly one: a higher minimum removes tags from the space, which only a longer tag may grow.
-        if tag.minimumDigits != 1 { return "tag minimum digits" }
-        if tag.maximumDraws < 1 { return "tag maximum draws" }
+        if id.length != 10 { return "id length" }
+        if id.alphabet != PrivacyKey.alphabet { return "id alphabet" }
+        if Set(id.shapedAlphabet) != Set(lower + digitSet) || id.shapedAlphabet.count != lower.count + digitSet.count { return "id shaped alphabet" }
         if context.maximumEntries < 1 || context.maximumBytes < 1 { return "context bound" }
         if let problem = toolRoundProblem { return problem }
         if [toolSources.excerptSourceMaximumUnits, toolSources.webReadMaximumBytes, toolSources.webReadMaximumUnits]

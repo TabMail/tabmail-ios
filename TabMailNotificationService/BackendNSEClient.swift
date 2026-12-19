@@ -11,6 +11,8 @@ enum BackendNSEClient {
 
     struct CompletionsResponse: Sendable {
         let assistant: String
+        /// A flagged answer's stored form; nil when the request hid nothing (stored as it came, with no entries).
+        var encoded: PrivacyEncodedText?
     }
 
     /// Sends one AI request. Test seam: tests bind a fake with `$transport.withValue`.
@@ -96,7 +98,7 @@ enum BackendNSEClient {
         guard let answer else { return nil }
         // The first step after decoding: a flagged request's answer gets its real values back.
         guard sent.flagged else { return CompletionsResponse(assistant: answer) }
-        return try privacy.restore(answer: answer, sent: sent).map(CompletionsResponse.init(assistant:))
+        return try privacy.resolve(answer: answer, sent: sent).map { CompletionsResponse(assistant: $0.restored, encoded: $0.encoded) }
     }
 
     /// Action classification with N-vote (parallel calls, take mode)

@@ -52,6 +52,10 @@ struct StagedInboxRow: Sendable, Equatable {
     /// `StagedInboxRow(...)` construction site compiles unchanged. Same
     /// rationale as `NSEDataBridge.StagedMessage.observedUidValidity`.
     var observedUidValidity: Int? = nil
+    /// The staged AI texts' hidden-value entries (`MessageHeader.privacyValues`), carried onto
+    /// the header with the summary they belong to. A `var` with a default, like
+    /// `observedUidValidity`.
+    var privacyValues: String? = nil
 
     /// Matches the eventual GRDB `MessageHeader.id` for this message.
     var headerId: String {
@@ -91,6 +95,7 @@ struct StagedInboxRow: Sendable, Equatable {
         h.actionTag = actionTag.flatMap { ActionTag(rawValue: $0) }
         h.tagSortOrder = h.actionTag?.sortOrder ?? 99
         h.summaryBlurb = summaryBlurb
+        h.privacyValues = privacyValues
         // The epoch is TRUST (ADR-IOS-061: UID = address, RFC = identity, epoch
         // = trust). Dropping it here made a positively-proven address enter the
         // action path as "unknown", so the gesture the user was just shown was

@@ -148,10 +148,10 @@ struct PrivacyToolLoopTests {
     func unflaggedSingleRequestIsUntouched() async throws {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
-        http.register(path: "/completions/chat", method: "POST", response: Self.stream(["assistant": "See [CODE_zz9zz]."]))
+        http.register(path: "/completions/chat", method: "POST", response: Self.stream(["assistant": "See [CODE_zz9zzq4r7t]."]))
         let response = try await Self.client(http).sendCompletionsWithToolsDirect(
             Self.chatRequest("See you at lunch."), privacy: try PrivacyToolLoop(.text, scope: .single()))
-        #expect(response.assistant == "See [CODE_zz9zz].")
+        #expect(response.assistant == "See [CODE_zz9zzq4r7t].")
         let sent = try Self.object(http.recordedCalls().first?.body)
         #expect(sent["redacted_placeholders"] == nil)
     }
@@ -683,7 +683,7 @@ struct PrivacyToolLoopTests {
     @Test("A later round past the bound sends nothing and gives the session a fresh context; a first round past it is filtered again on one")
     func boundRenewsTheSessionContext() async throws {
         let config = try PrivacyRequestFilterTests.config(maximumEntries: 8, maximumBytes: 1_048_576)
-        let session = PrivacySessionContext(engine: try PrivacyExchange.Engine(config: config))
+        let session = try PrivacySessionContext(engine: try PrivacyExchange.Engine(config: config))
         let many = (0..<10).map { PrivacyRequestFilterTests.code(String(310_000 + $0 * 7)) }.joined(separator: " ")
         let tool = await LoopTool { _, _ in many }.register()
         let http = FakeHTTP.Scenario()

@@ -109,19 +109,22 @@ restored in the answer. So are neighbouring numbers that join across a short gap
 (`604.555.0199 | 604.555.0123`) give several chains to check, and roughly two times in five one passes, and then
 they are hidden. The shared vectors hold the cases, the table rows included.
 
-**Amendment (2026-12-18) — values stored beside an AI answer.** A value a request hid can stand in the text its answer is
-stored as (a summary, the knowledge base), and a later request may send that text under another context. So the text is
-stored with the values it holds that its request hid: a list of `{"kind", "value"}` entries (`PrivacyHiddenValue`), the
-value exactly as the text holds it, never a placeholder or a tag. A list has one form in every app: sorted by kind
-then value, each compared by UTF-16 code units, without duplicates, absent when empty; text that does not read as a
-list is no list. `hiddenValues` gives the list for the texts a caller stores, after its own reshaping; a literal is never
-listed. A later request seeds the lists of the texts it sends (`seeding`): each value joins the first pass as an
-original the request collected, so the second pass hides it wherever it stands whole, a link holding it included, and a
-listed link is hidden whole as a detected one is. A seed never fails a request: an entry of a kind the config does not
-have or of the literal kind, an empty one, one holding a line break, one shorter than its kind's minimum, a year as a
-code, one standing in no sent text, or one a request chain already sent bare is dropped, and the request is sent as it
-would be without it. Seeds reach every path: the plain texts, the parts (a cut never splits one), a chain's first and
-later rounds, a single exchange, and a tool round, whose calls record the lists of what they return. The shared vectors
-gain `hiddenValues`, `seeds`, `hiddenListEncoding` and `hiddenListDecoding`. Trade-off: the stored lists are new
-copies of values the stored texts already hold, on the device and, for the knowledge base, in Device Sync; they add
-no value that is not already there.
+**Amendment (2026-12-19) — keyed ids and stored entries.** A placeholder's tag is no longer drawn at random: its id is
+the value's keyed id, an HMAC-SHA-256 of the kind and value under the account's privacy key, written in the config's
+`id` alphabet and length (the shared vectors' `keyedIds` pin the bits). So one value keeps one id across requests,
+devices and apps, and the "tag alphabet" above now means that id alphabet.
+- **The key** is 32 random bytes per TabMail account, in the Keychain group the app and the notification extension
+  share (this device only, readable after first unlock, never synced through iCloud). The app makes it on first use;
+  the extension only reads it, and with none it sends no AI request (`noKey`). Device Sync's `privacy_key` message
+  shares it between the account's devices on the authenticated relay (ADR-021): every device ends on the oldest key,
+  ties going to the smaller SHA-256. Demo mode, signed in or not, uses a random key for the process that is never
+  stored or synced.
+- **Stored AI text keeps its ids**, with its own entries (`[{kind, id, value}]`) beside it: nullable `privacyValues`
+  columns on `messageAICache`, `messageHeader`, `chatTurn` and `chatHistory` (v121, no index, no backfill), and the
+  extension's staging table. A text read back from storage with its entries is an encoded text: a token whose kind and
+  id have an entry is sent as it is; any other token-shaped string, in it or in fresh text, is a literal and is hidden
+  as `TEXT`. One helper decodes stored text for a screen or an action (`PrivacyStoredText.decode`). The earlier stored
+  list of hidden values and its seeding are removed.
+
+Trade-off: anyone holding the key and a guessed value can compute its id, so the key is kept like a credential and never
+logged; the per-account key keeps two accounts' ids unrelated.
