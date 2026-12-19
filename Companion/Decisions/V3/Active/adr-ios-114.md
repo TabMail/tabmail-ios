@@ -906,6 +906,9 @@ same AI result, kept as long as the email itself is shown.
    request failure branch, debug off and on) and `BackgroundSyncLoggerTests.chatErrorRoundTrip`.
    Decided 2026-11-06: typed chat text no longer reaches the production chat error
    log either (debug logging keeps it), following the rule that diagnostic logging is debug-gated.
+   **Amended 2026-12-19:** debug logging no longer keeps the words either. `logChatError` adds
+   only their length (`User message: len=N`), because debug logs carry names, ids, operations and
+   lengths, never user or model text (`DebugLogsNoUserTextFenceTests`).
    **The Sending bubble is read from the outbox (rebuild, 2026-11-09):** every outbox row whose
    In-Reply-To is the Message-ID of an email in the chat, from any account, and whose own email is
    not one of the chat's emails yet, shows as
