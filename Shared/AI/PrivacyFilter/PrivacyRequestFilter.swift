@@ -46,17 +46,13 @@ struct PrivacyRequestFilter {
     static func withJSONForms(_ searched: [[UInt16]: PrivacyPlaceholder]) -> [[UInt16]: PrivacyPlaceholder] {
         var all = searched
         for (value, placeholder) in searched {
-            let text = String(decoding: value, as: UTF16.self)
-            guard let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
-                  let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { continue }
-            let form = Array(quoted.dropFirst().dropLast().utf16)
-            if form != value, all[form] == nil { all[form] = placeholder }
+            if let form = jsonForm(of: value), all[form] == nil { all[form] = placeholder }
         }
         return all
     }
 
     /// `value` as a JSON string writes it, without its quotes, slashes as written; nil when that is `value` itself.
-    private static func jsonForm(of value: [UInt16]) -> [UInt16]? {
+    static func jsonForm(of value: [UInt16]) -> [UInt16]? {
         let text = String(decoding: value, as: UTF16.self)
         guard let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
               let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { return nil }
