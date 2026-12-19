@@ -39,7 +39,7 @@ struct PrivacyRestore {
     /// The scope's originals and issued tags for one answer, read from the context once.
     struct Carried {
         let placeholders: [PrivacyPlaceholder]
-        let issuedTags: Set<String>
+        let issuedIds: Set<String>
         fileprivate let originals: [PrivacyPlaceholder: String]
 
         /// `placeholders` are the ones the filter wrote into the texts the chain sent. Each has exactly one original in
@@ -54,7 +54,7 @@ struct PrivacyRestore {
             }
             guard originals.count == placeholders.count else { throw PrivacyFilterError.unresolvedAnswer }
             self.placeholders = Array(placeholders)
-            issuedTags = map.tags
+            issuedIds = map.ids
             self.originals = originals
         }
     }
@@ -96,7 +96,7 @@ struct PrivacyRestore {
             case let dictionary as [String: Any]:
                 var restored: [String: Any] = [:]
                 for (key, member) in dictionary {
-                    if check.isUnresolved(key, carried: [], issuedTags: carried.issuedTags) {
+                    if check.isUnresolved(key, carried: [], issuedIds: carried.issuedIds) {
                         throw PrivacyFilterError.unresolvedAnswer
                     }
                     restored[key] = try walk(member)
@@ -119,7 +119,7 @@ struct PrivacyRestore {
         let cut = carried.contains { placeholder in
             placeholder.fillableSpellings.contains { spelling in
                 let full = Array(spelling.utf16)
-                return tail.count < full.count && full.starts(with: tail)
+                return tail.count < full.count && full.starts(with: PrivacyAnswerCheck.foldingIdCase(tail[...]))
             }
         }
         return cut ? String(decoding: units[..<start], as: UTF16.self) : answer
@@ -127,7 +127,7 @@ struct PrivacyRestore {
 
     /// Throws when any of `texts`, each a model-form reading of one answer, is unresolved.
     private func requireResolved(_ texts: [String], carried: Carried) throws {
-        for text in texts where check.isUnresolved(text, carried: carried.placeholders, issuedTags: carried.issuedTags) {
+        for text in texts where check.isUnresolved(text, carried: carried.placeholders, issuedIds: carried.issuedIds) {
             throw PrivacyFilterError.unresolvedAnswer
         }
     }

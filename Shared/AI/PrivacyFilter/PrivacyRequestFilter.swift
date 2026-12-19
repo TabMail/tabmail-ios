@@ -22,12 +22,10 @@ struct PrivacyRequestFilter {
 
     let config: PrivacyFilterConfig
     let detector: PrivacyDetector
-    let drawer: PrivacyTagDrawer
 
     init(config: PrivacyFilterConfig) throws {
         self.config = config
         detector = try PrivacyDetector(config: config)
-        drawer = PrivacyTagDrawer(config: config.tag)
     }
 
     /// Whether a value the context holds is searched for again in every text. A link is not: wherever it appears it
@@ -65,16 +63,10 @@ struct PrivacyRequestFilter {
     /// `seeded` are the values stored beside a text the request sends (`seeding`).
     func filter(texts: [String], scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = [],
                 context: PrivacyFilterContext) throws -> Filtered {
-        try filter(texts: texts, scanOnly: scanOnly, seeded: seeded, context: context) { try drawer.draw(excluding: $0) }
-    }
-
-    /// `draw` issues a tag not in the given set; tests inject a seeded one.
-    func filter(texts: [String], scanOnly: [String], seeded: [PrivacyHiddenValue] = [], context: PrivacyFilterContext,
-                draw: (Set<String>) throws -> String) throws -> Filtered {
         // Detection reads no map, so it runs before the context is locked. Everything after it (the placeholders, the
         // search and the rewrite) runs under the lock, so a caller stays off the main actor.
         let prepared = seeding(prepare(texts: texts, scanOnly: scanOnly), with: seeded, sentBefore: [])
-        return try context.transaction { map in try rewrite(prepared, map: &map, draw: draw).filtered }
+        return try context.transaction { map in try rewrite(prepared, map: &map, key: context.key).filtered }
     }
 
     /// A request's texts read for detection: the sent texts (after deletion), their reading views and detections, and
@@ -116,7 +108,7 @@ struct PrivacyRequestFilter {
     /// context's map in a transaction, which checks the bound on the map kept; a cut's dry run runs it on a copy it keeps
     /// nothing of. Either way the values the call's search is built from are held to the bound (`checkWorkingMap`).
     func rewrite(_ prepared: Prepared, map: inout PrivacyFilterContext.Map,
-                 sentBefore: [String] = [], draw: (Set<String>) throws -> String) throws -> (filtered: Filtered, replaced: [[Range<Int>]]) {
+                 sentBefore: [String] = [], key: PrivacyKey) throws -> (filtered: Filtered, replaced: [[Range<Int>]]) {
         // The originals and spread values this call adds, which stay only when a sent text carries their placeholder.
         var addedOriginals: [[UInt16]] = []
         var addedSpreads: [[UInt16]] = []
@@ -126,9 +118,11 @@ struct PrivacyRequestFilter {
             if let existing = map.byOriginal[original] {
                 issued = existing
             } else {
-                let tag = try draw(map.tags)
-                map.tags.insert(tag)
-                issued = PrivacyPlaceholder(kind: detection.kind, tag: tag, site: detection.kind == config.siteKind ? detection.site : nil)
+                let id = key.id(kind: detection.kind, value: original)
+                // A different value already stands under this id in the scope: fail closed rather than let one id
+                // restore to two values.
+                guard map.ids.insert(id).inserted else { throw PrivacyFilterError.idCollision }
+                issued = PrivacyPlaceholder(kind: detection.kind, id: id, site: detection.kind == config.siteKind ? detection.site : nil)
                 map.byOriginal[original] = issued
                 addedOriginals.append(original)
             }
@@ -265,7 +259,7 @@ struct PrivacyRequestFilter {
         for original in addedOriginals {
             guard let issued = map.byOriginal[original], !kept.contains(issued) else { continue }
             map.byOriginal[original] = nil
-            map.tags.remove(issued.tag)
+            map.ids.remove(issued.id)
         }
         for units in addedSpreads {
             guard let issued = map.bySpread[units], !kept.contains(issued) else { continue }

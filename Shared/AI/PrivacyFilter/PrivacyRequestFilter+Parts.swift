@@ -76,14 +76,6 @@ extension PrivacyRequestFilter {
     /// call sends (`seeding`): a cut never splits one, and the assembled texts hide each.
     func filter(parts: [Part], scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = [], sentBefore: [String] = [],
                 context: PrivacyFilterContext) throws -> FilteredParts {
-        try filter(parts: parts, scanOnly: scanOnly, seeded: seeded, sentBefore: sentBefore, context: context) {
-            try drawer.draw(excluding: $0)
-        }
-    }
-
-    /// `draw` issues a tag not in the given set; tests inject a seeded one.
-    func filter(parts: [Part], scanOnly: [String], seeded: [PrivacyHiddenValue] = [], sentBefore: [String] = [],
-                context: PrivacyFilterContext, draw: (Set<String>) throws -> String) throws -> FilteredParts {
         // Each assembled text's pieces, in the order the parts hold them, and whether the filter reads it: a `Pieces`
         // value under a structural key is assembled plainly and never read, as no structural value is.
         let groups = parts.flatMap { part -> [PieceGroup] in
@@ -127,7 +119,7 @@ extension PrivacyRequestFilter {
             let prepared = seeding(prepare(texts: Array(resolved.map(\.strings).joined()), scanned: callerScanned),
                                    with: seeded, sentBefore: sentBefore)
             let filtered = try context.transaction { map in
-                try rewrite(prepared, map: &map, sentBefore: sentBefore, draw: draw).filtered
+                try rewrite(prepared, map: &map, sentBefore: sentBefore, key: context.key).filtered
             }
             return Self.rebuilding(resolved, with: filtered, cuts: cuts, withheld: withheld)
         }
@@ -149,7 +141,7 @@ extension PrivacyRequestFilter {
         // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
         let sourceScanned = Array(preparedSources.detections.joined())
         let (assembled, cuts, withheld, filtered) = try context.transaction { map in
-            let protected = try protectedRanges(preparedSources, map: map)
+            let protected = try protectedRanges(preparedSources, map: map, key: context.key)
             let sorted = ProtectedRanges(protected)
             var source = 0
             let (assembled, cuts, withheld) = resolving(groups) { piece in
@@ -172,7 +164,7 @@ extension PrivacyRequestFilter {
             let texts = Array(Self.assembling(parts, from: assembled).map(\.strings).joined())
             let prepared = seeding(prepare(texts: texts, scanned: callerScanned + sourceScanned + uncutScanned),
                                    with: seeded, sentBefore: sentBefore)
-            let filtered = try rewrite(prepared, map: &map, sentBefore: sentBefore, draw: draw).filtered
+            let filtered = try rewrite(prepared, map: &map, sentBefore: sentBefore, key: context.key).filtered
             return (assembled, cuts, withheld, filtered)
         }
         return Self.rebuilding(Self.assembling(parts, from: assembled), with: filtered, cuts: cuts, withheld: withheld)
