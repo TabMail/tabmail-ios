@@ -3226,16 +3226,16 @@ struct DynamicIslandChat: View {
                     // The privacy filter stopped a round or the answer before anything of it was sent or shown.
                     // It is not a connection problem, so neither Retry nor a resume is offered: the turn's tool
                     // actions so far stand, and a new message starts a new turn.
-                    BackgroundSyncLogger.logChatError("Privacy filter stopped the turn: \(error)", userMessage: "(resumed)")
+                    BackgroundSyncLogger.logChatError("Privacy filter stopped the turn: \(error)")
                     chatMessages.append(ChatMessage(role: .agent, content: Self.privacyStoppedMessage, timestamp: Date()))
                 } else if let resumable = error as? ChatConnectionLostError {
                     // Cut off again — keep the affordance armed with the latest checkpoint.
-                    BackgroundSyncLogger.logChatError("Connection lost again (resumable)", userMessage: "(resumed)")
+                    BackgroundSyncLogger.logChatError("Connection lost again (resumable)")
                     pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin, privacy: resumable.privacy)
                 } else {
                     // Non-transient failure — surface it; the user's message still has
                     // the fork/resend context menu for a fresh attempt.
-                    BackgroundSyncLogger.logChatError("Resume failed: \(error.localizedDescription)", userMessage: "(resumed)")
+                    BackgroundSyncLogger.logChatError("Resume failed: \(error.localizedDescription)")
                     chatMessages.append(ChatMessage(
                         role: .agent,
                         content: "Couldn't connect. (\(error.localizedDescription))",

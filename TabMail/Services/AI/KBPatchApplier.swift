@@ -26,7 +26,7 @@ enum KBPatchApplier {
 
         var currentContent = content
         for op in operations {
-            BackgroundSyncLogger.logDebug("[KBPatchApplier] Applying KB \(op.operation): \(op.content.prefix(50))...")
+            BackgroundSyncLogger.logDebug("[KBPatchApplier] Applying KB \(op.operation) (len=\(op.content.count))")
             guard let result = applySingleKBOperation(content: currentContent, operation: op.operation, contentText: op.content) else {
                 BackgroundSyncLogger.logDebug("[KBPatchApplier] Failed to apply KB \(op.operation) operation")
                 return nil
@@ -53,7 +53,7 @@ enum KBPatchApplier {
         if operation == "ADD" {
             // Check for duplicates (with Unicode normalization)
             if PatchApplierUtils.isDuplicate(contentLines: contentLines, normalizedContent: normalizedContent, unicodeNormalize: true) {
-                BackgroundSyncLogger.logDebug("[KBPatchApplier] Duplicate content detected, skipping: \(normalizedContent)")
+                BackgroundSyncLogger.logDebug("[KBPatchApplier] Duplicate content detected, skipping (len=\(normalizedContent.count))")
                 return content
             }
 
@@ -68,7 +68,7 @@ enum KBPatchApplier {
                 .lowercased()
                 .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
 
-            BackgroundSyncLogger.logDebug("[KBPatchApplier] DEL: looking for '\(normalizedContentForComparison.prefix(80))'")
+            BackgroundSyncLogger.logDebug("[KBPatchApplier] DEL: looking for an entry (len=\(normalizedContentForComparison.count))")
 
             var contentRemoved = false
             for i in 0..<contentLines.count {
@@ -83,14 +83,14 @@ enum KBPatchApplier {
                         let removedLine = contentLines[i]
                         contentLines.remove(at: i)
                         contentRemoved = true
-                        BackgroundSyncLogger.logDebug("[KBPatchApplier] Successfully removed content: \(removedLine)")
+                        BackgroundSyncLogger.logDebug("[KBPatchApplier] Successfully removed content (len=\(removedLine.count))")
                         break
                     }
                 }
             }
 
             if !contentRemoved {
-                BackgroundSyncLogger.logDebug("[KBPatchApplier] Content not found for deletion: \(normalizedContent)")
+                BackgroundSyncLogger.logDebug("[KBPatchApplier] Content not found for deletion (len=\(normalizedContent.count))")
                 return nil
             }
         }

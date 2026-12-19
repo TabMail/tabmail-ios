@@ -221,7 +221,7 @@ actor AIService {
                 userName: userName, kbText: kbText, recipientStatus: recipientStatus,
                 isSentByUser: isSentByUser
             )
-            BackgroundSyncLogger.logDebug("[AIService] Summary generated for \(messageId): blurb=\(summary.blurb?.prefix(50) ?? "nil")")
+            BackgroundSyncLogger.logDebug("[AIService] Summary generated for \(messageId): blurbLen=\(summary.blurb?.count ?? 0)")
         } else {
             if demoBlock {
                 BackgroundSyncLogger.logDebug("[AIService] Demo mode — summary LLM blocked for \(messageId)")

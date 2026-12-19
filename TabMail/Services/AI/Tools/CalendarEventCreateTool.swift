@@ -223,7 +223,7 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         let outcome = await manager.awaitCalendarOpOutcome(opId: op.id, timeoutSeconds: 10.0)
         switch outcome {
         case .permanentFailure(let reason):
-            BackgroundSyncLogger.logDebug("[CalendarEventCreateTool] Permanent failure for op \(op.id): \(reason)")
+            BackgroundSyncLogger.logDebug("[CalendarEventCreateTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             // Flip the confirmation card to its red/⚠ failed state so the user
             // sees the failure inline.
             await MainActor.run { cardState.failureReason = reason }

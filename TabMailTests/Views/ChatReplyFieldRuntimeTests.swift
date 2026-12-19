@@ -306,7 +306,7 @@ struct ChatReplyFieldRuntimeTests {
         }
     }
 
-    @Test("A failed chat request logs the error, and the user's words only while debug logging is on",
+    @Test("A failed chat request logs the error, and the length of the user's words only while debug logging is on",
           arguments: Failure.allCases, [false, true])
     func chatRequestFailureLog(failure: Failure, debugLogging: Bool) async throws {
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
@@ -341,7 +341,8 @@ struct ChatReplyFieldRuntimeTests {
         #expect(http.recordedCalls().count == 1, "the request really went out")
         let logged = AppLogStore.read(channel: .chatError)
         #expect(logged.contains(failure.logged), "the failure was logged: \(logged)")
-        #expect(logged.contains(marker) == debugLogging, "\(logged)")
+        #expect(!AppLogStore.read().contains(marker), "the user's words reached the log: \(logged)")
+        #expect(logged.contains("User message: len=\(marker.count)") == debugLogging, "\(logged)")
     }
 
     // MARK: - 4. Wiring

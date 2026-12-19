@@ -80,7 +80,7 @@ struct BackgroundSyncLoggerTests {
         }
     }
 
-    @Test("A chat error is always kept; the user's words only while debug logging is on", arguments: [false, true])
+    @Test("A chat error is always kept; the length of the user's words only while debug logging is on", arguments: [false, true])
     func chatErrorRoundTrip(debugLogging: Bool) {
         withTempLog {
             DebugModeManager.loggingEnabledOverrideForTesting.withLock { $0 = debugLogging }
@@ -89,8 +89,10 @@ struct BackgroundSyncLoggerTests {
             BackgroundSyncLogger.logChatError(marker, userMessage: "what happened")
             let log = AppLogStore.read(channel: .chatError)
             #expect(log.contains(marker), "the error itself is always kept")
-            #expect(log.contains("User message: what happened") == debugLogging,
-                    "the user's words can be the email (a reply typed in the reply field): debug logging only")
+            #expect(log.contains("User message: len=13") == debugLogging,
+                    "the length of the user's words is kept with debug logging on only")
+            #expect(!log.contains("what happened"),
+                    "the user's words can be the email (a reply typed in the reply field): never kept")
         }
     }
 

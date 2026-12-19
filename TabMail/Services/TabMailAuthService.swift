@@ -431,11 +431,7 @@ final class TabMailAuthService {
         }
 
         BackgroundSyncLogger.logDebug("[TabMailAuth] OTP response: HTTP \(httpResponse.statusCode)")
-        if DebugModeManager.isLoggingEnabled() {
-            if let bodyStr = String(data: data, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[TabMailAuth] OTP response body: \(bodyStr)")
-            }
-        }
+        BackgroundSyncLogger.logDebug("[TabMailAuth] OTP response body: \(data.count) bytes")
 
         if httpResponse.statusCode == 200 {
             BackgroundSyncLogger.logDebug("[TabMailAuth] OTP sent successfully")

@@ -33,7 +33,7 @@ struct ReminderAddTool: AgentTool, Sendable {
             let trimmed = d.trimmingCharacters(in: .whitespaces)
             let datePattern = /^\d{4}\/\d{2}\/\d{2}$/
             guard trimmed.wholeMatch(of: datePattern) != nil else {
-                BackgroundSyncLogger.logDebug("[ReminderAddTool] Invalid due_date format '\(trimmed)'")
+                BackgroundSyncLogger.logDebug("[ReminderAddTool] Invalid due_date format (len=\(trimmed.count))")
                 return #"{"error": "invalid due_date format, expected YYYY/MM/DD"}"#
             }
             dueDate = trimmed
@@ -47,7 +47,7 @@ struct ReminderAddTool: AgentTool, Sendable {
             let trimmed = t.trimmingCharacters(in: .whitespaces)
             let timePattern = /^\d{2}:\d{2}$/
             guard trimmed.wholeMatch(of: timePattern) != nil else {
-                BackgroundSyncLogger.logDebug("[ReminderAddTool] Invalid due_time format '\(trimmed)'")
+                BackgroundSyncLogger.logDebug("[ReminderAddTool] Invalid due_time format (len=\(trimmed.count))")
                 return #"{"error": "invalid due_time format, expected HH:MM"}"#
             }
             dueTime = trimmed
@@ -57,7 +57,7 @@ struct ReminderAddTool: AgentTool, Sendable {
 
         // Build formatted KB entry (matching TB's formatReminderEntry)
         let entry = formatReminderEntry(text: text, dueDate: dueDate, dueTime: dueTime)
-        BackgroundSyncLogger.logDebug("[ReminderAddTool] Formatted entry='\(entry.prefix(140))' len=\(entry.count)")
+        BackgroundSyncLogger.logDebug("[ReminderAddTool] Formatted entry (len=\(entry.count))")
 
         let patchText = "ADD\n\(entry)"
 

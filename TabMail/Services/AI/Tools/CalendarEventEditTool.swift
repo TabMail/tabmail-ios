@@ -633,7 +633,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // "queued" message so the user is not blocked forever.
         let outcome = await manager.awaitCalendarOpOutcome(opId: op.id, timeoutSeconds: 10.0)
         if case .permanentFailure(let reason) = outcome {
-            BackgroundSyncLogger.logDebug("[CalendarEventEditTool] Permanent failure for op \(op.id): \(reason)")
+            BackgroundSyncLogger.logDebug("[CalendarEventEditTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             // Flip the confirmation card to its red/⚠ failed state so the user
             // sees the failure inline in chat — not just in the LLM's text
             // follow-up.

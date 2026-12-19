@@ -85,7 +85,7 @@ extension AIService {
             disable_tools: false  // TB sends disableTools: false for summary (tools enabled)
         )
 
-        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[AIService] Summary payload: subject=\(subject.prefix(60)), from=\(from.prefix(40)), date=\(rawVars["email_date"] ?? "?"), body.len=\(bodyText.count), noReply=\(rawVars["is_noreply_address"] ?? "?"), unsub=\(rawVars["has_unsubscribe_link"] ?? "?"), recipient_status=\(recipientStatus.isEmpty ? "omitted" : "\"\(recipientStatus)\" (SENT)")") }
+        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[AIService] Summary payload: subjectLen=\(subject.count), fromLen=\(from.count), date=\(rawVars["email_date"] ?? "?"), body.len=\(bodyText.count), noReply=\(rawVars["is_noreply_address"] ?? "?"), unsub=\(rawVars["has_unsubscribe_link"] ?? "?"), recipient_status=\(recipientStatus.isEmpty ? "omitted" : "\"\(recipientStatus)\" (SENT)")") }
 
         // Single attempt — failed messages stay unprocessed and get re-queued
         // on the next sync cycle (natural retry via queue loop).

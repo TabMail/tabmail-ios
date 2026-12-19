@@ -1,0 +1,353 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import Testing
+@testable import TabMail
+
+/// Debug log lines carry names, ids, operations and lengths, never the text a
+/// user or a model wrote: no subject, recipient, body, query, reminder, KB
+/// statement, instruction, reply, response or request body. Debug logs are
+/// exported with a bug report, so text there leaves the device.
+///
+/// This fence reads the sources of the code that handles that text (the AI
+/// services and tools, search, the providers) and checks every interpolation in
+/// every log call:
+///
+/// 1. A preview (`.prefix(n)` / `.suffix(n)`) is refused unless it shortens an id.
+/// 2. A value named like text (`subject`, `query`, `body` …) is refused unless it
+///    is reduced to a length, a count, an emptiness or a nil check.
+///
+/// 3. A local bound to such a value (`let head = text.prefix(80)`) is text too,
+///    in the file that binds it.
+///
+/// What it cannot see, so review still must: text passed through a helper of
+/// its own that wraps a log call, text held in a stored property or a list
+/// under a neutral name, and calls outside the scope below. A false positive
+/// goes in `allowed` with its reason, by file and call text; an entry exempts
+/// the whole call, so keep its text specific to that one line.
+@Suite("Debug logs carry no user or model text")
+struct DebugLogsNoUserTextFenceTests {
+
+    /// Folders and files the fence reads, relative to the repository root.
+    static let scopeFolders = [
+        "TabMail/Services/AI/",
+        "TabMail/Services/Search/",
+        "TabMail/Providers/",
+    ]
+    static let scopeFiles: Set<String> = [
+        "TabMail/Services/BackendClient.swift",
+        "TabMail/Services/TabMailAuthService.swift",
+        "TabMail/Services/ActionPatchApplier.swift",
+        "TabMail/Services/Account/AccountManagerAI.swift",
+    ]
+
+    /// Every log sink a line can reach.
+    static let callPattern = try! NSRegularExpression(
+        pattern: #"(?<![\w.])(?:(?:BackgroundSyncLogger|DeviceSyncLogger|AuthDiagnostics)\.\w+|logDebug|print|NSLog)\("#)
+
+    /// Names that hold text a user or a model wrote.
+    static let textNames: Set<String> = [
+        "subject", "currentSubject", "replySubject", "relatedSubject", "generatedSubject",
+        "body", "bodyText", "bodyStr", "bodyPreview", "generatedBody", "explicitBody", "currentBody",
+        "respStr", "capRespStr", "raw", "jsonStr", "jsonString",
+        "text", "userText", "userMessage", "textMessage", "cleaned", "preview", "snippet",
+        "query", "trimmed", "ftsQuery", "ftsMatchArg", "phrase",
+        "statement", "content", "normalizedContent", "normalizedContentForComparison", "kbText",
+        "instruction", "instructions", "compositionPrompt",
+        "reply", "assistant", "assistantText", "output", "patchText",
+        "summary", "blurb", "todos", "summaryBlurb", "summaryTodos",
+        "title", "description", "location", "entry", "matches", "replacement",
+        "to", "cc", "bcc", "from", "recipients", "recipientsFormatted",
+        "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName", "fromAddress",
+        "head", "removedLine", "args",
+    ]
+
+    /// `let name = value` and `var name = value`, one line.
+    static let binding = try! NSRegularExpression(
+        pattern: #"\b(?:let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*([^\n]+)"#)
+
+    /// An interpolation whose name says it is an id is not text.
+    static let idName = try! NSRegularExpression(
+        pattern: #"^(?:\w*(?:Id|ID|Ids|IDs|Uid|UID|Sid)|id|ids|uid|uuid|sid|identifier|compoundKey|contentKey|oldKey|newKey)$"#)
+
+    /// The parts of an expression reduced to a length, a count, an emptiness or
+    /// a nil check. Only these parts are set aside: what is left must hold no
+    /// text either (`relatedCc.isEmpty ? "(empty)" : relatedCc` still logs it).
+    static let reduced = try! NSRegularExpression(
+        pattern: #"\([^()]*\)\??\.(?:count|isEmpty)\b|[\w.?!\[\]"]+\.(?:count|isEmpty)\b|[\w.?!]+\s*[!=]=\s*nil\b|\bBool\([^()]*\)"#)
+
+    /// Reviewed false positives: (file, text the call contains, reason).
+    static let allowed: [(file: String, call: String, reason: String)] = [
+        ("TabMail/Providers/IMAPProvider.swift", "a FETCH record carried no UID",
+         "`from` and `to` are the UID bounds of the range"),
+        ("TabMail/Providers/IMAPProvider.swift", "part.section.description",
+         "a MIME section number such as 1.2"),
+        ("TabMail/Providers/GmailProviderCatchUp.swift", "list stopped (",
+         "`range.from` is a UID bound"),
+        ("TabMail/Providers/ExchangeProviderCatchUp.swift", "listing failed (",
+         "`range.from` is a UID bound"),
+        ("TabMail/Providers/EmailProvider.swift", "synthetic placeholder ids leaked",
+         "`synthetic` is a list of placeholder message ids"),
+        ("TabMail/Providers/IMAPProvider.swift", "synthetic placeholder ids leaked",
+         "`synthetic` is a list of placeholder message ids"),
+        ("TabMail/Services/Search/MemoryIndex.swift", "pendingEmbeddingChatHistoryIds(limit=",
+         "`preview` is the first chat-session ids"),
+        ("TabMail/Services/Search/SearchIndex.swift", "FTS-only SQL:",
+         "the SQL text only; every value is a bound argument"),
+        ("TabMail/Services/BackendClient.swift", "key_prefix=",
+         "a BYOK smoke test's key prefix: the provider's scheme plus at most a few characters, never the key"),
+    ]
+
+    struct Finding: CustomStringConvertible {
+        let file: String
+        let line: Int
+        let expression: String
+        let why: String
+        var description: String { "\(file):\(line): \\(\(expression)) \(why)" }
+    }
+
+    struct Call {
+        let line: Int
+        let text: String
+        let interpolations: [String]
+    }
+
+    // MARK: - Lexer
+
+    /// Every log call in `source`, with the text of the call and the string
+    /// interpolations in its arguments. A call after `//` on its line is skipped.
+    static func calls(in source: String) -> [Call] { lex(source).calls }
+
+    /// The calls, and how many the lexer could not read to their closing `)`.
+    static func lex(_ source: String) -> (calls: [Call], unparsed: Int) {
+        var unparsed = 0
+        let units = Array(source.utf16)
+        let newline = UInt16(UInt8(ascii: "\n")), slash = UInt16(UInt8(ascii: "/"))
+        var result: [Call] = []
+        var line = 1, counted = 0
+        for match in callPattern.matches(in: source, range: NSRange(location: 0, length: units.count)) {
+            let callStart = match.range.location
+            while counted < callStart { if units[counted] == newline { line += 1 }; counted += 1 }
+            var lineStart = callStart
+            while lineStart > 0, units[lineStart - 1] != newline { lineStart -= 1 }
+            if lineStart + 1 < callStart, (lineStart..<(callStart - 1)).contains(where: { units[$0] == slash && units[$0 + 1] == slash }) {
+                continue
+            }
+            guard let (end, interpolations) = scanArguments(units, from: callStart + match.range.length) else {
+                unparsed += 1
+                continue
+            }
+            result.append(Call(line: line, text: String(decoding: units[callStart..<end], as: UTF16.self),
+                               interpolations: interpolations))
+        }
+        return (result, unparsed)
+    }
+
+    private enum Context {
+        case code(depth: Int, interpolationStart: Int?)
+        case string(multiline: Bool)
+    }
+
+    /// Walks a call's arguments from just after its `(` to the matching `)`,
+    /// tracking string literals and `\( … )` interpolations inside them. Every
+    /// character that matters here is ASCII, so UTF-16 units are enough.
+    static func scanArguments(_ s: [UInt16], from start: Int) -> (end: Int, interpolations: [String])? {
+        let quote = UInt16(UInt8(ascii: "\"")), backslash = UInt16(UInt8(ascii: "\\"))
+        let open = UInt16(UInt8(ascii: "(")), close = UInt16(UInt8(ascii: ")")), newline = UInt16(UInt8(ascii: "\n"))
+        var stack: [Context] = [.code(depth: 1, interpolationStart: nil)]
+        var interpolations: [String] = []
+        var i = start
+        func at(_ k: Int) -> UInt16? { k < s.count ? s[k] : nil }
+        while i < s.count, let top = stack.last {
+            let c = s[i]
+            switch top {
+            case .code(let depth, let interpolationStart):
+                if c == quote {
+                    let multiline = at(i + 1) == quote && at(i + 2) == quote
+                    stack.append(.string(multiline: multiline))
+                    i += multiline ? 3 : 1
+                    continue
+                }
+                if c == open { stack[stack.count - 1] = .code(depth: depth + 1, interpolationStart: interpolationStart) }
+                if c == close {
+                    if depth == 1 {
+                        stack.removeLast()
+                        if let interpolationStart {
+                            interpolations.append(String(decoding: s[interpolationStart..<i], as: UTF16.self)
+                                .trimmingCharacters(in: .whitespaces))
+                        }
+                        if stack.isEmpty { return (i + 1, interpolations) }
+                    } else {
+                        stack[stack.count - 1] = .code(depth: depth - 1, interpolationStart: interpolationStart)
+                    }
+                }
+                i += 1
+            case .string(let multiline):
+                if c == backslash {
+                    if at(i + 1) == open {
+                        stack.append(.code(depth: 1, interpolationStart: i + 2))
+                    }
+                    i += 2
+                    continue
+                }
+                if c == quote {
+                    if !multiline { stack.removeLast(); i += 1; continue }
+                    if at(i + 1) == quote && at(i + 2) == quote { stack.removeLast(); i += 3; continue }
+                }
+                if c == newline && !multiline { return nil }
+                i += 1
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Rules
+
+    /// Why `expression` would put text in a log line, or `nil` when it does not.
+    static func violation(in expression: String, alsoText: Set<String> = []) -> String? {
+        func words(_ text: String) -> [String] {
+            text.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).inverted)
+                .filter { !$0.isEmpty }
+        }
+        func mentionsId(_ text: String) -> Bool {
+            words(text).contains { idName.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil }
+        }
+        if expression.contains(".prefix(") || expression.contains(".suffix(") {
+            return mentionsId(expression) ? nil : "is a preview of text; log its length"
+        }
+        let rest = reduced.stringByReplacingMatches(
+            in: expression, range: NSRange(location: 0, length: (expression as NSString).length), withTemplate: " ")
+        if mentionsId(rest) { return nil }
+        let components = words(rest)
+        if let name = components.first(where: { textNames.contains($0) || alsoText.contains($0) }) {
+            return "holds text (`\(name)`); log its length"
+        }
+        return nil
+    }
+
+    static func isAllowed(file: String, call: String) -> Bool {
+        allowed.contains { $0.file == file && call.contains($0.call) }
+    }
+
+    static func inScope(_ relativePath: String) -> Bool {
+        scopeFiles.contains(relativePath) || scopeFolders.contains { relativePath.hasPrefix($0) }
+    }
+
+    /// A bound value holds text when it is a preview, or when it starts with a
+    /// text-named value that it does not reduce (`String(text.prefix(80))`,
+    /// `[ftsQuery]`, `subject.trimmingCharacters(in: .whitespaces)`).
+    static func holdsText(_ value: String) -> Bool {
+        // A number made from text (`Int(desc.prefix(while: \.isNumber))`) is not text.
+        if ["Int(", "Int64(", "Double("].contains(where: value.hasPrefix) { return false }
+        guard let why = violation(in: value) else { return false }
+        if why.hasPrefix("is a preview") { return true }
+        let lead = value.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).inverted)
+            .filter { !$0.isEmpty && !["try", "await", "String"].contains($0) }.first
+        return lead.map(textNames.contains) ?? false
+    }
+
+    /// Locals the file binds to a value that holds text.
+    static func textLocals(in source: String) -> Set<String> {
+        var names: Set<String> = []
+        let ns = source as NSString
+        for match in binding.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+            let name = ns.substring(with: match.range(at: 1))
+            let value = ns.substring(with: match.range(at: 2))
+            // A count spread over several lines (`let opsCount = patchText…` then `.count`).
+            if name.hasSuffix("Count") { continue }
+            if !textNames.contains(name), holdsText(value) { names.insert(name) }
+        }
+        return names
+    }
+
+    static func scan(source: String, file: String) -> [Finding] {
+        var findings: [Finding] = []
+        let locals = textLocals(in: source)
+        for call in calls(in: source) where !isAllowed(file: file, call: call.text) {
+            for expression in call.interpolations {
+                if let why = violation(in: expression, alsoText: locals) {
+                    findings.append(Finding(file: file, line: call.line, expression: expression, why: why))
+                }
+            }
+        }
+        return findings
+    }
+
+    // MARK: - The fence
+
+    @Test("No log call in the AI, search or provider code interpolates user or model text")
+    func noLogCallCarriesText() throws {
+        let files = try DiagnosticPrintGateTests.appTargetSources().filter { Self.inScope($0.relativePath) }
+        // Non-vacuous: the scope resolved and its log calls were read.
+        #expect(files.count > 100, "only \(files.count) files in scope; the paths moved")
+        let callCount = files.reduce(0) { $0 + Self.calls(in: $1.source).count }
+        #expect(callCount > 500, "only \(callCount) log calls read; the lexer stopped matching")
+        let unparsed = files.reduce(0) { $0 + Self.lex($1.source).unparsed }
+        #expect(unparsed == 0, "\(unparsed) log calls the lexer could not read, so it checked none of their values")
+        for file in Self.scopeFiles {
+            #expect(files.contains { $0.relativePath == file }, "\(file) is gone; update the scope")
+        }
+        let findings = files.flatMap { Self.scan(source: $0.source, file: $0.relativePath) }
+        #expect(findings.isEmpty, "log calls that carry text:\n\(findings.map(\.description).joined(separator: "\n"))")
+    }
+
+    @Test("Every allowed entry still matches a call, so none outlives its line")
+    func allowedEntriesStillMatch() throws {
+        let files = try DiagnosticPrintGateTests.appTargetSources()
+        for entry in Self.allowed {
+            let source = files.first { $0.relativePath == entry.file }?.source ?? ""
+            #expect(Self.calls(in: source).contains { $0.text.contains(entry.call) },
+                    "allowed entry no longer matches a call: \(entry.file) \(entry.call)")
+        }
+    }
+
+    // MARK: - Controls: the rules catch what they must and pass what they may
+
+    @Test("The fence flags text, previews and text-bearing names", arguments: [
+        #"BackgroundSyncLogger.logDebug("[X] subject=\(subject)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] q='\(query.prefix(60))'")"#,
+        #"BackgroundSyncLogger.logDebug("[X] \(msg.subject.prefix(40))")"#,
+        #"BackgroundSyncLogger.logDebug("[X] to=\(draft.to)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] reply: \(response.assistant ?? "nil")")"#,
+        #"BackgroundSyncLogger.logDebug("[X] key=\(cacheKey.prefix(120))")"#,
+        #"BackgroundSyncLogger.log("[X] (\(n)) \(text)")"#,
+        #"logDebug("[X] \(String(data: data, encoding: .utf8)?.prefix(500) ?? "nil")")"#,
+        #"print("[X] \(cal.summary ?? "?")")"#,
+        "BackgroundSyncLogger.logDebug(\"\"\"\n  [X] \\(body)\n  \"\"\")",
+        #"BackgroundSyncLogger.logDebug("[X] tail=\(jsonStr.suffix(500))")"#,
+        #"BackgroundSyncLogger.logDebug("[X] related_cc=\(relatedCc.isEmpty ? "(empty)" : relatedCc)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] fromAddress=\(fromAddress)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] \(subject.count > 0 ? subject : "none")")"#,
+        "let opening = String(text.prefix(80))\nBackgroundSyncLogger.logDebug(\"[X] head=\\(opening)\")",
+        "let line = reply.trimmingCharacters(in: .whitespaces)\nBackgroundSyncLogger.logDebug(\"[X] \\(line)\")",
+        "let terms = [query]\nBackgroundSyncLogger.logDebug(\"[X] \\(terms)\")",
+    ])
+    func flagsText(line: String) {
+        #expect(!Self.scan(source: line, file: "control.swift").isEmpty, "not flagged: \(line)")
+    }
+
+    @Test("The fence passes ids, lengths, counts and operations", arguments: [
+        #"BackgroundSyncLogger.logDebug("[X] subjectLen=\(subject.count) to=\(draft.to.count)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] id=\(realId.prefix(30)) messageId=\(messageId)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] (len=\(response.assistant?.count ?? 0)) empty=\(text.isEmpty)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] request=\(composeRequest != nil) url=\(Bool(url))")"#,
+        #"BackgroundSyncLogger.logDebug("[X] \(mode.rawValue) failed: \(error)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] \(fromDate.map { "\($0)" } ?? "nil") (\(n) items)")"#,
+        "// BackgroundSyncLogger.logDebug(\"[X] \\(subject)\")",
+        "let limit = Int(desc.prefix(while: \\.isNumber))\nBackgroundSyncLogger.logDebug(\"[X] \\(limit)\")",
+        "let n = subject.count\nBackgroundSyncLogger.logDebug(\"[X] \\(n)\")",
+        #"BackgroundSyncLogger.logDebug("[X] raw=\((messagePayload["raw"] as? String)?.count ?? 0) n=\(contact.givenName.count + contact.familyName.count)")"#,
+    ])
+    func passesShape(line: String) {
+        #expect(Self.scan(source: line, file: "control.swift").isEmpty, "flagged: \(line)")
+    }
+
+    @Test("The lexer reads every interpolation of a call, nested strings included")
+    func lexerReadsInterpolations() {
+        let calls = Self.calls(in: #"x(); BackgroundSyncLogger.logDebug("a (\(b.count)) \(c ?? "(") d=\(e)") ; y()"#)
+        #expect(calls.count == 1)
+        #expect(calls.first?.interpolations == ["b.count", #"c ?? "(""#, "e"])
+    }
+}

@@ -46,7 +46,7 @@ struct CalendarReadTool: AgentTool, Sendable {
         // Print the exact tool result the LLM will see, so we can tell whether
         // a "day appears empty" complaint is a tool bug (missing rows) or an
         // LLM rendering bug (rows present but not surfaced to the user).
-        BackgroundSyncLogger.logDebug("[CalendarReadTool] tool_result:\n\(output)\n[CalendarReadTool] tool_result_end")
+        BackgroundSyncLogger.logDebug("[CalendarReadTool] tool_result (len=\(output.count))")
         return output
     }
 }

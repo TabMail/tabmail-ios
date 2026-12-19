@@ -25,8 +25,8 @@ extension AIService {
         // only those whose text it removes (DS-CAPTURE).
         let currentUserActionMd = actionCapture.text
         BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: START original=\(originalAction) userTag=\(userManualTag)")
-        BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: subject=\(subject.prefix(60)) from=\(from.prefix(40))")
-        BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: blurb=\(summaryBlurb?.prefix(80) ?? "nil") todos=\(summaryTodos?.prefix(80) ?? "nil")")
+        BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: subjectLen=\(subject.count) fromLen=\(from.count)")
+        BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: blurbLen=\(summaryBlurb?.count ?? 0) todosLen=\(summaryTodos?.count ?? 0)")
         BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: actionMdLen=\(currentUserActionMd.count) disableLLM=\(disableLLMCalls)")
 
         // Skip if original action matches user's tag (no disagreement)
@@ -93,7 +93,7 @@ extension AIService {
             let response = try await backend.sendCompletionsDirect(
                 request, privacy: try PrivacyExchange.fresh(
                     .json { AIService.patchJSONObject($0) }, scanOnly: emailBody.map { [$0] } ?? []))
-            BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: backend responded, assistant=\(response.assistant?.prefix(200) ?? "nil")")
+            BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: backend responded, assistantLen=\(response.assistant?.count ?? 0)")
 
             guard let assistantText = response.assistant, !assistantText.isEmpty else {
                 BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: FAIL LLM returned empty response")
@@ -102,11 +102,11 @@ extension AIService {
 
             // Parse strict JSON: { "patch": "..." }
             guard let patchText = Self.parsePatchResponse(assistantText), !patchText.isEmpty else {
-                BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: FAIL no patch in response. Raw: \(assistantText.prefix(300))")
+                BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: FAIL no patch in response (len=\(assistantText.count))")
                 return
             }
 
-            BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: parsed patch:\n\(patchText)")
+            BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: parsed patch (len=\(patchText.count))")
 
             // Apply the patch to current user_action.md
             guard let updated = ActionPatchApplier.applyActionPatch(content: currentUserActionMd, patchText: patchText) else {
@@ -238,7 +238,7 @@ extension AIService {
             let response = try await backend.sendCompletionsDirect(
                 request, longTimeout: true, privacy: try PrivacyExchange.fresh(.json { AIService.patchJSONObject($0) }))
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[AIService] compactActionRules: backend responded, assistant=\(response.assistant?.prefix(200) ?? "nil")")
+                BackgroundSyncLogger.logDebug("[AIService] compactActionRules: backend responded, assistantLen=\(response.assistant?.count ?? 0)")
             }
 
             guard let assistantText = response.assistant, !assistantText.isEmpty else {
@@ -251,7 +251,7 @@ extension AIService {
             // Parse strict JSON: { "patch": "...", "reason": "<code>"? }
             guard let parsed = Self.parseCompactResponse(assistantText) else {
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[AIService] compactActionRules: FAIL no patch in response. Raw: \(assistantText.prefix(300))")
+                    BackgroundSyncLogger.logDebug("[AIService] compactActionRules: FAIL no patch in response (len=\(assistantText.count))")
                 }
                 return .failed(message: "Could not parse server response")
             }
@@ -262,7 +262,7 @@ extension AIService {
             // from a genuinely clean rules file.
             guard !patchText.isEmpty else {
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[AIService] compactActionRules: empty patch, reason=\(parsed.reason ?? "none")")
+                    BackgroundSyncLogger.logDebug("[AIService] compactActionRules: empty patch, reasonLen=\(parsed.reason?.count ?? 0)")
                 }
                 switch parsed.reason {
                 case "guard_char_retention", "guard_pure_delete":
@@ -277,7 +277,7 @@ extension AIService {
             }
 
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[AIService] compactActionRules: parsed patch:\n\(patchText)")
+                BackgroundSyncLogger.logDebug("[AIService] compactActionRules: parsed patch (len=\(patchText.count))")
             }
 
             // Apply the patch
@@ -346,7 +346,7 @@ extension AIService {
         }
 
         guard let parsed = try? JSONDecoder().decode(PatchResponse.self, from: data) else {
-            BackgroundSyncLogger.logDebug("[AIService] Failed to parse patch JSON: \(jsonString.prefix(200))")
+            BackgroundSyncLogger.logDebug("[AIService] Failed to parse patch JSON (len=\(jsonString.count))")
             return nil
         }
 
@@ -370,7 +370,7 @@ extension AIService {
 
         guard let parsed = try? JSONDecoder().decode(CompactResponse.self, from: data) else {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[AIService] Failed to parse compact JSON: \(jsonString.prefix(200))")
+                BackgroundSyncLogger.logDebug("[AIService] Failed to parse compact JSON (len=\(jsonString.count))")
             }
             return nil
         }

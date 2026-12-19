@@ -153,7 +153,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
             deviceZone: deviceZone, provider: provider) {
         case .success(let found): target = found
         case .failure(let refusal):
-            BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Refused before the card for event_id=\(eventId.prefix(50)): \(refusal.reason)")
+            BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Refused before the card for event_id=\(eventId.prefix(50)) (reason len=\(refusal.reason.count))")
             return ToolJSON.string(from: [
                 "ok": false,
                 "error": "calendar_event_delete failed: \(refusal.reason) The event was NOT deleted.",
@@ -354,7 +354,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         // flips the card to its failed state and tells the LLM the truth.
         let outcome = await manager.awaitCalendarOpOutcome(opId: op.id, timeoutSeconds: 10.0)
         if case .permanentFailure(let reason) = outcome {
-            BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Permanent failure for op \(op.id): \(reason)")
+            BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             await MainActor.run { cardState.failureReason = reason }
             return ToolJSON.string(from: [
                 "ok": false,

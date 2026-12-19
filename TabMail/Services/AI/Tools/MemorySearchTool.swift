@@ -70,13 +70,13 @@ struct MemorySearchTool: AgentTool, Sendable {
         let demoActive = DemoModeStore.isDemoActive
         // Per-user-turn cache keyed on normalized args (matches TB memory_search.js:27-30).
         let cacheKey = MemorySearchCache.makeKey(query: query, fromDate: fromRaw, toDate: toRaw, demoActive: demoActive)
-        BackgroundSyncLogger.logDebug("[MemorySearchTool] ENTER q='\(query.prefix(60))' page=\(pageIndex) fromRaw=\(fromRaw ?? "nil") toRaw=\(toRaw ?? "nil") fromDate=\(fromDate.map { "\($0)" } ?? "nil") toDate=\(toDate.map { "\($0)" } ?? "nil") fetchLimit=\(fetchLimit)")
+        BackgroundSyncLogger.logDebug("[MemorySearchTool] ENTER q len=\(query.count) page=\(pageIndex) fromRaw len=\(fromRaw?.count ?? 0) toRaw len=\(toRaw?.count ?? 0) fromDate=\(fromDate.map { "\($0)" } ?? "nil") toDate=\(toDate.map { "\($0)" } ?? "nil") fetchLimit=\(fetchLimit)")
         var hits: [MemoryHit]
         // Read before the lookup: a reset after this (a new turn) refuses this search's hits.
         let cacheGeneration = await MemorySearchCache.shared.generation
         if let cached = await MemorySearchCache.shared.get(cacheKey) {
             hits = cached
-            BackgroundSyncLogger.logDebug("[MemorySearchTool] CACHE HIT key=\(cacheKey.prefix(120)) hits=\(hits.count)")
+            BackgroundSyncLogger.logDebug("[MemorySearchTool] CACHE HIT key len=\(cacheKey.count) hits=\(hits.count)")
         } else {
             let fromMs = fromDate.map { Int64($0.timeIntervalSince1970 * 1000) }
             // Date-only "YYYY-MM-DD" → end-of-day inclusive. Without this,
@@ -102,7 +102,7 @@ struct MemorySearchTool: AgentTool, Sendable {
         }
 
         if hits.isEmpty {
-            BackgroundSyncLogger.logDebug("[MemorySearchTool] EMPTY result q='\(query.prefix(60))' fromRaw=\(fromRaw ?? "nil") toRaw=\(toRaw ?? "nil") fromDate=\(fromDate.map { "\($0)" } ?? "nil") toDate=\(toDate.map { "\($0)" } ?? "nil")")
+            BackgroundSyncLogger.logDebug("[MemorySearchTool] EMPTY result q len=\(query.count) fromRaw len=\(fromRaw?.count ?? 0) toRaw len=\(toRaw?.count ?? 0) fromDate=\(fromDate.map { "\($0)" } ?? "nil") toDate=\(toDate.map { "\($0)" } ?? "nil")")
             return #"{"results": "No relevant memories found for this query.", "page": 1, "totalPages": 1, "pageCount": 0, "totalItems": 0}"#
         }
 

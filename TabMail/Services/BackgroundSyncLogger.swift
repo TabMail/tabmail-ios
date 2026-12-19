@@ -49,15 +49,13 @@ enum BackgroundSyncLogger {
 
     /// Log a chat/AI error with context. Captures tool failures, empty responses, connection errors.
     ///
-    /// The error line is always kept; the user's words (`userMessage`) only while debug logging is
-    /// on. They can quote the email itself (a reply typed in the chat view's reply field), and a
-    /// resend or rewind replays them. Gating here covers every caller.
+    /// The error line is always kept; the LENGTH of the user's words (`userMessage`) only while
+    /// debug logging is on, and never the words themselves. They can quote the email itself (a
+    /// reply typed in the chat view's reply field). Doing it here covers every caller.
     ///
-    /// **BOTH spans this writes are outside our control, and both are bounded and
-    /// escaped here — in the façade — rather than at each call site:**
+    /// **The `message` span is outside our control, so it is bounded and escaped
+    /// here — in the façade — rather than at each call site:**
     ///
-    /// * `userMessage` is literal user-typed chat input (`AIChat` passes
-    ///   `userText` straight through); and
     /// * `message` carries REMOTE text at most production call sites. `AIChat`
     ///   interpolates the backend's own `response.error` string
     ///   (`"Server error: \(error)"`, `"Server error (resume): \(error)"`) and
@@ -71,19 +69,19 @@ enum BackgroundSyncLogger {
     ///   call sites that happen to need it.
     ///
     /// The app log is now a LINE-ORIENTED sink shared by every channel, so an
-    /// unescaped newline in EITHER span is a forgery rather than a formatting
+    /// unescaped newline in the span is a forgery rather than a formatting
     /// nit: a value carrying `"\n[x] [AUTH] …"` produces a second PHYSICAL line
     /// that `AppLogStore.entryTag` parses as a genuine AUTH entry — it surfaces
     /// in `read(channel: .auth)`, it truncates the real entry in
     /// `read(channel: .chatError)`, and `clear(channel: .chatError)` leaves the
     /// forged remainder behind. Before consolidation that forgery was confined to
     /// `chat_error.log` and harmless; the shared file is what makes it
-    /// cross-channel. Escaping only `userMessage` closed one of the two doors.
+    /// cross-channel. `userMessage` never reaches the file, only its length.
     ///
-    /// The `\n  User message: ` separator BETWEEN the two spans is deliberate and
+    /// The `\n  User message: ` separator before the length is deliberate and
     /// stays a literal: `AppLogStore.read(channel:)` attributes a continuation
     /// line upward to this entry, so escaping the newline we write ourselves
-    /// would destroy the two-line shape the reader needs. Escape the spans, never
+    /// would destroy the two-line shape the reader needs. Escape the span, never
     /// the separator you write yourself.
     static func logChatError(_ message: String, userMessage: String? = nil) {
         // ⚠️ BOUND BEFORE ESCAPE, AND BOUND BY UNICODE SCALAR — both halves matter.
@@ -114,20 +112,9 @@ enum BackgroundSyncLogger {
         var entry = DebugModeManager.escapedForLogLine(
             String(String.UnicodeScalarView(message.unicodeScalars.prefix(4000))))
         if let userMessage, DebugModeManager.isLoggingEnabled() {
-            // ORDER: cap FIRST, escape SECOND. `prefix(100)` carries the INTENT —
-            // roughly a hundred characters of the user's own text is what the log
-            // needs — and escaping afterwards can only expand what survived (one
-            // control scalar becomes six characters, `\u000a`), so the
-            // cap can never slice an escape sequence in half. Escaping first would
-            // also let a message of 100 newlines spend the whole budget on escape
-            // sequences and preserve ~16 characters of actual evidence.
-            //
-            // The scalar cap after it is the HARD ceiling that a single grapheme
-            // cannot defeat, for the reason spelled out above: `prefix(100)` alone
-            // bounds neither scalars nor bytes.
-            let capped = String(userMessage.prefix(100))
-            let bounded = String(String.UnicodeScalarView(capped.unicodeScalars.prefix(400)))
-            entry += "\n  User message: \(DebugModeManager.escapedForLogLine(bounded))"
+            // The length only, never the text the user typed: it can be the
+            // email itself (a reply typed in the reply field).
+            entry += "\n  User message: len=\(userMessage.count)"
         }
         print("[ChatErrorLog] \(message)")
         AppLogStore.append(entry, channel: .chatError)
@@ -263,7 +250,7 @@ enum BackgroundSyncLogger {
     /// site wrote.
     ///
     /// ⚠️ THE WHOLE RENDERED LINE IS ESCAPED HERE, IN THE FAÇADE, exactly as
-    /// `logChatError` escapes its two spans. `AppLogStore` is line-oriented and
+    /// `logChatError` escapes its message span. `AppLogStore` is line-oriented and
     /// `entryTag` accepts any physical line shaped `[..] [TAG] `, so a value
     /// carrying `"\n[x] [AUTH] …"` forges an AUTH entry, truncates the real
     /// entry on a channel-filtered read, and survives `clear(channel: .queue)`.

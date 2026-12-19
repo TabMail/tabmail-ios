@@ -26,7 +26,7 @@ struct KBAddTool: AgentTool, Sendable {
             return #"{"error": "missing statement"}"#
         }
 
-        BackgroundSyncLogger.logDebug("[KBAddTool] Starting with statement='\(statement.prefix(140))' len=\(statement.count)")
+        BackgroundSyncLogger.logDebug("[KBAddTool] Starting (statement len=\(statement.count))")
 
         // Prefix with [Pinned] since kb_add is for explicit user requests (matching TB)
         let pinned = statement.hasPrefix("[Pinned]") ? statement : "[Pinned] \(statement)"

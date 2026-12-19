@@ -25,7 +25,12 @@ shares App Logs. For every other user the gate is closed and the argument is nev
 reason the site logs the ICS at all — opaque CalDAV `403`/`412` failures with no body — is now
 answerable from an exported log rather than only from a tethered session.
 
+**Amended 2026-12-19:** `CalDAVClient.put` and the CalDAV error-status line log the body's length,
+not its text, as do the Exchange calendar request and response lines (debug lines carry names, ids,
+operations and lengths, never user text; `DebugLogsNoUserTextFenceTests`). The ICS no longer reaches
+`tabmail.log`.
+
 ## Search terms
 
-calendar-family prints swept; `CalDAVClient.put` ICS body now persisted for unlocked users; row left
+calendar-family prints swept; `CalDAVClient.put` ICS body persisted for unlocked users until 2026-12-19, now its length; row left
 for `IOS-LOG-002`; `logDebug`; #72

@@ -73,7 +73,7 @@ struct EmailReplyTool: AgentTool, Sendable {
             return ComposeOutcome.failed("Email not found for unique_id \(numericId)").describeForLLM
         }
 
-        BackgroundSyncLogger.logDebug("[EmailReplyTool] Opening reply: numericId=\(numericId) subject=\(header.subject.prefix(40))")
+        BackgroundSyncLogger.logDebug("[EmailReplyTool] Opening reply: numericId=\(numericId) subjectLen=\(header.subject.count)")
         return try await reply(to: header, arguments: arguments, invocation: invocation)
     }
 
@@ -149,7 +149,7 @@ struct EmailReplyTool: AgentTool, Sendable {
                 // A subject the edit writes replaces the start's; with none the start's stays.
                 if let subject = result.subject { envelope = start.with(subject: subject) }
                 generatedBody = result.body ?? generatedBody
-                BackgroundSyncLogger.logDebug("[EmailReplyTool] AI generated: subject=\(result.subject?.prefix(60) ?? "nil") bodyLen=\(generatedBody?.count ?? 0)")
+                BackgroundSyncLogger.logDebug("[EmailReplyTool] AI generated: subjectLen=\(result.subject?.count ?? 0) bodyLen=\(generatedBody?.count ?? 0)")
             } catch {
                 BackgroundSyncLogger.logDebug("[EmailReplyTool] performInlineEdit failed: \(error) — opening reply with the AI Suggestion or empty content")
             }

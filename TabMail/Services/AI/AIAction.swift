@@ -59,7 +59,7 @@ extension AIService {
         if DebugModeManager.isLoggingEnabled() {
             let isNoReply = EmailFilter.isNoReply(fromAddress)
             let hasUnsubscribe = EmailFilter.hasUnsubscribeLink(htmlContent)
-            BackgroundSyncLogger.logDebug("[AIService] Action payload: subject=\(subject.prefix(60)), from=\(from.prefix(40)), body.len=\(bodyText.count), noReply=\(isNoReply), unsub=\(hasUnsubscribe), todo=\((summary.todos ?? "N/A").prefix(60)), summary=\((summary.blurb ?? "N/A").prefix(60)), recipient_status=\(recipientStatus.isEmpty ? "omitted" : "\"\(recipientStatus)\" (SENT)")")
+            BackgroundSyncLogger.logDebug("[AIService] Action payload: subjectLen=\(subject.count), fromLen=\(from.count), body.len=\(bodyText.count), noReply=\(isNoReply), unsub=\(hasUnsubscribe), todoLen=\(summary.todos?.count ?? 0), summaryLen=\(summary.blurb?.count ?? 0), recipient_status=\(recipientStatus.isEmpty ? "omitted" : "\"\(recipientStatus)\" (SENT)")")
         }
 
         // Single attempt — natural retry via queue loop on next sync cycle.
@@ -76,7 +76,7 @@ extension AIService {
         let llmElapsed = Int((CFAbsoluteTimeGetCurrent() - llmT0) * 1000)
         BackgroundSyncLogger.logAIProcessing("Action LLM END in \(llmElapsed)ms")
         guard let text = response.assistant, let tag = Self.parseActionResponse(text) else {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[AIService] Action: no valid action from LLM response. Raw: \(response.assistant?.prefix(200) ?? "nil")") }
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[AIService] Action: no valid action from LLM response (len=\(response.assistant?.count ?? 0))") }
             return nil
         }
         return tag
@@ -87,7 +87,7 @@ extension AIService {
     /// Delegates to shared AIResponseParser — single source of truth for both main app and NSE.
     static func parseActionResponse(_ text: String) -> ActionTag? {
         guard let raw = AIResponseParser.parseActionTag(from: text) else {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[AIService] No action field found in response: \(text.prefix(200))") }
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[AIService] No action field found in response (len=\(text.count))") }
             return nil
         }
         return ActionTag(rawValue: raw)

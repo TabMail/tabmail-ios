@@ -242,8 +242,8 @@ extension AIService {
             vars["related_cc"] = .string(context.relatedCc)
         }
 
-        BackgroundSyncLogger.logDebug("[AIService] performInlineEdit: mode=\(context.mode) instruction=\(instruction.prefix(80))")
-        BackgroundSyncLogger.logDebug("[AIService]   subject=\(currentSubject.prefix(60)) bodyLen=\(currentBody.count)")
+        BackgroundSyncLogger.logDebug("[AIService] performInlineEdit: mode=\(context.mode) instructionLen=\(instruction.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   subjectLen=\(currentSubject.count) bodyLen=\(currentBody.count)")
         BackgroundSyncLogger.logDebug("[AIService]   chatHistory turns=\(chatHistory.count)")
         BackgroundSyncLogger.logDebug("[AIService]   vars keys=\(vars.keys.sorted().joined(separator: ","))")
 
@@ -322,7 +322,7 @@ extension AIService {
             let toDesc = result.toDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
             let ccDesc = result.ccDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
             let bccDesc = result.bccDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
-            BackgroundSyncLogger.logDebug("[AIService] \(label) PARSED: response=\(result.response?.prefix(60) ?? "nil") subject=\(result.subject?.prefix(40) ?? "nil") bodyLen=\(result.body?.count ?? 0) to=\(toDesc) cc=\(ccDesc) bcc=\(bccDesc)")
+            BackgroundSyncLogger.logDebug("[AIService] \(label) PARSED: responseLen=\(result.response?.count ?? 0) subjectLen=\(result.subject?.count ?? 0) bodyLen=\(result.body?.count ?? 0) to=\(toDesc) cc=\(ccDesc) bcc=\(bccDesc)")
         }
         return result
     }
@@ -347,13 +347,7 @@ extension AIService {
         if DebugModeManager.isLoggingEnabled() {
             if let jsonData = try? JSONEncoder().encode(request),
                let jsonStr = String(data: jsonData, encoding: .utf8) {
-                BackgroundSyncLogger.logDebug("[AIService] \(label) REQUEST JSON (\(jsonData.count) bytes):")
-                // Truncate to avoid flooding logs — print first and last 500 chars
-                if jsonStr.count > 1200 {
-                    BackgroundSyncLogger.logDebug("[AIService]   \(jsonStr.prefix(500))...TRUNCATED...\(jsonStr.suffix(500))")
-                } else {
-                    BackgroundSyncLogger.logDebug("[AIService]   \(jsonStr)")
-                }
+                BackgroundSyncLogger.logDebug("[AIService] \(label) REQUEST JSON (\(jsonData.count) bytes, \(jsonStr.count) chars)")
             }
         }
 
@@ -375,15 +369,14 @@ extension AIService {
             }
             throw error
         }
-        BackgroundSyncLogger.logDebug("[AIService] \(label): sendCompletionsWithToolsDirect returned — assistant=\(response.assistant != nil) error=\(response.error ?? "nil")")
+        BackgroundSyncLogger.logDebug("[AIService] \(label): sendCompletionsWithToolsDirect returned — assistant=\(response.assistant != nil) errorLen=\(response.error?.count ?? 0)")
 
         guard let text = response.assistant, !text.isEmpty else {
-            BackgroundSyncLogger.logDebug("[AIService] \(label): no assistant text (error=\(response.error ?? "nil"))")
+            BackgroundSyncLogger.logDebug("[AIService] \(label): no assistant text (errorLen=\(response.error?.count ?? 0))")
             throw InlineEditFailure(message: response.error ?? "No response from AI.")
         }
 
         BackgroundSyncLogger.logDebug("[AIService] \(label): raw response length=\(text.count)")
-        BackgroundSyncLogger.logDebug("[AIService]   response preview: \(text.prefix(200))")
         return text
     }
 

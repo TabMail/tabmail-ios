@@ -100,7 +100,7 @@ extension AIService {
         messages.append(userMessage)
 
         BackgroundSyncLogger.logDebug("[AIService] sendChatMessage: \(messages.count) messages (system + \(historyMessages.count) session turns + user)")
-        BackgroundSyncLogger.logDebug("[AIService]   userName=\(userName), kbLen=\(kbText.count), userText=\(userText.prefix(60))")
+        BackgroundSyncLogger.logDebug("[AIService]   userName=\(userName), kbLen=\(kbText.count), userTextLen=\(userText.count)")
 
         // Send via completions — server-side tools (search_web, date_to_day) auto-execute in backend
         // Uses Direct variant: agent chat is user-initiated and should not wait behind background AI.
@@ -157,8 +157,7 @@ extension AIService {
             BackgroundSyncLogger.logChatError("Response empty after normalizeUnicode+trim (raw len=\(text.count))", userMessage: userText)
             return nil
         }
-        BackgroundSyncLogger.logDebug("[AIChatDebug] sendChatMessage raw response (\(cleaned.count) chars):")
-        BackgroundSyncLogger.logDebug("[AIChatDebug]   \(cleaned.prefix(300))")
+        BackgroundSyncLogger.logDebug("[AIChatDebug] sendChatMessage raw response (\(cleaned.count) chars)")
         return ChatResponse(text: cleaned, thinking: response.thinking)
     }
 
@@ -234,12 +233,12 @@ extension AIService {
         // accounting there stays untouched).
         if let error = response.error {
             BackgroundSyncLogger.logDebug("[AIService] resumeChatMessage error: \(error)")
-            BackgroundSyncLogger.logChatError("Server error (resume): \(error)", userMessage: "(resumed)")
+            BackgroundSyncLogger.logChatError("Server error (resume): \(error)")
             throw ChatError.serverError(error)
         }
         guard let text = response.assistant, !text.isEmpty else {
             BackgroundSyncLogger.logDebug("[AIService] resumeChatMessage: empty response")
-            BackgroundSyncLogger.logChatError("Empty assistant response from server (resume)", userMessage: "(resumed)")
+            BackgroundSyncLogger.logChatError("Empty assistant response from server (resume)")
             return nil
         }
         let cleaned = Self.normalizeUnicode(text.trimmingCharacters(in: .whitespacesAndNewlines))

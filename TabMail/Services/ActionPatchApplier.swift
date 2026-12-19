@@ -34,7 +34,7 @@ enum ActionPatchApplier {
 
         var current = content
         for op in operations {
-            BackgroundSyncLogger.logDebug("[PatchApplier] Applying \(op.operation) for \(op.actionType ?? ""): \(String(op.content.prefix(50)))...")
+            BackgroundSyncLogger.logDebug("[PatchApplier] Applying \(op.operation) for \(op.actionType ?? "") (len=\(op.content.count))")
             guard let updated = applySingleOperation(content: current, operation: op.operation, contentText: op.content, actionType: op.actionType ?? "") else {
                 BackgroundSyncLogger.logDebug("[PatchApplier] Failed to apply \(op.operation) operation")
                 return nil
@@ -74,7 +74,7 @@ enum ActionPatchApplier {
         if operation == "ADD" {
             // Check for duplicates
             if PatchApplierUtils.isDuplicate(contentLines: contentLines, normalizedContent: normalizedContent) {
-                BackgroundSyncLogger.logDebug("[PatchApplier] Duplicate content detected, skipping: \(normalizedContent)")
+                BackgroundSyncLogger.logDebug("[PatchApplier] Duplicate content detected, skipping (len=\(normalizedContent.count))")
                 return content
             }
 
@@ -127,7 +127,7 @@ enum ActionPatchApplier {
             }
 
             if !contentRemoved {
-                BackgroundSyncLogger.logDebug("[PatchApplier] Content not found for deletion: \(normalizedContent)")
+                BackgroundSyncLogger.logDebug("[PatchApplier] Content not found for deletion (len=\(normalizedContent.count))")
                 return nil
             }
         }

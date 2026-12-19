@@ -206,7 +206,7 @@ enum CalendarToolHelpers {
                         BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) listCalendars returned \(allCalendars.count)")
                         if DebugModeManager.isLoggingEnabled() {
                             for cal in allCalendars {
-                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   account=\(accountId) cal id='\(cal.id)' name='\(cal.summary ?? "?")' primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
+                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   account=\(accountId) cal id='\(cal.id)' name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
                             }
                         }
                         // Resolve visibility per calendar: user override (from
@@ -218,7 +218,7 @@ enum CalendarToolHelpers {
                             if !CalendarVisibilityStore.isVisible(cal, accountId: accountId) {
                                 if DebugModeManager.isLoggingEnabled() {
                                     let why = CalendarVisibilityStore.reason(cal, accountId: accountId).rawValue
-                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] SKIP calendar id='\(cal.id)' name='\(cal.summary ?? "?")' acct=\(accountId) reason=\(why)")
+                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] SKIP calendar id='\(cal.id)' name len=\(cal.summary?.count ?? 0) acct=\(accountId) reason=\(why)")
                                 }
                                 return false
                             }
@@ -240,11 +240,11 @@ enum CalendarToolHelpers {
                                 )
                                 if DebugModeManager.isLoggingEnabled() {
                                     let emptyCount = calEvents.filter { ($0.summary?.isEmpty ?? true) }.count
-                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) calendar='\(calendar.summary ?? "?")' (id=\(calendar.id)) → \(calEvents.count) events (\(emptyCount) empty-title)")
+                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) calendar id=\(calendar.id) (name len=\(calendar.summary?.count ?? 0)) → \(calEvents.count) events (\(emptyCount) empty-title)")
                                 }
                                 for event in calEvents {
                                     if (event.summary?.isEmpty ?? true) {
-                                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   EMPTY id=\(event.id ?? "?") on calendar='\(calendar.summary ?? "?")' accessRole=\(calendar.accessRole ?? "?") attendees=\(event.attendees?.count ?? 0) loc='\(event.location ?? "")' status=\(event.status ?? "?") eventType=\(event.eventType ?? "?") iCalUID=\(event.iCalUID ?? "?") visibility=\(event.visibility ?? "?")")
+                                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   EMPTY id=\(event.id ?? "?") on calendar id=\(calendar.id) accessRole=\(calendar.accessRole ?? "?") attendees=\(event.attendees?.count ?? 0) locLen=\(event.location?.count ?? 0) status=\(event.status ?? "?") eventType=\(event.eventType ?? "?") iCalUID=\(event.iCalUID ?? "?") visibility=\(event.visibility ?? "?")")
                                     }
                                     events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: calendar.accessRole))
                                 }

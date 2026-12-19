@@ -269,8 +269,7 @@ actor MemoryIndex {
                 return
             }
             if DebugModeManager.isLoggingEnabled() {
-                let head = String(text.prefix(80)).replacingOccurrences(of: "\n", with: "\\n")
-                BackgroundSyncLogger.logDebug("[MemoryIndex] indexTurn WRITE id=\(chatHistoryId.prefix(20)) sid=\(sessionId?.prefix(30) ?? "nil") role=\(role) chars=\(text.count) head=\(head)")
+                BackgroundSyncLogger.logDebug("[MemoryIndex] indexTurn WRITE id=\(chatHistoryId.prefix(20)) sid=\(sessionId?.prefix(30) ?? "nil") role=\(role) chars=\(text.count)")
             }
         } catch {
             // Suspension abort (ADR-IOS-041) is benign — Stage A re-indexes the
@@ -760,7 +759,7 @@ actor MemoryIndex {
                 vecTableSize = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM memory_vec") ?? -1
                 metaTableSize = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM memory_meta") ?? -1
             }
-            BackgroundSyncLogger.logDebug("[MemoryIndex] search q='\(trimmed.prefix(60))' ftsMatchArg=\(ftsMatchArg) ftsCands=\(ftsCandidates.count) vecCands=\(vecCandidates.count) vecTableSize=\(vecTableSize) metaTableSize=\(metaTableSize) fromMs=\(fromMs.map(String.init) ?? "nil") toMs=\(toMs.map(String.init) ?? "nil") limit=\(limit) candLimit=\(candidateLimit) embedSvc=\(EmbeddingService.shared != nil)")
+            BackgroundSyncLogger.logDebug("[MemoryIndex] search q len=\(trimmed.count) ftsMatchArg len=\(ftsMatchArg.count) ftsCands=\(ftsCandidates.count) vecCands=\(vecCandidates.count) vecTableSize=\(vecTableSize) metaTableSize=\(metaTableSize) fromMs=\(fromMs.map(String.init) ?? "nil") toMs=\(toMs.map(String.init) ?? "nil") limit=\(limit) candLimit=\(candidateLimit) embedSvc=\(EmbeddingService.shared != nil)")
         }
 
         // Both-legs-empty short-circuit.

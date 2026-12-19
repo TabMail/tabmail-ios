@@ -88,7 +88,7 @@ struct EmailForwardTool: AgentTool, Sendable {
         }
 
         let recipientsFormatted = to.joined(separator: ", ")
-        BackgroundSyncLogger.logDebug("[EmailForwardTool] Opening forward: numericId=\(numericId) subject=\(header.subject.prefix(40)) to=\(to) request=\(composeRequest != nil)")
+        BackgroundSyncLogger.logDebug("[EmailForwardTool] Opening forward: numericId=\(numericId) subjectLen=\(header.subject.count) to=\(to.count) request=\(composeRequest != nil)")
 
         // When a compose instruction is present, run it through performInlineEdit
         // with mode "edit_forward" — matching TB's runComposeEdit() flow.
@@ -125,7 +125,7 @@ struct EmailForwardTool: AgentTool, Sendable {
                 )
                 generatedSubject = result.subject
                 generatedBody = result.body ?? generatedBody
-                BackgroundSyncLogger.logDebug("[EmailForwardTool] AI generated: subject=\(generatedSubject?.prefix(60) ?? "nil") bodyLen=\(generatedBody?.count ?? 0)")
+                BackgroundSyncLogger.logDebug("[EmailForwardTool] AI generated: subjectLen=\(generatedSubject?.count ?? 0) bodyLen=\(generatedBody?.count ?? 0)")
             } catch {
                 BackgroundSyncLogger.logDebug("[EmailForwardTool] performInlineEdit failed: \(error) — opening forward with original content")
             }

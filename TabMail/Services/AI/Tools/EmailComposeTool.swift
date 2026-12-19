@@ -68,7 +68,7 @@ struct EmailComposeTool: AgentTool, Sendable {
             return ComposeOutcome.failed(ComposeOrigin.noScreenReason).describeForLLM
         }
 
-        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] Opening compose: to=\(to) cc=\(cc) subject=\(subject ?? "(none)") bodyLen=\(body?.count ?? 0) requestLen=\(composeRequest?.count ?? 0)") }
+        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] Opening compose: to=\(to.count) cc=\(cc.count) subjectLen=\(subject?.count ?? 0) bodyLen=\(body?.count ?? 0) requestLen=\(composeRequest?.count ?? 0)") }
 
         // The account the new email is sent from, read once: the AI signs the body as this
         // account, and the card opens from it on every screen (`ComposeOrigin.fromAccountId`), so
@@ -94,7 +94,7 @@ struct EmailComposeTool: AgentTool, Sendable {
                 )
                 generatedSubject = result.subject ?? generatedSubject
                 generatedBody = result.body ?? generatedBody
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] AI generated: subject=\(generatedSubject?.prefix(60) ?? "nil") bodyLen=\(generatedBody?.count ?? 0)") }
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] AI generated: subjectLen=\(generatedSubject?.count ?? 0) bodyLen=\(generatedBody?.count ?? 0)") }
             } catch {
                 BackgroundSyncLogger.logDebug("[EmailComposeTool] performInlineEdit failed: \(error) — opening compose with original content")
             }
@@ -220,7 +220,7 @@ struct EmailComposeTool: AgentTool, Sendable {
             privacyRound: privacyRound
         )
 
-        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] runComposeEdit: mode=\(mode) to=\(to.count) cc=\(cc.count) request=\(request.prefix(80))") }
+        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] runComposeEdit: mode=\(mode) to=\(to.count) cc=\(cc.count) requestLen=\(request.count)") }
 
         return try await composeEdit(context, subject ?? "", body ?? "", request)
     }
