@@ -365,12 +365,20 @@ struct DeviceSyncSocketBoundaryTests {
         defer { keys.delete(userId: user) }
         let own = PrivacyKeyStore.Stored(key: PrivacyKey.generate().data, created: 2_000)
         #expect(keys.replace(userId: user, with: own))
+        let logURL = FileManager.default.temporaryDirectory.appendingPathComponent("devicesync_privacy_key_\(UUID().uuidString).log")
+        AppLogStore.fileURLOverride.withLock { $0 = logURL }
+        defer {
+            AppLogStore._resetForTesting()
+            try? FileManager.default.removeItem(at: logURL)
+        }
+        var seen: [PrivacyKeyStore.Stored] = [own]
         try await withConnectedSocket(keys: keys) { sync, server in
             sync.handleMessage(#"{"type":"connected","userId":"\#(user)"}"#)
             #expect(try await privacyKeys(server, atLeast: 1) == [own])
             server.forgetReceived()
 
             let newer = PrivacyKeyStore.Stored(key: PrivacyKey.generate().data, created: 3_000)
+            seen.append(newer)
             sync.handleMessage(try #require(PrivacyKeyExchange.message(newer)))
             #expect(try await privacyKeys(server, atLeast: 1) == [own], "a losing key is answered with the account's own")
             #expect(keys.load(userId: user) == own)
@@ -378,11 +386,20 @@ struct DeviceSyncSocketBoundaryTests {
 
             sync.handleMessage(#"{"type":"privacy_key","key":"not base64!","created":1}"#)
             let older = PrivacyKeyStore.Stored(key: PrivacyKey.generate().data, created: 1_000)
+            seen.append(older)
             sync.handleMessage(try #require(PrivacyKeyExchange.message(older)))
             #expect(keys.load(userId: user) == older, "the winning key is adopted with its own created")
             sync.handleMessage(try #require(PrivacyKeyExchange.message(older)))
             try await Task.sleep(for: .milliseconds(300))
             #expect(server.messages(ofType: "privacy_key").isEmpty, "adopting, an equal key and a malformed message send nothing")
         }
+        // Every exchange step is logged, and no line carries a key, in base64 or hex.
+        let lines = AppLogStore.read(channel: .deviceSync).split(separator: "\n").map(String.init)
+        let steps = ["PRIVACY_KEY answer", "PRIVACY_KEY adopt written=true", "PRIVACY_KEY keep"]
+        let stepsLogged = steps.allSatisfy { step in lines.contains { $0.contains(step) } }
+        #expect(stepsLogged, "\(lines)")
+        let spellings = seen.flatMap { [$0.key.base64EncodedString(), $0.key.map { String(format: "%02x", $0) }.joined()] }
+        let keyLogged = lines.contains { line in spellings.contains { line.contains($0) } }
+        #expect(!keyLogged)
     }
 }

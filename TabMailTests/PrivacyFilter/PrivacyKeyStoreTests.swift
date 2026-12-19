@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Foundation
+import Security
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -11,6 +13,70 @@ import Testing
 struct PrivacyKeyStoreTests {
     static func store() -> PrivacyKeyStore {
         PrivacyKeyStore(service: "ai.tabmail.ios.privacy-key.tests-\(UUID().uuidString)")
+    }
+
+    /// The item's accessibility class and whether it syncs, read from the Keychain.
+    static func attributes(_ store: PrivacyKeyStore, userId: String) -> (accessible: String?, synchronizable: Bool?) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: store.service,
+            kSecAttrAccount as String: userId,
+            kSecAttrAccessGroup as String: PrivacyKeyStore.accessGroup,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let item = result as? [String: Any] else {
+            return (nil, nil)
+        }
+        return (item[kSecAttrAccessible as String] as? String, (item[kSecAttrSynchronizable as String] as? NSNumber)?.boolValue)
+    }
+
+    /// A key stays on this device: readable after the first unlock, never synced, whether it was made here or written
+    /// by `replace` (an added item and an updated one).
+    @Test func theKeyStaysOnThisDevice() throws {
+        let store = Self.store()
+        defer { store.delete(userId: "user-made"); store.delete(userId: "user-adopted") }
+        let thisDeviceOnly = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+        _ = try #require(store.loadOrCreate(userId: "user-made"))
+        let made = Self.attributes(store, userId: "user-made")
+        #expect(made.accessible == thisDeviceOnly)
+        #expect(made.synchronizable == false)
+
+        let older = PrivacyKeyStore.Stored(key: PrivacyKey.generate().data, created: 1_000)
+        #expect(store.replace(userId: "user-adopted", with: older))
+        let added = Self.attributes(store, userId: "user-adopted")
+        #expect(added.accessible == thisDeviceOnly)
+        #expect(added.synchronizable == false)
+        #expect(store.replace(userId: "user-adopted", with: PrivacyKeyStore.Stored(key: PrivacyKey.generate().data, created: 500)))
+        let updated = Self.attributes(store, userId: "user-adopted")
+        #expect(updated.accessible == thisDeviceOnly)
+        #expect(updated.synchronizable == false)
+    }
+
+    /// Callers racing to make a fresh account's key (the first launch after an update: several AI requests at once)
+    /// all get the one key stored.
+    @Test func racingCreatorsAllGetTheStoredKey() throws {
+        let store = Self.store()
+        defer { store.delete(userId: "user-race") }
+        let results = Mutex<[PrivacyKey?]>([])
+        DispatchQueue.concurrentPerform(iterations: 32) { _ in
+            let key = try? store.key(userId: "user-race", creating: true)
+            results.withLock { $0.append(key) }
+        }
+        let stored = try #require(store.load(userId: "user-race")?.privacyKey)
+        let keys = results.withLock { $0 }
+        let allStored = keys.count == 32 && keys.allSatisfy { $0 == stored }
+        #expect(allStored)
+    }
+
+    /// The app's test host runs as the app, not as an extension (so `current()` makes keys there), and every request
+    /// in it uses the process key: it signs nobody in.
+    @Test func theTestHostIsTheAppWithTheProcessKey() throws {
+        #expect(PrivacyKeyStore.isUnitTestHost)
+        #expect(!PrivacyKeyStore.isExtension)
+        #expect(try PrivacyKeyStore.current() == PrivacyKeyStore.processKey)
     }
 
     /// No account, or an account with no key where none may be made (the extension), sends nothing.
