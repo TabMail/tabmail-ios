@@ -172,8 +172,9 @@ branch. Census both when adding a provider.
 > ⚠️ **UPDATE 2026-11-03:** the first bullet's plan-picker quote *"Subscribing now ends the trial"* is
 > history too. Every subscription, Zero included, now starts with its own App Store free trial
 > (ADR-IOS-040 current note), so for a running signup trial the plan-picker banner always reads
-> "Free trial · N days left. Subscribing ends this trial and starts a new 7-day free trial."
-> (`PlanPickerView.trialBannerCopy(for:)`; the 7 is `AccountPlanConfig.subscriptionTrialDays`).
+> "Free trial · N days left. Subscribing resets your free trial." (`PlanPickerView.trialBannerCopy(for:)`;
+> from 2026-11-03, while older 14-day trials ran, until main changed it on 2026-12-19 (users get it with the
+> next App Store release), it said "ends this trial and starts a new 7-day free trial").
 
 - `StoreKitManager.checkTrialEligibility()` and `PlanCard.showsTrialBadge` stay. They gate on
   `product.subscription?.introductoryOffer != nil`, so removing the App Store Connect introductory
