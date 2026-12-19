@@ -34,13 +34,13 @@ extension StoredPrivacyValues {
 
 extension MessageAICache: StoredPrivacyValues {
     var privacyValueTexts: [String?] {
-        [summaryBlurb, summaryTodos, reminderContent, summaryTextMessage, cachedReply, replyTextMessage, replyChangeCommand]
+        [summaryBlurb, summaryTodos, reminderContent, summaryTextMessage, suggestion?.body, suggestion?.textMessage, suggestion?.changeCommand]
     }
 }
 
 extension MessageHeader: StoredPrivacyValues {
     var privacyValueTexts: [String?] {
-        [summaryBlurb, summaryTodos, reminderContent, summaryTextMessage, cachedReply, replyTextMessage, replyChangeCommand]
+        [summaryBlurb, summaryTodos, reminderContent, summaryTextMessage, suggestion?.body, suggestion?.textMessage, suggestion?.changeCommand]
     }
 }
 

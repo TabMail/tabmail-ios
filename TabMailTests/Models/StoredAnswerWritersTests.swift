@@ -142,6 +142,9 @@ struct StoredAnswerWritersTests {
     @Test("A reply stored after a summary keeps the summary's entries, on the header and the cache")
     func replyKeepsTheSummarysEntries() async throws {
         let db = try TestDatabase.make()
+        // The header's account and folder rows (its foreign keys).
+        try TestDatabase.insertAccount(db)
+        try TestDatabase.insertFolder(db)
         let header = {
             var header = Self.header()
             header.summaryBlurb = "Your code is [CODE_k3m9q2x7wd]."
