@@ -73,7 +73,14 @@ struct PrivacyExchange: Sendable {
     /// Filters a request's texts, every one in a single filter call so that a value cued in one is hidden in all,
     /// with this exchange's scan-only texts as further cue sources.
     func filter(texts: [String]) throws -> (texts: [String], sent: Sent) {
-        let filtered = try filtered(texts: texts)
+        try filter(texts: texts.map(PrivacyRequestText.fresh))
+    }
+
+    /// `filter(texts:)` with each text marked fresh or encoded: an encoded text's vouched tokens go out as written and
+    /// are carried, so the answer restores them (`PrivacyRequestText`).
+    func filter(texts: [PrivacyRequestText]) throws -> (texts: [String], sent: Sent) {
+        let filtered = try engine.filter.filter(texts: texts.map(\.text), entries: texts.map(\.values), scanOnly: scanOnly,
+                                                context: context)
         return (filtered.texts, try sent(carrying: Set(filtered.written)))
     }
 
@@ -106,10 +113,17 @@ struct PrivacyExchange: Sendable {
     /// non-string values untouched, all messages in one filter call.
     func filter<Value>(messages: [[String: Value]], string: (Value) -> String?, value: (String) -> Value) throws
         -> (messages: [[String: Value]], sent: Sent) {
-        var slots: [(message: Int, key: String, text: String)] = []
+        try filter(messages: messages, text: { string($0).map(PrivacyRequestText.fresh) }, value: value)
+    }
+
+    /// `filter(messages:string:value:)` with each string variable marked fresh or encoded by `text`; every variable
+    /// `text` gives a text is written back with `value` of its filtered text.
+    func filter<Value>(messages: [[String: Value]], text: (Value) -> PrivacyRequestText?, value: (String) -> Value) throws
+        -> (messages: [[String: Value]], sent: Sent) {
+        var slots: [(message: Int, key: String, text: PrivacyRequestText)] = []
         for (index, variables) in messages.enumerated() {
             for key in variables.keys.sorted() where !PrivacyRequestFields.structural.contains(key) {
-                if let text = variables[key].flatMap(string) { slots.append((index, key, text)) }
+                if let text = variables[key].flatMap(text) { slots.append((index, key, text)) }
             }
         }
         let (texts, sent) = try filter(texts: slots.map(\.text))

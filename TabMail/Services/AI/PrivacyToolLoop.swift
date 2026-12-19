@@ -192,8 +192,8 @@ final class PrivacyToolLoop: Sendable {
                 text = filtered
             case .json(let tree, _):
                 text = String(decoding: try JSONSerialization.data(withJSONObject: tree, options: [.sortedKeys]), as: UTF8.self)
-            case .pieces:
-                preconditionFailure("a filtered part holds no pieces")
+            case .pieces, .encoded:
+                preconditionFailure("a filtered part is a text or JSON part")
             }
             let message = messages[slot.message]
             if let key = slot.key {

@@ -64,10 +64,12 @@ struct PrivacyRequestFilter {
         return form == value ? nil : form
     }
 
-    func filter(texts: [String], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> Filtered {
+    /// `entries` are each text's own entries, by position (an encoded text, `PrivacyRequestText`); a text past its end,
+    /// or with none, is fresh.
+    func filter(texts: [String], entries: [PrivacyValues] = [], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> Filtered {
         // Detection reads no map, so it runs before the context is locked. Everything after it (the placeholders, the
         // search and the rewrite) runs under the lock, so a caller stays off the main actor.
-        let prepared = prepare(texts: texts, scanOnly: scanOnly)
+        let prepared = prepare(texts: texts, scanned: scanned(scanOnly), entries: entries)
         return try context.transaction { map in try rewrite(prepared, map: &map, key: context.key).filtered }
     }
 
@@ -81,6 +83,12 @@ struct PrivacyRequestFilter {
         let extents: [[Range<Int>]]
         let placeholders: [[Range<Int>]]
         let scanned: [PrivacyDetection]
+        /// Each sent text's own entries, by position; a text past the end has none (fresh).
+        var entries: [PrivacyValues] = []
+
+        func entries(at position: Int) -> PrivacyValues {
+            position < entries.count ? entries[position] : .empty
+        }
     }
 
     func prepare(texts: [String], scanOnly: [String]) -> Prepared {
@@ -93,12 +101,13 @@ struct PrivacyRequestFilter {
     }
 
     /// `prepare` with the scan-only texts' detections already read (a text read once serves two prepares).
-    func prepare(texts: [String], scanned: [PrivacyDetection]) -> Prepared {
+    func prepare(texts: [String], scanned: [PrivacyDetection], entries: [PrivacyValues] = []) -> Prepared {
         let sent = texts.map { PrivacyTextDeletion.delete(from: $0, config: config.deletion) }
         let views = sent.map { PrivacyReadingView(sentText: $0, readThrough: config.detection.readThroughRanges) }
         let detected = zip(views, sent).map { detector.detect(in: $0, sentText: $1) }
         return Prepared(texts: texts, sent: sent, views: views, detections: detected.map(\.detections),
-                        extents: detected.map(\.linkExtents), placeholders: detected.map(\.placeholders), scanned: scanned)
+                        extents: detected.map(\.linkExtents), placeholders: detected.map(\.placeholders), scanned: scanned,
+                        entries: entries)
     }
 
     /// Both passes over prepared texts against `map`, which gains the placeholders the sent texts carry: the filtered
@@ -139,11 +148,45 @@ struct PrivacyRequestFilter {
             return issued
         }
 
+        // The tokens of `sent` whose kind and id are in `entries`, each with its value in the context: under the id this
+        // scope's key gives it, and when the token's id or site differs, also as an alias the restore fills. An id that
+        // already stands for another value fails the call closed. Tokens with no entry are left to the literal rule.
+        func vouched(in sent: String, entries: PrivacyValues) throws -> [(span: Range<Int>, placeholder: PrivacyPlaceholder)] {
+            guard !entries.isEmpty else { return [] }
+            struct Key: Hashable { let kind: String; let id: String }
+            var byKey: [Key: String] = [:]
+            for entry in entries.entries { byKey[Key(kind: entry.kind, id: entry.id)] = entry.value }
+            var found: [(span: Range<Int>, placeholder: PrivacyPlaceholder)] = []
+            for token in detector.patterns.tokens(in: sent) {
+                let written = token.placeholder
+                guard let value = byKey[Key(kind: written.kind, id: written.id)], !value.isEmpty else { continue }
+                let current = try placeholder(PrivacyDetection(kind: written.kind, span: token.range, evidence: token.range,
+                                                               original: value, site: written.site, spread: value))
+                if current != written {
+                    let units = Array(value.utf16)
+                    if let held = map.aliases.first(where: { $0.key.id == written.id })?.value {
+                        guard held == units else { throw PrivacyFilterError.idCollision }
+                    } else if written.id != current.id {
+                        guard map.ids.insert(written.id).inserted else { throw PrivacyFilterError.idCollision }
+                    }
+                    map.aliases[written] = units
+                }
+                found.append((token.range, written))
+            }
+            return found
+        }
+
         // First pass: every text, the scan-only ones included, gives its originals to the call. The values the search
         // is built from are held to the bound before it is built, so the search's size has a limit even when the call's
         // texts do not; the transaction checks the bound on every entry of the map the call keeps, once its unsent
         // originals are dropped (a link the second pass hides adds an entry).
         for detection in prepared.detections.joined() + prepared.scanned { _ = try placeholder(detection) }
+        // An encoded text's tokens that its own entries vouch for: each is sent as written and carried, and its value
+        // joins the context like a detection's, so a bare repeat anywhere in the request is hidden too.
+        var encodedTokens: [[(span: Range<Int>, placeholder: PrivacyPlaceholder)]] = []
+        for position in prepared.sent.indices {
+            encodedTokens.append(try vouched(in: prepared.sent[position], entries: prepared.entries(at: position)))
+        }
         try checkWorkingMap(searched: searchedValues(in: map).count, bytes: map.bytes)
         let searched = Self.withJSONForms(searchedValues(in: map))
         let values = searched.map(\.key), holders = searched.map(\.value)
@@ -162,7 +205,14 @@ struct PrivacyRequestFilter {
             // Sent units a replacement already takes, so each overlap test costs its own span only.
             var taken = [Bool](repeating: false, count: units.count)
             var replacements: [(span: Range<Int>, placeholder: PrivacyPlaceholder)] = []
+            // A vouched token stands as itself; nothing inside it is detected, searched or made a literal.
+            var inToken = [Bool](repeating: false, count: units.count)
+            for token in encodedTokens[position] {
+                for unit in token.span { taken[unit] = true; inToken[unit] = true }
+                replacements.append(token)
+            }
             for detection in prepared.detections[position] {
+                guard !detection.span.contains(where: { inToken[$0] }) else { continue }
                 for unit in detection.span { taken[unit] = true }
                 replacements.append((detection.span, try placeholder(detection)))
             }

@@ -72,6 +72,7 @@ struct PrivacyToolRoundTests {
         case .text(let text): return ["text": text]
         case .pieces(let pieces): return ["pieces": pieces.map(spelled)]
         case .json(let tree, let structural): return ["json": spelledTree(tree), "structural": structural.sorted()]
+        case .encoded(let encoded): return ["encoded": encoded.text]
         }
     }
 

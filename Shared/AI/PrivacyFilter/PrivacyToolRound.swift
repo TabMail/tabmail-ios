@@ -95,7 +95,7 @@ final class PrivacyToolRound: Sendable {
                 return .pieces(split)
             case .json(let tree, let structural):
                 return .json(try splitting(tree, pieces: pieces, found: &found), structural: structural)
-            case .pieces:
+            case .pieces, .encoded:
                 preconditionFailure("a tool output is a text or JSON part")
             }
         }

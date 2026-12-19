@@ -72,3 +72,61 @@ struct PrivacyEncodedText: Equatable, Sendable {
     let text: String
     let values: PrivacyValues
 }
+
+/// A text a request sends, marked with where it came from (D13 section 1, literals and provenance). In an encoded text
+/// a token whose kind and id are in its own entries is a hidden value: sent as written, carried, and restored in the
+/// answer; its value also joins the request's context, so a bare repeat elsewhere in the request is hidden too. Every
+/// other token, and every token in a fresh text, is a literal. Fresh is everything not read from stored or synced AI
+/// text: mail, web pages, tool output built from mail, what the user types.
+enum PrivacyRequestText: Sendable {
+    case fresh(String)
+    case encoded(PrivacyEncodedText)
+
+    var text: String {
+        switch self {
+        case .fresh(let text): return text
+        case .encoded(let encoded): return encoded.text
+        }
+    }
+
+    /// The entries the text vouches for: none for a fresh text.
+    var values: PrivacyValues {
+        switch self {
+        case .fresh: return .empty
+        case .encoded(let encoded): return encoded.values
+        }
+    }
+}
+
+/// Stored AI text read back for a person or an action: the one decode every reader of stored AI text goes through.
+enum PrivacyStoredText {
+    /// `text` for showing, for comparing with what was shown, or for acting on: each token whose kind and id have an
+    /// entry in `values` becomes that entry's value (any id letter case; a link token's site goes with it), and a token
+    /// with no entry stays exactly as written. One pass, so a value that holds a token is never decoded again. With no
+    /// readable bundled config the text is returned as it is: its tokens show, nothing leaks.
+    static func decode(_ text: String, values: PrivacyValues) -> String {
+        guard !values.isEmpty, let patterns else { return text }
+        return decode(text, values: values, patterns: patterns)
+    }
+
+    static func decode(_ text: String, values: PrivacyValues, patterns: PrivacyPlaceholderPatterns) -> String {
+        struct Key: Hashable { let kind: String; let id: String }
+        var byKey: [Key: String] = [:]
+        for entry in values.entries { byKey[Key(kind: entry.kind, id: entry.id)] = entry.value }
+        let units = Array(text.utf16)
+        var out: [UInt16] = []
+        var cursor = 0
+        for token in patterns.tokens(in: text) {
+            guard let value = byKey[Key(kind: token.placeholder.kind, id: token.placeholder.id)] else { continue }
+            out += units[cursor..<token.range.lowerBound]
+            out += value.utf16
+            cursor = token.range.upperBound
+        }
+        guard cursor > 0 else { return text }
+        out += units[cursor...]
+        return String(decoding: out, as: UTF16.self)
+    }
+
+    /// The bundled config's token patterns, read once.
+    private static let patterns: PrivacyPlaceholderPatterns? = try? PrivacyExchange.Engine.bundled.get().restore.check.patterns
+}

@@ -18,6 +18,10 @@ final class PrivacyFilterContext: Sendable {
         /// Every id the scope issued. A new original whose id is already here is a different value under the same id:
         /// the call fails closed (`idCollision`).
         var ids: Set<String> = []
+        /// A stored text's token whose id is not the one this scope's key gives its value (an id made under another key
+        /// before the devices converged, or a site spelled otherwise), to that value: restore fills it, and its id is
+        /// in `ids`, so no other value can take it.
+        var aliases: [PrivacyPlaceholder: [UInt16]] = [:]
         /// UTF-8 bytes of the spread values the occurrence search is built from (`PrivacyRequestFilter.searchedAgain`),
         /// for the bound: the memory and time of the search follow them. Originals and links are not counted; the
         /// entry bound limits those.

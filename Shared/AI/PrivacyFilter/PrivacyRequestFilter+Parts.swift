@@ -14,15 +14,25 @@ extension PrivacyRequestFilter {
         case json(Any, structural: Set<String>)
         /// A text assembled from its pieces in order: what is sent is the filtered text.
         case pieces([Piece])
+        /// Stored or synced AI text with its own entries (`PrivacyRequestText.encoded`): filtered as a text, its vouched
+        /// tokens sent as written and carried. Filtered, it is a `.text` part.
+        case encoded(PrivacyEncodedText)
 
         /// The texts the part holds once its pieces are assembled: a text part's text, or a JSON part's string values
         /// in `PrivacyJSONValues` order.
         var strings: [String] {
             switch self {
             case .text(let text): return [text]
+            case .encoded(let encoded): return [encoded.text]
             case .json(let tree, let structural): return PrivacyJSONValues.strings(in: tree, structural: structural)
             case .pieces: preconditionFailure("a part's pieces are assembled before its texts are read")
             }
+        }
+
+        /// The entries of each of `strings`, in order: an encoded part's own, none for any other.
+        var entries: [PrivacyValues] {
+            if case .encoded(let encoded) = self { return [encoded.values] }
+            return strings.map { _ in .empty }
         }
     }
 
@@ -79,7 +89,7 @@ extension PrivacyRequestFilter {
         // value under a structural key is assembled plainly and never read, as no structural value is.
         let groups = parts.flatMap { part -> [PieceGroup] in
             switch part {
-            case .text: return []
+            case .text, .encoded: return []
             case .json(let tree, let structural): return Self.pieceGroups(in: tree, structural: structural, under: false)
             case .pieces(let pieces): return [PieceGroup(pieces: pieces, read: true)]
             }
@@ -91,6 +101,7 @@ extension PrivacyRequestFilter {
         for part in parts {
             switch part {
             case .text(let text): others.append(text)
+            case .encoded(let encoded): others.append(encoded.text)
             case .json(let tree, let structural): others += PrivacyJSONValues.strings(in: tree, structural: structural)
             case .pieces: break
             }
@@ -115,7 +126,8 @@ extension PrivacyRequestFilter {
                 preconditionFailure("a call whose read pieces are all texts resolves nothing against the map")
             }
             let resolved = Self.assembling(parts, from: assembled)
-            let prepared = prepare(texts: Array(resolved.map(\.strings).joined()), scanned: callerScanned)
+            let prepared = prepare(texts: Array(resolved.map(\.strings).joined()), scanned: callerScanned,
+                                   entries: Array(resolved.map(\.entries).joined()))
             let filtered = try context.transaction { map in
                 try rewrite(prepared, map: &map, sentBefore: sentBefore, key: context.key).filtered
             }
@@ -158,8 +170,10 @@ extension PrivacyRequestFilter {
                     return (text ?? replacement, nil, text == nil)
                 }
             }
-            let texts = Array(Self.assembling(parts, from: assembled).map(\.strings).joined())
-            let prepared = prepare(texts: texts, scanned: callerScanned + sourceScanned + uncutScanned)
+            let assembledParts = Self.assembling(parts, from: assembled)
+            let texts = Array(assembledParts.map(\.strings).joined())
+            let prepared = prepare(texts: texts, scanned: callerScanned + sourceScanned + uncutScanned,
+                                   entries: Array(assembledParts.map(\.entries).joined()))
             let filtered = try rewrite(prepared, map: &map, sentBefore: sentBefore, key: context.key).filtered
             return (assembled, cuts, withheld, filtered)
         }
@@ -228,7 +242,7 @@ extension PrivacyRequestFilter {
             let written = Array(filtered.texts[start..<(start + count)])
             start += count
             switch part {
-            case .text, .pieces: rebuilt.append(.text(written[0]))
+            case .text, .pieces, .encoded: rebuilt.append(.text(written[0]))
             case .json(let tree, let structural):
                 rebuilt.append(.json(PrivacyJSONValues.replacing(in: tree, structural: structural, with: written),
                                      structural: structural))
@@ -244,7 +258,7 @@ extension PrivacyRequestFilter {
         func joined(_ count: Int) -> String { (0..<count).compactMap { _ in next.next() }.joined() }
         return parts.map { part -> Part in
             switch part {
-            case .text: return part
+            case .text, .encoded: return part
             case .json(let tree, let structural):
                 return .json(replacingPieces(in: tree) { joined($0.pieces.count) }, structural: structural)
             case .pieces(let pieces): return .text(joined(pieces.count))
@@ -309,8 +323,8 @@ extension PrivacyRequestFilter {
                 return text
             case .json(let tree, _):
                 return String(decoding: try JSONSerialization.data(withJSONObject: tree, options: [.sortedKeys]), as: UTF8.self)
-            case .pieces:
-                preconditionFailure("a filtered part holds no pieces")
+            case .pieces, .encoded:
+                preconditionFailure("a filtered part is a text or JSON part")
             }
         }
         return (outputs, result.filtered)

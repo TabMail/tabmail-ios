@@ -31,6 +31,9 @@ struct PrivacyRestore {
             for (original, placeholder) in map.byOriginal where placeholders.contains(placeholder) {
                 originals[placeholder] = String(decoding: original, as: UTF16.self)
             }
+            for (placeholder, value) in map.aliases where placeholders.contains(placeholder) {
+                originals[placeholder] = String(decoding: value, as: UTF16.self)
+            }
             guard originals.count == placeholders.count else { throw PrivacyFilterError.unresolvedAnswer }
             self.placeholders = Array(placeholders)
             issuedIds = map.ids
