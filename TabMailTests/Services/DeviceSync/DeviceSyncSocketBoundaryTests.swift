@@ -297,7 +297,7 @@ struct DeviceSyncSocketBoundaryTests {
         if let failure { throw failure }
     }
 
-    // MARK: - privacy_key (D13 section 3)
+    // MARK: - privacy_key
 
     /// A connected socket on a fresh loopback server, with `keys` as the service's key store; `body` runs with it,
     /// and everything is torn down after.

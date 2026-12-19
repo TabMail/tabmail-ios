@@ -151,7 +151,7 @@ enum NSEStagingDB {
         }
     }
 
-    /// Add `nse_processed_message.privacyValues` (the staged AI texts' hidden-value entries, D13)
+    /// Add `nse_processed_message.privacyValues` (the staged AI texts' hidden-value entries)
     /// when the column is missing, so an upgraded file has it even when the extension runs before
     /// the app's first launch after the update. Same shape and reasoning as
     /// `ensureObservedUidValidityColumn`.

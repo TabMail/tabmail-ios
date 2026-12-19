@@ -5,7 +5,7 @@
 import CryptoKit
 import Foundation
 
-/// Device Sync's `privacy_key` message (D13 section 3): every device of an account ends on the account's oldest key.
+/// Device Sync's `privacy_key` message: every device of an account ends on the account's oldest key.
 /// Each device sends its key when it connects. The earlier `created` wins, and equal times fall to the smaller SHA-256
 /// of the key's 32 bytes. A device that holds no key adopts the one it receives; a device that receives a losing key
 /// answers once with its own; a device that adopts sends nothing back and keeps the winner's `created`, so the exchange

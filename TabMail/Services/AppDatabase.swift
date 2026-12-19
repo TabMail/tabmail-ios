@@ -686,7 +686,7 @@ final class AppDatabase: Sendable {
                     // from the extension too, like `providerDate`).
                     "summaryTextMessage TEXT",
                     // v9 (2026-12-18): the staged AI texts' hidden-value entries
-                    // (`privacyValues`, D13), staged with the summary
+                    // (`privacyValues`), staged with the summary
                     // (`NSEStagingDB.ensurePrivacyValuesColumn` adds it from the
                     // extension too).
                     "privacyValues TEXT",
@@ -4877,7 +4877,7 @@ final class AppDatabase: Sendable {
                 """)
         }
 
-        // Privacy filter, encoded storage (D13 section 7, approved with its measured checks): each
+        // Privacy filter, encoded storage (ADR-IOS-123; its read and write costs are measured): each
         // row that holds stored AI text keeps the entries for the hidden-value tokens in its texts,
         // as a JSON array `[{kind, id, value}]`, beside them (`PrivacyValues`). The writers keep it
         // to the tokens their texts hold after each write; the readers decode with it

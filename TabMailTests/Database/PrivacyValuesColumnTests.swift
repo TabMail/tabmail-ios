@@ -7,7 +7,7 @@ import GRDB
 import Testing
 @testable import TabMail
 
-/// The hidden-value entries' columns (v121, D13 section 7): every table that holds stored AI text has `privacyValues`,
+/// The hidden-value entries' columns (v121): every table that holds stored AI text has `privacyValues`,
 /// an older database gains it with its rows untouched, and the extension's staging file gains it when the extension
 /// opens it.
 @Suite("privacyValues columns")
@@ -86,7 +86,7 @@ struct PrivacyValuesColumnTests {
         #expect(moved.sessionId == "s2")
     }
 
-    @Test("A staged row's entries reach the header the merge builds; a row staged without them reads nil")
+    @Test("A staged row's entries reach the header it converts to (toMessageHeader); a row staged without them reads nil")
     func stagedEntriesReachTheHeader() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

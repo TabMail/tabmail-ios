@@ -103,7 +103,7 @@ struct PrivacyEncodedText: Equatable, Sendable {
     let values: PrivacyValues
 }
 
-/// A text a request sends, marked with where it came from (D13 section 1, literals and provenance). In an encoded text
+/// A text a request sends, marked with where it came from (literals and provenance). In an encoded text
 /// a token whose kind and id are in its own entries is a hidden value: sent as written, carried, and restored in the
 /// answer; its value also joins the request's context, so a bare repeat elsewhere in the request is hidden too. Every
 /// other token, and every token in a fresh text, is a literal. Fresh is everything not read from stored or synced AI

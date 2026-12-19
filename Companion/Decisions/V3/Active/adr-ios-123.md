@@ -108,3 +108,23 @@ Trade-off: a 13 to 19 digit reference number that happens to pass the checksum (
 restored in the answer. So are neighbouring numbers that join across a short gap: two phone numbers in a signature
 (`604.555.0199 | 604.555.0123`) give several chains to check, and roughly two times in five one passes, and then
 they are hidden. The shared vectors hold the cases, the table rows included.
+
+**Amendment (2026-12-19) — keyed ids and stored entries.** A placeholder's tag is no longer drawn at random: its id is
+the value's keyed id, an HMAC-SHA-256 of the kind and value under the account's privacy key, written in the config's
+`id` alphabet and length (the shared vectors' `keyedIds` pin the bits). So one value keeps one id across requests,
+devices and apps, and the "tag alphabet" above now means that id alphabet.
+- **The key** is 32 random bytes per TabMail account, in the Keychain group the app and the notification extension
+  share (this device only, readable after first unlock, never synced through iCloud). The app makes it on first use;
+  the extension only reads it, and with none it sends no AI request (`noKey`). Device Sync's `privacy_key` message
+  shares it between the account's devices on the authenticated relay (ADR-021): every device ends on the oldest key,
+  ties going to the smaller SHA-256. Demo mode, signed in or not, uses a random key for the process that is never
+  stored or synced.
+- **Stored AI text keeps its ids**, with its own entries (`[{kind, id, value}]`) beside it: nullable `privacyValues`
+  columns on `messageAICache`, `messageHeader`, `chatTurn` and `chatHistory` (v121, no index, no backfill), and the
+  extension's staging table. A text read back from storage with its entries is an encoded text: a token whose kind and
+  id have an entry is sent as it is; any other token-shaped string, in it or in fresh text, is a literal and is hidden
+  as `TEXT`. One helper decodes stored text for a screen or an action (`PrivacyStoredText.decode`). The earlier stored
+  list of hidden values and its seeding are removed.
+
+Trade-off: anyone holding the key and a guessed value can compute its id, so the key is kept like a credential and never
+logged; the per-account key keeps two accounts' ids unrelated.
