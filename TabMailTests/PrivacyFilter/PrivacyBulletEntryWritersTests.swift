@@ -192,9 +192,10 @@ struct PrivacyBulletEntryWritersTests {
     @Test("An action patch matches each line as a person reads it: a DEL or a duplicate ADD naming the value by its id finds the rule holding it written out, and the other way round")
     func actionPatchMatchesDecodedLines() {
         let values = PrivacyValues([Self.gate])
-        let plain = "\(Self.actionHeader)\n- Gate code 731904\n- Newsletters"
-        let encoded = "\(Self.actionHeader)\n- Gate code [CODE_k3m9q2x7wd]\n- Newsletters"
-        let rest = "\(Self.actionHeader)\n- Newsletters"
+        // Stored rules end in a period (PatchApplierUtils.normalizeContent).
+        let plain = "\(Self.actionHeader)\n- Gate code 731904.\n- Newsletters."
+        let encoded = "\(Self.actionHeader)\n- Gate code [CODE_k3m9q2x7wd].\n- Newsletters."
+        let rest = "\(Self.actionHeader)\n- Newsletters."
         #expect(ActionPatchApplier.applyActionPatch(content: plain, patchText: "DEL\ndelete\nGate code [CODE_k3m9q2x7wd]", values: values) == rest)
         #expect(ActionPatchApplier.applyActionPatch(content: encoded, patchText: "DEL\ndelete\nGate code 731904", values: values) == rest)
         #expect(ActionPatchApplier.applyActionPatch(content: plain, patchText: "DEL\ndelete\nGate code [CODE_k3m9q2x7wd]") == nil,
@@ -202,7 +203,7 @@ struct PrivacyBulletEntryWritersTests {
         #expect(ActionPatchApplier.applyActionPatch(content: plain, patchText: "ADD\ndelete\nGate code [CODE_k3m9q2x7wd]", values: values) == plain,
                 "a duplicate ADD by id adds nothing")
         #expect(ActionPatchApplier.applyActionPatch(content: encoded, patchText: "DEL\ndelete\nNewsletters", values: values)
-                == "\(Self.actionHeader)\n- Gate code [CODE_k3m9q2x7wd]", "every other line stays as stored")
+                == "\(Self.actionHeader)\n- Gate code [CODE_k3m9q2x7wd].", "every other line stays as stored")
     }
 
     @Test("The rule compaction removes a rule stored with its value written out when the model names the value by its id")

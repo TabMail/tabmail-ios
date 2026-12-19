@@ -720,9 +720,11 @@ struct AITextMessageCallerTests {
             defer { backend.close(); fixture.close() }
             let service = AIService(backendClient: BackendClient(llmSession: backend.http.session), peerProbe: Self.peerWithEntries)
 
+            // Each job adopts its own field: the summary job the summary, the reply job the reply.
+            let summaryRetry = await runJob(.summary, fixture, service)
             let retry = await runJob(.reply, fixture, service)
 
-            #expect(!retry)
+            #expect(!summaryRetry && !retry)
             #expect(backend.prompts.isEmpty, "control: no model call, the peer's results are stored")
             let row = try fixture.row()
             #expect(row?.summaryBlurb == "Gate code [CODE_k3m9q2x7wd].", "the row keeps the id")

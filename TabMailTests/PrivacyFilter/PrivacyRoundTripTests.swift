@@ -325,7 +325,7 @@ struct PrivacyRoundTripCallerTests {
     }
 
     // Rules are one per line, so a value spanning lines (a private key) cannot be one rule; its row is left out here.
-    @Test("The rule compaction stores the exact value in the rule it writes", arguments: RoundTripKind.singleLine)
+    @Test("The rule compaction stores the value as its id with its entry, and the rule reads as the exact value", arguments: RoundTripKind.singleLine)
     func ruleCompaction(kind: RoundTripKind) async throws {
         let key = "device_sync_auto_enabled"
         let savedSync = UserDefaults.standard.object(forKey: key)
@@ -338,16 +338,19 @@ struct PrivacyRoundTripCallerTests {
         let http = Caller.echoing { p in ["assistant": #"{"patch": "ADD\ndelete\n\#(tag) merged \#(p)", "reason": "merged"}"#] }
         defer { http.close() }
         let result = await withAIOn { await Caller.service(http).compactActionRulesNow() }
-        let rules = UserDefaults.standard.string(forKey: UserDefaultsBulletStore.renderedKeys[.action] ?? "") ?? ""
+        let rules = PromptStore.storedSnapshot(.action)
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
         guard case .applied = result else {
             Issue.record("not applied: \(result)")
             return
         }
         kind.expectHidden(PrivacyRoundTripTests.bodies(http))
-        let line = rules.components(separatedBy: "\n").first { $0.contains("\(tag) merged") }
-        // The store writes each rule as a bullet ending in a period.
-        #expect(line == "- \(tag) merged \(kind.original).", "the rule holds the exact value")
+        let line = rules.text.components(separatedBy: "\n").first { $0.contains("\(tag) merged") } ?? ""
+        // Stored AI text: the rule keeps the id, never the value; its entry decodes it. The store writes each rule as a
+        // bullet ending in a period.
+        #expect(line.hasPrefix("- \(tag) merged [\(kind.kind)_"), "the rule holds the id: \(line)")
+        #expect(!line.contains(kind.original), "the stored rule holds no value")
+        #expect(PrivacyStoredText.decode(line, values: rules.values) == "- \(tag) merged \(kind.original).", "the rule reads as the exact value")
     }
 
     @Test("The summary job stores the value as its id with the entry beside it, on the header and the cache")
