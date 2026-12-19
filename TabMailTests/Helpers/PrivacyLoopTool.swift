@@ -15,7 +15,8 @@ final class LoopTool: AgentTool, Sendable {
 
     /// `name`: a production tool's name for a case that needs that tool's filter rules (the caller puts the tool back).
     init(name: String? = nil, _ body: @escaping @Sendable ([String: JSONValue], ToolInvocation) async throws -> String) {
-        self.name = name ?? "test_privacy_loop_tool_\(UUID().uuidString.prefix(8))"
+        // Letters only: a name mixing letters and digits is a random-looking id the filter hides in a tool result.
+        self.name = name ?? "test_privacy_loop_tool_" + String(UUID().uuidString.lowercased().filter(\.isLetter).prefix(8))
         self.body = body
     }
 

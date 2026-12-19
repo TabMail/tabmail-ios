@@ -109,9 +109,12 @@ extension PrivacyLinkDetector {
     // MARK: - Identifiers and addresses
 
     /// Whether `text` holds an identifier: a run of identifier characters at least the mixed minimum long with a
-    /// piece (between the piece separators) holding both an ASCII letter and digit, or a run of hex characters at
-    /// least the hex minimum long holding a digit. A slug of words and numbers (`top-10-tips`) is not one.
+    /// piece (between the piece separators) holding both an ASCII letter and digit, a run of hex characters at
+    /// least the hex minimum long holding a digit, or a run the random-value rule hides (`cus_NffrFeUfNVHib`). A slug
+    /// of words and numbers (`top-10-tips`) is not one. Every caller (a link part, a host label, the site, the mailto
+    /// `+` tag, a label word's spread) takes all three tests, so the third only ever hides more.
     func holdsIdentifier(_ text: String) -> Bool {
+        if randoms.holdsRandomValue(text) { return true }
         let units = Array(text.utf16)
         var length = 0, hasMixedPiece = false, pieceDigit = false, pieceLetter = false
         for unit in units + [0] {

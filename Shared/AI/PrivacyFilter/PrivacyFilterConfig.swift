@@ -132,6 +132,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let credential: Credential
         let recovery: Recovery
         let card: Card
+        let random: Random
     }
 
     /// Credentials found by their shape, with no label: prefixed keys, JSON web tokens, private key blocks and
@@ -214,6 +215,34 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         let groupDigitsMinimum: Int
         let digitsMinimum: Int
         let digitsMaximum: Int
+    }
+
+    /// Random-looking values (ids, keys, references), hidden with no cue (`PrivacyRandomDetector`): a run of ASCII letters
+    /// and digits joined by separators, long with a scrambled piece, or holding a listed prefix.
+    struct Random: Decodable, Equatable {
+        let kind: String
+        /// The letters and digits of a run, written out (ASCII), so no app reads a wider notion of either.
+        let letters: String
+        let digits: String
+        /// What joins two pieces of a run.
+        let separators: String
+        /// The character a run may end in, at most `paddingMaximum` times (`=`).
+        let padding: String
+        let paddingMaximum: Int
+        /// A run of at least this many letters and digits (separators and padding never count) is hidden when one of its
+        /// pieces is scrambled.
+        let minimumRun: Int
+        /// A scrambled piece, and a prefixed id's body, hold at least this many letters and digits.
+        let minimumPiece: Int
+        /// A scrambled piece changes between letter and digit at least this many times.
+        let minimumSwitches: Int
+        /// Listed prefixes (lower case): a piece that is exactly one, then one `prefixJoiner` and a body piece, is hidden.
+        let prefixes: [String]
+        let prefixJoiner: String
+        /// The characters of an address's local part and of its domain labels, for the addresses this rule never reads
+        /// into. Neither holds `@`: the address search runs outward from each `@`.
+        let addressLocalPart: String
+        let addressDomain: String
     }
 
     /// One-time codes: a run of digits, or of upper-case letters and digits, near a code cue.
@@ -440,6 +469,27 @@ struct PrivacyFilterConfig: Decodable, Equatable {
         return codeAndPasswordProblem
     }
 
+    /// The first problem with the random-value fields, or nil.
+    private var randomProblem: String? {
+        let random = detection.random, code = detection.code, password = detection.password, card = detection.card
+        if !kinds.contains(random.kind) || [siteKind, literalKind, code.kind, password.kind, card.kind].contains(random.kind) { return "detection kinds" }
+        if random.minimumRun < 1 || random.minimumPiece < 1 || random.minimumSwitches < 1 || random.paddingMaximum < 0 { return "random lengths" }
+        // Every set is ASCII, read one UTF-16 unit per character; an empty one would silently turn its rule off.
+        let sets = [random.letters, random.digits, random.separators, random.padding, random.prefixJoiner,
+                    random.addressLocalPart, random.addressDomain]
+        if sets.contains(where: { $0.isEmpty || $0.unicodeScalars.contains { !$0.isASCII } }) { return "random characters" }
+        // A run's letters, digits, separators and padding are told apart, or a run could not be read.
+        let letters = Set(random.letters), digits = Set(random.digits), separators = Set(random.separators), padding = Set(random.padding)
+        if random.padding.count != 1 || random.prefixJoiner.count != 1 || !random.prefixJoiner.allSatisfy(separators.contains)
+            || !letters.isDisjoint(with: digits) || !(letters.union(digits)).isDisjoint(with: separators.union(padding))
+            || !separators.isDisjoint(with: padding) { return "random characters" }
+        // The address search runs outward from each `@`, so neither part may hold one; a domain label holds no dot.
+        if (random.addressLocalPart + random.addressDomain).contains("@") || random.addressDomain.contains(".") { return "random characters" }
+        // Prefixes are compared exactly, made of the lower-case letters; an empty list would silently turn the prefix test off.
+        if random.prefixes.isEmpty || random.prefixes.contains(where: { $0.isEmpty || !$0.allSatisfy { letters.contains($0) && $0.isLowercase } }) { return "random prefixes" }
+        return nil
+    }
+
     /// The first problem with the code, password and overlap fields, or nil.
     private var codeAndPasswordProblem: String? {
         let code = detection.code, password = detection.password, card = detection.card
@@ -454,6 +504,7 @@ struct PrivacyFilterConfig: Decodable, Equatable {
             || !Set(code.digits).isSubset(of: Set("0123456789")) { return "card characters" }
         if card.gapMaximum < 1 || card.groupDigitsMinimum < 1 || card.digitsMinimum < card.groupDigitsMinimum
             || card.digitsMaximum < card.digitsMinimum { return "card lengths" }
+        if let problem = randomProblem { return problem }
         // Read one UTF-16 unit per character; an empty set would silently turn its rule off.
         let unitSets = [detection.lineBreaks, code.pieceCharacters, code.digits, code.upperCaseLetters, code.lowerCaseLetters, code.splitCharacters,
                         code.numberSeparators, code.currencySymbols, password.separators, password.cellBorders, password.trailingPunctuation]

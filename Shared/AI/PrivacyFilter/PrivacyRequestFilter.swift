@@ -93,7 +93,17 @@ struct PrivacyRequestFilter {
 
     /// The detections of scan-only texts, as `prepare` reads them.
     func scanned(_ scanOnly: [String]) -> [PrivacyDetection] {
-        scanOnly.flatMap { detector.detect(inSentText: PrivacyTextDeletion.delete(from: $0, config: config.deletion)) }
+        Self.scanOnly(scanOnly.flatMap { detector.detect(inSentText: PrivacyTextDeletion.delete(from: $0, config: config.deletion)) },
+                      config: config)
+    }
+
+    /// `detections` of a text the request does not send (a scan-only text, a cut or excerpt source), less the
+    /// random-value kind's: that rule needs no cue, so every
+    /// value it would take from scan-only text it finds in the sent text itself, and scanning the rest would only add
+    /// entries toward the context bound (a source full of hashes would refuse its request). A cut or an excerpt never
+    /// splits a run, since a source's runs are protected where it is cut, so no sent fragment of one goes in clear.
+    static func scanOnly(_ detections: [PrivacyDetection], config: PrivacyFilterConfig) -> [PrivacyDetection] {
+        detections.filter { $0.kind != config.detection.random.kind }
     }
 
     /// `prepare` with the scan-only texts' detections already read (a text read once serves two prepares).

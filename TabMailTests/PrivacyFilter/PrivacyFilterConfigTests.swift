@@ -15,7 +15,7 @@ struct PrivacyFilterConfigTests {
 
     @Test func bundledConfigLoads() throws {
         let config = try Self.bundledConfig()
-        #expect(config.kinds == ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "TEXT"])
+        #expect(config.kinds == ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "ID", "TEXT"])
         #expect(config.siteKind == "LINK")
         #expect(config.literalKind == "TEXT")
     }
@@ -124,8 +124,8 @@ struct PrivacyFilterConfigTests {
         ("link characters", #""emailDomainCharacters": ""#, #""emailDomainCharacters": "\uD83D\uDE00"#),
         ("detection ranges", #""candidateEndRanges": [[0, 31], [127, 159]]"#, #""candidateEndRanges": [[0, 31], [127, 159], [65536, 65536]]"#),
         ("detection ranges", #""readThroughRanges": [[173, 173]"#, #""readThroughRanges": [[1, 1], [173, 173]"#),
-        ("overlap order", #""overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "PHONE", "CODE", "ADDRESS"]"#, #""overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "PHONE", "CODE"]"#),
-        ("overlap order", #""overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "PHONE", "CODE", "ADDRESS"]"#, #""overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "PHONE", "CODE", "LINK"]"#),
+        ("overlap order", #""overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "ID", "PHONE", "CODE", "ADDRESS"]"#, #""overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "ID", "PHONE", "CODE"]"#),
+        ("overlap order", #""overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "ID", "PHONE", "CODE", "ADDRESS"]"#, #""overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "ID", "PHONE", "CODE", "LINK"]"#),
         ("detection kinds", #""code": {\#n      "kind": "CODE""#, #""code": {\#n      "kind": "OTP""#),
         ("detection kinds", #""password": {\#n      "kind": "PASSWORD""#, #""password": {\#n      "kind": "LINK""#),
         ("detection kinds", #""password": {\#n      "kind": "PASSWORD""#, #""password": {\#n      "kind": "CODE""#),
@@ -238,6 +238,30 @@ struct PrivacyFilterConfigTests {
         ("credential lengths", #""minimum": 35"#, #""minimum": 2147483648"#),
         ("recovery lengths", #""window": 400"#, #""window": 2147483648"#),
         ("recovery lengths", #""maximum": 32"#, #""maximum": 2147483648"#),
+        ("detection kinds", #""kind": "ID""#, #""kind": "CARD""#),
+        ("random lengths", #""minimumPiece": 8"#, #""minimumPiece": 0"#),
+        ("random lengths", #""paddingMaximum": 2"#, #""paddingMaximum": -1"#),
+        ("random characters", #""padding": "=""#, #""padding": "==""#),
+        ("random characters", #""separators": "-_+/""#, #""separators": "-_+/a""#),
+        ("random characters", #""prefixJoiner": "_""#, #""prefixJoiner": ".""#),
+        ("random characters", #""addressLocalPart": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-""#, #""addressLocalPart": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-@""#),
+        ("random characters", #""addressDomain": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-""#, #""addressDomain": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-.""#),
+        ("random prefixes", #""prefixes": ["cus","#, #""prefixes": ["Cus","#),
+        ("random prefixes", #""prefixes": ["cus", "sub", "pi", "ch", "pm", "in", "evt", "acct", "price", "prod", "seti", "si", "txn", "po"]"#, #""prefixes": []"#),
+        ("detection kinds", #""kind": "ID""#, #""kind": "BANK""#),
+        ("detection kinds", #""kind": "ID""#, #""kind": "LINK""#),
+        ("detection kinds", #""kind": "ID""#, #""kind": "TEXT""#),
+        ("detection kinds", #""kind": "ID""#, #""kind": "CODE""#),
+        ("detection kinds", #""kind": "ID""#, #""kind": "PASSWORD""#),
+        ("random lengths", #""minimumRun": 16"#, #""minimumRun": 0"#),
+        ("random lengths", #""minimumSwitches": 2"#, #""minimumSwitches": 0"#),
+        ("random characters", #""kind": "ID",\#n      "letters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz""#, #""kind": "ID",\#n      "letters": """#),
+        ("random characters", #""digits": "0123456789",\#n      "separators": "-_+/""#, #""digits": "0123456789\#u{0660}",\#n      "separators": "-_+/""#),
+        ("random characters", #""digits": "0123456789",\#n      "separators": "-_+/""#, #""digits": "0123456789a",\#n      "separators": "-_+/""#),
+        ("random characters", #""separators": "-_+/""#, #""separators": "-_+/=""#),
+        ("random characters", #""prefixJoiner": "_""#, #""prefixJoiner": "__""#),
+        ("random prefixes", #""prefixes": ["cus","#, #""prefixes": ["cu5","#),
+        ("random prefixes", #""prefixes": ["cus","#, #""prefixes": ["", "cus","#),
     ])
     func brokenConfigIsRefused(problem: String, original: String, broken: String) throws {
         let url = try #require(Bundle.main.url(forResource: PrivacyFilterConfig.resourceName, withExtension: "json"))

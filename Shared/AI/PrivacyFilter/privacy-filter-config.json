@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "kinds": ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "TEXT"],
+  "kinds": ["CODE", "LINK", "PASSWORD", "PHONE", "ADDRESS", "ACCOUNT", "CARD", "ID", "TEXT"],
   "siteKind": "LINK",
   "literalKind": "TEXT",
   "id": {
@@ -84,7 +84,7 @@
       "labelWordJoiners": "'’-"
     },
     "lineBreaks": "\n\u000b\u000c\r\u0085\u2028\u2029",
-    "overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "PHONE", "CODE", "ADDRESS"],
+    "overlapOrder": ["CARD", "ACCOUNT", "PASSWORD", "ID", "PHONE", "CODE", "ADDRESS"],
     "code": {
       "kind": "CODE",
       "cues": ["code", "codes", "passcode", "one-time password", "one time password", "one-time passcode", "one time passcode", "one-time code", "one time code", "one-time PIN", "OTP", "verification", "verify", "security code", "sign-in code", "login code", "2FA", "two-factor", "authentication", "PIN", "confirmation code", "código", "codice", "Bestätigungscode", "Sicherheitscode", "Verifizierungscode", "Anmeldecode", "Einmalcode", "Zugangscode", "Einmalpasswort", "Einmalkennwort", "clave de verificación", "clave dinámica", "暗証番号", "パスコード", "校验码", "認證碼", "Aktivierungscode", "Freischaltcode", "Verifikationscode", "säkerhetskod", "engångskod", "bekräftelsekod", "engångslösenord", "sikkerhedskode", "sikkerhetskode", "bekreftelseskode", "engangspassord", "suojauskoodi", "beveiligingscode", "bevestigingscode", "toegangscode", "koden", "verifikationskode", "verifiseringskode", "verifikasjonskode", "verifikationskod", "inloggningskod", "koodisi", "turvakoodi", "kirjautumiskoodi", "kódja", "kódod", "Ihre TAN", "die TAN", "deine TAN", "TAN lautet", "TAN-Nummer", "SMS-TAN", "E-Mail-TAN", "mTAN", "mobileTAN", "smsTAN", "pushTAN", "photoTAN", "chipTAN", "Authentifizierungscode", "보안코드", "인증 번호", "动态码", "安全码", "mot de passe à usage unique", "contraseña de un solo uso", "senha de uso único", "password monouso", "kod", "kode", "koodi", "kód", "код", "kodu", "e-posta kodu", "kodunuz", "verificatiecode", "inlogcode", "verifieringskod", "engangskode", "bekræftelseskode", "vahvistuskoodi", "kod weryfikacyjny", "код подтверждения", "인증코드", "ワンタイムパスワード", "动态密码", "一次性密码", "コード", "認証番号", "确认码", "验证码", "驗證碼", "인증번호", "인증 코드"],
@@ -160,6 +160,21 @@
       "groupDigitsMinimum": 3,
       "digitsMinimum": 13,
       "digitsMaximum": 19
+    },
+    "random": {
+      "kind": "ID",
+      "letters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+      "digits": "0123456789",
+      "separators": "-_+/",
+      "padding": "=",
+      "paddingMaximum": 2,
+      "minimumRun": 16,
+      "minimumPiece": 8,
+      "minimumSwitches": 2,
+      "prefixes": ["cus", "sub", "pi", "ch", "pm", "in", "evt", "acct", "price", "prod", "seti", "si", "txn", "po"],
+      "prefixJoiner": "_",
+      "addressLocalPart": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-",
+      "addressDomain": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-"
     }
   }
 }
