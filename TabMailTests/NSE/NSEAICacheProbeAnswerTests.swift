@@ -62,7 +62,8 @@ struct NSEAICacheProbeAnswerTests {
     @Test("The banner shows the summary with its hidden values; the staged text keeps the tokens")
     func bannerShowsValues() throws {
         let vector = try #require(DeviceSyncSharedFiles.probeCases.first { $0["id"] as? String == "summary-with-entries" })
-        let hit = try #require(NSEAICacheProbe.hit(in: try Self.body(try #require(vector["answer"])), key: Self.key))
+        let answer = try #require(vector["answer"])
+        let hit = try #require(NSEAICacheProbe.hit(in: try Self.body(answer), key: Self.key))
         #expect(hit.summaryBlurb == "Your code is [CODE_a1b2c3d4e5].")
         #expect(hit.shown(hit.summaryBlurb) == "Your code is 482193.")
         #expect(PrivacyValues(json: hit.values.json) == hit.values)
