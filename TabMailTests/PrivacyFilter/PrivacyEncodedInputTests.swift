@@ -113,6 +113,24 @@ import Testing
         #expect(texts.last == "Please remember [CODE_\(id)] for tomorrow.")
     }
 
+    /// A stored value keeps the characters it was written with (a code split by an invisible character); it is searched
+    /// for as read, so its bare repeat in fresh text, with no cue, is hidden under its id. Control: the fresh text alone.
+    @Test func aStoredValueIsSearchedForAsRead() throws {
+        let split = "48\u{200B}2193"
+        let id = Self.id("CODE", split)
+        let fresh = "Please remember \(Self.code) for tomorrow."
+        let (control, _) = try Self.exchange().filter(texts: [PrivacyRequestText.fresh(fresh)])
+        #expect(control == [fresh])
+        let exchange = try Self.exchange()
+        let (texts, sent) = try exchange.filter(texts: [
+            Self.stored("Stored [CODE_\(id)].", [PrivacyValue(kind: "CODE", id: id, value: split)]),
+            .fresh(fresh),
+        ])
+        #expect(texts.last == "Please remember [CODE_\(id)] for tomorrow.")
+        let restored = try exchange.restore(text: "[CODE_\(id)]", sent: sent)
+        #expect(Array(restored.utf16) == Array(split.utf16))
+    }
+
     /// An id made under another key (before the devices converged) is carried as written and restores; a bare repeat
     /// in fresh text takes the current key's id, which restores to the same value.
     @Test func anIdUnderAnotherKeyIsCarriedBesideTheCurrentOne() throws {

@@ -159,8 +159,12 @@ struct PrivacyRequestFilter {
             for token in detector.patterns.tokens(in: sent) {
                 let written = token.placeholder
                 guard let value = byKey[Key(kind: written.kind, id: written.id)], !value.isEmpty else { continue }
+                // Searched for as a detection's value is: read through (a stored value keeps the characters it was
+                // written with). A literal is never searched for, and a link is a link again wherever it stands bare.
+                let spread = written.kind == config.literalKind || written.kind == config.siteKind ? nil
+                    : String(decoding: PrivacyReadingView(sentText: value, readThrough: config.detection.readThroughRanges).units, as: UTF16.self)
                 let current = try placeholder(PrivacyDetection(kind: written.kind, span: token.range, evidence: token.range,
-                                                               original: value, site: written.site, spread: value))
+                                                               original: value, site: written.site, spread: spread))
                 if current != written {
                     let units = Array(value.utf16)
                     if let held = map.aliases.first(where: { $0.key.id == written.id })?.value {
