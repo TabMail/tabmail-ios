@@ -39,12 +39,27 @@ struct PrivacyValuesTests {
         #"[{"kind":"CODE","id":"a000000000","value":"482193"}, {"kind":1}]"#,
         #"[{"kind":"CODE","id":"a000000000","value":"482193"}, null]"#,
         #"[{"kind":"CODE","id":"a000000000","value":"482193"}, {"kind":"CODE","id":"a000000000","value":"615028"}]"#,
-        #"[{"kind":"CODE","id":"a000000000","value":"482193"}, {"kind":"PHONE","id":"a000000000","value":"482193"}]"#,
+        #"[{"kind":"CODE","id":"a000000000","value":"482193"}, {"kind":"CODE","id":"A000000000","value":"615028"}]"#,
+        #"[{"kind":"","id":"a000000000","value":"482193"}]"#, #"[{"kind":"CODE","id":"","value":"482193"}]"#,
     ] as [String?])
     func malformedOrEmptyReadsAsNoEntry(json: String?) {
         let values = PrivacyValues(json: json)
         #expect(values.isEmpty)
         #expect(values.json == nil)
+    }
+
+    /// One id under two kinds is two entries; an id is read in ASCII lower case only, so an upper-case repeat is the
+    /// same entry and a Kelvin sign (U+212A) is not a `k`. A parsed field reads by the same rule as the stored text.
+    @Test func entriesAreKeyedByKindAndIdInASCIILowerCase() {
+        let values = PrivacyValues(json: #"[{"kind":"CODE","id":"a000000000","value":"482193"}, {"kind":"PHONE","id":"a000000000","value":"482193"}, {"kind":"CODE","id":"A000000000","value":"482193"}, {"kind":"CODE","id":"\#u{212A}000000000","value":"730461"}]"#)
+        // Swift orders strings by canonical equivalence, where a Kelvin sign is an upper-case K: it sorts first.
+        #expect(values.entries == [PrivacyValue(kind: "CODE", id: "\u{212A}000000000", value: "730461"),
+                                   PrivacyValue(kind: "CODE", id: "a000000000", value: "482193"),
+                                   PrivacyValue(kind: "PHONE", id: "a000000000", value: "482193")])
+        let parsed = PrivacyValues(parsed: [["kind": "CODE", "id": "B000000000", "value": "482193"]])
+        #expect(parsed.entries == [PrivacyValue(kind: "CODE", id: "b000000000", value: "482193")])
+        #expect(PrivacyValues(parsed: ["kind": "CODE"]).isEmpty)
+        #expect(PrivacyValues(parsed: nil).isEmpty)
     }
 
     /// Well-formed entries are kept with only their three fields, and an entry given twice is kept once.

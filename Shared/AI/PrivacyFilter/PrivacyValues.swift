@@ -12,44 +12,63 @@ struct PrivacyValue: Codable, Hashable, Sendable {
     let value: String
 }
 
-/// The entries a stored text keeps beside it: sorted by id, one entry per id. Stored as one JSON array
-/// (`[{"id", "kind", "value"}]`), the shape every app writes and the search helper keeps for a memory row.
+/// The entries a stored text keeps beside it: sorted by id then kind, one entry per kind and id (an id is a value's id
+/// for its kind, so one id may stand under two kinds). Stored as one JSON array (`[{"id", "kind", "value"}]`), the
+/// shape every app writes and the search helper keeps for a memory row.
 struct PrivacyValues: Equatable, Sendable {
     let entries: [PrivacyValue]
 
     static let empty = PrivacyValues([])
 
-    /// An id given twice keeps its first entry: one id stands for one value, and a reader refuses a second value under
-    /// an id it already holds.
-    init(_ values: some Sequence<PrivacyValue>) {
-        var byId: [String: PrivacyValue] = [:]
-        for value in values where byId[value.id] == nil { byId[value.id] = value }
-        entries = byId.values.sorted { $0.id < $1.id }
+    private struct Key: Hashable {
+        let kind: String
+        let id: String
     }
 
-    /// The stored JSON read back, by the rule every app reads it with. Anything malformed (not an array, or any element
-    /// that is not an object with a string `kind`, `id` and `value`), or one id given two different entries, reads as
-    /// no entries, never an error: a text whose entries are gone shows its ids as ids. A repeated entry is kept once.
+    /// A kind and id given twice keep their first entry: one token stands for one value, and a reader refuses a second
+    /// value under a token it already holds.
+    init(_ values: some Sequence<PrivacyValue>) {
+        var byKey: [Key: PrivacyValue] = [:]
+        for value in values where byKey[Key(kind: value.kind, id: value.id)] == nil {
+            byKey[Key(kind: value.kind, id: value.id)] = value
+        }
+        entries = byKey.values.sorted { ($0.id, $0.kind) < ($1.id, $1.kind) }
+    }
+
+    /// The stored JSON read back (`init(parsed:)`); text that is not JSON reads as no entries.
     init(json: String?) {
-        guard let json, let array = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any] else {
+        self.init(parsed: json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) })
+    }
+
+    /// A parsed `values` field read back, by the rule every app reads it with (the Thunderbird add-on's `readValues`).
+    /// Anything malformed (not an array, or any element that is not an object with a non-empty string `kind` and `id`
+    /// and a string `value`), or one kind and id given two different values, reads as no entries, never an error: a
+    /// text whose entries are gone shows its ids as ids. An id is read in ASCII lower case (a model may upper-case it;
+    /// no other letter changes), and a repeated entry is kept once.
+    init(parsed: Any?) {
+        guard let array = parsed as? [Any] else {
             self = .empty
             return
         }
-        var byId: [String: PrivacyValue] = [:]
+        var byKey: [Key: PrivacyValue] = [:]
         for element in array {
             guard let object = element as? [String: Any], let kind = object["kind"] as? String,
-                  let id = object["id"] as? String, let value = object["value"] as? String else {
+                  let written = object["id"] as? String, let value = object["value"] as? String,
+                  !kind.isEmpty, !written.isEmpty else {
                 self = .empty
                 return
             }
-            let entry = PrivacyValue(kind: kind, id: id, value: value)
-            if let held = byId[id], held != entry {
-                self = .empty
-                return
+            let id = PrivacyURLParts.asciiLowercased(written.utf16)
+            if let held = byKey[Key(kind: kind, id: id)] {
+                guard held.value == value else {
+                    self = .empty
+                    return
+                }
+                continue
             }
-            byId[id] = entry
+            byKey[Key(kind: kind, id: id)] = PrivacyValue(kind: kind, id: id, value: value)
         }
-        self.init(byId.values)
+        self.init(byKey.values)
     }
 
     var isEmpty: Bool { entries.isEmpty }
@@ -64,7 +83,7 @@ struct PrivacyValues: Equatable, Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// These entries and `other`'s; an id both hold keeps this one's.
+    /// These entries and `other`'s; a kind and id both hold keep this one's.
     func merging(_ other: PrivacyValues) -> PrivacyValues {
         PrivacyValues(entries + other.entries)
     }
