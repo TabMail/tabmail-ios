@@ -31,8 +31,6 @@ final class PrivacyToolRound: Sendable {
         /// The recorded pieces of calls that returned, by index. Indices are never reused, so a handle a dropped call
         /// wrote can never name a later call's piece.
         var pieces: [Int: Piece] = [:]
-        /// The values each call that returned seeded, by the index it drew, so a dropped call's go with its pieces.
-        var seeds: [Int: [PrivacyHiddenValue]] = [:]
         var next = 0
     }
 
@@ -45,7 +43,7 @@ final class PrivacyToolRound: Sendable {
         self.init(config: config, nonce: nonce)
     }
 
-    /// A recorder with the given nonce; tests inject one, as they inject the tag drawer.
+    /// A recorder with the given nonce; tests inject one.
     init(config: PrivacyFilterConfig, nonce: String) {
         let format = config.toolRound
         precondition(nonce.count == format.nonceLength && nonce.allSatisfy(format.nonceAlphabet.contains),
@@ -67,21 +65,6 @@ final class PrivacyToolRound: Sendable {
         record(.excerpt(snippet, sources: sources, marks: marks, withheld: withheld))
     }
 
-    /// Records the values stored beside a text the call returns (a summary's list), which the round seeds
-    /// (`PrivacyRequestFilter.seeding`). Writes nothing into the output.
-    func seed(_ values: [PrivacyHiddenValue]) {
-        guard !values.isEmpty else { return }
-        state.withLock { state in
-            state.seeds[state.next] = values
-            state.next += 1
-        }
-    }
-
-    /// Every value the round's calls that returned seeded, in `PrivacyHiddenValue.list` form.
-    var seeded: [PrivacyHiddenValue] {
-        PrivacyHiddenValue.list(state.withLock { $0.seeds.values.joined() })
-    }
-
     /// The handle of the piece at `index`.
     func handle(_ index: Int) -> String {
         format.handleOpen + nonce + String(index) + format.handleClose
@@ -91,12 +74,9 @@ final class PrivacyToolRound: Sendable {
     /// return normally, passes it to `drop(from:)`, so the round judges only calls that returned.
     var registrationCount: Int { state.withLock { $0.next } }
 
-    /// Drops every piece and seed recorded from `count` on: a call that threw or was declined made them.
+    /// Drops every piece recorded from `count` on: a call that threw or was declined made them.
     func drop(from count: Int) {
-        state.withLock { state in
-            state.pieces = state.pieces.filter { $0.key < count }
-            state.seeds = state.seeds.filter { $0.key < count }
-        }
+        state.withLock { state in state.pieces = state.pieces.filter { $0.key < count } }
     }
 
     /// The round's outputs as the parts of its one filter call, split at this round's handles: an output with no handle

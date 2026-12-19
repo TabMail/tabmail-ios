@@ -47,21 +47,17 @@ struct PrivacyExchange: Sendable {
     /// Texts the request does not send but whose cued values it hides wherever the request repeats them: the email
     /// a request's stored summary was written from, when the summary repeats a value without its label.
     let scanOnly: [String]
-    /// The values stored beside a text the request sends, which it hides wherever they stand whole
-    /// (`PrivacyRequestFilter.seeding`).
-    let seeded: [PrivacyHiddenValue]
 
-    init(reader: Reader, engine: Engine, scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = []) {
+    init(reader: Reader, engine: Engine, scanOnly: [String] = []) {
         self.reader = reader
         self.engine = engine
         self.scanOnly = scanOnly
-        self.seeded = seeded
         context = PrivacyFilterContext(config: engine.config)
     }
 
     /// A fresh exchange on the bundled engine. A bundled config that cannot be read fails every request.
-    static func fresh(_ reader: Reader, scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = []) throws -> PrivacyExchange {
-        PrivacyExchange(reader: reader, engine: try Engine.bundled.get(), scanOnly: scanOnly, seeded: seeded)
+    static func fresh(_ reader: Reader, scanOnly: [String] = []) throws -> PrivacyExchange {
+        PrivacyExchange(reader: reader, engine: try Engine.bundled.get(), scanOnly: scanOnly)
     }
 
     /// Filters a request's texts, every one in a single filter call so that a value cued in one is hidden in all,
@@ -75,13 +71,7 @@ struct PrivacyExchange: Sendable {
     /// cleanup): the filter's whole result, with each text's offset map and every placeholder written. `sent(carrying:)`
     /// then gives what the request carries once cut.
     func filtered(texts: [String]) throws -> PrivacyRequestFilter.Filtered {
-        try engine.filter.filter(texts: texts, scanOnly: scanOnly, seeded: seeded, context: context)
-    }
-
-    /// The values `sent` hid that stand whole in `stored`, the texts the caller stores from the restored answer: the
-    /// list stored beside them (`PrivacyRestore.hiddenValues`).
-    func hiddenValues(stored: [String], sent: Sent) -> [PrivacyHiddenValue] {
-        engine.restore.hiddenValues(in: stored, carried: sent.carried)
+        try engine.filter.filter(texts: texts, scanOnly: scanOnly, context: context)
     }
 
     /// What a request sent that carries exactly `placeholders`, each one this exchange's filter wrote.

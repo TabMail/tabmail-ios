@@ -46,13 +46,17 @@ struct PrivacyRequestFilter {
     static func withJSONForms(_ searched: [[UInt16]: PrivacyPlaceholder]) -> [[UInt16]: PrivacyPlaceholder] {
         var all = searched
         for (value, placeholder) in searched {
-            if let form = jsonForm(of: value), all[form] == nil { all[form] = placeholder }
+            let text = String(decoding: value, as: UTF16.self)
+            guard let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
+                  let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { continue }
+            let form = Array(quoted.dropFirst().dropLast().utf16)
+            if form != value, all[form] == nil { all[form] = placeholder }
         }
         return all
     }
 
     /// `value` as a JSON string writes it, without its quotes, slashes as written; nil when that is `value` itself.
-    static func jsonForm(of value: [UInt16]) -> [UInt16]? {
+    private static func jsonForm(of value: [UInt16]) -> [UInt16]? {
         let text = String(decoding: value, as: UTF16.self)
         guard let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
               let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { return nil }
@@ -60,12 +64,10 @@ struct PrivacyRequestFilter {
         return form == value ? nil : form
     }
 
-    /// `seeded` are the values stored beside a text the request sends (`seeding`).
-    func filter(texts: [String], scanOnly: [String] = [], seeded: [PrivacyHiddenValue] = [],
-                context: PrivacyFilterContext) throws -> Filtered {
+    func filter(texts: [String], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> Filtered {
         // Detection reads no map, so it runs before the context is locked. Everything after it (the placeholders, the
         // search and the rewrite) runs under the lock, so a caller stays off the main actor.
-        let prepared = seeding(prepare(texts: texts, scanOnly: scanOnly), with: seeded, sentBefore: [])
+        let prepared = prepare(texts: texts, scanOnly: scanOnly)
         return try context.transaction { map in try rewrite(prepared, map: &map, key: context.key).filtered }
     }
 

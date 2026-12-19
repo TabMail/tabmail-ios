@@ -10,33 +10,12 @@ import Foundation
 /// form, never restored text, and a restored value is never read again.
 struct PrivacyRestore {
     let check: PrivacyAnswerCheck
-    /// The kind of a placeholder-shaped literal: not a value, never listed by `hiddenValues`.
-    let literalKind: String
 
     init(config: PrivacyFilterConfig) throws {
         check = try PrivacyAnswerCheck(config: config)
-        literalKind = config.literalKind
     }
 
-    /// The values the chain hid (`carried`) whose original stands whole in `stored`, the texts a caller stores from
-    /// the restored answer after its own reshaping, as the second pass's occurrence search finds a value: the list
-    /// stored beside them, so a later request that sends them hides the values again. A literal is not a value and is
-    /// left out; a value that stood only in what the request sent (the email a summary was written from) is not in
-    /// `stored` and is left out too. Empty when the chain carried nothing.
-    func hiddenValues(in stored: [String], carried: Carried) -> [PrivacyHiddenValue] {
-        let candidates = carried.placeholders.filter { $0.kind != literalKind }.compactMap { placeholder in
-            carried.originals[placeholder].map { PrivacyHiddenValue(kind: placeholder.kind, value: $0) }
-        }
-        guard !candidates.isEmpty else { return [] }
-        let index = PrivacyOccurrenceIndex(candidates.map { Array($0.value.utf16) })
-        var found = Set<Int>()
-        for text in stored {
-            for occurrence in index.wholeOccurrences(in: Array(text.utf16)) { found.insert(occurrence.value) }
-        }
-        return PrivacyHiddenValue.list(found.map { candidates[$0] })
-    }
-
-    /// The scope's originals and issued tags for one answer, read from the context once.
+    /// The scope's originals and issued ids for one answer, read from the context once.
     struct Carried {
         let placeholders: [PrivacyPlaceholder]
         let issuedIds: Set<String>
