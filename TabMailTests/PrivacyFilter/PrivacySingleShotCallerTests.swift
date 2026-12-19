@@ -59,6 +59,12 @@ struct PrivacySingleShotCallerTests {
         UserDefaults.standard.string(forKey: UserDefaultsBulletStore.renderedKeys[.action] ?? "") ?? ""
     }
 
+    /// The action rules as a person sees them: the stored text decoded with its entries.
+    private func shownRules() -> String {
+        let stored = PromptStore.storedSnapshot(.action)
+        return PrivacyStoredText.decode(stored.text, values: stored.values)
+    }
+
     /// Device Sync off for the test; returns the restore.
     private func quiet() -> () -> Void {
         let key = "device_sync_auto_enabled"
@@ -272,7 +278,11 @@ struct PrivacySingleShotCallerTests {
         #expect(!Self.sentText(http).contains("Password:"), "the email's body is scanned, never sent")
         let isFlagged = try Self.flagged(http)
         #expect(isFlagged)
-        #expect(persisted().contains("\(tag) welcome \(Self.password)"), "the patch is read as JSON and stored with the exact value")
+        // Stored AI text: the rules keep the model's form, the password as its id, and its entry holds the exact value.
+        #expect(shownRules().contains("\(tag) welcome \(Self.password)"), "the patch is read as JSON and shown with the exact value")
+        let welcome = persisted().split(separator: "\n").first { $0.contains("\(tag) welcome") }.map(String.init) ?? ""
+        #expect(welcome.contains("\(tag) welcome ["), "control: the stored rule holds the id: \(welcome)")
+        #expect(!welcome.contains(Self.password), "the stored rule text holds no value")
 
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
         try? await SearchIndex.shared.removeMessages(contentKeys: [key])
@@ -357,7 +367,10 @@ struct PrivacySingleShotCallerTests {
             return
         }
         #expect(!Self.sentText(http).contains(Self.password), "the rules leave with the password in the clear")
-        #expect(persisted().contains("\(tag) merged \(Self.password)"))
+        #expect(shownRules().contains("\(tag) merged \(Self.password)"), "the merged rule shows the exact value")
+        let merged = persisted().split(separator: "\n").first { $0.contains("\(tag) merged") }.map(String.init) ?? ""
+        #expect(merged.contains("\(tag) merged ["), "control: the stored rule holds the id: \(merged)")
+        #expect(!merged.contains(Self.password), "the stored rule text holds no value")
 
         let before = persisted()
         let bad = Self.echoing { _ in ["assistant": #"{"patch": "ADD\ndelete\n\#(tag) wrong [PASSWORD_zz9zzq4r7t]"}"#] }
