@@ -285,7 +285,7 @@ struct PrivacyRoundTripTests {
 ///
 /// THE SYSTEM PROPERTIES pinned here, each for every kind in `RoundTripKind.all`:
 ///  1. The summary stores the exact value in its blurb, todos and text message.
-///  2. The rule compaction stores the exact value in the rule it writes.
+///  2. The rule compaction stores the value as its id with its entry, and the rule reads as the exact value.
 ///  3. The reply job stores the exact value in the cached reply.
 ///  4. The chat pill shows the exact value in the answer.
 @MainActor
