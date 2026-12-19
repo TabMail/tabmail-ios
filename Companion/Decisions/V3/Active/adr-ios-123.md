@@ -108,3 +108,25 @@ Trade-off: a 13 to 19 digit reference number that happens to pass the checksum (
 restored in the answer. So are neighbouring numbers that join across a short gap: two phone numbers in a signature
 (`604.555.0199 | 604.555.0123`) give several chains to check, and roughly two times in five one passes, and then
 they are hidden. The shared vectors hold the cases, the table rows included.
+
+**Amendment (2026-12-19) — random-looking ids and keys.** Random-looking values are a hidden kind, `[ID_id]`, with no cue
+needed: payment and customer ids, API keys, UUIDs, commit ids, tracking numbers. The rule, all of its numbers in the
+config's `detection.random` (`PrivacyRandomDetector`), so Thunderbird and Voice port it from the same bytes:
+- **Runs:** ASCII letters and digits joined by `-`, `_`, `+` or `/`, ending in at most two `=`. A `.`, a space, any
+  other character, blocked text and a separator not between two pieces end a run, so a path holding an id is hidden
+  as one value and a base64 secret holding `/` is judged whole.
+- **Hidden:** a run of at least 16 letters and digits with a piece of at least 8 that holds a letter and a digit and
+  changes between them at least twice; or a run with a piece that is exactly a listed prefix (`cus`, `sub`, `pi`, ...),
+  then one `_`, then a body of at least 8 holding a letter, and a digit or an upper-case letter after its first.
+- **Never read:** links (whose identifier test gains this rule as its third test, so a link part holding such a run
+  makes the link private), app structures, placeholders, and email addresses (a narrow local part, found outward
+  from each `@`, so the search is linear).
+- **Sent text only:** the rule needs no cue, so a value it would take from a scan-only text or a cut or excerpt source
+  is found in the sent text itself; those texts' runs add no entry toward the context bound, and a cut or excerpt
+  never splits a run. A request whose sent text holds more distinct values than the bound is refused, as every such
+  request is.
+- **Overlaps:** the longest span wins; on equal spans `ID` ranks below `PASSWORD` and above `PHONE` and `CODE`.
+
+Trade-off: a long name with a timestamp, a product code of mixed letters and digits, and the words of a path holding an
+id are hidden too, and restored in the answer; a random value under 16 letters and digits with no listed prefix, and a
+key in short groups, stay visible unless a cue finds them.

@@ -48,6 +48,8 @@ struct PrivacyLinkDetector {
     let entities: [[UInt16]]
     /// Each auth word as its pieces between the word separators.
     let authWordPieces: [[String]]
+    /// The random-value rule, the identifier helper's third test.
+    let randoms: PrivacyRandomDetector
 
     static let dot = UInt16(UInt8(ascii: ".")), at = UInt16(UInt8(ascii: "@"))
     static let slash = UInt16(UInt8(ascii: "/"))
@@ -58,6 +60,7 @@ struct PrivacyLinkDetector {
     init(config: PrivacyFilterConfig) {
         self.config = config
         link = config.detection.link
+        randoms = PrivacyRandomDetector(config: config)
         prefixes = link.schemes.map { Array(($0 + "://").utf16) } + [Array((link.mailtoScheme + ":").utf16)]
         endUnits = Set(link.endCharacters.utf16)
         trailingUnits = Set(link.trailingPunctuation.utf16)
