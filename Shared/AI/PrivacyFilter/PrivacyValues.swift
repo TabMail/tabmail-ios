@@ -57,6 +57,14 @@ struct PrivacyValues: Equatable, Sendable {
     func merging(_ other: PrivacyValues) -> PrivacyValues {
         PrivacyValues(entries + other.entries)
     }
+
+    /// The entries whose kind and id stand as a token in any of `texts`, read by the one token rule every reader uses
+    /// (`PrivacyPlaceholderPatterns.tokens(in:)`, any letter case): what a row keeps after a write changes its texts.
+    func kept(in texts: [String], patterns: PrivacyPlaceholderPatterns) -> PrivacyValues {
+        struct Key: Hashable { let kind: String; let id: String }
+        let standing = Set(texts.flatMap { patterns.tokens(in: $0).map { Key(kind: $0.placeholder.kind, id: $0.placeholder.id) } })
+        return PrivacyValues(entries.filter { standing.contains(Key(kind: $0.kind, id: $0.id)) })
+    }
 }
 
 /// An AI text as it is stored: each hidden value written as its token, and the entries for those tokens.

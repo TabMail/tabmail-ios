@@ -57,6 +57,22 @@ struct PrivacyValuesTests {
         #expect(PrivacyValues.empty.merging(mine) == mine)
     }
 
+    /// A row keeps the entries whose tokens its texts hold, in any letter case and either text; an entry whose kind
+    /// differs from the token's, or whose token is gone, is dropped.
+    @Test func aRowKeepsOnlyTheEntriesItsTextsHold() throws {
+        let patterns = try PrivacyPlaceholderPatterns(config: try PrivacyFilterConfigTests.bundledConfig())
+        let code = PrivacyValue(kind: "CODE", id: "h318hm4q7z", value: "482193")
+        let link = PrivacyValue(kind: "LINK", id: "k2m9qw5r3t", value: Self.url)
+        let gone = PrivacyValue(kind: "CODE", id: "w8v2nb6c1d", value: "615028")
+        let otherKind = PrivacyValue(kind: "PASSWORD", id: "xy34zf7g8j", value: "hunter2-long")
+        let values = PrivacyValues([code, link, gone, otherKind])
+        let texts = ["Code [CODE_H318HM4Q7Z] here.", "See [LINK_k2m9qw5r3t example.com] and [CODE_xy34zf7g8j]."]
+        #expect(values.kept(in: texts, patterns: patterns).entries == [code, link])
+        #expect(values.kept(in: [], patterns: patterns).isEmpty)
+        // A token-shaped run that is not a token (a short id) keeps nothing.
+        #expect(values.kept(in: ["[CODE_h318hm4q7]"], patterns: patterns).isEmpty)
+    }
+
     // MARK: - The answer's two forms
 
     /// One pass gives both forms: the restored text has the value, the stored text keeps the token with its id in
