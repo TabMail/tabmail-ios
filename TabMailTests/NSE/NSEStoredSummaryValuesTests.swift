@@ -39,8 +39,8 @@ struct NSEStoredSummaryValuesTests {
         #expect(NSEStagingDB.persistProcessedMessage(
             db: staging, accountId: "acc1", accountEmail: "acc1@example.com", provider: "gmail",
             message: meta, summaryBlurb: "Your code is [CODE_k3m9q2x7wd].", summaryTodos: nil, actionTag: "none",
-            reminderDate: nil, reminderTime: nil, reminderContent: nil, summaryTextMessage: nil,
-            historyId: nil, aiCompleted: true, notified: false, privacyValues: values.json))
+            reminderDate: nil, reminderTime: nil, reminderContent: nil, summaryTextMessage: nil, privacyValues: values.json,
+            historyId: nil, aiCompleted: true, notified: false))
         let row = try #require(try staging.read { db in
             try Row.fetchOne(db, sql: "SELECT * FROM nse_processed_message WHERE id = ?", arguments: ["acc1:code-1"])
         })
@@ -84,8 +84,8 @@ struct NSEStoredSummaryValuesTests {
         #expect(NSEStagingDB.persistProcessedMessage(
             db: staging, accountId: "acc1", accountEmail: "acc1@example.com", provider: "gmail",
             message: meta, summaryBlurb: "Your code is [CODE_k3m9q2x7wd].", summaryTodos: nil, actionTag: "none",
-            reminderDate: nil, reminderTime: nil, reminderContent: nil, summaryTextMessage: nil,
-            historyId: nil, aiCompleted: true, notified: false, privacyValues: PrivacyValues([Self.code]).json))
+            reminderDate: nil, reminderTime: nil, reminderContent: nil, summaryTextMessage: nil, privacyValues: PrivacyValues([Self.code]).json,
+            historyId: nil, aiCompleted: true, notified: false))
         await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
 
         let both = PrivacyValues([Self.code, Self.link])
