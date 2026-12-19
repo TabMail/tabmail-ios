@@ -4889,17 +4889,10 @@ final class AppDatabase: Sendable {
         migrator.registerTimedMigration(
             "v121_addPrivacyValues", foreignKeyChecks: .immediate
         ) { db in
-            try db.alter(table: "messageAICache") { t in
-                t.add(column: "privacyValues", .text)
-            }
-            try db.alter(table: "messageHeader") { t in
-                t.add(column: "privacyValues", .text)
-            }
-            try db.alter(table: "chatTurn") { t in
-                t.add(column: "privacyValues", .text)
-            }
-            try db.alter(table: "chatHistory") { t in
-                t.add(column: "privacyValues", .text)
+            for table in ["messageAICache", "messageHeader", "chatTurn", "chatHistory"] {
+                try db.alter(table: table) { t in
+                    t.add(column: "privacyValues", .text)
+                }
             }
         }
     }

@@ -42,9 +42,6 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
     /// The entry's hidden-value entries (`MessageHeader.privacyValues`).
     var privacyValues: String?
 
-    /// The entries for the tokens the AI texts above hold (`StoredPrivacyValues`), JSON, NULL when there are none.
-    var privacyValues: String?
-
     var updatedAt: Date
 
     // GRDB Identifiable: use `key` as the primary key
