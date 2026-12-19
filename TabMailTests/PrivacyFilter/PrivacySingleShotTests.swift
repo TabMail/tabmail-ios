@@ -222,7 +222,7 @@ struct PrivacySingleShotTests {
         return (result, seen.withLock { $0 })
     }
 
-    @Test("Each extension vote is its own filtered, flagged request; a value cued only in the body is hidden in todo and summary")
+    @Test("Each extension vote is its own filtered, flagged request; a value cued only in the body is hidden in todo and summary under its one keyed id")
     func extensionVotesAreFilteredEachWithItsOwnContext() async throws {
         let (vote, requests) = await Self.withExtensionBackend({ _ in #"{"action": "archive"}"# }) {
             await BackendNSEClient.sendActionVote(
@@ -243,7 +243,8 @@ struct PrivacySingleShotTests {
             let object = try Self.object(data)
             #expect(object["redacted_placeholders"] as? Bool == true)
         }
-        #expect(tags.count > 1, "each vote draws its own placeholder from its own context")
+        // Each vote has its own context, and the value's id is keyed: every vote writes the same one.
+        #expect(tags.count == 1, "each vote writes the value's one keyed id")
     }
 
     @Test("The extension summary is restored through its reader; an unresolved one throws, distinct from a failed call")

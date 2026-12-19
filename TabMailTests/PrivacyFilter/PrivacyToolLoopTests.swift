@@ -683,7 +683,7 @@ struct PrivacyToolLoopTests {
     @Test("A later round past the bound sends nothing and gives the session a fresh context; a first round past it is filtered again on one")
     func boundRenewsTheSessionContext() async throws {
         let config = try PrivacyRequestFilterTests.config(maximumEntries: 8, maximumBytes: 1_048_576)
-        let session = PrivacySessionContext(engine: try PrivacyExchange.Engine(config: config))
+        let session = try PrivacySessionContext(engine: try PrivacyExchange.Engine(config: config))
         let many = (0..<10).map { PrivacyRequestFilterTests.code(String(310_000 + $0 * 7)) }.joined(separator: " ")
         let tool = await LoopTool { _, _ in many }.register()
         let http = FakeHTTP.Scenario()

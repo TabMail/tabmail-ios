@@ -307,7 +307,7 @@ struct PrivacyRequestFilterTests {
         let prepared = PrivacyRequestFilter.Prepared(texts: [text], sent: [sent], views: [view], detections: [[wide, inner]],
                                                      extents: [[]], placeholders: [[]], scanned: [])
         var map = PrivacyFilterContext(config: config).snapshot
-        let result = try filter.rewrite(prepared, map: &map) { used in used.contains("q1zzz") ? "q2zzz" : "q1zzz" }
+        let result = try filter.rewrite(prepared, map: &map, key: .test)
         let written = result.filtered.written
         #expect(written.count == 1)
         #expect(result.filtered.texts == ["ab \(written.first?.text ?? "") cd"])
@@ -440,13 +440,16 @@ struct PrivacyRequestFilterTests {
         let codes = config.context.maximumEntries + 1
         let texts = (0..<codes).map { Self.code(String(format: "%06d", 600_000 + $0)) }
             + ["See https://example.com/page?ref=600000 today"]
-        // The link's id, from a call with room for every entry.
-        let roomy = PrivacyFilterContext(config: try Self.config(maximumEntries: 100, maximumBytes: 1_048_576))
-        _ = try filter.filter(texts: texts, context: roomy)
+        // The link's id, from a filter with room for every entry (the filter's own config holds the bound it checks).
+        // With that room, the same call reaches the link pass and reports the collision.
+        let roomyConfig = try Self.config(maximumEntries: 100, maximumBytes: 1_048_576)
+        let roomyFilter = try PrivacyRequestFilter(config: roomyConfig)
+        let roomy = PrivacyFilterContext(config: roomyConfig)
+        _ = try roomyFilter.filter(texts: texts, context: roomy)
         let link = try #require(roomy.snapshot.byOriginal.values.first { $0.kind == config.siteKind })
-        let collides = PrivacyFilterContext(config: try Self.config(maximumEntries: 100, maximumBytes: 1_048_576))
+        let collides = PrivacyFilterContext(config: roomyConfig)
         try collides.transaction { map in map.ids.insert(link.id) }
-        #expect(throws: PrivacyFilterError.idCollision) { _ = try filter.filter(texts: texts, context: collides) }
+        #expect(throws: PrivacyFilterError.idCollision) { _ = try roomyFilter.filter(texts: texts, context: collides) }
         let context = PrivacyFilterContext(config: config)
         try context.transaction { map in map.ids.insert(link.id) }
         #expect(throws: PrivacyFilterError.contextBound) { _ = try filter.filter(texts: texts, context: context) }

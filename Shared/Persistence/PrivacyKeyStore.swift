@@ -25,16 +25,27 @@ struct PrivacyKeyStore: Sendable {
     static let accessGroup = BodyAssetConfig.appGroup
 
     /// The signed-in account's key. In the app a missing key is made here, once, and stored; the extension never
-    /// makes one. No session, or a key that cannot be read or stored, is `noKey`.
+    /// makes one. No session, or a key that cannot be read or stored, is `noKey`. The unit-test host signs nobody in:
+    /// there every request uses one random key made for the process and never stored (`unitTestHostKey`).
     static func current() throws -> PrivacyKey {
-        guard let record = TabMailSessionStore.shared.loadActiveSession(),
-              let userId = (try? JSONDecoder().decode(TabMailSession.self, from: record.data))?.userId, !userId.isEmpty else {
-            throw PrivacyFilterError.noKey
-        }
-        let stored = isExtension ? shared.load(userId: userId) : shared.loadOrCreate(userId: userId)
+        if isUnitTestHost { return unitTestHostKey }
+        let userId = TabMailSessionStore.shared.loadActiveSession()
+            .flatMap { try? JSONDecoder().decode(TabMailSession.self, from: $0.data) }?.userId
+        return try shared.key(userId: userId, creating: !isExtension)
+    }
+
+    /// `userId`'s key, made and stored first when `creating` and it has none. No account, or no key to read, is `noKey`.
+    func key(userId: String?, creating: Bool) throws -> PrivacyKey {
+        guard let userId, !userId.isEmpty else { throw PrivacyFilterError.noKey }
+        let stored = creating ? loadOrCreate(userId: userId) : load(userId: userId)
         guard let key = stored?.privacyKey else { throw PrivacyFilterError.noKey }
         return key
     }
+
+    /// Whether this process is the unit-test host, as `NetworkMonitor` and `ReminderBuilder` tell it.
+    static var isUnitTestHost: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
+    /// The unit-test host's key: random for each process, never stored.
+    static let unitTestHostKey = PrivacyKey.generate()
 
     /// Whether this process is an app extension (the notification extension), which only reads keys.
     static var isExtension: Bool { Bundle.main.bundleURL.pathExtension == "appex" }
