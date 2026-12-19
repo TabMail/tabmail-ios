@@ -25,13 +25,6 @@ struct StoredAnswerWritersTests {
         return header
     }
 
-    private func withAIOn<T>(_ body: () async throws -> T) async rethrows -> T {
-        let restore = AITestSetting.save()
-        defer { restore() }
-        AITestSetting.set(aiOff: false)
-        return try await body()
-    }
-
     // MARK: - Answers
 
     @Test("A reply answer comes back twice: shown with the password restored, stored with its token and the entry that decodes it")
@@ -40,13 +33,14 @@ struct StoredAnswerWritersTests {
         let http = Caller.echoing { p in ["assistant": #"{"body": "Use \#(p) to sign in.", "text_message": "Use \#(p)"}"#] }
         defer { http.close() }
         let service = Caller.service(http)
-        let answered = try await withAIOn {
-            try await service.processReply(
-                messageId: "100", rfc822MessageId: nil, accountEmail: "recipient@example.com", subject: "Sign in",
-                from: "Sender", fromAddress: "sender@example.com", to: "recipient@example.com", date: Date(),
-                bodyText: Caller.passwordText, htmlContent: nil, userName: "Recipient", kbText: "", compositionPrompt: "",
-                askPeer: false)
-        }
+        let restore = AITestSetting.save()
+        defer { restore() }
+        AITestSetting.set(aiOff: false)
+        let answered = try await service.processReply(
+            messageId: "100", rfc822MessageId: nil, accountEmail: "recipient@example.com", subject: "Sign in",
+            from: "Sender", fromAddress: "sender@example.com", to: "recipient@example.com", date: Date(),
+            bodyText: Caller.passwordText, htmlContent: nil, userName: "Recipient", kbText: "", compositionPrompt: "",
+            askPeer: false)
         let reply = try #require(answered)
         #expect(reply.shown.body == "Use \(Caller.password) to sign in.")
         let token = try #require(Shot.placeholders(in: reply.stored.body).first)
