@@ -299,8 +299,8 @@ final class BulletDevice {
 
     /// The Settings list's add (DS-ADD).
     @discardableResult
-    func add(_ field: BulletField, _ section: String, _ text: String) -> BulletCommitResult {
-        prompts.add(field, [BulletItem(section: section, text: text)])
+    func add(_ field: BulletField, _ section: String, _ text: String, values: PrivacyValues = .empty) -> BulletCommitResult {
+        prompts.add(field, [BulletItem(section: section, text: text, values: values)])
     }
 
     /// The Settings list's swipe-delete (DS-DELETE of that section's bullet).

@@ -630,6 +630,8 @@ struct RootView: View {
                             summary.reminderDate = header.reminderDate
                             summary.reminderTime = header.reminderTime
                             summary.reminderContent = header.reminderContent
+                            summary.values = AICacheAnswer.values(header.storedPrivacyValues, for: [
+                                summary.blurb, summary.todos, summary.reminderContent])
                             result.summary = summary
                         }
                         if hasAction, let action = header.actionTag {
@@ -637,6 +639,7 @@ struct RootView: View {
                         }
                         if hasReply, let reply = header.suggestion?.body, !reply.isEmpty {
                             result.reply = reply
+                            result.replyValues = AICacheAnswer.values(header.storedPrivacyValues, for: [reply])
                         }
                         if result.summary != nil || result.action != nil || result.reply != nil {
                             results[key] = result
@@ -662,6 +665,8 @@ struct RootView: View {
                                 summary.reminderDate = cached.reminderDate
                                 summary.reminderTime = cached.reminderTime
                                 summary.reminderContent = cached.reminderContent
+                                summary.values = AICacheAnswer.values(cached.storedPrivacyValues, for: [
+                                    summary.blurb, summary.todos, summary.reminderContent])
                                 result.summary = summary
                             }
                             if wantAction, let action = cached.actionTag {
@@ -669,6 +674,7 @@ struct RootView: View {
                             }
                             if wantReply, let reply = cached.suggestion?.body, !reply.isEmpty {
                                 result.reply = reply
+                                result.replyValues = AICacheAnswer.values(cached.storedPrivacyValues, for: [reply])
                             }
                             if result.summary != nil || result.action != nil || result.reply != nil {
                                 results[key] = result

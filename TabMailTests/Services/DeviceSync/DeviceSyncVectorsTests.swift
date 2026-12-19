@@ -43,10 +43,22 @@ private func pair(_ value: Any?) throws -> (section: String, text: String) {
     return (pair[0], pair[1])
 }
 
+/// A `live` entry: [section, text, name, n], and a fifth element, the bullet's entries (D13), when it has any.
 private func tuple(_ value: Any?) throws -> Bullet {
-    guard let tuple = value as? [Any], tuple.count == 4, let section = tuple[0] as? String, let text = tuple[1] as? String,
-          let name = tuple[2] as? String, let n = tuple[3] as? Int else { throw DeviceSyncTestError("not a bullet tuple: \(String(describing: value))") }
-    return Bullet(section: section, text: text, name: name, n: n)
+    guard let tuple = value as? [Any], tuple.count == 4 || tuple.count == 5, let section = tuple[0] as? String,
+          let text = tuple[1] as? String, let name = tuple[2] as? String, let n = tuple[3] as? Int
+    else { throw DeviceSyncTestError("not a bullet tuple: \(String(describing: value))") }
+    var bullet = Bullet(section: section, text: text, name: name, n: n)
+    if tuple.count == 5 {
+        bullet.values = BulletJSON.readValues(tuple[4])
+        guard !bullet.values.isEmpty else { throw DeviceSyncTestError("a fifth element with no entries: \(tuple)") }
+    }
+    return bullet
+}
+
+/// A live bullet as the vectors compare it: its tuple, and its entries' JSON (nothing for none).
+private func liveBytes(_ bullet: Bullet) -> Data {
+    bytes(BulletJSON.tuple(bullet) + "\u{0}" + (bullet.values.json ?? ""))
 }
 
 private func seenMap(_ value: Any?) throws -> [String: Int] {
@@ -162,7 +174,8 @@ private final class ScenarioRun {
         case "restart":
             try named(step["device"]).restart()
         case "add":
-            try named(step["device"]).add(try bulletField(step["field"]), step["section"] as! String, step["text"] as! String)
+            try named(step["device"]).add(try bulletField(step["field"]), step["section"] as! String, step["text"] as! String,
+                                          values: BulletJSON.readValues(step["values"]))
         case "delete":
             try named(step["device"]).delete(try bulletField(step["field"]), step["section"] as! String, step["text"] as! String)
         case "edit":
@@ -248,8 +261,8 @@ private final class ScenarioRun {
             return bytes(BulletJSON.string(section) + "," + BulletJSON.string(text))
         }
         if let live = step["live"] as? [Any] {
-            let expected = sortedBytes(try live.map { bytes(BulletJSON.tuple(try tuple($0))) })
-            #expect(sortedBytes(state.bullets.map { bytes(BulletJSON.tuple($0)) }) == expected, "\(what) live")
+            let expected = sortedBytes(try live.map { liveBytes(try tuple($0)) })
+            #expect(sortedBytes(state.bullets.map(liveBytes)) == expected, "\(what) live")
         }
         if let texts = step["texts"] as? [Any] {
             #expect(items == sortedBytes(try texts.map(itemBytes)), "\(what) texts")
@@ -289,6 +302,7 @@ private final class ScenarioRun {
 struct DeviceSyncVectorsTests {
     nonisolated static let parseIDs: [String] = DeviceSyncSharedFiles.parseCases.map { $0["id"] as! String }
     nonisolated static let scenarioIDs: [String] = DeviceSyncSharedFiles.scenarios.map { $0["id"] as! String }
+    nonisolated static let probeIDs: [String] = DeviceSyncSharedFiles.probeCases.map { $0["id"] as! String }
     nonisolated static let trimCodes: [String] = (DeviceSyncSharedFiles.vectors["conventions"] as? [String: Any])?["trim"] as? [String] ?? []
 
     /// R2: the same characters are trimmed on every platform, or a text one stores is one another refuses.
@@ -361,6 +375,64 @@ struct DeviceSyncVectorsTests {
         }
         #expect(bySection(again.bullets) == bySection(parsed.bullets), "parsed again")
         #expect(bytes(Bullets.render(field, head: again.head, tail: again.tail, bullets: labelled(again.bullets))) == bytes(rendered), "rendered again")
+    }
+
+    /// The AI-cache probe (D13): what this app answers for a stored record, and what it keeps from an answer. The app
+    /// keeps a record's entries with its texts, so a stored record is the answer built from its texts and their entries.
+    @Test("probe", arguments: probeIDs)
+    func probe(id: String) throws {
+        let vector = try #require(DeviceSyncSharedFiles.probeCases.first { $0["id"] as? String == id })
+        let answer = try #require(vector["answer"] as? [String: Any])
+        let kept = try #require(vector["kept"] as? [String: Any])
+        func text(_ value: Any?) -> String? { value as? String }
+
+        if let stored = vector["stored"] as? [String: Any] {
+            var result = AICacheResult()
+            if let summary = stored["summary"] as? [String: Any] {
+                let reminder = summary["reminder"] as? [String: Any]
+                var sent = AICacheSummary(blurb: summary["blurb"] as! String)
+                sent.todos = text(summary["todos"])
+                sent.detailed = text(summary["detailed"])
+                sent.reminderDate = text(reminder?["date"])
+                sent.reminderTime = text(reminder?["time"])
+                sent.reminderContent = text(reminder?["content"])
+                sent.values = BulletJSON.readValues(summary["values"])
+                result.summary = sent
+            }
+            if let reply = stored["reply"] as? [String: Any] {
+                result.reply = reply["reply"] as? String
+                result.replyValues = BulletJSON.readValues(reply["values"])
+            }
+            let wire = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: Any])
+            if let expected = answer["summary"] as? [String: Any] {
+                let summary = try #require(wire["summary"] as? [String: Any])
+                for key in ["blurb", "todos", "detailed", "reminderDate", "reminderTime", "reminderContent"] {
+                    #expect(text(summary[key]) == text(expected[key]), "answer summary \(key)")
+                }
+                #expect((summary["values"] as? NSArray) == (expected["values"] as? NSArray), "answer summary values")
+            } else {
+                #expect(wire["summary"] == nil, "answer summary")
+            }
+            #expect(text(wire["reply"]) == text(answer["reply"]), "answer reply")
+            #expect((wire["replyValues"] as? NSArray) == (answer["replyValues"] as? NSArray), "answer replyValues")
+        }
+
+        let received = try JSONDecoder().decode(AICacheResult.self, from: JSONSerialization.data(withJSONObject: answer))
+        if let expected = kept["summary"] as? [String: Any] {
+            let summary = try #require(received.summary)
+            let reminder = expected["reminder"] as? [String: Any]
+            #expect(summary.blurb == expected["blurb"] as? String, "kept blurb")
+            #expect(summary.todos == text(expected["todos"]), "kept todos")
+            #expect(summary.detailed == text(expected["detailed"]), "kept detailed")
+            #expect(summary.reminderDate == text(reminder?["date"]), "kept reminder date")
+            #expect(summary.reminderContent == text(reminder?["content"]), "kept reminder content")
+            #expect(summary.values == BulletJSON.readValues(expected["values"]), "kept summary values")
+        } else {
+            #expect(received.summary == nil, "kept summary")
+        }
+        let keptReply = kept["reply"] as? [String: Any]
+        #expect(received.reply == text(keptReply?["reply"]), "kept reply")
+        #expect(received.replyValues == BulletJSON.readValues(keptReply?["values"]), "kept replyValues")
     }
 
     @Test("scenario", arguments: scenarioIDs)

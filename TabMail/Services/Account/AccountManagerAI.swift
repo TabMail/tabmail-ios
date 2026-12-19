@@ -684,15 +684,17 @@ extension AccountManager {
                                     }
                                 }
 
-                                if let peerReply, !peerReply.isEmpty,
-                                   msg.replaceSuggestion(with: ReplyResult(body: peerReply, textMessage: nil), ifStill: nil) {
+                                var peerReplyValues = PrivacyValues.empty
+                                if let peerReply, !peerReply.text.isEmpty,
+                                   msg.replaceSuggestion(with: ReplyResult(body: peerReply.text, textMessage: nil), ifStill: nil) {
+                                    peerReplyValues = peerReply.values
                                     if DebugModeManager.isLoggingEnabled() {
                                         print("[AI] Device Sync reply applied for direct path \(messageId)")
                                     }
                                 }
 
                                 // Stored as answered, each hidden value its token, with the entries for them.
-                                msg.keepValues(adding: summary.values, patterns: try MessageHeader.storedPatterns())
+                                msg.keepValues(adding: summary.values.merging(peerReplyValues), patterns: try MessageHeader.storedPatterns())
                                 try msg.save(db)
 
                                 try MessageAICache.writeThrough(

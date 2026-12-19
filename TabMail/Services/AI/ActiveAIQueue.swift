@@ -1342,6 +1342,8 @@ actor ActiveAIQueue {
                 try? await dbPool.write { db in
                     _ = try AccountManager.aiGuardedHeaderWrite(db, target: target) { msg, db in
                         var changed = false
+                        // The peer's entries for what this write takes (D13); the row keeps those its texts hold.
+                        var peerValues = PrivacyValues.empty
                         if let ps = cached.summary, msg.summaryBlurb == nil {
                             let blurb = ps.blurb.isEmpty ? nil : ps.blurb
                             if let blurb {
@@ -1352,6 +1354,7 @@ actor ActiveAIQueue {
                                 msg.reminderContent = ps.reminderContent?.isEmpty == true ? nil : ps.reminderContent
                                 // A peer (Thunderbird) summary has no text message.
                                 msg.summaryTextMessage = nil
+                                peerValues = peerValues.merging(ps.values)
                                 changed = true
                                 BackgroundSyncLogger.logAIProcessing("DeviceSync summary HIT for \(Self.logId(job.headerId))")
                             }
@@ -1365,10 +1368,12 @@ actor ActiveAIQueue {
                         }
                         if let pr = cached.reply, !pr.isEmpty,
                            msg.replaceSuggestion(with: ReplyResult(body: pr, textMessage: nil), ifStill: nil) {
+                            peerValues = peerValues.merging(cached.replyValues)
                             changed = true
                             BackgroundSyncLogger.logAIProcessing("DeviceSync reply HIT for \(Self.logId(job.headerId))")
                         }
                         guard changed else { return }
+                        msg.keepValues(adding: peerValues, patterns: try MessageHeader.storedPatterns())
                         try msg.save(db)
                         try MessageAICache.writeThrough(
                             accountId: account.id,
@@ -1382,6 +1387,7 @@ actor ActiveAIQueue {
                             summaryTextMessage: msg.summaryTextMessage,
                             actionTag: msg.actionTag,
                             reply: msg.suggestion,
+                            values: msg.storedPrivacyValues,
                             db: db
                         )
                     }

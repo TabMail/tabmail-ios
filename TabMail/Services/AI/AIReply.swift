@@ -225,8 +225,9 @@ extension AIService {
                let cached = probeResults[probeKey],
                let peerReply = cached.reply, !peerReply.isEmpty {
                 BackgroundSyncLogger.logDebug("[AIService] Reply Device Sync HIT for \(messageId)")
-                // A peer (Thunderbird) has no text message for its reply.
-                return AnsweredReply(plain: ReplyResult(body: peerReply, textMessage: nil))
+                // A peer (Thunderbird) has no text message for its reply. Its stored form comes with its entries (D13).
+                let stored = ReplyResult(body: peerReply, textMessage: nil)
+                return AnsweredReply(shown: stored.decoded(with: cached.replyValues), stored: stored, values: cached.replyValues)
             }
         }
 
