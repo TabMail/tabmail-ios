@@ -29,10 +29,14 @@ extension PrivacyRequestFilter {
             }
         }
 
-        /// The entries of each of `strings`, in order: an encoded part's own, none for any other.
-        var entries: [PrivacyValues] {
-            if case .encoded(let encoded) = self { return [encoded.values] }
-            return strings.map { _ in .empty }
+        /// The regions of each of `strings`, in order: an encoded part's or encoded JSON value's own, none for any other.
+        var regions: [[PrivacyEncodedText.Region]] {
+            switch self {
+            case .text: return [[]]
+            case .encoded(let encoded): return [encoded.regions]
+            case .json(let tree, let structural): return PrivacyJSONValues.texts(in: tree, structural: structural).map(\.regions)
+            case .pieces: preconditionFailure("a part's pieces are assembled before its texts are read")
+            }
         }
     }
 
@@ -47,8 +51,14 @@ extension PrivacyRequestFilter {
         /// a cue running past the end never reaches a sent text. Only a prefix has an unheld end.
         case cut(String, limit: Int, keepingEnd: Bool, unheldEnd: Bool = false)
         /// An excerpt its producer cut from one of `sources` and marked with `marks`, aligned as `alignedExcerpt`
-        /// aligns it; `withheld` is sent in its place when it is withheld.
-        case excerpt(String, sources: [String], marks: ExcerptMarks, withheld: String)
+        /// aligns it; `withheld` is sent in its place when it is withheld. An excerpt of stored AI text has `values`,
+        /// the text's entries: aligned, it is sent as an encoded text with them, so its ids are carried; withheld, it is
+        /// the plain note. The sources stay plain: each token in them is a protected range either way, so no id is sent
+        /// half cut.
+        case excerpt(String, sources: [String], marks: ExcerptMarks, withheld: String, values: PrivacyValues = .empty)
+        /// Stored AI text read back with its entries, sent whole as an encoded text is: its region of the assembled
+        /// text vouches for its own tokens.
+        case encoded(PrivacyEncodedText)
     }
 
     /// A JSON string value assembled from pieces (a tool output's field holding cut text). Only `filter(parts:)` reads
@@ -110,8 +120,9 @@ extension PrivacyRequestFilter {
             for piece in group.pieces {
                 switch piece {
                 case .text(let text): others.append(text)
+                case .encoded(let encoded): others.append(encoded.text)
                 case .cut(let text, _, _, _): sources.append(text)
-                case .excerpt(_, let excerptSources, _, let replacement):
+                case .excerpt(_, let excerptSources, _, let replacement, _):
                     sources += excerptSources
                     replacements.append(replacement)
                 }
@@ -127,7 +138,7 @@ extension PrivacyRequestFilter {
             }
             let resolved = Self.assembling(parts, from: assembled)
             let prepared = prepare(texts: Array(resolved.map(\.strings).joined()), scanned: callerScanned,
-                                   entries: Array(resolved.map(\.entries).joined()))
+                                   regions: Array(resolved.map(\.regions).joined()))
             let filtered = try context.transaction { map in
                 try rewrite(prepared, map: &map, sentBefore: sentBefore, key: context.key).filtered
             }
@@ -140,7 +151,8 @@ extension PrivacyRequestFilter {
             .map { group in
                 group.pieces.map { piece -> String in
                     switch piece {
-                    case .text(let text), .cut(let text, _, _, _), .excerpt(let text, _, _, _): return text
+                    case .text(let text), .cut(let text, _, _, _), .excerpt(let text, _, _, _, _): return text
+                    case .encoded(let encoded): return encoded.text
                     }
                 }.joined()
             }
@@ -156,24 +168,28 @@ extension PrivacyRequestFilter {
             let (assembled, cuts, withheld) = resolving(groups) { piece in
                 switch piece {
                 case .text(let text):
-                    return (text, nil, nil)
+                    return (.fresh(text), nil, nil)
+                case .encoded(let encoded):
+                    return (.encoded(encoded), nil, nil)
                 case .cut(_, let limit, let keepingEnd, let unheldEnd):
                     let sent = preparedSources.sent[source]
                     let kept = Self.cut(sent, limit: cutLimit(limit, of: sent, keepingEnd: keepingEnd, unheldEnd: unheldEnd),
                                         keepingEnd: keepingEnd, outside: protected[source])
                     source += 1
-                    return (String(decoding: Array(sent.utf16)[kept], as: UTF16.self), kept, nil)
-                case .excerpt(let excerpt, let excerptSources, let marks, let replacement):
+                    return (.fresh(String(decoding: Array(sent.utf16)[kept], as: UTF16.self)), kept, nil)
+                case .excerpt(let excerpt, let excerptSources, let marks, let replacement, let values):
                     let indices = Array(source..<(source + excerptSources.count))
                     source += excerptSources.count
-                    let text = aligned(excerpt, in: indices, of: preparedSources, protected: sorted, marks: marks)
-                    return (text ?? replacement, nil, text == nil)
+                    guard let text = aligned(excerpt, in: indices, of: preparedSources, protected: sorted, marks: marks) else {
+                        return (.fresh(replacement), nil, true)
+                    }
+                    return (values.isEmpty ? .fresh(text) : .encoded(PrivacyEncodedText(text: text, values: values)), nil, false)
                 }
             }
             let assembledParts = Self.assembling(parts, from: assembled)
             let texts = Array(assembledParts.map(\.strings).joined())
             let prepared = prepare(texts: texts, scanned: callerScanned + sourceScanned + uncutScanned,
-                                   entries: Array(assembledParts.map(\.entries).joined()))
+                                   regions: Array(assembledParts.map(\.regions).joined()))
             let filtered = try rewrite(prepared, map: &map, sentBefore: sentBefore, key: context.key).filtered
             return (assembled, cuts, withheld, filtered)
         }
@@ -187,7 +203,12 @@ extension PrivacyRequestFilter {
 
         /// Whether a piece needs the protected ranges: a read cut or excerpt.
         var resolvesAgainstTheMap: Bool {
-            read && pieces.contains { if case .text = $0 { return false } else { return true } }
+            read && pieces.contains {
+                switch $0 {
+                case .text, .encoded: return false
+                case .cut, .excerpt: return true
+                }
+            }
         }
     }
 
@@ -195,24 +216,26 @@ extension PrivacyRequestFilter {
     /// excerpt is resolved by `resolve` (its text, and its kept range or withheld flag); a structural group's plainly:
     /// a cut at its limit with no range kept whole, an excerpt withheld.
     private func resolving(_ groups: [PieceGroup],
-                            resolve: (Piece) -> (text: String, cut: Range<Int>?, withheld: Bool?))
-        -> (texts: [String], cuts: [Range<Int>], withheld: [Bool]) {
-        var texts: [String] = []
+                            resolve: (Piece) -> (text: PrivacyRequestText, cut: Range<Int>?, withheld: Bool?))
+        -> (texts: [PrivacyRequestText], cuts: [Range<Int>], withheld: [Bool]) {
+        var texts: [PrivacyRequestText] = []
         var cuts: [Range<Int>] = []
         var withheld: [Bool] = []
         for group in groups {
             for piece in group.pieces {
-                let resolved: (text: String, cut: Range<Int>?, withheld: Bool?)
+                let resolved: (text: PrivacyRequestText, cut: Range<Int>?, withheld: Bool?)
                 switch (piece, group.read) {
                 case (.text(let text), _):
-                    resolved = (text, nil, nil)
+                    resolved = (.fresh(text), nil, nil)
+                case (.encoded(let encoded), _):
+                    resolved = (.encoded(encoded), nil, nil)
                 case (.cut(let text, let limit, let keepingEnd, let unheldEnd), false):
                     let sent = PrivacyTextDeletion.delete(from: text, config: config.deletion)
                     let kept = Self.cut(sent, limit: cutLimit(limit, of: sent, keepingEnd: keepingEnd, unheldEnd: unheldEnd),
                                         keepingEnd: keepingEnd, outside: [])
-                    resolved = (String(decoding: Array(sent.utf16)[kept], as: UTF16.self), kept, nil)
-                case (.excerpt(_, _, _, let replacement), false):
-                    resolved = (replacement, nil, true)
+                    resolved = (.fresh(String(decoding: Array(sent.utf16)[kept], as: UTF16.self)), kept, nil)
+                case (.excerpt(_, _, _, let replacement, _), false):
+                    resolved = (.fresh(replacement), nil, true)
                 case (_, true):
                     resolved = resolve(piece)
                 }
@@ -252,16 +275,26 @@ extension PrivacyRequestFilter {
     }
 
     /// `parts` with every piece replaced by its text in `assembled` (one text per piece, in order): a `.pieces` part
-    /// is a `.text` part, and a `Pieces` value a string.
-    private static func assembling(_ parts: [Part], from assembled: [String]) -> [Part] {
+    /// is a `.text` part, and a `Pieces` value a string; either is encoded instead when an encoded piece keeps its
+    /// entries on its region (`PrivacyEncodedText.joined`).
+    private static func assembling(_ parts: [Part], from assembled: [PrivacyRequestText]) -> [Part] {
         var next = assembled.makeIterator()
-        func joined(_ count: Int) -> String { (0..<count).compactMap { _ in next.next() }.joined() }
+        func joined(_ count: Int) -> PrivacyRequestText { PrivacyEncodedText.joined((0..<count).compactMap { _ in next.next() }) }
         return parts.map { part -> Part in
             switch part {
             case .text, .encoded: return part
             case .json(let tree, let structural):
-                return .json(replacingPieces(in: tree) { joined($0.pieces.count) }, structural: structural)
-            case .pieces(let pieces): return .text(joined(pieces.count))
+                return .json(replacingPieces(in: tree) { pieces -> Any in
+                    switch joined(pieces.pieces.count) {
+                    case .fresh(let text): return text
+                    case .encoded(let encoded): return encoded
+                    }
+                }, structural: structural)
+            case .pieces(let pieces):
+                switch joined(pieces.count) {
+                case .fresh(let text): return .text(text)
+                case .encoded(let encoded): return .encoded(encoded)
+                }
             }
         }
     }
@@ -280,8 +313,9 @@ extension PrivacyRequestFilter {
         }
     }
 
-    /// `tree` with each `Pieces` value, in `pieceGroups(in:)` order, replaced by the string `assemble` gives it.
-    private static func replacingPieces(in tree: Any, _ assemble: (Pieces) -> String) -> Any {
+    /// `tree` with each `Pieces` value, in `pieceGroups(in:)` order, replaced by the string (or encoded text) `assemble`
+    /// gives it.
+    private static func replacingPieces(in tree: Any, _ assemble: (Pieces) -> Any) -> Any {
         switch tree {
         case let pieces as Pieces: return assemble(pieces)
         case let array as [Any]: return array.map { replacingPieces(in: $0, assemble) }

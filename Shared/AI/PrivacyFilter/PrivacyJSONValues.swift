@@ -15,11 +15,19 @@ enum PrivacyJSONValues {
     }
 
     static func strings(in tree: Any, structural: Set<String>) -> [String] {
-        var found: [String] = []
+        texts(in: tree, structural: structural).map(\.text)
+    }
+
+    /// The string values in `strings(in:structural:)` order, each a fresh text, or an encoded one where the tree holds
+    /// stored AI text read back with its entries (a `PrivacyEncodedText`, which an assembled tool output puts there).
+    static func texts(in tree: Any, structural: Set<String>) -> [PrivacyRequestText] {
+        var found: [PrivacyRequestText] = []
         func walk(_ value: Any) {
             switch value {
             case let string as String:
-                found.append(string)
+                found.append(.fresh(string))
+            case let encoded as PrivacyEncodedText:
+                found.append(.encoded(encoded))
             case let array as [Any]:
                 array.forEach(walk)
             case let object as [String: Any]:
@@ -40,7 +48,7 @@ enum PrivacyJSONValues {
         var next = replacements.makeIterator()
         func walk(_ value: Any) -> Any {
             switch value {
-            case is String:
+            case is String, is PrivacyEncodedText:
                 guard let replacement = next.next() else { preconditionFailure("one replacement for each string value") }
                 return replacement
             case let array as [Any]:

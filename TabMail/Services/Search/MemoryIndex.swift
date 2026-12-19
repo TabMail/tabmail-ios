@@ -671,7 +671,10 @@ actor MemoryIndex {
     /// - `limit`: post-merge cap; per-leg candidate expansion = limit × SearchConfig.candidateMultiplier.
     /// - `demoActive`: the demo scope (ADR-IOS-038), read once by the caller so
     ///   both legs, and the caller's cache, use the same one.
-    func search(query: String, fromMs: Int64? = nil, toMs: Int64? = nil, limit: Int, demoActive: Bool) -> [MemoryHit] {
+    /// - `ids`: keyed ids the keyword leg also matches, each as a whole word, ORed with the query's words: an
+    ///   assistant turn is stored with each hidden value as its id, so a search for the value searches its ids too. An
+    ///   empty query ignores them (the listing).
+    func search(query: String, ids: [String] = [], fromMs: Int64? = nil, toMs: Int64? = nil, limit: Int, demoActive: Bool) -> [MemoryHit] {
         ensureReady()
         guard dbPool != nil else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -690,12 +693,13 @@ actor MemoryIndex {
                 BackgroundSyncLogger.logDebug("[MemoryIndex] Query embedding failed: \(error)")
             }
         }
-        return hybridSearch(query: trimmed, queryEmbedding: queryEmbedding, fromMs: fromMs, toMs: toMs, limit: limit, demoActive: demoActive)
+        return hybridSearch(query: trimmed, ids: ids, queryEmbedding: queryEmbedding, fromMs: fromMs, toMs: toMs, limit: limit,
+                            demoActive: demoActive)
     }
 
     /// The hybrid part of `search`, given the trimmed query and its embedding (nil: no vector leg).
     /// Call it through `search`, which answers an empty query with the recent turns.
-    func hybridSearch(query trimmed: String, queryEmbedding: [Float]?, fromMs: Int64?, toMs: Int64?, limit: Int,
+    func hybridSearch(query trimmed: String, ids: [String] = [], queryEmbedding: [Float]?, fromMs: Int64?, toMs: Int64?, limit: Int,
                       demoActive: Bool) -> [MemoryHit] {
         ensureReady()
         guard let dbPool else { return [] }
@@ -714,7 +718,7 @@ actor MemoryIndex {
                     WHERE memory_fts MATCH ?
                       AND \(Self.demoScopeSQL(demoActive: demoActive, alias: "meta"))
                     """
-                var args: [DatabaseValueConvertible?] = [ftsQuery(trimmed)]
+                var args: [DatabaseValueConvertible?] = [ftsQuery(trimmed, ids: ids)]
                 if let fromMs {
                     sql += " AND meta.dateMs >= ?"
                     args.append(fromMs)
@@ -958,14 +962,18 @@ actor MemoryIndex {
     /// matching against the `prefix='2 3 4'` index. Joined by spaces (implicit AND).
     /// Phrase quotes `"token"` DO NOT consult the prefix index — confirmed against
     /// `logmain.log` 2026-04-22 where `"mel"`→0 but `mel*`→hits.
-    private func ftsQuery(_ query: String) -> String {
+    private func ftsQuery(_ query: String, ids: [String] = []) -> String {
         let tokens = query
             .lowercased()
             .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
             .map(String.init)
             .filter { !$0.isEmpty }
-        guard !tokens.isEmpty else { return "\"\"" }
-        return tokens.map { "\($0)*" }.joined(separator: " ")
+        let words = tokens.isEmpty ? "\"\"" : tokens.map { "\($0)*" }.joined(separator: " ")
+        // A keyed id is lower-case letters and digits only (the tokenizer splits a token at its brackets and `_`), so
+        // quoting it cannot break the query.
+        let matched = ids.filter { !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber) } }
+        guard !matched.isEmpty else { return words }
+        return "(\(words))" + matched.map { " OR \"\($0)\"" }.joined()
     }
 
     // MARK: - Read (TB-parity: session-bounded context window)

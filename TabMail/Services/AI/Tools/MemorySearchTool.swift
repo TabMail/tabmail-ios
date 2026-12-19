@@ -69,7 +69,15 @@ struct MemorySearchTool: AgentTool, Sendable {
         // the other mode's turns, even if demo mode starts or ends while it runs.
         let demoActive = DemoModeStore.isDemoActive
         // Per-user-turn cache keyed on normalized args (matches TB memory_search.js:27-30).
-        let cacheKey = MemorySearchCache.makeKey(query: query, fromDate: fromRaw, toDate: toRaw, demoActive: demoActive)
+        // The query is searched restored; the ids its model form holds are searched too, as the add-on's tool does: a turn
+        // keeps a hidden value as its id, or plain where the user typed it. Only a restored call forwards that form.
+        let ids: [String]
+        if case .string(let modelForm)? = invocation.forwardedArguments?["query"] {
+            ids = MemoryStoredText.modelFormIds(modelForm, patterns: round.engine.restore.check.patterns)
+        } else {
+            ids = []
+        }
+        let cacheKey = MemorySearchCache.makeKey(query: query, ids: ids, fromDate: fromRaw, toDate: toRaw, demoActive: demoActive)
         BackgroundSyncLogger.logDebug("[MemorySearchTool] ENTER q='\(query.prefix(60))' page=\(pageIndex) fromRaw=\(fromRaw ?? "nil") toRaw=\(toRaw ?? "nil") fromDate=\(fromDate.map { "\($0)" } ?? "nil") toDate=\(toDate.map { "\($0)" } ?? "nil") fetchLimit=\(fetchLimit)")
         var hits: [MemoryHit]
         // Read before the lookup: a reset after this (a new turn) refuses this search's hits.
@@ -92,6 +100,7 @@ struct MemorySearchTool: AgentTool, Sendable {
             }
             hits = await MemoryIndex.shared.search(
                 query: query,
+                ids: ids,
                 fromMs: fromMs,
                 toMs: toMs,
                 limit: fetchLimit,
@@ -124,19 +133,27 @@ struct MemorySearchTool: AgentTool, Sendable {
         // falling through to `"\(value)" as NSString`, which stringifies the SQL value
         // as `"SQL(elements: [GRDB.SQL.Element.expression(...)])"` in the tool output.
         // Caught by `logmain.log` on 2026-04-22. Sibling fix in `MemoryReadTool.swift`.
+        let stored = await MemoryStoredText.values(for: slice)
         let formatted: String = slice.enumerated().map { idx, hit -> String in
             let globalIdx = start + idx + 1
             let dateStr = ToolFormatters.formatDateMs(Double(hit.dateMs))
             let roleTag: String = hit.role == "user" ? "USER" : "AGENT"
-            // The marked snippet goes to the round's recorder, aligned with its row; the filter deletes the marks.
+            // The marked snippet goes to the round's recorder, aligned with its row, with the row's entries; the filter
+            // deletes the marks. A row with entries and no snippet goes as an excerpt of its start (a cut carries no
+            // entries), as the add-on sends the helper's cut.
+            let values = stored[hit.chatHistoryId] ?? .empty
+            let marks = SearchConfig.snippetExcerptMarks
             let snippetText: String
             if hit.content.utf16.count > sources.excerptSourceMaximumUnits {
                 snippetText = sources.notes.excerptWithheld
-            } else if hit.snippet.isEmpty {
+            } else if !hit.snippet.isEmpty {
+                snippetText = round.recorder.excerpt(hit.snippet, sources: [hit.content], marks: marks,
+                                                     withheld: sources.notes.excerptWithheld, values: values)
+            } else if values.isEmpty {
                 snippetText = round.recorder.cut(hit.content, limit: SearchConfig.memorySnippetMaxLength, keepingEnd: false)
             } else {
-                snippetText = round.recorder.excerpt(hit.snippet, sources: [hit.content], marks: SearchConfig.snippetExcerptMarks,
-                                                     withheld: sources.notes.excerptWithheld)
+                snippetText = round.recorder.excerpt(Self.start(of: hit.content, marks: marks), sources: [hit.content], marks: marks,
+                                                     withheld: sources.notes.excerptWithheld, values: values)
             }
             return "\(globalIdx). [timestamp: \(hit.dateMs)] \(dateStr) (\(roleTag))\n\(snippetText)"
         }.joined(separator: "\n\n")
@@ -157,5 +174,20 @@ struct MemorySearchTool: AgentTool, Sendable {
         }
 
         return ToolJSON.string(from: resultDict)
+    }
+
+    /// `content`'s first `memorySnippetMaxLength` UTF-16 units, never splitting a character's scalars, with the ellipsis
+    /// mark when it is cut: an excerpt the filter aligns with its row, moving its edge out of a token.
+    static func start(of content: String, marks: PrivacyRequestFilter.ExcerptMarks) -> String {
+        guard content.utf16.count > SearchConfig.memorySnippetMaxLength else { return content }
+        var units = 0
+        var end = content.unicodeScalars.startIndex
+        for index in content.unicodeScalars.indices {
+            let width = content.unicodeScalars[index].utf16.count
+            guard units + width <= SearchConfig.memorySnippetMaxLength else { break }
+            units += width
+            end = content.unicodeScalars.index(after: index)
+        }
+        return String(content.unicodeScalars[..<end]) + String(marks.ellipsis)
     }
 }

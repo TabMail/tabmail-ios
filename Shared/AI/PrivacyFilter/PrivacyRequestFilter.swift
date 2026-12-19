@@ -64,12 +64,13 @@ struct PrivacyRequestFilter {
         return form == value ? nil : form
     }
 
-    /// `entries` are each text's own entries, by position (an encoded text, `PrivacyRequestText`); a text past its end,
-    /// or with none, is fresh.
-    func filter(texts: [String], entries: [PrivacyValues] = [], scanOnly: [String] = [], context: PrivacyFilterContext) throws -> Filtered {
+    /// `regions` are each text's runs with their own entries, by position, in UTF-16 units of the text (an encoded text,
+    /// `PrivacyRequestText.regions`); a text past its end, or with none, is fresh.
+    func filter(texts: [String], regions: [[PrivacyEncodedText.Region]] = [], scanOnly: [String] = [],
+                context: PrivacyFilterContext) throws -> Filtered {
         // Detection reads no map, so it runs before the context is locked. Everything after it (the placeholders, the
         // search and the rewrite) runs under the lock, so a caller stays off the main actor.
-        let prepared = prepare(texts: texts, scanned: scanned(scanOnly), entries: entries)
+        let prepared = prepare(texts: texts, scanned: scanned(scanOnly), regions: regions)
         return try context.transaction { map in try rewrite(prepared, map: &map, key: context.key).filtered }
     }
 
@@ -83,11 +84,12 @@ struct PrivacyRequestFilter {
         let extents: [[Range<Int>]]
         let placeholders: [[Range<Int>]]
         let scanned: [PrivacyDetection]
-        /// Each sent text's own entries, by position; a text past the end has none (fresh).
-        var entries: [PrivacyValues] = []
+        /// Each sent text's runs with their own entries, by position, in sent units; a text past the end has none
+        /// (fresh).
+        var regions: [[PrivacyEncodedText.Region]] = []
 
-        func entries(at position: Int) -> PrivacyValues {
-            position < entries.count ? entries[position] : .empty
+        func regions(at position: Int) -> [PrivacyEncodedText.Region] {
+            position < regions.count ? regions[position] : []
         }
     }
 
@@ -101,13 +103,22 @@ struct PrivacyRequestFilter {
     }
 
     /// `prepare` with the scan-only texts' detections already read (a text read once serves two prepares).
-    func prepare(texts: [String], scanned: [PrivacyDetection], entries: [PrivacyValues] = []) -> Prepared {
+    func prepare(texts: [String], scanned: [PrivacyDetection], regions: [[PrivacyEncodedText.Region]] = []) -> Prepared {
         let sent = texts.map { PrivacyTextDeletion.delete(from: $0, config: config.deletion) }
+        // Each region's bounds in sent units: deletion drops code points one by one, so a bound is its prefix's length
+        // after deletion.
+        let sentRegions = zip(texts, regions).map { text, regions in
+            let units = Array(text.utf16)
+            func sentAt(_ offset: Int) -> Int {
+                PrivacyTextDeletion.delete(from: String(decoding: units[..<offset], as: UTF16.self), config: config.deletion).utf16.count
+            }
+            return regions.map { PrivacyEncodedText.Region(range: sentAt($0.range.lowerBound)..<sentAt($0.range.upperBound), values: $0.values) }
+        }
         let views = sent.map { PrivacyReadingView(sentText: $0, readThrough: config.detection.readThroughRanges) }
         let detected = zip(views, sent).map { detector.detect(in: $0, sentText: $1) }
         return Prepared(texts: texts, sent: sent, views: views, detections: detected.map(\.detections),
                         extents: detected.map(\.linkExtents), placeholders: detected.map(\.placeholders), scanned: scanned,
-                        entries: entries)
+                        regions: sentRegions)
     }
 
     /// Both passes over prepared texts against `map`, which gains the placeholders the sent texts carry: the filtered
@@ -148,18 +159,21 @@ struct PrivacyRequestFilter {
             return issued
         }
 
-        // The tokens of `sent` whose kind and id are in `entries`, each with its value in the context: under the id this
-        // scope's key gives it, and when the token's id or site differs, also as an alias the restore fills. An id that
-        // already stands for another value fails the call closed. Tokens with no entry are left to the literal rule.
-        func vouched(in sent: String, entries: PrivacyValues) throws -> [(span: Range<Int>, placeholder: PrivacyPlaceholder)] {
-            guard !entries.isEmpty else { return [] }
+        // The tokens of `sent` inside a region whose entries hold their kind and id, each with its value in the context:
+        // under the id this scope's key gives it, and when the token's id or site differs, also as an alias the restore
+        // fills. An id that already stands for another value fails the call closed. Every other token is left to the
+        // literal rule.
+        func vouched(in sent: String, regions: [PrivacyEncodedText.Region]) throws -> [(span: Range<Int>, placeholder: PrivacyPlaceholder)] {
+            guard !regions.isEmpty else { return [] }
             struct Key: Hashable { let kind: String; let id: String }
-            var byKey: [Key: String] = [:]
-            for entry in entries.entries { byKey[Key(kind: entry.kind, id: entry.id)] = entry.value }
+            let byKey = regions.map { region in
+                Dictionary(region.values.entries.map { (Key(kind: $0.kind, id: $0.id), $0.value) }, uniquingKeysWith: { _, last in last })
+            }
             var found: [(span: Range<Int>, placeholder: PrivacyPlaceholder)] = []
             for token in detector.patterns.tokens(in: sent) {
                 let written = token.placeholder
-                guard let value = byKey[Key(kind: written.kind, id: written.id)], !value.isEmpty else { continue }
+                guard let region = regions.firstIndex(where: { $0.range.lowerBound <= token.range.lowerBound && token.range.upperBound <= $0.range.upperBound }),
+                      let value = byKey[region][Key(kind: written.kind, id: written.id)], !value.isEmpty else { continue }
                 let current = try placeholder(PrivacyDetection(kind: written.kind, span: token.range, evidence: token.range,
                                                                original: value, site: written.site, spread: value))
                 if current != written {
@@ -185,7 +199,7 @@ struct PrivacyRequestFilter {
         // joins the context like a detection's, so a bare repeat anywhere in the request is hidden too.
         var encodedTokens: [[(span: Range<Int>, placeholder: PrivacyPlaceholder)]] = []
         for position in prepared.sent.indices {
-            encodedTokens.append(try vouched(in: prepared.sent[position], entries: prepared.entries(at: position)))
+            encodedTokens.append(try vouched(in: prepared.sent[position], regions: prepared.regions(at: position)))
         }
         try checkWorkingMap(searched: searchedValues(in: map).count, bytes: map.bytes)
         let searched = Self.withJSONForms(searchedValues(in: map))
