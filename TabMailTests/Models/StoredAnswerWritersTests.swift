@@ -35,6 +35,7 @@ struct StoredAnswerWritersTests {
     // MARK: - Answers
 
     @Test("A reply answer comes back twice: shown with the password restored, stored with its token and the entry that decodes it")
+    @MainActor
     func replyAnswerHasBothForms() async throws {
         let http = Caller.echoing { p in ["assistant": #"{"body": "Use \#(p) to sign in.", "text_message": "Use \#(p)"}"#] }
         defer { http.close() }
@@ -111,6 +112,7 @@ struct StoredAnswerWritersTests {
     // MARK: - Edits
 
     @Test("An edit stores its stored answer's body, text version and change command with the entries; one whose request hid nothing stores as shown")
+    @MainActor
     func editStoresItsStoredForm() throws {
         let shown = ReplyResult(body: "Use 482913.", textMessage: "Use 482913", changeCommand: "Shorter")
         let answer = PrivacyEncodedText(
@@ -146,10 +148,13 @@ struct StoredAnswerWritersTests {
     @Test("A reply stored after a summary keeps the summary's entries, on the header and the cache")
     func replyKeepsTheSummarysEntries() async throws {
         let db = try TestDatabase.make()
-        var header = Self.header()
-        header.summaryBlurb = "Your code is [CODE_k3m9q2x7wd]."
-        header.privacyValues = PrivacyValues([Self.code]).json
-        try await db.write { [header] in try header.insert($0) }
+        let header = {
+            var header = Self.header()
+            header.summaryBlurb = "Your code is [CODE_k3m9q2x7wd]."
+            header.privacyValues = PrivacyValues([Self.code]).json
+            return header
+        }()
+        try await db.write { try header.insert($0) }
         try await db.write { db in
             try MessageAICache.writeThrough(accountId: "acc1", folderPath: "INBOX", rfc822MessageId: header.rfc822MessageId,
                                             summaryBlurb: header.summaryBlurb, values: PrivacyValues([Self.code]), db: db)
@@ -186,9 +191,10 @@ struct StoredAnswerWritersTests {
                                             summaryBlurb: "Your code is [CODE_k3m9q2x7wd].",
                                             values: PrivacyValues([Self.code]), db: db)
         }
-        var header = Self.header()
-        try await db.write { db in
+        let header = try await db.write { db in
+            var header = Self.header()
             try MessageAICache.restoreIfCached(into: &header, accountId: "acc1", folderPath: "INBOX", db: db)
+            return header
         }
         #expect(header.summaryBlurb == "Your code is [CODE_k3m9q2x7wd].")
         #expect(header.storedPrivacyValues == PrivacyValues([Self.code]))

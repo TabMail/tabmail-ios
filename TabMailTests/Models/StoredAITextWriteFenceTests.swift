@@ -37,7 +37,7 @@ struct StoredAITextWriteFenceTests {
         "TabMail/Models/StagedInboxRow.swift": ["toMessageHeader": 1],
         "TabMail/Services/AI/AISummary.swift": ["init": 2],
         "Shared/Notifications/EmailNotificationBuilder.swift": ["init": 2],
-        "TabMailNotificationService/NotificationService.swift": ["process": 4],
+        "TabMailNotificationService/NotificationService.swift": ["process": 3],
         // The extension's staged summary: the same UPDATE writes its `privacyValues` column.
         "TabMailNotificationService/NSEStagingDB.swift": ["stageSummary": 1],
         // The fixed local no-content summary: no token.
