@@ -8,10 +8,34 @@ import Foundation
 
 /// The Action Rules title names the section with the most of its height inside the list's
 /// visible band. Section frames are window coordinates (a `List` row does not see a coordinate
-/// space named on the `List`), and the band is the list's window frame less its safe areas, so
-/// a section scrolled up under the navigation bar does not count for the part the bar hides.
+/// space named on the `List`), and the band is the list's own window frame, which already starts
+/// below the navigation bar and ends above the bottom safe area, so a section scrolled up under
+/// the bar does not count for the part the bar hides.
 @Suite("Action Rules section title")
 struct ActionRulesSectionTitleTests {
+
+    /// Both list bands (the Action Rules page and the email detail) are the list's frame alone. Its
+    /// `safeAreaInsets` repeat heights the frame already leaves out, so adding the top one counted
+    /// the bar twice and subtracting the bottom one cut the band short (#1793). The top error is
+    /// pinned hosted (`ActionRulesSectionTitleHostedTests`, `MessageDetailCurrentCardHostedTests`);
+    /// the bottom inset measured hosted is 12 points, less than those tests' margins, so this
+    /// reads each band's transform instead.
+    @Test("Neither list band adds or subtracts the list's safe-area insets")
+    func bandsReadTheFrameAlone() throws {
+        let projectRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        for path in ["TabMail/Views/Settings/ActionRulesView.swift", "TabMail/Views/Message/MessageDetailView.swift"] {
+            let text = try String(contentsOf: projectRoot.appendingPathComponent(path), encoding: .utf8)
+            let transforms = text.components(separatedBy: ".onGeometryChange(for: ").dropFirst()
+                .filter { $0.hasPrefix("MessageDetailView.ListBand.self") || $0.hasPrefix("ListBand.self") }
+                .map { $0.components(separatedBy: "} action:")[0] }
+            #expect(transforms.count == 1, "control: \(path) has one list band transform: \(transforms.count)")
+            for transform in transforms {
+                #expect(transform.contains("proxy.frame(in: .global)"), "control: \(path)'s band reads the list's window frame")
+                #expect(!transform.contains("safeAreaInsets"), "\(path)'s band adds or subtracts the list's safe-area insets")
+            }
+        }
+    }
 
     /// A list filling the window, under a 100-point status and navigation bar and above a 34-point home indicator.
     private let band = MessageDetailView.ListBand(top: 100, bottom: 800)

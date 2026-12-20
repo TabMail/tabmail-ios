@@ -21,6 +21,13 @@ struct ActionRulesSectionTitleHostedTests {
     /// A stop is checked only when its winner leads the runner-up by this much, so the check never
     /// rests on a few points of layout rounding.
     private static let margin: CGFloat = 40
+    /// The height the band's top was pushed down by when it added the list's top safe area to a
+    /// frame that already starts below the bar, measured hosted (frame 116, top inset 116).
+    private static let measuredDoubleCount: CGFloat = 116
+    /// The sweep's step: small enough that each section boundary crosses a stop where a band that
+    /// much lower names another section by the margin (a lead between `margin` and the double
+    /// count less `margin`).
+    private static let sweepStep: CGFloat = 20
 
     @Test("The bar names the section that fills the visible list, not one hidden under the bar")
     func titleFollowsTheVisibleBand() async throws {
@@ -57,6 +64,7 @@ struct ActionRulesSectionTitleHostedTests {
 
         var checked = 0
         var oldBandDiffers = 0
+        var loweredDiffers = 0
         var offset = -list.adjustedContentInset.top
         while offset <= scrollable {
             list.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
@@ -67,11 +75,14 @@ struct ActionRulesSectionTitleHostedTests {
             // visible list, but counted from the window's top, so rows under the bar counted.
             var visible = [CGFloat](repeating: 0, count: Self.titles.count)
             var counted = [CGFloat](repeating: 0, count: Self.titles.count)
+            // `lowered` is the band that also added the list's top safe area (the double count).
+            var lowered = [CGFloat](repeating: 0, count: Self.titles.count)
             for section in 0..<(sections - 1) {
                 let index = section < firstRule ? 0 : section - firstRule + 1
                 guard index < Self.titles.count, let extent = Self.extent(of: section, in: list) else { continue }
                 visible[index] += max(0, min(extent.maxY, band.bottom) - max(extent.minY, band.top))
                 counted[index] += max(0, min(extent.maxY, band.bottom - band.top) - max(extent.minY, 0))
+                lowered[index] += max(0, min(extent.maxY, band.bottom) - max(extent.minY, band.top + Self.measuredDoubleCount))
             }
             let ranked = visible.enumerated().sorted { $0.element > $1.element }
             if ranked[0].element - ranked[1].element >= Self.margin {
@@ -86,11 +97,17 @@ struct ActionRulesSectionTitleHostedTests {
                 if old[0].offset != ranked[0].offset, old[0].element - old[1].element >= Self.margin {
                     oldBandDiffers += 1
                 }
+                // A stop where the double-counted band names another section by the same margin.
+                let low = lowered.enumerated().sorted { $0.element > $1.element }
+                if low[0].offset != ranked[0].offset, low[0].element - low[1].element >= Self.margin {
+                    loweredDiffers += 1
+                }
             }
-            offset += 40
+            offset += Self.sweepStep
         }
         #expect(checked >= 5, "control: enough stops were checked: \(checked)")
         #expect(oldBandDiffers >= 1, "control: some checked stop is one the old band reads wrong: \(oldBandDiffers)")
+        #expect(loweredDiffers >= 1, "control: some checked stop is one a band that counts the bar twice reads wrong: \(loweredDiffers)")
     }
 
     /// A section's rows in window coordinates, from the list's layout (the page measures rows, not
