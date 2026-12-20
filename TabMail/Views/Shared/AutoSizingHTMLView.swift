@@ -790,24 +790,8 @@ private struct HTMLWebView: UIViewRepresentable {
             context.coordinator.loadedColorScheme = colorScheme
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[HTMLDebug] HTMLWebView.updateUIView: loading html len=\(html.count)")
-                // Log input HTML in chunks so we can see EXACTLY what's being rendered
-                let inputChunkSize = 800
-                let inputPreview = String(html.prefix(inputChunkSize * 3))
-                // `html` is the SENDER's message body and `print` is a
-                // line-oriented sink, so its newlines forge plausible extra
-                // diagnostic lines. The enclosing `isLoggingEnabled()` gate is a
-                // RUNTIME one that is true for unlocked accounts in RELEASE, so
-                // this reaches users; and there is no precondition beyond
-                // "the document changed", so every render emits it. Escaping
-                // costs the dump its line breaks, which is the point — the
-                // invariant `escapedForLogLine` buys outranks readability of a
-                // debug dump.
-                for (i, chunkStart) in stride(from: 0, to: inputPreview.count, by: inputChunkSize).enumerated() {
-                    let start = inputPreview.index(inputPreview.startIndex, offsetBy: chunkStart)
-                    let end = inputPreview.index(start, offsetBy: min(inputChunkSize, inputPreview.count - chunkStart))
-                    let chunk = DebugModeManager.escapedForLogLine(String(inputPreview[start..<end]))
-                    BackgroundSyncLogger.logDebug("[HTMLDebug] INPUT HTML chunk #\(i): \(chunk)")
-                }
+                // `html` is the sender's message body, so only its length and
+                // the tag counts below are logged, never its text (ADR-IOS-114).
                 // Count <style>, <p>, <span>, <br>, and font-size occurrences
                 let styleCount = html.components(separatedBy: "<style").count - 1
                 let pCount = html.components(separatedBy: "<p ").count - 1 + (html.components(separatedBy: "<p>").count - 1)
@@ -2881,7 +2865,7 @@ private func fixDarkModeColorsJS(backdrop: UIColor) -> String {
                     + ' chrome=' + (hasChrome ? 1 : 0)
                     + ' w=' + Math.round(rect.width)
                     + ' text=' + ((el.textContent || '').replace(/\\u00a0/g, ' ').trim().length > 0 ? 1 : 0)
-                    + ' "' + (el.innerText || '').slice(0, 18).replace(/\\s+/g, ' ') + '"');
+                    + ' textLen=' + (el.innerText || '').length);
             }
             if (nearWhite) {
                 // A near-white surface is one of two things in dark mode:
@@ -2970,7 +2954,7 @@ private func fixDarkModeColorsJS(backdrop: UIColor) -> String {
             // (sat 15-34) and the CAUTION banner (sat 76).
             var saturated = bgS > 100;
             if (coloredBg && bgL > 80 && elHasText && saturated) {
-                dl('keep(saturated) ' + el.tagName + '.' + (el.className || '') + ' bg=rgb(' + bg.r + ',' + bg.g + ',' + bg.b + ') S=' + Math.round(bgS) + ' "' + (el.innerText || '').slice(0, 12).replace(/\\s+/g, ' ') + '"');
+                dl('keep(saturated) ' + el.tagName + '.' + (el.className || '') + ' bg=rgb(' + bg.r + ',' + bg.g + ',' + bg.b + ') S=' + Math.round(bgS) + ' textLen=' + (el.innerText || '').length);
             }
             if (coloredBg && bgL > 80 && elHasText && !saturated) {
                 // Dim light tinted fills so light text stays legible. A CHROME box
@@ -2986,7 +2970,7 @@ private func fixDarkModeColorsJS(backdrop: UIColor) -> String {
                 var dimmed = 'rgb(' + nr + ',' + ng + ',' + nb + ')';
                 el.style.setProperty('background-color', dimmed, 'important');
                 if (el.style.background) el.style.setProperty('background', dimmed, 'important');
-                if (hasChrome) dl('dim(chrome→' + target + ') ' + el.tagName + '.' + (el.className || '') + ' "' + (el.innerText || '').slice(0, 14).replace(/\\s+/g, ' ') + '"');
+                if (hasChrome) dl('dim(chrome→' + target + ') ' + el.tagName + '.' + (el.className || '') + ' textLen=' + (el.innerText || '').length);
             }
             var tc = parseRGB(cs.color);
             // Skip <a> AND descendants of <a>: the dark-mode @media rule sets
@@ -3558,7 +3542,7 @@ private var collapseQuotesJS: String {
         var body = document.body;
         if (!body) { _log('[QuoteDetect] No body, bailing'); return; }
         var existingWrapper = body.querySelector('.tm-quote-wrapper');
-        _log('[QuoteDetect] Start. existingWrapper=' + !!existingWrapper + ', bodyChildren=' + body.children.length + ', bodyHTML=' + body.innerHTML.substring(0, 500));
+        _log('[QuoteDetect] Start. existingWrapper=' + !!existingWrapper + ', bodyChildren=' + body.children.length + ', bodyHTMLLen=' + body.innerHTML.length);
         if (existingWrapper) return;
 
         // Build detection text by walking DOM — avoids innerText/textContent
@@ -3590,10 +3574,10 @@ private var collapseQuotesJS: String {
 
         // DEBUG: Log detection text lines
         _log('[QuoteDetect] Total lines: ' + lines.length);
-        _log('[QuoteDetect] Detection text (first 2000 chars): ' + JSON.stringify(_dt.substring(0, 2000)));
+        _log('[QuoteDetect] Detection text len=' + _dt.length);
         for (var di = 0; di < lines.length; di++) {
             var dt = lines[di].trim();
-            if (dt) _log('[QuoteDetect] Line ' + di + ': ' + JSON.stringify(dt));
+            if (dt) _log('[QuoteDetect] Line ' + di + ': len=' + dt.length);
         }
 
         // Find the first line that matches a quote/reply boundary pattern.
@@ -3673,7 +3657,7 @@ private var collapseQuotesJS: String {
             // "On ..." (multi-line: next line ends with "wrote:")
             if (/^On\\s+.+$/i.test(trimmed) && i + 1 < lines.length) {
                 var nextLine = lines[i + 1].trim();
-                _log('[QuoteDetect] On... candidate at line ' + i + ': ' + JSON.stringify(trimmed) + ' | next: ' + JSON.stringify(nextLine));
+                _log('[QuoteDetect] On... candidate at line ' + i + ': len=' + trimmed.length + ' | next len=' + (nextLine || '').length);
                 if (/wrote:\\s*$/i.test(nextLine)) {
                     _log('[QuoteDetect] MATCH multi-line On...wrote: at lines ' + i + '-' + (i+1));
                     boundaryLine = i; break;
@@ -3851,7 +3835,7 @@ private var collapseQuotesJS: String {
                 }
             }
         }
-        _log('[QuoteDetect] charOffset=' + charOffset + ', targetNode=' + (targetNode ? 'found (text: ' + JSON.stringify((targetNode.textContent || '').substring(0, 80)) + ')' : 'NULL'));
+        _log('[QuoteDetect] charOffset=' + charOffset + ', targetNode=' + (targetNode ? 'found (textLen=' + (targetNode.textContent || '').length + ')' : 'NULL'));
         if (!targetNode) return;
 
         // Composer quirk: a block (e.g. Thunderbird's moz-cite-prefix div) can
@@ -5320,16 +5304,15 @@ function tmFixImgAspect(img, log) {
     // diverges well under 1%); genuine distortion is 10%+.
     var TOL = 0.02;
     if (!img) return false;
-    var src = (img.currentSrc || img.src || img.getAttribute('data-tmsrc') || '').slice(-48);
-    if (img.__tmAspectFixed) { log('skip(already-fixed) ' + src); return false; }
+    if (img.__tmAspectFixed) { log('skip(already-fixed)'); return false; }
     var nw = img.naturalWidth, nh = img.naturalHeight;
-    if (!nw || !nh) { log('skip(unloaded nat=' + nw + 'x' + nh + ') ' + src); return false; }  // not loaded / broken / SVG w/o intrinsic size
+    if (!nw || !nh) { log('skip(unloaded nat=' + nw + 'x' + nh + ')'); return false; }  // not loaded / broken / SVG w/o intrinsic size
     var r = img.getBoundingClientRect();
-    if (!r || r.width < 1 || r.height < 1) { log('skip(no-box) ' + src); return false; }  // not laid out / hidden
+    if (!r || r.width < 1 || r.height < 1) { log('skip(no-box)'); return false; }  // not laid out / hidden
     var natRatio = nw / nh;
     var renderRatio = r.width / r.height;
     var div = Math.abs(renderRatio - natRatio) / natRatio;
-    var info = 'nat=' + nw + 'x' + nh + '(' + natRatio.toFixed(3) + ') render=' + Math.round(r.width) + 'x' + Math.round(r.height) + '(' + renderRatio.toFixed(3) + ') div=' + (div * 100).toFixed(1) + '% attrW=' + (img.getAttribute('width') || '-') + ' attrH=' + (img.getAttribute('height') || '-') + ' ' + src;
+    var info = 'nat=' + nw + 'x' + nh + '(' + natRatio.toFixed(3) + ') render=' + Math.round(r.width) + 'x' + Math.round(r.height) + '(' + renderRatio.toFixed(3) + ') div=' + (div * 100).toFixed(1) + '% attrW=' + (img.getAttribute('width') || '-') + ' attrH=' + (img.getAttribute('height') || '-');
     if (div <= TOL) { log('skip(proportional) ' + info); return false; }  // proportional — leave alone
     img.style.setProperty('height', 'auto', 'important');
     img.__tmAspectFixed = true;
@@ -5790,8 +5773,6 @@ private var htmlDebugReportJS: String {
                 + ' quoteWrappers=' + quoteWrappers + ' collapsedQuotes=' + collapsedQuotes
                 + ' scrollHeight=' + body.scrollHeight
             );
-            var preview = (body.innerText || '').substring(0, 300);
-            window.webkit.messageHandlers.consoleLog.postMessage('[HTMLDebug] JS visible text preview: ' + preview);
 
             // --- DOM structure walk ---
             var emailBody = document.querySelector('.tm-email-body');
@@ -5841,18 +5822,13 @@ private var htmlDebugReportJS: String {
                 );
                 for (var ii = 0; ii < Math.min(allImgs.length, 3); ii++) {
                     var img = allImgs[ii];
-                    var src = (img.getAttribute('src') || '').substring(0, 120);
+                    var src = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');
                     var cs = window.getComputedStyle(img);
                     window.webkit.messageHandlers.consoleLog.postMessage(
                         '[HTMLDebug] IMAGE #' + (ii+1) + ': ' + img.offsetWidth + 'x' + img.offsetHeight
                         + ' natural=' + img.naturalWidth + 'x' + img.naturalHeight + ' complete=' + img.complete
                         + ' display=' + cs.display + ' visibility=' + cs.visibility
                         + ' loading=' + (img.getAttribute('loading') || 'none') + ' src=' + src
-                    );
-                }
-                if (allImgs.length > 0) {
-                    window.webkit.messageHandlers.consoleLog.postMessage(
-                        '[HTMLDebug] IMAGE TAG outerHTML: ' + allImgs[0].outerHTML.substring(0, 500)
                     );
                 }
             }
@@ -5888,7 +5864,7 @@ private var htmlDebugReportJS: String {
                 );
                 for (var li = 0; li < Math.min(allLinks.length, 5); li++) {
                     var a = allLinks[li];
-                    var href = (a.getAttribute('href') || '').substring(0, 80);
+                    var href = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(a.getAttribute('href') || '');
                     var cs = window.getComputedStyle(a);
                     var ac = parseRGBlocal(cs.color);
                     var al = ac ? lumLocal(ac.r, ac.g, ac.b).toFixed(1) : 'n/a';
@@ -5962,12 +5938,12 @@ private var htmlDebugReportJS: String {
                 for (var si = 0; si < Math.min(sampleEls.length, 8); si++) {
                     var el = sampleEls[si];
                     var cs = window.getComputedStyle(el);
-                    var txt = (el.innerText || '').substring(0, 40).replace(/\\s+/g, ' ');
-                    if (txt.length > 0) {
+                    var txtLen = (el.innerText || '').length;
+                    if (txtLen > 0) {
                         window.webkit.messageHandlers.consoleLog.postMessage(
                             '[HTMLDebug] COMPUTED STYLE: <' + el.tagName.toLowerCase() + ' class="' + (el.className || '') + '"> '
                             + 'font-size=' + cs.fontSize + ' line-height=' + cs.lineHeight + ' margin=' + cs.margin
-                            + ' text="' + txt + '"'
+                            + ' textLen=' + txtLen
                         );
                     }
                 }
@@ -5992,7 +5968,7 @@ private var htmlDebugReportJS: String {
                                 cls: el.className || '',
                                 h: Math.round(rect.height),
                                 style: (el.getAttribute('style') || '').substring(0, 80),
-                                txt: JSON.stringify(txt)
+                                txtLen: txt.length
                             });
                         }
                     }
@@ -6002,7 +5978,7 @@ private var htmlDebugReportJS: String {
                     for (var bi = 0; bi < Math.min(bigEmpty.length, 10); bi++) {
                         var e = bigEmpty[bi];
                         window.webkit.messageHandlers.consoleLog.postMessage(
-                            '[HTMLDebug]   EMPTY: <' + e.tag + ' class="' + e.cls + '" style="' + e.style + '"> h=' + e.h + ' text=' + e.txt
+                            '[HTMLDebug]   EMPTY: <' + e.tag + ' class="' + e.cls + '" style="' + e.style + '"> h=' + e.h + ' textLen=' + e.txtLen
                         );
                     }
                     // Also dump first 20 children with size to understand layout
@@ -6016,11 +5992,11 @@ private var htmlDebugReportJS: String {
                             var c = directChildren[di];
                             var rect = c.getBoundingClientRect();
                             var cs = window.getComputedStyle(c);
-                            var txt = (c.innerText || '').substring(0, 30).replace(/\\s+/g, ' ');
+                            var txtLen = (c.innerText || '').length;
                             window.webkit.messageHandlers.consoleLog.postMessage(
                                 '[HTMLDebug]   #' + di + ' <' + c.tagName.toLowerCase() + ' class="' + (c.className || '')
                                 + '"> h=' + Math.round(rect.height) + ' fs=' + cs.fontSize
-                                + ' m=' + cs.margin + ' text="' + txt + '"'
+                                + ' m=' + cs.margin + ' textLen=' + txtLen
                             );
                         }
                     }
@@ -6604,9 +6580,7 @@ private let fitViewportJS: String = {
             var culpritInfo = (culprit.tagName + '.' + (culprit.className || '') + ' w=' + Math.round(culprit.getBoundingClientRect().width)
                 + ' style=' + (culprit.getAttribute('style') || 'none').substring(0, 120));
             log('OVERFLOW CULPRIT: ' + culpritInfo);
-            var txt = (culprit.innerText || '').substring(0, 120).replace(/\\s+/g, ' ');
-            log('  culprit text: "' + txt + '"');
-            log('  culprit outerHTML[0:300]: ' + (culprit.outerHTML || '').substring(0, 300));
+            log('  culprit textLen=' + (culprit.innerText || '').length + ' outerHTMLLen=' + (culprit.outerHTML || '').length);
             // DIAGNOSTIC (2026-06-16): when the culprit is an image, dump its
             // intrinsic vs attribute vs computed size. Distinguishes a
             // GENUINELY-wide banner (naturalWidth >= rendered, email really is
