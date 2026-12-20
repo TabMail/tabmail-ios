@@ -69,6 +69,19 @@ private func activeAILog(_ message: @autoclosure () -> String) {
 actor ActiveAIQueue {
     static let shared = ActiveAIQueue()
 
+    /// What the rejected-key hold reads (`holdsForRejectedKey`): the process's request limits, the current BYOK
+    /// bundle and whether Device Sync is connected. A test gives its own.
+    private let limits: AIRequestLimits
+    private let byokBundle: @Sendable () -> BYOKConfig?
+    private let deviceSyncConnected: @Sendable () -> Bool
+
+    init(limits: AIRequestLimits = .shared, byokBundle: @escaping @Sendable () -> BYOKConfig? = { AIService.shared.byokBundle },
+         deviceSyncConnected: @escaping @Sendable () -> Bool = { DeviceSyncService.checkConnected() }) {
+        self.limits = limits
+        self.byokBundle = byokBundle
+        self.deviceSyncConnected = deviceSyncConnected
+    }
+
     /// Independent job: one AI task for one message.
     struct AIJob: Hashable {
         let headerId: String
@@ -723,6 +736,10 @@ actor ActiveAIQueue {
     /// `canProcessAI` arm CLEARS the queue in the test environment (no session),
     /// so an admitted job is only observable with dispatch suppressed.
     private var dispatchSuppressedForTesting = false
+    /// Test-only seam: the request limits the rejected-key hold reads.
+    var limitsForTesting: AIRequestLimits { limits }
+    /// Test-only seam: one launch pass, as a finished job runs it (`launchCandidates`).
+    func launchCandidatesForTesting() { launchCandidates() }
     func setDispatchSuppressedForTesting(_ suppressed: Bool) {
         dispatchSuppressedForTesting = suppressed
     }
@@ -864,14 +881,10 @@ actor ActiveAIQueue {
                 // out-of-window row is NOT re-found. Accepted per ADR-IOS-078's residual
                 // invariant: fail-closed, non-durable, one-gesture recoverable. Do NOT
                 // widen the sweep to "fix" it.
-                storage.clearAll()
-                backoff.removeAll()
-                backoffRetryCount.removeAll()
-                cachedConfig = nil
+                clearHeldJobs()
             }
             return
         }
-
         // Cache config for subsequent dispatches (avoids MainActor hop)
         cachedConfig = DispatchConfig(
             aiService: AIService.shared,
@@ -887,6 +900,11 @@ actor ActiveAIQueue {
     /// Synchronous candidate collection + task launch. Uses cachedConfig set by dispatchPending().
     /// Called from dispatchPending() (after config fetch) and jobCompleted() (for newly arrived items).
     private func launchCandidates() {
+        // Every launch, from a dispatch or a finished job, passes here (ios#1969).
+        guard !Self.holdsForRejectedKey(deviceSyncConnected: deviceSyncConnected(), limits: limits, bundle: byokBundle()) else {
+            holdForRejectedKey()
+            return
+        }
         guard let config = cachedConfig else { return }
 
         let now = Date()
@@ -918,6 +936,34 @@ actor ActiveAIQueue {
             }
             inFlightTasks[job] = task
         }
+    }
+
+    /// Empties the ephemeral queue while dispatch is held; `repopulateFromDatabase()` re-discovers the jobs once it
+    /// may go on (the scope note in `dispatchPending`).
+    private func clearHeldJobs() {
+        storage.clearAll()
+        backoff.removeAll()
+        backoffRetryCount.removeAll()
+        cachedConfig = nil
+    }
+
+    /// Whether jobs are held because the provider rejected a key of the current bring-your-own-key bundle
+    /// (`AIRequestLimits`, ios#1969): the cheap check first, the bundle (a keychain read) only when some config is
+    /// held. With Device Sync connected the jobs still run, as with AI off (`canProcessAI`): a job's peer lookup costs
+    /// no AI request, and its AI request is refused before it is sent.
+    nonisolated static func holdsForRejectedKey(
+        deviceSyncConnected: Bool, limits: AIRequestLimits, bundle: @autoclosure () -> BYOKConfig?
+    ) -> Bool {
+        !deviceSyncConnected && limits.hasRejectedBYOK && limits.isRejected(bundle())
+    }
+
+    /// Holds every job while the current BYOK key is rejected: none is sent or counted as failed. They run again from
+    /// the next repopulation after the hold ends (leaving Settings > API Keys, or the next sync start).
+    private func holdForRejectedKey() {
+        if !storage.isEmpty {
+            BackgroundSyncLogger.logAIProcessing("Dispatch HELD — the BYOK key was rejected, clearing \(storage.count) jobs until the key or model changes")
+        }
+        clearHeldJobs()
     }
 
     /// Called when a fire-and-forget job finishes. GRDB is the arbiter: we re-read the
@@ -1196,8 +1242,13 @@ actor ActiveAIQueue {
     // MARK: - Job Execution
 
     /// Execute a single job. Routes to the appropriate handler by job type.
-    /// Returns the executor's report — see `ExecutorReport`.
+    /// Returns the executor's report — see `ExecutorReport`. Its requests are the queue's own, marked here whatever
+    /// started the launch (`AIRequestLimits.queueJob`, ios#1969).
     private func executeJob(_ job: AIJob, config: DispatchConfig) async -> ExecutorReport {
+        await AIRequestLimits.$queueJob.withValue(true) { await runJob(job, config: config) }
+    }
+
+    private func runJob(_ job: AIJob, config: DispatchConfig) async -> ExecutorReport {
         let jobT0 = CFAbsoluteTimeGetCurrent()
         // Bail early if cancelled (e.g., foreground return cancelled frozen tasks)
         guard !Task.isCancelled else {
