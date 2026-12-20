@@ -52,8 +52,10 @@ struct PrivacyToolRoundTests {
         case .text(let text): return ["text": text]
         case .cut(let text, let limit, let keepingEnd, let unheldEnd):
             return ["cut": text, "limit": limit, "keepingEnd": keepingEnd, "unheldEnd": unheldEnd]
-        case .excerpt(let excerpt, let sources, _, let withheld):
+        case .excerpt(let excerpt, let sources, _, let withheld, _):
             return ["excerpt": excerpt, "sources": sources, "withheld": withheld]
+        case .encoded(let encoded):
+            return ["encoded": encoded.text]
         }
     }
 
@@ -90,9 +92,9 @@ struct PrivacyToolRoundTests {
                 switch try Self.piece(Self.expandedValue(record, round)) {
                 case .cut(let text, let limit, let keepingEnd, let unheldEnd):
                     _ = round.cut(text, limit: limit, keepingEnd: keepingEnd, unheldEnd: unheldEnd)
-                case .excerpt(let excerpt, let sources, let marks, let withheld):
+                case .excerpt(let excerpt, let sources, let marks, let withheld, _):
                     _ = round.excerpt(excerpt, sources: sources, marks: marks, withheld: withheld)
-                case .text:
+                case .text, .encoded:
                     Issue.record("\(name): a text is not recorded")
                 }
             }

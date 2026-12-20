@@ -144,6 +144,38 @@ struct PrivacyToolLoopTests {
         #expect(items.first?["dueDate"] as? String == Self.code, "a packed field's structural key is not")
     }
 
+    @Test("A reminders field given as a tree goes out serialized: a stored reminder's own id carried as written, its value hidden in a bare repeat, and never sent")
+    func remindersTreeCarriesStoredIds() async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST", response: Self.stream(["assistant": "Noted."]))
+        let token = "[CODE_k3m9q2x7wd]"
+        let stored = PrivacyEncodedText(text: "Use \(token) to sign in",
+                                        values: PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: Self.code)]))
+        let tree: JSONValue = .array([.dictionary([
+            "content": .encoded(stored), "subject": .string("About \(Self.code)"), "source": .string("message"),
+            "type": .string("reminder"), "uniqueId": .int(7),
+        ])])
+        var request = Self.chatRequest("What is due?")
+        var system = request.messages[0].vars
+        system["user_reminders_json"] = tree
+        request = CompletionsRequest(messages: [CompletionsMessage(role: "system", content: "system_prompt_agent", vars: system)]
+                                         + request.messages.dropFirst(), client_timezone: "UTC", disable_tools: nil)
+        _ = try await Self.client(http).sendCompletionsWithToolsDirect(request, privacy: try Self.sessionLoop())
+
+        let body = try #require(http.recordedCalls().first?.body)
+        let messages = try Self.messages(body)
+        let packed = try #require(messages.first?["user_reminders_json"] as? String, "the field goes out as a string")
+        // (`chatRequest` sends the code as its structural `time_stamp`, so the field is checked, not the whole body.)
+        #expect(!packed.contains(Self.code), "the value is never sent: \(packed)")
+        #expect(packed.range(of: "\"content\"")!.lowerBound < packed.range(of: "\"source\"")!.lowerBound, "keys sorted")
+        let items = try #require(try JSONSerialization.jsonObject(with: Data(packed.utf8)) as? [[String: Any]])
+        #expect(items.first?["content"] as? String == "Use \(token) to sign in", "the stored id is carried as written")
+        let subject = items.first?["subject"] as? String ?? ""
+        #expect(subject.hasPrefix("About ") && Self.placeholders(in: subject).count == 1, "a bare repeat of the carried value is hidden: \(subject)")
+        #expect(items.first?["uniqueId"] as? Int == 7, "a structural key is sent as it is")
+    }
+
     @Test("A single request with nothing to hide is not flagged, and its answer comes back untouched")
     func unflaggedSingleRequestIsUntouched() async throws {
         let http = FakeHTTP.Scenario()

@@ -45,7 +45,7 @@ extension PrivacyRequestFilter {
         let unsent = Prepared(texts: prepared.texts, sent: prepared.sent, views: prepared.views,
                               detections: prepared.detections.map { Self.scanOnly($0, config: config) },
                               extents: prepared.extents, placeholders: prepared.placeholders, scanned: prepared.scanned,
-                              entries: prepared.entries)
+                              regions: prepared.regions)
         let replaced = try rewrite(unsent, map: &map, key: key).replaced
         // A Markdown link is kept or dropped whole: its destination read without its `[label](` reads differently.
         return prepared.views.indices.map {

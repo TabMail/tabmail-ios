@@ -140,6 +140,6 @@ extension ComposeView {
     @discardableResult
     static func writeOverCurrent(_ value: ReplyResult, replyTo reply: MessageHeader, db: any DatabaseWriter) async -> AIWriteOutcome {
         let current = try? await db.read { try MessageHeader.fetchOne($0, key: reply.id)?.suggestion }
-        return await writeCachedReplyToDB(value, replacing: current ?? nil, replyTo: reply, db: db)
+        return await writeCachedReplyToDB(value, values: .empty, replacing: current ?? nil, replyTo: reply, db: db)
     }
 }

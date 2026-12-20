@@ -57,7 +57,7 @@ struct AIActionRecipientStatusRequestTests {
             bodyText: "Notes from the planning call.", htmlContent: nil,
             summary: SummaryResult(blurb: "Planning notes.", todos: nil,
                                    reminderDate: nil, reminderTime: nil, reminderContent: nil,
-                                   textMessage: nil),
+                                   textMessage: nil, values: .empty),
             userName: "Recipient", actionPrompt: "",
             recipientStatus: recipientStatus
         )

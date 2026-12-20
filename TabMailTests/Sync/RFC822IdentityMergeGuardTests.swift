@@ -742,6 +742,65 @@ struct RFC822IdentityMergeGuardTests {
         #expect(synced.replyChangeCommand == "Say no", "the change command travels with its reply")
     }
 
+    /// A stored summary holding a hidden value's id, with the entry for it.
+    private static let code = PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")
+
+    private func setStoredSummary(_ pool: DatabasePool, id: String) throws {
+        try pool.writeWithoutTransaction { db in
+            try db.execute(sql: "UPDATE messageHeader SET summaryBlurb = ?, privacyValues = ? WHERE id = ?",
+                           arguments: ["Your code is [CODE_k3m9q2x7wd].", PrivacyValues([Self.code]).json, id])
+        }
+    }
+
+    /// The reclaimed row is deleted, so its entries move with its texts or the synced row shows ids for good.
+    @Test("The pre-sync inbox reclaim carries the summary's hidden-value entries with it")
+    func preSyncInboxReclaimCarriesEntries() async throws {
+        let (pool, dir, previous) = try makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+        try seedAccountAndFolders(pool)
+        let oldId = try insertDriftedInboxRow(pool, messageId: "601", rfc822: "entries@example.com")
+        try setStoredSummary(pool, id: oldId)
+
+        let provider = await mock([headerInfo(messageId: "601", rfc822: "entries@example.com")])
+        _ = try await sync(pool, folderId: "acc1:INBOX", provider: provider)
+
+        #expect(try header(pool, id: oldId) == nil, "control: the reclaimed row is gone")
+        let synced = try #require(try header(pool, id: "acc1:INBOX:601"))
+        #expect(synced.summaryBlurb == "Your code is [CODE_k3m9q2x7wd].")
+        #expect(synced.storedPrivacyValues == PrivacyValues([Self.code]))
+        #expect(synced.shown(synced.summaryBlurb) == "Your code is 482913.")
+    }
+
+    /// The merged-away duplicate is deleted, so the survivor takes its entries with the texts it takes.
+    @Test("Two rows merged at one address keep the summary's hidden-value entries on the survivor")
+    func duplicateMergeCarriesEntries() async throws {
+        let (pool, dir, previous) = try makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+        try seedAccountAndFolders(pool)
+        let remnantId = try insertHeader(
+            pool, messageId: "501", rfc822: "merged@example.com",
+            pkFolderPath: "INBOX", folderPath: "Archive",
+            observedUidValidity: 202)
+        let canonicalId = try insertHeader(
+            pool, messageId: "501", rfc822: "merged@example.com",
+            pkFolderPath: "Archive", folderPath: "Archive",
+            observedUidValidity: 202)
+        try setStoredSummary(pool, id: remnantId)
+
+        let provider = await mock(
+            [headerInfo(messageId: "501", rfc822: "merged@example.com")],
+            observedUidValidity: 202, folderPath: "Archive")
+        _ = try await sync(pool, folderId: "acc1:Archive", provider: provider)
+
+        let rows = try headers(pool, messageId: "501")
+        #expect(rows.count == 1, "control: the duplicates converged to one row")
+        guard rows.count == 1 else { return }
+        #expect(rows[0].id == canonicalId, "control: the canonical row survives and the duplicate's texts move to it")
+        #expect(rows[0].summaryBlurb == "Your code is [CODE_k3m9q2x7wd].")
+        #expect(rows[0].storedPrivacyValues == PrivacyValues([Self.code]))
+        #expect(rows[0].shown(rows[0].summaryBlurb) == "Your code is 482913.")
+    }
+
     /// The chat's chips and invite (`ChatExtras`) travel with the reclaimed row's body
     /// (`BodyCarry`), also when a cleanup took the body before the sync.
     @Test("The pre-sync inbox reclaim carries the chat extras with the body", arguments: [false, true])

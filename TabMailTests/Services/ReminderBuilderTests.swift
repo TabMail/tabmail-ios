@@ -30,7 +30,7 @@ struct ReminderTests {
             scheduleDays: nil,
             scheduleDate: nil,
             scheduleTime: nil,
-            timezone: nil, rawLine: nil
+            timezone: nil, rawLine: nil, values: .empty
         )
         #expect(r.content == "Follow up with Bob")
         #expect(r.dueDate == "2024-03-20")
@@ -62,7 +62,7 @@ struct ReminderTests {
             scheduleDays: nil,
             scheduleDate: nil,
             scheduleTime: nil,
-            timezone: nil, rawLine: nil
+            timezone: nil, rawLine: nil, values: .empty
         )
         #expect(r.source == "kb")
         #expect(r.dueDate == nil)
@@ -78,7 +78,7 @@ struct ReminderTests {
             source: "message", hash: "h1", enabled: false,
             action: nil, messageId: nil, uniqueId: nil,
             subject: nil, from: nil,
-            instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil
+            instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty
         )
         #expect(r.enabled == false)
     }
@@ -108,7 +108,7 @@ struct IsUrgentTests {
             scheduleDays: nil,
             scheduleDate: nil,
             scheduleTime: nil,
-            timezone: nil, rawLine: nil
+            timezone: nil, rawLine: nil, values: .empty
         )
     }
 
@@ -216,7 +216,7 @@ struct FormatDueLabelForCardTests {
             scheduleDays: nil,
             scheduleDate: nil,
             scheduleTime: nil,
-            timezone: nil, rawLine: nil
+            timezone: nil, rawLine: nil, values: .empty
         )
     }
 
@@ -347,19 +347,23 @@ struct FormatDueLabelForCardTests {
     }
 }
 
-// MARK: - formatRemindersJSON Tests
+// MARK: - remindersTree Tests
 
-@Suite("ReminderBuilder.formatRemindersJSON")
+@Suite("ReminderBuilder.remindersTree")
 struct FormatRemindersJSONTests {
 
-    @Test("Empty array returns '[]'")
-    func emptyArray() async {
-        let result = await ReminderBuilder.formatRemindersJSON([])
-        #expect(result == "[]")
+    /// The tree's items as the field's JSON reads them (a tree with no stored text encodes as it is).
+    static func items(_ tree: JSONValue) throws -> [[String: Any]] {
+        try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(tree)) as? [[String: Any]])
+    }
+
+    @Test("No reminders is an empty array")
+    func emptyArray() async throws {
+        #expect(try Self.items(await ReminderBuilder.remindersTree([])).isEmpty)
     }
 
     @Test("Single reminder with all fields produces valid JSON")
-    func singleReminderAllFields() async {
+    func singleReminderAllFields() async throws {
         let r = Reminder(
             type: "reminder",
             content: "Follow up",
@@ -377,13 +381,9 @@ struct FormatRemindersJSONTests {
             scheduleDays: nil,
             scheduleDate: nil,
             scheduleTime: nil,
-            timezone: nil, rawLine: nil
+            timezone: nil, rawLine: nil, values: .empty
         )
-        let json = await ReminderBuilder.formatRemindersJSON([r])
-        #expect(json != "[]")
-        // Validate it's parseable JSON
-        let data = json.data(using: .utf8)!
-        let parsed = try! JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+        let parsed = try Self.items(await ReminderBuilder.remindersTree([r]))
         #expect(parsed.count == 1)
         let item = parsed[0]
         #expect(item["content"] as? String == "Follow up")
@@ -399,7 +399,7 @@ struct FormatRemindersJSONTests {
     }
 
     @Test("KB reminder with nil optional fields omits them from JSON")
-    func kbReminderMinimalFields() async {
+    func kbReminderMinimalFields() async throws {
         let r = Reminder(
             type: "reminder",
             content: "Weekly standup",
@@ -417,11 +417,9 @@ struct FormatRemindersJSONTests {
             scheduleDays: nil,
             scheduleDate: nil,
             scheduleTime: nil,
-            timezone: nil, rawLine: nil
+            timezone: nil, rawLine: nil, values: .empty
         )
-        let json = await ReminderBuilder.formatRemindersJSON([r])
-        let data = json.data(using: .utf8)!
-        let parsed = try! JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+        let parsed = try Self.items(await ReminderBuilder.remindersTree([r]))
         #expect(parsed.count == 1)
         let item = parsed[0]
         #expect(item["content"] as? String == "Weekly standup")
@@ -437,44 +435,34 @@ struct FormatRemindersJSONTests {
     }
 
     @Test("Multiple reminders produce array with correct count")
-    func multipleReminders() async {
+    func multipleReminders() async throws {
         let reminders = [
-            Reminder(type: "reminder", content: "First", dueDate: nil, dueTime: nil, source: "kb", hash: "h1", enabled: true, action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil, instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil),
-            Reminder(type: "reminder", content: "Second", dueDate: "2024-06-01", dueTime: nil, source: "message", hash: "h2", enabled: true, action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil, instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil),
-            Reminder(type: "reminder", content: "Third", dueDate: nil, dueTime: nil, source: "kb", hash: "h3", enabled: true, action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil, instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil),
+            Reminder(type: "reminder", content: "First", dueDate: nil, dueTime: nil, source: "kb", hash: "h1", enabled: true, action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil, instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty),
+            Reminder(type: "reminder", content: "Second", dueDate: "2024-06-01", dueTime: nil, source: "message", hash: "h2", enabled: true, action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil, instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty),
+            Reminder(type: "reminder", content: "Third", dueDate: nil, dueTime: nil, source: "kb", hash: "h3", enabled: true, action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil, instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty),
         ]
-        let json = await ReminderBuilder.formatRemindersJSON(reminders)
-        let data = json.data(using: .utf8)!
-        let parsed = try! JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+        let parsed = try Self.items(await ReminderBuilder.remindersTree(reminders))
         #expect(parsed.count == 3)
     }
 
-    @Test("JSON uses sorted keys")
-    func sortedKeys() async {
-        let r = Reminder(
-            type: "reminder",
-            content: "Test",
-            dueDate: "2024-01-01",
-            dueTime: nil,
-            source: "kb",
-            hash: "h",
-            enabled: true,
-            action: nil,
-            messageId: nil,
-            uniqueId: nil,
-            subject: nil,
-            from: nil,
-            instruction: nil,
-            scheduleDays: nil,
-            scheduleDate: nil,
-            scheduleTime: nil,
-            timezone: nil, rawLine: nil
-        )
-        let json = await ReminderBuilder.formatRemindersJSON([r])
-        // With sortedKeys, "content" should appear before "source"
-        let contentIndex = json.range(of: "\"content\"")!.lowerBound
-        let sourceIndex = json.range(of: "\"source\"")!.lowerBound
-        #expect(contentIndex < sourceIndex)
+    @Test("A reminder's content goes encoded with its entries, and as plain text with none")
+    func contentCarriesTheEntries() async throws {
+        let entries = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")])
+        func reminder(_ values: PrivacyValues) -> Reminder {
+            Reminder(type: "reminder", content: "Use [CODE_k3m9q2x7wd]", dueDate: nil, dueTime: nil, source: "message",
+                     hash: "h", enabled: true, action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil,
+                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil,
+                     values: values)
+        }
+        guard case .array(let stored) = await ReminderBuilder.remindersTree([reminder(entries)]),
+              case .dictionary(let item) = stored.first, case .encoded(let content) = item["content"] else {
+            Issue.record("the content is an encoded text"); return
+        }
+        #expect(content.text == "Use [CODE_k3m9q2x7wd]")
+        #expect(content.values == entries)
+        #expect(reminder(entries).shownContent == "Use 482913", "a screen reads it decoded")
+        let plain = try Self.items(await ReminderBuilder.remindersTree([reminder(.empty)]))
+        #expect(plain.first?["content"] as? String == "Use [CODE_k3m9q2x7wd]")
     }
 }
 

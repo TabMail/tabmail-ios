@@ -301,7 +301,7 @@ struct PrivacyRoundTripCallerTests {
         return try await body()
     }
 
-    @Test("The summary stores the exact value in its blurb, todos and text message", arguments: RoundTripKind.all)
+    @Test("The summary stores the value as its id with its entry, and its blurb, todos and text message read as the exact value", arguments: RoundTripKind.all)
     func summary(kind: RoundTripKind) async throws {
         let http = Caller.echoing { p in
             ["assistant": #"{"summary": "About \#(p).", "todos": ["Use \#(p)"], "reminder": null, "text_message": "\#(p)"}"#]
@@ -313,9 +313,15 @@ struct PrivacyRoundTripCallerTests {
                 htmlContent: nil, userName: "Recipient", kbText: "")
         }
         kind.expectHidden(PrivacyRoundTripTests.bodies(http))
-        #expect(result.blurb == "About \(kind.oneLine).")
-        #expect(result.todos == "• Use \(kind.oneLine)")
-        #expect(result.textMessage == kind.original)
+        // Stored AI text: each field keeps the id, never the value; the result's entries decode it. The parser makes a
+        // blurb and each to-do one line before the value is put back, so a value spanning lines reads as it was sent.
+        for field in [result.blurb, result.todos, result.textMessage] {
+            #expect(field?.contains("[\(kind.kind)_") == true, "the field holds the id: \(field ?? "nil")")
+            #expect(field?.contains(kind.original) == false, "the stored field holds no value")
+        }
+        #expect(PrivacyStoredText.decode(result.blurb ?? "", values: result.values) == "About \(kind.original).")
+        #expect(PrivacyStoredText.decode(result.todos ?? "", values: result.values) == "• Use \(kind.original)")
+        #expect(PrivacyStoredText.decode(result.textMessage ?? "", values: result.values) == kind.original)
     }
 
     // Rules are one per line, so a value spanning lines (a private key) cannot be one rule; its row is left out here.
@@ -344,7 +350,54 @@ struct PrivacyRoundTripCallerTests {
         #expect(line == "- \(tag) merged \(kind.original).", "the rule holds the exact value")
     }
 
-    @Test("The reply job stores the exact value in the cached reply", arguments: RoundTripKind.all)
+    @Test("The summary job stores the value as its id with the entry beside it, on the header and the cache")
+    func summaryJob() async throws {
+        let kind = RoundTripKind.all[0]
+        try await withAIOn {
+            let fixture = try AITextMessageCallerTests.Fixture(messageId: UUID().uuidString)
+            let http = FakeHTTP.Scenario()
+            let key = ContentKey(rawValue: fixture.header.id)
+            defer {
+                http.close(); fixture.close()
+                Task { try? await SearchIndex.shared.removeMessages(contentKeys: [key]) }
+            }
+            var local = fixture.header
+            local.headerComplete = true
+            local.bodyComplete = true
+            let seeded = local
+            try await fixture.pool.write { try seeded.update($0) }
+            try await SearchIndex.shared.removeMessages(contentKeys: [key])
+            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+                contentKey: key, headerId: seeded.id, messageId: seeded.messageId, subject: seeded.subject,
+                from: "\(seeded.from) <\(seeded.fromAddress)>", to: seeded.to,
+                dateMs: Int64(seeded.date.timeIntervalSince1970 * 1000))])
+            try await SearchIndex.shared.updateBody(contentKey: key, body: "\(kind.text)\nPlease confirm the budget.")
+
+            http.register(path: "/completions/chat", method: "POST") { request in
+                let p = Loop.firstPlaceholder(request.body)
+                let summary: [String: Any] = ["summary": "About \(p).", "todos": ["Use \(p)"], "reminder": NSNull(), "text_message": "Use \(p)"]
+                let assistant = String(decoding: (try? JSONSerialization.data(withJSONObject: summary)) ?? Data(), as: UTF8.self)
+                return Loop.stream(["assistant": assistant])
+            }
+            let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
+            let queue = ActiveAIQueue()
+            await queue.setDispatchSuppressedForTesting(true)
+            await queue.executeWholeJobForTesting(
+                ActiveAIQueue.AIJob(headerId: seeded.id, accountId: "acc1", jobType: .summary, windowExempt: true), aiService: service)
+
+            kind.expectHidden(PrivacyRoundTripTests.bodies(http))
+            let row = try #require(try fixture.row())
+            #expect(row.summaryBlurb?.contains("[\(kind.kind)_") == true, "the summary holds the id")
+            #expect(row.storedPrivacyValues.entries.map(\.value) == [kind.original], "the header keeps the entry")
+            #expect(row.shown(row.summaryBlurb) == "About \(kind.original).")
+            #expect(row.shown(row.summaryTextMessage) == "Use \(kind.original)")
+            let cache = try #require(try fixture.cache())
+            #expect(cache.storedPrivacyValues.entries.map(\.value) == [kind.original], "the cache keeps the entry")
+            #expect(cache.shown(cache.summaryBlurb) == "About \(kind.original).")
+        }
+    }
+
+    @Test("The reply job stores the value as its id with its entry, and the cached reply reads as the exact value", arguments: RoundTripKind.all)
     func reply(kind: RoundTripKind) async throws {
         try await withAIOn {
             let fixture = try AITextMessageCallerTests.Fixture(summarized: true, messageId: UUID().uuidString)
@@ -379,7 +432,10 @@ struct PrivacyRoundTripCallerTests {
                 ActiveAIQueue.AIJob(headerId: seeded.id, accountId: "acc1", jobType: .reply, windowExempt: true), aiService: service)
 
             kind.expectHidden(PrivacyRoundTripTests.bodies(http))
-            #expect(try fixture.row()?.cachedReply == "Use \(kind.original)", "the exact value is stored")
+            let row = try fixture.row()
+            #expect(row?.cachedReply?.contains("[\(kind.kind)_") == true, "the reply holds the id")
+            #expect(row?.cachedReply?.contains(kind.original) == false, "the stored reply holds no value")
+            #expect(row?.shown(row?.cachedReply) == "Use \(kind.original)", "the reply reads as the exact value")
         }
     }
 

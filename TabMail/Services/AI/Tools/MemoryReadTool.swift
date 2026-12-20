@@ -19,6 +19,13 @@ struct MemoryReadTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    /// Each turn's text goes to the round's recorder (`ToolInvocation.privacyRound`) with its turn's entries
+    /// (`MemoryStoredText`), so its own ids are carried. With no recorder, a call that found turns throws and writes no
+    /// turn text.
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         // Parse required timestamp (epoch ms), a whole number.
         let target: Int64
         if let t = arguments["timestamp"]?.wholeNumber {
@@ -70,10 +77,14 @@ struct MemoryReadTool: AgentTool, Sendable {
         // Format per-turn with role + date header. Explicit `String` annotations
         // on outer binding AND closure return — same GRDB SQL-interpolation guard
         // as MemorySearchTool (see PROJECT_MEMORY.md pitfall note).
+        guard let round = invocation.privacyRound else { throw PrivacyFilterError.noRecorder }
+        let stored = await MemoryStoredText.values(for: hits)
         let formatted: String = hits.map { hit -> String in
             let dateStr = ToolFormatters.formatDateMs(Double(hit.dateMs))
             let roleTag: String = hit.role == "user" ? "USER" : "AGENT"
-            let body: String = hit.content.isEmpty ? "(empty)" : hit.content
+            let body: String = hit.content.isEmpty
+                ? "(empty)"
+                : MemoryStoredText.piece(hit.content, values: stored[hit.chatHistoryId] ?? .empty, recorder: round.recorder)
             return "--- \(dateStr) (\(roleTag)) ---\n\(body)"
         }.joined(separator: "\n\n")
 

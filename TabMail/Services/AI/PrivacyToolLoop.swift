@@ -158,11 +158,31 @@ final class PrivacyToolLoop: Sendable {
         var parts: [PrivacyRequestFilter.Part] = []
         for (index, message) in messages.enumerated() {
             // An earlier answer the request resends is text whatever it starts with; only another role names a prompt.
-            if message.role == "assistant" || !PrivacyRequestFields.isPromptAlias(message.content) {
+            // A stored answer the chat resends (`contentValues`) goes with its tokens carried.
+            if let values = message.contentValues {
+                slots.append((index, nil))
+                parts.append(.encoded(PrivacyEncodedText(text: message.content, values: values)))
+            } else if message.role == "assistant" || !PrivacyRequestFields.isPromptAlias(message.content) {
                 slots.append((index, nil))
                 parts.append(.text(message.content))
             }
             for key in message.vars.keys.sorted() where !PrivacyRequestFields.structural.contains(key) {
+                if case .encoded(let stored) = message.vars[key] {
+                    // A packed field's stored texts go in its tree (below); a whole field given as one stored text
+                    // would be sent unparsed, so it is refused.
+                    guard PrivacyPackedFields.structuralKeys[key] == nil else { throw PrivacyFilterError.packedField }
+                    slots.append((index, key))
+                    parts.append(.encoded(stored))
+                    continue
+                }
+                if let structural = PrivacyPackedFields.structuralKeys[key], let value = message.vars[key],
+                   let tree = Self.packedTree(value) {
+                    // A packed field its builder gives as a tree (stored texts in it encoded): filtered as the JSON
+                    // part it would be parsed into, and serialized below.
+                    slots.append((index, key))
+                    parts.append(.json(tree, structural: structural))
+                    continue
+                }
                 guard case .string(let text) = message.vars[key] else { continue }
                 if let structural = PrivacyPackedFields.structuralKeys[key] {
                     guard !text.isEmpty else { continue }
@@ -179,6 +199,27 @@ final class PrivacyToolLoop: Sendable {
             }
         }
         return (slots, parts)
+    }
+
+    /// A packed field's tree (`.array` or `.dictionary`) as the JSON part's tree: plain values as `JSONSerialization`
+    /// gives them, a stored text as its `PrivacyEncodedText`. Nil for any other value.
+    private static func packedTree(_ value: JSONValue) -> Any? {
+        func tree(_ value: JSONValue) -> Any {
+            switch value {
+            case .string(let text): return text
+            case .encoded(let stored): return stored
+            case .bool(let flag): return flag
+            case .int(let number): return number
+            case .double(let number): return number
+            case .array(let items): return items.map(tree)
+            case .dictionary(let object): return object.mapValues(tree)
+            case .null: return NSNull()
+            }
+        }
+        switch value {
+        case .array, .dictionary: return tree(value)
+        default: return nil
+        }
     }
 
     /// `messages` with each slot's text replaced by its filtered part (a packed field encoded again, sorted keys).

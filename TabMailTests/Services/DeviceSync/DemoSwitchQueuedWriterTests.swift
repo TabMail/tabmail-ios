@@ -299,6 +299,6 @@ private extension Reminder {
         let due = String(format: "%04d-%02d-%02d", parts.year ?? 2000, parts.month ?? 1, parts.day ?? 1)
         return Reminder(type: "reminder", content: "probe", dueDate: due, dueTime: nil, source: "kb", hash: hash, enabled: true,
                         action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil,
-                        instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil)
+                        instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty)
     }
 }

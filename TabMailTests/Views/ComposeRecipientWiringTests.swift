@@ -85,7 +85,7 @@ struct ComposeRecipientWiringTests {
         let start = try #require(text.range(of: "private func applyInlineEdit("))
         let body = text[start.upperBound...]
         let apply = try #require(body.range(of: "setRecipients(recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta))"))
-        let save = try #require(body.range(of: "await Self.writeCachedReplyToDB(value, replacing: previous, replyTo: reply, db: dbPool)"))
+        let save = try #require(body.range(of: "await Self.writeCachedReplyToDB(storedValue, values: values, replacing: previous, replyTo: reply, db: dbPool)"))
         let fade = try #require(body.range(of: "withAnimation(.easeOut(duration: 0.4)) {"))
         #expect(apply.lowerBound < save.lowerBound && save.lowerBound < fade.lowerBound)
     }
@@ -98,7 +98,7 @@ struct ComposeRecipientWiringTests {
         #expect(text.contains(
             "to: prefillTo.map { RecipientEntry($0) }, cc: prefillCc.map { RecipientEntry($0) }, bcc: prefillBcc.map { RecipientEntry($0) }"))
         #expect(text.contains(
-            "onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta, textMessage, changeCommand in await applyInlineEdit( subject: newSubject, body: newBody, toDelta: toDelta, ccDelta: ccDelta, bccDelta: bccDelta, textMessage: textMessage, changeCommand: changeCommand)"))
+            "onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta, textMessage, changeCommand, stored in await applyInlineEdit( subject: newSubject, body: newBody, toDelta: toDelta, ccDelta: ccDelta, bccDelta: bccDelta, textMessage: textMessage, changeCommand: changeCommand, stored: stored)"))
         #expect(text.contains("recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta)"))
     }
 

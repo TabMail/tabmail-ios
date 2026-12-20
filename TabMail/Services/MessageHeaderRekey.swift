@@ -855,7 +855,7 @@ enum MessageHeaderRekey {
                         reminderContent: row.reminderContent,
                         summaryTextMessage: row.summaryTextMessage,
                         userTextMessage: row.userTextMessage, actionTag: row.actionTag,
-                        reply: row.suggestion, db: db)
+                        reply: row.suggestion, values: row.storedPrivacyValues, db: db)
                     // A copy a sync already stored in this folder (a lost reply,
                     // a sync, then the retry) was inserted before the cache held
                     // this row's AI state, so no insert will restore it: fill it

@@ -28,6 +28,13 @@ struct Reminder: Sendable {
     let scheduleTime: String?
     let timezone: String?
     let rawLine: String?    // Full KB line for exact-match delete
+    /// The entries for the tokens `content` holds: a message reminder's row's (`MessageHeader.storedPrivacyValues`),
+    /// none for a KB reminder. `content` stays the stored form (its hash and the disabled list key on it); a screen
+    /// or an action reads `shownContent`, and a request sends it encoded (`remindersTree`). TB: `reminderValues`.
+    let values: PrivacyValues
+
+    /// `content` as a person reads it, or as an action matches it: decoded from the reminder's own entries.
+    var shownContent: String { PrivacyStoredText.decode(content, values: values) }
 
     /// Whether this is a one-off task (has scheduleDate, no scheduleDays).
     var isOneOff: Bool { scheduleDate != nil && scheduleDays == nil }
@@ -144,7 +151,8 @@ enum ReminderBuilder {
                 hash: hash,
                 enabled: !disabledHashes.contains(hash),
                 action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil,
-                instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil
+                instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil,
+                values: .empty
             )
         }
 
@@ -177,7 +185,8 @@ enum ReminderBuilder {
                 uniqueId: r.uniqueId,
                 subject: r.subject,
                 from: r.from,
-                instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil
+                instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil,
+                values: r.values
             )
         }
 
@@ -198,7 +207,7 @@ enum ReminderBuilder {
                     subject: r.subject, from: r.from,
                     instruction: r.instruction, scheduleDays: r.scheduleDays,
                     scheduleDate: r.scheduleDate, scheduleTime: r.scheduleTime,
-                    timezone: r.timezone, rawLine: r.rawLine
+                    timezone: r.timezone, rawLine: r.rawLine, values: r.values
                 )
             }
         }
@@ -243,41 +252,35 @@ enum ReminderBuilder {
 
     // MARK: - Format for System Prompt
 
-    /// Format reminders as JSON for injection into the `chat_converse_reminders` template.
-    /// Returns a JSON array string of `{content, dueDate, dueTime, source, ...}`.
+    /// The reminders as the `user_reminders_json` request field: an array of `{content, dueDate, dueTime, source, ...}`,
+    /// each `content` with entries an encoded text, so the privacy filter carries its own ids and serializes the field
+    /// (`PrivacyToolLoop`, a packed field given as a tree). TB: `remindersForRequest`.
     /// Translates `uniqueId` and `messageId` to numeric IDs via `ChatIdTranslator`
     /// (matching TB's `processToolResultTBtoLLM` on the reminder array).
-    static func formatRemindersJSON(_ reminders: [Reminder]) async -> String {
-        guard !reminders.isEmpty else { return "[]" }
-
+    static func remindersTree(_ reminders: [Reminder]) async -> JSONValue {
         let translator = ChatIdTranslator.shared
-        var items: [[String: Any]] = []
+        var items: [JSONValue] = []
         for r in reminders {
-            var dict: [String: Any] = [
-                "content": r.content,
-                "source": r.source,
-                "type": r.type,
+            var dict: [String: JSONValue] = [
+                "content": r.values.isEmpty ? .string(r.content) : .encoded(PrivacyEncodedText(text: r.content, values: r.values)),
+                "source": .string(r.source),
+                "type": .string(r.type),
             ]
-            if let d = r.dueDate { dict["dueDate"] = d }
-            if let t = r.dueTime { dict["dueTime"] = t }
-            if let s = r.subject { dict["subject"] = s }
-            if let f = r.from { dict["from"] = f }
-            if let a = r.action { dict["action"] = a }
+            if let d = r.dueDate { dict["dueDate"] = .string(d) }
+            if let t = r.dueTime { dict["dueTime"] = .string(t) }
+            if let s = r.subject { dict["subject"] = .string(s) }
+            if let f = r.from { dict["from"] = .string(f) }
+            if let a = r.action { dict["action"] = .string(a) }
             // Translate IDs to numeric (matching TB's processToolResultTBtoLLM)
             if let u = r.uniqueId {
-                dict["uniqueId"] = await translator.toNumericId(u)
+                dict["uniqueId"] = .int(await translator.toNumericId(u))
             }
             if let m = r.messageId {
-                dict["messageId"] = await translator.toNumericId(m)
+                dict["messageId"] = .int(await translator.toNumericId(m))
             }
-            items.append(dict)
+            items.append(.dictionary(dict))
         }
-
-        guard let data = try? JSONSerialization.data(withJSONObject: items, options: [.sortedKeys]),
-              let json = String(data: data, encoding: .utf8) else {
-            return "[]"
-        }
-        return json
+        return .array(items)
     }
 
     // MARK: - Urgency Check
@@ -435,6 +438,7 @@ enum ReminderBuilder {
         let rfc822MessageId: String?
         let subject: String?
         let from: String?
+        let values: PrivacyValues
     }
 
     /// Collect message reminders from GRDB inbox (messages with non-nil reminderContent).
@@ -473,7 +477,8 @@ enum ReminderBuilder {
                     uniqueId: msg.id,
                     rfc822MessageId: msg.rfc822MessageId,
                     subject: msg.subject,
-                    from: msg.from
+                    from: msg.from,
+                    values: msg.storedPrivacyValues
                 ))
             }
 

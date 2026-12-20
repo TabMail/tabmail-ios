@@ -1088,6 +1088,8 @@ extension SyncEngine {
             if let suggestion = row.suggestion {
                 _ = survivor.replaceSuggestion(with: suggestion, ifStill: nil)
             }
+            // The texts taken above keep their tokens; the survivor takes the duplicate's values for them.
+            survivor.keepValues(adding: row.storedPrivacyValues, patterns: try MessageHeader.storedPatterns())
             survivor.isReplied = survivor.isReplied || row.isReplied
             survivor.isForwarded = survivor.isForwarded || row.isForwarded
             survivor.isRead = survivor.isRead || row.isRead
@@ -2563,6 +2565,8 @@ extension SyncEngine {
                     if let suggestion = preSync.suggestion {
                         _ = header.replaceSuggestion(with: suggestion, ifStill: nil)
                     }
+                    // The texts taken above keep their tokens; the new row takes their values.
+                    header.keepValues(adding: preSync.storedPrivacyValues, patterns: try MessageHeader.storedPatterns())
                     header.notified = header.notified || preSync.notified
                     // Migrate MessageBody (FK to old id) and the chat's value for it before
                     // the delete (`BodyCarry`).

@@ -9,14 +9,15 @@ import Foundation
 /// single-request chain, the tool given the round's recorder, its output split at the round's handles and filtered in
 /// the round's one call. Returns the output as the model reads it.
 enum PrivacyToolHarness {
-    static func output(of tool: any AgentTool, arguments: [String: JSONValue],
+    static func output(of tool: any AgentTool, arguments: [String: JSONValue], forwarded: [String: JSONValue]? = nil,
                        request: String = "Look this up for me.") async throws -> String {
-        try await round(of: tool, arguments: arguments, request: request).output
+        try await round(of: tool, arguments: arguments, forwarded: forwarded, request: request).output
     }
 
     /// The loop's round for `tool`'s call, and the output as the model reads it: a later call in the same chain
     /// (`BackendClient.preparedCall(_:arguments:privacy:)` with `loop`) gets the placeholders in it restored.
-    static func round(of tool: any AgentTool, arguments: [String: JSONValue],
+    /// `forwarded` is the model's form of the arguments a restored call forwards (`ToolInvocation.forwardedArguments`).
+    static func round(of tool: any AgentTool, arguments: [String: JSONValue], forwarded: [String: JSONValue]? = nil,
                       request: String = "Look this up for me.") async throws -> (loop: PrivacyToolLoop, output: String) {
         let loop = try PrivacyToolLoop(.text, scope: .single())
         _ = try loop.first(CompletionsRequest(messages: [
@@ -24,7 +25,8 @@ enum PrivacyToolHarness {
         ], client_timezone: "UTC", disable_tools: nil))
         let recorder = loop.recorder()
         let raw = try await tool.execute(arguments: arguments,
-                                         invocation: ToolInvocation.noninteractive.with(privacyRound: loop.roundScope(recorder)))
+                                         invocation: ToolInvocation.noninteractive.with(privacyRound: loop.roundScope(recorder))
+                                             .with(forwardedArguments: forwarded))
         let outputs = try loop.round(outputs: [raw], recorder: recorder)
         return (loop, outputs[0])
     }
@@ -32,8 +34,9 @@ enum PrivacyToolHarness {
     /// `output(of:)` with every placeholder the filter wrote restored to what it hid, as the app reads the model's
     /// words back. A tool's own numbers can look like a card (a 13-digit epoch-millisecond timestamp that passes the
     /// Luhn check), so a test that compares the values a tool listed reads them here.
-    static func restoredOutput(of tool: any AgentTool, arguments: [String: JSONValue]) async throws -> String {
-        let (loop, output) = try await round(of: tool, arguments: arguments)
+    static func restoredOutput(of tool: any AgentTool, arguments: [String: JSONValue],
+                               forwarded: [String: JSONValue]? = nil) async throws -> String {
+        let (loop, output) = try await round(of: tool, arguments: arguments, forwarded: forwarded)
         return try loop.scope.engine.restore.restore(text: output, carried: loop.carried)
     }
 

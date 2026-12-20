@@ -443,7 +443,7 @@ struct WriteTierRoutingTests {
 
         // The store `ComposeView.recomputedReply` makes with the model's answer.
         let outcome = await ComposeView.writeCachedReplyToDB(
-            Self.recomputed, replacing: header.suggestion, replyTo: header, db: AppDatabase.dbPool)
+            Self.recomputed, values: .empty, replacing: header.suggestion, replyTo: header, db: AppDatabase.dbPool)
         await clearObserver()
 
         #expect(outcome == .written)
@@ -492,7 +492,7 @@ struct WriteTierRoutingTests {
         }
 
         let outcome = await ComposeView.writeCachedReplyToDB(
-            Self.recomputed, replacing: opened.suggestion, replyTo: opened, db: AppDatabase.dbPool)
+            Self.recomputed, values: .empty, replacing: opened.suggestion, replyTo: opened, db: AppDatabase.dbPool)
         #expect(outcome == .dropped)
 
         let seated = try await AppDatabase.rawPool.read { db in try MessageHeader.fetchOne(db, key: fixture.id) }

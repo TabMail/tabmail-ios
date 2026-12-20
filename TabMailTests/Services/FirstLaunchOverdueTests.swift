@@ -66,7 +66,7 @@ struct FirstLaunchOverdueTests {
             scheduleDate: nil,
             scheduleTime: nil,
             timezone: nil,
-            rawLine: nil
+            rawLine: nil, values: .empty
         )
     }
 

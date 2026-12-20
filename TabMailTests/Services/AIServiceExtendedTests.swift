@@ -196,7 +196,7 @@ struct SummaryResultExtendedTests {
             reminderDate: nil,
             reminderTime: nil,
             reminderContent: nil,
-            textMessage: nil
+            textMessage: nil, values: .empty
         )
         #expect(result.blurb == "A simple summary")
         #expect(result.todos == nil)
@@ -211,7 +211,7 @@ struct SummaryResultExtendedTests {
             reminderDate: "2024-06-01",
             reminderTime: "10:00",
             reminderContent: "Follow up",
-            textMessage: nil
+            textMessage: nil, values: .empty
         )
         #expect(result.blurb == nil)
         #expect(result.todos == nil)
@@ -228,7 +228,7 @@ struct SummaryResultExtendedTests {
             reminderDate: nil,
             reminderTime: nil,
             reminderContent: nil,
-            textMessage: nil
+            textMessage: nil, values: .empty
         )
         // Verify it can cross actor boundaries
         let task = Task { result.blurb }

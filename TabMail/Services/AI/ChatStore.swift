@@ -230,7 +230,8 @@ actor ChatStore {
                 userMessage: turn.role == "user" ? (turn.renderedContent ?? turn.userMessage) : nil,
                 sessionId: turn.sessionId,
                 chars: turn.chars,
-                type: turn.type
+                type: turn.type,
+                privacyValues: turn.privacyValues
             )
             try historyTurn.save(db) // save = INSERT OR REPLACE (updates if session gets more turns)
 
@@ -472,10 +473,13 @@ actor ChatStore {
                 if let thinking = turn.thinkingContent {
                     vars["thinking"] = .string(thinking)
                 }
+                // The stored answer resent with its tokens carried; a turn stored before it kept entries
+                // goes as it is (no entries: its tokens, if any, are literals).
                 return CompletionsMessage(
                     role: "assistant",
                     content: turn.content,
-                    vars: vars
+                    vars: vars,
+                    contentValues: PrivacyValues(json: turn.privacyValues)
                 )
             default:
                 return nil
@@ -1140,6 +1144,9 @@ actor ChatStore {
         let hash: String
         let subject: String?
         let from: String?
+        /// The reminder's entries (`PrivacyValues.json`), so the session page shows the snapshot decoded. Nil in a
+        /// snapshot written before entries were kept.
+        let values: String?
     }
 
     /// Encode reminders to JSON string for storage in chatTurn.remindersSnapshot.
@@ -1147,7 +1154,7 @@ actor ChatStore {
         let snapshots = reminders.map {
             ReminderSnapshot(
                 content: $0.content, dueDate: $0.dueDate, dueTime: $0.dueTime,
-                source: $0.source, hash: $0.hash, subject: $0.subject, from: $0.from
+                source: $0.source, hash: $0.hash, subject: $0.subject, from: $0.from, values: $0.values.json
             )
         }
         guard let data = try? JSONEncoder().encode(snapshots) else { return nil }
@@ -1165,7 +1172,8 @@ actor ChatStore {
                 source: $0.source, hash: $0.hash, enabled: true,
                 action: nil, messageId: nil, uniqueId: nil,
                 subject: $0.subject, from: $0.from,
-                instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil
+                instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil,
+                values: PrivacyValues(json: $0.values)
             )
         }
     }

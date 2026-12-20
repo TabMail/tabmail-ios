@@ -207,7 +207,7 @@ struct EmailReplyWordsTests {
             #expect(edit.edited == edited, "\(label): the card shows the edit")
             #expect(edit.target == nil, "\(label): the edit stays in the card")
             if let value = edit.edited, let target = edit.target {
-                await ComposeView.writeCachedReplyToDB(value, replacing: shown, replyTo: target, db: fixture.db)
+                await ComposeView.writeCachedReplyToDB(value, values: .empty, replacing: shown, replyTo: target, db: fixture.db)
             }
             let after = try await row(fixture.db, fixture.header.id).suggestion
             #expect(after == before, "\(label): the suggestion is unchanged")
@@ -224,7 +224,7 @@ struct EmailReplyWordsTests {
             recipients: envelope.recipients, subject: envelope.subject, accountId: nil, accounts: fixture.accounts)
         let target = try #require(eligible.target, "control: the Reply All card targets the email")
         let value = try #require(eligible.edited)
-        let outcome = await ComposeView.writeCachedReplyToDB(value, replacing: before, replyTo: target, db: fixture.db)
+        let outcome = await ComposeView.writeCachedReplyToDB(value, values: .empty, replacing: before, replyTo: target, db: fixture.db)
         #expect(outcome == .written)
         let stored = try await row(fixture.db, fixture.header.id).suggestion
         #expect(stored == edited, "control: the Reply All card's edit replaces the suggestion")

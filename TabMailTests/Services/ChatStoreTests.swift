@@ -66,7 +66,14 @@ struct ChatStoreTurnsToMessagesTests {
         )
         let messages = await ChatStore.shared.turnsToMessages([turn])
         #expect(messages.count == 1)
-        let data = try JSONEncoder().encode(messages[0])
+        // A resent assistant turn is stored AI text: it carries its entries, which the privacy filter clears as it
+        // sends it, and it cannot be encoded before. The JSON shape is that of the message the filter sends.
+        let message = try #require(messages.first)
+        #expect(message.contentValues != nil)
+        #expect(throws: EncodingError.self) { try JSONEncoder().encode(message) }
+        var sent = message
+        sent.contentValues = nil
+        let data = try JSONEncoder().encode(sent)
         let dict = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         #expect(dict["thinking"] as? String == "I reasoned about this")
         #expect(dict["role"] as? String == "assistant")
@@ -85,7 +92,14 @@ struct ChatStoreTurnsToMessagesTests {
         )
         let messages = await ChatStore.shared.turnsToMessages([turn])
         #expect(messages.count == 1)
-        let data = try JSONEncoder().encode(messages[0])
+        // A resent assistant turn is stored AI text: it carries its entries, which the privacy filter clears as it
+        // sends it, and it cannot be encoded before. The JSON shape is that of the message the filter sends.
+        let message = try #require(messages.first)
+        #expect(message.contentValues != nil)
+        #expect(throws: EncodingError.self) { try JSONEncoder().encode(message) }
+        var sent = message
+        sent.contentValues = nil
+        let data = try JSONEncoder().encode(sent)
         let dict = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         #expect(dict["thinking"] == nil)
         #expect(dict["role"] as? String == "assistant")
@@ -126,7 +140,7 @@ struct ChatStoreReminderSnapshotTests {
             Reminder(type: "reminder", content: "Follow up with Alice", dueDate: "2024-03-15", dueTime: "10:00",
                      source: "email", hash: "abc123", enabled: true, action: nil,
                      messageId: nil, uniqueId: nil, subject: "Re: Budget", from: "alice@test.com",
-                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil)
+                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty)
         ]
         let encoded = ChatStore.encodeRemindersSnapshot(reminders)
         #expect(encoded != nil)

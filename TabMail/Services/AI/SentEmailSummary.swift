@@ -96,7 +96,7 @@ enum SentEmailSummary {
             let words = EmailFilter.splitMessageAndQuotes(source.plainText).message
             return SummaryResult(
                 blurb: words, todos: nil, reminderDate: nil, reminderTime: nil, reminderContent: nil,
-                textMessage: words)
+                textMessage: words, values: .empty)
         }
     }
 
@@ -138,7 +138,7 @@ enum SentEmailSummary {
     static func texts(of row: OutboxMessage, db: Database) throws -> BubbleTexts {
         let entry = try cacheEntry(of: row, db: db)
         func said(_ text: String?) -> String? { text.flatMap { $0.isEmpty ? nil : $0 } }
-        return BubbleTexts(words: said(entry?.userTextMessage), summary: said(entry?.summaryTextMessage))
+        return BubbleTexts(words: said(entry?.userTextMessage), summary: said(entry.flatMap { $0.shown($0.summaryTextMessage) }))
     }
 
     /// The user's own words the queued email `row` was sent with (its text version), nil when it was
@@ -187,6 +187,7 @@ enum SentEmailSummary {
                     reminderTime: summary.reminderTime,
                     reminderContent: summary.reminderContent,
                     summaryTextMessage: summary.textMessage,
+                    values: summary.values,
                     db: db)
                 // A Sent copy that arrived before the summary returned takes it now, under the
                 // Message-ID the copy carries (its provider's own, when it gave one: `SentCopyLink`).

@@ -45,13 +45,13 @@ struct ChatThread: Equatable {
         /// (`MessageHeader.noContentSummary`): its bubble says so, never "Summarizing".
         var textMessage: String? {
             if let words = header.userTextMessage, !words.isEmpty { return words }
-            if let text = header.summaryTextMessage, !text.isEmpty { return text }
+            if let text = header.shown(header.summaryTextMessage), !text.isEmpty { return text }
             return header.summaryBlurb == MessageHeader.noContentSummary ? MessageHeader.noContentSummary : nil
         }
         /// The summary's text message alone, never the user's own words: what the chat's
         /// "Report a concern" sends for this email (`AISummariesNotice.reportContent`).
         var summaryTextMessage: String? {
-            guard let text = header.summaryTextMessage, !text.isEmpty else { return nil }
+            guard let text = header.shown(header.summaryTextMessage), !text.isEmpty else { return nil }
             return text
         }
         /// The email did not go to everyone in the chat: who it went to. Nil for an email to

@@ -1,0 +1,97 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Testing
+import Foundation
+import GRDB
+@testable import TabMail
+
+/// An email reminder is stored AI text (`MessageHeader.reminderContent`) with its row's entries: `reminder_del` matches
+/// it decoded, as the user and the model read it, and gives it back stored, its own id carried (TB:
+/// `deleteEmailReminder`).
+@MainActor
+@Suite("Email reminders' stored text", .serialized, .processGlobalState)
+struct ReminderStoredTextTests {
+    nonisolated static let token = "[CODE_k3m9q2x7wd]"
+    nonisolated static let entries = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")])
+
+    /// Runs `body` with an installed database holding one inbox row whose reminder reads "Pay `token` for `tag`", with
+    /// the row's entries, and an empty disabled-reminders map.
+    private func withReminder(_ body: @MainActor (_ tag: String, _ defaults: UserDefaults) async throws -> Void) async throws {
+        UserDefaults.standard.set(false, forKey: "device_sync_auto_enabled")
+        DeviceSyncService.shared.disconnect()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reminder-stored-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        let pool = try DatabasePool(path: dir.appendingPathComponent("test.sqlite").path, configuration: config)
+        let app = try AppDatabase(dbPool: pool)
+        let previous = AppDatabase.shared.withLock { s in
+            let old = s
+            s = app
+            return old
+        }
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
+        let tag = "invoice-" + UUID().uuidString.prefix(8).lowercased()
+        try await pool.write { db in
+            let account = Account(emailAddress: "user@example.com", displayName: "User", provider: .gmail)
+            try account.save(db)
+            let folder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: account.id)
+            try folder.save(db)
+            var header = MessageHeader(messageId: tag, subject: "Invoice", from: "Sender", fromAddress: "sender@example.com",
+                                       to: "user@example.com", date: Date(), snippet: "", folderId: folder.id,
+                                       accountId: account.id, folderPath: "INBOX", isInInbox: true)
+            header.reminderContent = "Pay \(Self.token) for \(tag)"
+            header.privacyValues = Self.entries.json
+            header.rfc822MessageId = "<" + tag + "@example.com>"
+            try header.save(db)
+        }
+        ReminderBuilder.invalidateCache()
+        defer { ReminderBuilder.invalidateCache() }
+        let suite = "reminder-stored-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Data("{}".utf8), forKey: "disabled_reminders_v2")
+        try await body(tag, defaults)
+    }
+
+    @Test("The built reminder keeps its row's entries; a screen reads it decoded")
+    func builtReminderKeepsEntries() async throws {
+        try await withReminder { tag, defaults in
+            let reminders = await DisabledRemindersStore.withTestDefaults(defaults) {
+                Task { await ReminderBuilder.buildReminderList(includeDisabled: true) }
+            }.value
+            let reminder = try #require(reminders.first { $0.content.hasSuffix(tag) })
+            #expect(reminder.content == "Pay \(Self.token) for \(tag)", "the stored form, which its hash keys on")
+            #expect(reminder.values == Self.entries)
+            #expect(reminder.shownContent == "Pay 482913 for \(tag)")
+        }
+    }
+
+    @Test("reminder_del matches the decoded text and gives the reminder back with its id carried, never its value")
+    func deleteMatchesDecodedAndGivesStored() async throws {
+        try await withReminder { tag, defaults in
+            let output = try await DisabledRemindersStore.withTestDefaults(defaults) {
+                Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string("482913 for \(tag)")]) }
+            }.value
+            #expect(output.contains("snoozed"), "the decoded text matched: \(output)")
+            #expect(output.contains(Self.token), "the id is sent as written: \(output)")
+            #expect(!output.contains("482913"))
+        }
+    }
+
+    @Test("reminder_del with no recorder throws before it snoozes anything")
+    func deleteWithNoRecorderWritesNothing() async throws {
+        try await withReminder { tag, defaults in
+            await #expect(throws: PrivacyFilterError.noRecorder) {
+                try await DisabledRemindersStore.withTestDefaults(defaults) {
+                    Task { try await ReminderDelTool().execute(arguments: ["text": .string("482913 for \(tag)")]) }
+                }.value
+            }
+            let map = try JSONDecoder().decode([String: DisabledRemindersStore.DisabledEntry].self,
+                                               from: try #require(defaults.data(forKey: "disabled_reminders_v2")))
+            #expect(map.isEmpty, "nothing was snoozed")
+        }
+    }
+}

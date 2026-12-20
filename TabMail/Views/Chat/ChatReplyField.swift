@@ -81,7 +81,8 @@ struct ChatReplyField {
     ) -> ReplyResult? {
         guard !writing, !cardOpen, !usersTurn, onlyTo == nil, sendsAsOwnAccount(newest, sendingAccountId),
               !EmailFilter.isNoReply(newest.fromAddress),
-              let suggestion = newest.suggestion, !suggestion.body.isEmpty,
+              // As shown: the card shows it, and its edit compares it with the row (`replaceSuggestion`).
+              let suggestion = newest.suggestionAsShown, !suggestion.body.isEmpty,
               let text = suggestion.textMessage, !text.isEmpty else { return nil }
         return suggestion
     }

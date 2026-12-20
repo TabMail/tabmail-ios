@@ -99,8 +99,49 @@ struct PrivacyValues: Equatable, Sendable {
 
 /// An AI text as it is stored: each hidden value written as its token, and the entries for those tokens.
 struct PrivacyEncodedText: Equatable, Sendable {
+    /// A run of `text` (UTF-16 units) read back with its own entries: a token there whose kind and id are in `values`
+    /// is a hidden value. Text outside every region is fresh, so one stored text's entries never vouch for a token in
+    /// another text joined beside it.
+    struct Region: Equatable, Sendable {
+        let range: Range<Int>
+        let values: PrivacyValues
+    }
+
     let text: String
+    /// Every region's entries.
     let values: PrivacyValues
+    let regions: [Region]
+
+    /// A stored text read back whole: one region, the whole text, when it has entries.
+    init(text: String, values: PrivacyValues) {
+        self.text = text
+        self.values = values
+        regions = values.isEmpty ? [] : [Region(range: 0..<text.utf16.count, values: values)]
+    }
+
+    private init(text: String, regions: [Region]) {
+        self.text = text
+        values = regions.reduce(PrivacyValues.empty) { $0.merging($1.values) }
+        self.regions = regions
+    }
+
+    /// `segments` joined in order: an encoded text whose regions are its encoded segments' regions where they now
+    /// stand, or a fresh text when no segment has entries.
+    static func joined(_ segments: [PrivacyRequestText]) -> PrivacyRequestText {
+        var text = ""
+        var length = 0
+        var regions: [Region] = []
+        for segment in segments {
+            if case .encoded(let encoded) = segment {
+                regions += encoded.regions.map {
+                    Region(range: ($0.range.lowerBound + length)..<($0.range.upperBound + length), values: $0.values)
+                }
+            }
+            text += segment.text
+            length += segment.text.utf16.count
+        }
+        return regions.isEmpty ? .fresh(text) : .encoded(PrivacyEncodedText(text: text, regions: regions))
+    }
 }
 
 /// A text a request sends, marked with where it came from (literals and provenance). In an encoded text
@@ -124,6 +165,14 @@ enum PrivacyRequestText: Sendable {
         switch self {
         case .fresh: return .empty
         case .encoded(let encoded): return encoded.values
+        }
+    }
+
+    /// The runs of the text that vouch for their tokens, each with its entries: none for a fresh text.
+    var regions: [PrivacyEncodedText.Region] {
+        switch self {
+        case .fresh: return []
+        case .encoded(let encoded): return encoded.regions
         }
     }
 }

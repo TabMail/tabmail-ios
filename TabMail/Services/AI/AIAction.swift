@@ -38,10 +38,16 @@ extension AIService {
         )
         let account = AccountContext(userName: userName, kbText: "", actionPrompt: actionPrompt)
         let summaryCtx = SummaryContext(blurb: summary.blurb, todos: summary.todos)
-        let rawVars = PromptVariables.actionVariables(
+        var rawVars = PromptVariables.actionVariables(
             metadata: metadata, body: body, summary: summaryCtx, account: account,
             recipientStatus: recipientStatus
         )
+        // The summary goes out in its stored form: its tokens carried with their entries, so the filter sends them
+        // as they are and a value repeated in the email is hidden under the same id. Read as plain text, a token would
+        // go out as a literal.
+        for (key, text) in [("summary", summary.blurb), ("todo", summary.todos)] {
+            if let text { rawVars[key] = PrivacyEncodedText(text: text, values: summary.values) }
+        }
         let vars: [String: JSONValue] = rawVars.mapValues { JSONValue.fromAny($0) }
 
         let message = CompletionsMessage(

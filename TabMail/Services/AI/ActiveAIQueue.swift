@@ -1594,6 +1594,8 @@ actor ActiveAIQueue {
                     msg.reminderTime = summary.reminderTime
                     msg.reminderContent = summary.reminderContent
                     msg.summaryTextMessage = summary.textMessage
+                    // Stored as answered, each hidden value its token, with the entries for them.
+                    msg.keepValues(adding: summary.values, patterns: try MessageHeader.storedPatterns())
                     try msg.save(db)
 
                     try MessageAICache.writeThrough(
@@ -1606,6 +1608,7 @@ actor ActiveAIQueue {
                         reminderTime: summary.reminderTime,
                         reminderContent: summary.reminderContent,
                         summaryTextMessage: summary.textMessage,
+                        values: summary.values,
                         db: db
                     )
                 }
@@ -1713,7 +1716,9 @@ actor ActiveAIQueue {
                 reminderDate: msg.reminderDate,
                 reminderTime: msg.reminderTime,
                 reminderContent: msg.reminderContent,
-                textMessage: msg.summaryTextMessage
+                textMessage: msg.summaryTextMessage,
+                // Stored AI text: sent with the row's entries, so its own tokens are carried.
+                values: msg.storedPrivacyValues
             )
             let action = try await config.aiService.classifyAction(
                 subject: msg.subject,
@@ -1800,7 +1805,7 @@ actor ActiveAIQueue {
         BackgroundSyncLogger.logAIProcessing("Reply START \(Self.logId(job.headerId))")
 
         do {
-            let reply = try await config.aiService.processReply(
+            let answered = try await config.aiService.processReply(
                 messageId: message.messageId,
                 rfc822MessageId: message.rfc822MessageId,
                 accountEmail: account.emailAddress,
@@ -1817,14 +1822,16 @@ actor ActiveAIQueue {
                 // A peer (Thunderbird) reply has no text message: a chat job asks the model.
                 askPeer: !job.forChat
             )
-            if let reply {
+            if let answered {
+                // Stored as answered, each hidden value its token, with its entries.
+                let reply = answered.stored
                 // T4.V7 site 4.
                 // Stored only over what this job read as it started (none, or the filtered
                 // sentinel): a reply or an edit stored while it waited wins.
-                let expected = message.suggestion
+                let expected = message.suggestionAsShown
                 let outcome = (try? await dbPool.write { db in
                     try AccountManager.storeSuggestion(
-                        reply, replacing: expected, target: target, generatedAt: Date(), db: db)
+                        reply, values: answered.values, replacing: expected, target: target, generatedAt: Date(), db: db)
                 }) ?? .dropped
                 guard outcome == .written else {
                     BackgroundSyncLogger.logAIProcessing("Reply write DROPPED (identity moved or a newer suggestion stored) for \(Self.logId(job.headerId))")
