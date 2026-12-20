@@ -296,7 +296,7 @@ struct IMAPRetiredMovePutBackTests {
             #expect(movedInbox == 0, "setup: the gesture took the unread count out of INBOX")
             #expect(movedArchive == 1, "setup: and into Archive")
             let op = try Self.queuedMove(w)
-            try await w.pool.write { db in try AccountOperationExecutor.retireMoveWithoutResult(op, db: db) }
+            try await w.pool.write { db in _ = try AccountOperationExecutor.retireMoveWithoutResult(op, db: db) }
             let backInbox = try w.folder("INBOX").unreadCount
             let backArchive = try w.folder("Archive").unreadCount
             #expect(backInbox == 1, "the unread count is back in INBOX")
