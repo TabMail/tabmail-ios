@@ -83,8 +83,11 @@ struct BackfillProgress {
     /// three together as "confirm-empty"; that conflation is exactly what the quarantine
     /// exists to undo, and it is how a permanently searchable-but-unopenable message got
     /// shipped once already.
+    ///
+    /// No message count is required: `headersDone` is true only once a folder list is stored and every folder's walk is
+    /// done (`SyncEngine.folderWalkDone`), so an account with no messages at all reads complete too (#1283).
     var isFullyComplete: Bool {
-        headersDone && totalEmails > 0 && pendingBodyCount == 0
+        headersDone && pendingBodyCount == 0
     }
 
     /// ETA in seconds based on exponential moving average of indexing rate.
