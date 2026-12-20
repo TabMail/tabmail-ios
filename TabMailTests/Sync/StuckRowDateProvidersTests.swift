@@ -79,6 +79,13 @@ struct StuckRowDateProvidersTests {
         defer { server.close() }
         try Self.insertStuckRow(
             "m2", keyPath: "INBOX", in: "Receipts", accountId: accountId, rfc822: "m2@example.com", pool: pool)
+        // The message's local data: its body, an AI summary and a chat pill naming it.
+        let stuckId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "m2")
+        try await pool.write { db in
+            try db.execute(sql: "UPDATE messageHeader SET summaryBlurb = 'the summary' WHERE id = ?", arguments: [stuckId])
+            try MessageBody(contentKey: ContentKey(rawValue: stuckId), htmlContent: "the body").insert(db)
+            try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (9401, ?)", arguments: [stuckId])
+        }
         let engine = await F.registeredEngine(accountId: accountId, provider: server.provider())
 
         _ = await engine.runBackfill(account: account, deadline: F.deadline())
@@ -90,6 +97,14 @@ struct StuckRowDateProvidersTests {
         let held = try Self.rows("m2", accountId: accountId, pool: pool)
         #expect(held.count == 1 && held.first?.folderPath == "INBOX",
                 "m2 is not held once, in INBOX: \(held.map(\.folderPath))")
+        // Gmail proves the message is the same one, so nothing of it is lost.
+        let (body, mapped) = try await pool.read { db in
+            (try MessageBody.fetchOne(db, key: ContentKey(rawValue: stuckId)),
+             try String.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = 9401"))
+        }
+        #expect(held.first?.id == stuckId && held.first?.summaryBlurb == "the summary", "the row and its summary were not kept")
+        #expect(body?.htmlContent == "the body", "the body was not kept")
+        #expect(mapped == stuckId, "the chat pill no longer names the message: \(String(describing: mapped))")
     }
 
     /// As above, but the user has since moved the stuck row again, from
