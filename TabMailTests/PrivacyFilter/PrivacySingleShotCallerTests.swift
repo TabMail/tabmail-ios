@@ -99,7 +99,7 @@ struct PrivacySingleShotCallerTests {
 
     // MARK: - Each caller
 
-    @Test("The summary call reads its answer as JSON first: a password holding a quote and a backslash comes back exact")
+    @Test("The summary call reads its answer as JSON first and returns it in its stored form: each field keeps the token, and its entry decodes to the password exactly, quote and backslash included")
     func summaryCallerReadsJSON() async throws {
         let http = Self.echoing { p in
             ["assistant": #"{"summary": "Password \#(p).", "todos": ["Use \#(p)"], "reminder": null, "text_message": "\#(p)"}"#]
@@ -111,9 +111,13 @@ struct PrivacySingleShotCallerTests {
                                               date: Date(), bodyText: Self.passwordText, htmlContent: nil, userName: "Recipient", kbText: "")
         }
         #expect(!Self.sentText(http).contains(Self.password))
-        #expect(result.blurb == "Password \(Self.password).")
-        #expect(result.todos == "• Use \(Self.password)")
-        #expect(result.textMessage == Self.password)
+        // Stored as answered: the token stays, and the result's entries decode it.
+        let token = try #require(Shot.placeholders(in: result.blurb ?? "").first)
+        #expect(result.blurb == "Password \(token).")
+        #expect(result.todos == "• Use \(token)")
+        #expect(result.textMessage == token)
+        #expect(PrivacyStoredText.decode(result.blurb ?? "", values: result.values) == "Password \(Self.password).")
+        #expect(PrivacyStoredText.decode(result.textMessage ?? "", values: result.values) == Self.password)
     }
 
     @Test("The action vote sends its email filtered and flagged")
@@ -125,11 +129,34 @@ struct PrivacySingleShotCallerTests {
             try await service.classifyAction(
                 subject: "Sign in", from: "Sender", fromAddress: "sender@example.com", bodyText: Shot.codeText, htmlContent: nil,
                 summary: SummaryResult(blurb: "Code \(Shot.code).", todos: nil, reminderDate: nil, reminderTime: nil,
-                                       reminderContent: nil, textMessage: nil),
+                                       reminderContent: nil, textMessage: nil, values: .empty),
                 userName: "Recipient", actionPrompt: "", recipientStatus: "")
         }
         #expect(http.recordedCalls().count == 1)
         #expect(!Self.sentText(http).contains(Shot.code), "the code leaves in the clear")
+        let isFlagged = try Self.flagged(http)
+        #expect(isFlagged)
+    }
+
+    @Test("The action vote sends a stored summary in its stored form: its token goes out as written, never as a literal, and the value never leaves")
+    func actionCallerCarriesTheStoredSummary() async throws {
+        let http = Self.echoing { _ in ["assistant": #"{"action": "archive"}"#] }
+        defer { http.close() }
+        let service = Self.service(http)
+        let token = "[CODE_k3m9q2x7wd]"
+        let stored = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: Shot.code)])
+        _ = try await withAIOn {
+            try await service.classifyAction(
+                subject: "Sign in", from: "Sender", fromAddress: "sender@example.com", bodyText: "Nothing to hide here.",
+                htmlContent: nil,
+                summary: SummaryResult(blurb: "Code \(token).", todos: "Use \(token)", reminderDate: nil, reminderTime: nil,
+                                       reminderContent: nil, textMessage: nil, values: stored),
+                userName: "Recipient", actionPrompt: "", recipientStatus: "")
+        }
+        let sent = Self.sentText(http)
+        #expect(sent.contains("Code \(token)."), "the stored summary's token is carried as written")
+        #expect(sent.contains("Use \(token)"), "the stored to-dos' token is carried as written")
+        #expect(!sent.contains(Shot.code))
         let isFlagged = try Self.flagged(http)
         #expect(isFlagged)
     }
@@ -249,6 +276,70 @@ struct PrivacySingleShotCallerTests {
 
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
         try? await SearchIndex.shared.removeMessages(contentKeys: [key])
+    }
+
+    @Test("A tag change's rule update, drained from its row, sends the stored summary with its entries: the id as written, the value never")
+    func ruleUpdateCarriesTheStoredSummary() async throws {
+        let restore = quiet()
+        defer { restore() }
+        let id = "[CODE_k3m9q2x7wd]"
+        var email = Self.header("privacy-rule-carried")
+        email.summaryBlurb = "Your code is \(id)."
+        email.privacyValues = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")]).json
+        let tag = Self.tag()
+        #expect(await store.edit("seed rule") { try $0.addBullet("\(tag) seeded", to: .archiveRules) } == .saved)
+
+        let http = Self.echoing { p in ["assistant": #"{"patch": "ADD\ndelete\n\#(tag) code \#(p)"}"#] }
+        defer { http.close() }
+        let row = try PendingAIRefinement.make(
+            ActionRefineSnapshot(tagged: email, space: .stableProviderId, originalAction: "archive", userManualTag: "delete"), now: 0)
+        try await withAIOn {
+            try await BackfillAIQueue(ai: Self.service(http)).dispatch(row, jobType: .actionRefine)
+        }
+        #expect(http.recordedCalls().count == 1)
+        let sent = Self.sentText(http)
+        #expect(sent.contains("Your code is \(id)."), "the stored summary's id is carried as written: \(sent)")
+        #expect(!sent.contains("482913"))
+        #expect(persisted().contains("\(tag) code 482913"), "the rule the answer adds holds the value")
+
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    @Test("A chat's knowledge base refine, kept as its queued row and drained, sends the stored answers with their entries: the id as written, the value never")
+    func knowledgeBaseRefineCarriesTheStoredAnswers() async throws {
+        let restore = quiet()
+        defer { restore() }
+        let id = "[CODE_k3m9q2x7wd]"
+        let values = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")]).json
+        func turn(_ role: String) -> ChatTurn {
+            ChatTurn(id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000, role: role,
+                     content: role == "user" ? "chat_converse" : "Your door code is \(id).",
+                     userMessage: role == "user" ? "What is the door code?" : nil, type: "normal", chars: 4,
+                     renderedContent: nil, sessionId: "kb-carried", remindersSnapshot: nil, emailContextJSON: nil,
+                     thinkingContent: nil, privacyValues: role == "user" ? nil : values)
+        }
+        let turns = [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")]
+        // The session-end hook's snapshot, kept as its queued row and read back by the drain.
+        let row = try PendingAIRefinement.make(
+            KBRefineSnapshot(sessionId: "kb-carried", enqueuedAt: 0, turns: turns.map(KBRefineSnapshot.Turn.from)), now: 0)
+        let drained = try row.decodeKBRefine().toChatTurns()
+
+        let tag = Self.tag()
+        let before = store.rawKB
+        let http = Self.echoing { p in ["refined_kb": before + "\n- \(tag) door code \(p)\n"] }
+        defer { http.close() }
+        await withAIOn {
+            let service = KBRefinementService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }))
+            await service.refineKB(sessionTurns: drained)
+        }
+        #expect(http.recordedCalls().count == 1)
+        let sent = Self.sentText(http)
+        #expect(sent.contains("Your door code is \(id)."), "the stored answers' id is carried as written: \(sent)")
+        #expect(!sent.contains("482913"))
+        #expect(store.shown(.knowledgeBase).contains { $0.text.contains("\(tag) door code 482913") },
+                "the refined line holds the value")
+
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
     }
 
     @Test("The rule compaction sends its rules filtered, reads the patch as JSON, and keeps the rules on an unresolved answer")

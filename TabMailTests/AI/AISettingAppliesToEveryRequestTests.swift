@@ -491,7 +491,7 @@ struct AISettingAppliesToEveryRequestTests {
             to: "sender@company.com", cc: "", bodyText: "Can we meet on Thursday?", userName: "Recipient",
             compositionPrompt: "", kbText: "", currentTime: "", relatedDate: "", relatedSubject: "",
             relatedFrom: "", relatedTo: "", relatedCc: ""
-        )
+        )?.shown
     }
 
     @Test("a reply rate limited when AI is turned off is not tried again, and ends as with AI off at the start")

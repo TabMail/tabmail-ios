@@ -182,7 +182,7 @@ struct MemoryReadToolTests {
 
         var args: [String: JSONValue] = ["timestamp": timestamp]
         if let tolerance { args["tolerance_minutes"] = tolerance }
-        let result = try await makeTool().execute(arguments: args)
+        let result = try await PrivacyToolHarness.output(of: try makeTool(), arguments: args)
         if findsTurn {
             #expect(result.contains("the only turn"), "result: \(result)")
         } else {
@@ -211,7 +211,7 @@ struct MemoryReadToolTests {
         await MemoryIndex.shared.indexTurn(chatHistoryId: "a1", sessionId: "s", role: "assistant", dateMs: t0 + 1000, text: "Added jane successfully")
 
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: [
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: [
             "timestamp": .int(Int(t0)),
             "tolerance_minutes": .int(5),
             "max_turns": .int(10),
@@ -241,7 +241,7 @@ struct MemoryReadToolTests {
         }
 
         let tool = try makeTool()
-        let result = try await tool.execute(arguments: [
+        let result = try await PrivacyToolHarness.output(of: tool, arguments: [
             "timestamp": .int(Int(t0)),
             "tolerance_minutes": .int(5),
             "max_turns": .int(20),

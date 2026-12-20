@@ -164,6 +164,8 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         if let reply = cached.suggestion, !reply.body.isEmpty {
             _ = header.replaceSuggestion(with: reply, ifStill: nil)
         }
+        // The texts copied above keep their tokens; the header takes the entry's values for them.
+        header.keepValues(adding: cached.storedPrivacyValues, patterns: try storedPatterns())
 
         cached.updatedAt = Date()
         // The entry is saved under the header's own key (the lookup key when the header has no
@@ -204,6 +206,9 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         actionTag: ActionTag? = nil,
         reply: ReplyResult? = nil,
         replyGeneratedAt: Date? = nil,
+        // Every production writer passes its request's entries (the summary and reply writer tests check them); the
+        // writers fence does not see a call that leaves this out.
+        values: PrivacyValues = .empty,
         db: Database
     ) throws {
         guard let key = cacheKey(
@@ -233,6 +238,7 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         if let actionTag { cache.actionTag = actionTag }
         if let reply { cache.storeSuggestion(reply) }
         if let replyGeneratedAt { cache.replyGeneratedAt = replyGeneratedAt }
+        cache.keepValues(adding: values, patterns: try MessageAICache.storedPatterns())
         cache.updatedAt = Date()
         try cache.save(db)
     }

@@ -231,7 +231,7 @@ struct BulletListEditorActionsTests {
     private func reminder(_ content: String) -> Reminder {
         Reminder(type: "reminder", content: content, dueDate: nil, dueTime: nil, source: "kb", hash: "k:" + content, enabled: true,
                  action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil, instruction: nil, scheduleDays: nil,
-                 scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil)
+                 scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty)
     }
 
     @Test("Deleting a KB reminder removes the labels its bullet was shown with and keeps a bullet added since")

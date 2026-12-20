@@ -111,7 +111,8 @@ enum ThreadChatReader {
                 return ChatMessage(role: .user, content: displayText, timestamp: Date(timeIntervalSince1970: turn.timestamp / 1000))
             case "assistant":
                 guard turn.type == "normal" else { return nil }
-                let displayText = turn.renderedContent ?? turn.content
+                // Stored AI text: shown decoded from the turn's own entries, as the answer showed live.
+                let displayText = PrivacyStoredText.decode(turn.renderedContent ?? turn.content, values: PrivacyValues(json: turn.privacyValues))
                 return ChatMessage(role: .agent, content: displayText, timestamp: Date(timeIntervalSince1970: turn.timestamp / 1000))
             default:
                 return nil

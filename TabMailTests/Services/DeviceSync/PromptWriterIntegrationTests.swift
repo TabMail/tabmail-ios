@@ -56,7 +56,7 @@ struct PromptWriterIntegrationTests {
 
     private func refine(_ service: AIService, _ capture: PromptCapture) async {
         await service.autoUpdateUserPromptOnTag(subject: "Quarterly planning", from: "Sender", summaryBlurb: "Planning notes.",
-                                                summaryTodos: nil, originalAction: "archive", userManualTag: "delete",
+                                                summaryTodos: nil, summaryValues: .empty, originalAction: "archive", userManualTag: "delete",
                                                 actionCapture: capture, emailBody: nil)
     }
 

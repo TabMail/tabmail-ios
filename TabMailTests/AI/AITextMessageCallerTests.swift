@@ -198,6 +198,33 @@ struct AITextMessageCallerTests {
 
     // MARK: - 1 and 2. The AI queue
 
+    @Test("The queue's action job sends the stored summary with the row's entries: its token goes as written, the value never")
+    func queueActionCarriesTheStoredSummary() async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture()
+            let backend = Backend()
+            defer { backend.close(); fixture.close() }
+            let token = "[CODE_k3m9q2x7wd]"
+            var header = fixture.header
+            header.summaryBlurb = "Your code is \(token)."
+            header.privacyValues = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")]).json
+            let stored = header
+            try await fixture.pool.write { try stored.update($0) }
+
+            let queue = ActiveAIQueue()
+            await queue.setDispatchSuppressedForTesting(true)
+            _ = await queue.executeJobForTesting(
+                ActiveAIQueue.AIJob(headerId: header.id, accountId: "acc1", jobType: .action),
+                message: header, plainText: "Can you send the budget?", account: fixture.account,
+                target: fixture.target, aiService: backend.service)
+
+            let action = try #require(backend.http.recordedCalls().first { Backend.prompt($0.body) == "system_prompt_action" })
+            let sent = String(decoding: try #require(action.body), as: UTF8.self)
+            #expect(sent.contains("Your code is \(token)."), "the row's own token is carried as written: \(sent)")
+            #expect(!sent.contains("482913"))
+        }
+    }
+
     @Test("The queue's summary job stores the summary and its text message, quotes intact")
     func queueSummaryJob() async throws {
         try await withAIEnabled {
@@ -398,8 +425,8 @@ struct AITextMessageCallerTests {
     }
 
     /// THE SYSTEM PROPERTY: the reply job reads its answer as JSON, so a hidden value holding a quote and a backslash
-    /// is stored exactly.
-    @Test("A reply holding a hidden value with a quote and a backslash is stored with the exact value")
+    /// is kept exactly: the row stores its id, its entries hold the exact value, and the suggestion shows it.
+    @Test("A reply holding a hidden value with a quote and a backslash is stored with its id and shown with the exact value")
     func replyRestoresThroughItsReader() async throws {
         try await withAIEnabled {
             let fixture = try Fixture(summarized: true, messageId: UUID().uuidString)
@@ -437,7 +464,10 @@ struct AITextMessageCallerTests {
 
             let sent = String(decoding: http.recordedCalls().first?.body ?? Data(), as: UTF8.self)
             #expect(!sent.contains("Tn3"), "control: the value was hidden in the request")
-            #expect(try fixture.row()?.cachedReply == "Use \(password)", "the exact value is stored")
+            let row = try #require(try fixture.row())
+            #expect(row.cachedReply?.contains("Tn3") == false, "the stored reply holds the value's id, not the value")
+            #expect(row.storedPrivacyValues.entries.contains { $0.value == password }, "its entries hold the exact value")
+            #expect(row.suggestionAsShown?.body == "Use \(password)", "the suggestion shows the exact value")
         }
     }
 
@@ -549,9 +579,12 @@ struct AITextMessageCallerTests {
                 fixture.header, body: try fixture.body, account: fixture.account,
                 target: fixture.target, aiService: backend.service)
 
+            // The direct path runs detached. For another sender's email it also asks for a reply: wait for
+            // that write too, bounded, so the reply request never starts after `backend.close()` invalidates
+            // the session. The user's own email gets no reply request (`processReply` skips self-sent mail).
             let deadline = Date().addingTimeInterval(20)
             var row = try fixture.row()
-            while row?.summaryTextMessage == nil, Date() < deadline {
+            while (row?.summaryTextMessage == nil || (!own && row?.replyTextMessage == nil)), Date() < deadline {
                 try await Task.sleep(for: .milliseconds(50))
                 row = try fixture.row()
             }

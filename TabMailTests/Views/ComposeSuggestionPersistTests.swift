@@ -530,13 +530,13 @@ struct ComposeSuggestionPersistTests {
         // The accepted edit records its turn with the text version and command it was requested on
         // (the base's, read once), so a later resend or rewind restores the whole suggestion.
         let base = try #require(rest.range(of: "let atRequest = base.atRequest\n"))
-        let record = try #require(rest.range(of: """
-            editHistory.append(Self.editTurn(
-                                instruction: instruction, subject: currentSubject, body: currentBody,
-                                atRequest: atRequest, assistantResponse: result.raw))
-            """))
+        let record = try #require(rest.range(of: "editHistory.append(Self.editTurn(\n"))
         #expect(base.lowerBound < record.lowerBound && result.lowerBound < record.lowerBound,
                 "the accepted edit records its turn with the request's text version")
+        // ... the answer in its stored form with its entries.
+        let turn = rest[record.upperBound...].prefix(400)
+        #expect(turn.contains("atRequest: atRequest, assistantResponse: result.stored?.text ?? result.raw,"))
+        #expect(turn.contains("assistantValues: result.stored?.values ?? .empty))"))
     }
 
     /// The choice itself, without the view: a restored turn wins over the card's draft, which a
@@ -822,12 +822,12 @@ struct ComposeSuggestionPersistTests {
         let source = try composeSource()
         let edit = try functionBody("private func applyInlineEdit(", before: "struct SuggestionEdit {", in: source)
         let gate = try #require(edit.range(of: "let edit = Self.suggestionEdit("))
-        let save = try #require(edit.range(of: "await Self.writeCachedReplyToDB(value, replacing: previous, replyTo: reply, db: dbPool)"))
+        let save = try #require(edit.range(of: "await Self.writeCachedReplyToDB(storedValue, values: values, replacing: previous, replyTo: reply, db: dbPool)"))
         let fade = try #require(edit.range(of: "withAnimation(.easeOut(duration: 0.4)) {"))
         #expect(gate.lowerBound < save.lowerBound && save.lowerBound < fade.lowerBound)
         // The one write runs only for the email the decision named, never the card's own email
         // in its place: an edit the decision keeps in the card is never stored.
-        let target = try #require(edit.range(of: "if let value = edit.edited, let reply = edit.target {"))
+        let target = try #require(edit.range(of: "if let value = edit.edited, let reply = edit.target, let (storedValue, values) = Self.storedEdit(value, answer: stored) {"))
         let between = String(edit[target.upperBound..<save.lowerBound])
         #expect(gate.lowerBound < target.lowerBound && between.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 "the write sits directly inside the decision's target: \(between)")
@@ -1261,7 +1261,7 @@ struct ComposeSuggestionPersistTests {
     func recomputeStoresOnlyThroughTheQueuedStore() throws {
         let body = try functionBody(
             "nonisolated static func recomputedReply(", before: "nonisolated static func recomputedReplyForChosen(", in: composeSource())
-        #expect(body.contains("outcome = await writeCachedReplyToDB(result, replacing: read.1, replyTo: reply, db: dbPool)"))
+        #expect(body.contains("outcome = await writeCachedReplyToDB(\n                        answered.stored, values: answered.values, replacing: read.1, replyTo: reply, db: dbPool)"))
         #expect(body.components(separatedBy: "writeCachedReplyToDB(").count - 1 == 1, "one store, the queued one")
         #expect(!body.contains("dbPool.write"), "no direct write beside the queued store")
     }

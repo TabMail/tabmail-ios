@@ -437,7 +437,7 @@ struct ProactiveNotifyQualificationTests {
             scheduleDays: nil,
             scheduleDate: nil,
             scheduleTime: nil,
-            timezone: nil, rawLine: nil
+            timezone: nil, rawLine: nil, values: .empty
         )
     }
 

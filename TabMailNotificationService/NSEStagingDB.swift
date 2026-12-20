@@ -219,6 +219,7 @@ enum NSEStagingDB {
         message: NSEMessageMetadata
     ) -> (summaryBlurb: String?, summaryTodos: String?, actionTag: String?,
           reminderDate: String?, reminderTime: String?, reminderContent: String?)? {
+        // Its texts come back decoded (as shown): the one caller builds the notification from them.
         let id = "\(accountId):\(message.messageId)"
         return try? db.read { db in
             // Same two doors, same precedence, as every writer in this file — so
@@ -231,17 +232,23 @@ enum NSEStagingDB {
                     + "predecessor's as its notification")
                 return nil
             }
+            // Owner-approved 2026-12-19 (ios-privacy-merge-lookup): single-row primary-key read/write, at most 2+2 per summarised email, no scan, no index; any change needs a new owner OK (this widened select reads the one staged row by its primary key)
             guard let row = try Row.fetchOne(db, sql: """
-                SELECT summaryBlurb, summaryTodos, actionTag, reminderDate, reminderTime, reminderContent, aiCompleted
+                SELECT summaryBlurb, summaryTodos, actionTag, reminderDate, reminderTime, reminderContent, aiCompleted,
+                       privacyValues
                 FROM nse_processed_message WHERE id = ? AND aiCompleted = 1
                 """, arguments: [id]) else { return nil }
+            // The staged texts are stored AI text (each hidden value its token): returned as the banner shows them,
+            // decoded from the row's own entries.
+            let values = PrivacyValues(json: row["privacyValues"])
+            let shown: (String?) -> String? = { $0.map { PrivacyStoredText.decode($0, values: values) } }
             return (
-                summaryBlurb: row["summaryBlurb"],
-                summaryTodos: row["summaryTodos"],
+                summaryBlurb: shown(row["summaryBlurb"]),
+                summaryTodos: shown(row["summaryTodos"]),
                 actionTag: row["actionTag"],
                 reminderDate: row["reminderDate"],
                 reminderTime: row["reminderTime"],
-                reminderContent: row["reminderContent"]
+                reminderContent: shown(row["reminderContent"])
             )
         }
     }
@@ -285,6 +292,7 @@ enum NSEStagingDB {
         summaryBlurb: String?, summaryTodos: String?, actionTag: String?,
         reminderDate: String?, reminderTime: String?, reminderContent: String?,
         summaryTextMessage: String? = nil,
+        privacyValues: String? = nil,
         historyId: String?, aiCompleted: Bool, notified: Bool
     ) -> Bool {
         let id = "\(accountId):\(message.messageId)"
@@ -321,7 +329,7 @@ enum NSEStagingDB {
                      summaryBlurb, summaryTodos, actionTag, reminderDate, reminderTime, reminderContent,
                      processedAt, historyId, aiCompleted, notified,
                      htmlContent, textContent, attachmentsJSON, icsText, hasUnresolvedCIDs,
-                     observedUidValidity, providerDate, summaryTextMessage, populated)
+                     observedUidValidity, providerDate, summaryTextMessage, privacyValues, populated)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                             ?, ?, ?, ?, ?, ?,
                             ?, ?, ?, ?,
@@ -329,7 +337,7 @@ enum NSEStagingDB {
                             ?, ?, ?, ?, ?, ?,
                             ?, ?, ?, ?,
                             ?, ?, ?, ?, ?,
-                            ?, ?, ?, 1)
+                            ?, ?, ?, ?, 1)
                     """, arguments: [
                         // `folderPath` stores the provider-canonical folder path
                         // (Gmail: "INBOX"; Graph: parentFolderId; IMAP: "INBOX").
@@ -365,7 +373,9 @@ enum NSEStagingDB {
                         // `NSEMessageMetadata.observedUidValidity`.
                         message.observedUidValidity,
                         message.providerDate?.timeIntervalSince1970,
-                        summaryTextMessage
+                        summaryTextMessage,
+                        // The entries for the tokens the summary fields hold, JSON; NULL when none.
+                        privacyValues
                     ])
             }
             if refused {
@@ -675,7 +685,8 @@ enum NSEStagingDB {
         accountId: String, message: NSEMessageMetadata,
         summaryBlurb: String?, summaryTodos: String?,
         reminderDate: String?, reminderTime: String?, reminderContent: String?,
-        summaryTextMessage: String? = nil
+        summaryTextMessage: String? = nil,
+        privacyValues: String? = nil
     ) {
         let id = "\(accountId):\(message.messageId)"
         do {
@@ -689,12 +700,12 @@ enum NSEStagingDB {
                     UPDATE nse_processed_message SET
                         summaryBlurb = ?, summaryTodos = ?,
                         reminderDate = ?, reminderTime = ?, reminderContent = ?,
-                        summaryTextMessage = ?
+                        summaryTextMessage = ?, privacyValues = ?
                     WHERE id = ?
                     """, arguments: [
                         summaryBlurb, summaryTodos,
                         reminderDate, reminderTime, reminderContent,
-                        summaryTextMessage, id
+                        summaryTextMessage, privacyValues, id
                     ])
             }
             if refused {

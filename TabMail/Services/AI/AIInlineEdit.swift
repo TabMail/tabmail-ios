@@ -124,6 +124,9 @@ struct InlineEditTurn: Sendable {
     var textMessageAtRequest: String? = nil
     /// The change command stored with `bodyAtRequest`, kept like `textMessageAtRequest`.
     var changeCommandAtRequest: String? = nil
+    /// The entries for the tokens `assistantResponse` holds: it is the edit answer's stored form. Empty for an
+    /// answer to a request that hid nothing, and for history saved before entries were kept.
+    var assistantValues: PrivacyValues = .empty
 }
 
 /// Delta for one recipient field (To / Cc / Bcc) extracted from the LLM response.
@@ -158,6 +161,9 @@ struct InlineEditResult: Sendable {
     /// view as the line under the AI Suggestion (`ChatAlternativeLink`).
     let changeCommand: String?
     let raw: String        // Raw LLM response for storing in chat history
+    /// The answer's stored form: `raw` with each hidden value its token, and the entries for them. Nil when the
+    /// request hid nothing; `raw` is then stored as it is.
+    var stored: PrivacyEncodedText? = nil
 }
 
 extension AIService {
@@ -251,23 +257,7 @@ extension AIService {
         // formatted text context in the system message. Each history entry stores
         // the body/subject state at the time of the request so the LLM can see
         // the full evolution (including any manual user edits between turns).
-        if !chatHistory.isEmpty {
-            var lines: [String] = []
-            for (idx, turn) in chatHistory.enumerated() {
-                lines.append("--- Edit Turn \(idx + 1) ---")
-                lines.append("Draft at time of request:")
-                lines.append("Subject: \(turn.subjectAtRequest)")
-                lines.append("Body:\n\(turn.bodyAtRequest)")
-                lines.append("")
-                lines.append("User request: \(turn.userRequest)")
-                lines.append("")
-                lines.append("Assistant response:\n\(turn.assistantResponse)")
-                lines.append("")
-            }
-            vars["edit_conversation_history"] = .string(lines.joined(separator: "\n"))
-        } else {
-            vars["edit_conversation_history"] = .string("")
-        }
+        vars["edit_conversation_history"] = Self.editConversationHistory(chatHistory)
 
         let systemMsg = CompletionsMessage(
             role: "system",
@@ -292,6 +282,29 @@ extension AIService {
     /// A draft's To, Cc or Bcc as the compose prompts read it (`original_to` and its kin): one
     /// recipient per line, `Name <email>` or `<email>`, the name looked up by the address as
     /// written or lowercased.
+    /// The earlier edit turns as `edit_conversation_history`: each answer in its stored form, an encoded part carrying
+    /// its own entries; the draft and the user's words around it are fresh, so only an answer's region vouches for its
+    /// ids. Empty with no turns.
+    static func editConversationHistory(_ chatHistory: [InlineEditTurn]) -> JSONValue {
+        guard !chatHistory.isEmpty else { return .string("") }
+        var parts: [PrivacyRequestText] = []
+        for (idx, turn) in chatHistory.enumerated() {
+            var lines: [String] = []
+            lines.append("--- Edit Turn \(idx + 1) ---")
+            lines.append("Draft at time of request:")
+            lines.append("Subject: \(turn.subjectAtRequest)")
+            lines.append("Body:\n\(turn.bodyAtRequest)")
+            lines.append("")
+            lines.append("User request: \(turn.userRequest)")
+            lines.append("")
+            lines.append("Assistant response:")
+            parts.append(.fresh((idx == 0 ? "" : "\n") + lines.joined(separator: "\n") + "\n"))
+            parts.append(.encoded(PrivacyEncodedText(text: turn.assistantResponse, values: turn.assistantValues)))
+            parts.append(.fresh("\n"))
+        }
+        return .request(PrivacyEncodedText.joined(parts))
+    }
+
     static func recipientBlock(_ emails: [String], names: [String: String]) -> String {
         emails.map { email in
             let key = email.lowercased()
@@ -310,14 +323,15 @@ extension AIService {
     ) async throws -> InlineEditResult {
         // The answer is read as the compose edit JSON, so it is restored through that object.
         let loop = try PrivacyToolLoop(.json { AIResponseParser.jsonObject($0) }, scope: privacy)
-        guard let text = try await runComposeRequest(request, label: label, privacy: loop, onSSEEvent: onSSEEvent, invocation: invocation) else {
+        guard let (text, stored) = try await runComposeRequest(request, label: label, privacy: loop, onSSEEvent: onSSEEvent, invocation: invocation) else {
             return Self.inlineEditWithAIOff
         }
-        guard let result = Self.parseInlineEditResponse(text) else {
+        guard var result = Self.parseInlineEditResponse(text) else {
             // Not the compose edit JSON: the edit failed, and the draft stays as it was.
             BackgroundSyncLogger.logDebug("[AIService] \(label): response is not the compose edit JSON (\(text.count) chars)")
             throw InlineEditFailure(message: "The edit could not be read. Please try again.")
         }
+        result.stored = stored
         if DebugModeManager.isLoggingEnabled() {
             let toDesc = result.toDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
             let ccDesc = result.ccDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"
@@ -334,7 +348,7 @@ extension AIService {
     func runComposeRequest(
         _ request: CompletionsRequest, label: String, privacy: PrivacyToolLoop,
         onSSEEvent: BackendClient.SSEEventHandler? = nil, invocation: ToolInvocation = .noninteractive
-    ) async throws -> String? {
+    ) async throws -> (text: String, stored: PrivacyEncodedText?)? {
         // Demo Mode budget. One request = one count.
         let inDemo = await MainActor.run { DemoModeStore.shared.isActive }
         if inDemo {
@@ -377,7 +391,7 @@ extension AIService {
         }
 
         BackgroundSyncLogger.logDebug("[AIService] \(label): raw response length=\(text.count)")
-        return text
+        return (text, response.privacyEncoded?.assistant)
     }
 
     /// Read a compose edit as the backend sends it to a client at the JSON protocol

@@ -171,4 +171,50 @@ struct InboxReadToolTests {
         let result = try await tool.execute(arguments: [:])
         #expect(result.contains("currently_tagged_for: archive"))
     }
+
+    // MARK: - Stored AI text
+
+    private static let token = "[CODE_k3m9q2x7wd]"
+
+    /// One inbox row whose summary and to-dos hold `token`, with its entry when `withEntries`.
+    private func seedSummarized(_ db: DatabaseQueue, withEntries: Bool) throws {
+        try seedInbox(db, count: 1)
+        try db.write { db in
+            var row = try #require(try MessageHeader.fetchOne(db))
+            row.summaryBlurb = "Your code is \(Self.token)."
+            row.summaryTodos = "Use \(Self.token)"
+            row.privacyValues = withEntries ? PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")]).json : nil
+            try row.update(db)
+        }
+    }
+
+    @Test("A summary with the row's entries is sent with its id carried as written, restored in the answer")
+    func summaryCarriesTheRowsIds() async throws {
+        let (ctx, db) = try makeContext()
+        try seedSummarized(db, withEntries: true)
+        let output = try await PrivacyToolHarness.output(of: InboxReadTool(context: ctx), arguments: [:])
+        #expect(output.contains("two-line summary: Your code is \(Self.token)."), "the id is sent as written: \(output)")
+        #expect(output.contains("todos: Use \(Self.token)"))
+        #expect(!output.contains("482913"))
+        let restored = try await PrivacyToolHarness.restoredOutput(of: InboxReadTool(context: ctx), arguments: [:])
+        #expect(restored.contains("Your code is 482913."))
+    }
+
+    @Test("A summary with no entries is sent as written text, its token not carried")
+    func summaryWithNoEntriesIsALiteral() async throws {
+        let (ctx, db) = try makeContext()
+        try seedSummarized(db, withEntries: false)
+        let output = try await PrivacyToolHarness.output(of: InboxReadTool(context: ctx), arguments: [:])
+        #expect(output.contains("two-line summary: Your code is"), "control: the summary is listed")
+        #expect(!output.contains(Self.token), "a literal is not sent as a carried id: \(output)")
+    }
+
+    @Test("A summary with entries and no recorder throws")
+    func summaryWithNoRecorderThrows() async throws {
+        let (ctx, db) = try makeContext()
+        try seedSummarized(db, withEntries: true)
+        await #expect(throws: PrivacyFilterError.noRecorder) {
+            _ = try await InboxReadTool(context: ctx).execute(arguments: [:])
+        }
+    }
 }

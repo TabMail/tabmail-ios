@@ -179,7 +179,8 @@ struct ToolArgumentWholeNumberTests {
 
     /// A `.double` binding in a tool is a conversion of a JSON number that skips
     /// `JSONValue.wholeNumber`. `AttachmentReadPdfTool.parsePage` is the one exception: it bounds
-    /// its page number to `Int32` before converting. (This checks `.double` bindings only; the
+    /// its page number to `Int32` before converting. `PrivacyToolLoop.packedTree` binds one too, to
+    /// pass a request tree's number through to its JSON form as it is (no tool argument is read there). (This checks `.double` bindings only; the
     /// per-tool rows above pin the behaviour.)
     @Test("no tool binds a JSON number as .double outside JSONValue.wholeNumber")
     func noOtherDoubleConversion() throws {
@@ -205,7 +206,8 @@ struct ToolArgumentWholeNumberTests {
             }
         }
         #expect(scanned > 20, "scanned only \(scanned) files; the source root moved")
-        #expect(found == ["TabMail/Services/AI/Tools/AttachmentReadPdfTool.swift": 1],
+        #expect(found == ["TabMail/Services/AI/Tools/AttachmentReadPdfTool.swift": 1,
+                          "TabMail/Services/AI/PrivacyToolLoop.swift": 1],
                 "a tool reads a JSON number outside JSONValue.wholeNumber: \(found)")
     }
 }

@@ -272,7 +272,7 @@ actor ProactiveNotifyService {
             let content = UNMutableNotificationContent()
             content.title = "Reminder"
             let dueLabel = ReminderBuilder.formatDueLabelForCard(reminder) ?? "Upcoming"
-            content.body = "\(dueLabel): \(reminder.content)"
+            content.body = "\(dueLabel): \(reminder.shownContent)"
             content.sound = .default
             content.userInfo = ["hash": reminder.hash, "messageId": reminder.messageId ?? "", "source": reminder.source]
 
@@ -328,7 +328,7 @@ actor ProactiveNotifyService {
             let content = UNMutableNotificationContent()
             content.title = "Reminder"
             let dueLabel = ReminderBuilder.formatDueLabelForCard(r) ?? "Overdue"
-            content.body = "\(dueLabel): \(r.content)"
+            content.body = "\(dueLabel): \(r.shownContent)"
             content.sound = .default
             content.userInfo = ["hash": r.hash, "messageId": r.messageId ?? "", "source": r.source]
 
@@ -374,9 +374,9 @@ actor ProactiveNotifyService {
                     senderName: r.from ?? header?.from ?? "",
                     senderEmail: header?.fromAddress,
                     subject: r.subject ?? header?.subject ?? "",
-                    summaryBlurb: header?.summaryBlurb,
+                    summaryBlurb: header.flatMap { $0.shown($0.summaryBlurb) },
                     actionTag: r.action,
-                    reminderContent: r.content,
+                    reminderContent: r.shownContent,
                     dueDate: r.dueDate,
                     dueTime: r.dueTime
                 ),

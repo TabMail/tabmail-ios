@@ -79,7 +79,7 @@ struct PrivacyExchange: Sendable {
     /// `filter(texts:)` with each text marked fresh or encoded: an encoded text's vouched tokens go out as written and
     /// are carried, so the answer restores them (`PrivacyRequestText`).
     func filter(texts: [PrivacyRequestText]) throws -> (texts: [String], sent: Sent) {
-        let filtered = try engine.filter.filter(texts: texts.map(\.text), entries: texts.map(\.values), scanOnly: scanOnly,
+        let filtered = try engine.filter.filter(texts: texts.map(\.text), regions: texts.map(\.regions), scanOnly: scanOnly,
                                                 context: context)
         return (filtered.texts, try sent(carrying: Set(filtered.written)))
     }

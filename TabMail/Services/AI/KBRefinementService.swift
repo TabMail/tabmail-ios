@@ -62,7 +62,7 @@ actor KBRefinementService {
         BackgroundSyncLogger.logDebug("[KBRefine] Starting KB refinement (\(meaningful.count) messages, \(exchangeCount) exchanges)")
 
         // Build chat history text from session turns (matches TB's format)
-        let chatHistory = buildChatHistory(from: meaningful)
+        let chatHistory = Self.buildChatHistory(from: meaningful)
 
         // Current KB text, and the labels it shows, read in one brief hold of the prompt store: the
         // refine deletes only those whose text it drops, never a bullet that arrives while it runs
@@ -81,7 +81,9 @@ actor KBRefinementService {
             content: "system_prompt_kb_refine",
             vars: [
                 "current_user_kb_md": .string(currentKB),
-                "chat_history": .string(chatHistory),
+                // Each answer in its stored form, carried with its own entries; the user's words are fresh (TB:
+                // knowledgebase.js, `EncodedText.joined`).
+                "chat_history": .request(chatHistory),
                 "current_time": .string(currentTime),
                 "reminder_retention_days": .int(14),
                 "max_bullets": .int(200),
@@ -130,24 +132,26 @@ actor KBRefinementService {
 
     /// Build [USER]/[AGENT] chat history text from session turns.
     /// Matches TB's format in `_kbUpdateImpl`.
-    private func buildChatHistory(from turns: [ChatTurn]) -> String {
-        var parts: [String] = []
+    /// The turns as the refine's chat history: a user's words fresh, each answer an encoded part with its own entries,
+    /// so only an answer's region vouches for its ids.
+    static func buildChatHistory(from turns: [ChatTurn]) -> PrivacyRequestText {
+        var parts: [PrivacyRequestText] = []
 
         for turn in turns {
             switch turn.role {
             case "user":
                 if let userMessage = turn.userMessage, !userMessage.isEmpty {
-                    parts.append("[USER]: \(userMessage)")
+                    parts.append(.fresh("[USER]: \(userMessage)"))
                 }
             case "assistant":
                 if !turn.content.isEmpty {
-                    parts.append("[AGENT]: \(turn.content)")
+                    parts.append(.encoded(PrivacyEncodedText(text: "[AGENT]: \(turn.content)", values: PrivacyValues(json: turn.privacyValues))))
                 }
             default:
                 break
             }
         }
 
-        return parts.joined(separator: "\n\n")
+        return PrivacyEncodedText.joined(parts.enumerated().flatMap { index, part in index == 0 ? [part] : [.fresh("\n\n"), part] })
     }
 }
