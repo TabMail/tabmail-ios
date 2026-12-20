@@ -331,15 +331,10 @@ extension SyncEngine {
                             guard insertedIds.insert(info.messageId).inserted else { continue }
                             if let stuck = stuckById[MessageIdentity.headerId(
                                 accountId: accountId, folderPath: folderPath, messageId: info.messageId)] {
-                                // A row still under a pending operation is that
-                                // operation's to settle; this message waits for a
-                                // later pass rather than failing the chunk.
-                                guard !snapshot.destructive.containsAnyKey(
-                                          messageId: stuck.messageId, rfc822MessageId: stuck.rfc822MessageId) else {
-                                    insertedIds.remove(info.messageId)
-                                    continue
-                                }
-                                // Its FTS entry is overwritten by the row inserted
+                                // A pending operation on this address was skipped
+                                // above (`snapshot` holds this folder's operations,
+                                // and the stuck row shares this message id). Its
+                                // FTS entry is overwritten by the row inserted
                                 // below, which owns the same id.
                                 try SyncEngine.replaceStuckRow(stuck, db: db)
                             }

@@ -121,8 +121,8 @@
 > UID walk or catch-up ever lists again stays where it is until the folder's numbering turns over or the email
 > index data is deleted (a gesture on it is refused: the row carries no epoch). Below the window, the UID walk
 > and catch-up insert replace it the same way (`SyncEngine.insertBackfillBatchGuardable`: one read per chunk of the
-> chunk's keys held in another folder), so the chunk no longer rolls back on it; a row still under a pending
-> operation is left to that operation and its message waits for a later pass. Pins: `IMAPRetiredMovePutBackTests`,
+> chunk's keys held in another folder), so the chunk no longer rolls back on it; a message whose address a
+> pending operation names is skipped first, as before. Pins: `IMAPRetiredMovePutBackTests`,
 > `RetiredMovePutBackFuzzTests`, `BackfillInsertFailureTests`, `IMAPCatchUpTests`.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-MOVE-002
