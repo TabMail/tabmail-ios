@@ -183,6 +183,8 @@ struct MessageCardView: View {
                 .allowsHitTesting(false)
         }
         .opacity(isSelected ? 1.0 : 0.4)
+        // The card the chat talks about is drawn opaque; VoiceOver names it as selected too.
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .background(
             GeometryReader { geo in
                 // Window space, compared with the list's visible band in the window
