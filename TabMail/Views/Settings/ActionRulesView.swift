@@ -5,7 +5,9 @@
 import SwiftUI
 import TipKit
 
-private struct SectionVisibility: Equatable {
+/// One section's frame in window space: a `List` row does not see a coordinate space named
+/// on the `List`, so each row reads `.global` and the list's band is taken in the window too.
+struct SectionVisibility: Equatable {
     let id: String
     let minY: CGFloat
     let maxY: CGFloat
@@ -68,7 +70,9 @@ struct ActionRulesView: View {
     @State private var syncService = DeviceSyncService.shared
     @State private var showResetConfirmation = false
     @State private var activeSectionId: String = "settings"
-    @State private var listHeight: CGFloat = 600
+    /// The list's visible band in the window, below the navigation bar (and the tutorial's
+    /// coach card) and above the bottom safe area.
+    @State private var listBand = MessageDetailView.ListBand(top: 0, bottom: 600)
     @AppStorage(PromptStore.actionCompactThresholdKey) private var actionCompactThreshold = PromptStore.defaultActionCompactThreshold
     @AppStorage(PromptStore.actionCompactThresholdCharsKey) private var actionCompactThresholdChars = PromptStore.defaultActionCompactThresholdChars
     @AppStorage(ActionCompactConfig.updatedAtKey) private var actionConfigUpdatedAt = ""
@@ -250,26 +254,18 @@ struct ActionRulesView: View {
             .listRowBackground(Palette.boxBg)
             }
         }
-        .coordinateSpace(name: "actionRulesList")
         // Compaction of a large rules file can run for minutes — keep the screen
         // awake while it runs and this page is frontmost (same pattern as speech;
         // the modifier releases automatically when the page disappears).
         .keepScreenAwake(while: compaction.isRunning)
-        .background(GeometryReader { geo in
-            Color.clear.onAppear { listHeight = geo.size.height }
-                .onChange(of: geo.size.height) { _, h in listHeight = h }
-        })
+        .onGeometryChange(for: MessageDetailView.ListBand.self) { proxy in
+            let frame = proxy.frame(in: .global)
+            return MessageDetailView.ListBand(top: frame.minY + proxy.safeAreaInsets.top, bottom: frame.maxY - proxy.safeAreaInsets.bottom)
+        } action: { listBand = $0 }
         .onPreferenceChange(SectionVisibilityKey.self) { vis in
-            // Sum visible height per section id: the settings tracker is applied
-            // to a Group, which emits one entry per row — summing weighs the
-            // whole settings area fairly against the single-entry rule editors.
-            var totals: [String: CGFloat] = [:]
-            for v in vis {
-                totals[v.id, default: 0] += max(0, min(v.maxY, listHeight) - max(v.minY, 0))
-            }
-            guard let best = totals.max(by: { $0.value < $1.value }) else { return }
-            if best.key != activeSectionId {
-                activeSectionId = best.key
+            guard let best = Self.dominantSection(vis, in: listBand) else { return }
+            if best != activeSectionId {
+                activeSectionId = best
             }
         }
         .scrollContentBackground(.hidden)
@@ -306,9 +302,21 @@ struct ActionRulesView: View {
         }
     }
 
+    /// The section with the most visible height inside the list's visible band. Heights are
+    /// summed per id: the settings tracker is applied to a Group, which emits one entry per
+    /// row, so summing weighs the whole settings area fairly against the single-entry rule
+    /// editors.
+    static func dominantSection(_ vis: [SectionVisibility], in band: MessageDetailView.ListBand) -> String? {
+        var totals: [String: CGFloat] = [:]
+        for v in vis {
+            totals[v.id, default: 0] += max(0, min(v.maxY, band.bottom) - max(v.minY, band.top))
+        }
+        return totals.max(by: { $0.value < $1.value })?.key
+    }
+
     private func sectionTracker(_ id: String) -> some View {
         GeometryReader { geo in
-            let frame = geo.frame(in: .named("actionRulesList"))
+            let frame = geo.frame(in: .global)
             Color.clear.preference(
                 key: SectionVisibilityKey.self,
                 value: [SectionVisibility(id: id, minY: frame.minY, maxY: frame.maxY)]
