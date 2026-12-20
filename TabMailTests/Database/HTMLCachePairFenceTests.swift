@@ -67,7 +67,7 @@ struct HTMLCachePairFenceTests {
         "TabMail/Services/Sync/SyncEngineFullSync.swift\tSyncEngine.canonicalizeLocalRows":
             Allowed(count: 3, reason: carries + "; the read before the insert is the insert's own guard: it needs the body row's absence (its primary key)"),
         "TabMail/Services/Sync/SyncEngineFullSync.swift\tSyncEngine.runSyncMessages":
-            Allowed(count: 3, reason: carries + ", and deletes a duplicate's body"),
+            Allowed(count: 4, reason: carries + ", and deletes a duplicate's body and a stuck row's body (the stuck-row replace)"),
         "TabMail/Services/Sync/SyncEngineMaintenance.swift\tSyncEngine.pruneFolderBodies": Allowed(count: 1, reason: deletesHTML),
         "TabMail/Services/Sync/SyncEngineMaintenance.swift\tSyncEngine.runEvictStaleBodies":
             Allowed(count: 1, reason: "the evict: deletes each candidate's body; candidates come from HTMLCachePair"),

@@ -316,11 +316,15 @@ final class AppDatabase: Sendable {
             // where no IMAP listing repairs it. This is the one epoch
             // comparison the boundary makes (ADR-IOS-071, amended): it decides
             // only whether a row goes back, never whether an action retires.
-            let moves = try PendingOperation
-                .filter(Column("type") == OperationType.move.rawValue)
-                .filter(Column("status") != PendingStatus.cancelled.rawValue)
-                .fetchAll(db)
-            for move in moves {
+            // Each row is decoded on its own and one this release cannot read is
+            // skipped (the delete below retires it; the recheck above already
+            // armed its repair): a previous release's row must never throw out of
+            // `init` (ADR-IOS-071 decision 2).
+            let moveRows = try Row.fetchAll(db, sql: """
+                SELECT * FROM pendingOperation WHERE type = ? AND status != ?
+                """, arguments: [OperationType.move.rawValue, PendingStatus.cancelled.rawValue])
+            for row in moveRows {
+                guard let move = try? PendingOperation(row: row) else { continue }
                 try AccountOperationExecutor.retireMoveWithoutResult(move, db: db)
             }
             try db.execute(sql: "DELETE FROM pendingOperation")

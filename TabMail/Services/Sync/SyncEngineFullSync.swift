@@ -2697,7 +2697,6 @@ extension SyncEngine {
                     // Its FTS entry leaves through the removal channel.
                     staleIds.append(stuck.id)
                     stored = nil
-                    BackgroundSyncLogger.logDebug("[Sync] stuck row \(stuck.id) in \(stuck.folderId) replaced by the listing of \(folderPath)")
                 }
                 if var orphaned = stored {
                     // Respect pending user intention — if this row is queued for

@@ -105,6 +105,19 @@
 > until that listing (#963), and a copy given the same UID it had in the source stays hidden until the
 > 30-second store expires (#964). Pins: `FinishTheMoveLocallyTests.aMoveWithNoCopyUidLeavesNoRemnantRow`,
 > `aRefusedMoveKeepsTheLocalRow`, and the `QueueCoreInvariantTests` drop and control tests.
+>
+> **2026-12-20 amendment (owner ruling, ios#1931): a stuck SOURCE-side row is replaced, locally.** Flip-back
+> condition (delta) fired: a move retired with no provider result left its row in the destination under its source
+> key, and the source's orphan reclaim refused it on every listing ("keep the row"), so that message never showed
+> in its folder again. Now, at that refusal site (`SyncEngineFullSync`, before the reclaim), a row whose key the
+> listing holds, sitting in another folder with no pending destructive operation and no proven ownership, is
+> replaced in the same write: its `MessageBody` row is deleted, its chat pills are retired
+> (`ChatIdTranslator.retireStoredMappings`), the row is deleted (its FTS entry leaves through `staleIds`), and the
+> listing's fresh row is inserted. Local data only; the server is untouched. The fresh row is the listing's own, so
+> no address ownership is derived from RFC 822 equality, and the destination-side two-sided refusal and its anchor
+> tests are unchanged. New retirements no longer leave such rows: they put the row back
+> (`AccountOperationExecutor.retireMoveWithoutResult`). Pins: `IMAPRetiredMovePutBackTests`,
+> `RetiredMovePutBackFuzzTests`.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-MOVE-002
 

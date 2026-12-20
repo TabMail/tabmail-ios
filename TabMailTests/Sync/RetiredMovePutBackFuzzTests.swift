@@ -31,7 +31,9 @@ import Testing
 ///
 /// Knobs (`TEST_RUNNER_` prefix on the CLI): `PUTBACK_FUZZ_ITERATIONS` and
 /// `PUTBACK_FUZZ_SEED` (`0x…` or decimal). A failure names its seed, iteration and
-/// step; replay with that seed and `ITERATIONS` set to the iteration plus one.
+/// step; replay with that seed and `ITERATIONS` set to the iteration plus one, and
+/// `PUTBACK_FUZZ_FROM` set to the iteration to skip the ones before it.
+/// `PUTBACK_FUZZ_TRACE=1` prints each step and turns the app's debug logs on.
 @Suite("Retired-move put-back fuzzer", .serialized, .processGlobalState)
 struct RetiredMovePutBackFuzzTests {
     typealias W = IMAPMoveIntoTrackedFolderTests
@@ -48,6 +50,10 @@ struct RetiredMovePutBackFuzzTests {
             if raw.hasPrefix("0x") || raw.hasPrefix("0X") { return UInt64(raw.dropFirst(2), radix: 16) ?? defaultSeed }
             return UInt64(raw) ?? defaultSeed
         }
+        static var from: Int {
+            Int(ProcessInfo.processInfo.environment["PUTBACK_FUZZ_FROM"] ?? "") ?? 0
+        }
+        static var trace: Bool { ProcessInfo.processInfo.environment["PUTBACK_FUZZ_TRACE"] == "1" }
         static let steps = 16
         static let latencyMaxMilliseconds = 4
         static let folders = ["INBOX", "Archive"]
@@ -72,7 +78,9 @@ struct RetiredMovePutBackFuzzTests {
     func fuzz() async throws {
         let base = FuzzConfig.seed
         var total = Counts()
-        for iteration in 0..<FuzzConfig.iterations {
+        if FuzzConfig.trace { DebugModeManager.loggingEnabledOverrideForTesting.withLock { $0 = true } }
+        defer { if FuzzConfig.trace { DebugModeManager.loggingEnabledOverrideForTesting.withLock { $0 = nil } } }
+        for iteration in FuzzConfig.from..<FuzzConfig.iterations {
             var rng = SplitMix64(seed: base &+ UInt64(iteration))
             let tracked: Set<String> = rng.next() % 2 == 0 ? [] : Set(FuzzConfig.folders)
             var caps = FakeIMAPServer.defaultCapabilities + W.qresync
@@ -105,7 +113,7 @@ struct RetiredMovePutBackFuzzTests {
         // The counts the PR records, and a floor that keeps the run meaningful:
         // every kind of step ran at least once across the iterations.
         print("[PutBackFuzz] seed=0x\(String(base, radix: 16)) iterations=\(FuzzConfig.iterations) steps=\(FuzzConfig.steps) \(total)")
-        if FuzzConfig.iterations >= FuzzConfig.defaultIterations {
+        if FuzzConfig.from == 0, FuzzConfig.iterations >= FuzzConfig.defaultIterations {
             #expect(total.moves > 0 && total.undos > 0 && total.moveBacks > 0 && total.syncs > 0
                     && total.idlePushes > 0 && total.catchUps > 0 && total.faults > 0 && total.notFounds > 0
                     && total.boundaries > 0 && total.cutOffMoves > 0 && total.busyPushes > 0, "every kind of step ran: \(total)")
@@ -116,7 +124,9 @@ struct RetiredMovePutBackFuzzTests {
 
     @MainActor
     static func runStep(_ w: W.World, rng: inout SplitMix64, last: inout LastMove?, counts: inout Counts, label: String) async throws {
-        switch rng.next() % 11 {
+        let kind = rng.next() % 11
+        if FuzzConfig.trace { print("[PutBackFuzz] \(label) kind=\(kind) held=\(try heldRows(w).map { "\($0.folderPath)/\($0.messageId)" }) server=\(FuzzConfig.folders.map { "\($0):\(w.server.messages(in: $0).map(\.uid))" })") }
+        switch kind {
         case 0, 1:
             // A single move, while a sync runs.
             let rows = try heldRows(w).filter { $0.observedUidValidity != nil }

@@ -1,3 +1,17 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amended after this fragment was pinned.** The pinned body below is unchanged. Where the text below and these notes differ, these notes are current.
+
+
+**2026-12-20 correction to item 11 (ios#1931):** "A refused move does not put the row back in the source; the
+source's listing does" is false for IMAP: the source's orphan reclaim refuses a row sitting in another folder
+(`providerAddressOwnershipProven` needs the row in the listed folder), and the destination never judges a UID at or
+above its UIDNEXT. Now a move retired with no provider result at the retry limit, a single not-found or the release
+boundary puts its rows back itself, in its retiring write, while the source's UIDVALIDITY is unchanged
+(`AccountOperationExecutor.retireMoveWithoutResult`); the bookmark drops of item 11 are unchanged. The
+UIDVALIDITY-changed refusal, the claim-time retire and the turnover exit-4 drop still keep the row. A row an earlier
+build left stuck is replaced at its source folder's next listing (IOS-MOVE-002, 2026-12-20 amendment).
+
+<!-- COMPANION-CURRENT-NOTE-END -->
 ## ADR-IOS-111: Provider-Neutral Change Reading
 
 **Status:** Active (2026-11-12). Gmail is the first provider under it (#783, #735, #715); Outlook and IMAP
