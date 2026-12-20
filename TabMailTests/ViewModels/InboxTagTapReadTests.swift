@@ -80,18 +80,20 @@ struct InboxTagTapReadTests {
         vm.start()
         vm.loadInitialPage()
         #expect(vm.displayGroups.count == 1)
-        guard let group = vm.displayGroups.first else { return }
+        let group = try #require(vm.displayGroups.first, "control: the thread loaded")
         vm.toggleThreadExpansion(group.id)
-        let child = ids[0]
+        // The tag tap evicts only the header row of an expanded thread (its representative).
+        let head = group.representative.id
+        let others = ids.filter { $0 != head }
+        #expect(others.count == 2, "control: the header row is one of the thread's members")
 
-        vm.readThenLeaveThread(child, markRead: true, collapseThread: group.id, stamp: vm.displayStamp)
+        vm.readThenLeaveThread(head, markRead: true, collapseThread: group.id, stamp: vm.displayStamp)
 
-        #expect(!vm.loadedMessages.contains { $0.id == child })
+        #expect(!vm.loadedMessages.contains { $0.id == head })
         #expect(!vm.expandedThreads.contains(group.id))
         await AccountManager.shared.awaitWriteQueueDrain()
-        #expect(try storedIsRead(pool, child) == true, "the tap's read was dropped")
-        #expect(try storedIsRead(pool, ids[1]) == false)
-        #expect(try storedIsRead(pool, ids[2]) == false)
+        #expect(try storedIsRead(pool, head) == true, "the tap's read was dropped")
+        for other in others { #expect(try storedIsRead(pool, other) == false) }
     }
 
     @Test("A single row is marked read and stays loaded until its move")
@@ -107,7 +109,7 @@ struct InboxTagTapReadTests {
         let vm = InboxViewModel(folders: [folder])
         vm.start()
         vm.loadInitialPage()
-        guard let id = ids.first else { return }
+        let id = try #require(ids.first, "control: the row was inserted")
 
         vm.readThenLeaveThread(id, markRead: true, collapseThread: nil, stamp: vm.displayStamp)
 
@@ -129,14 +131,52 @@ struct InboxTagTapReadTests {
         let vm = InboxViewModel(folders: [folder])
         vm.start()
         vm.loadInitialPage()
-        guard let group = vm.displayGroups.first else { return }
+        let group = try #require(vm.displayGroups.first, "control: the thread loaded")
         vm.toggleThreadExpansion(group.id)
-        let child = ids[0]
+        let head = group.representative.id
+        #expect(ids.contains(head), "control: the header row is one of the thread's members")
 
-        vm.readThenLeaveThread(child, markRead: false, collapseThread: group.id, stamp: vm.displayStamp)
+        vm.readThenLeaveThread(head, markRead: false, collapseThread: group.id, stamp: vm.displayStamp)
 
-        #expect(!vm.loadedMessages.contains { $0.id == child })
+        #expect(!vm.loadedMessages.contains { $0.id == head })
         await AccountManager.shared.awaitWriteQueueDrain()
-        #expect(try storedIsRead(pool, child) == false)
+        #expect(try storedIsRead(pool, head) == false)
+    }
+
+    /// The inbox source with whitespace collapsed, so the fences below survive reformatting.
+    private static func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// The body of `private func <name>(`, up to the next `private func`.
+    private static func body(of name: String, in source: String) throws -> String {
+        let start = try #require(source.range(of: "private func \(name)("), "control: \(name) exists")
+        let rest = source[start.upperBound...]
+        let end = rest.range(of: "private func ")?.lowerBound ?? rest.endIndex
+        return String(rest[..<end])
+    }
+
+    @Test("The inbox's archive and delete tag taps read the row, then leave the thread, before the move")
+    func tagTapsReadBeforeLeavingTheThread() throws {
+        let inbox = try Self.source("TabMail/Views/Inbox/InboxView.swift")
+        let call = "viewModel.readThenLeaveThread( snapshot.id, markRead: markRead, collapseThread: expandedGroup?.id, stamp: stamp )"
+        for (name, move) in [("dismissAndArchive", "viewModel.archive(snapshot.id"), ("dismissAndDelete", "viewModel.delete(snapshot.id")] {
+            let body = try Self.body(of: name, in: inbox)
+            let read = try #require(body.range(of: call), "\(name) reads, then leaves the thread, through the one helper")
+            let moved = try #require(body.range(of: move), "control: \(name) records its move")
+            #expect(read.lowerBound < moved.lowerBound, "\(name) reads before it records the move")
+            #expect(!body.contains("evictAndRebuild("), "\(name) never evicts the row ahead of its read")
+        }
+        // The tag tap hands the expanded thread and the tap's read to both.
+        for name in ["dismissAndArchive", "dismissAndDelete"] {
+            #expect(inbox.contains("\(name)(snapshot, stamp: stamp, markRead: !snapshot.isRead, expandedGroup: expandedGroup)"),
+                    "the tag tap passes its read and the expanded thread to \(name)")
+        }
+        // The swipes keep their own evict (the swipe's read runs inside its move); no other caller.
+        #expect(inbox.components(separatedBy: "viewModel.evictAndRebuild(snapshot.id").count - 1 == 2,
+                "only swipeAndArchive and swipeAndDelete evict directly")
     }
 }
