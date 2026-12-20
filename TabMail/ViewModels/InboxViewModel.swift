@@ -2995,13 +2995,10 @@ final class InboxViewModel {
         // and the view reads it directly to show/hide children.
     }
 
-    /// Remove a message from the loaded list, collapse its thread, and rebuild groups.
-    /// Used when archiving/deleting the thread head while expanded — children need to
-    /// appear as their own group(s) in the correct sorted position immediately.
     /// A tag tap's archive or delete of one row, before its move: the read the tap asks for
-    /// first, then, for an expanded thread's child, the row leaves its thread. Read first:
-    /// `toggleRead` acts only on a row still in `loadedMessages`, which the eviction removes.
-    /// `evict` wraps the eviction (the view animates it).
+    /// first, then, for the header row of an expanded thread, the row leaves its thread. Read
+    /// first: `toggleRead` acts only on a row still in `loadedMessages`, which the eviction
+    /// removes. `evict` wraps the eviction (the view animates it).
     func readThenLeaveThread(
         _ messageId: String,
         markRead: Bool,
@@ -3015,6 +3012,9 @@ final class InboxViewModel {
         }
     }
 
+    /// Remove a message from the loaded list, collapse its thread, and rebuild groups.
+    /// Used when archiving/deleting the thread head while expanded — children need to
+    /// appear as their own group(s) in the correct sorted position immediately.
     func evictAndRebuild(_ messageId: String, collapseThread groupId: String) {
         expandedThreads.remove(groupId)
         loadedMessages.removeAll { $0.id == messageId }
