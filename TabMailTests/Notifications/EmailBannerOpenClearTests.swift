@@ -135,6 +135,51 @@ struct EmailBannerOpenClearWiringTests {
         #expect(Self.count("removeAllDeliveredNotifications", in: removal) == 0)
     }
 
+    /// A read clears an email's banners two ways (#1453): the app's own by identifier at once, then every email banner
+    /// that names the email by content (the extension's keep the push's system identifier).
+    @Test("Clearing a read email's banners removes by identifier, then by content")
+    func clearRemovesByIdentifierThenByContent() throws {
+        let text = try Self.source("TabMail/Services/NSEDataBridge.swift")
+        let clear = try Self.body(of: text, from: "static func clearNotifications(_ emails: [NotifiedEmail]) {", to: " // MARK: ")
+        #expect(Self.count("UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: emails.map {", in: clear) == 1)
+        #expect(Self.count("EmailNotificationBuilder.identifier(accountId: $0.accountId, messageId: $0.messageId)", in: clear) == 1)
+        #expect(Self.count("Task { await NotificationCleanupService.removeEmailBanners(naming: named) }", in: clear) == 1)
+        #expect(Self.count("removeAllDeliveredNotifications", in: clear) == 0)
+    }
+
+    @Test("The content clear removes only the email banners naming one of the emails")
+    func contentClearRemovesOnlyNamedEmailBanners() throws {
+        let text = try Self.source("Shared/Notifications/NotificationCleanupService.swift")
+        let removal = try Self.body(of: text, from: "static func removeEmailBanners(naming emails: Set<NotifiedEmail>) async {", to: " static func ")
+        #expect(removal.contains("let toRemove = emailBannerIdentifiers(delivered.map(snapshot(from:)), naming: emails)"))
+        #expect(Self.count("removeDeliveredNotifications(withIdentifiers: toRemove)", in: removal) == 1)
+        #expect(Self.count("removeDeliveredNotifications", in: removal) == 1)
+        #expect(Self.count("removeAllDeliveredNotifications", in: removal) == 0)
+    }
+
+    @Test("The inbox observer and a read both clear through clearNotifications")
+    func observerAndReadClearThroughClearNotifications() throws {
+        let database = try Self.source("TabMail/Services/AppDatabase.swift")
+        #expect(Self.count("InboxNotificationObserver(clear: NSEDataBridge.clearNotifications)", in: database) == 1)
+        let actions = try Self.source("TabMail/Services/Account/AccountManagerActions.swift")
+        let markRead = try Self.body(of: actions, from: "func markRead(_ messages: [MessageHeader]) async {", to: " func ")
+        #expect(Self.count("NSEDataBridge.clearNotifications(Self.notifiedInboxEmails(messages))", in: markRead) == 1)
+    }
+
+    /// A read clears the banners of its inbox rows only (#1453): an IMAP message id is a per-folder UID, so a row read
+    /// in another folder can carry the same id as an unread inbox email whose banner must stay.
+    @Test("A read names only its inbox rows for the banner clear")
+    func readNamesOnlyInboxRows() {
+        func header(_ uid: String, folder: String) -> MessageHeader {
+            MessageHeader(messageId: uid, subject: "s", from: "a", fromAddress: "a@example.com", to: "b@example.com",
+                          date: Date(), snippet: "", folderId: "acc1:\(folder)", accountId: "acc1", folderPath: folder,
+                          isInInbox: folder == "INBOX")
+        }
+        let named = AccountManager.notifiedInboxEmails([header("1500", folder: "Archive"), header("7", folder: "INBOX")])
+        #expect(named == [NotifiedEmail(accountId: "acc1", messageId: "7")])
+        #expect(AccountManager.notifiedInboxEmails([header("1500", folder: "Archive")]).isEmpty)
+    }
+
     /// The classifier reads `hash`; `ProactiveNotifyService` must write that key on
     /// every reminder and nudge it posts, or opening the app would remove them.
     @Test("Every reminder and nudge ProactiveNotifyService posts carries the hash key")

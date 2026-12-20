@@ -966,6 +966,12 @@ extension AccountManager {
         await markReadBeforeRoleMove(fresh, enabled: true)
     }
 
+    /// The emails among `messages` whose banners a read clears: inbox rows only. A banner names an inbox email, and an
+    /// IMAP message id is a per-folder UID, so a row read in another folder could name another email's banner (#1453).
+    static func notifiedInboxEmails(_ messages: [MessageHeader]) -> [NotifiedEmail] {
+        messages.filter(\.isInInbox).map { NotifiedEmail(accountId: $0.accountId, messageId: $0.messageId) }
+    }
+
     func markRead(_ messages: [MessageHeader]) async {
         await ensureDurable(messages)
 
@@ -1001,7 +1007,7 @@ extension AccountManager {
             affectedFolderIds = []
         }
         // Clear delivered notifications for messages the user just read
-        NSEDataBridge.clearNotifications(messages.map { NotifiedEmail(accountId: $0.accountId, messageId: $0.messageId) })
+        NSEDataBridge.clearNotifications(Self.notifiedInboxEmails(messages))
         // Post immediately from actor for responsive sidebar badges, then async recount for accuracy
         Task { @MainActor in
             NotificationCenter.default.post(name: .unreadCountsDidChange, object: nil)
