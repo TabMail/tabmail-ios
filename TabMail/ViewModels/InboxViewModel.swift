@@ -128,8 +128,7 @@ final class InboxViewModel {
     private var snippetInFlight: Set<String> = []
     private var snippetFailed: Set<String> = []
     private var snippetTask: Task<Void, Never>?
-    // nonisolated(unsafe) for the same reason as `syncTask`: deinit cancels it.
-    @ObservationIgnored nonisolated(unsafe) private var backgroundChangeTask: Task<Void, Never>?
+    private var backgroundChangeTask: Task<Void, Never>?
     /// Dirty bit — set by any `.inboxDataDidChange` arrival, cleared immediately before a reload.
     /// If a signal arrives while the throttle is sleeping OR while `reloadMessages` is running,
     /// this bit causes the throttle task to loop and reload again after the current pass finishes.
@@ -224,7 +223,6 @@ final class InboxViewModel {
         // doesn't fire a sync after deinit. Without this, rapid nav produces
         // a pile of stale sync tasks all hitting GRDB on MainActor.
         syncTask?.cancel()
-        backgroundChangeTask?.cancel()
     }
 
     /// One-time setup of observers + folder ValueObservation + initial sync kick-off.
