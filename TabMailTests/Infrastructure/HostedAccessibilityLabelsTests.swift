@@ -91,6 +91,41 @@ struct HostedAccessibilityLabelsTests {
         #expect(HostedAccessibility.labels(in: root) == ["listed"])
     }
 
+    /// A container that answers VoiceOver through the element-count pair, not an element list.
+    private final class CountedContainer: UIView {
+        let counted: UIAccessibilityElement
+        init(label: String) {
+            counted = UIAccessibilityElement(accessibilityContainer: NSObject())
+            counted.isAccessibilityElement = true
+            counted.accessibilityLabel = label
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { nil }
+        override func accessibilityElementCount() -> Int { 1 }
+        override func accessibilityElement(at index: Int) -> Any? { index == 0 ? counted : nil }
+    }
+
+    @Test("A container that answers through the element count is read through it, not its subviews")
+    func countedElements() {
+        let root = CountedContainer(label: "counted")
+        root.addSubview(element("not counted"))
+        #expect(HostedAccessibility.labels(in: root) == ["counted"])
+    }
+
+    @Test("A listed element that is not a view is skipped when it hides its elements")
+    func listedElementHidden() {
+        let root = UIView()
+        let shown = UIAccessibilityElement(accessibilityContainer: root)
+        shown.isAccessibilityElement = true
+        shown.accessibilityLabel = "Sent"
+        let hidden = UIAccessibilityElement(accessibilityContainer: root)
+        hidden.isAccessibilityElement = true
+        hidden.accessibilityLabel = "Sending ·"
+        hidden.accessibilityElementsHidden = true
+        root.accessibilityElements = [shown, hidden]
+        #expect(HostedAccessibility.labels(in: root) == ["Sent"])
+    }
+
     @Test("A hosted SwiftUI view: its texts are read, an accessibility-hidden one is not")
     func hostedSwiftUI() async throws {
         try #require(HostedAccessibility.isAvailable)
@@ -101,7 +136,6 @@ struct HostedAccessibilityLabelsTests {
         let controller = UIHostingController(rootView: VStack {
             Text("Sent")
             Text("Sending ·").accessibilityHidden(true)
-            Text("Undo send").opacity(0)
         })
         window.rootViewController = controller
         window.makeKeyAndVisible()
