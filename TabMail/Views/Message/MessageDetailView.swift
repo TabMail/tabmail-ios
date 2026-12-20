@@ -49,8 +49,9 @@ struct MessageDetailView: View {
     /// window coordinates, as a `List` row reads them.
     @State private var listBand = ListBand(top: 0, bottom: 900)
 
-    /// The email list's visible band in the window: from its top edge below its top safe area to
-    /// its bottom edge above its bottom safe area.
+    /// The email list's visible band in the window: the list's own frame, which already starts
+    /// below the navigation bar and ends above the bottom safe area while its rows scroll under the
+    /// bar.
     struct ListBand: Equatable {
         let top: CGFloat
         let bottom: CGFloat
@@ -661,9 +662,11 @@ struct MessageDetailView: View {
                 .modifier(ChatCardSwipeToClose(isOn: isChatCard, stableId: message.stableId))
                 // The chat's card only: once its email's subject has scrolled up out of the list,
                 // the header collapses to one line, its subject, above the scrolling body.
+                // The frame alone: its `safeAreaInsets` repeat the heights the frame already
+                // leaves out, so adding them counted the bar twice (measured hosted, #1793).
                 .onGeometryChange(for: ListBand.self) { proxy in
                     let frame = proxy.frame(in: .global)
-                    return ListBand(top: frame.minY + proxy.safeAreaInsets.top, bottom: frame.maxY - proxy.safeAreaInsets.bottom)
+                    return ListBand(top: frame.minY, bottom: frame.maxY)
                 } action: { listBand = $0 }
                 .onPreferenceChange(FocusedCardSubjectBottomKey.self) { bottom in
                     let away = isChatCard && (bottom.map { $0 <= listBand.top } ?? false)

@@ -343,8 +343,8 @@ same AI result, kept as long as the email itself is shown.
    (`toolbarVisibility(.hidden)`): the chat already names the conversation. At rest the card shows
    the email's full header (sender, To, tag, subject); once the email's subject scrolls up out of
    the list (`FocusedCardSubjectBottomKey`, the focused card's subject bottom read in window space,
-   compared with the list's visible top `cardListTop`, the list's window minY plus its top safe
-   area), a one-line sender and time bar (`ChatCardCollapsedHeader`) pins at the card's top and the body
+   compared with the list's visible top `cardListTop`, the list's window minY: the list's frame
+   already starts below any bar, so its top safe area is not added again, ios#1793), a one-line sender and time bar (`ChatCardCollapsedHeader`) pins at the card's top and the body
    scrolls under it. The grabber, the swipe down and sideways close and the bottom bar are kept;
    the detail with the chat view off keeps its subject bar and never collapses.
    The card keeps its one 0.85 fraction detent. Lesson (the first build collapsed the header only when the subject reached the
