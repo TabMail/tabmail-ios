@@ -331,8 +331,8 @@ extension SyncEngine {
                             guard insertedIds.insert(info.messageId).inserted else { continue }
                             if let stuck = stuckById[MessageIdentity.headerId(
                                 accountId: accountId, folderPath: folderPath, messageId: info.messageId)] {
-                                // A pending operation on this address was skipped
-                                // above (`snapshot` holds this folder's operations,
+                                // A pending archive, delete or move of this address
+                                // was skipped above (`snapshot` holds this folder's,
                                 // and the stuck row shares this message id). Its
                                 // FTS entry is overwritten by the row inserted
                                 // below, which owns the same id.
