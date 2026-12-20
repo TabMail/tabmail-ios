@@ -124,6 +124,19 @@
 > chunk's keys held in another folder), so the chunk no longer rolls back on it; a message whose address a
 > pending archive, delete or move names is skipped first, as before. Pins: `IMAPRetiredMovePutBackTests`,
 > `RetiredMovePutBackFuzzTests`, `BackfillInsertFailureTests`, `IMAPCatchUpTests`.
+>
+> **2026-12-20 amendment (ios#1983): on Gmail and Outlook a stuck row is taken back, losing nothing.** These
+> providers record no epoch, so a move retired without a provider result is not put back, and its row stays in the
+> destination under the source key. Both keep a message's id across folders, so the source's older-mail walk and
+> catch-up (`SyncEngine.insertBackfillBatchGuardable`) take the row back in place when
+> `providerAddressOwnershipProven` holds (date window mode). They use `SyncEngine.reclaimRow`, the helper the
+> listing and the change apply share:
+> - the row keeps its body, AI fields and chat pills, and takes the server's fields and labels;
+> - its search entry is refreshed, and the folder it left is recounted.
+>
+> IMAP keeps the replace above. A stuck row that a still-queued archive, delete or move of the user's names is left
+> where the user put it. That queue is read account-wide inside the same chunk write, and the message is not loaded
+> until the queued action settles. Pins: `StuckRowDateProvidersTests`, `OrphanReclaimPinTests`.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-MOVE-002
 
