@@ -1819,12 +1819,9 @@ struct InboxView: View {
         // trigger a non-animated view invalidation that swallows the dismiss
         // animation of a consecutively-tapped message.
         Task { @MainActor in
-            if let group = expandedGroup {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    viewModel.evictAndRebuild(snapshot.id, collapseThread: group.id)
-                }
-            }
-            if markRead { viewModel.toggleRead(snapshot.id, stamp: stamp) }
+            viewModel.readThenLeaveThread(
+                snapshot.id, markRead: markRead, collapseThread: expandedGroup?.id, stamp: stamp
+            ) { evict in withAnimation(.easeInOut(duration: 0.25), evict) }
             // archive() returns false when nothing was recorded (e.g. no
             // archive folder for this account, resolved after the pre-check
             // above raced a concurrent change) — un-hide the row rather than
@@ -1860,12 +1857,9 @@ struct InboxView: View {
             BackgroundSyncLogger.logInbox(
                 "[RoleActionTrace] view action=delete surface=tap phase=taskBegin "
                     + "id=\(snapshot.id)")
-            if let group = expandedGroup {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    viewModel.evictAndRebuild(snapshot.id, collapseThread: group.id)
-                }
-            }
-            if markRead { viewModel.toggleRead(snapshot.id, stamp: stamp) }
+            viewModel.readThenLeaveThread(
+                snapshot.id, markRead: markRead, collapseThread: expandedGroup?.id, stamp: stamp
+            ) { evict in withAnimation(.easeInOut(duration: 0.25), evict) }
             // delete() returns false when nothing was recorded (e.g. no trash
             // folder for this account, or a draft whose provider-addressed
             // cleanup failed closed) — un-hide the row rather than let it
