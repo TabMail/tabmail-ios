@@ -56,20 +56,22 @@ struct ActionRulesSectionTitleHostedTests {
         #expect(scrollable > 300, "control: the page scrolls: \(scrollable)")
 
         var checked = 0
-        var underTheBar = 0
+        var oldBandDiffers = 0
         var offset = -list.adjustedContentInset.top
         while offset <= scrollable {
             list.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
             try await Task.sleep(for: .milliseconds(200))
             let band = (top: bar.convert(bar.bounds, to: nil).maxY, bottom: window.bounds.height - window.safeAreaInsets.bottom)
             // Visible points per title index, from the layout's own frames.
+            // `counted` is the same sum over the band the page used before #1793: as tall as the
+            // visible list, but counted from the window's top, so rows under the bar counted.
             var visible = [CGFloat](repeating: 0, count: Self.titles.count)
-            var hidden = [CGFloat](repeating: 0, count: Self.titles.count)
+            var counted = [CGFloat](repeating: 0, count: Self.titles.count)
             for section in 0..<(sections - 1) {
                 let index = section < firstRule ? 0 : section - firstRule + 1
                 guard index < Self.titles.count, let extent = Self.extent(of: section, in: list) else { continue }
                 visible[index] += max(0, min(extent.maxY, band.bottom) - max(extent.minY, band.top))
-                hidden[index] += max(0, min(extent.maxY, band.top) - max(extent.minY, 0))
+                counted[index] += max(0, min(extent.maxY, band.bottom - band.top) - max(extent.minY, 0))
             }
             let ranked = visible.enumerated().sorted { $0.element > $1.element }
             if ranked[0].element - ranked[1].element >= Self.margin {
@@ -77,17 +79,18 @@ struct ActionRulesSectionTitleHostedTests {
                 let shown = try await Self.waitFor(within: .seconds(1)) {
                     Self.shownTitle(in: window, bar: bar) == want ? want : nil
                 }
-                #expect(shown == want, "at offset \(Int(offset)) the bar reads \(Self.shownTitle(in: window, bar: bar) ?? "none"), expected \(want); visible \(visible.map { Int($0) }) hidden \(hidden.map { Int($0) })")
+                #expect(shown == want, "at offset \(Int(offset)) the bar reads \(Self.shownTitle(in: window, bar: bar) ?? "none"), expected \(want); visible \(visible.map { Int($0) }) old band \(counted.map { Int($0) })")
                 checked += 1
-                // A stop where the section under the bar would win if the bar's part counted.
-                if (0..<Self.titles.count).contains(where: { $0 != ranked[0].offset && visible[$0] + hidden[$0] > ranked[0].element + Self.margin }) {
-                    underTheBar += 1
+                // A stop where the old band names another section by the same margin.
+                let old = counted.enumerated().sorted { $0.element > $1.element }
+                if old[0].offset != ranked[0].offset, old[0].element - old[1].element >= Self.margin {
+                    oldBandDiffers += 1
                 }
             }
             offset += 40
         }
         #expect(checked >= 5, "control: enough stops were checked: \(checked)")
-        #expect(underTheBar >= 1, "control: some stop had a section mostly under the bar: \(underTheBar)")
+        #expect(oldBandDiffers >= 1, "control: some checked stop is one the old band reads wrong: \(oldBandDiffers)")
     }
 
     /// A section's rows in window coordinates, from the list's layout (the page measures rows, not
