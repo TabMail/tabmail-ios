@@ -238,6 +238,12 @@ struct IMAPRetiredMovePutBackTests {
         }
     }
 
+    /// How many rows the gated read would put back for `op` now (a non-async
+    /// accessor, so GRDB's synchronous `read` is the one chosen).
+    static func rowsToPutBackCount(_ w: W.World, _ op: PendingOperation) throws -> Int {
+        try w.pool.read { db in try AccountOperationExecutor.rowsToPutBack(op, db: db) }.count
+    }
+
     /// The queued move, read back as the queue holds it.
     static func queuedMove(_ w: W.World) throws -> PendingOperation {
         try #require(try w.pool.read { db in try PendingOperation.fetchOne(db) })
@@ -250,7 +256,8 @@ struct IMAPRetiredMovePutBackTests {
                               archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
             try await Self.admitMoveWithoutDraining(w)
             let op = try Self.queuedMove(w)
-            #expect(try w.pool.read { db in try AccountOperationExecutor.rowsToPutBack(op, db: db) }.count == 1,
+            let wouldGoBack = try Self.rowsToPutBackCount(w, op)
+            #expect(wouldGoBack == 1,
                     "control: with no reset pending the row would go back")
             let inboxId = "\(w.accountId):INBOX"
             try await w.pool.write { db in
@@ -271,7 +278,8 @@ struct IMAPRetiredMovePutBackTests {
                               folders: ["INBOX", "Archive", "C"]) { _ in } _: { w in
             try await Self.admitMoveWithoutDraining(w)
             let op = try Self.queuedMove(w)
-            #expect(try w.pool.read { db in try AccountOperationExecutor.rowsToPutBack(op, db: db) }.count == 1,
+            let wouldGoBack = try Self.rowsToPutBackCount(w, op)
+            #expect(wouldGoBack == 1,
                     "control: in the destination the row would go back")
             let rowId = try w.seeded().id
             let folderC = "\(w.accountId):C"
