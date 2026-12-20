@@ -203,9 +203,10 @@ struct CalendarProviderDispatchResolveTests {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         let ids = (0..<count).map { _ in "cal-dispatch-order-\(UUID().uuidString)" }
         // Ages: the account at `oldestAt` is added first, the others after it in turn.
-        var order = Array(ids.indices)
-        order.remove(at: oldestAt)
-        order.insert(oldestAt, at: 0)
+        var addedOrder = Array(ids.indices)
+        addedOrder.remove(at: oldestAt)
+        addedOrder.insert(oldestAt, at: 0)
+        let order = addedOrder
         try await db.write { db in
             for (age, index) in order.enumerated() {
                 var account = Account(emailAddress: "order\(index)@example.com", displayName: "Test", provider: .gmail)
