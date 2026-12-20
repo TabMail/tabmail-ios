@@ -144,6 +144,8 @@ struct EmailBannerOpenClearWiringTests {
         #expect(Self.count("UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: emails.map {", in: clear) == 1)
         #expect(Self.count("EmailNotificationBuilder.identifier(accountId: $0.accountId, messageId: $0.messageId)", in: clear) == 1)
         #expect(Self.count("Task { await NotificationCleanupService.removeEmailBanners(naming: named) }", in: clear) == 1)
+        #expect(Self.count("guard !emails.isEmpty else { return }", in: clear) == 1)
+        #expect(Self.count("let named = Set(emails)", in: clear) == 1)
         #expect(Self.count("removeAllDeliveredNotifications", in: clear) == 0)
     }
 
@@ -152,6 +154,8 @@ struct EmailBannerOpenClearWiringTests {
         let text = try Self.source("Shared/Notifications/NotificationCleanupService.swift")
         let removal = try Self.body(of: text, from: "static func removeEmailBanners(naming emails: Set<NotifiedEmail>) async {", to: " static func ")
         #expect(removal.contains("let toRemove = emailBannerIdentifiers(delivered.map(snapshot(from:)), naming: emails)"))
+        #expect(Self.count("guard !emails.isEmpty else { return }", in: removal) == 1)
+        #expect(Self.count("guard !toRemove.isEmpty else { return }", in: removal) == 1)
         #expect(Self.count("removeDeliveredNotifications(withIdentifiers: toRemove)", in: removal) == 1)
         #expect(Self.count("removeDeliveredNotifications", in: removal) == 1)
         #expect(Self.count("removeAllDeliveredNotifications", in: removal) == 0)
