@@ -667,9 +667,6 @@ struct DraftOpenReloadTests {
         }
     }
 
-    /// The bug this guards (#1031): a reopened draft lost its recipients' names,
-    /// and Gmail serves a header value folded as it is stored, so a name folded
-    /// inside its phrase must be read whole.
     @Test("A Gmail draft another app edited, reopened and saved again, keeps one Drafts entry")
     func gmailReloadOfAnEditedCopyKeepsOneEntryOnSave() async throws {
         try await withInstalledPool { pool in
@@ -724,6 +721,9 @@ struct DraftOpenReloadTests {
         }
     }
 
+    /// The bug this guards (#1031): a reopened draft lost its recipients' names,
+    /// and Gmail serves a header value folded as it is stored, so a name folded
+    /// inside its phrase must be read whole.
     @Test("A Gmail draft reopened keeps each recipient's name, a folded one too")
     func gmailReopenKeepsRecipientNames() async throws {
         try await withInstalledPool { pool in

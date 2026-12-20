@@ -2769,10 +2769,11 @@ extension AccountManager {
 
     /// The header id of the server copy a draft row records, only when the row's
     /// stored address is proved to belong to this Drafts folder by
-    /// `validatedDraftAddress`, the check draft deletion uses. A row carrying an
-    /// IMAP address (mailbox and UIDVALIDITY), or any row in a folder that has a
-    /// UIDVALIDITY, is checked as an IMAP address; a row without one is checked
-    /// by its id alone. `nil` when ownership cannot be proved.
+    /// `validatedDraftAddress`, the check draft deletion uses. A Gmail row is
+    /// checked by its copy's message id (`serverDraftMessageId`), which keys its
+    /// entry. A row carrying an IMAP address (mailbox and UIDVALIDITY), or any row
+    /// in a folder that has a UIDVALIDITY, is checked as an IMAP address; a row
+    /// without one is checked by its id alone. `nil` when ownership cannot be proved.
     static func provedServerDraftHeaderId(
         for draft: Draft,
         accountId: String,
