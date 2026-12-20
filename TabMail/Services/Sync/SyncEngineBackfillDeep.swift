@@ -340,8 +340,9 @@ extension SyncEngine {
                             let key = MessageIdentity.headerId(
                                 accountId: accountId, folderPath: folderPath, messageId: info.messageId)
                             // A stuck row is taken back in place when it provably
-                            // is this message (Gmail and Outlook keep a message's
-                            // id across folders), keeping its body, AI fields and
+                            // is this message (a Gmail id never changes; an Outlook
+                            // id changes only when a move goes through, and this
+                            // one did not), keeping its body, AI fields and
                             // chat pills; otherwise (IMAP) it is replaced, and its
                             // FTS entry is overwritten by the row inserted below,
                             // which owns the same id. A pending archive, delete or

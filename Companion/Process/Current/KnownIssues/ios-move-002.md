@@ -127,12 +127,16 @@
 >
 > **2026-12-20 amendment (ios#1983): on Gmail and Outlook a stuck row is taken back, losing nothing.** These
 > providers record no epoch, so a move retired without a provider result is not put back, and its row stays in the
-> destination under the source key. Both keep a message's id across folders, so the source's older-mail walk and
+> destination under the source key. Its id still names the message in the source (a Gmail id never changes; an
+> Outlook id changes only when a move goes through, and this one did not), so the source's older-mail walk and
 > catch-up (`SyncEngine.insertBackfillBatchGuardable`) take the row back in place when
 > `providerAddressOwnershipProven` holds (date window mode). They use `SyncEngine.reclaimRow`, the helper the
 > listing and the change apply share:
 > - the row keeps its body, AI fields and chat pills, and takes the server's fields and labels;
 > - its search entry is refreshed, and the folder it left is recounted.
+> - Registered: on Gmail a message moved from Archive or Sent into a user label stays listed in the source too, so a
+>   relisting of the source takes its row back there, and the label's folder lacks it until that folder is listed
+>   again. Nothing is lost; the next listing of the label puts it right.
 >
 > IMAP keeps the replace above. A stuck row that a still-queued archive, delete or move of the user's names is left
 > where the user put it. That queue is read account-wide inside the same chunk write, and the message is not loaded
