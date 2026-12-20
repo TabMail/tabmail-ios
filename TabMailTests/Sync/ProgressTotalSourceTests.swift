@@ -193,6 +193,36 @@ struct ProgressTotalSourceTests {
         await AccountManager.shared.clearBackfillProgress(accountId: account.id)
     }
 
+    /// With every folder walked, a count read that fails publishes one pending body, so the account never reads
+    /// complete on a read it could not make (#1283: with no message count required, this is what keeps it closed).
+    @Test("A walked account whose count read fails is not complete")
+    func walkedAccountCountReadFailureIsNotComplete() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+        let account = try FolderEpochTestFixture.makeAccount(id: "progress-count-read-fails", provider: .imap, pool: pool)
+        let provider = IMAPProvider(host: "127.0.0.1", port: 1, username: "empty@example.com", password: "unused",
+                                    smtpHost: "127.0.0.1", smtpPort: 1, useTLS: false)
+        let engine = SyncEngine()
+        await engine.register(accountId: account.id, provider: provider,
+                              workQueue: ProviderWorkQueue(provider: provider, maxConcurrency: 1))
+        try FolderEpochTestFixture.insertFolder(accountId: account.id, path: "INBOX", role: .inbox, pool: pool)
+        try await pool.write { db in
+            try db.execute(sql: "UPDATE folder SET backfillComplete = 1 WHERE accountId = ?", arguments: [account.id])
+            try db.execute(sql: "DROP TABLE messageHeader")
+        }
+        let countsFail = try await pool.read { db in
+            (try? SyncEngine.backfillProgressCounts(db, accountId: account.id)) == nil
+        }
+        #expect(countsFail, "setup: the count read fails")
+
+        await AccountManager.shared.clearBackfillProgress(accountId: account.id)
+        await engine.updateBackfillProgressForAccount(account)
+        let p = try #require(await AccountManager.shared._backfillBacking[account.id])
+        #expect(p.headersDone, "setup: the folder read still works and every folder is walked")
+        #expect(p.pendingBodyCount == 1 && !p.isFullyComplete, "a failed count read publishes one pending body: not complete")
+        await AccountManager.shared.clearBackfillProgress(accountId: account.id)
+    }
+
     // MARK: - Fast Sync completion across accounts
 
     static func progress(_ id: String, complete: Bool) -> BackfillProgress {
