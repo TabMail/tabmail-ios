@@ -68,6 +68,8 @@ struct HTMLCachePairFenceTests {
             Allowed(count: 3, reason: carries + "; the read before the insert is the insert's own guard: it needs the body row's absence (its primary key)"),
         "TabMail/Services/Sync/SyncEngineFullSync.swift\tSyncEngine.runSyncMessages":
             Allowed(count: 3, reason: carries + ", and deletes a duplicate's body"),
+        "TabMail/Services/Sync/SyncEngineFullSync.swift\tSyncEngine.replaceStuckRow":
+            Allowed(count: 1, reason: "the stuck-row replace (IOS-MOVE-002): " + deletesHTML),
         "TabMail/Services/Sync/SyncEngineMaintenance.swift\tSyncEngine.pruneFolderBodies": Allowed(count: 1, reason: deletesHTML),
         "TabMail/Services/Sync/SyncEngineMaintenance.swift\tSyncEngine.runEvictStaleBodies":
             Allowed(count: 1, reason: "the evict: deletes each candidate's body; candidates come from HTMLCachePair"),

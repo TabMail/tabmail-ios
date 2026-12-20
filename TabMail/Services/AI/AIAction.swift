@@ -16,7 +16,7 @@ extension AIService {
         htmlContent: String?,
         summary: SummaryResult,
         userName: String,
-        actionPrompt: String,
+        actionPrompt: PrivacyEncodedText,
         recipientStatus: String
     ) async throws -> ActionTag? {
         guard !disableLLMCalls else { return nil }
@@ -36,7 +36,7 @@ extension AIService {
             htmlContent: htmlContent, textContent: bodyText,
             attachments: [], icsText: nil, hasUnresolvedCIDs: false, hasUnresolvedICS: false
         )
-        let account = AccountContext(userName: userName, kbText: "", actionPrompt: actionPrompt)
+        let account = AccountContext(userName: userName, kbText: PrivacyEncodedText(text: "", values: .empty), actionPrompt: actionPrompt)
         let summaryCtx = SummaryContext(blurb: summary.blurb, todos: summary.todos)
         var rawVars = PromptVariables.actionVariables(
             metadata: metadata, body: body, summary: summaryCtx, account: account,

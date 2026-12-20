@@ -35,6 +35,9 @@ struct PrivacyToolCall {
         /// This tool's free-text arguments that leave the device for a third party, as the model wrote them
         /// (`modelFormArguments`). The tool sends these, and uses `arguments` for anything it does on the device.
         let forwarded: [String: Any]
+        /// The same arguments, those that are text, as the tool stores them: the model's text with its ids in
+        /// place (in lower case), and the entries of the ids standing in it.
+        let stored: [String: PrivacyEncodedText]
     }
 
     enum Outcome {
@@ -56,13 +59,20 @@ struct PrivacyToolCall {
         if holdsPlaceholder(modelForm, keys: rules.nameArguments[tool], carried: carried) {
             return .refused(.privateName)
         }
-        guard let restored = try? restore.restore(jsonObject: modelForm, answer: arguments, carried: carried),
-              let restoredArguments = restored as? [String: Any] else {
+        guard let resolved = try? restore.resolve(jsonObject: modelForm, answer: arguments, carried: carried),
+              let restoredArguments = resolved.restored as? [String: Any],
+              let encodedArguments = resolved.encoded as? [String: Any] else {
             return .refused(.unavailable)
         }
         let forwardedKeys = Set(rules.modelFormArguments[tool] ?? [])
+        var stored: [String: PrivacyEncodedText] = [:]
+        for key in forwardedKeys {
+            guard let text = encodedArguments[key] as? String else { continue }
+            stored[key] = PrivacyEncodedText(text: text, values: resolved.values.kept(in: [text], patterns: restore.check.patterns))
+        }
         return .run(Prepared(arguments: restoredArguments,
-                             forwarded: modelForm.filter { forwardedKeys.contains($0.key) }))
+                             forwarded: modelForm.filter { forwardedKeys.contains($0.key) },
+                             stored: stored))
     }
 
     /// The tool result a refused call returns to the model.

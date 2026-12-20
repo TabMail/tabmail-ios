@@ -1466,7 +1466,7 @@ extension BackendClient {
                     // that returned.
                     let registered = recorder.registrationCount
                     result = await toolRegistry.execute(
-                        name: toolName, arguments: prepared.arguments, invocation: roundInvocation.with(forwardedArguments: prepared.forwarded))
+                        name: toolName, arguments: prepared.arguments, invocation: roundInvocation.with(forwardedArguments: prepared.forwarded, stored: prepared.stored))
                     if !result.ok { recorder.drop(from: registered) }
                 }
                 toolResults.append(ToolResult(call_id: toolCall.id, output: result.output, ok: result.ok))
@@ -1517,19 +1517,19 @@ extension BackendClient {
     static func preparedCall(_ tool: String, arguments: String, privacy: PrivacyToolLoop) -> PreparedToolCall {
         guard privacy.flagged else {
             let object = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] ?? [:]
-            return .run((object.compactMapValues(jsonValueFromAny), nil))
+            return .run((object.compactMapValues(jsonValueFromAny), nil, nil))
         }
         let text = arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : arguments
         switch privacy.toolCalls.prepare(tool: tool, arguments: text, carried: privacy.carried) {
         case .refused(let refusal):
             return .refused(refusal)
         case .run(let prepared):
-            return .run((prepared.arguments.compactMapValues(jsonValueFromAny), prepared.forwarded.compactMapValues(jsonValueFromAny)))
+            return .run((prepared.arguments.compactMapValues(jsonValueFromAny), prepared.forwarded.compactMapValues(jsonValueFromAny), prepared.stored))
         }
     }
 
     enum PreparedToolCall {
-        case run((arguments: [String: JSONValue], forwarded: [String: JSONValue]?))
+        case run((arguments: [String: JSONValue], forwarded: [String: JSONValue]?, stored: [String: PrivacyEncodedText]?))
         case refused(PrivacyToolCall.Refusal)
     }
 

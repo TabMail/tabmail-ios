@@ -28,8 +28,8 @@ enum BulletSyncConfig {
 /// the labelled state is what is kept.
 @MainActor
 final class UserDefaultsBulletStore: BulletStore {
-    static let stateKey = "device_sync_bullets"
-    static let renderedKeys: [BulletField: String] = [
+    nonisolated static let stateKey = "device_sync_bullets"
+    nonisolated static let renderedKeys: [BulletField: String] = [
         .kb: "user_prompts:user_kb.md",
         .composition: "user_prompts:user_composition.md",
         .action: "user_prompts:user_action.md",
@@ -61,6 +61,15 @@ final class UserDefaultsBulletStore: BulletStore {
             return nil
         }
         return state
+    }
+
+    /// `field`'s stored state read from any isolation: nil when absent or unreadable. For a reader off the main actor
+    /// that needs the state and its text from one read (`PromptStore.storedSnapshot`).
+    nonisolated static func readState(_ field: BulletField, defaults: UserDefaults) -> FieldState? {
+        guard let data = defaults.data(forKey: stateKey),
+              let all = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let value = all[field.rawValue] as? [String: Any] else { return nil }
+        return decode(value)
     }
 
     func legacyText(_ field: BulletField) -> String? {
@@ -105,16 +114,22 @@ final class UserDefaultsBulletStore: BulletStore {
         return value
     }
 
-    static func encode(_ state: FieldState) -> [String: Any] {
-        [
+    nonisolated static func encode(_ state: FieldState) -> [String: Any] {
+        var value: [String: Any] = [
             "head": state.head,
             "tail": state.tail,
             "bullets": state.bullets.map { [$0.section, $0.text, $0.name, $0.n] as [Any] },
             "seen": state.seen,
         ]
+        // Each bullet's privacy entries beside the tuples, as the wire carries them.
+        let rows: [[Any]] = state.bullets.filter { !$0.values.isEmpty }.map { bullet in
+            [bullet.name, bullet.n, bullet.values.entries.map { ["kind": $0.kind, "id": $0.id, "value": $0.value] }] as [Any]
+        }
+        if !rows.isEmpty { value["values"] = rows }
+        return value
     }
 
-    static func decode(_ value: [String: Any]) -> FieldState? {
+    nonisolated static func decode(_ value: [String: Any]) -> FieldState? {
         guard let head = value["head"] as? [String], let tail = value["tail"] as? [String],
               let tuples = value["bullets"] as? [[Any]], let seenValue = value["seen"] as? [String: Any] else { return nil }
         var bullets: [Bullet] = []
@@ -128,7 +143,8 @@ final class UserDefaultsBulletStore: BulletStore {
             guard let n = BulletJSON.count(raw, least: 0) else { return nil }
             seen[name] = n
         }
-        return FieldState(head: head, tail: tail, bullets: bullets, seen: seen)
+        // Kept before entries existed, or malformed: none.
+        return FieldState(head: head, tail: tail, bullets: BulletJSON.withLabelValues(bullets, value["values"]), seen: seen)
     }
 }
 
@@ -140,6 +156,9 @@ struct ShownBullet: Identifiable, Sendable {
     /// Exact UTF-8 bytes, not the text as a `String`, whose equality treats canonically equivalent texts as
     /// one: two bullets whose texts differ only that way are two rows (`Bullets.same` keeps them apart).
     var id: [UInt8] { Array(text.utf8) }
+
+    /// The text as a person sees it: stored AI text, decoded with its labels' entries.
+    var decoded: String { PrivacyStoredText.decode(text, values: Bullets.fieldValues(labels)) }
 
     init(text: String, labels: [Bullet]) {
         self.text = text
@@ -244,16 +263,23 @@ final class PromptBulletSync {
 
     /// `field`'s text as the app shows it, and the labels it shows (DS-CAPTURE), to pass to
     /// `commitEdit`; no labels while an upgrade is unsaved (R22), when nothing may be committed.
-    func readForEdit(_ field: BulletField) -> (text: String, captured: [Bullet]?) {
+    /// The text is stored AI text: `values` holds the entries of the ids standing in its bullets.
+    func readForEdit(_ field: BulletField) -> (text: String, values: PrivacyValues, captured: [Bullet]?) {
         let (state, captured) = engine.capture(field, sections: Bullets.displayedSections(field))
-        return (Bullets.render(field, state), captured)
+        return (Bullets.render(field, state), Bullets.fieldValues(state.bullets), captured)
+    }
+
+    /// The text as a request sends it: the stored text with its entries.
+    func encoded(_ field: BulletField) -> PrivacyEncodedText {
+        let state = engine.state(field)
+        return PrivacyEncodedText(text: Bullets.render(field, state), values: Bullets.fieldValues(state.bullets))
     }
 
     /// Saves `text` as `field`'s new text, deleting only the `captured` labels whose text it lacks
-    /// (DS-CAPTURE).
+    /// (DS-CAPTURE). Each bullet of `text` keeps the entries of `values` (the writer's) for the ids standing in it.
     @discardableResult
-    func commitEdit(_ field: BulletField, captured: [Bullet], text: String) -> BulletCommitResult {
-        commit(engine.commitCapture([change(field, captured: captured, text: text)]))
+    func commitEdit(_ field: BulletField, captured: [Bullet], text: String, values: PrivacyValues = .empty) -> BulletCommitResult {
+        commit(engine.commitCapture([change(field, captured: captured, text: text, values: values)]))
     }
 
     /// DS-ADD of `items`.
@@ -301,15 +327,20 @@ final class PromptBulletSync {
     /// R13: a history entry's texts put back as one captured edit, in the sections this app shows (R6):
     /// labels whose text the entry lacks are deleted, its texts added, the writer name kept.
     @discardableResult
-    func restore(_ texts: [BulletField: String]) -> BulletCommitResult {
+    func restore(_ texts: [BulletField: PrivacyEncodedText]) -> BulletCommitResult {
         var changes: [BulletChange] = []
         for field in BulletField.allCases {
-            guard let text = texts[field] else { continue }
+            guard let stored = texts[field] else { continue }
             let shown = Bullets.displayedSections(field)
             guard let captured = engine.capture(field, sections: shown).captured else {
                 return BulletCommitResult(outcome: .unsaved, fields: [])
             }
-            let result = Bullets.parse(field, text).bullets.filter { item in shown.contains { Bullets.same($0, item.section) } }
+            // Each restored bullet takes the field's entries; the commit keeps those of the ids its text holds.
+            let result = Bullets.parse(field, stored.text).bullets.filter { item in shown.contains { Bullets.same($0, item.section) } }.map { item in
+                var kept = item
+                kept.values = stored.values
+                return kept
+            }
             changes.append(BulletChange(field: field, captured: captured, result: result, skeleton: nil))
         }
         return commit(engine.commitCapture(changes))
@@ -319,10 +350,14 @@ final class PromptBulletSync {
         Bullets.render(field, engine.state(field))
     }
 
-    private func change(_ field: BulletField, captured: [Bullet], text: String) -> BulletChange {
+    private func change(_ field: BulletField, captured: [Bullet], text: String, values: PrivacyValues) -> BulletChange {
         let parsed = Bullets.parse(field, text)
         let shown = Bullets.displayedSections(field)
-        let result = parsed.bullets.filter { item in shown.contains { Bullets.same($0, item.section) } }
+        let result = parsed.bullets.filter { item in shown.contains { Bullets.same($0, item.section) } }.map { item in
+            var kept = item
+            kept.values = values
+            return kept
+        }
         let skeleton = field == .kb ? nil : FieldSkeleton(head: parsed.head, tail: parsed.tail)
         return BulletChange(field: field, captured: captured, result: result, skeleton: skeleton)
     }

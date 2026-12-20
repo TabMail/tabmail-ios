@@ -1077,6 +1077,49 @@ extension AccountManager {
             arguments: StatementArguments(msgIds)) ?? 0
     }
 
+    /// THE PUT-BACK: returns `rows`, which all sit in one folder where a move
+    /// put them and still carry their key in `targetPath`, to `targetPath`:
+    /// folder, folder path, inbox flag, the epoch the move recorded, both
+    /// folders' unread counts, and the Inbox AI fields from the cache. Used by
+    /// the move-back gesture that cancels a never-sent move, and by a move
+    /// retired with no provider result while its source's UIDVALIDITY is
+    /// unchanged (`AccountOperationExecutor.retireMoveWithoutResult`). The
+    /// caller runs it inside its own write, after the operation has left the
+    /// queue through `deleteRetiringOperation`, which keeps these rows.
+    nonisolated static func putBackRows(
+        _ rows: [MessageHeader], accountId: String, to targetPath: String,
+        observedUidValidity: Int?, extraAssignments: [ColumnAssignment] = [],
+        db: Database
+    ) throws -> (from: String, to: String) {
+        let fromFolderId = rows.first?.folderId ?? ""
+        let toFolderId = MessageIdentity.folderId(accountId: accountId, folderPath: targetPath)
+        guard !rows.isEmpty else { return (fromFolderId, toFolderId) }
+        let ids = rows.map(\.id)
+        let toIsInbox = try Folder.fetchOne(db, key: toFolderId)?.role == .inbox
+        let unreadMoving = try Self.countCurrentlyUnread(msgIds: ids, db: db)
+        try MessageHeader
+            .filter(ids.contains(Column("id")))
+            .updateAll(db, [
+                Column("folderId").set(to: toFolderId),
+                Column("folderPath").set(to: targetPath),
+                Column("isInInbox").set(to: toIsInbox),
+                Column("observedUidValidity").set(to: observedUidValidity),
+            ] + extraAssignments)
+        try Self.restoreInboxAICacheAfterOptimisticMove(
+            headerIds: ids, accountId: accountId,
+            destinationPath: targetPath,
+            destinationIsInbox: toIsInbox, db: db)
+        if unreadMoving > 0 {
+            try db.execute(
+                sql: "UPDATE folder SET unreadCount = MAX(0, unreadCount - ?) WHERE id = ?",
+                arguments: [unreadMoving, fromFolderId])
+            try db.execute(
+                sql: "UPDATE folder SET unreadCount = unreadCount + ? WHERE id = ?",
+                arguments: [unreadMoving, toFolderId])
+        }
+        return (fromFolderId, toFolderId)
+    }
+
     // MARK: - Optimistic Move (shared by archive, delete, move)
 
     /// Retain the already-visible optimistic overlay while an in-flight IMAP
@@ -1354,45 +1397,20 @@ extension AccountManager {
                 let predecessor = exactOpposites[0]
                 if predecessor.status == PendingStatus.queued.rawValue,
                    !predecessor.everAttempted {
-                    let sourceFolderId = msgs[0].folderId
-                    let destinationFolderId = MessageIdentity.folderId(
-                        accountId: accountId, folderPath: destinationPath)
-                    let destinationFolder = try Folder.fetchOne(db, key: destinationFolderId)
-                    let destinationIsInbox = destinationFolder?.role == .inbox
-                    let unreadMoving = try Self.countCurrentlyUnread(
-                        msgIds: msgs.map(\.id), db: db)
-
-                    var assignments: [ColumnAssignment] = [
-                        Column("folderId").set(to: destinationFolderId),
-                        Column("folderPath").set(to: destinationPath),
-                        Column("isInInbox").set(to: destinationIsInbox),
-                        Column("observedUidValidity").set(to: predecessor.observedUidValidity),
-                    ]
+                    var tagAssignments: [ColumnAssignment] = []
                     if removeTagsIfLeavingInbox && msgs[0].isInInbox {
-                        assignments.append(Column("actionTag").set(to: nil as String?))
-                        assignments.append(Column("tagSortOrder").set(to: 99))
+                        tagAssignments.append(Column("actionTag").set(to: nil as String?))
+                        tagAssignments.append(Column("tagSortOrder").set(to: 99))
                     }
                     // The cancelled move ends through the exit rule every end takes
                     // (ADR-IOS-111 item 11), while its rows still sit where it put them.
                     try AccountOperationExecutor.deleteRetiringOperation(predecessor, db: db)
-                    try MessageHeader
-                        .filter(msgs.map(\.id).contains(Column("id")))
-                        .updateAll(db, assignments)
-
-                    try Self.restoreInboxAICacheAfterOptimisticMove(
-                        headerIds: msgs.map(\.id), accountId: accountId,
-                        destinationPath: destinationPath,
-                        destinationIsInbox: destinationIsInbox == true, db: db)
-                    if unreadMoving > 0 {
-                        try db.execute(
-                            sql: "UPDATE folder SET unreadCount = MAX(0, unreadCount - ?) WHERE id = ?",
-                            arguments: [unreadMoving, sourceFolderId])
-                        try db.execute(
-                            sql: "UPDATE folder SET unreadCount = unreadCount + ? WHERE id = ?",
-                            arguments: [unreadMoving, destinationFolderId])
-                    }
+                    let folders = try Self.putBackRows(
+                        msgs, accountId: accountId, to: destinationPath,
+                        observedUidValidity: predecessor.observedUidValidity,
+                        extraAssignments: tagAssignments, db: db)
                     outcome.set(.durablyAdmitted, ids: msgs.map(\.id))
-                    return ([sourceFolderId, destinationFolderId], outcome, [])
+                    return ([folders.from, folders.to], outcome, [])
                 }
 
                 if predecessor.status == PendingStatus.inFlight.rawValue,

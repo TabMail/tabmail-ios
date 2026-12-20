@@ -277,10 +277,13 @@ actor ActiveAIQueue {
     /// Snapshot of MainActor state needed to launch AI jobs.
     private struct DispatchConfig {
         let aiService: AIService
-        let kbText: String
-        let actionPrompt: String
-        let compositionPrompt: String
+        let kbText: PrivacyEncodedText
+        let actionPrompt: PrivacyEncodedText
+        let compositionPrompt: PrivacyEncodedText
     }
+
+    /// A test seam's knowledge base and rules: empty, with no entries.
+    private static let noText = PrivacyEncodedText(text: "", values: .empty)
 
     // .normal-tier (ADR-IOS-056): this queue processes newly-synced inbox mail
     // during the boot/push drain — sync-level work, not deep historical
@@ -305,7 +308,7 @@ actor ActiveAIQueue {
         _ job: AIJob, message: MessageHeader, plainText: String,
         account: Account, target: AIWriteTarget, aiService: AIService
     ) async -> Bool {
-        let config = DispatchConfig(aiService: aiService, kbText: "", actionPrompt: "", compositionPrompt: "")
+        let config = DispatchConfig(aiService: aiService, kbText: Self.noText, actionPrompt: Self.noText, compositionPrompt: Self.noText)
         switch job.jobType {
         case .summary:
             return await executeSummaryJob(job, message: message, plainText: plainText, account: account, target: target, config: config)
@@ -319,7 +322,7 @@ actor ActiveAIQueue {
     /// Test seam: run one whole job as the drain does, from its own database read through the
     /// Device Sync peer check to its executor, with an injected AI service.
     func executeWholeJobForTesting(_ job: AIJob, aiService: AIService) async {
-        let config = DispatchConfig(aiService: aiService, kbText: "", actionPrompt: "", compositionPrompt: "")
+        let config = DispatchConfig(aiService: aiService, kbText: Self.noText, actionPrompt: Self.noText, compositionPrompt: Self.noText)
         _ = await executeJob(job, config: config)
     }
 
@@ -1339,6 +1342,8 @@ actor ActiveAIQueue {
                 try? await dbPool.write { db in
                     _ = try AccountManager.aiGuardedHeaderWrite(db, target: target) { msg, db in
                         var changed = false
+                        // The peer's entries for what this write takes; the row keeps those its texts hold.
+                        var peerValues = PrivacyValues.empty
                         if let ps = cached.summary, msg.summaryBlurb == nil {
                             let blurb = ps.blurb.isEmpty ? nil : ps.blurb
                             if let blurb {
@@ -1349,6 +1354,7 @@ actor ActiveAIQueue {
                                 msg.reminderContent = ps.reminderContent?.isEmpty == true ? nil : ps.reminderContent
                                 // A peer (Thunderbird) summary has no text message.
                                 msg.summaryTextMessage = nil
+                                peerValues = peerValues.merging(ps.values)
                                 changed = true
                                 BackgroundSyncLogger.logAIProcessing("DeviceSync summary HIT for \(Self.logId(job.headerId))")
                             }
@@ -1362,10 +1368,12 @@ actor ActiveAIQueue {
                         }
                         if let pr = cached.reply, !pr.isEmpty,
                            msg.replaceSuggestion(with: ReplyResult(body: pr, textMessage: nil), ifStill: nil) {
+                            peerValues = peerValues.merging(cached.replyValues)
                             changed = true
                             BackgroundSyncLogger.logAIProcessing("DeviceSync reply HIT for \(Self.logId(job.headerId))")
                         }
                         guard changed else { return }
+                        msg.keepValues(adding: peerValues, patterns: try MessageHeader.storedPatterns())
                         try msg.save(db)
                         try MessageAICache.writeThrough(
                             accountId: account.id,
@@ -1379,6 +1387,7 @@ actor ActiveAIQueue {
                             summaryTextMessage: msg.summaryTextMessage,
                             actionTag: msg.actionTag,
                             reply: msg.suggestion,
+                            values: msg.storedPrivacyValues,
                             db: db
                         )
                     }

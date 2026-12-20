@@ -2675,7 +2675,33 @@ extension SyncEngine {
                 // different folderId — left behind by a no-op optimistic move (e.g., archive
                 // from All Mail on Gmail). Reclaim by updating in place to preserve
                 // MessageBody and MessageAICache FK references.
-                if var orphaned = try MessageHeader.fetchOne(db, key: header.id) {
+                var stored = try MessageHeader.fetchOne(db, key: header.id)
+                // THE STUCK-ROW REPLACE (ios#1931). A row this listing holds the
+                // key of, sitting in ANOTHER folder with no pending operation,
+                // was left there by a move retired without a provider result by
+                // an earlier build. The reclaim below refuses it (ownership of
+                // this folder's address cannot be proven from another folder),
+                // and nothing else repairs it, so it blocks this message forever.
+                // It is replaced, in this same write: its body and chat pills
+                // are retired with it (the new message may not be the one it
+                // was, if this folder was renumbered since), and the listing's
+                // fresh row is inserted below. Local data only (IOS-MOVE-002,
+                // amended).
+                if let stuck = stored, stuck.folderId != folderId,
+                   !pendingDestructiveIds.containsAnyKey(
+                       messageId: stuck.messageId, rfc822MessageId: stuck.rfc822MessageId),
+                   !Self.providerAddressOwnershipProven(
+                       row: stuck, accountId: accountId,
+                       folderPath: folderPath, folderId: folderId,
+                       messageId: header.messageId, canonicalId: header.id,
+                       windowMode: windowMode, sourceBoundEpoch: sourceBoundEpoch) {
+                    try Self.replaceStuckRow(stuck, db: db)
+                    // Its FTS entry is not removed: the fresh row inserted below
+                    // owns the same id and overwrites it (`SearchIndex.upsertHeader`).
+                    staleIds.append(stuck.id)
+                    stored = nil
+                }
+                if var orphaned = stored {
                     // Respect pending user intention — if this row is queued for
                     // a destructive op, the optimistic folderPath is authoritative.
                     // Without this guard, a delta/full sync that sees the message
@@ -3081,5 +3107,19 @@ extension SyncEngine {
             Column("lastKnownHighestModSeq").set(to: counters.highestModSeq),
             Column("lastKnownUidNext").set(to: counters.uidNext),
         ])
+    }
+}
+
+extension SyncEngine {
+    /// THE STUCK-ROW REPLACE (IOS-MOVE-002, 2026-12-20 amendment): a row a
+    /// listing's key names that sits in another folder, with no pending
+    /// destructive operation and no proven ownership, is removed so the
+    /// listing's own fresh row can take its key: its body, its chat pills and
+    /// the row. Local data only; the server is untouched. The caller checks
+    /// the condition and inserts the fresh row in the same write.
+    nonisolated static func replaceStuckRow(_ stuck: MessageHeader, db: Database) throws {
+        _ = try MessageBody.deleteOne(db, key: ContentKey(rawValue: stuck.id))
+        try ChatIdTranslator.retireStoredMappings(db, realId: stuck.id)
+        _ = try MessageHeader.deleteOne(db, key: stuck.id)
     }
 }

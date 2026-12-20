@@ -15,6 +15,36 @@ struct PromptHistoryEntry: Codable, Identifiable, Hashable {
     let action: String
     let kb: String
     let templatesJSON: String // JSON-encoded [ReplyTemplate]
+    /// The entries of each bullet field's ids when the entry was recorded (the fields are stored AI text), keyed by the
+    /// field's name; none on an entry recorded before entries were kept, which then restores and shows its ids as written.
+    var privacyValues: [String: String]? = nil
+
+    /// `field`'s text as recorded, with the entries of its ids.
+    func stored(_ field: BulletField) -> PrivacyEncodedText {
+        let text: String
+        switch field {
+        case .kb: text = kb
+        case .composition: text = composition
+        case .action: text = action
+        }
+        return PrivacyEncodedText(text: text, values: PrivacyValues(json: privacyValues?[field.rawValue]))
+    }
+
+    /// `field`'s text as a person reads it: each id with an entry decoded to its value.
+    func shown(_ field: BulletField) -> String {
+        let stored = stored(field)
+        return PrivacyStoredText.decode(stored.text, values: stored.values)
+    }
+
+    /// The entries of every bullet field's stored state, for a new entry recorded now.
+    static func currentValues(defaults: UserDefaults) -> [String: String] {
+        var byField: [String: String] = [:]
+        for field in BulletField.allCases {
+            let values = UserDefaultsBulletStore.readState(field, defaults: defaults).map { Bullets.fieldValues($0.bullets) } ?? .empty
+            if let json = values.json { byField[field.rawValue] = json }
+        }
+        return byField
+    }
 
     var date: Date {
         Date.fromISO8601(timestamp) ?? .distantPast
@@ -123,7 +153,10 @@ enum PromptSection: CaseIterable, Sendable {
 /// commit (DS-AI) is refused once that moved, which a demo switch does too (DS-DEMO).
 struct PromptCapture: Sendable {
     let field: BulletField
+    /// Stored AI text: its ids stand for values, whose entries are `values`. A request sends the two together
+    /// (`encoded`); a lookup by the user's words compares the decoded text.
     let text: String
+    let values: PrivacyValues
     fileprivate let labels: [Bullet]
     fileprivate let counter: UUID
 }
@@ -167,26 +200,27 @@ struct PromptAccess {
         return store.readForEdit(field, counter: hold.counter)
     }
 
-    /// Saves `text` as the captured field's new text (DS-CAPTURE).
-    func commitEdit(_ capture: PromptCapture, text: String) throws -> PromptEditOutcome {
+    /// Saves `text` as the captured field's new text (DS-CAPTURE). `values` are the entries the writer holds for the
+    /// ids in it (stored AI text); each bullet keeps those of the ids standing in it.
+    func commitEdit(_ capture: PromptCapture, text: String, values: PrivacyValues = .empty) throws -> PromptEditOutcome {
         try check()
-        return store.commitEdit(capture, text: text)
+        return store.commitEdit(capture, text: text, values: values)
     }
 
     /// DS-AI step 3: as `commitEdit`, refused with nothing written when the counter moved since the read.
-    func commitAIEdit(_ capture: PromptCapture, text: String) throws -> PromptEditOutcome {
+    func commitAIEdit(_ capture: PromptCapture, text: String, values: PrivacyValues = .empty) throws -> PromptEditOutcome {
         try check()
         try hold.requireUnchanged(since: capture.counter)
-        return store.commitEdit(capture, text: text)
+        return store.commitEdit(capture, text: text, values: values)
     }
 
-    /// One read-change-save of `field`'s text: `transform` gets the text as it is now and returns the new
-    /// one, or nil to leave it.
-    func editText(_ field: BulletField, _ transform: (String) -> String?) throws -> PromptEditOutcome {
+    /// One read-change-save of `field`'s text: `transform` gets the text as it is now, stored and encoded with its
+    /// entries, and returns the new one with the entries of the ids it holds, or nil to leave it.
+    func editText(_ field: BulletField, _ transform: (PrivacyEncodedText) -> PrivacyEncodedText?) throws -> PromptEditOutcome {
         try check()
         guard let capture = store.readForEdit(field, counter: hold.counter) else { return .unsaved }
-        guard let updated = transform(capture.text) else { return .unchanged }
-        return store.commitEdit(capture, text: updated)
+        guard let updated = transform(PrivacyEncodedText(text: capture.text, values: capture.values)) else { return .unchanged }
+        return store.commitEdit(capture, text: updated.text, values: updated.values)
     }
 
     func addBullet(_ text: String, to section: PromptSection) throws -> PromptEditOutcome {
@@ -515,8 +549,8 @@ final class PromptStore {
 
     /// An AI writer's write (DS-AI step 3), in a second brief hold: refused with nothing written when the
     /// counter moved since `readBeforeAI`. The result is then dropped.
-    func writeAfterRead(_ capture: PromptCapture, text: String, _ label: String) async -> PromptEditOutcome {
-        await edit(label) { try $0.commitAIEdit(capture, text: text) }
+    func writeAfterRead(_ capture: PromptCapture, text: String, values: PrivacyValues = .empty, _ label: String) async -> PromptEditOutcome {
+        await edit(label) { try $0.commitAIEdit(capture, text: text, values: values) }
     }
 
     /// A refusal as an edit's outcome.
@@ -540,25 +574,29 @@ final class PromptStore {
     /// upgrade is unsaved (DS-UNSAVED-UPGRADE): the field can't be saved, so the caller reports that and
     /// stops.
     fileprivate func readForEdit(_ field: BulletField, counter: UUID) -> PromptCapture? {
+        // The demo's overlay keeps no entries: its text is plain.
         if DemoModeStore.isDemoActive {
-            return PromptCapture(field: field, text: raw(field), labels: [], counter: counter)
+            return PromptCapture(field: field, text: raw(field), values: .empty, labels: [], counter: counter)
         }
-        let (text, captured) = bullets.readForEdit(field)
+        let (text, values, captured) = bullets.readForEdit(field)
         guard let captured else {
             BackgroundSyncLogger.logDebug("[PromptStore] \(field.rawValue) read for editing refused: its upgrade is unsaved")
             return nil
         }
-        return PromptCapture(field: field, text: text, labels: captured, counter: counter)
+        return PromptCapture(field: field, text: text, values: values, labels: captured, counter: counter)
     }
 
-    /// Saves `text` as the captured field's new text (DS-CAPTURE). Device Sync sends it.
-    fileprivate func commitEdit(_ capture: PromptCapture, text: String) -> PromptEditOutcome {
+    /// Saves `text` as the captured field's new text (DS-CAPTURE), each bullet with the entries of `values` for the
+    /// ids standing in it. Device Sync sends it.
+    fileprivate func commitEdit(_ capture: PromptCapture, text: String, values: PrivacyValues) -> PromptEditOutcome {
         if DemoModeStore.isDemoActive {
-            guard !Bullets.same(text, raw(capture.field)) else { return .unchanged }
-            setDemoText(capture.field, text)
+            // The overlay keeps no entries, so it keeps the text decoded.
+            let plain = PrivacyStoredText.decode(text, values: values)
+            guard !Bullets.same(plain, raw(capture.field)) else { return .unchanged }
+            setDemoText(capture.field, plain)
             return .saved
         }
-        return Self.outcome(bullets.commitEdit(capture.field, captured: capture.labels, text: text))
+        return Self.outcome(bullets.commitEdit(capture.field, captured: capture.labels, text: text, values: values))
     }
 
     /// What Settings says when a line holds a section-header mark or the END marker.
@@ -605,9 +643,17 @@ final class PromptStore {
 
     // MARK: - Full prompt output (for LLM calls)
 
-    /// Full composition prompt including templates, ready to send to backend.
-    func compositionMarkdown() -> String {
-        Self.injectingTemplates(templatesAsPrompt(), into: rawComposition)
+    /// Full composition prompt including templates, as a request sends it: stored text with its entries. The
+    /// templates hold their values decoded (fresh text).
+    func compositionMarkdown() -> PrivacyEncodedText {
+        let composition = encoded(.composition)
+        return PrivacyEncodedText(text: Self.injectingTemplates(templatesAsPrompt(), into: composition.text), values: composition.values)
+    }
+
+    /// `field` as a request sends it: the stored text and its entries; the demo's plain overlay with none.
+    private func encoded(_ field: BulletField) -> PrivacyEncodedText {
+        if DemoModeStore.isDemoActive { return PrivacyEncodedText(text: raw(field), values: .empty) }
+        return bullets.encoded(field)
     }
 
     /// `composition` with `templatePrompt` before its END marker, or at its end when it has none (a legacy
@@ -625,14 +671,14 @@ final class PromptStore {
         return String(before) + "\n\n" + templatePrompt + "\n\n" + String(after)
     }
 
-    /// Full action prompt, ready to send to backend.
-    func actionMarkdown() -> String {
-        rawAction
+    /// The action rules as a request sends them: stored text with its entries.
+    func actionMarkdown() -> PrivacyEncodedText {
+        encoded(.action)
     }
 
-    /// KB text, ready to send to backend.
-    func kbText() -> String {
-        rawKB
+    /// The knowledge base as a request sends it: stored text with its entries.
+    func kbText() -> PrivacyEncodedText {
+        encoded(.kb)
     }
 
     // MARK: - Action Compaction Config
@@ -666,16 +712,32 @@ final class PromptStore {
 
     // MARK: - Nonisolated Read Accessors (for background actors)
 
-    /// Read KB text from any isolation context without MainActor hop.
-    /// Reads directly from UserDefaults (thread-safe). Demo-aware (storageKey).
-    nonisolated static func kbTextSnapshot() -> String {
-        UserDefaults.standard.string(forKey: storageKey("user_prompts:user_kb.md")) ?? ""
+    /// The knowledge base as a request sends it, read from any isolation without a MainActor hop (`storedSnapshot`).
+    nonisolated static func kbTextSnapshot() -> PrivacyEncodedText {
+        storedSnapshot(.kb)
     }
 
-    /// Read action prompt from any isolation context without MainActor hop.
-    /// Demo-aware (storageKey).
-    nonisolated static func actionMarkdownSnapshot() -> String {
-        UserDefaults.standard.string(forKey: storageKey("user_prompts:user_action.md")) ?? ""
+    /// The action rules as a request sends them, read from any isolation without a MainActor hop (`storedSnapshot`).
+    nonisolated static func actionMarkdownSnapshot() -> PrivacyEncodedText {
+        storedSnapshot(.action)
+    }
+
+    /// `field` as a request sends it, from `UserDefaults` (thread-safe): the text rendered from the stored state
+    /// and the entries of its bullets, both from one read, so the text never holds an id whose entry the read missed.
+    /// A state that can't be read gives the stored text with no entries (its ids then go out as written). Demo-aware:
+    /// the demo's overlay, plain, with none.
+    nonisolated static func storedSnapshot(_ field: BulletField) -> PrivacyEncodedText {
+        let defaults = UserDefaults.standard
+        let key = UserDefaultsBulletStore.renderedKeys[field] ?? ""
+        if !DemoModeStore.isDemoActive, let state = UserDefaultsBulletStore.readState(field, defaults: defaults) {
+            return PrivacyEncodedText(text: Bullets.render(field, state), values: Bullets.fieldValues(state.bullets))
+        }
+        return PrivacyEncodedText(text: defaults.string(forKey: storageKey(key)) ?? "", values: .empty)
+    }
+
+    /// The entries of the real field's bullets, whatever the mode (the extension's mirror).
+    nonisolated static func realValues(_ field: BulletField) -> PrivacyValues {
+        UserDefaultsBulletStore.readState(field, defaults: .standard).map { Bullets.fieldValues($0.bullets) } ?? .empty
     }
 
     /// Note: compositionMarkdown() includes template injection and must stay on MainActor.
@@ -995,7 +1057,8 @@ final class PromptStore {
             composition: defaults.string(forKey: Keys.composition) ?? "",
             action: defaults.string(forKey: Keys.action) ?? "",
             kb: defaults.string(forKey: Keys.kb) ?? "",
-            templatesJSON: templatesStr
+            templatesJSON: templatesStr,
+            privacyValues: PromptHistoryEntry.currentValues(defaults: defaults)
         )
 
         var history = loadHistory()
@@ -1027,7 +1090,7 @@ final class PromptStore {
         // DS-COUNTER: an accepted restore renews the counter even when it changes no bullet text (the
         // commit renews it only when something was committed), so an AI write read before it is refused.
         semaphore.renewCounter()
-        bullets.restore([.composition: entry.composition, .action: entry.action, .kb: entry.kb])
+        bullets.restore(Dictionary(uniqueKeysWithValues: BulletField.allCases.map { ($0, entry.stored($0)) }))
         applySyncedTemplates(entry.decodedTemplates)
         DeviceSyncService.shared.debouncedBroadcast(fields: [.templates])
     }

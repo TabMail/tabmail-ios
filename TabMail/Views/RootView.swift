@@ -623,22 +623,12 @@ struct RootView: View {
                         let hasReply = wantReply && header.suggestion != nil
                         BackgroundSyncLogger.logDebug("[AIProbe] Found \(headers.count) match(es) for key \"\(key)\" — best: summary=\(hasSummary ? "present" : "nil"), action=\(header.actionTag?.rawValue ?? "nil"), reply=\(hasReply ? "present" : "nil")")
 
-                        var result = AICacheResult()
-                        if hasSummary {
-                            var summary = AICacheSummary(blurb: header.summaryBlurb ?? "")
-                            summary.todos = header.summaryTodos
-                            summary.reminderDate = header.reminderDate
-                            summary.reminderTime = header.reminderTime
-                            summary.reminderContent = header.reminderContent
-                            result.summary = summary
-                        }
-                        if hasAction, let action = header.actionTag {
-                            result.action = action.rawValue
-                        }
-                        if hasReply, let reply = header.suggestion?.body, !reply.isEmpty {
-                            result.reply = reply
-                        }
-                        if result.summary != nil || result.action != nil || result.reply != nil {
+                        if let result = AICacheAnswer.result(
+                            blurb: hasSummary ? header.summaryBlurb : nil, todos: header.summaryTodos,
+                            reminderDate: header.reminderDate, reminderTime: header.reminderTime,
+                            reminderContent: header.reminderContent,
+                            action: hasAction ? header.actionTag?.rawValue : nil,
+                            reply: hasReply ? header.suggestion?.body : nil, values: header.storedPrivacyValues) {
                             results[key] = result
                         } else {
                             BackgroundSyncLogger.logDebug("[AIProbe] Header matched but no requested fields populated for key \"\(key)\" — skipping")
@@ -655,22 +645,12 @@ struct RootView: View {
                                 .filter(Column("rfc822MessageId") == normalizedKey)
                                 .fetchOne(db)
                         }) {
-                            var result = AICacheResult()
-                            if wantSummary, let blurb = cached.summaryBlurb, !blurb.isEmpty {
-                                var summary = AICacheSummary(blurb: blurb)
-                                summary.todos = cached.summaryTodos
-                                summary.reminderDate = cached.reminderDate
-                                summary.reminderTime = cached.reminderTime
-                                summary.reminderContent = cached.reminderContent
-                                result.summary = summary
-                            }
-                            if wantAction, let action = cached.actionTag {
-                                result.action = action.rawValue
-                            }
-                            if wantReply, let reply = cached.suggestion?.body, !reply.isEmpty {
-                                result.reply = reply
-                            }
-                            if result.summary != nil || result.action != nil || result.reply != nil {
+                            if let result = AICacheAnswer.result(
+                                blurb: wantSummary ? cached.summaryBlurb.flatMap { $0.isEmpty ? nil : $0 } : nil,
+                                todos: cached.summaryTodos, reminderDate: cached.reminderDate,
+                                reminderTime: cached.reminderTime, reminderContent: cached.reminderContent,
+                                action: wantAction ? cached.actionTag?.rawValue : nil,
+                                reply: wantReply ? cached.suggestion?.body : nil, values: cached.storedPrivacyValues) {
                                 results[key] = result
                                 BackgroundSyncLogger.logDebug("[AIProbe] Cache hit for key \"\(key)\" (from MessageAICache)")
                             } else {

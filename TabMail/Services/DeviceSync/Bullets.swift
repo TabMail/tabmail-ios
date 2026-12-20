@@ -23,13 +23,19 @@ enum BulletField: String, CaseIterable, Sendable {
 struct BulletItem: Sendable {
     var section: String
     var text: String
+    /// The privacy entries the writer holds for the ids in `text` (stored AI text is kept encoded).
+    var values: PrivacyValues = .empty
 }
 
+/// A bullet: its section and text, its label (`name`, `n`), and `values`, the privacy entries of the ids standing in
+/// its text. The entries are stored and travel with the bullet, are never a difference that sends an answer (DS-SEND),
+/// and on a label both sides hold are the union of both sides'.
 struct Bullet: Sendable {
     var section: String
     var text: String
     var name: String
     var n: Int
+    var values: PrivacyValues = .empty
 }
 
 /// The lines around a field's sections, never synced (DS-SKELETON).
@@ -93,6 +99,11 @@ struct BulletLabelKey: Hashable {
     init(_ bullet: Bullet) {
         name = bullet.name
         n = bullet.n
+    }
+
+    init(name: String, n: Int) {
+        self.name = name
+        self.n = n
     }
 }
 
@@ -307,14 +318,17 @@ enum Bullets {
         return bytes[prefix.count...].allSatisfy { (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2D }
     }
 
-    /// DS-DEDUP: one label for each (section, text), the smallest, where the first of them stood.
+    /// DS-DEDUP: one label for each (section, text), the smallest, where the first of them stood. The same text holds
+    /// the same ids, so the kept label keeps both labels' entries.
     static func dedup(_ bullets: [Bullet]) -> [Bullet] {
         var kept: [BulletTextKey: Int] = [:]
         var result: [Bullet] = []
         for bullet in bullets {
             let key = BulletTextKey(bullet)
             if let at = kept[key] {
+                let values = valuesFor(bullet.text, result[at].values, bullet.values)
                 if precedes(bullet, result[at]) { result[at] = bullet }
+                result[at].values = values
             } else {
                 kept[key] = result.count
                 result.append(bullet)
@@ -322,6 +336,26 @@ enum Bullets {
         }
         return result
     }
+
+    // MARK: - Entries
+
+    /// The entries of `lists` for the ids standing in `text`, each kind and id once, the first list's entry first. The ids are
+    /// read with the bundled config's token rule (`PrivacyValues.kept`), the one every reader of stored text uses.
+    /// With no readable config the union is kept uncut: an entry is never lost, and it decodes only its own token.
+    static func valuesFor(_ text: String, _ lists: PrivacyValues...) -> PrivacyValues {
+        let union = PrivacyValues(lists.flatMap(\.entries))
+        guard !union.isEmpty, let patterns = tokenPatterns else { return union }
+        return union.kept(in: [text], patterns: patterns)
+    }
+
+    /// Every entry of `bullets`, each kind and id once: what a reader of the field's whole text decodes it with, and what a
+    /// request sends with it.
+    static func fieldValues(_ bullets: [Bullet]) -> PrivacyValues {
+        PrivacyValues(bullets.flatMap(\.values.entries))
+    }
+
+    /// The bundled config's token patterns, read once.
+    private static let tokenPatterns: PrivacyPlaceholderPatterns? = try? PrivacyExchange.Engine.bundled.get().restore.check.patterns
 
     // MARK: - Defaults (DS-DEFAULT)
 
@@ -351,15 +385,22 @@ enum Bullets {
 
     private static func withLabel(_ state: inout FieldState, _ item: BulletItem, _ labels: BulletLabels) {
         let label = labels.next()
-        state.bullets.append(Bullet(section: item.section, text: item.text, name: label.name, n: label.n))
+        state.bullets.append(Bullet(section: item.section, text: item.text, name: label.name, n: label.n, values: valuesFor(item.text, item.values)))
         // DS-ORDER: seen in the same commit.
         state.seen[label.name] = max(state.seen[label.name] ?? 0, label.n)
     }
 
-    /// DS-ADD: `items` added, each not already live, under fresh labels.
+    /// DS-ADD: `items` added, each not already live, under fresh labels. An item already live adds its entries to the
+    /// live bullet's, under its label.
     static func add(_ state: FieldState, _ items: [BulletItem], _ labels: BulletLabels) -> FieldState {
         var next = state
-        for item in items where !isLive(next, item) { withLabel(&next, item, labels) }
+        for item in items {
+            if let at = next.bullets.firstIndex(where: { same($0.section, item.section) && same($0.text, item.text) }) {
+                if !item.values.isEmpty { next.bullets[at].values = valuesFor(item.text, next.bullets[at].values, item.values) }
+            } else {
+                withLabel(&next, item, labels)
+            }
+        }
         return next
     }
 
@@ -374,7 +415,8 @@ enum Bullets {
         let deleted = Set(captured.filter { !kept.contains(BulletTextKey($0)) }.map(BulletLabelKey.init))
         var next = state
         next.bullets = state.bullets.filter { !deleted.contains(BulletLabelKey($0)) }
-        return add(next, result.filter { !capturedTexts.contains(BulletTextKey($0)) }, labels)
+        // A kept text keeps its label and gains the result's entries for it.
+        return add(next, result.filter { !capturedTexts.contains(BulletTextKey($0)) || !$0.values.isEmpty }, labels)
     }
 
     /// DS-UPGRADE steps 1-4: `text` parsed; a catalog default under its label, every other bullet under
@@ -445,12 +487,23 @@ enum Bullets {
             }
         }
         let before = local.seen
-        // DS-MERGE-2 and -3: a local label the message lacks is dropped when the sender has seen it.
-        var bullets = local.bullets.filter { incomingByLabel[BulletLabelKey($0)] != nil || (incomingSeen[$0.name] ?? 0) < $0.n }
+        // DS-MERGE-2 and -3: a local label the message lacks is dropped when the sender has seen it. A label both hold
+        // (same text) keeps the union of both sides' entries.
+        var bullets = local.bullets
+            .filter { incomingByLabel[BulletLabelKey($0)] != nil || (incomingSeen[$0.name] ?? 0) < $0.n }
+            .map { bullet -> Bullet in
+                guard let other = incomingByLabel[BulletLabelKey(bullet)] else { return bullet }
+                var kept = bullet
+                kept.values = valuesFor(bullet.text, bullet.values, other.values)
+                return kept
+            }
         // DS-MERGE-1: an incoming label new here is rejected when the map BEFORE this merge has seen it.
         for key in incomingOrder {
-            guard let bullet = incomingByLabel[key] else { continue }
-            if localByLabel[key] == nil, (before[bullet.name] ?? 0) < bullet.n { bullets.append(bullet) }
+            guard var bullet = incomingByLabel[key] else { continue }
+            if localByLabel[key] == nil, (before[bullet.name] ?? 0) < bullet.n {
+                bullet.values = valuesFor(bullet.text, bullet.values)
+                bullets.append(bullet)
+            }
         }
         // DS-MERGE-4.
         var seen = before
@@ -461,10 +514,11 @@ enum Bullets {
         return .merged(state: FieldState(head: local.head, tail: local.tail, bullets: dedup(bullets), seen: seen), differed: differed)
     }
 
-    /// Whether two states hold the same bullets in the same order, the same seen map and skeleton.
+    /// Whether two states hold the same bullets (with the same entries) in the same order, the same seen map and
+    /// skeleton.
     static func sameState(_ a: FieldState, _ b: FieldState) -> Bool {
         a.bullets.count == b.bullets.count
-            && zip(a.bullets, b.bullets).allSatisfy { same($0.section, $1.section) && same($0.text, $1.text) && $0.name == $1.name && $0.n == $1.n }
+            && zip(a.bullets, b.bullets).allSatisfy { same($0.section, $1.section) && same($0.text, $1.text) && $0.name == $1.name && $0.n == $1.n && $0.values == $1.values }
             && a.seen == b.seen
             && sameLines(a.head, b.head)
             && sameLines(a.tail, b.tail)

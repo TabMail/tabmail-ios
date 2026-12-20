@@ -95,7 +95,7 @@ struct PromptStoreBoundaryTests {
     private func operations(tag: String, capture: PromptCapture, shown: ShownBullet) -> [(name: String, run: (PromptAccess) throws -> Void)] {
         [
             ("add", { _ = try $0.addBullet("\(tag) lease add", to: .knowledgeBase) }),
-            ("editText", { _ = try $0.editText(.kb) { $0 + "\n- \(tag) lease edit\n" } }),
+            ("editText", { _ = try $0.editText(.kb) { PrivacyEncodedText(text: $0.text + "\n- \(tag) lease edit\n", values: $0.values) } }),
             ("commitEdit", { _ = try $0.commitEdit(capture, text: capture.text + "\n- \(tag) lease commit\n") }),
             ("commitAIEdit", { _ = try $0.commitAIEdit(capture, text: capture.text + "\n- \(tag) lease ai\n") }),
             ("deleteShown", { _ = try $0.deleteShown(shown, from: .knowledgeBase) }),
@@ -234,8 +234,8 @@ struct PromptStoreBoundaryTests {
         let newer = Task { @MainActor in
             await store.edit("newer tool delete") { access in
                 try access.editText(.kb) { text in
-                    let kept = text.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.contains(line) }
-                    return kept.joined(separator: "\n")
+                    let kept = text.text.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.contains(line) }
+                    return PrivacyEncodedText(text: kept.joined(separator: "\n"), values: text.values)
                 }
             }
         }

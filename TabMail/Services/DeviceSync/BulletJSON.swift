@@ -42,10 +42,44 @@ enum BulletJSON {
         "[" + bullets.map(tuple).joined(separator: ",") + "]"
     }
 
-    /// A `bullet_state` message: its keys in the order the other apps write them.
+    /// A `bullet_state` message: its keys in the order the other apps write them. The part's bullets' privacy entries
+    /// go beside the tuples, as `values` (a released app refuses a tuple of any other length, and ignores the key).
     static func message(field: BulletField, sender: String, snap: String, part: Int, parts: Int, bullets: [Bullet], seen: [(name: String, n: Int)]) -> String {
         let seenText = "{" + seen.map { "\(string($0.name)):\($0.n)" }.joined(separator: ",") + "}"
-        return "{\"type\":\"bullet_state\",\"v\":1,\"field\":\(string(field.rawValue)),\"sender\":\(string(sender)),\"snap\":\(string(snap)),\"part\":\(part),\"parts\":\(parts),\"bullets\":\(tuples(bullets)),\"seen\":\(seenText)}"
+        let rows = bullets.compactMap(valuesRow)
+        let valuesText = rows.isEmpty ? "" : ",\"values\":[" + rows.joined(separator: ",") + "]"
+        return "{\"type\":\"bullet_state\",\"v\":1,\"field\":\(string(field.rawValue)),\"sender\":\(string(sender)),\"snap\":\(string(snap)),\"part\":\(part),\"parts\":\(parts),\"bullets\":\(tuples(bullets)),\"seen\":\(seenText)\(valuesText)}"
+    }
+
+    /// `bullet`'s entries as a `values` row, `[name,n,[{kind,id,value}...]]`, or nil when it has none.
+    static func valuesRow(_ bullet: Bullet) -> String? {
+        guard !bullet.values.isEmpty else { return nil }
+        let entries = bullet.values.entries.map { "{\"kind\":\(string($0.kind)),\"id\":\(string($0.id)),\"value\":\(string($0.value))}" }
+        return "[\(string(bullet.name)),\(bullet.n),[" + entries.joined(separator: ",") + "]]"
+    }
+
+    /// The entries a `values` field (of a message part or the stored state) gives each label. A malformed row reads as
+    /// none and never refuses its bullets.
+    static func labelValues(_ raw: Any?) -> [BulletLabelKey: PrivacyValues] {
+        guard let rows = raw as? [Any] else { return [:] }
+        var byLabel: [BulletLabelKey: PrivacyValues] = [:]
+        for row in rows {
+            guard let row = row as? [Any], row.count == 3, let name = row[0] as? String, let n = count(row[1], least: 0) else { continue }
+            byLabel[BulletLabelKey(name: name, n: n)] = PrivacyValues(parsed: row[2])
+        }
+        return byLabel
+    }
+
+    /// `bullets` each with the entries `raw` (a `values` field) gives its label, kept to the ids standing in its text.
+    static func withLabelValues(_ bullets: [Bullet], _ raw: Any?) -> [Bullet] {
+        let byLabel = labelValues(raw)
+        guard !byLabel.isEmpty else { return bullets }
+        return bullets.map { bullet in
+            guard let values = byLabel[BulletLabelKey(bullet)] else { return bullet }
+            var next = bullet
+            next.values = Bullets.valuesFor(bullet.text, bullet.values, values)
+            return next
+        }
     }
 
     static func byteLength(_ text: String) -> Int {

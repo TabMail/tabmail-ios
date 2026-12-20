@@ -308,6 +308,25 @@ final class AppDatabase: Sendable {
             // #876: the retired actions' optimistic local state is read again
             // from the server (re-read lists, or the catch-up), BEFORE the delete.
             let recheck = try SyncEngine.recheckRetiredActions(db: db)
+            // ios#1931: a move retires through the exit every move without a
+            // provider result takes, which puts its rows back in the source
+            // while the source's UIDVALIDITY is unchanged
+            // (`AccountOperationExecutor.retireMoveWithoutResult`); a bare
+            // delete left each row in the destination under its source key,
+            // where no IMAP listing repairs it. This is the one epoch
+            // comparison the boundary makes (ADR-IOS-071, amended): it decides
+            // only whether a row goes back, never whether an action retires.
+            // Each row is decoded on its own and one this release cannot read is
+            // skipped (the delete below retires it; the recheck above already
+            // armed its repair): a previous release's row must never throw out of
+            // `init` (ADR-IOS-071 decision 2).
+            let moveRows = try Row.fetchAll(db, sql: """
+                SELECT * FROM pendingOperation WHERE type = ? AND status != ?
+                """, arguments: [OperationType.move.rawValue, PendingStatus.cancelled.rawValue])
+            for row in moveRows {
+                guard let move = try? PendingOperation(row: row) else { continue }
+                try AccountOperationExecutor.retireMoveWithoutResult(move, db: db)
+            }
             try db.execute(sql: "DELETE FROM pendingOperation")
             // Owner ruling 2026-11-12 (#531): the boundary retires every action
             // EXCEPT the push of an unsent draft, which is re-queued here, in the

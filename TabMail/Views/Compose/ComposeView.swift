@@ -2702,7 +2702,7 @@ struct ComposeView: View {
     /// shows a bubble only for a suggestion written for its own sender (the chat field's reply under a From
     /// pick, an agent's `email_reply` with a request), never the stored one (#1902).
     nonisolated static func recomputedReply(
-        for reply: MessageHeader, account: Account, kbText: String, compositionPrompt: String,
+        for reply: MessageHeader, account: Account, kbText: PrivacyEncodedText, compositionPrompt: PrivacyEncodedText,
         aiService: AIService, dbPool: PrioritizedDatabase
     ) async -> ReplyResult? {
         // The email's body, and the suggestion this recompute replaces, read together as it starts.
