@@ -91,6 +91,18 @@ struct RetiredMovePutBackFuzzTests {
                 w.server.enforceUidNonReuse()
                 w.server.setSeededLatencyInjection(seed: base &+ UInt64(iteration) &* 31,
                                                    maxMilliseconds: FuzzConfig.latencyMaxMilliseconds)
+                // The fixture stores each tracked folder's bookmark from the
+                // server's state while holding none of its fillers, a state no
+                // real read leaves (a bookmark is stored only after the read that
+                // loaded the folder). Drop it, so the first listing loads every
+                // folder and tracking restarts from a real read; otherwise a
+                // filler never moved stays unloaded on some interleavings.
+                let accountId = w.accountId
+                try await w.pool.write { db in
+                    for path in FuzzConfig.folders {
+                        try SyncEngine.dropChangeBookmark(folderId: "\(accountId):\(path)", db: db)
+                    }
+                }
                 try await Self.listAll(w)
                 var counts = Counts()
                 var last: LastMove?
