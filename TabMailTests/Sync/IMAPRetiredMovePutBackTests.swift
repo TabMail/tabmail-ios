@@ -1,0 +1,274 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import GRDB
+import Testing
+@testable import TabMail
+
+/// A move that retires without a provider result (an app update mid-move, the
+/// retry limit) on an IMAP folder with no change bookmark, as a device that never
+/// tracked the folder has it. The property every test here pins: after ONE listing
+/// of each folder, with no catch-up run, the email is held once, in the folder the
+/// server holds it in, and a gesture on it reaches that message. A move whose
+/// source folder was renumbered (UIDVALIDITY) is never put back, because the
+/// old row would then name a different message.
+@Suite("IMAP move retired without a provider result", .serialized, .processGlobalState)
+struct IMAPRetiredMovePutBackTests {
+    typealias W = IMAPMoveIntoTrackedFolderTests
+
+    static let caps = FakeIMAPServer.defaultCapabilities + W.qresync
+
+    /// One listing of every folder and nothing else: the full sync made due, a
+    /// sync, no catch-up. It runs after the completed move's protection has lapsed.
+    @MainActor
+    static func listEveryFolderOnce(_ w: W.World) async throws {
+        let accountId = w.accountId
+        try await w.pool.write { db in
+            try db.execute(sql: "UPDATE account SET lastFullSyncAt = NULL WHERE id = ?", arguments: [accountId])
+        }
+        await AccountManager.shared.clearRecentlyCompletedForTesting()
+        _ = try await w.engine.sync(account: try w.account())
+    }
+
+    /// A read gesture on the held row reaches the message the server holds there,
+    /// and no other.
+    @MainActor
+    static func expectActionable(_ w: W.World, _ label: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let held = try w.heldTarget()
+        guard held.count == 1, let row = held.first else {
+            Issue.record("\(label): held \(held.count) times", sourceLocation: sourceLocation)
+            return
+        }
+        await AccountManager.shared.markRead([row])
+        try await w.drain()
+        let uid = try #require(Int(row.messageId), sourceLocation: sourceLocation)
+        #expect(w.server.flags(in: row.folderPath, uid: uid).contains("\\Seen"),
+                "\(label): the read reached \(row.folderPath)/\(uid)", sourceLocation: sourceLocation)
+        #expect(w.server.wrongMessageViolations().isEmpty, sourceLocation: sourceLocation)
+    }
+
+    /// The move admitted with nothing draining, as a gesture right before an update.
+    @MainActor
+    static func admitMoveWithoutDraining(_ w: W.World) async throws {
+        await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+        await AccountManager.shared.move([try w.seeded()], to: "Archive")
+        let ops = try await w.pool.read { db in try PendingOperation.fetchCount(db) }
+        #expect(ops == 1, "setup: the move is queued")
+    }
+
+    @MainActor
+    static func crossReleaseBoundary(_ w: W.World) async throws {
+        #expect(try AppDatabase.retirePreviousReleaseActionQueue(
+            on: w.pool, currentRelease: ReleaseBoundaryRecheckTests.nextRelease()))
+        await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+    }
+
+    // MARK: - Release boundary
+
+    @Test("Release boundary: a move cut off mid-flight that the server never ran is back in its folder and actionable after one listing")
+    @MainActor
+    func boundaryInFlightMoveTheServerNeverRan() async throws {
+        try await W.withWorld("putback-boundary-inflight", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { w in
+            try await Self.admitMoveWithoutDraining(w)
+            let accountId = w.accountId
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE pendingOperation SET status = ?, everAttempted = 1 WHERE accountId = ?",
+                               arguments: [PendingStatus.inFlight.rawValue, accountId])
+            }
+            try await Self.crossReleaseBoundary(w)
+            try await Self.listEveryFolderOnce(w)
+            try w.expectHeldOnceWhereTheServerHoldsIt("boundary in flight")
+            try await Self.expectActionable(w, "boundary in flight")
+        }
+    }
+
+    @Test("Release boundary: a queued move never sent is back in its folder and actionable after one listing")
+    @MainActor
+    func boundaryQueuedMove() async throws {
+        try await W.withWorld("putback-boundary-queued", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { w in
+            try await Self.admitMoveWithoutDraining(w)
+            try await Self.crossReleaseBoundary(w)
+            try await Self.listEveryFolderOnce(w)
+            try w.expectHeldOnceWhereTheServerHoldsIt("boundary queued")
+            try await Self.expectActionable(w, "boundary queued")
+        }
+    }
+
+    @Test("Release boundary: a move the server DID run before the update (its answer lost) is held once, in the destination, after one listing")
+    @MainActor
+    func boundaryInFlightMoveTheServerRan() async throws {
+        try await W.withWorld("putback-boundary-server-moved", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { w in
+            try await Self.admitMoveWithoutDraining(w)
+            let accountId = w.accountId
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE pendingOperation SET status = ?, everAttempted = 1 WHERE accountId = ?",
+                               arguments: [PendingStatus.inFlight.rawValue, accountId])
+            }
+            w.server.setMessages([], in: "INBOX")
+            w.server.setMessages([W.filler(50), W.message(uid: 51, id: W.target)], in: "Archive")
+            try await Self.crossReleaseBoundary(w)
+            try await Self.listEveryFolderOnce(w)
+            try w.expectHeldOnceWhereTheServerHoldsIt("boundary, server moved")
+            try await Self.expectActionable(w, "boundary, server moved")
+        }
+    }
+
+    @Test("Release boundary: a move whose source folder was renumbered after it was queued is not put back")
+    @MainActor
+    func boundaryRenumberedSourceIsNotPutBack() async throws {
+        try await W.withWorld("putback-boundary-renumbered", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { w in
+            try await Self.admitMoveWithoutDraining(w)
+            let inboxId = "\(w.accountId):INBOX"
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE folder SET lastKnownUidValidity = ? WHERE id = ?",
+                               arguments: [W.epoch + 7, inboxId])
+            }
+            try await Self.crossReleaseBoundary(w)
+            let held = try w.heldTarget()
+            #expect(!held.contains { $0.folderPath == "INBOX" },
+                    "no row goes back to a folder renumbered since the move: \(held.map { "\($0.folderPath)/\($0.messageId)" })")
+        }
+    }
+
+    // MARK: - In-drain exits
+
+    @Test("The retry limit: a move the server refused every time is back in its folder at once and actionable after one listing")
+    @MainActor
+    func retryLimitIsPutBack() async throws {
+        var caps = Self.caps
+        caps.removeAll { $0 == "MOVE" }
+        try await W.withWorld("putback-retry-limit", capabilities: caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { server in
+            for _ in 0..<SyncConfig.pendingOperationServerRefusalRetryLimit {
+                server.failNextCommand(containing: "UID COPY", message: "Server busy")
+            }
+        } _: { w in
+            await AccountManager.shared.move([try w.seeded()], to: "Archive")
+            try await w.drain()
+            #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the move never ran")
+            let back = try w.heldTarget()
+            #expect(back.count == 1 && back.first?.folderPath == "INBOX" && back.first?.observedUidValidity == W.epoch,
+                    "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)/\(String(describing: $0.observedUidValidity))" })")
+            try await Self.listEveryFolderOnce(w)
+            try w.expectHeldOnceWhereTheServerHoldsIt("retry limit")
+            try await Self.expectActionable(w, "retry limit")
+        }
+    }
+
+    @Test("Not found: a move whose email another client moved first ends held once where the server holds it, actionable, after one listing")
+    @MainActor
+    func notFoundConverges() async throws {
+        try await W.withWorld("putback-not-found", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.move([try w.seeded()], to: "Archive")
+            // Another client moved it to Archive first; this device's move then
+            // hears that the message is not there.
+            let inbox = w.server.messages(in: "INBOX")
+            let found = inbox.first(where: { $0.messageID.contains(W.target) })
+            let moving = try #require(found)
+            w.server.setMessages(inbox.filter { $0.uid != moving.uid }, in: "INBOX")
+            w.server.setMessages(w.server.messages(in: "Archive") + [moving.replacingUID(51)], in: "Archive")
+            w.server.failNextCommand(containing: "UID MOVE", message: "no such message")
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+            try await w.drain()
+            try await Self.listEveryFolderOnce(w)
+            try w.expectHeldOnceWhereTheServerHoldsIt("not found")
+            try await Self.expectActionable(w, "not found")
+        }
+    }
+
+    @Test("A move retired because the source's UIDVALIDITY changed is not put back")
+    @MainActor
+    func uidValidityChangedIsNotPutBack() async throws {
+        try await W.withWorld("putback-uidvalidity", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
+            // The server renumbered INBOX; the device's folder still holds the old
+            // number, so only the exit itself knows the numbering moved.
+            w.server.setUidValidity(W.epoch + 1, for: "INBOX")
+            await AccountManager.shared.move([try w.seeded()], to: "Archive")
+            try await w.drain()
+            let held = try w.heldTarget()
+            #expect(!held.contains { $0.folderPath == "INBOX" && $0.observedUidValidity == W.epoch },
+                    "not put back under the old numbering: \(held.map { "\($0.folderPath)/\($0.messageId)" })")
+        }
+    }
+
+    @Test("A queued move the claim retires (its source renumbered) is not put back")
+    @MainActor
+    func claimTimeRetirementIsNotPutBack() async throws {
+        try await W.withWorld("putback-claim", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
+            try await W.moveQueuedThen(w) {
+                w.server.setUidValidity(W.epoch + 3, for: "INBOX")
+                let inboxId = "\(w.accountId):INBOX"
+                try await w.pool.write { db in
+                    try db.execute(sql: "UPDATE folder SET lastKnownUidValidity = ? WHERE id = ?", arguments: [W.epoch + 3, inboxId])
+                }
+            }
+            let held = try w.heldTarget()
+            #expect(!held.contains { $0.folderPath == "INBOX" },
+                    "not put back into a renumbered folder: \(held.map { "\($0.folderPath)/\($0.messageId)" })")
+        }
+    }
+
+    // MARK: - Rows already stuck
+
+    /// The row as earlier builds leave it after such a retirement: in the
+    /// destination under its source key, numbering cleared, no operation left.
+    @MainActor
+    static func leaveStuckRow(_ w: W.World, chatNumericId: Int) throws {
+        let row = try w.seeded()
+        try ReleaseBoundaryRecheckTests.moveRowOptimistically(w.pool, headerId: row.id, to: try w.folder("Archive"))
+        try w.pool.write { db in
+            try db.execute(sql: "UPDATE messageHeader SET observedUidValidity = NULL WHERE id = ?", arguments: [row.id])
+            try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (?, ?)", arguments: [chatNumericId, row.id])
+        }
+    }
+
+    @Test("A row left stuck by an earlier build is replaced at the next listing of its folder: held once there, actionable, its chat pill retired")
+    @MainActor
+    func stuckRowIsReplacedAtTheListing() async throws {
+        try await W.withWorld("putback-stuck", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { w in
+            let seededId = try w.seeded().id
+            try Self.leaveStuckRow(w, chatNumericId: 9101)
+            try await Self.listEveryFolderOnce(w)
+            try w.expectHeldOnceWhereTheServerHoldsIt("stuck row")
+            let pill = try await w.pool.read { db in
+                try String.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = 9101")
+            }
+            #expect(pill != seededId && (pill?.hasPrefix(ChatIdTranslator.retiredRealIdPrefix) ?? false),
+                    "the pill no longer names the row: \(String(describing: pill))")
+            try await Self.expectActionable(w, "stuck row")
+        }
+    }
+
+    @Test("A row left stuck by an earlier build, whose source was renumbered since: the new message at that number shows, and the old row is gone")
+    @MainActor
+    func stuckRowAfterRenumberingGivesWayToTheNewMessage() async throws {
+        let other = "renumbered-other@example.com"
+        try await W.withWorld("putback-stuck-renumbered", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { w in
+            try Self.leaveStuckRow(w, chatNumericId: 9102)
+            w.server.setMessages([W.message(uid: 88, id: other)], in: "INBOX")
+            w.server.setUidValidity(W.epoch + 5, for: "INBOX")
+            try await Self.listEveryFolderOnce(w)
+            try await Self.listEveryFolderOnce(w)
+            let inbox88 = try await w.pool.read { db in
+                try MessageHeader.fetchOne(db, key: MessageIdentity.headerId(accountId: w.accountId, folderPath: "INBOX", messageId: "88"))
+            }
+            #expect(inbox88?.rfc822MessageId?.contains(other) == true,
+                    "INBOX 88 is the new message: \(String(describing: inbox88?.rfc822MessageId)) in \(String(describing: inbox88?.folderPath))")
+            #expect(inbox88?.folderPath == "INBOX")
+            #expect(try w.heldTarget().isEmpty, "the old row is gone: the server no longer holds it")
+            #expect(w.server.wrongMessageViolations().isEmpty)
+        }
+    }
+}

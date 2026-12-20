@@ -2671,7 +2671,35 @@ extension SyncEngine {
                 // different folderId — left behind by a no-op optimistic move (e.g., archive
                 // from All Mail on Gmail). Reclaim by updating in place to preserve
                 // MessageBody and MessageAICache FK references.
-                if var orphaned = try MessageHeader.fetchOne(db, key: header.id) {
+                var stored = try MessageHeader.fetchOne(db, key: header.id)
+                // THE STUCK-ROW REPLACE (ios#1931). A row this listing holds the
+                // key of, sitting in ANOTHER folder with no pending operation,
+                // was left there by a move retired without a provider result by
+                // an earlier build. The reclaim below refuses it (ownership of
+                // this folder's address cannot be proven from another folder),
+                // and nothing else repairs it, so it blocks this message forever.
+                // It is replaced, in this same write: its body and chat pills
+                // are retired with it (the new message may not be the one it
+                // was, if this folder was renumbered since), and the listing's
+                // fresh row is inserted below. Local data only (IOS-MOVE-002,
+                // amended).
+                if let stuck = stored, stuck.folderId != folderId,
+                   !pendingDestructiveIds.containsAnyKey(
+                       messageId: stuck.messageId, rfc822MessageId: stuck.rfc822MessageId),
+                   !Self.providerAddressOwnershipProven(
+                       row: stuck, accountId: accountId,
+                       folderPath: folderPath, folderId: folderId,
+                       messageId: header.messageId, canonicalId: header.id,
+                       windowMode: windowMode, sourceBoundEpoch: sourceBoundEpoch) {
+                    _ = try MessageBody.deleteOne(db, key: ContentKey(rawValue: stuck.id))
+                    try ChatIdTranslator.retireStoredMappings(db, realId: stuck.id)
+                    _ = try MessageHeader.deleteOne(db, key: stuck.id)
+                    // Its FTS entry leaves through the removal channel.
+                    staleIds.append(stuck.id)
+                    stored = nil
+                    BackgroundSyncLogger.logDebug("[Sync] stuck row \(stuck.id) in \(stuck.folderId) replaced by the listing of \(folderPath)")
+                }
+                if var orphaned = stored {
                     // Respect pending user intention — if this row is queued for
                     // a destructive op, the optimistic folderPath is authoritative.
                     // Without this guard, a delta/full sync that sees the message

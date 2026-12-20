@@ -433,6 +433,12 @@ final class FakeIMAPServer: @unchecked Sendable {
         /// Consulted ONLY for mailboxes in `vanishAppendedMailboxes`, so UID
         /// assignment is byte-identical for every pre-existing test.
         var vanishedAppendUidHighWater: [String: Int] = [:]
+        /// Opt-in (`enforceUidNonReuse()`): every mailbox's highest UID ever
+        /// assigned, so APPEND, MOVE and COPY never hand out a UID a message
+        /// that has since left the mailbox once held, and UIDNEXT never goes
+        /// back (RFC 3501 §2.3.1.1). `nil`: off, and UID assignment is
+        /// byte-identical for every test that does not opt in.
+        var uidHighWater: [String: Int]?
         /// Audit round 5 — per-mailbox UIDs whose FETCH records omit the `UID`
         /// data item entirely (`suppressFetchUid(in:uids:)`). RFC 3501 §6.4.8
         /// makes that item MANDATORY in any FETCH response caused by a UID
@@ -1907,7 +1913,34 @@ final class FakeIMAPServer: @unchecked Sendable {
     /// NOT touched here; call `setFlags` separately to give a decoy message a
     /// known baseline distinct from whatever UID it now occupies.
     func setMessages(_ messages: [Message], in mailbox: String) {
-        withState { $0.messagesByMailbox[mailbox] = messages }
+        withState { state in
+            state.messagesByMailbox[mailbox] = messages
+            for message in messages { Self.noteAssignedUID(message.uid, in: mailbox, state: &state) }
+        }
+    }
+
+    /// Test seam: from now on no mailbox hands out a UID twice, as RFC 3501
+    /// requires within one UIDVALIDITY (see `State.uidHighWater`). A fuzzer
+    /// that moves messages back and forth needs it: without it a UID freed by
+    /// a move out is handed to the next message moved in.
+    func enforceUidNonReuse() {
+        withState { state in
+            var highWater: [String: Int] = [:]
+            for (mailbox, messages) in state.messagesByMailbox { highWater[mailbox] = messages.map(\.uid).max() ?? 0 }
+            state.uidHighWater = highWater
+        }
+    }
+
+    /// The next UID `mailbox` hands out: one above its highest present UID,
+    /// and, under `enforceUidNonReuse()`, above every UID it ever held.
+    private static func firstFreeUID(_ mailbox: String, existing: [Message], state: State) -> Int {
+        max(existing.map(\.uid).max() ?? 0, state.uidHighWater?[mailbox] ?? 0) + 1
+    }
+
+    private static func noteAssignedUID(_ uid: Int, in mailbox: String, state: inout State) {
+        guard var highWater = state.uidHighWater else { return }
+        highWater[mailbox] = max(highWater[mailbox] ?? 0, uid)
+        state.uidHighWater = highWater
     }
 
     /// Test seam: the messages currently in `mailbox`, in mailbox order.
@@ -2639,11 +2672,12 @@ final class FakeIMAPServer: @unchecked Sendable {
             }
             let count = messages.count
             var uidnext = (messages.map(\.uid).max() ?? 0) + 1
+            if let highWater = withState({ $0.uidHighWater?[mailbox] }) { uidnext = max(uidnext, highWater + 1) }
             var qresyncLines = ""
             if modelsModSeqs {
                 qresyncLines = withState { state -> String in
                     let model = Self.observeQResync(mailbox, state: &state)
-                    uidnext = model.maxUID + 1
+                    uidnext = max(model.maxUID, state.uidHighWater?[mailbox] ?? 0) + 1
                     guard reportsModSeq else { return "" }
                     if state.noModSeqMailboxes.contains(mailbox) { return "* OK [NOMODSEQ] No modseqs\r\n" }
                     var lines: String
@@ -2976,13 +3010,13 @@ final class FakeIMAPServer: @unchecked Sendable {
             if modSeqModel {
                 let model = Self.observeQResync(mailbox, state: &state)
                 return (
-                    messages.count, unseen, model.maxUID + 1,
+                    messages.count, unseen, max(model.maxUID, state.uidHighWater?[mailbox] ?? 0) + 1,
                     state.uidValidityByMailbox[mailbox] ?? 1, model.highestModSeq)
             }
             return (
                 messages.count,
                 unseen,
-                (messages.map(\.uid).max() ?? 0) + 1,
+                max(messages.map(\.uid).max() ?? 0, state.uidHighWater?[mailbox] ?? 0) + 1,
                 state.uidValidityByMailbox[mailbox] ?? 1,
                 0
             )
@@ -3107,7 +3141,8 @@ final class FakeIMAPServer: @unchecked Sendable {
                     state.uidValidityByMailbox[mailbox] ?? 1,
                     state.appendUidWithheldMailboxes.contains(mailbox))
             }
-            let nextUID = (existing.map(\.uid).max() ?? 0) + 1
+            let nextUID = Self.firstFreeUID(mailbox, existing: existing, state: state)
+            Self.noteAssignedUID(nextUID, in: mailbox, state: &state)
             let message = Self.makeMessage(uid: nextUID, rfc822Text: raw)
             state.messagesByMailbox[mailbox, default: []].append(message)
             if !flags.isEmpty { state.flagsByMailbox[mailbox, default: [:]][nextUID] = flags }
@@ -3298,7 +3333,7 @@ final class FakeIMAPServer: @unchecked Sendable {
                 state.messagesByMailbox[mailbox] = sourceMessages.filter { !committed.contains($0.uid) }
 
                 var destinationMessages = state.messagesByMailbox[destination] ?? []
-                var nextUID = (destinationMessages.map(\.uid).max() ?? 0) + 1
+                var nextUID = Self.firstFreeUID(destination, existing: destinationMessages, state: state)
                 var sourceFlags = state.flagsByMailbox[mailbox] ?? [:]
                 var destinationFlags = state.flagsByMailbox[destination] ?? [:]
                 var pairs: [(source: Int, destination: Int)] = []
@@ -3311,6 +3346,7 @@ final class FakeIMAPServer: @unchecked Sendable {
                 state.messagesByMailbox[destination] = destinationMessages
                 state.flagsByMailbox[mailbox] = sourceFlags
                 state.flagsByMailbox[destination] = destinationFlags
+                for pair in pairs { Self.noteAssignedUID(pair.destination, in: destination, state: &state) }
                 return (
                     pairs,
                     state.uidValidityByMailbox[destination] ?? 1,
@@ -3390,7 +3426,7 @@ final class FakeIMAPServer: @unchecked Sendable {
                 let sourceMessages = state.messagesByMailbox[mailbox] ?? []
                 let copying = sourceMessages.filter { uids.contains($0.uid) }
                 var destinationMessages = state.messagesByMailbox[destination] ?? []
-                var nextUID = (destinationMessages.map(\.uid).max() ?? 0) + 1
+                var nextUID = Self.firstFreeUID(destination, existing: destinationMessages, state: state)
                 let sourceFlags = state.flagsByMailbox[mailbox] ?? [:]
                 var destinationFlags = state.flagsByMailbox[destination] ?? [:]
                 var pairs: [(source: Int, destination: Int)] = []
@@ -3402,6 +3438,7 @@ final class FakeIMAPServer: @unchecked Sendable {
                 }
                 state.messagesByMailbox[destination] = destinationMessages
                 state.flagsByMailbox[destination] = destinationFlags
+                for pair in pairs { Self.noteAssignedUID(pair.destination, in: destination, state: &state) }
                 return (
                     pairs,
                     state.uidValidityByMailbox[destination] ?? 1,
