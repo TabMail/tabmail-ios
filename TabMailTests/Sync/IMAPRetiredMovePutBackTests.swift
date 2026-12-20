@@ -149,12 +149,39 @@ struct IMAPRetiredMovePutBackTests {
                 server.failNextCommand(containing: "UID COPY", message: "Server busy")
             }
         } _: { w in
-            await AccountManager.shared.move([try w.seeded()], to: "Archive")
+            let accountId = w.accountId
+            let seeded = try w.seeded()
+            let cacheKey = try #require(MessageAICache.cacheKey(
+                accountId: accountId, folderPath: "INBOX", rfc822MessageId: seeded.rfc822MessageId))
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE folder SET unreadCount = 1 WHERE id = ?", arguments: ["\(accountId):INBOX"])
+                try db.execute(sql: "UPDATE folder SET unreadCount = 0 WHERE id = ?", arguments: ["\(accountId):Archive"])
+                var cache = MessageAICache(key: cacheKey, rfc822MessageId: seeded.rfc822MessageId ?? "")
+                cache.summaryBlurb = "cached summary"
+                try cache.insert(db)
+            }
+            let tap = MoveRefusalTap(watching: [seeded.id])
+            defer { tap.stop() }
+            // The gesture holds the move while the queue is stopped, so the
+            // optimistic state can be read before the retirement.
+            await AccountManager.shared.unregisterProviderForTesting(accountId: accountId)
+            await AccountManager.shared.move([seeded], to: "Archive")
+            let moved = try w.seeded()
+            #expect(moved.folderPath == "Archive" && !moved.isInInbox && moved.summaryBlurb == nil,
+                    "setup: the optimistic move left INBOX, with no Inbox AI fields")
+            #expect(try w.folder("INBOX").unreadCount == 0 && w.folder("Archive").unreadCount == 1,
+                    "setup: the optimistic move carried the unread count")
+            await AccountManager.shared.registerProviderForTesting(accountId: accountId, provider: w.provider)
             try await w.drain()
             #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the move never ran")
             let back = try w.heldTarget()
             #expect(back.count == 1 && back.first?.folderPath == "INBOX" && back.first?.observedUidValidity == W.epoch,
                     "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)/\(String(describing: $0.observedUidValidity))" })")
+            #expect(back.first?.isInInbox == true, "the row is an Inbox row again")
+            #expect(back.first?.summaryBlurb == "cached summary", "its Inbox AI fields are back")
+            #expect(try w.folder("INBOX").unreadCount == 1 && w.folder("Archive").unreadCount == 0,
+                    "the unread count is back in INBOX")
+            #expect(tap.snapshot == [seeded.id], "the list releases the row its gesture hid")
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("retry limit")
             try await Self.expectActionable(w, "retry limit")
@@ -167,7 +194,10 @@ struct IMAPRetiredMovePutBackTests {
         try await W.withWorld("putback-not-found", capabilities: Self.caps,
                               archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
             await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
-            await AccountManager.shared.move([try w.seeded()], to: "Archive")
+            let seeded = try w.seeded()
+            let tap = MoveRefusalTap(watching: [seeded.id])
+            defer { tap.stop() }
+            await AccountManager.shared.move([seeded], to: "Archive")
             // Another client moved it to Archive first; this device's move then
             // hears that the message is not there.
             let inbox = w.server.messages(in: "INBOX")
@@ -178,9 +208,80 @@ struct IMAPRetiredMovePutBackTests {
             w.server.failNextCommand(containing: "UID MOVE", message: "no such message")
             await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
             try await w.drain()
+            #expect(tap.snapshot == [seeded.id], "the list releases the row its gesture hid")
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("not found")
             try await Self.expectActionable(w, "not found")
+        }
+    }
+
+    @Test("A move the server refuses outright (NOPERM) is back in its folder at once and actionable after one listing")
+    @MainActor
+    func refusedMoveIsPutBack() async throws {
+        try await W.withWorld("putback-refused", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { server in
+            server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+        } _: { w in
+            let seeded = try w.seeded()
+            let tap = MoveRefusalTap(watching: [seeded.id])
+            defer { tap.stop() }
+            await AccountManager.shared.move([seeded], to: "Archive")
+            try await w.drain()
+            #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the server refused the move")
+            let back = try w.heldTarget()
+            #expect(back.count == 1 && back.first?.folderPath == "INBOX" && back.first?.observedUidValidity == W.epoch,
+                    "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)/\(String(describing: $0.observedUidValidity))" })")
+            #expect(tap.snapshot == [seeded.id], "the list releases the row its gesture hid")
+            try await Self.listEveryFolderOnce(w)
+            try w.expectHeldOnceWhereTheServerHoldsIt("refused")
+            try await Self.expectActionable(w, "refused")
+        }
+    }
+
+    /// The queued move, read back as the queue holds it.
+    static func queuedMove(_ w: W.World) throws -> PendingOperation {
+        try #require(try w.pool.read { db in try PendingOperation.fetchOne(db) })
+    }
+
+    @Test("A move retired while its source has a UIDVALIDITY reset pending is not put back")
+    @MainActor
+    func pendingResetIsNotPutBack() async throws {
+        try await W.withWorld("putback-reset-pending", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
+            try await Self.admitMoveWithoutDraining(w)
+            let op = try Self.queuedMove(w)
+            #expect(try w.pool.read { db in try AccountOperationExecutor.rowsToPutBack(op, db: db) }.count == 1,
+                    "control: with no reset pending the row would go back")
+            let inboxId = "\(w.accountId):INBOX"
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE folder SET uidValidityResetPendingAt = ? WHERE id = ?", arguments: [Date(), inboxId])
+                try AccountOperationExecutor.retireMoveWithoutResult(op, db: db)
+            }
+            let held = try w.heldTarget()
+            #expect(held.count == 1 && held.first?.folderPath == "Archive",
+                    "not put back into a folder whose reset is pending: \(held.map { "\($0.folderPath)/\($0.messageId)" })")
+        }
+    }
+
+    @Test("A retired move never moves a row that is no longer in its destination")
+    @MainActor
+    func rowElsewhereIsNotPutBack() async throws {
+        try await W.withWorld("putback-elsewhere", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: [],
+                              folders: ["INBOX", "Archive", "C"]) { _ in } _: { w in
+            try await Self.admitMoveWithoutDraining(w)
+            let op = try Self.queuedMove(w)
+            #expect(try w.pool.read { db in try AccountOperationExecutor.rowsToPutBack(op, db: db) }.count == 1,
+                    "control: in the destination the row would go back")
+            let rowId = try w.seeded().id
+            let folderC = "\(w.accountId):C"
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE messageHeader SET folderId = ?, folderPath = 'C' WHERE id = ?", arguments: [folderC, rowId])
+                try AccountOperationExecutor.retireMoveWithoutResult(op, db: db)
+            }
+            let held = try w.heldTarget()
+            #expect(held.count == 1 && held.first?.folderPath == "C",
+                    "a row elsewhere stays where it is: \(held.map { "\($0.folderPath)/\($0.messageId)" })")
         }
     }
 

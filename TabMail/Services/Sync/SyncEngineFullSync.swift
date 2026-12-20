@@ -2694,7 +2694,8 @@ extension SyncEngine {
                     _ = try MessageBody.deleteOne(db, key: ContentKey(rawValue: stuck.id))
                     try ChatIdTranslator.retireStoredMappings(db, realId: stuck.id)
                     _ = try MessageHeader.deleteOne(db, key: stuck.id)
-                    // Its FTS entry leaves through the removal channel.
+                    // Its FTS entry is not removed: the fresh row inserted below
+                    // owns the same id and overwrites it (`SearchIndex.upsertHeader`).
                     staleIds.append(stuck.id)
                     stored = nil
                 }

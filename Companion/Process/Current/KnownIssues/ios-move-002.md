@@ -116,7 +116,11 @@
 > listing's fresh row is inserted. Local data only; the server is untouched. The fresh row is the listing's own, so
 > no address ownership is derived from RFC 822 equality, and the destination-side two-sided refusal and its anchor
 > tests are unchanged. New retirements no longer leave such rows: they put the row back
-> (`AccountOperationExecutor.retireMoveWithoutResult`). Pins: `IMAPRetiredMovePutBackTests`,
+> (`AccountOperationExecutor.retireMoveWithoutResult`; a refused move in `commitFullRetirement`). Known remainder
+> (recoverable, fail closed): the replace runs in the source's window listing only, so a row stuck by an earlier
+> build below that window stays where it is until the window reaches it or the user moves it. Pre-existing and
+> unchanged: the catch-up's existence check reads by folder, misses that row, and its insert of the same key fails,
+> so that catch-up chunk rolls back on each pass. Pins: `IMAPRetiredMovePutBackTests`,
 > `RetiredMovePutBackFuzzTests`.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-MOVE-002

@@ -5,7 +5,7 @@
 **2026-12-20 correction (ios#1931):** the second bullet is stale. `archive`/`delete`/`move` change local state at
 once (`AccountManager.optimisticMoveToFolder`: destination folder, source key kept, epoch cleared) and the queue
 sends the move later. A move that retires with no provider result (the retry limit, a single not-found, the release
-boundary) puts its rows back in the source while the source's UIDVALIDITY is unchanged
+boundary), or that the server refused (`copiedNothing`), puts its rows back in the source while the source's UIDVALIDITY is unchanged
 (`AccountOperationExecutor.retireMoveWithoutResult`, the put-back shared with the move-back gesture,
 `AccountManager.putBackRows`); a UIDVALIDITY change, the claim-time retire and the exit-4 drop keep the row where
 it is.

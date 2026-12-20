@@ -1896,7 +1896,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// then later on full sync would catch that back"*. `move`'s outer catch
     /// returns every member proven with no destination address: nothing was
     /// copied, the message is untouched in the SOURCE mailbox on the server, and
-    /// the next sync of the source folder reclaims the local row.
+    /// the retirement puts the local row back in the source
+    /// (`AccountOperationExecutor.commitFullRetirement`, ios#1931): the source's
+    /// own listing cannot reclaim a row that sits in another folder.
     ///
     /// `private`, like its sibling, so it can never become a classification
     /// input outside this file.
@@ -5890,8 +5892,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                         // the op RETIRES via `IMAPActionPermanentlyRefused`,
                         // caught at the bottom of `move`. Nothing was copied, the
                         // message is untouched in the SOURCE mailbox on the
-                        // server, and the next sync of the source folder reclaims
-                        // the local row.
+                        // server, and the retirement puts the local row back in
+                        // the source (ios#1931).
                         //
                         // WHAT STILL PARKS is every OTHER refusal: no code at all
                         // (a non-conforming server — GitHub #118, wontfix) or a
@@ -5921,7 +5923,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                         if let responseCode,
                            Self.permanentMoveRefusalCodes.contains(responseCode) {
                             if DebugModeManager.isLoggingEnabled() {
-                                BackgroundSyncLogger.logDebug("[IMAP] Atomic MOVE refused with permanent response code [\(responseCode)] — the server says this command can never succeed as issued, so the op RETIRES with zero wire mutation; the message is untouched in '\(source)' and the next source sync reclaims the row: \(reason)")
+                                BackgroundSyncLogger.logDebug("[IMAP] Atomic MOVE refused with permanent response code [\(responseCode)] — the server says this command can never succeed as issued, so the op RETIRES with zero wire mutation; the message is untouched in '\(source)' and the retirement puts the row back there: \(reason)")
                             }
                             throw IMAPActionPermanentlyRefused(
                                 code: responseCode, reason: reason)
@@ -6434,9 +6436,10 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             //
             // Nothing was copied: the server answered the refusal INSTEAD OF
             // performing the move, so the message is untouched in the source
-            // mailbox and no destination address exists to re-key. The next sync
-            // of the source folder reclaims the local optimistic row, which is
-            // why retiring here costs a stale row and never a lost message.
+            // mailbox and no destination address exists to re-key. The
+            // retirement puts the local optimistic row back in the source
+            // (`copiedNothing`, `AccountOperationExecutor.commitFullRetirement`,
+            // ios#1931), which is why retiring here never loses a message.
             //
             // Deliberately NOT folded into the `IMAPActionMailboxAbsent` arm
             // above: that type means "an exact LIST proved the mailbox gone" and

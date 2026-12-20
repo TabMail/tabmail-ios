@@ -238,6 +238,7 @@ final class AccountOperationExecutor {
             let result: MoveFinishResult
             let gone: [String]
             let reconcileSource: Bool
+            var refused = false
             switch settlement {
             case .providerFailure:
                 let disposition = await settleProviderFailure(op, using: manager)
@@ -250,6 +251,7 @@ final class AccountOperationExecutor {
                 }
                 gone = executed.confirmedGoneMembers
                 reconcileSource = executed.reconcileMoveSource
+                refused = executed.copiedNothing
             case .partial(_, let proven, let remaining, let destinations, let changesAddress, let copiedNothing, let confirmedGone):
                 var subset = op
                 subset.messageIds = proven
@@ -266,6 +268,9 @@ final class AccountOperationExecutor {
             queueLog("[Queue] retirement replay — committed retained settlement of \(op.id.prefix(8)) \(op.type.rawValue)")
             await publishCommittedEffects(retired, result: result, confirmedGoneMembers: gone,
                 reconcileMoveSource: reconcileSource, context: context, using: manager)
+            if refused {
+                await AccountManager.announceMovesRefused(AccountManager.movedHeaderIds(of: op))
+            }
             return true
         } catch {
             queueLog("[Queue] retirement replay — \(op.id.prefix(8)) still cannot commit: \(error); the provider's proven result is retained and this drain stops")
@@ -475,7 +480,9 @@ final class AccountOperationExecutor {
     }
 
     /// A MOVE RETIRED WITH NO PROVIDER RESULT PUTS ITS ROWS BACK (ios#1931):
-    /// the retry limit, a single not-found and the release boundary. The
+    /// the retry limit, a single not-found and the release boundary; a move
+    /// the server refused (`copiedNothing`) puts them back the same way, in
+    /// `commitFullRetirement`. The
     /// optimistic move left each row in the destination under its SOURCE key,
     /// and on IMAP no listing can repair that: the source's orphan reclaim
     /// refuses a row in another folder, and the destination never judges a UID
@@ -492,27 +499,39 @@ final class AccountOperationExecutor {
     /// real copy.
     @discardableResult
     nonisolated static func retireMoveWithoutResult(_ op: PendingOperation, db: Database) throws -> Bool {
-        var rows: [MessageHeader] = []
-        if op.type == .move, let epoch = op.observedUidValidity,
-           let destinationPath = op.destinationPath, destinationPath != op.folderPath,
-           let source = try Folder.fetchOne(
-               db, key: MessageIdentity.folderId(accountId: op.accountId, folderPath: op.folderPath)),
-           source.lastKnownUidValidity == epoch, source.uidValidityResetPendingAt == nil {
-            let ids = op.messageIds.map {
-                MessageIdentity.headerId(accountId: op.accountId, folderPath: op.folderPath, messageId: $0)
-            }
-            rows = try MessageHeader
-                .filter(ids.contains(Column("id")))
-                .fetchAll(db)
-                .filter { $0.folderPath == destinationPath }
-        }
+        let rows = try rowsToPutBack(op, db: db)
         let deleted = try deleteRetiringOperation(op, db: db)
-        if !rows.isEmpty {
-            _ = try AccountManager.putBackRows(
-                rows, accountId: op.accountId, to: op.folderPath,
-                observedUidValidity: op.observedUidValidity, db: db)
-        }
+        try putBack(rows, of: op, db: db)
         return deleted
+    }
+
+    /// The rows a move that moved nothing puts back: its members still in the
+    /// destination under their source key, read BEFORE the retirement, only
+    /// while the source folder's UIDVALIDITY equals the one the move recorded
+    /// and no reset is pending (see `retireMoveWithoutResult`). A member the
+    /// user has since moved elsewhere is not in the destination, so a newer
+    /// move is never undone.
+    nonisolated static func rowsToPutBack(_ op: PendingOperation, db: Database) throws -> [MessageHeader] {
+        guard op.type == .move, let epoch = op.observedUidValidity,
+              let destinationPath = op.destinationPath, destinationPath != op.folderPath,
+              let source = try Folder.fetchOne(
+                  db, key: MessageIdentity.folderId(accountId: op.accountId, folderPath: op.folderPath)),
+              source.lastKnownUidValidity == epoch, source.uidValidityResetPendingAt == nil
+        else { return [] }
+        let ids = op.messageIds.map {
+            MessageIdentity.headerId(accountId: op.accountId, folderPath: op.folderPath, messageId: $0)
+        }
+        return try MessageHeader
+            .filter(ids.contains(Column("id")))
+            .fetchAll(db)
+            .filter { $0.folderPath == destinationPath }
+    }
+
+    private nonisolated static func putBack(_ rows: [MessageHeader], of op: PendingOperation, db: Database) throws {
+        guard !rows.isEmpty else { return }
+        _ = try AccountManager.putBackRows(
+            rows, accountId: op.accountId, to: op.folderPath,
+            observedUidValidity: op.observedUidValidity, db: db)
     }
 
     nonisolated static func commitFullRetirement(
@@ -520,6 +539,12 @@ final class AccountOperationExecutor {
     ) throws -> MoveFinishResult {
         let accountScopedIds = try AccountOperationExecutor
             .accountScopedIdAccountIds(db).contains(op.accountId)
+        // A refused move (`copiedNothing`: the server answered INSTEAD of
+        // moving, never-drop exit 2) left the message in the source, so its
+        // rows go back there exactly as a move retired with no result
+        // (ios#1931). Only IMAP sets `copiedNothing`, and always for every
+        // member, so the partial retirement never sees it.
+        let unmoved = executed.copiedNothing ? try rowsToPutBack(op, db: db) : []
         let result = try MessageHeaderRekey.finishMove(
             op,
             destinations: executed.provenDestinations,
@@ -529,6 +554,7 @@ final class AccountOperationExecutor {
             db: db)
         MessageHeaderRekey.publishAddressHandoffsAfterCommit(result.applied, in: db)
         _ = try PendingOperation.deleteOne(db, key: op.id)
+        try putBack(unmoved, of: op, db: db)
         return result
     }
 
@@ -795,6 +821,10 @@ final class AccountOperationExecutor {
                 confirmedGoneMembers: executed.confirmedGoneMembers,
                 reconcileMoveSource: executed.reconcileMoveSource,
                 context: context, using: manager)
+            // A refused move moved nothing: release the rows its gesture hid.
+            if executed.copiedNothing {
+                await AccountManager.announceMovesRefused(AccountManager.movedHeaderIds(of: currentOp))
+            }
             return .completed
         } catch {
             // T2.7 checkpoint B refusal is typed and precedes the generic

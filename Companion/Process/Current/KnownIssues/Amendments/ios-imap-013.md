@@ -1,3 +1,14 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amended after this fragment was pinned.** The pinned body below is unchanged. Where the text below and these notes differ, these notes are current.
+
+
+**2026-12-20 correction (ios#1931):** "the next sync of the source folder reclaims the local row" is false on IMAP:
+the source's orphan reclaim refuses a row that sits in another folder, so the refused move's row stayed in the
+destination under its source key. The retirement now puts the row back in the source
+(`AccountOperationExecutor.commitFullRetirement` on `copiedNothing`, the same put-back as a move retired with no
+provider result) while the source's UIDVALIDITY equals the one the move recorded and no reset is pending.
+
+<!-- COMPANION-CURRENT-NOTE-END -->
 # IOS-IMAP-013
 
 > **Post-freeze amendment to a BASE-register record.** Added 2026-09-04 (GitHub #115) through the
