@@ -2566,7 +2566,8 @@ final class InboxViewModel {
         let nativeMatches = drafts.filter { draft in
             switch runtimeKind {
             case .gmail:
-                // SUBTRACT — no persisted contained-MESSAGE carrier on Draft.
+                // SUBTRACT — local ownership is not proved from the row's
+                // `serverDraftMessageId` here (it can lag another app's edit).
                 // The exact contained address still authorizes the provider
                 // delete, but local ownership remains unproven and is preserved.
                 return false
@@ -2997,6 +2998,23 @@ final class InboxViewModel {
         }
         // No rebuildDisplayGroups() needed — expandedThreads is observed by SwiftUI
         // and the view reads it directly to show/hide children.
+    }
+
+    /// A tag tap's archive or delete of one row, before its move: the read the tap asks for
+    /// first, then, for the header row of an expanded thread, the row leaves its thread. Read
+    /// first: `toggleRead` acts only on a row still in `loadedMessages`, which the eviction
+    /// removes. `evict` wraps the eviction (the view animates it).
+    func readThenLeaveThread(
+        _ messageId: String,
+        markRead: Bool,
+        collapseThread groupId: String?,
+        stamp: UInt64,
+        evict: (() -> Void) -> Void = { $0() }
+    ) {
+        if markRead { toggleRead(messageId, stamp: stamp) }
+        if let groupId {
+            evict { evictAndRebuild(messageId, collapseThread: groupId) }
+        }
     }
 
     /// Remove a message from the loaded list, collapse its thread, and rebuild groups.

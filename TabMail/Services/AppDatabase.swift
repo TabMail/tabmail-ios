@@ -192,9 +192,7 @@ final class AppDatabase: Sendable {
     /// Caller MUST retain the returned observer; GRDB holds it weakly at
     /// `.observerLifetime`.
     private static func makeInboxNotificationObserver(on pool: DatabasePool) -> InboxNotificationObserver {
-        let observer = InboxNotificationObserver(clear: { acct, mid in
-            NSEDataBridge.clearNotification(accountId: acct, messageId: mid)
-        })
+        let observer = InboxNotificationObserver(clear: NSEDataBridge.clearNotifications)
         pool.add(transactionObserver: observer)
         return observer
     }
@@ -4916,6 +4914,20 @@ final class AppDatabase: Sendable {
                 try db.alter(table: table) { t in
                     t.add(column: "privacyValues", .text)
                 }
+            }
+        }
+
+        // v122: `Draft.serverDraftMessageId`, the Gmail draft copy's message id, which
+        // keys its Drafts entry (ios#1094). NULLABLE and NO BACKFILL: a draft uploaded
+        // before it gets the id at its next upload or reload before open; until then a save adds one entry
+        // beside the old one, as before, which the next Drafts sync removes. No index:
+        // read only from a row already fetched by its key. `ADD COLUMN` with no
+        // default rewrites no row.
+        migrator.registerTimedMigration(
+            "v122_addDraftServerDraftMessageId", foreignKeyChecks: .immediate
+        ) { db in
+            try db.alter(table: "draft") { t in
+                t.add(column: "serverDraftMessageId", .text)
             }
         }
     }

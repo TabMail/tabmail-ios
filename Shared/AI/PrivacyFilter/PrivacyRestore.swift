@@ -19,7 +19,8 @@ struct PrivacyRestore {
     struct Carried {
         let placeholders: [PrivacyPlaceholder]
         let issuedIds: Set<String>
-        fileprivate let originals: [PrivacyPlaceholder: String]
+        /// Each carried placeholder's original (a typed line's stored form reads them too, `PromptTypedLine`).
+        let originals: [PrivacyPlaceholder: String]
 
         /// `placeholders` are the ones the filter wrote into the texts the chain sent. Each has exactly one original in
         /// the context (a new original gets an id of its own; another spelling of a value reuses its holder's placeholder

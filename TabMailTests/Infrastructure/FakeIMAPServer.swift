@@ -1297,6 +1297,14 @@ final class FakeIMAPServer: @unchecked Sendable {
         return true
     }
 
+    /// How many sessions are in IDLE now: their `+ idling` is sent and no DONE
+    /// or server end has followed. Wait on this, not on the logged IDLE
+    /// command, before `endIdleSessionsFromServer()` or `notifyIdleSessions(_:)`:
+    /// the command is logged before the session is marked idling.
+    func idlingSessionCount() -> Int {
+        withState { $0.idlingFds.count }
+    }
+
     /// Sends one untagged response (`* 2 EXISTS`, `* VANISHED 1`) to every
     /// session in IDLE, as a server reports a change to the selected mailbox
     /// during IDLE (RFC 2177). The mailbox itself is changed separately
@@ -2502,8 +2510,14 @@ final class FakeIMAPServer: @unchecked Sendable {
                 }
 
                 if command == "IDLE" {
-                    withState { _ = $0.idlingFds.insert(fd) }
+                    // Idling only once the continuation is on the wire: a test
+                    // that waits for `idlingSessionCount()` and then ends or
+                    // notifies the session always reaches a session in IDLE, and
+                    // the client reads `+ idling` before any BYE or untagged line.
+                    // (Marked before the send, a test that waited for the logged
+                    // IDLE command could end nothing: ios#1368.)
                     sendLine(fd: fd, "+ idling\r\n")
+                    withState { _ = $0.idlingFds.insert(fd) }
                     idleTag = tag
                     continue
                 }

@@ -2540,7 +2540,7 @@ struct ComposeView: View {
             guard let d else { return "nil" }
             return "+\(d.adds.recipients.count)/-\(d.removes.count)\(d.clearsField ? "*" : "")"
         }
-        BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: subject=\(newSubject?.prefix(40) ?? "nil") bodyLen=\(newBody?.count ?? 0) to=\(desc(toDelta)) cc=\(desc(ccDelta)) bcc=\(desc(bccDelta))")
+        BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: subjectLen=\((newSubject?.count).map(String.init) ?? "nil") bodyLen=\(newBody?.count ?? 0) to=\(desc(toDelta)) cc=\(desc(ccDelta)) bcc=\(desc(bccDelta))")
         // Hidden at once: the new text never shows before its dissolve.
         isApplyingEdit = true
         setRecipients(recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta))
@@ -2556,7 +2556,7 @@ struct ComposeView: View {
             recipients: recipients.pendingCommitted, subject: newSubject ?? subject,
             accountId: selectedAccount?.id, accounts: navigationStore.accounts)
         if let s = newSubject {
-            BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: updating subject to '\(s.prefix(40))'")
+            BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: updating subject (len=\(s.count))")
             subject = s
         }
         if let b = newBody {
@@ -2996,7 +2996,7 @@ struct ComposeView: View {
             let epoch = observed ?? UUID().uuidString
             admissionCursor = ComposeGenerationCursor(
                 newEpoch: epoch, initialExpectedPredecessor: observed)
-            BackgroundSyncLogger.logDebug("[ComposeView] Found draft: subject=\(draft.subject.prefix(40)) editHistory=\(draft.editHistoryJSON?.prefix(40) ?? "nil")")
+            BackgroundSyncLogger.logDebug("[ComposeView] Found draft: subjectLen=\(draft.subject.count) editHistoryLen=\((draft.editHistoryJSON?.count).map(String.init) ?? "nil")")
             // Restore draft state
             subject = draft.subject
             messageBody = draft.body
@@ -3119,7 +3119,7 @@ struct ComposeView: View {
                 BackgroundSyncLogger.logDebug("[ComposeView] ⚠ T5.8: reply target for draftId=\(draftId) could not be identity-confirmed — quote OMITTED and SEND BLOCKED (authored body untouched; save/discard unaffected)")
             }
 
-            BackgroundSyncLogger.logDebug("[ComposeView] Loaded draft: id=\(draftId) subject=\(subject.prefix(40))")
+            BackgroundSyncLogger.logDebug("[ComposeView] Loaded draft: id=\(draftId) subjectLen=\(subject.count)")
             snapshotInitialState()
             addAttachmentPick()
             return
@@ -4087,6 +4087,7 @@ struct ComposeView: View {
             // typed `.imap(folder, uidValidity, uid)` address, per ADR-IOS-068/D4.)
             ownedDraft.serverDraftUidValidity = draftRecord?.serverDraftUidValidity
             ownedDraft.serverDraftFolderPath = draftRecord?.serverDraftFolderPath
+            ownedDraft.serverDraftMessageId = draftRecord?.serverDraftMessageId
             // T5.8 — the reply-target ADDRESS stamp must be taken from the SAME
             // source that supplied `replyToId` just above, branch for branch. An
             // independent `snapshot.x ?? draftRecord?.x` coalesce could pair the

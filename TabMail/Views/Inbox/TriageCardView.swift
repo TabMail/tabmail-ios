@@ -30,6 +30,8 @@ struct TriageRowView: View {
     let isSelected: Bool
     /// In Drafts, a subjectless draft reads as `MessageRowView.subjectLine` says, as in the list.
     var isDraftsFolder: Bool = false
+    /// Drafts and Sent: the sender line shows the recipients, as the list rows do (`MessageRowView.senderDisplay`).
+    var showsRecipientInsteadOfSender: Bool = false
     var fadeTop: Bool = false
     var fadeBottom: Bool = false
     var prevTag: ActionTag?
@@ -76,7 +78,8 @@ struct TriageRowView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     // Top row: sender + date
                     HStack {
-                        Text(message.from)
+                        Text(MessageRowView.senderDisplay(from: message.from, to: message.to,
+                                                          showsRecipient: showsRecipientInsteadOfSender))
                             .font(.subheadline)
                             .fontWeight(.medium)
                             .foregroundStyle(Theme.textUnread)

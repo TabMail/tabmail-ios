@@ -1,3 +1,13 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Current routing note (2026-12-20, #1094):** where the body below says Gmail "still gets a
+> placeholder (#1094)", that is fixed. The row records the Gmail copy's message id in
+> `Draft.serverDraftMessageId` (migration v122; written at push completion, adoption and a reload
+> before open; nil for other providers), and both the admission and the push completion's move build
+> the Gmail key from it. Two cases still get one placeholder at the next save, which the next Drafts
+> sync removes: a Gmail draft uploaded before v122 and not reopened since, and a locally edited draft
+> another app also changed (a dirty row is not reloaded; last save wins).
+<!-- COMPANION-CURRENT-NOTE-END -->
+
 
 ## ADR-IOS-065: Undo-Send close decision — restore the shipped prompt without rotating the epoch
 

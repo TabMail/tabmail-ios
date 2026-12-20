@@ -343,8 +343,8 @@ same AI result, kept as long as the email itself is shown.
    (`toolbarVisibility(.hidden)`): the chat already names the conversation. At rest the card shows
    the email's full header (sender, To, tag, subject); once the email's subject scrolls up out of
    the list (`FocusedCardSubjectBottomKey`, the focused card's subject bottom read in window space,
-   compared with the list's visible top `cardListTop`, the list's window minY plus its top safe
-   area), a one-line sender and time bar (`ChatCardCollapsedHeader`) pins at the card's top and the body
+   compared with the list's visible top `cardListTop`, the list's window minY: the list's frame
+   already starts below any bar, so its top safe area is not added again, ios#1793), a one-line sender and time bar (`ChatCardCollapsedHeader`) pins at the card's top and the body
    scrolls under it. The grabber, the swipe down and sideways close and the bottom bar are kept;
    the detail with the chat view off keeps its subject bar and never collapses.
    The card keeps its one 0.85 fraction detent. Lesson (the first build collapsed the header only when the subject reached the
@@ -908,8 +908,9 @@ same AI result, kept as long as the email itself is shown.
    log either (debug logging keeps it), following the rule that diagnostic logging is debug-gated.
    **Amended 2026-12-19:** debug logging no longer keeps the words either. `logChatError` adds
    only their length (`User message: len=N`), because debug logs carry names, ids, operations and
-   lengths, never user or model text, in the AI services and tools, search and the providers
-   (`DebugLogsNoUserTextFenceTests`); the chat view's own lines are a follow-up. A resumed turn
+   lengths, never user or model text, in the AI services and tools, search, the providers and the
+   views, the chat view's and the email render scripts' log lines included
+   (`DebugLogsNoUserTextFenceTests`). A resumed turn
    logs no user message at all.
    **The Sending bubble is read from the outbox (rebuild, 2026-11-09):** every outbox row whose
    In-Reply-To is the Message-ID of an email in the chat, from any account, and whose own email is

@@ -966,6 +966,12 @@ extension AccountManager {
         await markReadBeforeRoleMove(fresh, enabled: true)
     }
 
+    /// The emails among `messages` whose banners a read clears: inbox rows only. A banner names an inbox email, and an
+    /// IMAP message id is a per-folder UID, so a row read in another folder could name another email's banner (#1453).
+    static func notifiedInboxEmails(_ messages: [MessageHeader]) -> [NotifiedEmail] {
+        messages.filter(\.isInInbox).map { NotifiedEmail(accountId: $0.accountId, messageId: $0.messageId) }
+    }
+
     func markRead(_ messages: [MessageHeader]) async {
         await ensureDurable(messages)
 
@@ -1001,9 +1007,7 @@ extension AccountManager {
             affectedFolderIds = []
         }
         // Clear delivered notifications for messages the user just read
-        for msg in messages {
-            NSEDataBridge.clearNotification(accountId: msg.accountId, messageId: msg.messageId)
-        }
+        NSEDataBridge.clearNotifications(Self.notifiedInboxEmails(messages))
         // Post immediately from actor for responsive sidebar badges, then async recount for accuracy
         Task { @MainActor in
             NotificationCenter.default.post(name: .unreadCountsDidChange, object: nil)
@@ -2657,12 +2661,11 @@ extension AccountManager {
         let bcc = RecipientEntry(draft.bccArray).headerText
 
         // A draft already uploaded has its Drafts entry under the server copy's
-        // own key once the push completes (`DraftStore.applyPushCompletion`), the
+        // own key once the push completes (`DraftStore.applyPushCompletion`): the
         // exact provider-native header id `queueDraftDelete` also derives from
-        // `serverDraftId`. Update that entry rather than adding a placeholder
-        // beside it. Where the row's id does not name the moved entry (Gmail, whose
-        // entry is keyed by the contained message id), nothing matches and the
-        // placeholder is used as before. The stored address is reused only when
+        // `serverDraftId`, except on Gmail, whose entry is keyed by the copy's
+        // message id (`serverDraftMessageId`). Update that entry rather than adding
+        // a placeholder beside it. The stored address is reused only when
         // it is proved to name this folder's copy (mailbox and UIDVALIDITY on
         // IMAP); otherwise the draft's own placeholder is used and any header
         // under that UID, which may now be another message, is left untouched.
@@ -2766,10 +2769,11 @@ extension AccountManager {
 
     /// The header id of the server copy a draft row records, only when the row's
     /// stored address is proved to belong to this Drafts folder by
-    /// `validatedDraftAddress`, the check draft deletion uses. A row carrying an
-    /// IMAP address (mailbox and UIDVALIDITY), or any row in a folder that has a
-    /// UIDVALIDITY, is checked as an IMAP address; a row without one is checked
-    /// by its id alone. `nil` when ownership cannot be proved.
+    /// `validatedDraftAddress`, the check draft deletion uses. A Gmail row is
+    /// checked by its copy's message id (`serverDraftMessageId`), which keys its
+    /// entry. A row carrying an IMAP address (mailbox and UIDVALIDITY), or any row
+    /// in a folder that has a UIDVALIDITY, is checked as an IMAP address; a row
+    /// without one is checked by its id alone. `nil` when ownership cannot be proved.
     static func provedServerDraftHeaderId(
         for draft: Draft,
         accountId: String,
@@ -2779,7 +2783,10 @@ extension AccountManager {
         guard let serverId = draft.serverDraftId, !serverId.isEmpty else { return nil }
         let folder = try Folder.fetchOne(db, key: "\(accountId):\(folderPath)")
         let identity: DraftDeleteIdentity
-        if draft.serverDraftFolderPath != nil || draft.serverDraftUidValidity != nil
+        if let messageId = draft.serverDraftMessageId {
+            // Gmail: the entry is keyed by the copy's message id.
+            identity = .gmailContainedMessage(messageId: messageId)
+        } else if draft.serverDraftFolderPath != nil || draft.serverDraftUidValidity != nil
             || folder?.lastKnownUidValidity != nil {
             guard let addressFolder = draft.serverDraftFolderPath,
                   let epoch = draft.serverDraftUidValidity,
