@@ -18,6 +18,8 @@ import SwiftUI
 struct APIKeysView: View {
     @State private var demoStore = DemoModeStore.shared
     @State private var catalog: BYOKModelCatalog?
+    /// The provider rejected the key of the current bundle, so automatic AI is held (`AIRequestLimits`).
+    @State private var keyRejected = false
 
     var body: some View {
         Form {
@@ -35,6 +37,14 @@ struct APIKeysView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if keyRejected {
+                    Section {
+                        Text("Your API key was rejected by its provider. Automatic AI is paused until you change the key or the model, or fix it with the provider and come back here.")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+
                 // Driven by BYOKProviderInfo.allProviders so this list cannot drift from the one
                 // AppDataWiper uses to DELETE keys. Order is the declaration order.
                 ForEach(BYOKProviderInfo.allProviders, id: \.self) { provider in
@@ -46,6 +56,19 @@ struct APIKeysView: View {
         .navigationBarTitleDisplayMode(.inline)
         .dismissKeyboardOnTap()
         .task { await loadCatalogIfNeeded() }
+        .onAppear { readKeyRejected() }
+        // Leaving the screen lets a held key go and finds the queue's jobs again (ios#1969): a re-saved key, a new one,
+        // or a fix made at the provider. Not on each keystroke, which would send the backlog with every partial key.
+        .onDisappear {
+            AIRequestLimits.shared.clearBYOKRejections()
+            Task { await ActiveAIQueue.shared.repopulateFromDatabase() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .byokKeyChanged)) { _ in readKeyRejected() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in readKeyRejected() }
+    }
+
+    private func readKeyRejected() {
+        keyRejected = AIRequestLimits.shared.isRejected(AIService.shared.byokBundle)
     }
 
     private func loadCatalogIfNeeded() async {
