@@ -374,8 +374,10 @@ struct DebugLogsNoUserTextFenceTests {
 
     /// The bindings of a source, in order: where each is, its name, its value
     /// with the quoted strings blanked.
-    /// `list.push(value)`: the list then holds what was pushed.
-    static let jsPush = try! NSRegularExpression(pattern: #"\b([A-Za-z_$][\w$]*)\.push\(([^\n]+)"#)
+    /// `list.push(value)`: the list then holds what was pushed. The value runs
+    /// to the `);` that ends the push, across lines (an object literal pushed
+    /// over several lines, as the blank-space audit does), at most 800 characters.
+    static let jsPush = try! NSRegularExpression(pattern: #"\b([A-Za-z_$][\w$]*)\.push\(([\s\S]{1,800}?)\)\s*;"#)
 
     /// `function name(a, b)`: its parameters shadow any earlier binding of their names.
     static let jsParameters = try! NSRegularExpression(pattern: #"\bfunction\b[^(]*\(([^)]*)\)"#)
@@ -538,6 +540,7 @@ struct DebugLogsNoUserTextFenceTests {
         "log('skip ' + (img.currentSrc || img.src || '').slice(-48));",
         "var src = img.getAttribute('src') || '';\nll('[X] src=' + src);",
         "var txt = (el.innerText || '').trim();\nbigEmpty.push({tag: el.tagName, txt: JSON.stringify(txt)});\nvar e = bigEmpty[0];\n_log('[X] EMPTY ' + e.tag + ' text=' + e.txt);",
+        "var txt = (el.innerText || '').trim();\nbigEmpty.push({\n    tag: el.tagName,\n    txt: JSON.stringify(txt)\n});\nvar e = bigEmpty[0];\nwindow.webkit.messageHandlers.consoleLog.postMessage(\n    '[X] EMPTY <' + e.tag + '> text=' + e.txt\n);",
         "var src = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.href:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');\nll('[X] src=' + src);",
         "gl('[X] ' + JSON.stringify(t));",
         "il('[X] ' + el.innerText);",
