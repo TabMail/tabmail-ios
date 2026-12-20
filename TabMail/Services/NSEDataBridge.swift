@@ -3074,9 +3074,8 @@ enum NSEDataBridge {
 
     // MARK: - Clear Notification on Read
 
-    /// Remove the notification for a message from Notification Center.
-    /// Call when user reads a message in the app.
-    /// Removes the delivered notifications for `emails`: the app's own, by `EmailNotificationBuilder.identifier`, at
+    /// Called when the user reads emails (`AccountManager.markRead`) and when rows leave the inbox
+    /// (`InboxNotificationObserver`). Removes the delivered notifications for `emails`: the app's own, by `EmailNotificationBuilder.identifier`, at
     /// once; then every email banner that names one of them by content, which is how a banner the notification
     /// extension delivered is found (it keeps the push's system identifier, #1453).
     static func clearNotifications(_ emails: [NotifiedEmail]) {

@@ -29,14 +29,14 @@ misses extension-delivered banners.
 
 **Read and leave-the-inbox clears match by content too (#1453).** `NSEDataBridge.clearNotifications`, which
 both `InboxNotificationObserver` (once per commit, with every row that left the inbox) and
-`AccountManager.markRead` call, removes by the app identifier at once (the app's own banners, and reply
-nudges, which carry `hash` and so are never matched by content), then runs
+`AccountManager.markRead` call, removes by the app identifier at once (the app's own banners), then runs
 `NotificationCleanupService.removeEmailBanners(naming:)`: every delivered email banner whose `userInfo`
 names one of the emails (`accountId` and `messageId`, `DeliveredNotificationSnapshot.email`). A read names
 its inbox rows only (`AccountManager.notifiedInboxEmails`): an IMAP message id is a per-folder UID, so a row
-read in another folder could name an unrelated inbox email's banner. Still by identifier only: the
-UIDVALIDITY purge clear (#1996) and the app's replacement of the extension's banner when it posts an
-important email's banner (#1997).
+read in another folder could name an unrelated inbox email's banner. Reply nudges carry `hash`, so the content
+match never removes them. Still by identifier only: the UIDVALIDITY purge clear (#1996), the clear after the
+extension's inbox removals are merged (`NSEDataBridge.mergeInboxRemovals`), and the app's replacement of the
+extension's banner when it posts an important email's banner (#1997).
 
 **The observer starts empty.** `InboxNotificationObserver` no longer seeds its rowid map with a whole-inbox
 read inside the launch write (the removed `seed(_:)`, `SELECT rowid, accountId, messageId FROM messageHeader

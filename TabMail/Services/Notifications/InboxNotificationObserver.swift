@@ -6,8 +6,10 @@ import Foundation
 import GRDB
 
 /// Watches `messageHeader` for rows that leave the inbox (`isInInbox` flips
-/// `true → false`, or a previously-inbox row is deleted) and clears the
-/// associated `email-{accountId}-{messageId}` notification.
+/// `true → false`, or a previously-inbox row is deleted) and clears their
+/// notifications through `clear` (`NSEDataBridge.clearNotifications`: by the
+/// `email-{accountId}-{messageId}` identifier, then every email banner naming
+/// the email by content, #1453), once per commit.
 ///
 /// Complements the time-based `NotificationCleanupService`
 /// (`Shared/Notifications/NotificationCleanupService.swift`) — that service
