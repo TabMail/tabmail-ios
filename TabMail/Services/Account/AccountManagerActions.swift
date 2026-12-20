@@ -1089,7 +1089,7 @@ extension AccountManager {
     nonisolated static func putBackRows(
         _ rows: [MessageHeader], accountId: String, to targetPath: String,
         observedUidValidity: Int?, extraAssignments: [ColumnAssignment] = [],
-        db: Database
+        refillingInboxAICache: Bool = true, db: Database
     ) throws -> (from: String, to: String) {
         let fromFolderId = rows.first?.folderId ?? ""
         let toFolderId = MessageIdentity.folderId(accountId: accountId, folderPath: targetPath)
@@ -1108,7 +1108,7 @@ extension AccountManager {
         try Self.restoreInboxAICacheAfterOptimisticMove(
             headerIds: ids, accountId: accountId,
             destinationPath: targetPath,
-            destinationIsInbox: toIsInbox, db: db)
+            destinationIsInbox: toIsInbox && refillingInboxAICache, db: db)
         if unreadMoving > 0 {
             try db.execute(
                 sql: "UPDATE folder SET unreadCount = MAX(0, unreadCount - ?) WHERE id = ?",

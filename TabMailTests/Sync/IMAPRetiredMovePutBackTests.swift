@@ -101,6 +101,52 @@ struct IMAPRetiredMovePutBackTests {
         }
     }
 
+    /// The release boundary runs inside the database open, so a put-back there never depends on the filter config: a
+    /// move back into INBOX whose email has an AI-cache entry opens the database even when the config cannot load. The
+    /// row is back in INBOX with no refill in the open (the AI queue computes its results again), and the cache entry
+    /// stays. The gesture's put-back keeps its refill (`retryLimitIsPutBack`).
+    @Test("Release boundary: a move back into INBOX with an AI-cache entry opens the database when the filter config cannot load")
+    @MainActor
+    func boundaryPutBackNeedsNoFilterConfig() async throws {
+        try await W.withWorld("putback-boundary-no-config", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { w in
+            let accountId = w.accountId
+            let seeded = try w.seeded()
+            let cacheKey = try #require(MessageAICache.cacheKey(
+                accountId: accountId, folderPath: "INBOX", rfc822MessageId: seeded.rfc822MessageId))
+            try await w.pool.write { db in
+                var cache = MessageAICache(key: cacheKey, rfc822MessageId: seeded.rfc822MessageId ?? "")
+                cache.summaryBlurb = "cached summary"
+                try cache.insert(db)
+            }
+            try await Self.admitMoveWithoutDraining(w)
+            let pool = w.pool
+            let release = ReleaseBoundaryRecheckTests.nextRelease()
+            let (refillThrew, crossed) = try StoredPatternsLoad.$failure.withValue(.invalidConfig("test: the config cannot load")) {
+                // Non-vacuity: in this task, on this write path, the cache refill itself throws.
+                let refillThrew = try pool.write { db -> Bool in
+                    var header = try #require(try MessageHeader.fetchOne(db, key: seeded.id))
+                    do {
+                        try MessageAICache.restoreIfCached(into: &header, accountId: accountId, folderPath: "INBOX", db: db)
+                        return false
+                    } catch {
+                        return true
+                    }
+                }
+                return (refillThrew, try AppDatabase.retirePreviousReleaseActionQueue(on: pool, currentRelease: release))
+            }
+            #expect(refillThrew, "setup: under the failing config the AI-cache refill throws")
+            #expect(crossed, "the boundary ran")
+            await AccountManager.shared.registerProviderForTesting(accountId: accountId, provider: w.provider)
+            try Self.expectPutBackByTheBoundary(w)
+            let back = try w.seeded()
+            #expect(back.isInInbox, "the row is an Inbox row again")
+            #expect(back.summaryBlurb == nil, "no AI-cache refill in the open")
+            let cached = try await w.pool.read { db in try MessageAICache.fetchOne(db, key: cacheKey) }
+            #expect(cached?.summaryBlurb == "cached summary", "the cache entry stays")
+        }
+    }
+
     @Test("Release boundary: a move the server DID run before the update (its answer lost) is held once, in the destination, after one listing")
     @MainActor
     func boundaryInFlightMoveTheServerRan() async throws {
