@@ -153,7 +153,9 @@ struct ChatReplyFieldRuntimeTests {
             host.signedIn = true
             try await Self.settle()
             let labels = HostedAccessibility.labels(in: controller.view)
-            #expect(labels.contains(ChatReplyField.writePlaceholder), "control: the signed-in field shows its hint: \(labels.prefix(20))")
+            // VoiceOver reads the empty field's hint as the field's value (its hint label inside is no element).
+            #expect(HostedAccessibility.spokenElements(under: controller.view).contains { $0.accessibilityValue == ChatReplyField.writePlaceholder },
+                    "control: the signed-in field shows its hint: \(labels.prefix(20))")
             #expect(!labels.contains { $0.hasPrefix("alt: ") || $0.hasPrefix("Or reply: ") }, "the field draws no line of its own: \(labels.prefix(20))")
             #expect(Self.fieldTexts(controller.view).allSatisfy { $0.isEmpty }, "control: the field starts empty")
             host.alternativeTap = ChatAlternativeTap(reply: alternative)

@@ -89,9 +89,47 @@ enum HostedAccessibility {
         return found
     }
 
-    /// The accessibility labels under `view`.
+    /// The labels VoiceOver can read under `view`: the label of each element `spokenElements(under:)` finds.
+    /// A view that is not an accessibility element is never read, even when it has a label: a system image view
+    /// inside the chat carried the text of an old picture of the screen ("Sending ·, Summarizing" after the bubble
+    /// said "Sent"), and reading it made the chat tests fail in some builds only.
     static func labels(in view: UIView) -> [String] {
-        elements(under: view).compactMap { $0.accessibilityLabel }.filter { !$0.isEmpty }
+        spokenElements(under: view).compactMap { $0.accessibilityLabel }.filter { !$0.isEmpty }
+    }
+
+    /// The accessibility elements VoiceOver traverses under `root`, depth first, by its rules:
+    /// - an accessibility element is read, and VoiceOver does not go into it;
+    /// - a container's children are its accessibility elements when it lists any, else its subviews;
+    /// - a subtree is skipped when it sets `accessibilityElementsHidden`, or its view is hidden or fully
+    ///   transparent (alpha under 0.01, the cut-off UIKit's hit testing also uses);
+    /// - a visible subview that sets `accessibilityViewIsModal` hides its siblings (the last such one wins).
+    static func spokenElements(under root: NSObject) -> [NSObject] {
+        var found: [NSObject] = []
+        var seen = Swift.Set<ObjectIdentifier>()
+        func skipped(_ element: NSObject) -> Bool {
+            if element.accessibilityElementsHidden { return true }
+            guard let view = element as? UIView else { return false }
+            return view.isHidden || view.alpha < 0.01
+        }
+        func walk(_ element: NSObject, depth: Int) {
+            guard depth < 60, seen.insert(ObjectIdentifier(element)).inserted, !skipped(element) else { return }
+            if element.isAccessibilityElement {
+                found.append(element)
+                return
+            }
+            var children = (element.accessibilityElements as? [NSObject]) ?? []
+            let count = element.accessibilityElementCount()
+            if children.isEmpty, count != NSNotFound, count > 0 {
+                children = (0..<count).compactMap { element.accessibilityElement(at: $0) as? NSObject }
+            }
+            if children.isEmpty, let view = element as? UIView {
+                let modal = view.subviews.last { $0.accessibilityViewIsModal && !skipped($0) }
+                children = modal.map { [$0] } ?? view.subviews
+            }
+            for child in children { walk(child, depth: depth + 1) }
+        }
+        walk(root, depth: 0)
+        return found
     }
 
     /// An element's identifier. SwiftUI's elements answer `accessibilityIdentifier` without
