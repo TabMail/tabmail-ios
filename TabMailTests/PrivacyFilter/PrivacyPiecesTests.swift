@@ -159,6 +159,46 @@ struct PrivacyPiecesTests {
         }
     }
 
+    /// A stored text's values are known to a cut by its entries, not only by its cues: a value it holds with no cue
+    /// (an answer "It is [CODE_…]."), standing bare in a cut text, is kept whole, wherever the limit falls, on a context
+    /// that has never seen it, exactly as when a text in the call cues it. The stored text is a part of its own, a piece
+    /// of another part, or an excerpt of stored AI text.
+    @Test func aStoredTextsValueIsKeptWholeWithOrWithoutItsCue() throws {
+        let (config, filter) = try PrivacyCutTests.engine()
+        let value = "482193"
+        let id = PrivacyEncodedInputTests.id("CODE", value)
+        let values = PrivacyValues([PrivacyValue(kind: "CODE", id: id, value: value)])
+        let fragments = (0...(value.count - 3)).map { String(Array(value)[$0..<($0 + 3)]) }
+        let cutText = "Reminder 482193 tail. More text follows here."
+        let cue = "Your verification code is 482193."
+        var compared = 0
+        for stored in ["It is [CODE_\(id)].", "Your verification code is [CODE_\(id)]."] {
+            let holders: [(String, PrivacyRequestFilter.Part)] = [
+                ("a part", .encoded(PrivacyEncodedText(text: stored, values: values))),
+                ("a piece", .pieces([.encoded(PrivacyEncodedText(text: stored, values: values))])),
+                ("an excerpt", .pieces([.excerpt("\u{1}Memory\u{2} note. \(stored)", sources: ["Memory note. \(stored)"],
+                                                 marks: PrivacyExcerptTests.marks, withheld: "", values: values)])),
+            ]
+            for (holding, holder) in holders {
+                for keepingEnd in [false, true] {
+                    for limit in 0...cutText.utf16.count {
+                        let cutPart = PrivacyRequestFilter.Part.pieces([.cut(cutText, limit: limit, keepingEnd: keepingEnd)])
+                        let label = "\(stored) as \(holding), limit \(limit) keepingEnd \(keepingEnd)"
+                        let result = try filter.filter(parts: [holder, cutPart], context: PrivacyFilterContext(config: config))
+                        var rest = try #require(result.filtered.texts.last)
+                        for placeholder in result.filtered.written { rest = rest.replacingOccurrences(of: placeholder.text, with: "\u{0}") }
+                        #expect(fragments.allSatisfy { !rest.contains($0) }, "\(label): \(rest)")
+                        // The cut kept is the one made when a text in the call cues the value.
+                        let cued = try filter.filter(parts: [.text(cue), cutPart], context: PrivacyFilterContext(config: config))
+                        #expect(result.cuts.last == cued.cuts.first, "\(label)")
+                        compared += 1
+                    }
+                }
+            }
+        }
+        #expect(compared == 2 * 3 * 2 * (cutText.utf16.count + 1))
+    }
+
     /// A search page whose sources hold nearly the context's bound in links is cut, aligned and filtered, twice with
     /// different links: the dry run reads the sources on a copy it keeps nothing of, and the context keeps only what
     /// each page sends, so the second page fits as the first did.
