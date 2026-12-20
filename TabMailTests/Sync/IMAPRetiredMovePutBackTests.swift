@@ -409,6 +409,27 @@ struct IMAPRetiredMovePutBackTests {
         }
     }
 
+    /// A move retired with no provider result outside the release boundary (the drain's exits) refills the email's
+    /// Inbox AI fields from the cache when its rows go back into INBOX.
+    @Test("A move retired with no provider result refills the Inbox AI fields of an email it puts back into INBOX")
+    @MainActor
+    func retiredMovePutBackRefillsInboxAI() async throws {
+        try await W.withWorld("putback-retired-refill", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { w in
+            try await Self.seedInboxAICache(w, try w.seeded())
+            try await Self.admitMoveWithoutDraining(w)
+            #expect(try w.seeded().summaryBlurb == nil, "setup: the move left INBOX, with no Inbox AI fields")
+            let op = try Self.queuedMove(w)
+            try await w.pool.write { db in
+                _ = try AccountOperationExecutor.retireMoveWithoutResult(op, db: db)
+            }
+            let back = try w.seeded()
+            #expect(back.folderPath == "INBOX" && back.isInInbox, "back in INBOX")
+            #expect(back.summaryBlurb == "cached summary", "its Inbox AI fields are back")
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+        }
+    }
+
     /// The boundary itself put the row back, before any listing: the
     /// listing's stuck-row replace would repair it later and hide a boundary
     /// that left it in the destination.
