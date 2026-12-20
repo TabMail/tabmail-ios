@@ -51,7 +51,7 @@ struct StuckRowDateProvidersTests {
             F.gmailSeed("m1", label: "INBOX", daysAgo: 1),
             m2,
             F.gmailSeed("m3", label: "INBOX", daysAgo: 3),
-        ])
+        ], userLabels: ["Label_7": "Receipts"])
         server.servePagedListings(pageSize: F.pageSize)
         let account = try FolderEpochTestFixture.makeAccount(id: accountId, provider: .gmail, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "INBOX", role: .inbox, pool: pool)
@@ -135,7 +135,10 @@ struct StuckRowDateProvidersTests {
             contentKey: ContentKey(rawValue: stuckId), headerId: stuckId, messageId: "m2",
             subject: "stuck m2", from: "Sender", to: "recipient@example.com", cc: "", bcc: "",
             dateMs: Int64(F.daysAgo(2).timeIntervalSince1970 * 1000), folderId: receiptsId)])
-        let engine = await F.registeredEngine(accountId: accountId, provider: server.provider())
+        let provider = server.provider()
+        // The user-label catalog, loaded as the app's folder refresh loads it.
+        _ = try await provider.fetchFolders()
+        let engine = await F.registeredEngine(accountId: accountId, provider: provider)
 
         _ = await engine.runBackfill(account: account, deadline: F.deadline())
 
