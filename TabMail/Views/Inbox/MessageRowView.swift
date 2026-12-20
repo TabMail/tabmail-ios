@@ -54,12 +54,15 @@ struct MessageRowView: View {
     /// - Everywhere else: the message's `from` field.
     private var senderDisplay: String {
         if let list = threadInfo?.senderList { return list }
-        if showsRecipientInsteadOfSender {
-            let to = message.to.trimmingCharacters(in: .whitespaces)
-            if to.isEmpty { return "(No recipient)" }
-            return "To: \(to)"
-        }
-        return message.from
+        return Self.senderDisplay(from: message.from, to: message.to, showsRecipient: showsRecipientInsteadOfSender)
+    }
+
+    /// A row's sender line, for the list and the Triage rows alike: in a user-authored folder (Drafts, Sent) the
+    /// recipients, `To: …` (or `(No recipient)`), since the sender is always the user; elsewhere the sender.
+    static func senderDisplay(from: String, to: String, showsRecipient: Bool) -> String {
+        guard showsRecipient else { return from }
+        let to = to.trimmingCharacters(in: .whitespaces)
+        return to.isEmpty ? "(No recipient)" : "To: \(to)"
     }
 
     static let draftWithoutSubject = "Draft (no subject yet)"

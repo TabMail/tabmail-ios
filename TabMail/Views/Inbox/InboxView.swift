@@ -1556,6 +1556,7 @@ struct InboxView: View {
                 ZStack {
                     TriageRowView(message: snapshot, isSelected: showsSelected(snapshot.id),
                                   isDraftsFolder: isDraftsContext,
+                                  showsRecipientInsteadOfSender: isUserAuthoredFolder,
                                   fadeTop: fadeTop, fadeBottom: fadeBottom,
                                   prevTag: prevTag, nextTag: nextTag,
                                   onStripeAction: { executeTaggedAction(snapshot, stamp: listStamp) },
