@@ -374,12 +374,25 @@ struct DebugLogsNoUserTextFenceTests {
 
     /// The bindings of a source, in order: where each is, its name, its value
     /// with the quoted strings blanked.
+    /// `function name(a, b)`: its parameters shadow any earlier binding of their names.
+    static let jsParameters = try! NSRegularExpression(pattern: #"\bfunction\b[^(]*\(([^)]*)\)"#)
+
+    /// Every binding in `source`, in order. A function parameter counts as a
+    /// binding with no value, so a log helper's own `s` is not read as an
+    /// earlier `var s`.
     static func jsBindings(in source: String) -> [(offset: Int, name: String, value: String, raw: String)] {
         let ns = source as NSString
-        return jsBinding.matches(in: source, range: NSRange(location: 0, length: ns.length)).map {
+        let all = NSRange(location: 0, length: ns.length)
+        let variables = jsBinding.matches(in: source, range: all).map {
             let raw = ns.substring(with: $0.range(at: 2))
             return ($0.range.location, ns.substring(with: $0.range(at: 1)), withoutQuoted(raw), raw)
         }
+        let parameters = jsParameters.matches(in: source, range: all).flatMap { match in
+            ns.substring(with: match.range(at: 1)).split(separator: ",").map {
+                (match.range.location, $0.trimmingCharacters(in: .whitespaces), "", "")
+            }
+        }
+        return (variables + parameters).sorted { $0.0 < $1.0 }
     }
 
     /// Whether `name`, as bound last before `offset`, holds page text: its value
@@ -551,6 +564,7 @@ struct DebugLogsNoUserTextFenceTests {
         "var txt = (el.innerText || '').trim();\n_log('[X] len=' + txt.length);",
         "var txt = (el.innerText || '').trim();\nuse(txt);\nvar txt = (c.innerText || '').length;\n_log('[X] n=' + txt);",
         "function dl(s) { try { window.webkit.messageHandlers.consoleLog.postMessage('[X] ' + s); } catch(_) {} }",
+        "var s = im.getAttribute('data-tmsrc');\nfunction il(s){try{window.webkit.messageHandlers.consoleLog.postMessage('[X] '+s);}catch(_){}}",
         "_log('[X] Line ' + di + ': len=' + dt.length + ' total=' + lines.length);",
         "_log('[X] next len=' + (nextLine || '').length);",
         "var src = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');\nll('[X] src=' + src);",
