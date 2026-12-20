@@ -20,7 +20,10 @@ email returns to Drafts at once, as most mail clients do, so no close prompt is 
 - A draft already uploaded keeps its one Drafts entry: the admission updates the entry under the row's
   server id (the same exact header id `queueDraftDelete` derives) instead of adding a placeholder. This
   also fixes the duplicate on an offline edit-save. Gmail's uploaded entry is keyed by the contained
-  message id, which the row does not store, so Gmail still gets a placeholder (#1094).
+  message id, which the row records in `Draft.serverDraftMessageId` (migration v122, written at push
+  completion and adoption, nil for other providers), and both the admission and the push completion's
+  move build the Gmail key from it (#1094, 2026-12-20). A Gmail draft uploaded before v122 gets one
+  placeholder at its next save, until that upload records the id.
 - The Outbox row's swipe returns the message to Drafts the same way (#1689, 2026-11-29): Cancel Send,
   and the second action (a queued row past its hold, or a failed row), now labelled "Move to Drafts",
   call `AccountManager.cancelOutboxMessageReturningDraftConfirmed`, which shares Undo's write body
