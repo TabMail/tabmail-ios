@@ -318,7 +318,14 @@ struct RetiredMovePutBackFuzzTests {
         try await syncOnce(w)
     }
 
-    /// Quiet: no injected failure left, the queue drained, two listings of each folder.
+    /// Quiet: no injected failure left, the queue drained, three listings of each
+    /// folder, and the backfill walk finished.
+    ///
+    /// The world lists INBOX as UID 88 then the fillers 1...5, an order no server
+    /// sends (sequence numbers follow UIDs), so the INBOX window listing proves
+    /// nothing and only the backfill walk loads the INBOX fillers. The walk runs
+    /// in its own task, so the end check waits for it; without the wait a filler
+    /// the walk had not reached yet read as lost on some timings.
     @MainActor
     static func converge(_ w: W.World) async throws {
         w.server.setSeededLatencyInjection(seed: 1, maxMilliseconds: 1)
@@ -326,6 +333,14 @@ struct RetiredMovePutBackFuzzTests {
             try await w.drain()
             try await listAll(w)
         }
+        let accountId = w.accountId
+        let deadline = Date().addingTimeInterval(60)
+        while await w.engine.headerBackfillTasks[accountId] != nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(await w.engine.headerBackfillTasks[accountId] == nil, "the backfill walk did not finish within 60 s")
+        try await w.drain()
+        try await listAll(w)
     }
 
     /// I1: a pending move's rows sit where the move put it, so nothing put one
