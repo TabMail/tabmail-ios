@@ -42,9 +42,12 @@ extension SyncEngine {
     /// re-created-path guard in `applyFolderList` (`recreatedHoldsRows`) keeps
     /// such a row from being taken into a new folder's numbering.
     ///
-    /// The ids are unique only in their folder here (`idsAreUniqueInAccount:
-    /// false`): a removed Gmail label drops only that label's rows, and the
-    /// message stays under its other labels.
+    /// Each delete is scoped to the vanished folder's `folderId`, so a removed
+    /// Gmail label drops only that label's rows and the message stays under its
+    /// other labels. `idsAreUniqueInAccount: false` only turns off the
+    /// account-wide queued-action shield: a queued action naming the message
+    /// under another label does not keep this folder's row, which the server no
+    /// longer has.
     func purgeVanishedFolders(_ folders: [VanishedFolder], accountId: String) async {
         for folder in folders {
             do {
