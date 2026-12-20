@@ -227,6 +227,8 @@ struct PrivacyBulletEntryWritersTests {
                 "control: without the entry the id names nothing")
         #expect(ActionPatchApplier.applyActionPatch(content: plain, patchText: "ADD\ndelete\nGate code [CODE_k3m9q2x7wd]", values: values) == plain,
                 "a duplicate ADD by id adds nothing")
+        #expect(ActionPatchApplier.applyActionPatch(content: encoded, patchText: "ADD\ndelete\nGate code 731904", values: values) == encoded,
+                "a duplicate ADD of the value written out adds nothing to the rule stored by its id")
         #expect(ActionPatchApplier.applyActionPatch(content: encoded, patchText: "DEL\ndelete\nNewsletters", values: values)
                 == "\(Self.actionHeader)\n- Gate code [CODE_k3m9q2x7wd].", "every other line stays as stored")
     }

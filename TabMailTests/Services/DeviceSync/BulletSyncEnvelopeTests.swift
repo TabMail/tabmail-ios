@@ -11,8 +11,27 @@ import Testing
 @MainActor
 @Suite("A message is never over the relay's budget")
 struct BulletSyncEnvelopeTests {
-    private func sync(_ device: DeviceDefaults, budget: Int = BulletSyncConfig.messageMaxBytes) -> BulletSync {
+    private func sync(_ device: DeviceDefaults) -> BulletSync {
         BulletSync(store: UserDefaultsBulletStore(defaults: device.defaults),
+                   options: .init(fields: [.kb], skeleton: { _ in .none }, newName: { "ffff0000ffff0000" },
+                                  newID: { UUID().uuidString }, budget: { BulletSyncConfig.messageMaxBytes },
+                                  error: { _ in }, catalog: .init(defaults: [])))
+    }
+
+    /// Each state kept as the device keeps it (`UserDefaultsBulletStore.encode`, then `decode` on read), in memory: the
+    /// budget sweep below makes a receiving device per budget, well over a thousand.
+    private final class MemoryBulletStore: BulletStore {
+        var kept: [BulletField: [String: Any]] = [:]
+        func read(_ field: BulletField) -> FieldState? { kept[field].flatMap(UserDefaultsBulletStore.decode) }
+        func legacyText(_ field: BulletField) -> String? { nil }
+        func write(_ states: [BulletField: FieldState], kind: BulletCommitKind) -> Bool {
+            for (field, state) in states { kept[field] = UserDefaultsBulletStore.encode(state) }
+            return true
+        }
+    }
+
+    private func sync(_ store: MemoryBulletStore, budget: Int) -> BulletSync {
+        BulletSync(store: store,
                    options: .init(fields: [.kb], skeleton: { _ in .none }, newName: { "ffff0000ffff0000" },
                                   newID: { UUID().uuidString }, budget: { budget },
                                   error: { _ in }, catalog: .init(defaults: [])))
@@ -27,11 +46,11 @@ struct BulletSyncEnvelopeTests {
             return Bullet(section: "", text: "Gate \(index) [CODE_\(id)]", name: String(format: "%016x", index + 1), n: 1,
                           values: PrivacyValues([PrivacyValue(kind: "CODE", id: id, value: "73190\(index % 10)")]))
         }
-        let seen = Dictionary(uniqueKeysWithValues: bullets.map { ($0.name, 1) })
-        let source = DeviceDefaults()
-        defer { source.dispose() }
-        source.storeStates([.kb: (bullets, seen)])
-        guard case .messages(let whole) = sync(source).outgoing(.kb), let one = whole.first else {
+        let source = MemoryBulletStore()
+        _ = source.write([.kb: FieldState(head: [], tail: [], bullets: bullets,
+                                          seen: Dictionary(uniqueKeysWithValues: bullets.map { ($0.name, 1) }))], kind: .sync)
+        #expect(source.read(.kb)?.bullets.map(\.values) == bullets.map(\.values), "control: the source keeps every entry")
+        guard case .messages(let whole) = sync(source, budget: BulletSyncConfig.messageMaxBytes).outgoing(.kb), let one = whole.first else {
             Issue.record("control: the field did not send whole")
             return
         }
@@ -43,14 +62,11 @@ struct BulletSyncEnvelopeTests {
             guard case .messages(let parts) = sync(source, budget: budget).outgoing(.kb) else { continue }
             if parts.count > 1 { split += 1 }
             #expect(parts.allSatisfy { $0.utf8.count <= budget }, "a part over the budget \(budget) would be refused by the relay")
-            let target = DeviceDefaults()
-            defer { target.dispose() }
-            target.storeStates([:])
-            let receiver = sync(target)
-            for text in parts {
-                let message = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-                _ = receiver.receive(message)
-            }
+            let messages = try parts.map { try #require(try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]) }
+            let sent = messages.reduce(0) { $0 + BulletJSON.labelValues($1["values"]).count }
+            #expect(sent == bullets.count, "budget \(budget): every bullet's entry is in its part")
+            let receiver = sync(MemoryBulletStore(), budget: budget)
+            for message in messages { _ = receiver.receive(message) }
             let merged = receiver.state(.kb).bullets.sorted { $0.name < $1.name }
             #expect(merged.map(\.text) == bullets.map(\.text), "budget \(budget): every bullet arrived")
             #expect(merged.map(\.values) == bullets.map(\.values), "budget \(budget): every bullet arrived with its entry")
