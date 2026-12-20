@@ -5312,7 +5312,7 @@ function tmFixImgAspect(img, log) {
     var natRatio = nw / nh;
     var renderRatio = r.width / r.height;
     var div = Math.abs(renderRatio - natRatio) / natRatio;
-    var info = 'nat=' + nw + 'x' + nh + '(' + natRatio.toFixed(3) + ') render=' + Math.round(r.width) + 'x' + Math.round(r.height) + '(' + renderRatio.toFixed(3) + ') div=' + (div * 100).toFixed(1) + '% attrW=' + (img.getAttribute('width') || '-') + ' attrH=' + (img.getAttribute('height') || '-') + ' ' + src;
+    var info = 'nat=' + nw + 'x' + nh + '(' + natRatio.toFixed(3) + ') render=' + Math.round(r.width) + 'x' + Math.round(r.height) + '(' + renderRatio.toFixed(3) + ') div=' + (div * 100).toFixed(1) + '% attrW=' + (img.getAttribute('width') || '-') + ' attrH=' + (img.getAttribute('height') || '-');
     if (div <= TOL) { log('skip(proportional) ' + info); return false; }  // proportional — leave alone
     img.style.setProperty('height', 'auto', 'important');
     img.__tmAspectFixed = true;

@@ -307,15 +307,26 @@ struct DebugLogsNoUserTextFenceTests {
     static let jsURLRead = try! NSRegularExpression(
         pattern: #"getAttribute\('(?:src|href|data-tmsrc|data-tmsrcset)'\)|\.currentSrc\b|(?<![\w$'])[A-Za-z_$][\w$]*\.(?:src|href)\b"#)
 
-    /// A piece cut from a string.
-    static let jsSlice = try! NSRegularExpression(pattern: #"\.(?:slice|substring|substr)\("#)
+    /// The one way a script logs a link or image URL: its origin (the scheme
+    /// alone for an opaque one), nothing for an empty URL.
+    static let jsOriginOnly =
+        "(function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})"
+
+    /// A `safeURL(…)` call: the image diagnostic's reviewed host-and-path form.
+    static let jsSafeURLCall = try! NSRegularExpression(pattern: #"safeURL\((?:[^()]|\([^()]*\))*\)"#)
+
+    /// `text` with every `safeURL(…)` call blanked.
+    static func withoutSafeURL(_ text: String) -> String {
+        jsSafeURLCall.stringByReplacingMatches(
+            in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "''")
+    }
 
     static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
         regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
     }
 
-    /// `var name = value`, `let` and `const` too, to the end of the statement.
-    static let jsBinding = try! NSRegularExpression(pattern: #"\b(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+)"#)
+    /// `var name = value`, `let` and `const` too, to the end of the line.
+    static let jsBinding = try! NSRegularExpression(pattern: #"\b(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n]+)"#)
 
     /// A name a statement uses as a value, not as a property, a call or a length.
     static let jsName = try! NSRegularExpression(pattern: #"(?<![\w.$])[A-Za-z_$][\w$]*(?![\w$])(?!\s*\()(?!\s*(?:\|\|\s*''\s*\)\s*)?\.length\b)"#)
@@ -372,8 +383,8 @@ struct DebugLogsNoUserTextFenceTests {
     }
 
     /// Whether `name`, as bound last before `offset`, holds page text: its value
-    /// reads it unreduced, or cuts a piece of a link or image URL (logged by
-    /// origin only), or names a local that does (followed a few bindings back).
+    /// reads it unreduced, or reads a link or image URL other than through
+    /// `jsOriginOnly`, or names a local that does (followed a few bindings back).
     /// The last binding above is the one in scope, near enough for a script's
     /// straight-line log code.
     static func jsHoldsText(
@@ -381,7 +392,7 @@ struct DebugLogsNoUserTextFenceTests {
     ) -> Bool {
         guard depth < 4, let binding = bindings.last(where: { $0.name == name && $0.offset < offset }) else { return false }
         if matches(jsTextRead, binding.value) { return true }
-        if matches(jsURLRead, binding.raw), matches(jsSlice, binding.raw), !binding.raw.contains(".origin") { return true }
+        if matches(jsURLRead, binding.raw), !binding.raw.hasPrefix(jsOriginOnly) { return true }
         return jsNames(in: binding.value).contains { $0 != name && jsHoldsText($0, before: binding.offset, in: bindings, depth: depth + 1) }
     }
 
@@ -390,13 +401,14 @@ struct DebugLogsNoUserTextFenceTests {
         in statement: String, at offset: Int = Int.max, bindings: [(offset: Int, name: String, value: String, raw: String)] = []
     ) -> String? {
         // The quoted labels (`' innerHTML='`) are the line's own words, not reads.
-        let code = withoutQuoted(statement)
+        let raw = withoutSafeURL(statement)
+        let code = withoutQuoted(raw)
         if code.contains("JSON.stringify(") { return "logs a JSON copy of a value; log its length" }
         let ns = code as NSString
         if jsTextRead.firstMatch(in: code, range: NSRange(location: 0, length: ns.length)) != nil {
             return "logs page text; log its length"
         }
-        if matches(jsURLRead, statement), !statement.contains(".origin"), !statement.contains("safeURL(") {
+        if matches(jsURLRead, raw), !raw.contains(jsOriginOnly) {
             return "logs a link or image URL; log its origin"
         }
         if let name = jsNames(in: code).first(where: jsTextNames.contains) {
@@ -508,6 +520,10 @@ struct DebugLogsNoUserTextFenceTests {
         "var src = (img.getAttribute('src') || '').substring(0, 120);\nwindow.webkit.messageHandlers.consoleLog.postMessage('[X] src=' + src);",
         "var href = (a.getAttribute('href') || '').substring(0, 80);\nll('[X] href=' + href);",
         "log('skip ' + (img.currentSrc || img.src || '').slice(-48));",
+        "var src = img.getAttribute('src') || '';\nll('[X] src=' + src);",
+        "var src = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.href:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');\nll('[X] src=' + src);",
+        "gl('[X] ' + JSON.stringify(t));",
+        "il('[X] ' + el.innerText);",
         #"BackgroundSyncLogger.logDebug("[X] bodyTag='\(bodyTag)'")"#,
     ])
     func flagsText(line: String) {
@@ -537,7 +553,10 @@ struct DebugLogsNoUserTextFenceTests {
         "function dl(s) { try { window.webkit.messageHandlers.consoleLog.postMessage('[X] ' + s); } catch(_) {} }",
         "_log('[X] Line ' + di + ': len=' + dt.length + ' total=' + lines.length);",
         "_log('[X] next len=' + (nextLine || '').length);",
-        "var src = (function(r){if(!r)return '';try{return new URL(r,document.baseURI).origin}catch(_){return ''}})(img.getAttribute('src') || '');\nll('[X] src=' + src);",
+        "var src = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');\nll('[X] src=' + src);",
+        "var raw = image.getAttribute('src');\nlog('[X] url=' + safeURL(raw));",
+        "gl('[X] n=' + n);",
+        "il('[X] w=' + el.offsetWidth);",
         "log('[X] url=' + safeURL(img.getAttribute('src')));",
     ])
     func passesShape(line: String) {
