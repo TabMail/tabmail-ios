@@ -303,9 +303,9 @@ struct ActionRulesView: View {
     }
 
     /// The section with the most visible height inside the list's visible band. Heights are
-    /// summed per id: the settings tracker is applied to a Group, which emits one entry per
-    /// row, so summing weighs the whole settings area fairly against the single-entry rule
-    /// editors.
+    /// summed per id: the settings tracker and each rule editor emit one entry per row, so
+    /// summing weighs each area by all its rows. A row under the bar counts nothing (the
+    /// clamp), never less than nothing.
     nonisolated static func dominantSection(_ vis: [SectionVisibility], in band: MessageDetailView.ListBand) -> String? {
         var totals: [String: CGFloat] = [:]
         for v in vis {
