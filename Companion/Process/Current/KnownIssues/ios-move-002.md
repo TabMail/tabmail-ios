@@ -112,7 +112,7 @@
 > in its folder again. Now, at that refusal site (`SyncEngineFullSync`, before the reclaim), a row whose key the
 > listing holds, sitting in another folder with no pending destructive operation and no proven ownership, is
 > replaced in the same write: its `MessageBody` row is deleted, its chat pills are retired
-> (`ChatIdTranslator.retireStoredMappings`), the row is deleted (its FTS entry leaves through `staleIds`), and the
+> (`ChatIdTranslator.retireStoredMappings`), the row is deleted (its FTS entry is overwritten by the fresh row, which owns the same id), and the
 > listing's fresh row is inserted. Local data only; the server is untouched. The fresh row is the listing's own, so
 > no address ownership is derived from RFC 822 equality, and the destination-side two-sided refusal and its anchor
 > tests are unchanged. New retirements no longer leave such rows: they put the row back
