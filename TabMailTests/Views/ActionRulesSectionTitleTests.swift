@@ -60,4 +60,15 @@ struct ActionRulesSectionTitleTests {
     func noSectionNamesNone() {
         #expect(ActionRulesView.dominantSection([], in: band) == nil)
     }
+
+    @Test("A row wholly under the bar takes nothing away from its section")
+    func rowUnderTheBarSubtractsNothing() {
+        // settings: one row under the bar, one 200 points in view; delete: 190 in view.
+        let vis = [
+            SectionVisibility(id: "settings", minY: 0, maxY: 60),
+            SectionVisibility(id: "settings", minY: 60, maxY: 300),
+            SectionVisibility(id: "delete", minY: 300, maxY: 490),
+        ]
+        #expect(ActionRulesView.dominantSection(vis, in: band) == "settings")
+    }
 }
