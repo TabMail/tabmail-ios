@@ -681,30 +681,10 @@ extension SyncEngine {
             if DebugModeManager.isLoggingEnabled() {
                 print("[Sync] change apply reclaiming orphaned row \(header.id): folderId \(orphaned.folderId) → \(folder.id)")
             }
-            orphaned.folderId = folder.id
-            orphaned.folderPath = folder.path
-            orphaned.observedUidValidity = addressEpoch
-            orphaned.isInInbox = folder.role == .inbox
-            orphaned.messageId = header.messageId
-            orphaned.isRead = header.isRead
-            orphaned.isFlagged = header.isFlagged
-            orphaned.date = header.date
-            orphaned.providerDate = header.providerDate
-            orphaned.from = header.from
-            orphaned.fromAddress = header.fromAddress
-            orphaned.to = header.to
-            orphaned.cc = header.cc
-            orphaned.bcc = header.bcc
-            orphaned.replyTo = header.replyTo
-            orphaned.rfc822MessageId = header.rfc822MessageId
-            orphaned.isReplied = orphaned.isReplied || header.isReplied
-            orphaned.isForwarded = orphaned.isForwarded || header.isForwarded
-            orphaned.subject = header.subject
-            orphaned.snippet = header.snippet
-            orphaned.hasAttachments = header.hasAttachments
-            orphaned.actionTag = header.actionTag
-            orphaned.tagSortOrder = header.tagSortOrder
-            try orphaned.update(db)
+            try Self.reclaimRow(
+                &orphaned, as: header, folderId: folder.id, folderPath: folder.path,
+                isInInbox: folder.role == .inbox, observedUidValidity: addressEpoch,
+                rfc822MessageId: header.rfc822MessageId, db: db)
             result.newHeaders.append(orphaned)
             result.wroteRows = true
             return true
