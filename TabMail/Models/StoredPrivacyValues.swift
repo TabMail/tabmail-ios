@@ -34,8 +34,15 @@ extension StoredPrivacyValues {
     /// The token grammar of the bundled filter config: the one rule restore and the answer check read tokens with. A
     /// config that cannot load fails the write (ADR-IOS-123: a broken config is a filter failure, never replaced).
     static func storedPatterns() throws -> PrivacyPlaceholderPatterns {
-        try PrivacyExchange.Engine.bundled.get().restore.check.patterns
+        if let failure = StoredPatternsLoad.failure { throw failure }
+        return try PrivacyExchange.Engine.bundled.get().restore.check.patterns
     }
+}
+
+/// Tests only: the bundled config's load failing, for one task. The bundled config's checksum is pinned, so no build
+/// under test can fail to load it otherwise; a test sets this to prove a path does not depend on that load.
+enum StoredPatternsLoad {
+    @TaskLocal static var failure: PrivacyFilterError?
 }
 
 extension MessageAICache: StoredPrivacyValues {
