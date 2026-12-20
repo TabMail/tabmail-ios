@@ -237,6 +237,7 @@ struct PromptStoreInvariantTests {
         var writers: [(String, () async throws -> Void)] = []
         for section in PromptSection.allCases {
             writers.append(("add \(section.key)", { _ = await store.edit("demo add") { try $0.addBullet(tag, to: section) } }))
+            writers.append(("add typed \(section.key)", { _ = await store.edit("demo add typed") { try await $0.addTyped("\(tag) Bank code: 482193", to: section) } }))
             writers.append(("delete \(section.key)", {
                 for shown in store.shown(section) {
                     _ = await store.edit("demo delete") { try $0.deleteShown(shown, from: section) }

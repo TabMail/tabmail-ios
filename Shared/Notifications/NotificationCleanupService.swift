@@ -24,6 +24,15 @@ struct DeliveredNotificationSnapshot: Equatable {
     /// Whether `userInfo` carries the `hash` key `ProactiveNotifyService` puts on
     /// its reminder and nudge notifications.
     var hasReminderHash: Bool = false
+    /// The email `userInfo` names (`EmailNotificationBuilder.fill`), nil when it names none.
+    var email: NotifiedEmail? = nil
+}
+
+/// An email a notification names: the `accountId` and `messageId` `EmailNotificationBuilder.fill` puts in `userInfo`,
+/// the same pair `EmailNotificationBuilder.identifier` is built from.
+struct NotifiedEmail: Hashable, Sendable {
+    let accountId: String
+    let messageId: String
 }
 
 enum NotificationCleanupService {
@@ -52,6 +61,17 @@ enum NotificationCleanupService {
         let center = UNUserNotificationCenter.current()
         let delivered = await center.deliveredNotifications()
         let toRemove = emailBannerIdentifiers(delivered.map(snapshot(from:)))
+        guard !toRemove.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: toRemove)
+    }
+
+    /// Removes the delivered email banners (`isEmailBanner`) that name one of `emails`, found by content: a banner the
+    /// notification extension delivered keeps the push's system identifier, so its identifier never names the email.
+    static func removeEmailBanners(naming emails: Set<NotifiedEmail>) async {
+        guard !emails.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications()
+        let toRemove = emailBannerIdentifiers(delivered.map(snapshot(from:)), naming: emails)
         guard !toRemove.isEmpty else { return }
         center.removeDeliveredNotifications(withIdentifiers: toRemove)
     }
@@ -123,6 +143,11 @@ enum NotificationCleanupService {
         snaps.filter(isEmailBanner).map(\.identifier)
     }
 
+    /// The identifiers of the email banners among `snaps` that name one of `emails`, in order.
+    static func emailBannerIdentifiers(_ snaps: [DeliveredNotificationSnapshot], naming emails: Set<NotifiedEmail>) -> [String] {
+        snaps.filter { isEmailBanner($0) && $0.email.map(emails.contains) == true }.map(\.identifier)
+    }
+
     /// An email banner is a new-email notification, by its content rather than its
     /// identifier: a banner the notification extension delivers keeps the push's
     /// system-assigned identifier (the push sets no collapse id), so only the
@@ -164,7 +189,10 @@ enum NotificationCleanupService {
             accountEmail: content.userInfo["accountEmail"] as? String,
             reconnectState: content.userInfo["reconnect_state"] as? String,
             categoryIdentifier: content.categoryIdentifier,
-            hasReminderHash: content.userInfo["hash"] != nil
+            hasReminderHash: content.userInfo["hash"] != nil,
+            email: (content.userInfo["accountId"] as? String).flatMap { accountId in
+                (content.userInfo["messageId"] as? String).map { NotifiedEmail(accountId: accountId, messageId: $0) }
+            }
         )
     }
 }

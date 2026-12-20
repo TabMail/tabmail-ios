@@ -12,19 +12,26 @@ import Testing
 /// exported with a bug report, so text there leaves the device.
 ///
 /// This fence reads the sources of the code that handles that text (the AI
-/// services and tools, search, the providers) and checks every interpolation in
-/// every log call:
+/// services and tools, search, the providers, the views) and checks every
+/// interpolation in every log call:
 ///
 /// 1. A preview (`.prefix(n)` / `.suffix(n)`) is refused unless it shortens an id.
 /// 2. A value named like text (`subject`, `query`, `body` …) is refused unless it
 ///    is reduced to a length, a count, an emptiness or a nil check.
 ///
 /// 3. A local bound to such a value (`let head = text.prefix(80)`) is text too,
-///    in the file that binds it.
+///    in the file that binds it, and so is a local bound to that local.
+///
+/// 4. A JavaScript log line in a view's script (`_log(…)`, `dl(…)`, `il(…)`,
+///    `consoleLog.postMessage(…)`) logs no page text: no `JSON.stringify`, and
+///    `innerText`, `textContent`, `innerHTML` and `outerHTML` only by length,
+///    read there or in a `var` the line logs (as bound last above it), and a
+///    link or image URL only by its origin.
 ///
 /// What it cannot see, so review still must: text passed through a helper of
-/// its own that wraps a log call, text held in a stored property or a list
-/// under a neutral name, and calls outside the scope below. A false positive
+/// its own that wraps a log call, a URL inside sender markup a script logs
+/// (an inline style or CSS rule) or `safeURL`'s reviewed host and path, text
+/// held in a stored property or a list under a neutral name, and calls outside the scope below. A false positive
 /// goes in `allowed` with its reason, by file and call text; an entry exempts
 /// the whole call, so keep its text specific to that one line.
 @Suite("Debug logs carry no user or model text")
@@ -35,6 +42,7 @@ struct DebugLogsNoUserTextFenceTests {
         "TabMail/Services/AI/",
         "TabMail/Services/Search/",
         "TabMail/Providers/",
+        "TabMail/Views/",
     ]
     static let scopeFiles: Set<String> = [
         "TabMail/Services/BackendClient.swift",
@@ -62,7 +70,11 @@ struct DebugLogsNoUserTextFenceTests {
         "to", "cc", "bcc", "from", "recipients", "recipientsFormatted",
         "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName", "fromAddress",
         "head", "removedLine", "args",
+        "processed", "replyText", "newSubject", "newBody", "editHistoryJSON", "html", "chunk", "bodyTag",
     ]
+
+    /// Script variables that hold page text: the quote detector's text and lines.
+    static let jsTextNames: Set<String> = ["_dt", "dt", "trimmed", "nextLine", "lines"]
 
     /// `let name = value` and `var name = value`, one line.
     static let binding = try! NSRegularExpression(
@@ -76,7 +88,7 @@ struct DebugLogsNoUserTextFenceTests {
     /// a nil check. Only these parts are set aside: what is left must hold no
     /// text either (`relatedCc.isEmpty ? "(empty)" : relatedCc` still logs it).
     static let reduced = try! NSRegularExpression(
-        pattern: #"\([^()]*\)\??\.(?:count|isEmpty)\b|[\w.?!\[\]"]+\.(?:count|isEmpty)\b|[\w.?!]+\s*[!=]=\s*nil\b|\bBool\([^()]*\)"#)
+        pattern: #"\([^()]*\)\??\.(?:count|isEmpty)\b|[\w.?!\[\]"]+\.(?:count|isEmpty|\w+Count)\b|[\w.?!]+\s*[!=]=\s*nil\b|\bBool\([^()]*\)"#)
 
     /// Reviewed false positives: (file, text the call contains, reason).
     static let allowed: [(file: String, call: String, reason: String)] = [
@@ -98,6 +110,16 @@ struct DebugLogsNoUserTextFenceTests {
          "the SQL text only; every value is a bound argument"),
         ("TabMail/Services/BackendClient.swift", "key_prefix=",
          "a BYOK smoke test's key prefix: the provider's scheme plus at most a few characters, never the key"),
+        ("TabMail/Views/Shared/AutoSizingHTMLView.swift", "body ContentKey changed",
+         "`render` prints a content key's first 12 characters, an id"),
+        ("TabMail/Views/Shared/AutoSizingHTMLView.swift", "fp=\\(fp)",
+         "`fp` is four bytes of a SHA-256 digest of the page"),
+        ("TabMail/Views/Inbox/InboxView.swift", "listSelectionBinding.set",
+         "the old and new selected message ids"),
+        ("TabMail/Views/Inbox/InboxView.swift", "toolbar.principal eval title=",
+         "the inbox's title: a folder or account name"),
+        ("TabMail/Views/Account/PlanPickerView.swift", "verify-purchase returned",
+         "the backend's error reply to a purchase check: server text, no mail or chat"),
     ]
 
     struct Finding: CustomStringConvertible {
@@ -238,28 +260,182 @@ struct DebugLogsNoUserTextFenceTests {
     /// A bound value holds text when it is a preview, or when it starts with a
     /// text-named value that it does not reduce (`String(text.prefix(80))`,
     /// `[ftsQuery]`, `subject.trimmingCharacters(in: .whitespaces)`).
-    static func holdsText(_ value: String) -> Bool {
+    static func holdsText(_ value: String, known: Set<String> = []) -> Bool {
         // A number made from text (`Int(desc.prefix(while: \.isNumber))`) is not text.
         if ["Int(", "Int64(", "Double("].contains(where: value.hasPrefix) { return false }
-        guard let why = violation(in: value) else { return false }
+        guard let why = violation(in: value, alsoText: known) else { return false }
         if why.hasPrefix("is a preview") { return true }
         let lead = value.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).inverted)
             .filter { !$0.isEmpty && !["try", "await", "String"].contains($0) }.first
-        return lead.map(textNames.contains) ?? false
+        return lead.map { textNames.contains($0) || known.contains($0) } ?? false
     }
 
-    /// Locals the file binds to a value that holds text.
+    /// Locals the file binds to a value that holds text, followed through any
+    /// number of bindings (`let preview = html.prefix(9)`, then
+    /// `let chunk = String(preview[…])`).
     static func textLocals(in source: String) -> Set<String> {
-        var names: Set<String> = []
         let ns = source as NSString
-        for match in binding.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
-            let name = ns.substring(with: match.range(at: 1))
-            let value = ns.substring(with: match.range(at: 2))
-            // A count spread over several lines (`let opsCount = patchText…` then `.count`).
-            if name.hasSuffix("Count") { continue }
-            if !textNames.contains(name), holdsText(value) { names.insert(name) }
+        let bindings = binding.matches(in: source, range: NSRange(location: 0, length: ns.length)).map {
+            (name: ns.substring(with: $0.range(at: 1)), value: ns.substring(with: $0.range(at: 2)))
         }
-        return names
+        var names: Set<String> = []
+        while true {
+            let before = names.count
+            for (name, value) in bindings {
+                // A count spread over several lines (`let opsCount = patchText…` then `.count`).
+                if name.hasSuffix("Count") { continue }
+                if !textNames.contains(name), holdsText(value, known: names) { names.insert(name) }
+            }
+            if names.count == before { return names }
+        }
+    }
+
+    /// A JavaScript log call in a script a view injects: its start, up to its
+    /// opening parenthesis. A helper's own `function dl(s)` is skipped.
+    static let jsLogCall = try! NSRegularExpression(
+        pattern: #"(?<![\w.$])(?<!function )(?:_log|dl|ll|gl|il|log)\(|consoleLog\.postMessage\("#)
+
+    /// A DOM text read that is not reduced to its length
+    /// (`(el.innerText || '').length` and `….trim().length` are lengths).
+    static let jsTextRead = try! NSRegularExpression(
+        pattern: #"\b(?:innerText|textContent|innerHTML|outerHTML)\b(?!(?:\s*\|\|\s*''\s*\))?(?:\.\w+\([^()]*\))*\.length\b)"#)
+
+    /// A single-quoted JavaScript string.
+    static let jsQuoted = try! NSRegularExpression(pattern: #"'(?:\\.|[^'\\\n])*'"#)
+
+    /// A link or image URL read from the page.
+    static let jsURLRead = try! NSRegularExpression(
+        pattern: #"getAttribute\('(?:src|href|data-tmsrc|data-tmsrcset)'\)|\.currentSrc\b|(?<![\w$'])[A-Za-z_$][\w$]*\.(?:src|href)\b"#)
+
+    /// The one way a script logs a link or image URL: its origin (the scheme
+    /// alone for an opaque one), nothing for an empty URL.
+    static let jsOriginOnly =
+        "(function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})"
+
+    /// A `safeURL(…)` call: the image diagnostic's reviewed host-and-path form.
+    static let jsSafeURLCall = try! NSRegularExpression(pattern: #"safeURL\((?:[^()]|\([^()]*\))*\)"#)
+
+    /// `text` with every `safeURL(…)` call blanked.
+    static func withoutSafeURL(_ text: String) -> String {
+        jsSafeURLCall.stringByReplacingMatches(
+            in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "''")
+    }
+
+    static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
+    }
+
+    /// `var name = value`, `let` and `const` too, to the end of the line.
+    static let jsBinding = try! NSRegularExpression(pattern: #"\b(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n]+)"#)
+
+    /// A name a statement uses as a value, not as a property, a call or a length.
+    static let jsName = try! NSRegularExpression(pattern: #"(?<![\w.$])[A-Za-z_$][\w$]*(?![\w$])(?!\s*\()(?!\s*(?:\|\|\s*''\s*\)\s*)?\.length\b)"#)
+
+    static func withoutQuoted(_ text: String) -> String {
+        jsQuoted.stringByReplacingMatches(
+            in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "''")
+    }
+
+    static func jsNames(in code: String) -> [String] {
+        let ns = code as NSString
+        return jsName.matches(in: code, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range) }
+    }
+
+    /// The JavaScript log statements in `source`: each from its call to the
+    /// parenthesis that closes it, quoted strings skipped, at most 800 characters.
+    static func jsLogStatements(in source: String) -> [(offset: Int, line: Int, text: String)] {
+        let ns = source as NSString
+        let chars = Array(source.utf16)
+        var statements: [(offset: Int, line: Int, text: String)] = []
+        for match in jsLogCall.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+            let open = match.range.location + match.range.length - 1
+            var depth = 0, k = open, quote: UInt16? = nil
+            let limit = min(chars.count, open + 800)
+            while k < limit {
+                let c = chars[k]
+                if let q = quote {
+                    if c == 0x5C { k += 1 } else if c == q { quote = nil }
+                } else if c == 0x27 {
+                    quote = c
+                } else if c == 0x28 {
+                    depth += 1
+                } else if c == 0x29 {
+                    depth -= 1
+                    if depth == 0 { break }
+                }
+                k += 1
+            }
+            let text = ns.substring(with: NSRange(location: match.range.location, length: min(k + 1, chars.count) - match.range.location))
+            let line = ns.substring(to: match.range.location).components(separatedBy: "\n").count
+            statements.append((match.range.location, line, text))
+        }
+        return statements
+    }
+
+    /// The bindings of a source, in order: where each is, its name, its value
+    /// with the quoted strings blanked.
+    /// `list.push(value)`: the list then holds what was pushed. The value runs
+    /// to the `);` that ends the push, across lines (an object literal pushed
+    /// over several lines, as the blank-space audit does), at most 800 characters.
+    static let jsPush = try! NSRegularExpression(pattern: #"\b([A-Za-z_$][\w$]*)\.push\(([\s\S]{1,800}?)\)\s*;"#)
+
+    /// `function name(a, b)`: its parameters shadow any earlier binding of their names.
+    static let jsParameters = try! NSRegularExpression(pattern: #"\bfunction\b[^(]*\(([^)]*)\)"#)
+
+    /// Every binding in `source`, in order. A push into a list binds the list
+    /// to what was pushed. A function parameter counts as a binding with no
+    /// value, so a log helper's own `s` is not read as an earlier `var s`.
+    static func jsBindings(in source: String) -> [(offset: Int, name: String, value: String, raw: String)] {
+        let ns = source as NSString
+        let all = NSRange(location: 0, length: ns.length)
+        let variables = (jsBinding.matches(in: source, range: all) + jsPush.matches(in: source, range: all)).map {
+            let raw = ns.substring(with: $0.range(at: 2))
+            return ($0.range.location, ns.substring(with: $0.range(at: 1)), withoutQuoted(raw), raw)
+        }
+        let parameters = jsParameters.matches(in: source, range: all).flatMap { match in
+            ns.substring(with: match.range(at: 1)).split(separator: ",").map {
+                (match.range.location, $0.trimmingCharacters(in: .whitespaces), "", "")
+            }
+        }
+        return (variables + parameters).sorted { $0.0 < $1.0 }
+    }
+
+    /// Whether `name`, as bound last before `offset`, holds page text: its value
+    /// reads it unreduced, or reads a link or image URL other than through
+    /// `jsOriginOnly`, or names a local that does (followed a few bindings back).
+    /// The last binding above is the one in scope, near enough for a script's
+    /// straight-line log code.
+    static func jsHoldsText(
+        _ name: String, before offset: Int, in bindings: [(offset: Int, name: String, value: String, raw: String)], depth: Int = 0
+    ) -> Bool {
+        guard depth < 4, let binding = bindings.last(where: { $0.name == name && $0.offset < offset }) else { return false }
+        if matches(jsTextRead, binding.value) { return true }
+        if matches(jsURLRead, binding.raw), !binding.raw.hasPrefix(jsOriginOnly) { return true }
+        return jsNames(in: binding.value).contains { $0 != name && jsHoldsText($0, before: binding.offset, in: bindings, depth: depth + 1) }
+    }
+
+    /// Why a JavaScript log statement would put page text in a log line, or nil.
+    static func jsViolation(
+        in statement: String, at offset: Int = Int.max, bindings: [(offset: Int, name: String, value: String, raw: String)] = []
+    ) -> String? {
+        // The quoted labels (`' innerHTML='`) are the line's own words, not reads.
+        let raw = withoutSafeURL(statement)
+        let code = withoutQuoted(raw)
+        if code.contains("JSON.stringify(") { return "logs a JSON copy of a value; log its length" }
+        let ns = code as NSString
+        if jsTextRead.firstMatch(in: code, range: NSRange(location: 0, length: ns.length)) != nil {
+            return "logs page text; log its length"
+        }
+        if matches(jsURLRead, raw), !raw.contains(jsOriginOnly) {
+            return "logs a link or image URL; log its origin"
+        }
+        if let name = jsNames(in: code).first(where: jsTextNames.contains) {
+            return "logs `\(name)`, which holds page text; log its length"
+        }
+        if let name = jsNames(in: code).first(where: { jsHoldsText($0, before: offset, in: bindings) }) {
+            return "logs `\(name)`, which holds page text; log its length"
+        }
+        return nil
     }
 
     static func scan(source: String, file: String) -> [Finding] {
@@ -272,18 +448,26 @@ struct DebugLogsNoUserTextFenceTests {
                 }
             }
         }
+        let bindings = jsBindings(in: source)
+        for statement in jsLogStatements(in: source) {
+            if let why = jsViolation(in: statement.text, at: statement.offset, bindings: bindings) {
+                findings.append(Finding(file: file, line: statement.line, expression: statement.text, why: why))
+            }
+        }
         return findings
     }
 
     // MARK: - The fence
 
-    @Test("No log call in the AI, search or provider code interpolates user or model text")
+    @Test("No log call in the AI, search, provider or view code interpolates user or model text")
     func noLogCallCarriesText() throws {
         let files = try DiagnosticPrintGateTests.appTargetSources().filter { Self.inScope($0.relativePath) }
         // Non-vacuous: the scope resolved and its log calls were read.
         #expect(files.count > 100, "only \(files.count) files in scope; the paths moved")
         let callCount = files.reduce(0) { $0 + Self.calls(in: $1.source).count }
         #expect(callCount > 500, "only \(callCount) log calls read; the lexer stopped matching")
+        let jsCount = files.reduce(0) { $0 + Self.jsLogStatements(in: $1.source).count }
+        #expect(jsCount > 50, "only \(jsCount) JavaScript log statements read; the pattern stopped matching")
         let unparsed = files.reduce(0) { $0 + Self.lex($1.source).unparsed }
         #expect(unparsed == 0, "\(unparsed) log calls the lexer could not read, so it checked none of their values")
         for file in Self.scopeFiles {
@@ -300,6 +484,21 @@ struct DebugLogsNoUserTextFenceTests {
             let source = files.first { $0.relativePath == entry.file }?.source ?? ""
             #expect(Self.calls(in: source).contains { $0.text.contains(entry.call) },
                     "allowed entry no longer matches a call: \(entry.file) \(entry.call)")
+        }
+    }
+
+    /// The chat pill taps log the pill's id and the lengths of what it shows,
+    /// never its title, subject or name: one read per kind of pill.
+    @Test("A chat pill tap logs its id and lengths only")
+    func pillTapsLogIdsAndLengths() throws {
+        let files = try DiagnosticPrintGateTests.appTargetSources()
+        let source = try #require(files.first { $0.relativePath == "TabMail/Views/Agent/MarkdownChatText.swift" }).source
+        let taps = Self.calls(in: source).filter { $0.text.lowercased().contains("pill tapped:") }
+        #expect(taps.count >= 4, "only \(taps.count) pill tap log calls read; the wording moved")
+        for tap in taps {
+            for expression in tap.interpolations where expression != "numericId" {
+                #expect(expression.hasSuffix(".count"), "a pill tap logs `\(expression)`, not a length: \(tap.text)")
+            }
         }
     }
 
@@ -323,6 +522,29 @@ struct DebugLogsNoUserTextFenceTests {
         "let opening = String(text.prefix(80))\nBackgroundSyncLogger.logDebug(\"[X] head=\\(opening)\")",
         "let line = reply.trimmingCharacters(in: .whitespaces)\nBackgroundSyncLogger.logDebug(\"[X] \\(line)\")",
         "let terms = [query]\nBackgroundSyncLogger.logDebug(\"[X] \\(terms)\")",
+        "let opening = String(html.prefix(2400))\nlet piece = String(opening[a..<b])\nBackgroundSyncLogger.logDebug(\"[X] \\(piece)\")",
+        "func b() {\n  let piece = String(opening[a..<b])\n  BackgroundSyncLogger.logDebug(\"[X] \\(piece)\")\n}\nfunc a() {\n  let opening = String(html.prefix(2400))\n}",
+        #"BackgroundSyncLogger.logDebug("[X] \(replyText)")"#,
+        "_log('[X] text: ' + JSON.stringify(dt));",
+        "dl('[X] ' + el.tagName + ' \"' + (el.innerText || '').slice(0, 12) + '\"');",
+        "dl('[X] ' + el.tagName\n    + ' \"' + (el.innerText || '').slice(0, 18) + '\"');",
+        "window.webkit.messageHandlers.consoleLog.postMessage('[X] html=' + body.innerHTML.substring(0, 500));",
+        "log('  culprit: ' + (culprit.outerHTML || '').substring(0, 300));",
+        "dl((a ? 'x' : 'y') + ' \"' + (el.innerText || '').slice(0, 18) + '\"');",
+        "var txt = (el.innerText || '').substring(0, 40);\nwindow.webkit.messageHandlers.consoleLog.postMessage('[X] text=\"' + txt + '\"');",
+        "var head = (body.innerText || '').trim();\nvar part = head.slice(0, 9);\n_log('[X] ' + part);",
+        "_log('[X] Line ' + di + ': ' + dt);",
+        "_log('[X] candidate: ' + trimmed + ' | next: ' + nextLine);",
+        "var src = (img.getAttribute('src') || '').substring(0, 120);\nwindow.webkit.messageHandlers.consoleLog.postMessage('[X] src=' + src);",
+        "var href = (a.getAttribute('href') || '').substring(0, 80);\nll('[X] href=' + href);",
+        "log('skip ' + (img.currentSrc || img.src || '').slice(-48));",
+        "var src = img.getAttribute('src') || '';\nll('[X] src=' + src);",
+        "var txt = (el.innerText || '').trim();\nbigEmpty.push({tag: el.tagName, txt: JSON.stringify(txt)});\nvar e = bigEmpty[0];\n_log('[X] EMPTY ' + e.tag + ' text=' + e.txt);",
+        "var txt = (el.innerText || '').trim();\nbigEmpty.push({\n    tag: el.tagName,\n    txt: JSON.stringify(txt)\n});\nvar e = bigEmpty[0];\nwindow.webkit.messageHandlers.consoleLog.postMessage(\n    '[X] EMPTY <' + e.tag + '> text=' + e.txt\n);",
+        "var src = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.href:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');\nll('[X] src=' + src);",
+        "gl('[X] ' + JSON.stringify(t));",
+        "il('[X] ' + el.innerText);",
+        #"BackgroundSyncLogger.logDebug("[X] bodyTag='\(bodyTag)'")"#,
     ])
     func flagsText(line: String) {
         #expect(!Self.scan(source: line, file: "control.swift").isEmpty, "not flagged: \(line)")
@@ -338,7 +560,26 @@ struct DebugLogsNoUserTextFenceTests {
         "// BackgroundSyncLogger.logDebug(\"[X] \\(subject)\")",
         "let limit = Int(desc.prefix(while: \\.isNumber))\nBackgroundSyncLogger.logDebug(\"[X] \\(limit)\")",
         "let n = subject.count\nBackgroundSyncLogger.logDebug(\"[X] \\(n)\")",
+        #"BackgroundSyncLogger.logDebug("[X] attachments=\(content.attachmentCount)")"#,
         #"BackgroundSyncLogger.logDebug("[X] raw=\((messagePayload["raw"] as? String)?.count ?? 0) n=\(contact.givenName.count + contact.familyName.count)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] subjectLen=\((newSubject?.count).map(String.init) ?? "nil")")"#,
+        "_log('[X] len=' + (el.innerText || '').length + ' html=' + body.innerHTML.length);",
+        "dl('[X] text=' + ((el.textContent || '').replace(/\\u00a0/g, ' ').trim().length > 0 ? 1 : 0));",
+        "window.webkit.messageHandlers.consoleLog.postMessage('[X] (found) n=' + n);",
+        "window.webkit.messageHandlers.consoleLog.postMessage('[X] innerHTML=' + c.innerHTML.length);",
+        "var txt = (c.innerText || '').length;\n_log('[X] text=' + txt);",
+        "var txt = (el.innerText || '').trim();\n_log('[X] len=' + txt.length);",
+        "var txt = (el.innerText || '').trim();\nuse(txt);\nvar txt = (c.innerText || '').length;\n_log('[X] n=' + txt);",
+        "function dl(s) { try { window.webkit.messageHandlers.consoleLog.postMessage('[X] ' + s); } catch(_) {} }",
+        "var txt = (el.innerText || '').trim();\nbigEmpty.push({tag: el.tagName, txtLen: txt.length});\nvar e = bigEmpty[0];\n_log('[X] EMPTY ' + e.tag + ' textLen=' + e.txtLen);",
+        "var s = im.getAttribute('data-tmsrc');\nfunction il(s){try{window.webkit.messageHandlers.consoleLog.postMessage('[X] '+s);}catch(_){}}",
+        "_log('[X] Line ' + di + ': len=' + dt.length + ' total=' + lines.length);",
+        "_log('[X] next len=' + (nextLine || '').length);",
+        "var src = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');\nll('[X] src=' + src);",
+        "var raw = image.getAttribute('src');\nlog('[X] url=' + safeURL(raw));",
+        "gl('[X] n=' + n);",
+        "il('[X] w=' + el.offsetWidth);",
+        "log('[X] url=' + safeURL(img.getAttribute('src')));",
     ])
     func passesShape(line: String) {
         #expect(Self.scan(source: line, file: "control.swift").isEmpty, "flagged: \(line)")

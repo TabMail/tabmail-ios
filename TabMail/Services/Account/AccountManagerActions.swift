@@ -966,6 +966,12 @@ extension AccountManager {
         await markReadBeforeRoleMove(fresh, enabled: true)
     }
 
+    /// The emails among `messages` whose banners a read clears: inbox rows only. A banner names an inbox email, and an
+    /// IMAP message id is a per-folder UID, so a row read in another folder could name another email's banner (#1453).
+    static func notifiedInboxEmails(_ messages: [MessageHeader]) -> [NotifiedEmail] {
+        messages.filter(\.isInInbox).map { NotifiedEmail(accountId: $0.accountId, messageId: $0.messageId) }
+    }
+
     func markRead(_ messages: [MessageHeader]) async {
         await ensureDurable(messages)
 
@@ -1001,9 +1007,7 @@ extension AccountManager {
             affectedFolderIds = []
         }
         // Clear delivered notifications for messages the user just read
-        for msg in messages {
-            NSEDataBridge.clearNotification(accountId: msg.accountId, messageId: msg.messageId)
-        }
+        NSEDataBridge.clearNotifications(Self.notifiedInboxEmails(messages))
         // Post immediately from actor for responsive sidebar badges, then async recount for accuracy
         Task { @MainActor in
             NotificationCenter.default.post(name: .unreadCountsDidChange, object: nil)
@@ -1086,10 +1090,12 @@ extension AccountManager {
     /// unchanged (`AccountOperationExecutor.retireMoveWithoutResult`). The
     /// caller runs it inside its own write, after the operation has left the
     /// queue through `deleteRetiringOperation`, which keeps these rows.
+    /// `refillingInboxAICache` false skips the Inbox AI-cache refill (the release boundary, which must not load the
+    /// filter config inside the database open).
     nonisolated static func putBackRows(
         _ rows: [MessageHeader], accountId: String, to targetPath: String,
         observedUidValidity: Int?, extraAssignments: [ColumnAssignment] = [],
-        db: Database
+        refillingInboxAICache: Bool = true, db: Database
     ) throws -> (from: String, to: String) {
         let fromFolderId = rows.first?.folderId ?? ""
         let toFolderId = MessageIdentity.folderId(accountId: accountId, folderPath: targetPath)
@@ -1108,7 +1114,7 @@ extension AccountManager {
         try Self.restoreInboxAICacheAfterOptimisticMove(
             headerIds: ids, accountId: accountId,
             destinationPath: targetPath,
-            destinationIsInbox: toIsInbox, db: db)
+            destinationIsInbox: toIsInbox && refillingInboxAICache, db: db)
         if unreadMoving > 0 {
             try db.execute(
                 sql: "UPDATE folder SET unreadCount = MAX(0, unreadCount - ?) WHERE id = ?",

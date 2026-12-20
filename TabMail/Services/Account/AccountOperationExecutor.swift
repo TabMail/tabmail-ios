@@ -497,11 +497,15 @@ final class AccountOperationExecutor {
     /// the server did run the move (a reply lost before the boundary), the
     /// source's next listing removes the row and the destination's inserts the
     /// real copy.
+    /// `refillingInboxAICache` false (the release boundary, inside the database open): a row put back into INBOX gets
+    /// no AI-cache refill there, so the open never loads the filter config; the AI queue computes its results again.
     @discardableResult
-    nonisolated static func retireMoveWithoutResult(_ op: PendingOperation, db: Database) throws -> Bool {
+    nonisolated static func retireMoveWithoutResult(
+        _ op: PendingOperation, db: Database, refillingInboxAICache: Bool = true
+    ) throws -> Bool {
         let rows = try rowsToPutBack(op, db: db)
         let deleted = try deleteRetiringOperation(op, db: db)
-        try putBack(rows, of: op, db: db)
+        try putBack(rows, of: op, refillingInboxAICache: refillingInboxAICache, db: db)
         return deleted
     }
 
@@ -527,11 +531,14 @@ final class AccountOperationExecutor {
             .filter { $0.folderPath == destinationPath }
     }
 
-    private nonisolated static func putBack(_ rows: [MessageHeader], of op: PendingOperation, db: Database) throws {
+    private nonisolated static func putBack(
+        _ rows: [MessageHeader], of op: PendingOperation, refillingInboxAICache: Bool, db: Database
+    ) throws {
         guard !rows.isEmpty else { return }
         _ = try AccountManager.putBackRows(
             rows, accountId: op.accountId, to: op.folderPath,
-            observedUidValidity: op.observedUidValidity, db: db)
+            observedUidValidity: op.observedUidValidity,
+            refillingInboxAICache: refillingInboxAICache, db: db)
     }
 
     nonisolated static func commitFullRetirement(
@@ -554,7 +561,7 @@ final class AccountOperationExecutor {
             db: db)
         MessageHeaderRekey.publishAddressHandoffsAfterCommit(result.applied, in: db)
         _ = try PendingOperation.deleteOne(db, key: op.id)
-        try putBack(unmoved, of: op, db: db)
+        try putBack(unmoved, of: op, refillingInboxAICache: true, db: db)
         return result
     }
 

@@ -44,8 +44,8 @@ struct NSEAICacheProbeAnswerTests {
         let reminder = expected["reminder"] as? [String: Any]
         #expect(read.summaryBlurb == expected["blurb"] as? String, "blurb")
         #expect(read.summaryTodos == expected["todos"] as? String, "todos")
-        #expect(read.reminderDate == reminder?["date"] as? String, "reminder date")
-        #expect(read.reminderTime == reminder?["time"] as? String, "reminder time")
+        #expect(read.reminderDate == reminder?["dueDate"] as? String, "reminder date")
+        #expect(read.reminderTime == reminder?["dueTime"] as? String, "reminder time")
         #expect(read.reminderContent == reminder?["content"] as? String, "reminder content")
         #expect(read.values == PrivacyValues(parsed: expected["values"]), "values")
         #expect(read.actionTag == nil, "action")

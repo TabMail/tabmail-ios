@@ -12,8 +12,8 @@ import GRDB
 // calendar or nothing, never a real account's calendar, even when real
 // providers stay registered (debug-menu coexistence). Outside demo mode they
 // never resolve the demo calendar, even when the stored preference names it.
-// Within the real side, an active preferred account wins, otherwise the first
-// active registered account. A wrong answer here is a demo chat reading or
+// Within the real side, an active preferred account wins, otherwise the active
+// registered account added first (a fixed choice from one launch to the next). A wrong answer here is a demo chat reading or
 // writing the user's real calendar.
 //
 // Each case registers mock providers under unique account ids, in the shared
@@ -60,14 +60,25 @@ struct CalendarProviderDispatchResolveTests {
             case .realB: return fixture.realB
             }
         }
+        // The demo account is added first, then realA, then realB, a minute apart: the
+        // fallback's order then puts demo first, so only the demo exclusion keeps it out.
+        func age(_ role: Role) -> Double {
+            switch role {
+            case .demo: return 0
+            case .realA: return 60
+            case .realB: return 120
+            }
+        }
+        let added = Date(timeIntervalSince1970: 1_700_000_000)
         let rows = accounts.map { role, isActive in
-            (id: id(role), email: "\(role)@example.com", isActive: isActive)
+            (id: id(role), email: "\(role)@example.com", isActive: isActive, createdAt: added.addingTimeInterval(age(role)))
         }
         try await fixture.db.write { db in
             for row in rows {
                 var account = Account(emailAddress: row.email, displayName: "Test", provider: .gmail)
                 account.id = row.id
                 account.isActive = row.isActive
+                account.createdAt = row.createdAt
                 try account.insert(db)
             }
         }
@@ -187,6 +198,94 @@ struct CalendarProviderDispatchResolveTests {
         try await withFixture(demoActive: false, accounts: [.demo: true, .realA: true], registered: []) { f in
             let resolved = await CalendarProviderDispatch.resolve(db: f.db)
             #expect(resolved == nil, "resolved \(resolved?.account.id ?? "nil")")
+        }
+    }
+
+    // MARK: - No preference: a fixed choice
+
+    /// Registers `count` real accounts added a minute apart, the oldest at `oldestAt`, runs
+    /// `body` with their ids in the order they were added, then restores every global.
+    private func withAddedAccounts(
+        count: Int,
+        oldestAt: Int,
+        _ body: (DatabaseQueue, [String]) async throws -> Void
+    ) async throws {
+        let db = try TestDatabase.make()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let ids = (0..<count).map { _ in "cal-dispatch-order-\(UUID().uuidString)" }
+        // Ages: the account at `oldestAt` is added first, the others after it in turn.
+        var addedOrder = Array(ids.indices)
+        addedOrder.remove(at: oldestAt)
+        addedOrder.insert(oldestAt, at: 0)
+        let order = addedOrder
+        try await db.write { db in
+            for (age, index) in order.enumerated() {
+                var account = Account(emailAddress: "order\(index)@example.com", displayName: "Test", provider: .gmail)
+                account.id = ids[index]
+                account.isActive = true
+                account.createdAt = base.addingTimeInterval(Double(age) * 60)
+                try account.insert(db)
+            }
+        }
+        let manager = AccountManager.shared
+        let defaults = UserDefaults.standard
+        let preferenceKeys = [CalendarProviderDispatch.preferredCalendarAccountKey, CalendarProviderDispatch.preferredGoogleAccountKey]
+        let priorPreferences = preferenceKeys.map { defaults.string(forKey: $0) }
+        let priorDemoActive = DemoModeStore.shared.isActive
+        for id in ids { await manager.registerCalendarProviderForTesting(accountId: id, provider: MockCalendarProvider()) }
+        for key in preferenceKeys { defaults.removeObject(forKey: key) }
+        DemoModeStore.shared.isActive = false
+
+        var failure: Error?
+        do { try await body(db, order.map { ids[$0] }) } catch { failure = error }
+
+        for (key, value) in zip(preferenceKeys, priorPreferences) {
+            if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
+        DemoModeStore.shared.isActive = priorDemoActive
+        for id in ids { await manager.unregisterCalendarProviderForTesting(accountId: id) }
+        if let failure { throw failure }
+    }
+
+    @Test("With no preference, the active account added first is resolved, wherever the registry lists it")
+    func noPreferenceResolvesTheAccountAddedFirst() async throws {
+        // The registry is a dictionary whose order is not fixed, so one case could pick the
+        // oldest account by chance. Eight cases of four fresh accounts, a different one added
+        // first each time, all pick it only if the choice follows the order the accounts were
+        // added.
+        for round in 0..<8 {
+            try await withAddedAccounts(count: 4, oldestAt: round % 4) { db, addedOrder in
+                let resolved = await CalendarProviderDispatch.resolve(db: db)
+                #expect(resolved?.account.id == addedOrder.first, "round \(round)")
+            }
+        }
+    }
+
+    @Test("All calendars are listed in the order their accounts were added")
+    func resolveAllListsInTheOrderAdded() async throws {
+        for round in 0..<4 {
+            try await withAddedAccounts(count: 4, oldestAt: round) { db, addedOrder in
+                let all = await CalendarProviderDispatch.resolveAll(db: db).map(\.account.id)
+                #expect(all.filter { addedOrder.contains($0) } == addedOrder, "round \(round)")
+            }
+        }
+    }
+
+    // MARK: - resolveAll's demo boundary (ADR-IOS-038)
+
+    @Test("Outside demo mode, the list of calendars leaves out the demo calendar, though it was added first")
+    func resolveAllLeavesOutDemoInNormalMode() async throws {
+        try await withFixture(demoActive: false, accounts: [.demo: true, .realA: true], registered: [.demo, .realA]) { f in
+            let all = await CalendarProviderDispatch.resolveAll(db: f.db).map(\.account.id)
+            #expect(all.filter { [DemoSeed.demoAccountId, f.realAId].contains($0) } == [f.realAId], "listed \(all)")
+        }
+    }
+
+    @Test("In demo mode, the list of calendars is the demo calendar alone")
+    func resolveAllIsDemoAloneInDemoMode() async throws {
+        try await withFixture(demoActive: true, accounts: [.demo: true, .realA: true], registered: [.demo, .realA]) { f in
+            let all = await CalendarProviderDispatch.resolveAll(db: f.db).map(\.account.id)
+            #expect(all == [DemoSeed.demoAccountId], "listed \(all)")
         }
     }
 }

@@ -56,7 +56,8 @@ enum CalendarProviderDispatch {
     }
 
     /// Resolve the active calendar backend for tool calls.
-    /// Uses the preferred account if set, otherwise falls back to the first account with a calendar provider.
+    /// Uses the preferred account if set, otherwise falls back to the active account with a calendar
+    /// provider that was added first.
     static func resolve(db: (any DatabaseReader & Sendable)? = nil) async -> (provider: any CalendarProvider, account: Account)? {
         let dbReader: any DatabaseReader & Sendable = db ?? AppDatabase.rawPool
         let manager = AccountManager.shared
@@ -92,15 +93,26 @@ enum CalendarProviderDispatch {
             return (calProvider, account)
         }
 
-        // Fall back to first account with a calendar provider (never demo).
+        // Fall back to the active account added first (never demo), so the choice holds from one
+        // launch to the next: `calProviders` is a dictionary, whose order changes per process.
+        var candidates: [(provider: any CalendarProvider, account: Account)] = []
         for (accountId, calProvider) in calProviders where accountId != DemoSeed.demoAccountId {
             if let account = try? await dbReader.read({ db in
                 try Account.filter(Column("id") == accountId && Column("isActive") == true).fetchOne(db)
             }) {
-                return (calProvider, account)
+                candidates.append((calProvider, account))
             }
         }
-        return nil
+        return candidates.min(by: addedFirst)
+    }
+
+    /// The order accounts were added in (then by id): the fixed order the fallback above and
+    /// `resolveAll` use, so Tool Settings' first calendar is the account the tools act on.
+    static func addedFirst(
+        _ a: (provider: any CalendarProvider, account: Account),
+        _ b: (provider: any CalendarProvider, account: Account)
+    ) -> Bool {
+        (a.account.createdAt, a.account.id) < (b.account.createdAt, b.account.id)
     }
 
     /// Resolve ALL connected calendar backends.
@@ -123,7 +135,7 @@ enum CalendarProviderDispatch {
                 results.append((provider: calProvider, account: account))
             }
         }
-        return results
+        return results.sorted(by: addedFirst)
     }
 
     /// Standard error message when no calendar provider is available.

@@ -232,9 +232,13 @@ extension SyncEngine {
     /// pass (see shouldSkipFolderFetch). A skipped folder gets no deletion
     /// reconcile this pass: that runs only on a count this pass's listing proved.
     ///
-    /// - Returns: the paths whose fetch the full sync may skip (MODSEQ-unchanged).
-    nonisolated static func applyFolderList(_ remoteFolders: [FolderInfo], account: Account, db: Database) throws -> Set<String> {
+    /// - Returns: the paths whose fetch the full sync may skip (MODSEQ-unchanged),
+    ///   and the folders the list no longer holds, whose rows it deleted. Their
+    ///   mail is purged by the caller after its pass's reads
+    ///   (`purgeVanishedFolders`, #1067).
+    nonisolated static func applyFolderList(_ remoteFolders: [FolderInfo], account: Account, db: Database) throws -> FolderListApplied {
         var skippable: Set<String> = []
+        var vanished: [VanishedFolder] = []
         let localFolders = try Folder.filter(Column("accountId") == account.id).fetchAll(db)
 
         for info in remoteFolders {
@@ -336,8 +340,12 @@ extension SyncEngine {
             // same path re-adopts those orphans under a BRAND-NEW row whose
             // `lastKnownUidValidity` is nil — old-epoch mail under an unknown epoch.
             // See `Folder.lastKnownUidValidity`'s doc comment for why that is an open
-            // hazard rather than a benign one.
+            // hazard rather than a benign one. Since #1067 the caller purges those
+            // headers after its pass's reads (`purgeVanishedFolders`); only a row a
+            // protection keeps, or one a failed purge leaves, stays orphaned, and the
+            // `recreatedHoldsRows` guard above still covers it.
             try folder.delete(db)
+            vanished.append(VanishedFolder(id: folder.id, path: folder.path, role: folder.role))
             // A re-created path numbers its mail afresh, so a different email can
             // take either end of an address link into or out of this folder, the
             // same reason a UIDVALIDITY reset forgets them (#1139, #1513). A
@@ -381,7 +389,7 @@ extension SyncEngine {
                     .deleteAll(db)
             }
         }
-        return skippable
+        return FolderListApplied(skippable: skippable, vanished: vanished)
     }
 
 
@@ -402,9 +410,10 @@ extension SyncEngine {
         let remoteFolders = try await provider.fetchFullSyncFolders()
         BackgroundSyncLogger.logDebug("[FullSync] \(account.emailAddress) fetchFolders: \(Int((CFAbsoluteTimeGetCurrent() - fs0) * 1000))ms (\(remoteFolders.count) folders)")
         BootProfiler.mark("fullSync[\(acctTag)]: fetchFolders done in \(Int((CFAbsoluteTimeGetCurrent() - fs0) * 1000))ms (\(remoteFolders.count) folders)")
-        let skippablePaths = try await pool.write { db in
+        let folderList = try await pool.write { db in
             try Self.applyFolderList(remoteFolders, account: account, db: db)
         }
+        let skippablePaths = folderList.skippable
 
         if !skippablePaths.isEmpty {
             BootProfiler.mark("fullSync[\(acctTag)]: skipped \(skippablePaths.count) MODSEQ-unchanged folder(s) — no listing, so no count check either")
@@ -593,6 +602,9 @@ extension SyncEngine {
             }
             return (allMigratedIds, listing)
         }.value
+
+        // After the listings, so this pass's new mail is never behind it (#1067).
+        await purgeVanishedFolders(folderList.vanished, accountId: account.id)
 
         // T4.S6 re-drive, in the pass's own task (the turn's holder), after the
         // listing so no reaction delays it. The flag means "re-drive me", and
@@ -2738,36 +2750,15 @@ extension SyncEngine {
                     if DebugModeManager.isLoggingEnabled() {
                         print("[Sync] Reclaiming orphaned row \(header.id): folderId \(orphaned.folderId) → \(folderId)")
                     }
-                    orphaned.folderId = folderId
-                    orphaned.folderPath = folderPath
                     // Cross-mailbox optimistic ownership is ambiguous until
                     // the destination sync proves a native address (T5.11).
-                    orphaned.observedUidValidity = nil
-                    orphaned.isInInbox = isInInbox
-                    orphaned.messageId = header.messageId
-                    orphaned.isRead = header.isRead
-                    orphaned.isFlagged = header.isFlagged
-                    orphaned.date = header.date
-                    orphaned.providerDate = header.providerDate
-                    orphaned.from = header.from
-                    orphaned.fromAddress = header.fromAddress
-                    orphaned.to = header.to
-                    orphaned.cc = header.cc
-                    orphaned.bcc = header.bcc
-                    orphaned.replyTo = header.replyTo
                     // RFC Message-ID is metadata only. A nil/empty incoming value
                     // carries no signal and must never NULL the stored one.
-                    if normalizedIncomingRfc822 != nil {
-                        orphaned.rfc822MessageId = header.rfc822MessageId
-                    }
-                    orphaned.isReplied = orphaned.isReplied || header.isReplied
-                    orphaned.isForwarded = orphaned.isForwarded || header.isForwarded
-                    orphaned.subject = header.subject
-                    orphaned.snippet = header.snippet
-                    orphaned.hasAttachments = header.hasAttachments
-                    orphaned.actionTag = header.actionTag
-                    orphaned.tagSortOrder = header.tagSortOrder
-                    try orphaned.update(db)
+                    try Self.reclaimRow(
+                        &orphaned, as: header, folderId: folderId, folderPath: folderPath,
+                        isInInbox: isInInbox, observedUidValidity: nil,
+                        rfc822MessageId: normalizedIncomingRfc822 != nil ? header.rfc822MessageId : orphaned.rfc822MessageId,
+                        db: db)
                     // Update user label associations for reclaimed orphan
                     for labelId in info.userLabelIds {
                         let labelRow = UserLabel(accountId: accountId, providerLabelId: labelId, name: labelId, isSystem: false)
@@ -3121,5 +3112,43 @@ extension SyncEngine {
         _ = try MessageBody.deleteOne(db, key: ContentKey(rawValue: stuck.id))
         try ChatIdTranslator.retireStoredMappings(db, realId: stuck.id)
         _ = try MessageHeader.deleteOne(db, key: stuck.id)
+    }
+
+    /// Takes `row`, held in another folder under this folder's key, back into
+    /// this folder in place: the same row keeps its body, AI fields and chat
+    /// pills, and takes the server's fields from `header`. A reply or forward
+    /// mark, once set, is kept. The caller has proven the row is this message
+    /// (`providerAddressOwnershipProven`), decides its address epoch and RFC
+    /// Message-ID, and writes its labels. Used by the listing, the change
+    /// apply and the older-mail load.
+    nonisolated static func reclaimRow(
+        _ row: inout MessageHeader, as header: MessageHeader,
+        folderId: String, folderPath: String, isInInbox: Bool,
+        observedUidValidity: Int?, rfc822MessageId: String?, db: Database
+    ) throws {
+        row.folderId = folderId
+        row.folderPath = folderPath
+        row.observedUidValidity = observedUidValidity
+        row.isInInbox = isInInbox
+        row.messageId = header.messageId
+        row.isRead = header.isRead
+        row.isFlagged = header.isFlagged
+        row.date = header.date
+        row.providerDate = header.providerDate
+        row.from = header.from
+        row.fromAddress = header.fromAddress
+        row.to = header.to
+        row.cc = header.cc
+        row.bcc = header.bcc
+        row.replyTo = header.replyTo
+        row.rfc822MessageId = rfc822MessageId
+        row.isReplied = row.isReplied || header.isReplied
+        row.isForwarded = row.isForwarded || header.isForwarded
+        row.subject = header.subject
+        row.snippet = header.snippet
+        row.hasAttachments = header.hasAttachments
+        row.actionTag = header.actionTag
+        row.tagSortOrder = header.tagSortOrder
+        try row.update(db)
     }
 }

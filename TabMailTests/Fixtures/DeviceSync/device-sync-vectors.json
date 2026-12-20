@@ -9901,8 +9901,8 @@
             "todos": "Confirm [CODE_a1b2c3d4e5]",
             "detailed": "The code [CODE_a1b2c3d4e5] opens the door.",
             "reminder": {
-              "date": "2030-01-04",
-              "time": "09:00",
+              "dueDate": "2030-01-04",
+              "dueTime": "09:00",
               "content": "Use [CODE_a1b2c3d4e5]"
             },
             "values": [
@@ -9942,8 +9942,8 @@
             "detailed": "The code [CODE_a1b2c3d4e5] opens the door.",
             "todos": "Confirm [CODE_a1b2c3d4e5]",
             "reminder": {
-              "date": "2030-01-04",
-              "time": "09:00",
+              "dueDate": "2030-01-04",
+              "dueTime": "09:00",
               "content": "Use [CODE_a1b2c3d4e5]"
             },
             "values": [
