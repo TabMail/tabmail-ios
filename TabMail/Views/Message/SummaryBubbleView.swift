@@ -125,8 +125,9 @@ struct SummaryBubbleView: View {
     // MARK: - Content Bubble
 
     private var contentBubble: some View {
-        let todos = parseTodos(message.summaryTodos)
-        let blurb = message.summaryBlurb ?? ""
+        // Stored AI text, shown decoded from the row's entries.
+        let todos = parseTodos(message.shown(message.summaryTodos))
+        let blurb = message.shown(message.summaryBlurb) ?? ""
 
         return VStack(alignment: .leading, spacing: 6) {
             // AI header (matching suggested reply sparkle style)
@@ -154,7 +155,7 @@ struct SummaryBubbleView: View {
 
             // Reminder badge (expanded only)
             if expanded, let reminderDate = message.reminderDate {
-                reminderBadge(date: reminderDate, time: message.reminderTime, content: message.reminderContent)
+                reminderBadge(date: reminderDate, time: message.reminderTime, content: message.shown(message.reminderContent))
             }
         }
         .padding(.vertical, 8)

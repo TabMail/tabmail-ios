@@ -352,6 +352,93 @@ struct NSESummaryTextMessageCarryTests {
     @Test("A push through the extension stages the summary's text message, in the user's voice for their own email",
           arguments: [("Sender <sender@example.com>", false), ("Me <user@example.com>", true), ("Me <Other@example.com>", true)])
     func pushStagesTextMessage(from: String, own: Bool) async throws {
+        let push = try await Self.push(from: from, body: "Lunch on Friday?") { alias, ownFlag, _ in
+            // The text message tells which voice was asked for.
+            alias == "system_prompt_summary"
+                ? #"{"todos": [], "summary": "Lunch on Friday.", "reminder": {"due_date": null, "due_time": null, "content": null}, "text_message": "\#(ownFlag ? "Lunch Friday? I asked." : "Lunch Friday?")"}"#
+                : #"{"action": "reply"}"#
+        }
+
+        #expect(push.prompts.first == "system_prompt_summary")
+        #expect(push.summaryOwnFlags == [own], "the summary request says whether the user wrote the email")
+        #expect(push.staged.summaryBlurb == "Lunch on Friday.")
+        #expect(push.staged.actionTag == "reply")
+        #expect(push.staged.summaryTextMessage == (own ? "Lunch Friday? I asked." : "Lunch Friday?"))
+    }
+
+    /// The extension stages its summary as stored AI text: each hidden value its id, with the entry for it, never
+    /// the value. The banner it shows is the restored summary, with the value.
+    @MainActor
+    @Test("A push for an email with a code stages the summary with the code's id and its entry, and the banner shows the code")
+    func pushStagesTheStoredSummary() async throws {
+        let push = try await Self.push(from: "Sender <sender@example.com>", body: "Your verification code is 482193.") { alias, _, request in
+            guard alias == "system_prompt_summary" else { return #"{"action": "none"}"# }
+            // The model writes the code as it was sent: its id.
+            let id = Self.firstId(in: request) ?? "no id"
+            return #"{"todos": [], "summary": "Your code is \#(id).", "reminder": {"due_date": null, "due_time": null, "content": null}, "text_message": "Code \#(id)"}"#
+        }
+
+        let staged = push.staged
+        let id = try #require(Self.firstId(in: staged.summaryBlurb ?? ""), "control: the request hid the code")
+        #expect(push.requests.allSatisfy { !$0.contains("482193") }, "control: the code never left in the request")
+        #expect(staged.summaryBlurb == "Your code is \(id).")
+        #expect(staged.summaryTextMessage == "Code \(id)")
+        #expect(staged.summaryBlurb?.contains("482193") == false, "the staged summary holds the id, not the code")
+        let values = PrivacyValues(json: staged.privacyValues)
+        #expect(PrivacyStoredText.decode(staged.summaryBlurb ?? "", values: values) == "Your code is 482193.")
+        #expect(PrivacyStoredText.decode(staged.summaryTextMessage ?? "", values: values) == "Code 482193")
+        #expect(push.banner == "Your code is 482193.", "the banner shows the code")
+    }
+
+    /// A merge that lands while the action vote is still out reads the summary step's staging: its entries are
+    /// staged with it, so the header the merge writes shows the value.
+    @Test("The summary step stages its entries with the summary, so a merge during the vote shows the value", .processGlobalState)
+    func summaryStepStagesItsEntries() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        var queues: [DatabaseQueue] = []
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pools: [pool], queues: queues, directory: dir)
+        }
+        _ = try FolderEpochTestFixture.makeAccount(id: "acc1", provider: .gmail, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: "acc1", path: "INBOX", role: .inbox, pool: pool)
+        let path = dir.appendingPathComponent("nse_staging.sqlite").path
+        #expect(AppDatabase.createNSEStagingDB(atPath: path))
+        let staging = try #require(NSEStagingDB.open(path: path))
+        queues.append(staging)
+        let meta = Self.metadata("mid-vote")
+        let code = PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482193")
+        NSEStagingDB.stageHeader(db: staging, accountId: "acc1", accountEmail: "acc1@example.com",
+                                 provider: "gmail", message: meta, historyId: "1")
+        NSEStagingDB.stageSummary(db: staging, accountId: "acc1", message: meta,
+                                  summaryBlurb: "Your code is [CODE_k3m9q2x7wd].", summaryTodos: nil,
+                                  reminderDate: nil, reminderTime: nil, reminderContent: nil,
+                                  summaryTextMessage: "Code [CODE_k3m9q2x7wd]", privacyValues: PrivacyValues([code]).json)
+        #expect(PrivacyValues(json: try Self.decode(staging, id: "acc1:mid-vote").privacyValues) == PrivacyValues([code]))
+
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+
+        let header = try #require(try await pool.read {
+            try MessageHeader.filter(Column("messageId") == meta.messageId).fetchOne($0)
+        })
+        #expect(header.summaryBlurb == "Your code is [CODE_k3m9q2x7wd].")
+        #expect(header.storedPrivacyValues == PrivacyValues([code]))
+        #expect(header.shown(header.summaryBlurb) == "Your code is 482193.")
+    }
+
+    /// The first `[KIND_id]` or `[KIND_id label]` in a text.
+    private static func firstId(in text: String) -> String? {
+        text.range(of: #"\[[A-Z]+_[a-z0-9]{10}( [^\]]*)?\]"#, options: .regularExpression).map { String(text[$0]) }
+    }
+
+    /// One Gmail push through `NotificationService.didReceive`, with the backend answering each request through
+    /// `answer(alias, isSentByUser, requestBody)`. Returns the staged row and what was sent and shown.
+    @MainActor
+    private static func push(
+        from: String, body text: String,
+        answer: @escaping @Sendable (String, Bool, String) -> String
+    ) async throws -> (staged: NSEDataBridge.StagedMessage, prompts: [String], summaryOwnFlags: [Bool],
+                       requests: [String], banner: String?) {
         let (dir, queue) = try Self.makeStaging()
         // The extension opens its own connection to the staging file, owned by work this test
         // cannot close; the directory goes once every connection to it is gone.
@@ -377,38 +464,38 @@ struct NSESummaryTextMessageCarryTests {
         // The AI choice made, AI on: the extension sends only then (`NSEState.isAIDisabled`).
         AIConsentPolicy.recordChoice(aiEnabled: true, in: defaults)
 
-        let body = Data("Lunch on Friday?".utf8).base64EncodedString()
+        let body = Data(text.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         let message = """
         {"id": "synthetic-message", "threadId": "synthetic-thread",
          "internalDate": "\(Int(Date().timeIntervalSince1970 * 1000))", "labelIds": ["INBOX", "UNREAD"],
-         "snippet": "Lunch on Friday?",
+         "snippet": "\(text)",
          "payload": {"mimeType": "text/plain",
            "headers": [{"name": "Subject", "value": "Lunch"}, {"name": "From", "value": "\(from)"},
                        {"name": "To", "value": "user@example.com"}, {"name": "Message-ID", "value": "<lunch@example.com>"}],
-           "body": {"size": 16, "data": "\(body)"}}}
+           "body": {"size": \(text.utf8.count), "data": "\(body)"}}}
         """
         http.register(path: "/messages/synthetic-message", response: .json(raw: message))
 
         let prompts = Mutex<[String]>([])
         let summaryOwnFlags = Mutex<[Bool]>([])
+        let requests = Mutex<[String]>([])
         let backend: NSETokenManager.DataForRequest = { request in
+            let raw = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+            requests.withLock { $0.append(raw) }
             let sent = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
             let alias = (sent?["messages"] as? [[String: Any]])?.first?["content"] as? String ?? ""
             prompts.withLock { $0.append(alias) }
             let ownFlag = (sent?["messages"] as? [[String: Any]])?.first?["is_sent_by_user"] as? Bool == true
             if alias == "system_prompt_summary" { summaryOwnFlags.withLock { $0.append(ownFlag) } }
-            // The text message tells which voice was asked for.
-            let assistant = alias == "system_prompt_summary"
-                ? #"{"todos": [], "summary": "Lunch on Friday.", "reminder": {"due_date": null, "due_time": null, "content": null}, "text_message": "\#(ownFlag ? "Lunch Friday? I asked." : "Lunch Friday?")"}"#
-                : #"{"action": "reply"}"#
-            return (try JSONSerialization.data(withJSONObject: ["assistant": assistant]),
+            return (try JSONSerialization.data(withJSONObject: ["assistant": answer(alias, ownFlag, raw)]),
                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         let refresh: NSEAuthSource.Transport = { _ in throw URLError(.notConnectedToInternet) }
 
         let delivered = CredentialTestLatch()
+        let banner = Mutex<String?>(nil)
         let service = NotificationService()
         let content = UNMutableNotificationContent()
         content.title = "New Email"
@@ -420,7 +507,8 @@ struct NSESummaryTextMessageCarryTests {
                         await BackendNSEClient.$transport.withValue(backend) {
                             await NotificationService.$stagingPathOverride.withValue(stagingPath) {
                                 await NotificationService.$visualCapability.withValue({ true }) {
-                                    service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { @Sendable _ in
+                                    service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { @Sendable shown in
+                                        banner.withLock { $0 = shown.body }
                                         Task { await delivered.signal() }
                                     }
                                     await delivered.wait()
@@ -433,11 +521,7 @@ struct NSESummaryTextMessageCarryTests {
         }
         service.serviceExtensionTimeWillExpire()
 
-        #expect(prompts.withLock { $0 }.first == "system_prompt_summary")
-        #expect(summaryOwnFlags.withLock { $0 } == [own], "the summary request says whether the user wrote the email")
-        let staged = try Self.decode(queue, id: "\(accountId):synthetic-message")
-        #expect(staged.summaryBlurb == "Lunch on Friday.")
-        #expect(staged.actionTag == "reply")
-        #expect(staged.summaryTextMessage == (own ? "Lunch Friday? I asked." : "Lunch Friday?"))
+        return (try Self.decode(queue, id: "\(accountId):synthetic-message"), prompts.withLock { $0 },
+                summaryOwnFlags.withLock { $0 }, requests.withLock { $0 }, banner.withLock { $0 })
     }
 }

@@ -74,7 +74,8 @@ struct MessageSnapshot: Identifiable, Hashable, Sendable {
         self.actionTag = header.actionTag
         self.tagSortOrder = header.tagSortOrder
         self.summaryBlurb = header.summaryBlurb
-        self.summaryTextMessage = header.summaryTextMessage
+        // The row's preview line shows it, so it is kept decoded from the row's entries.
+        self.summaryTextMessage = header.shown(header.summaryTextMessage)
         self.isInInbox = header.isInInbox
         self.hasReplyReady = header.suggestion.map { !$0.body.isEmpty } ?? false
         self.isReplyProcessed = header.suggestion != nil

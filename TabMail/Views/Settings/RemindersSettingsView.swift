@@ -81,7 +81,7 @@ struct RemindersSettingsView: View {
                                             Label("Delete", systemImage: "trash")
                                         }
                                     }
-                                    .reportConcern(contentType: .chatMessage, content: reminder.content)
+                                    .reportConcern(contentType: .chatMessage, content: reminder.shownContent)
                                 }
                             }
                         }
@@ -95,7 +95,7 @@ struct RemindersSettingsView: View {
                                     ReminderRow(reminder: reminder) { enabled in
                                         toggleReminder(at: index, enabled: enabled)
                                     }
-                                    .reportConcern(contentType: .chatMessage, content: reminder.content)
+                                    .reportConcern(contentType: .chatMessage, content: reminder.shownContent)
                                 }
                             }
                         }
@@ -141,7 +141,8 @@ struct RemindersSettingsView: View {
             scheduleDate: reminder.scheduleDate,
             scheduleTime: reminder.scheduleTime,
             timezone: reminder.timezone,
-            rawLine: reminder.rawLine
+            rawLine: reminder.rawLine,
+            values: reminder.values
         )
     }
 
@@ -190,7 +191,7 @@ private struct ReminderRow: View {
             .controlSize(.small)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(reminder.content)
+                Text(reminder.shownContent)
                     .font(.subheadline)
 
                 if let due = dueDateLabel(for: reminder) {

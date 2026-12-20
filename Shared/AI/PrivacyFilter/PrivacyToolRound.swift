@@ -60,9 +60,17 @@ final class PrivacyToolRound: Sendable {
     }
 
     /// Records a search excerpt and its sources, aligned as an `.excerpt` piece is (`withheld` is sent in its place
-    /// when it is withheld), and returns the handle to write in its place.
-    func excerpt(_ snippet: String, sources: [String], marks: PrivacyRequestFilter.ExcerptMarks, withheld: String) -> String {
-        record(.excerpt(snippet, sources: sources, marks: marks, withheld: withheld))
+    /// when it is withheld), and returns the handle to write in its place. An excerpt of stored AI text takes the text's
+    /// entries (`values`), so its own ids are carried as an encoded text's are.
+    func excerpt(_ snippet: String, sources: [String], marks: PrivacyRequestFilter.ExcerptMarks, withheld: String,
+                 values: PrivacyValues = .empty) -> String {
+        record(.excerpt(snippet, sources: sources, marks: marks, withheld: withheld, values: values))
+    }
+
+    /// Records stored AI text read back with its entries (as stored beside it), sent whole as an encoded text, and
+    /// returns the handle to write in its place.
+    func encoded(_ text: String, values: PrivacyValues) -> String {
+        record(.encoded(PrivacyEncodedText(text: text, values: values)))
     }
 
     /// The handle of the piece at `index`.

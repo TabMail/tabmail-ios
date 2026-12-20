@@ -447,6 +447,7 @@ actor BackfillAIQueue {
             from: s.from,
             summaryBlurb: s.summaryBlurb,
             summaryTodos: s.summaryTodos,
+            summaryValues: PrivacyValues(json: s.privacyValues),
             originalAction: s.originalAction,
             userManualTag: s.userManualTag ?? "",
             actionCapture: actionCapture,

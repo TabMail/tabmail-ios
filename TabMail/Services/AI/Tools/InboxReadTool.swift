@@ -22,6 +22,13 @@ struct InboxReadTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    /// Each email's summary and to-dos are stored AI text: written through the round's recorder
+    /// (`ToolInvocation.privacyRound`) with the row's entries, so its own tokens are carried. A row with no entries is
+    /// written as it is; one with entries and no recorder fails closed.
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         let pageIndex: Int
         if let p = arguments["page_index"]?.wholeNumber {
             pageIndex = max(1, p)
@@ -58,11 +65,17 @@ struct InboxReadTool: AgentTool, Sendable {
             lines.append("has_attachments: \(msg.hasAttachments ? "yes" : "no")")
             lines.append("currently_tagged_for: \(msg.actionTag?.rawValue ?? "")")
             lines.append("replied: \(msg.isReplied ? "yes" : "no")")
+            let values = msg.storedPrivacyValues
+            func stored(_ text: String) throws -> String {
+                if values.isEmpty { return text }
+                guard let round = invocation.privacyRound else { throw PrivacyFilterError.noRecorder }
+                return MemoryStoredText.piece(text, values: values, recorder: round.recorder)
+            }
             if let todos = msg.summaryTodos, !todos.trimmingCharacters(in: .whitespaces).isEmpty {
-                lines.append("todos: \(todos)")
+                lines.append("todos: \(try stored(todos))")
             }
             if let blurb = msg.summaryBlurb, !blurb.trimmingCharacters(in: .whitespaces).isEmpty {
-                lines.append("two-line summary: \(blurb)")
+                lines.append("two-line summary: \(try stored(blurb))")
             }
             blocks.append(lines.joined(separator: "\n\n"))
         }

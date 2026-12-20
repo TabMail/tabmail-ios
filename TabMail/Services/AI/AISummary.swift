@@ -6,6 +6,8 @@ import Foundation
 
 /// Main app's SummaryResult — wraps the shared AIResponseParser.SummaryResult.
 /// Conforms to Sendable for async processing in the main app.
+/// Its texts are the stored form: each value the request hid stays its token, and `values` holds the entries for
+/// them. They are stored as they are, and a request that sends them again sends them as `.encoded`.
 struct SummaryResult: Sendable {
     let blurb: String?
     let todos: String?
@@ -14,20 +16,27 @@ struct SummaryResult: Sendable {
     let reminderContent: String?
     /// The email as a short text message (`MessageHeader.summaryTextMessage`).
     let textMessage: String?
+    /// The entries for the tokens the texts above hold; empty for an answer to a request that hid nothing.
+    let values: PrivacyValues
 
-    init(blurb: String?, todos: String?, reminderDate: String?, reminderTime: String?, reminderContent: String?, textMessage: String?) {
+    /// `values` has no default: a summary read back from a stored row passes the row's entries, and fresh text passes
+    /// `.empty`, so no request sends a stored summary's tokens as literals.
+    init(blurb: String?, todos: String?, reminderDate: String?, reminderTime: String?, reminderContent: String?, textMessage: String?,
+         values: PrivacyValues) {
         self.blurb = blurb; self.todos = todos
         self.reminderDate = reminderDate; self.reminderTime = reminderTime; self.reminderContent = reminderContent
         self.textMessage = textMessage
+        self.values = values
     }
 
-    init(from shared: AIResponseParser.SummaryResult) {
+    init(from shared: AIResponseParser.SummaryResult, values: PrivacyValues) {
         self.blurb = shared.blurb; self.todos = shared.todos
         self.reminderDate = shared.reminderDate; self.reminderTime = shared.reminderTime; self.reminderContent = shared.reminderContent
         self.textMessage = shared.textMessage
+        self.values = values
     }
 
-    static let empty = SummaryResult(blurb: nil, todos: nil, reminderDate: nil, reminderTime: nil, reminderContent: nil, textMessage: nil)
+    static let empty = SummaryResult(blurb: nil, todos: nil, reminderDate: nil, reminderTime: nil, reminderContent: nil, textMessage: nil, values: .empty)
 }
 
 extension AIService {
@@ -111,13 +120,18 @@ extension AIService {
         // Decoded as sent: the reply is JSON (protocol 2.0.0), so rewriting characters first, as
         // the labelled text once was, can break it (curly quotes become bare ASCII quotes inside
         // a JSON string). The NSE parses the same text the same way.
+        // Parsed from the stored form: an answer to a flagged request keeps each hidden value as its token, with
+        // its entries; one to a request that hid nothing is stored as it came.
+        if let encoded = response.privacyEncoded?.assistant {
+            return parseSummaryResponse(encoded.text, values: encoded.values)
+        }
         return parseSummaryResponse(rawText)
     }
 
     // MARK: - Response Parsing
 
     /// Delegates to shared AIResponseParser — single source of truth for both main app and NSE.
-    func parseSummaryResponse(_ text: String) -> SummaryResult {
-        SummaryResult(from: AIResponseParser.parseSummaryResponse(text))
+    func parseSummaryResponse(_ text: String, values: PrivacyValues = .empty) -> SummaryResult {
+        SummaryResult(from: AIResponseParser.parseSummaryResponse(text), values: values)
     }
 }

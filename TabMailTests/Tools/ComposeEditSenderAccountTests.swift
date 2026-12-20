@@ -290,7 +290,7 @@ struct ComposeEditSenderAccountTests {
             let stored = try await db.write { db -> AIWriteOutcome in
                 let target = try #require(try AIWriteTarget.capture(message: header, db: db))
                 return try AccountManager.storeSuggestion(
-                    ReplyResult(body: "Friday works.\n\nSam", textMessage: "Friday works"), replacing: nil, target: target, db: db)
+                    ReplyResult(body: "Friday works.\n\nSam", textMessage: "Friday works"), values: .empty, replacing: nil, target: target, db: db)
             }
             #expect(stored == .written, "control: the work account's email holds its suggestion")
             await translator.seed(header.id, as: 25)

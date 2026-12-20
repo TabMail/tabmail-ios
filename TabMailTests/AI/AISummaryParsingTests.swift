@@ -17,7 +17,8 @@ struct SummaryResultTests {
             reminderDate: "2024-03-20",
             reminderTime: "14:00",
             reminderContent: "Follow up with team",
-            textMessage: "Can you follow up with the team?"
+            textMessage: "Can you follow up with the team?",
+            values: .empty
         )
         #expect(result.blurb == "Meeting summary")
         #expect(result.todos?.contains("Follow up") == true)
@@ -43,7 +44,7 @@ struct SummaryResultTests {
         let shared = AIResponseParser.parseSummaryResponse(
             #"{"todos": [], "summary": "S.", "reminder": null, "text_message": "Hi there."}"#
         )
-        let result = SummaryResult(from: shared)
+        let result = SummaryResult(from: shared, values: .empty)
         #expect(result.blurb == "S.")
         #expect(result.textMessage == "Hi there.")
     }

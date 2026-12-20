@@ -1918,10 +1918,10 @@ struct ComposeView: View {
                         skipDraftAutoSave: showingSuggestion,
                         isExpanded: $chatExpanded,
                         isWorking: $aiWorking,
-                        onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta, textMessage, changeCommand in
+                        onDraftUpdate: { newSubject, newBody, toDelta, ccDelta, bccDelta, textMessage, changeCommand, stored in
                             await applyInlineEdit(
                                 subject: newSubject, body: newBody, toDelta: toDelta, ccDelta: ccDelta, bccDelta: bccDelta,
-                                textMessage: textMessage, changeCommand: changeCommand)
+                                textMessage: textMessage, changeCommand: changeCommand, stored: stored)
                         },
                         onAgentReply: { reply in
                             showAgentToast(reply)
@@ -2533,7 +2533,8 @@ struct ComposeView: View {
         ccDelta: RecipientDelta?,
         bccDelta: RecipientDelta?,
         textMessage: String?,
-        changeCommand: String?
+        changeCommand: String?,
+        stored: PrivacyEncodedText?
     ) async {
         func desc(_ d: RecipientDelta?) -> String {
             guard let d else { return "nil" }
@@ -2569,8 +2570,8 @@ struct ComposeView: View {
             // The edit wrote this body, with the text version it returned (none: summarized at Send).
             writtenEmail = edit.edited
         }
-        if let value = edit.edited, let reply = edit.target {
-            await Self.writeCachedReplyToDB(value, replacing: previous, replyTo: reply, db: dbPool)
+        if let value = edit.edited, let reply = edit.target, let (storedValue, values) = Self.storedEdit(value, answer: stored) {
+            await Self.writeCachedReplyToDB(storedValue, values: values, replacing: previous, replyTo: reply, db: dbPool)
         }
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: mutation applied instance=\(instanceToken) draftId=\(draftId)")
@@ -2610,6 +2611,18 @@ struct ComposeView: View {
         return SuggestionEdit(edited: edited, target: target)
     }
 
+    /// The AI Suggestion an edit stores: `shown` in its stored form, each hidden value its token, with the entries
+    /// for them, read from the edit's stored answer. An edit whose request hid nothing (no `answer`) stores as shown. Nil
+    /// when the stored answer is not the edit JSON: nothing is stored.
+    static func storedEdit(_ shown: ReplyResult, answer: PrivacyEncodedText?) -> (ReplyResult, PrivacyValues)? {
+        guard let answer else { return (shown, .empty) }
+        guard let parsed = AIService.parseInlineEditResponse(answer.text), let body = parsed.body else {
+            BackgroundSyncLogger.logDebug("[ComposeView] storedEdit: stored answer is not the edit JSON (\(answer.text.count) chars), not stored")
+            return nil
+        }
+        return (ReplyResult(body: body, textMessage: parsed.textMessage, changeCommand: parsed.changeCommand), answer.values)
+    }
+
     /// The suggestion a caller hands the card, as the card shows it and later compares its edit
     /// against (`shownSuggestion`): the stored value when given whole, else a bare body (the
     /// agent's own draft, never stored). Nil when neither is given.
@@ -2646,26 +2659,28 @@ struct ComposeView: View {
     /// the text or command. Production goes through the prioritized writer (`PrioritizedDatabase`).
     @discardableResult
     static func writeCachedReplyToDB(
-        _ value: ReplyResult, replacing expected: ReplyResult?, replyTo reply: MessageHeader, db: PrioritizedDatabase
+        _ value: ReplyResult, values: PrivacyValues, replacing expected: ReplyResult?, replyTo reply: MessageHeader,
+        db: PrioritizedDatabase
     ) async -> AIWriteOutcome {
-        await storeSuggestion(value, replacing: expected, replyTo: reply) { body in try await db.write(body) }
+        await storeSuggestion(value, values: values, replacing: expected, replyTo: reply) { body in try await db.write(body) }
     }
 
     /// The same write into a plain writer, for tests' own databases.
     @discardableResult
     static func writeCachedReplyToDB(
-        _ value: ReplyResult, replacing expected: ReplyResult?, replyTo reply: MessageHeader, db: any DatabaseWriter
+        _ value: ReplyResult, values: PrivacyValues, replacing expected: ReplyResult?, replyTo reply: MessageHeader,
+        db: any DatabaseWriter
     ) async -> AIWriteOutcome {
-        await storeSuggestion(value, replacing: expected, replyTo: reply) { body in try await db.write(body) }
+        await storeSuggestion(value, values: values, replacing: expected, replyTo: reply) { body in try await db.write(body) }
     }
 
     private static func storeSuggestion(
-        _ value: ReplyResult, replacing expected: ReplyResult?, replyTo reply: MessageHeader,
+        _ value: ReplyResult, values: PrivacyValues, replacing expected: ReplyResult?, replyTo reply: MessageHeader,
         write: (@escaping @Sendable (Database) throws -> AIWriteOutcome) async throws -> AIWriteOutcome
     ) async -> AIWriteOutcome {
         let outcome = (try? await write { db in
             guard let target = try AIWriteTarget.capture(message: reply, db: db) else { return .dropped }
-            return try AccountManager.storeSuggestion(value, replacing: expected, target: target, db: db)
+            return try AccountManager.storeSuggestion(value, values: values, replacing: expected, target: target, db: db)
         }) ?? .dropped
         // An open chat shows the row's AI Suggestion: it reloads the row, as after the AI's own writes.
         if outcome == .written { await postMessageDataDidChange(reply.id) }
@@ -2693,7 +2708,7 @@ struct ComposeView: View {
         // The email's body, and the suggestion this recompute replaces, read together as it starts.
         let read = try? await dbPool.read { db -> (MessageBody?, ReplyResult?)? in
             guard try AIWriteTarget.stillHolds(reply, db: db) else { return nil }
-            return (try MessageBody.fetchOne(db, key: reply.id), try MessageHeader.fetchOne(db, key: reply.id)?.suggestion)
+            return (try MessageBody.fetchOne(db, key: reply.id), try MessageHeader.fetchOne(db, key: reply.id)?.suggestionAsShown)
         }
         guard let read = read.flatMap({ $0 }) else {
             BackgroundSyncLogger.logDebug("[Compose] Recompute skipped: the row is no longer \(reply.messageId)")
@@ -2715,7 +2730,7 @@ struct ComposeView: View {
         }
 
         do {
-            let result = try await aiService.processReply(
+            let answered = try await aiService.processReply(
                 messageId: reply.messageId,
                 rfc822MessageId: reply.rfc822MessageId,
                 accountEmail: account.emailAddress,
@@ -2730,7 +2745,9 @@ struct ComposeView: View {
                 kbText: kbText,
                 compositionPrompt: compositionPrompt
             )
-            if let result, !result.body.isEmpty {
+            // Shown restored; stored as answered, each hidden value its token, with its entries.
+            if let answered, !answered.shown.body.isEmpty {
+                let result = answered.shown
                 // The row at `reply.id` can hold a different email by now (a UIDVALIDITY
                 // reset reuses the address), so the result is stored only while that row
                 // is still the email being replied to, and only over the suggestion this
@@ -2741,7 +2758,8 @@ struct ComposeView: View {
                 guard account.id == reply.accountId else { return result }
                 var outcome = AIWriteOutcome.dropped
                 if !Task.isCancelled {
-                    outcome = await writeCachedReplyToDB(result, replacing: read.1, replyTo: reply, db: dbPool)
+                    outcome = await writeCachedReplyToDB(
+                        answered.stored, values: answered.values, replacing: read.1, replyTo: reply, db: dbPool)
                 }
                 BackgroundSyncLogger.logDebug("[Compose] Recomputed reply for \(reply.messageId), stored: \(outcome == .written)")
                 return outcome == .written ? result : nil
@@ -3432,7 +3450,8 @@ struct ComposeView: View {
     /// suggestion. Internal for testability.
     nonisolated static func storedSuggestionAtOpen(for reply: MessageHeader, db: Database) throws -> ReplyResult? {
         guard try AIWriteTarget.stillHolds(reply, db: db) else { return nil }
-        return try MessageHeader.fetchOne(db, key: reply.id)?.suggestion
+        // Shown decoded; the card passes it back as the `expected` of its stores.
+        return try MessageHeader.fetchOne(db, key: reply.id)?.suggestionAsShown
     }
 
     private func prepopulate() {

@@ -56,7 +56,9 @@ struct DynamicIslandChat: View {
     @Binding var isWorking: Bool
     /// Applies an edit's result, or a resend's or rewind's restore, to the draft; awaited under the
     /// compose agent fence, so the draft and the suggestion's write are settled before the next step.
-    var onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?) async -> Void)?
+    /// The last argument is the edit answer's stored form (`InlineEditResult.stored`); nil for a restore or a
+    /// scripted edit, which put back text no answer stands behind.
+    var onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?, PrivacyEncodedText?) async -> Void)?
     var onAgentReply: ((String) -> Void)?
     /// The chat view's reply field (`ChatReplyField`): collapsed, this pill is [mic] [field] [Send]
     /// on the thread's newest email instead of the Chat capsule.
@@ -363,7 +365,7 @@ struct DynamicIslandChat: View {
         isExpanded: Binding<Bool>,
         isInputFocused: Binding<Bool> = .constant(false),
         isWorking: Binding<Bool> = .constant(false),
-        onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?) async -> Void)? = nil,
+        onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?, PrivacyEncodedText?) async -> Void)? = nil,
         onAgentReply: ((String) -> Void)? = nil,
         replyField: ChatReplyField? = nil,
         onFieldSend: ((String) -> Void)? = nil,
@@ -1768,7 +1770,7 @@ struct DynamicIslandChat: View {
         isWorking = true
         Task { @MainActor in
             await TutorialCoordinator.shared.runPracticeReplyEdit { reply in
-                await onDraftUpdate?(nil, reply.body, nil, nil, nil, reply.textMessage, nil)
+                await onDraftUpdate?(nil, reply.body, nil, nil, nil, reply.textMessage, nil, nil)
             }
             isWorking = false
         }
@@ -2031,7 +2033,8 @@ struct DynamicIslandChat: View {
     /// suggestion, so a resend or rewind puts the whole value back. Internal for testability.
     nonisolated static func editTurn(
         instruction: String, subject: String, body: String,
-        atRequest: (textMessage: String?, changeCommand: String?), assistantResponse: String
+        atRequest: (textMessage: String?, changeCommand: String?), assistantResponse: String,
+        assistantValues: PrivacyValues = .empty
     ) -> InlineEditTurn {
         InlineEditTurn(
             userRequest: instruction,
@@ -2039,7 +2042,8 @@ struct DynamicIslandChat: View {
             subjectAtRequest: subject,
             assistantResponse: assistantResponse,
             textMessageAtRequest: atRequest.textMessage,
-            changeCommandAtRequest: atRequest.changeCommand
+            changeCommandAtRequest: atRequest.changeCommand,
+            assistantValues: assistantValues
         )
     }
 
@@ -2064,10 +2068,10 @@ struct DynamicIslandChat: View {
     /// Recipients are not tracked in editHistory: nil keeps the current values. Internal for testability.
     static func restoreDraft(
         _ anchor: InlineEditTurn,
-        through apply: (String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?) async -> Void
+        through apply: (String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?, PrivacyEncodedText?) async -> Void
     ) async {
         await apply(anchor.subjectAtRequest, anchor.bodyAtRequest, nil, nil, nil,
-                    anchor.textMessageAtRequest, anchor.changeCommandAtRequest)
+                    anchor.textMessageAtRequest, anchor.changeCommandAtRequest, nil)
     }
 
     private func sendComposeEdit(_ instruction: String, agentAdmissionAcquired: Bool = false, from anchor: InlineEditTurn? = nil) {
@@ -2189,7 +2193,7 @@ struct DynamicIslandChat: View {
                 guard !Task.isCancelled else { return }
 
                 // Update the draft, awaited: its suggestion write lands while this request is admitted.
-                await onDraftUpdate?(result.subject, result.body, result.toDelta, result.ccDelta, result.bccDelta, result.textMessage, result.changeCommand)
+                await onDraftUpdate?(result.subject, result.body, result.toDelta, result.ccDelta, result.bccDelta, result.textMessage, result.changeCommand, result.stored)
 
                 // Show conversational response as chat bubble
                 let responseText = result.response ?? "Done."
@@ -2225,22 +2229,28 @@ struct DynamicIslandChat: View {
                 // Record in edit history for continuous editing (with draft state)
                 editHistory.append(Self.editTurn(
                     instruction: instruction, subject: currentSubject, body: currentBody,
-                    atRequest: atRequest, assistantResponse: result.raw))
+                    // The answer in its stored form, with its entries; as it came when the request hid nothing.
+                    atRequest: atRequest, assistantResponse: result.stored?.text ?? result.raw,
+                    assistantValues: result.stored?.values ?? .empty))
 
-                // Persist assistant turn to GRDB
+                // Persist assistant turn to GRDB, in its stored form: the edit answer's `response` with each
+                // hidden value its token, and the entries for them; as shown when the request hid nothing.
+                let storedResponse = result.stored.flatMap { AIService.parseInlineEditResponse($0.text)?.response }
+                let storedText = result.stored == nil ? responseText : (storedResponse ?? "Done.")
                 let assistantTurn = ChatTurn(
                     id: ChatTurn.generateId(),
                     timestamp: Date().timeIntervalSince1970 * 1000,
                     role: "assistant",
-                    content: responseText,
+                    content: storedText,
                     userMessage: nil,
                     type: "normal",
-                    chars: responseText.count,
+                    chars: storedText.count,
                     renderedContent: nil,
                     sessionId: sid,
                     remindersSnapshot: nil,
                     emailContextJSON: nil,
-                    thinkingContent: nil
+                    thinkingContent: nil,
+                    privacyValues: result.stored?.values.json
                 )
                 await session.appendTurn(assistantTurn, admission: admission)
                 sessionTurns.append(assistantTurn)
@@ -3004,24 +3014,9 @@ struct DynamicIslandChat: View {
                     // Generate rendered snapshot with pills resolved (subjects baked in).
                     // This survives across sessions even after ChatIdTranslator is cleared.
                     // Matches TB's _rendered HTML snapshot approach.
-                    let rendered = await ChatIdTranslator.shared.processResponseForDisplay(replyText)
-                    displayText = rendered
-                    BackgroundSyncLogger.logDebug("[AIChatRender] step 2/5: processResponseForDisplay DONE (\(rendered.count) chars)")
-
-                    let assistantTurn = ChatTurn(
-                        id: ChatTurn.generateId(),
-                        timestamp: Date().timeIntervalSince1970 * 1000,
-                        role: "assistant",
-                        content: replyText,
-                        userMessage: nil,
-                        type: "normal",
-                        chars: replyText.count,
-                        renderedContent: rendered != replyText ? rendered : nil,
-                        sessionId: sid,
-                        remindersSnapshot: nil,
-                        emailContextJSON: nil,
-                        thinkingContent: response?.thinking
-                    )
+                    let (assistantTurn, shown) = await Self.answerTurn(response, replyText: replyText, sessionId: sid)
+                    displayText = shown
+                    BackgroundSyncLogger.logDebug("[AIChatRender] step 2/5: processResponseForDisplay DONE (\(shown.count) chars)")
                     // Add to current session history for multi-turn
                     sessionTurns.append(assistantTurn)
 
@@ -3115,6 +3110,31 @@ struct DynamicIslandChat: View {
     // MARK: - Subscription Error Detection
 
     /// Returns true if the error indicates the user needs an active subscription (402 or 403).
+    /// A chat answer as the chat stores and shows it. The turn holds the stored form (each hidden value its
+    /// token) with its entries, rendered with its email pills; the text shown now is that rendering decoded. An answer
+    /// to a request that hid nothing is stored and shown as it came.
+    static func answerTurn(_ response: ChatResponse?, replyText: String, sessionId: String?) async -> (turn: ChatTurn, shown: String) {
+        let stored = response?.stored?.text ?? replyText
+        let values = response?.stored?.values ?? .empty
+        let rendered = await ChatIdTranslator.shared.processResponseForDisplay(stored)
+        let turn = ChatTurn(
+            id: ChatTurn.generateId(),
+            timestamp: Date().timeIntervalSince1970 * 1000,
+            role: "assistant",
+            content: stored,
+            userMessage: nil,
+            type: "normal",
+            chars: stored.count,
+            renderedContent: rendered != stored ? rendered : nil,
+            sessionId: sessionId,
+            remindersSnapshot: nil,
+            emailContextJSON: nil,
+            thinkingContent: response?.thinking,
+            privacyValues: values.json
+        )
+        return (turn, PrivacyStoredText.decode(rendered, values: values))
+    }
+
     private static func isSubscriptionError(_ error: any Error) -> Bool {
         if case BackendError.requestFailed(statusCode: 402) = error { return true }
         if case BackendError.forbidden = error { return true }
@@ -3171,22 +3191,8 @@ struct DynamicIslandChat: View {
 
                 var displayText = replyText
                 if response != nil {
-                    let rendered = await ChatIdTranslator.shared.processResponseForDisplay(replyText)
-                    displayText = rendered
-                    let assistantTurn = ChatTurn(
-                        id: ChatTurn.generateId(),
-                        timestamp: Date().timeIntervalSince1970 * 1000,
-                        role: "assistant",
-                        content: replyText,
-                        userMessage: nil,
-                        type: "normal",
-                        chars: replyText.count,
-                        renderedContent: rendered != replyText ? rendered : nil,
-                        sessionId: sid,
-                        remindersSnapshot: nil,
-                        emailContextJSON: nil,
-                        thinkingContent: response?.thinking
-                    )
+                    let (assistantTurn, shown) = await Self.answerTurn(response, replyText: replyText, sessionId: sid)
+                    displayText = shown
                     sessionTurns.append(assistantTurn)
                     if let evicted = await session.appendTurn(assistantTurn, admission: admission) {
                         let assistantRefs = ChatIdTranslator.collectRefsFromTurn(assistantTurn)

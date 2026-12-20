@@ -11,6 +11,12 @@ struct ReminderDelTool: AgentTool, Sendable {
     let name = "reminder_del"
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    /// An email reminder's text is matched decoded (as the user and the model read it) and given back stored, through
+    /// the round's recorder (`ToolInvocation.privacyRound`) with its own entries. TB: `deleteEmailReminder`.
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         // The call belongs to the mode it started in (DS-DEMO): the demo-switch count is taken before anything
         // awaits and the prompt store compares it when the call's turn comes.
         let entered = PromptStore.switchesSeen
@@ -53,7 +59,8 @@ struct ReminderDelTool: AgentTool, Sendable {
         if found.matches.isEmpty && found.outcome == .unchanged {
             // No KB match — search email-based (message) reminders and snooze if found
             BackgroundSyncLogger.logDebug("[ReminderDelTool] No KB match, searching message reminders...")
-            return await handleMessageReminderDeletion(text: text, textLower: textLower, since: started)
+            return try await handleMessageReminderDeletion(text: text, textLower: textLower, since: started,
+                                                           round: invocation.privacyRound)
         }
 
         if found.matches.count > 1 {
@@ -99,21 +106,29 @@ struct ReminderDelTool: AgentTool, Sendable {
 
     /// Search message reminders and snooze (disable) if found.
     /// Matches TB's email-reminder fallback path in `reminder_del.js`.
-    private func handleMessageReminderDeletion(text: String, textLower: String, since started: UUID) async -> String {
+    private func handleMessageReminderDeletion(text: String, textLower: String, since started: UUID,
+                                               round: PrivacyRoundScope?) async throws -> String {
         let allReminders = await ReminderBuilder.buildReminderList(includeDisabled: false)
         let messageMatches = allReminders.filter {
-            $0.source == "message" && $0.content.lowercased().contains(textLower)
+            $0.source == "message" && $0.shownContent.lowercased().contains(textLower)
+        }
+        /// A match as the model reads it: its stored text, its own ids carried.
+        func given(_ reminder: Reminder) throws -> String {
+            if reminder.values.isEmpty { return reminder.content }
+            guard let round else { throw PrivacyFilterError.noRecorder }
+            return MemoryStoredText.piece(reminder.content, values: reminder.values, recorder: round.recorder)
         }
 
         if messageMatches.count == 1 {
             let reminder = messageMatches[0]
+            let snoozed = try given(reminder) // before the write: a refusal writes nothing
             BackgroundSyncLogger.logDebug("[ReminderDelTool] Found email-reminder, snoozing (len=\(reminder.content.count))")
             // Refused, with nothing written, when the change counter moved since the call started (DS-DEMO).
             guard DisabledRemindersStore.setEnabled(hash: reminder.hash, enabled: false, since: started) else {
                 return #"{"error": "could not save the change; try again"}"#
             }
             BackgroundSyncLogger.logDebug("[ReminderDelTool] Success (email-reminder snoozed)")
-            let resultDict: [String: Any] = ["ok": true, "snoozed": reminder.content, "source": "email"]
+            let resultDict: [String: Any] = ["ok": true, "snoozed": snoozed, "source": "email"]
             return ToolJSON.string(from: resultDict)
         }
 
@@ -121,7 +136,7 @@ struct ReminderDelTool: AgentTool, Sendable {
             BackgroundSyncLogger.logDebug("[ReminderDelTool] \(messageMatches.count) matching email-reminders found")
             let resultDict: [String: Any] = [
                 "error": "Multiple email reminders match '\(text)'. Please be more specific.",
-                "matches": messageMatches.map(\.content),
+                "matches": try messageMatches.map(given),
             ]
             return ToolJSON.string(from: resultDict)
         }

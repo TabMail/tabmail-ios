@@ -43,13 +43,14 @@ actor MemorySearchCache {
     /// JSON-encoded normalized args (query / from_date / to_date), plus the demo
     /// scope the search ran in (ADR-IOS-038: memory_search never crosses modes, so
     /// hits found in one mode are never served in the other). TB has no demo mode.
-    static func makeKey(query: String, fromDate: String?, toDate: String?, demoActive: Bool) -> String {
+    static func makeKey(query: String, ids: [String] = [], fromDate: String?, toDate: String?, demoActive: Bool) -> String {
         // Sort-order-stable JSON via explicit key layout (matches TB's JSON.stringify
-        // on a three-key object, with the demo scope last).
+        // on its object, with the demo scope last). The ids are lower-case letters and digits.
         let q = escape(query.trimmingCharacters(in: .whitespacesAndNewlines))
         let f = escape(fromDate ?? "")
         let t = escape(toDate ?? "")
-        return "{\"query\":\"\(q)\",\"from_date\":\"\(f)\",\"to_date\":\"\(t)\",\"demo\":\(demoActive)}"
+        let i = ids.map { "\"\(escape($0))\"" }.joined(separator: ",")
+        return "{\"query\":\"\(q)\",\"from_date\":\"\(f)\",\"to_date\":\"\(t)\",\"ids\":[\(i)],\"demo\":\(demoActive)}"
     }
 
     /// JSON string escape — backslashes and double quotes. Enough for the three

@@ -133,7 +133,7 @@ struct ReminderTopCard: View {
                         .strikethrough(isHidden)
                 }
 
-                Text(reminder.content)
+                Text(reminder.shownContent)
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(isCardExpanded ? nil : 2)
@@ -171,7 +171,7 @@ struct ReminderTopCard: View {
                 expandedReminderHash = isCardExpanded ? nil : reminder.hash
             }
         }
-        .reportConcern(contentType: .chatMessage, content: reminder.content)
+        .reportConcern(contentType: .chatMessage, content: reminder.shownContent)
         .opacity(isHidden ? 0.6 : 1.0)
     }
 

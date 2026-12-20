@@ -160,7 +160,8 @@ struct EmailReplyTool: AgentTool, Sendable {
         // exactly the value stored (`MessageHeader.replaceSuggestion(with:ifStill:)`). It is written
         // and signed for the email's own account, so a card sending from another (the chat's From
         // pick) opens without it (#1902).
-        let storedSuggestion = generatedBody == nil && account?.id == header.accountId ? header.suggestion : nil
+        // As shown: the card shows it, and its edit's `expected` is compared with `suggestionAsShown`.
+        let storedSuggestion = generatedBody == nil && account?.id == header.accountId ? header.suggestionAsShown : nil
         return await openReplyCard(
             header: header, envelope: envelope, body: generatedBody, suggestion: storedSuggestion,
             origin: origin, invocation: invocation)

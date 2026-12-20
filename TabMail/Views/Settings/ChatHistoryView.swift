@@ -225,22 +225,25 @@ struct ChatHistoryView: View {
         }
     }
 
-    /// The default view: the most recent turns from memory.db, newest first. Older turns are
-    /// found through the search; the screen does not page.
+    /// The default view: the most recent turns from memory.db, newest first, each shown decoded
+    /// (`MemoryStoredText.shown`). Older turns are found through the search; the screen does not page.
     static func listHistory() async -> [MemoryHit] {
-        await MemoryIndex.shared.listTurns(limit: SearchConfig.memorySearchMaxResults)
+        await MemoryStoredText.shown(await MemoryIndex.shared.listTurns(limit: SearchConfig.memorySearchMaxResults))
     }
 
     // MARK: - Search
 
     /// The history search: the same memory.db hybrid pipeline the agent uses,
-    /// kept to the mode in use (ADR-IOS-038), so demo and real history never mix.
+    /// kept to the mode in use (ADR-IOS-038), so demo and real history never mix. A turn keeps
+    /// a value the agent hid as its id, so the search also looks for the ids of what is typed;
+    /// each hit is shown decoded.
     static func searchHistory(_ query: String) async -> [MemoryHit] {
-        await MemoryIndex.shared.search(
+        await MemoryStoredText.shown(await MemoryIndex.shared.search(
             query: query,
+            ids: MemoryStoredText.searchIds(query),
             limit: SearchConfig.memorySearchMaxResults,
             demoActive: DemoModeStore.isDemoActive
-        )
+        ))
     }
 
     // MARK: - Pill URL Stripping

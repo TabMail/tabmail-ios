@@ -318,6 +318,20 @@ enum JSONValue: Sendable, Codable {
     case array([JSONValue])
     case dictionary([String: JSONValue])
     case null
+    /// A stored AI text with its entries, put in a request's variables by the code that builds it (directly, or
+    /// by `fromAny` from a `PrivacyEncodedText`); decoding never makes it. It never encodes: the privacy filter turns it into `.string`
+    /// (`CompletionsRequest.filtered(by:)`), so a request that skipped the filter sends nothing. A switch over this type
+    /// handles it on its own, never as its text: read as plain, its tokens would go out unmarked.
+    case encoded(PrivacyEncodedText)
+
+    /// A request text as a variable: a fresh text as `.string`, an encoded one (stored AI text with its entries) as
+    /// `.encoded`.
+    static func request(_ text: PrivacyRequestText) -> JSONValue {
+        switch text {
+        case .fresh(let text): return .string(text)
+        case .encoded(let encoded): return .encoded(encoded)
+        }
+    }
 
     /// The whole number this value holds: an `.int`, or a `.double` with no
     /// fractional part that fits in `Int`. nil for anything else.
@@ -374,6 +388,7 @@ enum JSONValue: Sendable, Codable {
         case .array(let v): try container.encode(v)
         case .dictionary(let v): try container.encode(v)
         case .null: try container.encodeNil()
+        case .encoded: throw Self.unfiltered(container.codingPath)
         }
     }
 
@@ -386,15 +401,23 @@ enum JSONValue: Sendable, Codable {
         case .array(let v): try container.encode(v, forKey: key)
         case .dictionary(let v): try container.encode(v, forKey: key)
         case .null: try container.encodeNil(forKey: key)
+        case .encoded: throw Self.unfiltered(container.codingPath + [key])
         }
+    }
+
+    /// The error an `.encoded` value throws when a request is encoded without the privacy filter.
+    static func unfiltered(_ path: [any CodingKey]) -> EncodingError {
+        EncodingError.invalidValue(
+            "stored AI text", EncodingError.Context(codingPath: path, debugDescription: "stored AI text sent unfiltered"))
     }
 
     /// Convert an `Any` produced by `Shared/AI/PromptVariables` into a JSONValue for
     /// serialization. Supports the primitive set the builder emits: String, Bool,
-    /// Int, Double. Falls back to string description for anything unexpected.
+    /// Int, Double, and a stored AI text (`.encoded`). Falls back to string description for anything unexpected.
     static func fromAny(_ value: Any) -> JSONValue {
         switch value {
         case let s as String: return .string(s)
+        case let e as PrivacyEncodedText: return .encoded(e)
         case let b as Bool: return .bool(b)
         case let i as Int: return .int(i)
         case let d as Double: return .double(d)
@@ -409,9 +432,15 @@ struct CompletionsMessage: Encodable, Sendable {
     let role: String
     let content: String
     let vars: [String: JSONValue]
+    /// Set when `content` is a stored AI text (an earlier answer the chat resends): the entries for its tokens.
+    /// Never sent: the privacy filter sends `content` with its tokens carried and clears this
+    /// (`PrivacyToolLoop.first`). A message encoded with it still set throws, so a request that skipped the filter
+    /// sends nothing. Nil: `content` is fresh text or a prompt alias.
+    var contentValues: PrivacyValues? = nil
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: DynamicCodingKey.self)
+        if contentValues != nil { throw JSONValue.unfiltered(container.codingPath + [DynamicCodingKey("content")]) }
         try container.encode(role, forKey: DynamicCodingKey("role"))
         try container.encode(content, forKey: DynamicCodingKey("content"))
         for (key, value) in vars {
@@ -474,9 +503,16 @@ struct CompletionsRequest: Encodable, Sendable {
     /// This request with every message's string variables filtered by `exchange` (structural keys untouched), flagged
     /// when it carries a placeholder. The last step before the request is encoded.
     func filtered(by exchange: PrivacyExchange) throws -> (request: CompletionsRequest, sent: PrivacyExchange.Sent) {
+        // A stored text (`.encoded`) goes with its tokens carried; filtered, every text is `.string` again.
         let (variables, sent) = try exchange.filter(
             messages: messages.map(\.vars),
-            string: { if case .string(let text) = $0 { return text } else { return nil } },
+            text: { value -> PrivacyRequestText? in
+                switch value {
+                case .string(let text): return .fresh(text)
+                case .encoded(let stored): return .encoded(stored)
+                default: return nil
+                }
+            },
             value: { .string($0) })
         var copy = self
         copy.messages = zip(messages, variables).map { CompletionsMessage(role: $0.role, content: $0.content, vars: $1) }

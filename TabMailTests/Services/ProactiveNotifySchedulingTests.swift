@@ -37,7 +37,7 @@ private func makeReminder(
         scheduleDate: nil,
         scheduleTime: nil,
         timezone: nil,
-        rawLine: nil
+        rawLine: nil, values: .empty
     )
 }
 

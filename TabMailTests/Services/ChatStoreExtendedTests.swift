@@ -573,11 +573,11 @@ struct ChatStoreReminderSnapshotExtendedTests {
             Reminder(type: "reminder", content: "Call Bob", dueDate: "2024-06-01", dueTime: "14:30",
                      source: "kb", hash: "h1", enabled: true, action: nil,
                      messageId: nil, uniqueId: nil, subject: nil, from: nil,
-                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil),
+                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty),
             Reminder(type: "reminder", content: "Reply to Alice", dueDate: nil, dueTime: nil,
                      source: "message", hash: "h2", enabled: true, action: nil,
                      messageId: nil, uniqueId: nil, subject: "Budget Q3", from: "alice@company.com",
-                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil),
+                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty),
         ]
         let encoded = ChatStore.encodeRemindersSnapshot(reminders)
         #expect(encoded != nil)
@@ -600,7 +600,7 @@ struct ChatStoreReminderSnapshotExtendedTests {
             Reminder(type: "reminder", content: "Test", dueDate: nil, dueTime: nil,
                      source: "kb", hash: "x", enabled: true, action: nil,
                      messageId: nil, uniqueId: nil, subject: nil, from: nil,
-                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil),
+                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty),
         ]
         let encoded = ChatStore.encodeRemindersSnapshot(reminders)!
         let decoded = ChatStore.decodeRemindersSnapshot(encoded)!
@@ -629,7 +629,7 @@ struct ChatStoreReminderSnapshotExtendedTests {
                      dueDate: nil, dueTime: nil, source: "message", hash: "s1",
                      enabled: true, action: nil, messageId: nil, uniqueId: nil,
                      subject: "Re: Q&A \"session\"", from: "john@test.com",
-                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil),
+                     instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty),
         ]
         let encoded = ChatStore.encodeRemindersSnapshot(reminders)!
         let decoded = ChatStore.decodeRemindersSnapshot(encoded)!
