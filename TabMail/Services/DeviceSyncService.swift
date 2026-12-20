@@ -1390,7 +1390,7 @@ enum AICacheAnswer {
             summary.reminderDate = reminderDate
             summary.reminderTime = reminderTime
             summary.reminderContent = reminderContent
-            summary.values = Self.values(values, for: [summary.blurb, summary.todos, summary.reminderContent])
+            summary.values = Self.values(values, for: [blurb, todos, reminderContent])
             result.summary = summary
         }
         result.action = action
