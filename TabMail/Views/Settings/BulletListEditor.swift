@@ -26,7 +26,7 @@ enum BulletListEditorActions {
         let trimmed = typed.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return .nothing }
         guard !PromptStore.holdsSectionMarker(trimmed, in: section) else { return .refused(PromptStore.sectionMarkerRefusal) }
-        return .adding(store.gesture("add \(section.key) bullet") { try $0.addBullet(trimmed, to: section) })
+        return .adding(store.gesture("add \(section.key) bullet") { try await $0.addTyped(trimmed, to: section) })
     }
 }
 
