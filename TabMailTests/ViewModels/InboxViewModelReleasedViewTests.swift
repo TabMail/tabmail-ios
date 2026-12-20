@@ -36,10 +36,23 @@ struct InboxViewModelReleasedViewTests {
         _ = try FolderEpochTestFixture.makeAccount(id: Self.liveAccount, provider: .imap, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: Self.releasedAccount, path: "INBOX", role: .inbox, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: Self.liveAccount, path: "INBOX", role: .inbox, pool: pool)
+        // A row with no snippet yet, as a fresh inbox has: every reload queues it for the
+        // snippet loader, whose task holds the view model while it runs. That task is what
+        // carried the old loop's strong hold from one iteration into the next.
+        var row = MessageHeader(
+            messageId: "1", subject: "No preview yet", from: "sender@example.com", fromAddress: "sender@example.com",
+            to: "\(Self.releasedAccount)@example.com", date: Date(), snippet: "",
+            folderId: MessageIdentity.folderId(accountId: Self.releasedAccount, folderPath: "INBOX"),
+            accountId: Self.releasedAccount, folderPath: "INBOX", isInInbox: true)
+        row.headerComplete = true
+        let seeded = row
+        try await pool.write { db in try seeded.insert(db) }
         let releasedFolder = try #require(try FolderEpochTestFixture.readFolder(accountId: Self.releasedAccount, path: "INBOX", pool: pool))
         let liveFolder = try #require(try FolderEpochTestFixture.readFolder(accountId: Self.liveAccount, path: "INBOX", pool: pool))
 
         let releasedProvider = MockEmailProvider()
+        // The snippet fetch fails, so the row keeps no snippet and is queued again on every reload.
+        await releasedProvider.setFetchMessageThrows(ProviderError.messageNotFound)
         let liveProvider = MockEmailProvider()
         await AccountManager.shared.registerProviderForTesting(accountId: Self.releasedAccount, provider: releasedProvider)
         await AccountManager.shared.registerProviderForTesting(accountId: Self.liveAccount, provider: liveProvider)
@@ -72,7 +85,8 @@ struct InboxViewModelReleasedViewTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         let liveCalls = await liveProvider.callLog
-        let releasedCalls = await releasedProvider.callLog
+        // Its snippet fetches are the loader's, not a sync: only the sync's calls count here.
+        let releasedCalls = await releasedProvider.callLog.filter { !$0.hasPrefix("fetchMessage(") }
         #expect(!liveCalls.isEmpty, "the live view model's sync never reached its provider")
         #expect(releasedCalls.isEmpty, "the released view model's sync still ran: \(releasedCalls)")
         await AccountManager.shared.awaitWriteQueueDrain()
