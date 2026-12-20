@@ -882,7 +882,7 @@ struct ChatPillChip: View {
             }
         case "template":
             if let detail = await ChatIdTranslator.shared.resolveTemplateDetail(numericId) {
-                BackgroundSyncLogger.logDebug("[AIChatDebug] Template pill tapped: numericId=\(numericId) name=\(detail.name)")
+                BackgroundSyncLogger.logDebug("[AIChatDebug] Template pill tapped: numericId=\(numericId) nameLen=\(detail.name.count)")
                 await present(.template(detail))
             } else {
                 BackgroundSyncLogger.logDebug("[AIChatDebug] Template pill tapped but could not resolve detail for numericId=\(numericId)")

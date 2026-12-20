@@ -5304,13 +5304,11 @@ function tmFixImgAspect(img, log) {
     // diverges well under 1%); genuine distortion is 10%+.
     var TOL = 0.02;
     if (!img) return false;
-    // Origin only: an image URL's path and query are particular to its reader.
-    var src = (function(r){try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(img.currentSrc || img.src || img.getAttribute('data-tmsrc') || '');
-    if (img.__tmAspectFixed) { log('skip(already-fixed) ' + src); return false; }
+    if (img.__tmAspectFixed) { log('skip(already-fixed)'); return false; }
     var nw = img.naturalWidth, nh = img.naturalHeight;
-    if (!nw || !nh) { log('skip(unloaded nat=' + nw + 'x' + nh + ') ' + src); return false; }  // not loaded / broken / SVG w/o intrinsic size
+    if (!nw || !nh) { log('skip(unloaded nat=' + nw + 'x' + nh + ')'); return false; }  // not loaded / broken / SVG w/o intrinsic size
     var r = img.getBoundingClientRect();
-    if (!r || r.width < 1 || r.height < 1) { log('skip(no-box) ' + src); return false; }  // not laid out / hidden
+    if (!r || r.width < 1 || r.height < 1) { log('skip(no-box)'); return false; }  // not laid out / hidden
     var natRatio = nw / nh;
     var renderRatio = r.width / r.height;
     var div = Math.abs(renderRatio - natRatio) / natRatio;
@@ -5824,7 +5822,7 @@ private var htmlDebugReportJS: String {
                 );
                 for (var ii = 0; ii < Math.min(allImgs.length, 3); ii++) {
                     var img = allImgs[ii];
-                    var src = (function(r){try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');
+                    var src = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');
                     var cs = window.getComputedStyle(img);
                     window.webkit.messageHandlers.consoleLog.postMessage(
                         '[HTMLDebug] IMAGE #' + (ii+1) + ': ' + img.offsetWidth + 'x' + img.offsetHeight
@@ -5866,7 +5864,7 @@ private var htmlDebugReportJS: String {
                 );
                 for (var li = 0; li < Math.min(allLinks.length, 5); li++) {
                     var a = allLinks[li];
-                    var href = (function(r){try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(a.getAttribute('href') || '');
+                    var href = (function(r){if(!r)return '';try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(a.getAttribute('href') || '');
                     var cs = window.getComputedStyle(a);
                     var ac = parseRGBlocal(cs.color);
                     var al = ac ? lumLocal(ac.r, ac.g, ac.b).toFixed(1) : 'n/a';
