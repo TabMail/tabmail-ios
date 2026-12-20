@@ -17,8 +17,11 @@ import Testing
 ///     of either bare.
 ///  4. An entry whose id the field text does not show lends no id.
 ///  5. Signed out (no key) a line is stored as typed; any other failure throws, so nothing is saved.
-///  6. Through Settings: the knowledge base and the action rules store the encoded line; the writing style stays as
-///     typed; a line a person already sees in the section, in either form, is not added again.
+///  6. Through Settings: the knowledge base and the action rules store the encoded line, read against the field as
+///     stored (a value the field holds keeps its id); the writing style stays as typed; a line a person already sees in
+///     the same section, in any stored form, is not added again, and the same rule may stand in two sections.
+///  7. Through Settings, a filter failure saves nothing, and a hold whose lease ran out while the filter ran writes
+///     nothing.
 @MainActor
 @Suite("A line typed in Settings, as stored", .serialized, .processGlobalState)
 struct PromptTypedLineTests {
@@ -187,6 +190,98 @@ struct PromptTypedLineTests {
         #expect(stored(.knowledgeBase, tag).contains { $0.text.contains("551234") }, "control: seeded written out")
         #expect(await type("\(tag) Door code: 551234", into: .knowledgeBase) == .unchanged, "written out")
         #expect(stored(.knowledgeBase, tag).count == 2)
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    /// The token standing for the hidden value in `line`'s stored text.
+    private func token(_ line: ShownBullet?) -> String? {
+        guard let text = line?.text, let range = text.range(of: #"\[[A-Z]+_[0-9a-z]{10}\]"#, options: .regularExpression) else { return nil }
+        return String(text[range])
+    }
+
+    @Test("Settings reads a typed line against the field as stored: a value the field holds keeps its id, cue or none", arguments: [PromptSection.knowledgeBase, .deleteRules])
+    func settingsKeepsAHeldValuesId(section: PromptSection) async throws {
+        let restore = quiet()
+        defer { restore() }
+        let tag = PromptStoreTestCleanup.tag()
+        #expect(await type("\(tag) Bank code: 482193", into: section) == .saved)
+        #expect(await type("\(tag) remember 482193 please", into: section) == .saved)
+        let lines = stored(section, tag)
+        let first = lines.first { $0.decoded == "\(tag) Bank code: 482193" }
+        let second = lines.first { $0.decoded == "\(tag) remember 482193 please" }
+        #expect(lines.count == 2)
+        #expect(token(first) != nil, "control: the cued code is stored as an id")
+        #expect(token(second) == token(first), "the uncued value takes the id the field holds: \(lines.map(\.text))")
+        #expect(second.map { !$0.text.contains("482193") } == true, "the held value is not stored bare")
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    @Test("A typed line is not added again when the section shows it from a stored form the filter would not write")
+    func settingsSkipsADuplicateStoredOtherwise() async throws {
+        let restore = quiet()
+        defer { restore() }
+        let tag = PromptStoreTestCleanup.tag()
+        let seeded = await store.edit("seed upper-case id") { hold in
+            try hold.editText(.kb) { current in
+                PrivacyEncodedText(text: current.text + "\n- \(tag) Bank code [CODE_Q7R8S9T0VW]", values: current.values.merging(PrivacyValues([Self.held])))
+            }
+        }
+        #expect(seeded == .saved)
+        #expect(stored(.knowledgeBase, tag).map(\.decoded) == ["\(tag) Bank code 777111"], "control: the seeded line reads as typed below")
+        // Control: the filter would store the typed line otherwise, so only the shown (decoded) check refuses it.
+        let rewritten = try await PromptTypedLine.encoded(["\(tag) Bank code 777111"], field: PromptStore.storedSnapshot(.kb))
+        #expect(rewritten.first?.text != "\(tag) Bank code [CODE_Q7R8S9T0VW]", "control: \(rewritten.map(\.text))")
+        #expect(await type("\(tag) Bank code 777111", into: .knowledgeBase) == .unchanged)
+        #expect(stored(.knowledgeBase, tag).count == 1)
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    @Test("The same rule typed into two action sections stands in both")
+    func settingsAddsTheSameRuleToTwoSections() async throws {
+        let restore = quiet()
+        defer { restore() }
+        let tag = PromptStoreTestCleanup.tag()
+        #expect(await type("\(tag) Gate code: 482193", into: .deleteRules) == .saved)
+        #expect(await type("\(tag) Gate code: 482193", into: .archiveRules) == .saved)
+        #expect(stored(.deleteRules, tag).count == 1)
+        #expect(stored(.archiveRules, tag).count == 1)
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    @Test("Through Settings, a filter failure saves nothing")
+    func settingsSavesNothingOnAFilterFailure() async throws {
+        let restore = quiet()
+        defer { restore() }
+        let tag = PromptStoreTestCleanup.tag()
+        let before = PromptStore.storedSnapshot(.kb)
+        let broken = try engine { throw PrivacyFilterError.invalidConfig("key") }
+        #expect(await store.edit("typed, broken filter") { try await $0.addTyped("\(tag) Bank code: 482193", to: .knowledgeBase, engine: broken) } == .unsaved)
+        #expect(PromptStore.storedSnapshot(.kb) == before, "nothing was written")
+        #expect(stored(.knowledgeBase, tag).isEmpty)
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    @Test("A hold whose lease ran out while the filter ran writes nothing; the same filter in time saves", arguments: [true, false])
+    func settingsLeaseRunsOutDuringTheFilter(slow: Bool) async throws {
+        let restore = quiet()
+        defer { restore() }
+        let tag = PromptStoreTestCleanup.tag()
+        let saved = store.semaphore.config
+        store.semaphore.config = PromptSemaphore.Config(leaseSeconds: 1, acquireWaitSeconds: saved.acquireWaitSeconds)
+        defer { store.semaphore.config = saved }
+        let filter = try engine {
+            if slow { Thread.sleep(forTimeInterval: 2.5) }
+            return try PrivacyKeyStore.current()
+        }
+        let outcome = await store.edit("typed, slow filter") { try await $0.addTyped("\(tag) Bank code: 482193", to: .knowledgeBase, engine: filter) }
+        if slow {
+            #expect(outcome == .dropped)
+            #expect(stored(.knowledgeBase, tag).isEmpty, "the expired hold wrote nothing")
+        } else {
+            #expect(outcome == .saved, "control: in time, the line is saved")
+            #expect(stored(.knowledgeBase, tag).count == 1)
+        }
+        store.semaphore.config = saved
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
     }
 }
