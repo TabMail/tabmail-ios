@@ -2110,7 +2110,7 @@ struct DynamicIslandChat: View {
         // Snapshot — state may flip during the network round-trip.
         let skipSave = skipDraftAutoSave
 
-        BackgroundSyncLogger.logDebug("[DynamicIslandChat] sendComposeEdit START: instruction=\(instruction.prefix(60))")
+        BackgroundSyncLogger.logDebug("[DynamicIslandChat] sendComposeEdit START: instructionLen=\(instruction.count)")
 
         // Generate deterministic sessionId for compose (tied to draft).
         // Demo-prefixed while demo mode is active (wiped on demo exit).
@@ -2920,7 +2920,7 @@ struct DynamicIslandChat: View {
                     }
                     contextNumericId = await ChatIdTranslator.shared.toNumericId(resolvedId)
                     contextEmailNumericId = contextNumericId
-                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] Restored email context for resumed session: \(emailCtx.subject)")
+                    BackgroundSyncLogger.logDebug("[DynamicIslandChat] Restored email context for resumed session (subjectLen=\(emailCtx.subject.count))")
                 }
             }
 
@@ -2998,7 +2998,7 @@ struct DynamicIslandChat: View {
                 } else if script == nil {
                     confirmSubscriptionActive()
                 }
-                BackgroundSyncLogger.logDebug("[AIChatDebug] Raw LLM response (\(replyText.count) chars): \(replyText.prefix(300))")
+                BackgroundSyncLogger.logDebug("[AIChatDebug] Raw LLM response (\(replyText.count) chars)")
                 if replyText.contains("[Email]") {
                     BackgroundSyncLogger.logDebug("[AIChatDebug] Response contains [Email] pattern — pills should render")
                 }
