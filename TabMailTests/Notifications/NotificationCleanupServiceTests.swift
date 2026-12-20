@@ -353,6 +353,45 @@ struct NotificationCleanupServiceTests {
         }
     }
 
+    /// Clearing an email (read in the app, or gone from the inbox) finds its banner by content: the banner the
+    /// extension delivered under the push's system identifier, and the app's own banner, both named by `fill`'s
+    /// `accountId` and `messageId`. A banner for another email, a nudge or reminder, and a bare push (which names no
+    /// email) are kept.
+    @Test func emailBanners_namingAnEmail_foundByContent() {
+        let email = NotifiedEmail(accountId: "acc1", messageId: "42")
+        func filled(_ accountId: String, _ messageId: String, userInfo: [AnyHashable: Any]) -> UNMutableNotificationContent {
+            let content = UNMutableNotificationContent()
+            content.userInfo = userInfo
+            EmailNotificationBuilder.fill(
+                content,
+                signal: EmailNotificationBuilder.Signal(
+                    senderName: "Sender", senderEmail: "sender@example.com", subject: "Subject",
+                    summaryBlurb: "Summary", actionTag: "reply"),
+                accountId: accountId, messageId: messageId, observedUidValidity: nil)
+            return content
+        }
+        let push = Self.pushUserInfo(provider: EmailNotificationBuilder.newMailPushProviders.sorted()[0])
+        let nudge = Self.filled(actionTag: "reply")
+        var nudgeInfo = nudge.userInfo
+        nudgeInfo["hash"] = "reminder-hash"
+        nudge.userInfo = nudgeInfo
+        let bare = UNMutableNotificationContent()
+        bare.userInfo = push
+        let snaps = [
+            snapshot("system-id-1", filled("acc1", "42", userInfo: push)),
+            snapshot(EmailNotificationBuilder.identifier(accountId: "acc1", messageId: "42"), filled("acc1", "42", userInfo: [:])),
+            snapshot("system-id-2", filled("acc1", "43", userInfo: push)),
+            snapshot("system-id-3", filled("acc2", "42", userInfo: push)),
+            snapshot("nudge-id", nudge),
+            snapshot("system-id-4", bare),
+        ]
+        #expect(snaps[0].email == email, "the extension's banner names its email")
+        #expect(snaps[5].email == nil, "a bare push names no email")
+        #expect(NotificationCleanupService.emailBannerIdentifiers(snaps, naming: [email])
+                == ["system-id-1", EmailNotificationBuilder.identifier(accountId: "acc1", messageId: "42")])
+        #expect(NotificationCleanupService.emailBannerIdentifiers(snaps, naming: []).isEmpty)
+    }
+
     @Test func futureDated_notRemoved() {
         // Defensive: clock skew → notification "in the future" must not sweep.
         let s = snap(id: "future", secondsAgo: -3600, level: .active, relativeTo: now)

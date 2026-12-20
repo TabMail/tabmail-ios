@@ -1001,9 +1001,7 @@ extension AccountManager {
             affectedFolderIds = []
         }
         // Clear delivered notifications for messages the user just read
-        for msg in messages {
-            NSEDataBridge.clearNotification(accountId: msg.accountId, messageId: msg.messageId)
-        }
+        NSEDataBridge.clearNotifications(messages.map { NotifiedEmail(accountId: $0.accountId, messageId: $0.messageId) })
         // Post immediately from actor for responsive sidebar badges, then async recount for accuracy
         Task { @MainActor in
             NotificationCenter.default.post(name: .unreadCountsDidChange, object: nil)

@@ -3076,9 +3076,16 @@ enum NSEDataBridge {
 
     /// Remove the notification for a message from Notification Center.
     /// Call when user reads a message in the app.
-    static func clearNotification(accountId: String, messageId: String) {
-        let notificationId = "email-\(accountId)-\(messageId)"
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationId])
+    /// Removes the delivered notifications for `emails`: the app's own, by `EmailNotificationBuilder.identifier`, at
+    /// once; then every email banner that names one of them by content, which is how a banner the notification
+    /// extension delivered is found (it keeps the push's system identifier, #1453).
+    static func clearNotifications(_ emails: [NotifiedEmail]) {
+        guard !emails.isEmpty else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: emails.map {
+            EmailNotificationBuilder.identifier(accountId: $0.accountId, messageId: $0.messageId)
+        })
+        let named = Set(emails)
+        Task { await NotificationCleanupService.removeEmailBanners(naming: named) }
     }
 
     // MARK: - Pending op queue (idempotent)

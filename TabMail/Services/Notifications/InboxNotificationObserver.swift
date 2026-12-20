@@ -45,11 +45,11 @@ final class InboxNotificationObserver: TransactionObserver, @unchecked Sendable 
     private var pendingInsertUpdate: Set<Int64> = []
     private var pendingDelete: Set<Int64> = []
 
-    /// Notification clear sink. Production wires this to
-    /// `NSEDataBridge.clearNotification`; tests inject a recorder.
-    private let clear: @Sendable (String, String) -> Void
+    /// Notification clear sink, called once per commit with every email that left the inbox. Production wires this to
+    /// `NSEDataBridge.clearNotifications`; tests inject a recorder.
+    private let clear: @Sendable ([NotifiedEmail]) -> Void
 
-    init(clear: @escaping @Sendable (String, String) -> Void) {
+    init(clear: @escaping @Sendable ([NotifiedEmail]) -> Void) {
         self.clear = clear
     }
 
@@ -161,9 +161,7 @@ final class InboxNotificationObserver: TransactionObserver, @unchecked Sendable 
         // thread-safe + non-blocking (microseconds per call), so this is OK
         // even for batches of hundreds of rows.
         // Contract: `clear` MUST NOT re-enter GRDB writes — would deadlock.
-        for (acct, mid) in leaving {
-            clear(acct, mid)
-        }
+        clear(leaving.map { NotifiedEmail(accountId: $0.accountId, messageId: $0.messageId) })
     }
 
     /// Discard pending events. Map is unchanged — its in-memory state matches

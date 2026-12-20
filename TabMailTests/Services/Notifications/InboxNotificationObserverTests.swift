@@ -37,7 +37,7 @@ struct InboxNotificationObserverTests {
         try TestDatabase.insertAccount(queue, id: "acc1")
         try TestDatabase.insertFolder(queue, name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc1")
         let rec = ClearRecorder()
-        let observer = InboxNotificationObserver(clear: { acct, mid in rec.record(acct, mid) })
+        let observer = InboxNotificationObserver(clear: { for email in $0 { rec.record(email.accountId, email.messageId) } })
         queue.add(transactionObserver: observer)
         return (queue, rec, observer)
     }
@@ -167,7 +167,7 @@ struct InboxNotificationObserverTests {
         try TestDatabase.insertFolder(q, name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc1")
         try TestDatabase.insertMessageHeader(q, messageId: "1", isInInbox: true)
         let rec = ClearRecorder()
-        let observer = InboxNotificationObserver(clear: { acct, mid in rec.record(acct, mid) })
+        let observer = InboxNotificationObserver(clear: { for email in $0 { rec.record(email.accountId, email.messageId) } })
         q.add(transactionObserver: observer)
         try await q.write { db in try db.execute(sql: "UPDATE messageHeader SET isInInbox = 0 WHERE messageId = '1'") }
         #expect(rec.calls.isEmpty)
@@ -182,7 +182,7 @@ struct InboxNotificationObserverTests {
         try TestDatabase.insertFolder(q, name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc1")
         try TestDatabase.insertMessageHeader(q, messageId: "1", isInInbox: true)
         let rec = ClearRecorder()
-        let observer = InboxNotificationObserver(clear: { acct, mid in rec.record(acct, mid) })
+        let observer = InboxNotificationObserver(clear: { for email in $0 { rec.record(email.accountId, email.messageId) } })
         q.add(transactionObserver: observer)
         try await q.write { db in try db.execute(sql: "UPDATE messageHeader SET isRead = 1 WHERE messageId = '1'") }
         #expect(rec.calls.isEmpty)
@@ -196,7 +196,7 @@ struct InboxNotificationObserverTests {
         try TestDatabase.insertAccount(q, id: "acc1")
         try TestDatabase.insertFolder(q, name: "Archive", path: "Archive", role: .archive, accountId: "acc1")
         let rec = ClearRecorder()
-        let observer = InboxNotificationObserver(clear: { acct, mid in rec.record(acct, mid) })
+        let observer = InboxNotificationObserver(clear: { for email in $0 { rec.record(email.accountId, email.messageId) } })
         q.add(transactionObserver: observer)
         try TestDatabase.insertMessageHeader(q, messageId: "1", folderId: "acc1:Archive",
                                              folderPath: "Archive", isInInbox: false)
