@@ -66,10 +66,13 @@ struct BackfillProgressCompletionTests {
         #expect(!p.isFullyComplete)
     }
 
-    @Test("Empty/initializing account (totalEmails == 0) is not complete")
-    func zeroTotalNotComplete() {
-        let p = progress(headersDone: true, totalEmails: 0, ftsIndexed: 0, pendingBodyCount: 0)
-        #expect(!p.isFullyComplete)
+    /// An account whose synced folders hold no messages is complete once its walk is done (#1283). An account still
+    /// starting has no finished walk (`SyncEngine.folderWalkDone` is false until a folder list is stored and every
+    /// folder is walked), so it is not complete.
+    @Test("An empty account is complete once its walk is done; an account still starting is not")
+    func zeroTotalCompletesOnlyOnceWalked() {
+        #expect(progress(headersDone: true, totalEmails: 0, ftsIndexed: 0, pendingBodyCount: 0).isFullyComplete)
+        #expect(!progress(headersDone: false, totalEmails: 0, ftsIndexed: 0, pendingBodyCount: 0).isFullyComplete)
     }
 
     @Test("IMAP sound path stays sound")
