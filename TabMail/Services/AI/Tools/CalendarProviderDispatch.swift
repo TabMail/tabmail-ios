@@ -56,7 +56,8 @@ enum CalendarProviderDispatch {
     }
 
     /// Resolve the active calendar backend for tool calls.
-    /// Uses the preferred account if set, otherwise falls back to the first account with a calendar provider.
+    /// Uses the preferred account if set, otherwise falls back to the active account with a calendar
+    /// provider that was added first.
     static func resolve(db: (any DatabaseReader & Sendable)? = nil) async -> (provider: any CalendarProvider, account: Account)? {
         let dbReader: any DatabaseReader & Sendable = db ?? AppDatabase.rawPool
         let manager = AccountManager.shared
