@@ -181,10 +181,6 @@ struct IMAPRetiredMovePutBackTests {
                     "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)/\(String(describing: $0.observedUidValidity))" })")
             #expect(back.first?.isInInbox == true, "the row is an Inbox row again")
             #expect(back.first?.summaryBlurb == "cached summary", "its Inbox AI fields are back")
-            let backInboxUnread = try w.folder("INBOX").unreadCount
-            let backArchiveUnread = try w.folder("Archive").unreadCount
-            #expect(backInboxUnread == 1, "the unread count is back in INBOX")
-            #expect(backArchiveUnread == 0, "and gone from Archive")
             #expect(tap.snapshot == [seeded.id], "the list releases the row its gesture hid")
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("retry limit")
@@ -278,6 +274,33 @@ struct IMAPRetiredMovePutBackTests {
             let held = try w.heldTarget()
             #expect(held.count == 1 && held.first?.folderPath == "Archive",
                     "not put back into a folder whose reset is pending: \(held.map { "\($0.folderPath)/\($0.messageId)" })")
+        }
+    }
+
+    @Test("A put-back carries the unread count back: out of the destination, into the source")
+    @MainActor
+    func putBackCarriesTheUnreadCount() async throws {
+        try await W.withWorld("putback-unread", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
+            // Read right at the retirement, with the queue stopped: a later
+            // sync recounts both folders from their rows, which would hide a
+            // put-back that left the counts wrong until then.
+            let accountId = w.accountId
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE folder SET unreadCount = 1 WHERE id = ?", arguments: ["\(accountId):INBOX"])
+                try db.execute(sql: "UPDATE folder SET unreadCount = 0 WHERE id = ?", arguments: ["\(accountId):Archive"])
+            }
+            try await Self.admitMoveWithoutDraining(w)
+            let movedInbox = try w.folder("INBOX").unreadCount
+            let movedArchive = try w.folder("Archive").unreadCount
+            #expect(movedInbox == 0, "setup: the gesture took the unread count out of INBOX")
+            #expect(movedArchive == 1, "setup: and into Archive")
+            let op = try Self.queuedMove(w)
+            try await w.pool.write { db in try AccountOperationExecutor.retireMoveWithoutResult(op, db: db) }
+            let backInbox = try w.folder("INBOX").unreadCount
+            let backArchive = try w.folder("Archive").unreadCount
+            #expect(backInbox == 1, "the unread count is back in INBOX")
+            #expect(backArchive == 0, "and gone from Archive")
         }
     }
 
