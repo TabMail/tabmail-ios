@@ -104,12 +104,11 @@ struct ActionRulesSectionTitleHostedTests {
         return list.convert(frames.dropFirst().reduce(first) { $0.union($1) }, to: nil)
     }
 
-    /// The title the bar shows: the one title label drawn inside the navigation bar.
+    /// The title the bar shows: the one title label inside the navigation bar's own views. A
+    /// section header scrolled up under the bar carries the same words but is not in the bar.
     private static func shownTitle(in window: UIWindow, bar: UINavigationBar) -> String? {
-        let barFrame = bar.convert(bar.bounds, to: nil)
-        return HostedAccessibility.elements(under: window).compactMap { element -> String? in
-            guard let label = element.accessibilityLabel, titles.contains(label),
-                  barFrame.intersects(element.accessibilityFrame) else { return nil }
+        HostedAccessibility.elements(under: bar).compactMap { element -> String? in
+            guard let label = element.accessibilityLabel, titles.contains(label) else { return nil }
             return label
         }.first
     }
