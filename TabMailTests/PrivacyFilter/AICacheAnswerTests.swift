@@ -51,6 +51,22 @@ struct AICacheAnswerTests {
         #expect(replyOnly.replyValues == PrivacyValues([Self.card]))
     }
 
+    /// The probe handler in `RootView` reads the database inside the view's setup, with no seam short of a running app:
+    /// its source, read as text, must give each branch's answer the row's own entries.
+    @MainActor
+    @Test("The probe handler answers from the header and from the AI cache each with that row's own entries")
+    func probeHandlerPassesEachRowsEntries() throws {
+        let source = try PrivacySingleShotCallerTests.source("TabMail/Views/RootView.swift")
+        let start = try #require(source.range(of: "aiCacheProbeHandler = {"))
+        let end = try #require(source.range(of: "return results", range: start.upperBound..<source.endIndex))
+        let handler = String(source[start.lowerBound..<end.upperBound])
+        #expect(handler.components(separatedBy: "AICacheAnswer.result(").count - 1 == 2, "control: both branches build the answer with the one function")
+        #expect(handler.components(separatedBy: "values: header.storedPrivacyValues)").count - 1 == 1,
+                "the header branch answers with the header's entries")
+        #expect(handler.components(separatedBy: "values: cached.storedPrivacyValues)").count - 1 == 1,
+                "the AI-cache branch answers with the cache row's entries")
+    }
+
     @Test("A row with no text to send answers nothing; an empty reply is not sent")
     func nothingToSendIsNil() {
         #expect(Self.answer(blurb: nil, action: nil, reply: nil) == nil)
