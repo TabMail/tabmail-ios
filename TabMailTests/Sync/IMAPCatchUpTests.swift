@@ -326,6 +326,47 @@ struct IMAPCatchUpTests {
         }
     }
 
+    /// **A stuck row the catch-up meets never stops its load (ios#1931,
+    /// IOS-MOVE-002).** An earlier build that retired a move without a provider
+    /// result left Archive's UID 3 in INBOX, still under its Archive key. The
+    /// catch-up lists Archive, finds UID 3 missing there (its existence check
+    /// reads by folder) and loads it; inserting that key used to hit the stuck
+    /// row's primary key and roll the load back on every pass. The invariant:
+    /// the listing completes and the message is held once, in the folder the
+    /// server holds it in.
+    @Test("A row an earlier build left stuck in another folder: the catch-up's load lands and the message is held once, in its folder")
+    func catchUpLoadReplacesAStuckRow() async throws {
+        try await Self.withWorld("cu-stuck-row", serverUIDs: [1, 2, 3, 4], localUIDs: [1, 2, 4]) { world async throws in
+            let accountId = world.accountId
+            let stuckId = MessageIdentity.headerId(accountId: accountId, folderPath: Self.path, messageId: "3")
+            try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "INBOX", role: .inbox, pool: world.pool)
+            try await world.pool.write { db in
+                // Archive's walk is complete, so the catch-up loads what is
+                // missing from the folder's first UID up (THE FLOOR RULE).
+                try db.execute(sql: "UPDATE folder SET backfillComplete = 1 WHERE id = ?", arguments: [world.folderId])
+                var stuck = MessageHeader(
+                    messageId: "3", subject: "catch-up fixture 3", from: "Sender",
+                    fromAddress: "sender@example.com", to: "recipient@example.com", date: Date(), snippet: "stuck",
+                    folderId: "\(accountId):INBOX", accountId: accountId, folderPath: "INBOX", isInInbox: true)
+                stuck.id = stuckId
+                stuck.rfc822MessageId = "<catch-up-3@example.com>"
+                try stuck.insert(db)
+            }
+
+            await Self.pass(world)
+
+            let state = try #require(try Self.state(world))
+            #expect(state.listing == nil && state.lastCompletedAt != nil, "the listing never got past the stuck row's load")
+            let held = try await world.pool.read { db in
+                try MessageHeader.filter(Column("accountId") == accountId && Column("messageId") == "3").fetchAll(db)
+            }
+            #expect(held.count == 1, "held \(held.count) times")
+            #expect(held.first?.id == stuckId && held.first?.folderPath == Self.path,
+                    "held in \(held.first?.folderPath ?? "nowhere"), not where the server holds it")
+            #expect(Set(try Self.rows(world).keys) == ["1", "2", "3", "4"], "every message the server holds in Archive is held there")
+        }
+    }
+
     // MARK: - Resume, restart, and the first-stamp invariant
 
     @Test("No request starts after the budget is spent, the removal proof included")
