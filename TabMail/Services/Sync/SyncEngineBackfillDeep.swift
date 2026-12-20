@@ -192,6 +192,9 @@ extension SyncEngine {
         var discoveredParents: [String] = []
         var anyChunkRefused = false
         var anyChunkFailed = false
+        // Rows taken back into this folder (below) and the folders they left.
+        var reclaimedRows: [MessageHeader] = []
+        var reclaimedFrom = Set<String>()
 
         // CHUNKED async insert: split the batch into transactions of
         // SyncConfig.backfillInsertChunkSize rows so each holds the single GRDB
@@ -206,7 +209,8 @@ extension SyncEngine {
             let end = min(start + chunkSize, headers.count)
             let chunk = Array(headers[start..<end])
             do {
-                let result: (inserted: Int, unread: Int, fts: [FTSHeaderRecord], parents: [String], refused: Bool) =
+                let result: (inserted: Int, unread: Int, fts: [FTSHeaderRecord], parents: [String], refused: Bool,
+                             reclaimed: [MessageHeader], reclaimedFrom: [String]) =
                     try await AppDatabase.backgroundPool.write { db in
                         // THE C3 GUARD — re-read the folder row INSIDE this txn and
                         // compare it against the caller's premise. A chunk refused
@@ -220,20 +224,25 @@ extension SyncEngine {
                             if DebugModeManager.isLoggingEnabled() {
                                 print("[Backfill] \(folderId): skipping insert chunk — the folder no longer holds the UIDVALIDITY this pass premised")
                             }
-                            return (inserted: 0, unread: 0, fts: [], parents: [], refused: true)
+                            return (inserted: 0, unread: 0, fts: [], parents: [], refused: true, reclaimed: [], reclaimedFrom: [])
                         }
                         // A change read became authoritative for this folder since
                         // the range was read: nothing of it lands (#755).
                         if let epochPremise, epochPremise.guardsChange,
                            try !SyncEngine.fromServerInsertAllowed(db, folderId: folderId, premise: epochPremise.change) {
-                            return (inserted: 0, unread: 0, fts: [], parents: [], refused: true)
+                            return (inserted: 0, unread: 0, fts: [], parents: [], refused: true, reclaimed: [], reclaimedFrom: [])
                         }
                         // Load pending destructive IDs to skip messages with optimistic moves.
-                        // Scoped to (accountId, folderPath) to prevent IMAP cross-folder UID collisions.
-                        let scopedOps = try PendingOperation
-                            .filter(Column("accountId") == accountId && Column("folderPath") == folderPath)
+                        // The account's queue is read once. This folder's ops
+                        // (scoped to its path against IMAP cross-folder UID
+                        // collisions) shield the listed messages; every
+                        // folder's ops shield a stuck row (below) that a newer
+                        // move of the user's names where it now sits.
+                        let accountOps = try PendingOperation
+                            .filter(Column("accountId") == accountId)
                             .fetchAll(db)
-                        let snapshot = PendingOperationSnapshot(ops: scopedOps)
+                        let snapshot = PendingOperationSnapshot(ops: accountOps.filter { $0.folderPath == folderPath })
+                        let accountSnapshot = PendingOperationSnapshot(ops: accountOps)
                         // The catch-up's direct load only: a user action that
                         // completed after the read that listed these messages
                         // began is newer than that listing. A message the user
@@ -254,19 +263,16 @@ extension SyncEngine {
                         // uses to drop stored UIDs before its FETCH.
                         let existingIds = try MessageHeader.existingMessageIds(
                             db, folderId: folderId, among: chunk.map(\.messageId))
-                        // THE STUCK-ROW REPLACE below the listing's window
-                        // (ios#1931, as the listing's in `runSyncMessages`). A
-                        // row holding one of these keys in ANOTHER folder, left
-                        // there by a move an earlier build retired without a
-                        // provider result, is missed by the check above (it reads
-                        // this folder only), and inserting the key again would
-                        // hit the primary key and roll the whole chunk back on
-                        // every pass. Only premised (UID-epoch) loads, the IMAP
-                        // walk and catch-up: the premise-less overload serves the
-                        // Gmail/Exchange walks, which this change leaves as they
-                        // were (their listing reclaims a stuck row only inside
-                        // its window).
-                        let stuckById: [String: MessageHeader] = epochPremise == nil ? [:] : try Dictionary(
+                        // THE STUCK ROW below the listing's window (ios#1931,
+                        // ios#1983; as the listing's in `runSyncMessages`). A row
+                        // holding one of these keys in ANOTHER folder, left there
+                        // by a move retired without a provider result, is missed
+                        // by the check above (it reads this folder only), and
+                        // inserting the key again would hit the primary key and
+                        // roll the whole chunk back on every pass. Every load
+                        // reads it: on IMAP (a premised load) the row is replaced,
+                        // on Gmail and Outlook it is taken back (the loop below).
+                        let stuckById: [String: MessageHeader] = try Dictionary(
                             MessageHeader
                                 .filter(keys: chunk.map {
                                     MessageIdentity.headerId(accountId: accountId, folderPath: folderPath, messageId: $0.messageId)
@@ -291,6 +297,8 @@ extension SyncEngine {
                         // id, or a UID under the one epoch the call carries), so
                         // a repeated id is the same message: it is skipped.
                         var insertedIds = Set<String>()
+                        var chunkReclaimed: [MessageHeader] = []
+                        var chunkLeft: [String] = []
 
                         for info in chunk {
                             // IOS-IMAP-001 / D3 — a message the server reports with
@@ -329,14 +337,31 @@ extension SyncEngine {
                                     recentlyCompleted: catchUpShield.recentlyCompleted) { continue }
                             }
                             guard insertedIds.insert(info.messageId).inserted else { continue }
-                            if let stuck = stuckById[MessageIdentity.headerId(
-                                accountId: accountId, folderPath: folderPath, messageId: info.messageId)] {
-                                // A pending archive, delete or move of this address
-                                // was skipped above (`snapshot` holds this folder's,
-                                // and the stuck row shares this message id). Its
-                                // FTS entry is overwritten by the row inserted
-                                // below, which owns the same id.
-                                try SyncEngine.replaceStuckRow(stuck, db: db)
+                            let key = MessageIdentity.headerId(
+                                accountId: accountId, folderPath: folderPath, messageId: info.messageId)
+                            // A stuck row is taken back in place when it provably
+                            // is this message (Gmail and Outlook keep a message's
+                            // id across folders), keeping its body, AI fields and
+                            // chat pills; otherwise (IMAP) it is replaced, and its
+                            // FTS entry is overwritten by the row inserted below,
+                            // which owns the same id. A pending archive, delete or
+                            // move of this folder's address was skipped above.
+                            var reclaiming: MessageHeader?
+                            if let stuck = stuckById[key] {
+                                // The user has moved the row again from where it
+                                // sits, and that move is still queued: it stays
+                                // where the user put it. Nothing is inserted, so
+                                // the folder still lacks the message.
+                                if accountSnapshot.destructive.containsAnyKey(
+                                    messageId: stuck.messageId, rfc822MessageId: stuck.rfc822MessageId) { continue }
+                                if SyncEngine.providerAddressOwnershipProven(
+                                    row: stuck, accountId: accountId, folderPath: folderPath, folderId: folderId,
+                                    messageId: info.messageId, canonicalId: key,
+                                    windowMode: epochPremise == nil ? .date : .uid, sourceBoundEpoch: sourceBoundEpoch) {
+                                    reclaiming = stuck
+                                } else {
+                                    try SyncEngine.replaceStuckRow(stuck, db: db)
+                                }
                             }
 
                             var header = MessageHeader(
@@ -392,8 +417,22 @@ extension SyncEngine {
                                     print("[ReplyDetect] Backfill insert: reply→none for \(header.messageId) (already replied)")
                                 }
                             }
-                            try header.insert(db)
-                            try ThreadUtils.insertMessageReferences(for: header, db: db)
+                            if var row = reclaiming {
+                                // As the listing takes a row across folders: no
+                                // address epoch, and a missing incoming RFC
+                                // Message-ID never clears the stored one.
+                                chunkLeft.append(row.folderId)
+                                try SyncEngine.reclaimRow(
+                                    &row, as: header, folderId: folderId, folderPath: folderPath,
+                                    isInInbox: isInInbox, observedUidValidity: nil,
+                                    rfc822MessageId: SyncEngine.normalizedRfc822Identity(info.rfc822MessageId) != nil
+                                        ? header.rfc822MessageId : row.rfc822MessageId,
+                                    db: db)
+                                chunkReclaimed.append(row)
+                            } else {
+                                try header.insert(db)
+                                try ThreadUtils.insertMessageReferences(for: header, db: db)
+                            }
 
                             // Insert user label associations (Gmail labels / IMAP keywords)
                             for labelId in info.userLabelIds {
@@ -409,6 +448,10 @@ extension SyncEngine {
 
                             inserted += 1
                             if !info.isRead { unread += 1 }
+                            // A row taken back was stored already: its reply
+                            // links and body stand, and its search entry is
+                            // refreshed after this write.
+                            guard reclaiming == nil else { continue }
                             insertedSentCopies.append(.init(inReplyTo: info.inReplyTo, subject: info.subject))
                             if let rfc822 = header.rfc822MessageId { insertedRfc822Ids.append(rfc822) }
 
@@ -439,13 +482,15 @@ extension SyncEngine {
                         // reply was stored in Sent.
                         parents += try ReplyParentResolver.markInsertedParentsOfStoredReplies(
                             insertedRfc822Ids: insertedRfc822Ids, accountId: accountId, db: db)
-                        return (inserted, unread, fts, parents, false)
+                        return (inserted, unread, fts, parents, false, chunkReclaimed, chunkLeft)
                     }
                 if result.refused { anyChunkRefused = true }
                 count += result.inserted
                 unreadInserted += result.unread
                 ftsRecords.append(contentsOf: result.fts)
                 discoveredParents.append(contentsOf: result.parents)
+                reclaimedRows.append(contentsOf: result.reclaimed)
+                reclaimedFrom.formUnion(result.reclaimedFrom)
             } catch {
                 anyChunkFailed = true
                 BackgroundSyncLogger.logDebug("[Backfill] Insert chunk failed: \(error)")
@@ -461,6 +506,14 @@ extension SyncEngine {
                 }
             } else {
                 NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
+            }
+        }
+        // A row taken back: its search entry names this folder now, and the
+        // folder it left lost it.
+        if !reclaimedRows.isEmpty {
+            await indexHeadersForFTS(reclaimedRows)
+            for fid in reclaimedFrom.subtracting([folderId]) {
+                Task { await UnreadCountManager.shared.requestRecount(folderId: fid, notifyImmediately: true) }
             }
         }
         ReplyParentResolver.postParentNotifications(discoveredParents)
