@@ -1,3 +1,13 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Current routing note (2026-12-20, #1094):** where the body below says Gmail "still gets a
+> placeholder (#1094)", that is fixed. The row records the Gmail copy's message id in
+> `Draft.serverDraftMessageId` (migration v122; written at push completion, adoption and a reload
+> before open; nil for other providers), and both the admission and the push completion's move build
+> the Gmail key from it. Two cases still get one placeholder at the next save, which the next Drafts
+> sync removes: a Gmail draft uploaded before v122 and not reopened since, and a locally edited draft
+> another app also changed (a dirty row is not reloaded; last save wins).
+<!-- COMPANION-CURRENT-NOTE-END -->
+
 
 ## ADR-IOS-065: Undo-Send close decision — restore the shipped prompt without rotating the epoch
 
@@ -20,10 +30,7 @@ email returns to Drafts at once, as most mail clients do, so no close prompt is 
 - A draft already uploaded keeps its one Drafts entry: the admission updates the entry under the row's
   server id (the same exact header id `queueDraftDelete` derives) instead of adding a placeholder. This
   also fixes the duplicate on an offline edit-save. Gmail's uploaded entry is keyed by the contained
-  message id, which the row records in `Draft.serverDraftMessageId` (migration v122, written at push
-  completion and adoption, nil for other providers), and both the admission and the push completion's
-  move build the Gmail key from it (#1094, 2026-12-20). A Gmail draft uploaded before v122 gets one
-  placeholder at its next save, until that upload records the id.
+  message id, which the row does not store, so Gmail still gets a placeholder (#1094).
 - The Outbox row's swipe returns the message to Drafts the same way (#1689, 2026-11-29): Cancel Send,
   and the second action (a queued row past its hold, or a failed row), now labelled "Move to Drafts",
   call `AccountManager.cancelOutboxMessageReturningDraftConfirmed`, which shares Undo's write body

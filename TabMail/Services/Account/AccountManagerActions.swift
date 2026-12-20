@@ -2661,11 +2661,11 @@ extension AccountManager {
         let bcc = RecipientEntry(draft.bccArray).headerText
 
         // A draft already uploaded has its Drafts entry under the server copy's
-        // own key once the push completes (`DraftStore.applyPushCompletion`), the
+        // own key once the push completes (`DraftStore.applyPushCompletion`): the
         // exact provider-native header id `queueDraftDelete` also derives from
-        // `serverDraftId` (on Gmail, from `serverDraftMessageId`, the copy's
-        // message id that keys its entry). Update that entry rather than adding a
-        // placeholder beside it. The stored address is reused only when
+        // `serverDraftId`, except on Gmail, whose entry is keyed by the copy's
+        // message id (`serverDraftMessageId`). Update that entry rather than adding
+        // a placeholder beside it. The stored address is reused only when
         // it is proved to name this folder's copy (mailbox and UIDVALIDITY on
         // IMAP); otherwise the draft's own placeholder is used and any header
         // under that UID, which may now be another message, is left untouched.

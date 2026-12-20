@@ -75,7 +75,8 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
     /// entry is keyed by (`serverDraftId` holds the draft resource id, which names
     /// no entry). Written with `serverDraftId` when an upload completes and nil
     /// for every other provider, so a later save finds the entry to update
-    /// instead of adding a second one (ios#1094).
+    /// instead of adding a second one (ios#1094). Also written when a Gmail draft is
+    /// adopted from another app and when a reload reads a newer copy.
     var serverDraftMessageId: String? = nil
     /// v104: the reply was opened as Reply All (#915). Shares the `reply:` key
     /// with a plain reply; only the mark recorded on the original differs.

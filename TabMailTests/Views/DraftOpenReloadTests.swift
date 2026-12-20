@@ -670,6 +670,60 @@ struct DraftOpenReloadTests {
     /// The bug this guards (#1031): a reopened draft lost its recipients' names,
     /// and Gmail serves a header value folded as it is stored, so a name folded
     /// inside its phrase must be read whole.
+    @Test("A Gmail draft another app edited, reopened and saved again, keeps one Drafts entry")
+    func gmailReloadOfAnEditedCopyKeepsOneEntryOnSave() async throws {
+        try await withInstalledPool { pool in
+            // Uploaded by TabMail as copy m1; another app then edited it, so the
+            // draft now holds copy m2, which the Drafts sync lists.
+            let draftsPath = "DRAFT"
+            let draft = try await pool.write { db -> Draft in
+                var row = try insertDraft(db, provider: .gmail)
+                row.serverDraftMessageId = "m1"
+                try row.update(db)
+                try Folder(name: "Drafts", path: draftsPath, role: .drafts, accountId: Self.accountId).insert(db)
+                try MessageHeader(
+                    messageId: "m2", subject: "Plan", from: "owner@example.com", fromAddress: "owner@example.com",
+                    to: "alice@example.com", date: Date(), snippet: "edited elsewhere",
+                    folderId: "\(Self.accountId):\(draftsPath)", accountId: Self.accountId,
+                    folderPath: draftsPath, isInInbox: false).insert(db)
+                return row
+            }
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            http.register(path: "/drafts/r1", method: "GET", response: .json(raw: #"{"id":"r1","message":{"id":"m2"}}"#))
+            let text = "edited elsewhere\r\n"
+            let message: [String: Any] = [
+                "id": "m2", "internalDate": String(Int(Date().timeIntervalSince1970 * 1000)), "labelIds": ["DRAFT"],
+                "payload": [
+                    "mimeType": "text/plain",
+                    "headers": [["name": "Subject", "value": "Plan"], ["name": "From", "value": "owner@example.com"],
+                                ["name": "To", "value": "alice@example.com"]],
+                    "body": ["size": text.utf8.count, "data": Self.base64URL(Data(text.utf8))],
+                ] as [String: Any],
+            ]
+            http.register(path: "/messages/m2", method: "GET", response: .json(
+                raw: String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)))
+            let provider = GmailProvider(
+                userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
+
+            try await withRegisteredProvider(provider) {
+                await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, willReadServer: {})
+            }
+            let reloaded = try #require(try await pool.read { try Draft.fetchOne($0, key: draft.id) })
+            #expect(reloaded.pushAttemptVersion > draft.pushAttemptVersion, "precondition: the open reloaded")
+            #expect(reloaded.serverDraftMessageId == "m2")
+
+            // The user edits and saves: the save updates the m2 entry.
+            let entryIds = try await pool.write { db -> [String] in
+                _ = try AccountManager.admitDraftToDrafts(db: db, draftId: draft.id, accountId: Self.accountId)
+                return try MessageHeader
+                    .filter(Column("folderId") == "\(Self.accountId):\(draftsPath)")
+                    .fetchAll(db).map(\.id)
+            }
+            #expect(entryIds == ["\(Self.accountId):\(draftsPath):m2"], "Drafts shows \(entryIds)")
+        }
+    }
+
     @Test("A Gmail draft reopened keeps each recipient's name, a folded one too")
     func gmailReopenKeepsRecipientNames() async throws {
         try await withInstalledPool { pool in
