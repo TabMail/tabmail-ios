@@ -327,7 +327,8 @@ final class AppDatabase: Sendable {
                 guard let move = try? PendingOperation(row: row) else { continue }
                 // No AI-cache refill for a row put back into INBOX here (ios#1978): the refill
                 // loads the filter config, which the open must never depend on. The AI queue
-                // computes that row's results again (rare: a move into INBOX still queued at an update).
+                // computes that row's results again, within its window (rare: a move out of INBOX still
+                // queued at an update, put back into INBOX here).
                 try AccountOperationExecutor.retireMoveWithoutResult(move, db: db, refillingInboxAICache: false)
             }
             try db.execute(sql: "DELETE FROM pendingOperation")

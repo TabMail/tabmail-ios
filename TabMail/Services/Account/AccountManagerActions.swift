@@ -1086,6 +1086,8 @@ extension AccountManager {
     /// unchanged (`AccountOperationExecutor.retireMoveWithoutResult`). The
     /// caller runs it inside its own write, after the operation has left the
     /// queue through `deleteRetiringOperation`, which keeps these rows.
+    /// `refillingInboxAICache` false skips the Inbox AI-cache refill (the release boundary, which must not load the
+    /// filter config inside the database open).
     nonisolated static func putBackRows(
         _ rows: [MessageHeader], accountId: String, to targetPath: String,
         observedUidValidity: Int?, extraAssignments: [ColumnAssignment] = [],

@@ -497,9 +497,9 @@ final class AccountOperationExecutor {
     /// the server did run the move (a reply lost before the boundary), the
     /// source's next listing removes the row and the destination's inserts the
     /// real copy.
-    @discardableResult
     /// `refillingInboxAICache` false (the release boundary, inside the database open): a row put back into INBOX gets
     /// no AI-cache refill there, so the open never loads the filter config; the AI queue computes its results again.
+    @discardableResult
     nonisolated static func retireMoveWithoutResult(
         _ op: PendingOperation, db: Database, refillingInboxAICache: Bool = true
     ) throws -> Bool {
