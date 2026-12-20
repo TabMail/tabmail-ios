@@ -190,7 +190,7 @@ struct RetiredMovePutBackFuzzTests {
             // An IDLE push: a new message in INBOX, then the inbox-only trigger,
             // racing a drain and, on most steps, a sync pass already running. A
             // trigger that finds the account busy must leave the follow-up flag set.
-            let uid = (w.server.messages(in: "INBOX").map(\.uid).max() ?? 0) + 1 + Int(rng.next() % 2)
+            let uid = w.server.nextUID(in: "INBOX") + Int(rng.next() % 2)
             let arrival = "fuzz-arrival-\(UUID().uuidString)@example.com"
             w.server.setMessages(w.server.messages(in: "INBOX") + [W.message(uid: uid, id: arrival)], in: "INBOX")
             async let drain: Void = AccountManager.shared.drainPendingQueue()
@@ -227,7 +227,7 @@ struct RetiredMovePutBackFuzzTests {
             guard !inbox.isEmpty else { return }
             let moving = inbox[Int(rng.next() % UInt64(inbox.count))]
             let archive = w.server.messages(in: "Archive")
-            let newUid = (archive.map(\.uid).max() ?? 0) + 1
+            let newUid = w.server.nextUID(in: "Archive")
             w.server.setMessages(inbox.filter { $0.uid != moving.uid }, in: "INBOX")
             w.server.setMessages(archive + [moving.replacingUID(newUid)], in: "Archive")
             counts.notFounds += 1
@@ -272,8 +272,10 @@ struct RetiredMovePutBackFuzzTests {
                 let source = w.server.messages(in: op.folderPath)
                 let leaving = source.filter { op.messageIds.contains(String($0.uid)) }
                 var target = w.server.messages(in: destination)
+                var nextUid = w.server.nextUID(in: destination)
                 for message in leaving {
-                    target.append(message.replacingUID((target.map(\.uid).max() ?? 0) + 1))
+                    target.append(message.replacingUID(nextUid))
+                    nextUid += 1
                 }
                 w.server.setMessages(source.filter { m in !leaving.contains { $0.uid == m.uid } }, in: op.folderPath)
                 w.server.setMessages(target, in: destination)

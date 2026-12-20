@@ -1931,6 +1931,14 @@ final class FakeIMAPServer: @unchecked Sendable {
         }
     }
 
+    /// Test seam: the UID `mailbox` hands out next (`firstFreeUID`), for a
+    /// test that places a message itself, as another client's MOVE or a new
+    /// arrival would. Under `enforceUidNonReuse()` it is above every UID the
+    /// mailbox ever held.
+    func nextUID(in mailbox: String) -> Int {
+        withState { Self.firstFreeUID(mailbox, existing: $0.messagesByMailbox[mailbox] ?? [], state: $0) }
+    }
+
     /// The next UID `mailbox` hands out: one above its highest present UID,
     /// and, under `enforceUidNonReuse()`, above every UID it ever held.
     private static func firstFreeUID(_ mailbox: String, existing: [Message], state: State) -> Int {

@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -249,6 +250,82 @@ struct IMAPRetiredMovePutBackTests {
     /// accessor, so GRDB's synchronous `read` is the one chosen).
     static func rowsToPutBackCount(_ w: W.World, _ op: PendingOperation) throws -> Int {
         try w.pool.read { db in try AccountOperationExecutor.rowsToPutBack(op, db: db) }.count
+    }
+
+    /// Refuses every commit that writes a `messageHeader` row, so a retirement
+    /// that writes one is held and replayed (as `FinishTheMoveLocallyTests`).
+    private final class HeaderCommitRefuser: TransactionObserver, Sendable {
+        struct CommitRefused: Error {}
+        private let sawHeaderWrite = Mutex(false)
+        func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool {
+            eventKind.tableName == MessageHeader.databaseTableName
+        }
+        func databaseDidChange(with event: DatabaseEvent) { sawHeaderWrite.withLock { $0 = true } }
+        func databaseWillCommit() throws {
+            guard sawHeaderWrite.withLock({ $0 }) else { return }
+            throw CommitRefused()
+        }
+        func databaseDidCommit(_ db: Database) { sawHeaderWrite.withLock { $0 = false } }
+        func databaseDidRollback(_ db: Database) { sawHeaderWrite.withLock { $0 = false } }
+    }
+
+    @Test("A refused move whose retirement could not commit is put back, and its hidden row released, by the replay")
+    @MainActor
+    func refusedMoveIsPutBackByTheReplay() async throws {
+        try await W.withWorld("putback-refused-replay", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { server in
+            server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+        } _: { w in
+            #expect(await !AccountManager.shared.hasPendingOperationSettlement,
+                    "a previous test left a retained retirement on the shared AccountManager")
+            let seeded = try w.seeded()
+            let tap = MoveRefusalTap(watching: [seeded.id])
+            defer { tap.stop() }
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.move([seeded], to: "Archive")
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+            let refuser = HeaderCommitRefuser()
+            w.pool.add(transactionObserver: refuser, extent: .databaseLifetime)
+            await AccountManager.shared.drainPendingQueue()
+            w.pool.remove(transactionObserver: refuser)
+
+            #expect(await AccountManager.shared.hasPendingOperationSettlement,
+                    "setup: the refused move's retirement was held for the replay")
+            let held = try w.heldTarget()
+            #expect(held.count == 1 && held.first?.folderPath == "Archive", "setup: not put back before the replay")
+            #expect(tap.snapshot.isEmpty, "setup: nothing released before the replay")
+
+            try await w.drain()
+            #expect(await !AccountManager.shared.hasPendingOperationSettlement, "the replay committed")
+            let back = try w.heldTarget()
+            #expect(back.count == 1 && back.first?.folderPath == "INBOX" && back.first?.observedUidValidity == W.epoch,
+                    "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)" })")
+            #expect(tap.snapshot == [seeded.id], "the replay releases the row the gesture hid")
+        }
+    }
+
+    @Test("Release boundary: a queued move this release cannot decode is retired and never stops the boundary; a decodable move beside it is still put back")
+    @MainActor
+    func boundarySkipsAnUndecodableMove() async throws {
+        try await W.withWorld("putback-undecodable", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
+            try await Self.admitMoveWithoutDraining(w)
+            var broken = PendingOperation(type: .move, messageIds: ["7"], accountId: w.accountId, folderPath: "INBOX")
+            broken.destinationPath = "Archive"
+            let brokenOp = broken
+            try await w.pool.write { db in
+                var row = brokenOp
+                try row.insert(db)
+                // A value this release cannot decode (an older release's format).
+                try db.execute(sql: "UPDATE pendingOperation SET createdAt = 'not a date' WHERE id = ?", arguments: [row.id])
+            }
+            try await Self.crossReleaseBoundary(w)
+            let left = try await w.pool.read { db in try Row.fetchAll(db, sql: "SELECT id FROM pendingOperation") }
+            #expect(left.isEmpty, "every queued row is retired, the undecodable one included")
+            let back = try w.heldTarget()
+            #expect(back.count == 1 && back.first?.folderPath == "INBOX",
+                    "the decodable move is still put back: \(back.map { "\($0.folderPath)/\($0.messageId)" })")
+        }
     }
 
     /// The queued move, read back as the queue holds it.
