@@ -393,8 +393,8 @@ struct DeviceSyncVectorsTests {
                 var sent = AICacheSummary(blurb: summary["blurb"] as! String)
                 sent.todos = text(summary["todos"])
                 sent.detailed = text(summary["detailed"])
-                sent.reminderDate = text(reminder?["date"])
-                sent.reminderTime = text(reminder?["time"])
+                sent.reminderDate = text(reminder?["dueDate"])
+                sent.reminderTime = text(reminder?["dueTime"])
                 sent.reminderContent = text(reminder?["content"])
                 sent.values = PrivacyValues(parsed: summary["values"])
                 result.summary = sent
@@ -424,7 +424,8 @@ struct DeviceSyncVectorsTests {
             #expect(summary.blurb == expected["blurb"] as? String, "kept blurb")
             #expect(summary.todos == text(expected["todos"]), "kept todos")
             #expect(summary.detailed == text(expected["detailed"]), "kept detailed")
-            #expect(summary.reminderDate == text(reminder?["date"]), "kept reminder date")
+            #expect(summary.reminderDate == text(reminder?["dueDate"]), "kept reminder date")
+            #expect(summary.reminderTime == text(reminder?["dueTime"]), "kept reminder time")
             #expect(summary.reminderContent == text(reminder?["content"]), "kept reminder content")
             #expect(summary.values == PrivacyValues(parsed: expected["values"]), "kept summary values")
         } else {
