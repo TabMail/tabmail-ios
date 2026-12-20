@@ -318,7 +318,7 @@ struct DebugLogsNoUserTextFenceTests {
     static let jsBinding = try! NSRegularExpression(pattern: #"\b(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+)"#)
 
     /// A name a statement uses as a value, not as a property, a call or a length.
-    static let jsName = try! NSRegularExpression(pattern: #"(?<![\w.$])[A-Za-z_$][\w$]*(?![\w$])(?!\s*\()(?!\s*\.length\b)"#)
+    static let jsName = try! NSRegularExpression(pattern: #"(?<![\w.$])[A-Za-z_$][\w$]*(?![\w$])(?!\s*\()(?!\s*(?:\|\|\s*''\s*\)\s*)?\.length\b)"#)
 
     static func withoutQuoted(_ text: String) -> String {
         jsQuoted.stringByReplacingMatches(
@@ -536,6 +536,7 @@ struct DebugLogsNoUserTextFenceTests {
         "var txt = (el.innerText || '').trim();\nuse(txt);\nvar txt = (c.innerText || '').length;\n_log('[X] n=' + txt);",
         "function dl(s) { try { window.webkit.messageHandlers.consoleLog.postMessage('[X] ' + s); } catch(_) {} }",
         "_log('[X] Line ' + di + ': len=' + dt.length + ' total=' + lines.length);",
+        "_log('[X] next len=' + (nextLine || '').length);",
         "var src = (function(r){if(!r)return '';try{return new URL(r,document.baseURI).origin}catch(_){return ''}})(img.getAttribute('src') || '');\nll('[X] src=' + src);",
         "log('[X] url=' + safeURL(img.getAttribute('src')));",
     ])
