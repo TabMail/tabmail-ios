@@ -87,13 +87,13 @@ struct VanishedFolderPurgeTests {
 
     /// INBOX holds UID 1; Projects, which the server deleted, holds 10, 11 and 12.
     /// The server's INBOX has new mail, UID 2.
-    private static func fullSyncWorld() async throws -> (pool: DatabasePool, dir: URL, previous: AppDatabase?, account: Account, mock: MockEmailProvider) {
+    private static func fullSyncWorld(projectsUids: [Int] = [10, 11, 12]) async throws -> (pool: DatabasePool, dir: URL, previous: AppDatabase?, account: Account, mock: MockEmailProvider) {
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
         let account = try FolderEpochTestFixture.makeAccount(id: accountId, provider: .imap, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "INBOX", role: .inbox, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "Projects", role: .custom, pool: pool)
         try FolderEpochTestFixture.insertHeaders(accountId: accountId, path: "INBOX", uids: [1], pool: pool)
-        try FolderEpochTestFixture.insertHeaders(accountId: accountId, path: "Projects", uids: [10, 11, 12], pool: pool)
+        try FolderEpochTestFixture.insertHeaders(accountId: accountId, path: "Projects", uids: projectsUids, pool: pool)
         let mock = MockEmailProvider(staleWindowMode: .uid)
         await mock.setFetchFoldersResult([
             FolderInfo(name: "INBOX", path: "INBOX", role: .inbox, unreadCount: 1,
@@ -154,6 +154,36 @@ struct VanishedFolderPurgeTests {
         try await SyncEngine().fullSync(account: account, provider: mock)
 
         #expect(try Self.messageIds(pool, "Projects") == ["11"], "the purge ignored a queued action, or left unprotected rows")
+    }
+
+    /// RED if the purge handled only its first chunk: a real deleted folder often holds
+    /// more than one chunk of rows, and nothing revisits the ones left behind.
+    @Test("A vanished folder larger than one chunk is purged whole, with protections in every chunk")
+    func purgeCoversEveryChunk() async throws {
+        let rowCount = SyncConfig.sqlChunkSize * 2 + 1
+        let (pool, dir, previous, account, mock) = try await Self.fullSyncWorld(projectsUids: Array(1000..<(1000 + rowCount)))
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        await AccountManager.shared.clearRecentlyCompletedForTesting()
+        // The row the purge reaches in its second chunk, in the purge's own read order.
+        let ordered = try await pool.read { db in
+            try String.fetchAll(db, sql: "SELECT messageId FROM messageHeader WHERE folderId = ?",
+                                arguments: ["\(Self.accountId):Projects"])
+        }
+        #expect(ordered.count == rowCount, "precondition: every seeded row is in the vanished folder")
+        guard ordered.count == rowCount else { return }
+        let secondChunkId = ordered[SyncConfig.sqlChunkSize + 5]
+        try await pool.write { db in
+            var op = PendingOperation(type: .markRead, messageIds: [secondChunkId], accountId: Self.accountId, folderPath: "Projects")
+            try op.insert(db)
+        }
+
+        try await SyncEngine().fullSync(account: account, provider: mock)
+
+        let left = try Self.messageIds(pool, "Projects")
+        #expect(left == [secondChunkId], "rows past the first chunk stayed, or the second chunk ignored a queued action (\(left.count) rows left)")
     }
 
     // MARK: - Change pass (Gmail labels)
