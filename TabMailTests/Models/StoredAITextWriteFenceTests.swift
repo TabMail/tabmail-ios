@@ -45,8 +45,7 @@ struct StoredAITextWriteFenceTests {
         "TabMail/Services/Sync/BodyFetchProcessor.swift": ["process": 1, "persistDisplayableBody": 1],
         // Device Sync: the cache answer, never a stored row, carries its texts' entries in its own `values`: the
         // answer this app builds for a peer's probe, and the answer's wire field read back by its decoder.
-        "TabMail/Services/DeviceSyncService.swift": ["init": 1],
-        "TabMail/Views/RootView.swift": ["<top>": 2],
+        "TabMail/Services/DeviceSyncService.swift": ["init": 1, "result": 1],
         // Fixed demo, preview and UI-test text: no token.
         "TabMail/Services/Demo/DemoSeed.swift": ["seedMessages": 5],
         "TabMail/Views/Previews/PreviewMocks.swift": ["seedInbox": 2],
