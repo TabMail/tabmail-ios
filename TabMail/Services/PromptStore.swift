@@ -230,12 +230,13 @@ struct PromptAccess {
 
     /// DS-ADD of the lines a person typed into `section` in Settings, each in its stored form (`PromptTypedLine`): read
     /// against the field as it is now, encoded off the main actor, then added, all in this hold. A line a person already
-    /// sees in the section is not added again in either form. The writing style, and any demo, stay as typed.
-    func addTyped(_ text: String, to section: PromptSection) async throws -> PromptEditOutcome {
+    /// sees in the section is not added again in either form. The writing style, and any demo, stay as typed. `engine`
+    /// is the bundled filter unless a test passes another.
+    func addTyped(_ text: String, to section: PromptSection, engine: PrivacyExchange.Engine? = nil) async throws -> PromptEditOutcome {
         try check()
         guard let typed = store.typedLines(text, to: section) else { return store.addBullet(text, to: section) }
         guard !typed.lines.isEmpty else { return .unchanged }
-        let stored = try await PromptTypedLine.encoded(typed.lines, field: typed.field)
+        let stored = try await PromptTypedLine.encoded(typed.lines, field: typed.field, engine: engine)
         try check()
         return store.addStored(stored, to: section)
     }
