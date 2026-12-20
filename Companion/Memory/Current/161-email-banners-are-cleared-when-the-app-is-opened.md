@@ -24,9 +24,19 @@ process remove nothing. Reminders and every other notification stay; the badge i
 notification extension delivers keeps the push's system-assigned identifier (the extension cannot change a
 request's identifier and posts no local notifications). Only the banners the main app posts itself (the
 reply banner in `AccountManagerAI`, `ProactiveNotifyService` nudges) use
-`EmailNotificationBuilder.identifier` (`email-<accountId>-<messageId>`). So clearing by that identifier
-(`InboxNotificationObserver`, `NSEDataBridge.clearNotification` on read) misses extension-delivered banners;
-that gap is #1453 (P3) and not part of this rule.
+`EmailNotificationBuilder.identifier` (`email-<accountId>-<messageId>`). So a clear by that identifier alone
+misses extension-delivered banners.
+
+**Read and leave-the-inbox clears match by content too (#1453).** `NSEDataBridge.clearNotifications`, which
+both `InboxNotificationObserver` (once per commit, with every row that left the inbox) and
+`AccountManager.markRead` call, removes by the app identifier at once (the app's own banners, and reply
+nudges, which carry `hash` and so are never matched by content), then runs
+`NotificationCleanupService.removeEmailBanners(naming:)`: every delivered email banner whose `userInfo`
+names one of the emails (`accountId` and `messageId`, `DeliveredNotificationSnapshot.email`). A read names
+its inbox rows only (`AccountManager.notifiedInboxEmails`): an IMAP message id is a per-folder UID, so a row
+read in another folder could name an unrelated inbox email's banner. Still by identifier only: the
+UIDVALIDITY purge clear (#1996) and the app's replacement of the extension's banner when it posts an
+important email's banner (#1997).
 
 **The observer starts empty.** `InboxNotificationObserver` no longer seeds its rowid map with a whole-inbox
 read inside the launch write (the removed `seed(_:)`, `SELECT rowid, accountId, messageId FROM messageHeader
@@ -69,4 +79,7 @@ activation removes nothing, a second `start` installs no second observer; source
 install, the shared instance's removal, `removeEmailBanners` removing only `emailBannerIdentifiers`, the
 `hash` key on every `ProactiveNotifyService` notification, and every email category registered),
 `InboxNotificationObserverTests` (post-launch arrive-then-leave clears; a row present before registration
-and never touched is not tracked; opening the database reads no inbox rows).
+and never touched is not tracked; opening the database reads no inbox rows; one clear call per commit).
+For #1453: `NotificationCleanupServiceTests.emailBanners_namingAnEmail_foundByContent` (the content match) and
+`EmailBannerOpenClearTests` (source fences for `clearNotifications`, `removeEmailBanners(naming:)` and both
+callers; `readNamesOnlyInboxRows`).
