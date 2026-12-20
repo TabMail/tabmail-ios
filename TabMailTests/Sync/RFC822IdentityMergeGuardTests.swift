@@ -541,7 +541,7 @@ struct RFC822IdentityMergeGuardTests {
     // MARK: - D3 — the orphan-reclaim leg
 
     /// **A survivor whose identity disagrees with the incoming occupant is never
-    /// reclaimed.**
+    /// reclaimed in place.**
     ///
     /// The pre-fix branch guarded only on `orphanIsPending`, then rewrote
     /// `folderId`/`folderPath`/`isInInbox`/`rfc822MessageId` and the whole
@@ -550,14 +550,20 @@ struct RFC822IdentityMergeGuardTests {
     /// `MessageReference.messageHeaderId` and the search index all stay attached
     /// to the OLD identity — message B ends up displaying A's body permanently
     /// (`bodyComplete` is untouched, so nothing ever re-fetches).
-    @Test("A colliding survivor is never reclaimed — B never inherits A's body")
+    ///
+    /// Since ios#1931 (IOS-MOVE-002, 2026-12-20 amendment) a row in another
+    /// folder that the listing's key names, with no pending operation, is
+    /// REPLACED: A's row and body are deleted and B is stored as the listing's
+    /// own fresh row. The invariant is unchanged: B never inherits A's identity,
+    /// content or body.
+    @Test("A colliding survivor is never reclaimed in place — B never inherits A's identity, content or body")
     func collidingSurvivorIsNeverReclaimed() async throws {
         let (pool, dir, previous) = try makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
         try seedAccountAndFolders(pool)
 
-        // A: moved to Archive; the drain has COMPLETED, so no pending op remains
-        // and the row is invisible to `pendingDestructiveIds`.
+        // A: moved to Archive; no pending op remains, so the row is invisible to
+        // `pendingDestructiveIds`.
         let survivorId = try insertHeader(
             pool, messageId: "900", rfc822: "survivor@example.com",
             pkFolderPath: "INBOX", folderPath: "Archive",
@@ -570,27 +576,21 @@ struct RFC822IdentityMergeGuardTests {
         ])
         _ = try await sync(pool, folderId: "acc1:INBOX", provider: provider)
 
-        let survivor = try header(pool, id: survivorId)
-        #expect(survivor?.rfc822MessageId == "survivor@example.com",
-                "A's identity must not be rewritten to B's")
-        #expect(survivor?.folderPath == "Archive",
-                "A must not be yanked out of the folder the user moved it to")
-        #expect(survivor?.subject == "A — the user's moved message",
-                "A's content must not be replaced by B's")
-        #expect(try bodyHTML(pool, id: survivorId) == "<p>A's body</p>",
-                "A's body must stay attached to A — reclaiming would serve it as B's")
+        let occupant = try header(pool, id: survivorId)
+        #expect(occupant?.rfc822MessageId == "occupant@example.com", "the INBOX key holds B's own identity")
+        #expect(occupant?.subject == "B — a different message", "B shows its own content, never A's")
+        #expect(occupant?.folderPath == "INBOX" && occupant?.folderId == "acc1:INBOX")
+        #expect(occupant?.observedUidValidity == nil, "B is the listing's fresh row: no epoch carried over from A")
+        #expect(try bodyHTML(pool, id: survivorId) == nil,
+                "A's body must never be served as B's: it left with A's row")
+        #expect(try headers(pool, messageId: "900").count == 1, "one row for UID 900, B's")
     }
 
-    /// **The refusal is TRANSIENT, not a permanent stall.**
-    ///
-    /// A refusal whose re-entry condition is durable is a PERMANENT refusal.
-    /// This one is not: the survivor lives in its destination folder, where its
-    /// `messageId` is a foreign-UID-space value that folder's remote set does
-    /// not contain — so it is stale there, and the rfc822-keyed UID remap in
-    /// `runSyncMessages` re-keys it to its real UID, vacating the PK. This test
-    /// drives that healing with the REAL Archive sync (nothing is hand-vacated)
-    /// and then shows the INBOX pass storing B normally.
-    @Test("The reclaim refusal is transient — it resolves once the destination sync vacates the PK")
+    /// **The replaced survivor heals into its own folder.** After the INBOX pass
+    /// stores B, Archive's own listing stores A under its real UID. Nothing is
+    /// hand-vacated; A's body is fetched again for its new row (it is never
+    /// carried, so it can never be attached to the wrong message).
+    @Test("A replaced survivor heals into its own folder at its real UID; B stays in INBOX")
     func reclaimRefusalIsTransient() async throws {
         let (pool, dir, previous) = try makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
@@ -600,33 +600,32 @@ struct RFC822IdentityMergeGuardTests {
             pool, messageId: "900", rfc822: "survivor@example.com",
             pkFolderPath: "INBOX", folderPath: "Archive", bodyHTML: "<p>A's body</p>")
 
-        // Pass 1 — INBOX sync refuses the reclaim; B is not stored.
+        // Pass 1 — INBOX replaces the stuck survivor and stores B.
         let inboxProvider = await mock([headerInfo(messageId: "900", rfc822: "occupant@example.com")])
         _ = try await sync(pool, folderId: "acc1:INBOX", provider: inboxProvider)
-        #expect(try header(pool, id: survivorId)?.folderPath == "Archive")
+        #expect(try header(pool, id: survivorId)?.rfc822MessageId == "occupant@example.com")
+        #expect(try bodyHTML(pool, id: survivorId) == nil)
 
-        // Pass 2 — Archive's own sync finds A at its real Archive UID 1200 and
-        // re-keys it there (rfc822-matched UID remap), vacating acc1:INBOX:900.
+        // Pass 2 — Archive's own sync stores A at its real Archive UID 1200.
         let archiveProvider = await mock([headerInfo(messageId: "1200", rfc822: "survivor@example.com")])
         _ = try await sync(pool, folderId: "acc1:Archive", provider: archiveProvider)
-        #expect(try header(pool, id: survivorId) == nil,
-                "the destination sync must vacate the source-folder PK")
-        let rekeyed = try header(pool, id: "acc1:Archive:1200")
-        #expect(rekeyed?.rfc822MessageId == "survivor@example.com",
-                "A heals into its own folder under its real UID, body and all")
-        #expect(try bodyHTML(pool, id: "acc1:Archive:1200") == "<p>A's body</p>")
+        let healed = try header(pool, id: "acc1:Archive:1200")
+        #expect(healed?.rfc822MessageId == "survivor@example.com", "A heals into its own folder under its real UID")
+        #expect(healed?.folderPath == "Archive")
 
-        // Pass 3 — with the PK vacated, the INBOX pass stores B normally.
+        // Pass 3 — the INBOX pass keeps B.
         let inboxProvider2 = await mock([headerInfo(messageId: "900", rfc822: "occupant@example.com")])
         _ = try await sync(pool, folderId: "acc1:INBOX", provider: inboxProvider2)
         let occupant = try header(pool, id: "acc1:INBOX:900")
-        #expect(occupant?.rfc822MessageId == "occupant@example.com",
-                "the refusal must not outlive the condition that caused it")
+        #expect(occupant?.rfc822MessageId == "occupant@example.com")
+        #expect(try headers(pool, messageId: "900").count == 1)
     }
 
     /// RFC agreement is not enough to reclaim an IMAP row whose membership
-    /// proves it belongs to another mailbox. Fail closed and let sync heal it.
-    @Test("An RFC-matching IMAP orphan is not reclaimed without provider-address proof")
+    /// proves it belongs to another mailbox: it is never rewritten in place.
+    /// It is replaced by the listing's own row, and nothing of it (body) is
+    /// carried to that row.
+    @Test("An RFC-matching IMAP orphan is not reclaimed in place without provider-address proof; the listing's own row replaces it")
     func sameRfcOrphanIsNotReclaimed() async throws {
         let (pool, dir, previous) = try makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
@@ -634,19 +633,21 @@ struct RFC822IdentityMergeGuardTests {
 
         let orphanId = try insertHeader(
             pool, messageId: "950", rfc822: "sameorphan@example.com",
-            pkFolderPath: "INBOX", folderPath: "Archive")
+            pkFolderPath: "INBOX", folderPath: "Archive", bodyHTML: "<p>orphan body</p>")
 
         let provider = await mock([headerInfo(messageId: "950", rfc822: "sameorphan@example.com")])
         _ = try await sync(pool, folderId: "acc1:INBOX", provider: provider)
 
-        let reclaimed = try header(pool, id: orphanId)
-        #expect(reclaimed?.folderPath == "Archive")
-        #expect(reclaimed?.folderId == "acc1:Archive")
+        let replaced = try header(pool, id: orphanId)
+        #expect(replaced?.folderPath == "INBOX")
+        #expect(replaced?.folderId == "acc1:INBOX")
+        #expect(try bodyHTML(pool, id: orphanId) == nil, "the unproven row's body is not carried to the listing's row")
+        #expect(try headers(pool, messageId: "950").count == 1)
     }
 
-    /// A nil RFC supplies no substitute for provider-address proof either; the
-    /// parked survivor stays untouched and retains its metadata.
-    @Test("An rfc-less fetch cannot reclaim an unproven survivor")
+    /// A nil RFC supplies no substitute for provider-address proof either: the
+    /// unproven survivor's identity is never carried onto the listing's row.
+    @Test("An rfc-less fetch cannot reclaim an unproven survivor; its identity is not carried")
     func nilRfcCannotReclaimUnprovenSurvivor() async throws {
         let (pool, dir, previous) = try makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
@@ -659,9 +660,10 @@ struct RFC822IdentityMergeGuardTests {
         let provider = await mock([headerInfo(messageId: "960", rfc822: nil)])
         _ = try await sync(pool, folderId: "acc1:INBOX", provider: provider)
 
-        let reclaimed = try header(pool, id: orphanId)
-        #expect(reclaimed?.folderPath == "Archive")
-        #expect(reclaimed?.stableId == "keepme@example.com")
+        let replaced = try header(pool, id: orphanId)
+        #expect(replaced?.folderPath == "INBOX")
+        #expect(replaced?.rfc822MessageId == nil, "the unproven survivor's RFC identity is not carried over")
+        #expect(try headers(pool, messageId: "960").count == 1)
     }
 
     // MARK: - Pre-sync inbox reclaim (R15-F1 sibling gate)
