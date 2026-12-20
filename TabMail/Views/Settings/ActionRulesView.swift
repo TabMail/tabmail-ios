@@ -306,7 +306,7 @@ struct ActionRulesView: View {
     /// summed per id: the settings tracker is applied to a Group, which emits one entry per
     /// row, so summing weighs the whole settings area fairly against the single-entry rule
     /// editors.
-    static func dominantSection(_ vis: [SectionVisibility], in band: MessageDetailView.ListBand) -> String? {
+    nonisolated static func dominantSection(_ vis: [SectionVisibility], in band: MessageDetailView.ListBand) -> String? {
         var totals: [String: CGFloat] = [:]
         for v in vis {
             totals[v.id, default: 0] += max(0, min(v.maxY, band.bottom) - max(v.minY, band.top))
