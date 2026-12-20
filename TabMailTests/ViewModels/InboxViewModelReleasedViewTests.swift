@@ -45,14 +45,15 @@ struct InboxViewModelReleasedViewTests {
         await AccountManager.shared.registerProviderForTesting(accountId: Self.liveAccount, provider: liveProvider)
 
         // Both appear the way InboxView.onAppear starts them: observers, then a sync one
-        // debounce later.
-        var released: InboxViewModel? = InboxViewModel(folders: [releasedFolder])
-        let live = InboxViewModel(folders: [liveFolder])
+        // debounce later. Each shows its own folder: a unified inbox heals its folders to
+        // every account's inbox on a reload, so the live one would sync both accounts.
+        var released: InboxViewModel? = InboxViewModel(folders: [releasedFolder], selection: .folder(releasedFolder))
+        let live = InboxViewModel(folders: [liveFolder], selection: .folder(liveFolder))
         released?.start()
         released?.startSync()
         live.start()
         live.startSync()
-        weak var releasedRef = released
+        weak let releasedRef = released
 
         // Arm the released one's throttle loop, then let its view go.
         NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
