@@ -5304,7 +5304,8 @@ function tmFixImgAspect(img, log) {
     // diverges well under 1%); genuine distortion is 10%+.
     var TOL = 0.02;
     if (!img) return false;
-    var src = (img.currentSrc || img.src || img.getAttribute('data-tmsrc') || '').slice(-48);
+    // Origin only: an image URL's path and query are particular to its reader.
+    var src = (function(r){try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(img.currentSrc || img.src || img.getAttribute('data-tmsrc') || '');
     if (img.__tmAspectFixed) { log('skip(already-fixed) ' + src); return false; }
     var nw = img.naturalWidth, nh = img.naturalHeight;
     if (!nw || !nh) { log('skip(unloaded nat=' + nw + 'x' + nh + ') ' + src); return false; }  // not loaded / broken / SVG w/o intrinsic size
@@ -5774,7 +5775,6 @@ private var htmlDebugReportJS: String {
                 + ' quoteWrappers=' + quoteWrappers + ' collapsedQuotes=' + collapsedQuotes
                 + ' scrollHeight=' + body.scrollHeight
             );
-            window.webkit.messageHandlers.consoleLog.postMessage('[HTMLDebug] JS visible text len=' + (body.innerText || '').length);
 
             // --- DOM structure walk ---
             var emailBody = document.querySelector('.tm-email-body');
@@ -5824,18 +5824,13 @@ private var htmlDebugReportJS: String {
                 );
                 for (var ii = 0; ii < Math.min(allImgs.length, 3); ii++) {
                     var img = allImgs[ii];
-                    var src = (img.getAttribute('src') || '').substring(0, 120);
+                    var src = (function(r){try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(img.getAttribute('src') || '');
                     var cs = window.getComputedStyle(img);
                     window.webkit.messageHandlers.consoleLog.postMessage(
                         '[HTMLDebug] IMAGE #' + (ii+1) + ': ' + img.offsetWidth + 'x' + img.offsetHeight
                         + ' natural=' + img.naturalWidth + 'x' + img.naturalHeight + ' complete=' + img.complete
                         + ' display=' + cs.display + ' visibility=' + cs.visibility
                         + ' loading=' + (img.getAttribute('loading') || 'none') + ' src=' + src
-                    );
-                }
-                if (allImgs.length > 0) {
-                    window.webkit.messageHandlers.consoleLog.postMessage(
-                        '[HTMLDebug] IMAGE TAG outerHTMLLen=' + allImgs[0].outerHTML.length
                     );
                 }
             }
@@ -5871,7 +5866,7 @@ private var htmlDebugReportJS: String {
                 );
                 for (var li = 0; li < Math.min(allLinks.length, 5); li++) {
                     var a = allLinks[li];
-                    var href = (a.getAttribute('href') || '').substring(0, 80);
+                    var href = (function(r){try{var u=new URL(r,document.baseURI);return u.origin!=='null'?u.origin:u.protocol}catch(_){return ''}})(a.getAttribute('href') || '');
                     var cs = window.getComputedStyle(a);
                     var ac = parseRGBlocal(cs.color);
                     var al = ac ? lumLocal(ac.r, ac.g, ac.b).toFixed(1) : 'n/a';
@@ -5945,12 +5940,12 @@ private var htmlDebugReportJS: String {
                 for (var si = 0; si < Math.min(sampleEls.length, 8); si++) {
                     var el = sampleEls[si];
                     var cs = window.getComputedStyle(el);
-                    var txt = (el.innerText || '').substring(0, 40).replace(/\\s+/g, ' ');
-                    if (txt.length > 0) {
+                    var txtLen = (el.innerText || '').length;
+                    if (txtLen > 0) {
                         window.webkit.messageHandlers.consoleLog.postMessage(
                             '[HTMLDebug] COMPUTED STYLE: <' + el.tagName.toLowerCase() + ' class="' + (el.className || '') + '"> '
                             + 'font-size=' + cs.fontSize + ' line-height=' + cs.lineHeight + ' margin=' + cs.margin
-                            + ' text="' + txt + '"'
+                            + ' textLen=' + txtLen
                         );
                     }
                 }
@@ -5975,7 +5970,7 @@ private var htmlDebugReportJS: String {
                                 cls: el.className || '',
                                 h: Math.round(rect.height),
                                 style: (el.getAttribute('style') || '').substring(0, 80),
-                                txt: JSON.stringify(txt)
+                                txtLen: txt.length
                             });
                         }
                     }
@@ -5985,7 +5980,7 @@ private var htmlDebugReportJS: String {
                     for (var bi = 0; bi < Math.min(bigEmpty.length, 10); bi++) {
                         var e = bigEmpty[bi];
                         window.webkit.messageHandlers.consoleLog.postMessage(
-                            '[HTMLDebug]   EMPTY: <' + e.tag + ' class="' + e.cls + '" style="' + e.style + '"> h=' + e.h + ' text=' + e.txt
+                            '[HTMLDebug]   EMPTY: <' + e.tag + ' class="' + e.cls + '" style="' + e.style + '"> h=' + e.h + ' textLen=' + e.txtLen
                         );
                     }
                     // Also dump first 20 children with size to understand layout
@@ -5999,11 +5994,11 @@ private var htmlDebugReportJS: String {
                             var c = directChildren[di];
                             var rect = c.getBoundingClientRect();
                             var cs = window.getComputedStyle(c);
-                            var txt = (c.innerText || '').substring(0, 30).replace(/\\s+/g, ' ');
+                            var txtLen = (c.innerText || '').length;
                             window.webkit.messageHandlers.consoleLog.postMessage(
                                 '[HTMLDebug]   #' + di + ' <' + c.tagName.toLowerCase() + ' class="' + (c.className || '')
                                 + '"> h=' + Math.round(rect.height) + ' fs=' + cs.fontSize
-                                + ' m=' + cs.margin + ' text="' + txt + '"'
+                                + ' m=' + cs.margin + ' textLen=' + txtLen
                             );
                         }
                     }
