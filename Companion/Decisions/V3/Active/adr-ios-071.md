@@ -39,6 +39,18 @@ only for replied/forwarded marks. 2026-11-15 (#903): every retired id is kept, w
 `SyncConfig.changeRecheckLimit`, and no catch-up is armed for them ("within
 `SyncConfig.changeRecheckLimit` ... overflow arms that folder's catch-up" above is superseded); the
 change passes drain the list (ADR-IOS-111 amendment 2026-11-15).
+
+**2026-12-20 amendment (owner ruling, ios#1931): a retired move's rows go back to its source.** Before the
+delete, the boundary reads its move rows (not cancelled) and retires each through
+`AccountOperationExecutor.retireMoveWithoutResult`, the exit every move without a provider result takes. When the
+source folder's `lastKnownUidValidity` still equals the move's `observedUidValidity` and no reset is pending, the
+move's rows still in its destination go back to the source in the same write; otherwise the rows are left as
+`deleteRetiringOperation` leaves them. This is the one UIDVALIDITY comparison the boundary makes, and it decides
+only where a row is shown, never whether an action retires: every row is still retired. Each row is decoded on its
+own; one this release cannot decode is skipped (the delete retires it and the recheck has armed its repair), so
+decision 2 still holds: a previous release's row never throws out of `AppDatabase.init`. Why: a bare delete left
+each moved row in the destination under its source key, where no IMAP listing repairs it.
+
 <!-- COMPANION-CURRENT-NOTE-END -->
 <!-- preserved-block-begin -->
 ## ADR-IOS-071: No Backward Compatibility for the Action Queue
