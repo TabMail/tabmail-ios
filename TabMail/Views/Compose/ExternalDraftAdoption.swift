@@ -288,8 +288,9 @@ enum ExternalDraftAdoption {
             draft.serverDraftId = uid
             draft.serverDraftFolderPath = folderPath
             draft.serverDraftUidValidity = uidValidity
-        case .gmail(let resourceId, _):
+        case .gmail(let resourceId, let containedMessageId):
             draft.serverDraftId = resourceId
+            draft.serverDraftMessageId = containedMessageId
         case .outlook(let graphId):
             draft.serverDraftId = graphId
         case .placeholder, .demo:
@@ -351,6 +352,7 @@ enum ExternalDraftAdoption {
               draft.serverPushStatus == decided.serverPushStatus,
               draft.serverDraftId == decided.serverDraftId,
               draft.serverDraftFolderPath == decided.serverDraftFolderPath,
+              draft.serverDraftMessageId == decided.serverDraftMessageId,
               draft.serverDraftUidValidity == decided.serverDraftUidValidity else {
             return .unchanged
         }
@@ -368,6 +370,11 @@ enum ExternalDraftAdoption {
         draft.updatedAt = now
         draft.serverPushStatus = "pushed"
         draft.serverCopyNamesParent = MessageIdentity.comparableRfc822Identity(content.inReplyTo) != nil
+        if let messageId = content.gmailMessageId {
+            // The copy another app edited has a new message id; the next save
+            // finds its Drafts entry under it.
+            draft.serverDraftMessageId = messageId
+        }
         draft.pushAttemptVersion += 1
         try draft.update(db)
         return .applied(previousDirName: previousDirName)
@@ -425,6 +432,9 @@ enum ExternalDraftAdoption {
         let attachmentCount: Int
         /// The copy's `In-Reply-To`, as the server returned it.
         var inReplyTo: String? = nil
+        /// The Gmail copy's message id (`Draft.serverDraftMessageId`); nil for other
+        /// providers. Another app's edit gives the copy a new one.
+        var gmailMessageId: String? = nil
     }
 
     /// The file name an adopted inline image is carried under. The body is edited
@@ -446,6 +456,8 @@ enum ExternalDraftAdoption {
         let body: String
         let attachments: [DraftAttachment]
         let inReplyTo: String?
+        /// The Gmail copy's message id, which keys its Drafts entry; nil for other providers.
+        let gmailMessageId: String?
     }
 
     private static func read(
@@ -504,7 +516,8 @@ enum ExternalDraftAdoption {
         return ReadCopy(
             subject: copy.header.subject,
             to: copy.header.to, cc: copy.header.cc, bcc: copy.header.bcc,
-            body: body, attachments: attachments, inReplyTo: copy.header.inReplyTo)
+            body: body, attachments: attachments, inReplyTo: copy.header.inReplyTo,
+            gmailMessageId: { if case .gmail = identity { return copy.header.messageId } else { return nil } }())
     }
 
     /// Writes a read copy's attachments to a new staging directory.
@@ -521,7 +534,7 @@ enum ExternalDraftAdoption {
         return ServerContent(
             subject: read.subject, to: read.to, cc: read.cc, bcc: read.bcc, body: read.body,
             attachmentsDirName: dirName, attachmentCount: read.attachments.count,
-            inReplyTo: read.inReplyTo)
+            inReplyTo: read.inReplyTo, gmailMessageId: read.gmailMessageId)
     }
 
     /// Read the server copy at `address`, then insert the adopted row.

@@ -2562,7 +2562,8 @@ final class InboxViewModel {
         let nativeMatches = drafts.filter { draft in
             switch runtimeKind {
             case .gmail:
-                // SUBTRACT — no persisted contained-MESSAGE carrier on Draft.
+                // SUBTRACT — local ownership is not proved from the row's
+                // `serverDraftMessageId` here (it can lag another app's edit).
                 // The exact contained address still authorizes the provider
                 // delete, but local ownership remains unproven and is preserved.
                 return false
