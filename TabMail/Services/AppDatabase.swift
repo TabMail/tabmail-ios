@@ -325,7 +325,11 @@ final class AppDatabase: Sendable {
                 """, arguments: [OperationType.move.rawValue, PendingStatus.cancelled.rawValue])
             for row in moveRows {
                 guard let move = try? PendingOperation(row: row) else { continue }
-                try AccountOperationExecutor.retireMoveWithoutResult(move, db: db)
+                // No AI-cache refill for a row put back into INBOX here (ios#1978): the refill
+                // loads the filter config, which the open must never depend on. The AI queue
+                // computes that row's results again, within its window (rare: a move out of INBOX still
+                // queued at an update, put back into INBOX here).
+                try AccountOperationExecutor.retireMoveWithoutResult(move, db: db, refillingInboxAICache: false)
             }
             try db.execute(sql: "DELETE FROM pendingOperation")
             // Owner ruling 2026-11-12 (#531): the boundary retires every action
