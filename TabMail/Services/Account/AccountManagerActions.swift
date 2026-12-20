@@ -1090,10 +1090,12 @@ extension AccountManager {
     /// unchanged (`AccountOperationExecutor.retireMoveWithoutResult`). The
     /// caller runs it inside its own write, after the operation has left the
     /// queue through `deleteRetiringOperation`, which keeps these rows.
+    /// `refillingInboxAICache` false skips the Inbox AI-cache refill (the release boundary, which must not load the
+    /// filter config inside the database open).
     nonisolated static func putBackRows(
         _ rows: [MessageHeader], accountId: String, to targetPath: String,
         observedUidValidity: Int?, extraAssignments: [ColumnAssignment] = [],
-        db: Database
+        refillingInboxAICache: Bool = true, db: Database
     ) throws -> (from: String, to: String) {
         let fromFolderId = rows.first?.folderId ?? ""
         let toFolderId = MessageIdentity.folderId(accountId: accountId, folderPath: targetPath)
@@ -1112,7 +1114,7 @@ extension AccountManager {
         try Self.restoreInboxAICacheAfterOptimisticMove(
             headerIds: ids, accountId: accountId,
             destinationPath: targetPath,
-            destinationIsInbox: toIsInbox, db: db)
+            destinationIsInbox: toIsInbox && refillingInboxAICache, db: db)
         if unreadMoving > 0 {
             try db.execute(
                 sql: "UPDATE folder SET unreadCount = MAX(0, unreadCount - ?) WHERE id = ?",
