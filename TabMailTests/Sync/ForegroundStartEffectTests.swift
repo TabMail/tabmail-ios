@@ -722,9 +722,7 @@ struct ForegroundStartEffectTests {
             let state = ScreenState(accounts: 1)
             let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
             defer { Self.close(window) }
-            let idling = await eventually(seconds: 10) {
-                server.recordedCommands().contains { $0.hasPrefix("IDLE") }
-            }
+            let idling = await eventually(seconds: 10) { server.idlingSessionCount() == 1 }
             try #require(idling, "precondition: the start's IDLE is live on the fake server")
 
             // A new message. The start's own poll pass was taken, the older-mail
