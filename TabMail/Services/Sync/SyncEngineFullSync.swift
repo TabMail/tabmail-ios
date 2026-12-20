@@ -2738,36 +2738,15 @@ extension SyncEngine {
                     if DebugModeManager.isLoggingEnabled() {
                         print("[Sync] Reclaiming orphaned row \(header.id): folderId \(orphaned.folderId) → \(folderId)")
                     }
-                    orphaned.folderId = folderId
-                    orphaned.folderPath = folderPath
                     // Cross-mailbox optimistic ownership is ambiguous until
                     // the destination sync proves a native address (T5.11).
-                    orphaned.observedUidValidity = nil
-                    orphaned.isInInbox = isInInbox
-                    orphaned.messageId = header.messageId
-                    orphaned.isRead = header.isRead
-                    orphaned.isFlagged = header.isFlagged
-                    orphaned.date = header.date
-                    orphaned.providerDate = header.providerDate
-                    orphaned.from = header.from
-                    orphaned.fromAddress = header.fromAddress
-                    orphaned.to = header.to
-                    orphaned.cc = header.cc
-                    orphaned.bcc = header.bcc
-                    orphaned.replyTo = header.replyTo
                     // RFC Message-ID is metadata only. A nil/empty incoming value
                     // carries no signal and must never NULL the stored one.
-                    if normalizedIncomingRfc822 != nil {
-                        orphaned.rfc822MessageId = header.rfc822MessageId
-                    }
-                    orphaned.isReplied = orphaned.isReplied || header.isReplied
-                    orphaned.isForwarded = orphaned.isForwarded || header.isForwarded
-                    orphaned.subject = header.subject
-                    orphaned.snippet = header.snippet
-                    orphaned.hasAttachments = header.hasAttachments
-                    orphaned.actionTag = header.actionTag
-                    orphaned.tagSortOrder = header.tagSortOrder
-                    try orphaned.update(db)
+                    try Self.reclaimRow(
+                        &orphaned, as: header, folderId: folderId, folderPath: folderPath,
+                        isInInbox: isInInbox, observedUidValidity: nil,
+                        rfc822MessageId: normalizedIncomingRfc822 != nil ? header.rfc822MessageId : orphaned.rfc822MessageId,
+                        db: db)
                     // Update user label associations for reclaimed orphan
                     for labelId in info.userLabelIds {
                         let labelRow = UserLabel(accountId: accountId, providerLabelId: labelId, name: labelId, isSystem: false)
@@ -3121,5 +3100,43 @@ extension SyncEngine {
         _ = try MessageBody.deleteOne(db, key: ContentKey(rawValue: stuck.id))
         try ChatIdTranslator.retireStoredMappings(db, realId: stuck.id)
         _ = try MessageHeader.deleteOne(db, key: stuck.id)
+    }
+
+    /// Takes `row`, held in another folder under this folder's key, back into
+    /// this folder in place: the same row keeps its body, AI fields and chat
+    /// pills, and takes the server's fields from `header`. A reply or forward
+    /// mark, once set, is kept. The caller has proven the row is this message
+    /// (`providerAddressOwnershipProven`), decides its address epoch and RFC
+    /// Message-ID, and writes its labels. Used by the listing, the change
+    /// apply and the older-mail load.
+    nonisolated static func reclaimRow(
+        _ row: inout MessageHeader, as header: MessageHeader,
+        folderId: String, folderPath: String, isInInbox: Bool,
+        observedUidValidity: Int?, rfc822MessageId: String?, db: Database
+    ) throws {
+        row.folderId = folderId
+        row.folderPath = folderPath
+        row.observedUidValidity = observedUidValidity
+        row.isInInbox = isInInbox
+        row.messageId = header.messageId
+        row.isRead = header.isRead
+        row.isFlagged = header.isFlagged
+        row.date = header.date
+        row.providerDate = header.providerDate
+        row.from = header.from
+        row.fromAddress = header.fromAddress
+        row.to = header.to
+        row.cc = header.cc
+        row.bcc = header.bcc
+        row.replyTo = header.replyTo
+        row.rfc822MessageId = rfc822MessageId
+        row.isReplied = row.isReplied || header.isReplied
+        row.isForwarded = row.isForwarded || header.isForwarded
+        row.subject = header.subject
+        row.snippet = header.snippet
+        row.hasAttachments = header.hasAttachments
+        row.actionTag = header.actionTag
+        row.tagSortOrder = header.tagSortOrder
+        try row.update(db)
     }
 }
