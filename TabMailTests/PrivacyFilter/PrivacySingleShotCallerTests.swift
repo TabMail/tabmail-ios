@@ -310,7 +310,11 @@ struct PrivacySingleShotCallerTests {
         let sent = Self.sentText(http)
         #expect(sent.contains("Your code is \(id)."), "the stored summary's id is carried as written: \(sent)")
         #expect(!sent.contains("482913"))
-        #expect(persisted().contains("\(tag) code 482913"), "the rule the answer adds holds the value")
+        // Stored AI text: the rule keeps the model's form, the code as its id, and its entry holds the value.
+        #expect(shownRules().contains("\(tag) code 482913"), "the rule the answer adds shows the value")
+        let added = persisted().split(separator: "\n").first { $0.contains("\(tag) code") }.map(String.init) ?? ""
+        #expect(added.contains("\(tag) code ["), "control: the stored rule holds the id: \(added)")
+        #expect(!added.contains("482913"), "the stored rule text holds no value")
 
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
     }
@@ -346,8 +350,13 @@ struct PrivacySingleShotCallerTests {
         let sent = Self.sentText(http)
         #expect(sent.contains("Your door code is \(id)."), "the stored answers' id is carried as written: \(sent)")
         #expect(!sent.contains("482913"))
-        #expect(store.shown(.knowledgeBase).contains { $0.text.contains("\(tag) door code 482913") },
-                "the refined line holds the value")
+        // Stored AI text: the knowledge base keeps the model's form, the code as its id, and its entry holds the value.
+        let kb = PromptStore.storedSnapshot(.kb)
+        #expect(PrivacyStoredText.decode(kb.text, values: kb.values).contains("\(tag) door code 482913"),
+                "the refined line shows the value")
+        let refined = kb.text.split(separator: "\n").first { $0.contains("\(tag) door code") }.map(String.init) ?? ""
+        #expect(refined.contains("\(tag) door code ["), "control: the stored line holds the id: \(refined)")
+        #expect(!refined.contains("482913"), "the stored line holds no value")
 
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
     }
