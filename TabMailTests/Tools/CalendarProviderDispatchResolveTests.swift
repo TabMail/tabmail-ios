@@ -60,14 +60,25 @@ struct CalendarProviderDispatchResolveTests {
             case .realB: return fixture.realB
             }
         }
+        // The demo account is added first, then realA, then realB, a minute apart: the
+        // fallback's order then puts demo first, so only the demo exclusion keeps it out.
+        func age(_ role: Role) -> Double {
+            switch role {
+            case .demo: return 0
+            case .realA: return 60
+            case .realB: return 120
+            }
+        }
+        let added = Date(timeIntervalSince1970: 1_700_000_000)
         let rows = accounts.map { role, isActive in
-            (id: id(role), email: "\(role)@example.com", isActive: isActive)
+            (id: id(role), email: "\(role)@example.com", isActive: isActive, createdAt: added.addingTimeInterval(age(role)))
         }
         try await fixture.db.write { db in
             for row in rows {
                 var account = Account(emailAddress: row.email, displayName: "Test", provider: .gmail)
                 account.id = row.id
                 account.isActive = row.isActive
+                account.createdAt = row.createdAt
                 try account.insert(db)
             }
         }
@@ -239,8 +250,9 @@ struct CalendarProviderDispatchResolveTests {
     @Test("With no preference, the active account added first is resolved, wherever the registry lists it")
     func noPreferenceResolvesTheAccountAddedFirst() async throws {
         // The registry is a dictionary whose order is not fixed, so one case could pick the
-        // oldest account by chance. Eight cases of four accounts, the oldest at each place in
-        // turn, all pick it only if the choice follows the order the accounts were added.
+        // oldest account by chance. Eight cases of four fresh accounts, a different one added
+        // first each time, all pick it only if the choice follows the order the accounts were
+        // added.
         for round in 0..<8 {
             try await withAddedAccounts(count: 4, oldestAt: round % 4) { db, addedOrder in
                 let resolved = await CalendarProviderDispatch.resolve(db: db)
@@ -256,6 +268,24 @@ struct CalendarProviderDispatchResolveTests {
                 let all = await CalendarProviderDispatch.resolveAll(db: db).map(\.account.id)
                 #expect(all.filter { addedOrder.contains($0) } == addedOrder, "round \(round)")
             }
+        }
+    }
+
+    // MARK: - resolveAll's demo boundary (ADR-IOS-038)
+
+    @Test("Outside demo mode, the list of calendars leaves out the demo calendar, though it was added first")
+    func resolveAllLeavesOutDemoInNormalMode() async throws {
+        try await withFixture(demoActive: false, accounts: [.demo: true, .realA: true], registered: [.demo, .realA]) { f in
+            let all = await CalendarProviderDispatch.resolveAll(db: f.db).map(\.account.id)
+            #expect(all.filter { [DemoSeed.demoAccountId, f.realAId].contains($0) } == [f.realAId], "listed \(all)")
+        }
+    }
+
+    @Test("In demo mode, the list of calendars is the demo calendar alone")
+    func resolveAllIsDemoAloneInDemoMode() async throws {
+        try await withFixture(demoActive: true, accounts: [.demo: true, .realA: true], registered: [.demo, .realA]) { f in
+            let all = await CalendarProviderDispatch.resolveAll(db: f.db).map(\.account.id)
+            #expect(all == [DemoSeed.demoAccountId], "listed \(all)")
         }
     }
 }
