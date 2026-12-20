@@ -149,6 +149,50 @@ struct ProgressTotalSourceTests {
         await AccountManager.shared.clearBackfillProgress(accountId: account.id)
     }
 
+    @Test("An account whose synced folders hold no messages reads complete once every folder's walk is done, and not before",
+          arguments: [AccountProvider.imap, .outlook])
+    func emptyAccountReadsCompleteOnceWalked(_ kind: AccountProvider) async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+        let account = try FolderEpochTestFixture.makeAccount(id: "progress-empty-\(kind.rawValue)", provider: kind, pool: pool)
+        let provider: any EmailProvider = kind == .imap
+            ? IMAPProvider(host: "127.0.0.1", port: 1, username: "empty@example.com", password: "unused",
+                           smtpHost: "127.0.0.1", smtpPort: 1, useTLS: false)
+            : ExchangeProvider(userEmail: "empty@example.com", accessToken: { _ in "fake-graph-token" }, session: http.session)
+        let engine = SyncEngine()
+        await engine.register(accountId: account.id, provider: provider,
+                              workQueue: ProviderWorkQueue(provider: provider, maxConcurrency: 1))
+        func published() async throws -> BackfillProgress {
+            await AccountManager.shared.clearBackfillProgress(accountId: account.id)
+            await engine.updateBackfillProgressForAccount(account)
+            return try #require(await AccountManager.shared._backfillBacking[account.id])
+        }
+
+        let noFolders = try await published()
+        #expect(!noFolders.headersDone && !noFolders.isFullyComplete, "no folder list stored yet: not complete")
+
+        try FolderEpochTestFixture.insertFolder(accountId: account.id, path: "INBOX", role: .inbox, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: account.id, path: "Archive", role: .archive, pool: pool)
+        try await pool.write { db in
+            try db.execute(sql: "UPDATE folder SET backfillComplete = 1 WHERE accountId = ? AND path = 'INBOX'",
+                           arguments: [account.id])
+        }
+        let walking = try await published()
+        #expect(!walking.headersDone && !walking.isFullyComplete, "one folder still walking: not complete")
+
+        try await pool.write { db in
+            try db.execute(sql: "UPDATE folder SET backfillComplete = 1 WHERE accountId = ?", arguments: [account.id])
+        }
+        let walked = try await published()
+        #expect(walked.totalEmails == 0 && walked.pendingBodyCount == 0, "setup: no messages stored")
+        #expect(walked.headersDone && walked.isFullyComplete, "every folder walked, no messages: complete")
+        #expect(FastSyncView.allAccountsComplete(accountIds: [account.id], progress: [account.id: walked]),
+                "Fast Sync reports the empty account complete")
+        await AccountManager.shared.clearBackfillProgress(accountId: account.id)
+    }
+
     // MARK: - Fast Sync completion across accounts
 
     static func progress(_ id: String, complete: Bool) -> BackfillProgress {
