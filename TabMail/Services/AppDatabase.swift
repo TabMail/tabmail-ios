@@ -192,9 +192,7 @@ final class AppDatabase: Sendable {
     /// Caller MUST retain the returned observer; GRDB holds it weakly at
     /// `.observerLifetime`.
     private static func makeInboxNotificationObserver(on pool: DatabasePool) -> InboxNotificationObserver {
-        let observer = InboxNotificationObserver(clear: { acct, mid in
-            NSEDataBridge.clearNotification(accountId: acct, messageId: mid)
-        })
+        let observer = InboxNotificationObserver(clear: NSEDataBridge.clearNotifications)
         pool.add(transactionObserver: observer)
         return observer
     }

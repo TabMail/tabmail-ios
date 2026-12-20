@@ -18,6 +18,13 @@ struct InboxNotificationObserverTests {
         private let lock = Mutex<[(String, String)]>([])
         var calls: [(String, String)] { lock.withLock { $0 } }
         func record(_ acct: String, _ mid: String) { lock.withLock { $0.append((acct, mid)) } }
+        private let batchSizes = Mutex<[Int]>([])
+        /// The size of each batch `clear` was called with, one entry per call.
+        var batches: [Int] { batchSizes.withLock { $0 } }
+        func recordBatch(_ emails: [NotifiedEmail]) {
+            batchSizes.withLock { $0.append(emails.count) }
+            for email in emails { record(email.accountId, email.messageId) }
+        }
     }
 
     /// Every statement a pool runs, from GRDB's statement trace.
@@ -37,7 +44,7 @@ struct InboxNotificationObserverTests {
         try TestDatabase.insertAccount(queue, id: "acc1")
         try TestDatabase.insertFolder(queue, name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc1")
         let rec = ClearRecorder()
-        let observer = InboxNotificationObserver(clear: { acct, mid in rec.record(acct, mid) })
+        let observer = InboxNotificationObserver(clear: { rec.recordBatch($0) })
         queue.add(transactionObserver: observer)
         return (queue, rec, observer)
     }
@@ -94,7 +101,7 @@ struct InboxNotificationObserverTests {
         #expect(rec.calls.isEmpty)
     }
 
-    @Test func batchUpdate_acrossManyRows_firesOncePerRowThatLeftInbox() async throws {
+    @Test func batchUpdate_acrossManyRows_clearsEveryRowThatLeftInboxInOneCall() async throws {
         let (q, rec, _observer) = try Self.makeWired()
         _ = _observer  // observer's lifetime is load-bearing — notifications stop if it deinits
         try TestDatabase.insertFolder(q, name: "Archive", path: "Archive", role: .archive, accountId: "acc1")
@@ -109,6 +116,7 @@ struct InboxNotificationObserverTests {
         }
         let mids = Set(rec.calls.map { $0.1 })
         #expect(mids == Set(["0", "1", "2", "3", "4"]))
+        #expect(rec.batches == [5], "one clear call per commit, naming all five emails")
     }
 
     @Test func rollback_doesNotFireAndDoesNotMutateMap() async throws {
@@ -167,7 +175,7 @@ struct InboxNotificationObserverTests {
         try TestDatabase.insertFolder(q, name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc1")
         try TestDatabase.insertMessageHeader(q, messageId: "1", isInInbox: true)
         let rec = ClearRecorder()
-        let observer = InboxNotificationObserver(clear: { acct, mid in rec.record(acct, mid) })
+        let observer = InboxNotificationObserver(clear: { for email in $0 { rec.record(email.accountId, email.messageId) } })
         q.add(transactionObserver: observer)
         try await q.write { db in try db.execute(sql: "UPDATE messageHeader SET isInInbox = 0 WHERE messageId = '1'") }
         #expect(rec.calls.isEmpty)
@@ -182,7 +190,7 @@ struct InboxNotificationObserverTests {
         try TestDatabase.insertFolder(q, name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc1")
         try TestDatabase.insertMessageHeader(q, messageId: "1", isInInbox: true)
         let rec = ClearRecorder()
-        let observer = InboxNotificationObserver(clear: { acct, mid in rec.record(acct, mid) })
+        let observer = InboxNotificationObserver(clear: { for email in $0 { rec.record(email.accountId, email.messageId) } })
         q.add(transactionObserver: observer)
         try await q.write { db in try db.execute(sql: "UPDATE messageHeader SET isRead = 1 WHERE messageId = '1'") }
         #expect(rec.calls.isEmpty)
@@ -196,7 +204,7 @@ struct InboxNotificationObserverTests {
         try TestDatabase.insertAccount(q, id: "acc1")
         try TestDatabase.insertFolder(q, name: "Archive", path: "Archive", role: .archive, accountId: "acc1")
         let rec = ClearRecorder()
-        let observer = InboxNotificationObserver(clear: { acct, mid in rec.record(acct, mid) })
+        let observer = InboxNotificationObserver(clear: { for email in $0 { rec.record(email.accountId, email.messageId) } })
         q.add(transactionObserver: observer)
         try TestDatabase.insertMessageHeader(q, messageId: "1", folderId: "acc1:Archive",
                                              folderPath: "Archive", isInInbox: false)

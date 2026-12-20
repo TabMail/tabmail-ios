@@ -228,6 +228,19 @@ struct PromptAccess {
         return store.addBullet(text, to: section)
     }
 
+    /// DS-ADD of the lines a person typed into `section` in Settings, each in its stored form (`PromptTypedLine`): read
+    /// against the field as it is now, encoded off the main actor, then added, all in this hold. A line a person already
+    /// sees in the section is not added again in either form. The writing style, and any demo, stay as typed. `engine`
+    /// is the bundled filter unless a test passes another.
+    func addTyped(_ text: String, to section: PromptSection, engine: PrivacyExchange.Engine? = nil) async throws -> PromptEditOutcome {
+        try check()
+        guard let typed = store.typedLines(text, to: section) else { return store.addBullet(text, to: section) }
+        guard !typed.lines.isEmpty else { return .unchanged }
+        let stored = try await PromptTypedLine.encoded(typed.lines, field: typed.field, engine: engine)
+        try check()
+        return store.addStored(stored, to: section)
+    }
+
     /// DS-DISPLAYED: deletes exactly the labels `shown` carried when it was displayed, those still live.
     /// `.unchanged` means they were already removed.
     func deleteShown(_ shown: ShownBullet, from section: PromptSection) throws -> PromptEditOutcome {
@@ -511,10 +524,10 @@ final class PromptStore {
     /// One brief read-change-save through `withPromptStore`, its refusal as the outcome. `entered` is as
     /// for `withPromptStore`.
     func edit(_ label: String, entered: Int? = nil,
-              _ body: @MainActor (PromptAccess) throws -> PromptEditOutcome) async -> PromptEditOutcome {
+              _ body: @MainActor (PromptAccess) async throws -> PromptEditOutcome) async -> PromptEditOutcome {
         let entered = entered ?? semaphore.switches
         do {
-            return try await withPromptStore(label, entered: entered) { try body($0) }
+            return try await withPromptStore(label, entered: entered) { try await body($0) }
         } catch {
             return Self.outcome(error)
         }
@@ -524,7 +537,7 @@ final class PromptStore {
     /// handler stays synchronous. The demo-switch count is taken here, before the task, so the gesture
     /// belongs to the mode it was made in.
     @discardableResult
-    func gesture(_ label: String, _ body: @escaping @MainActor (PromptAccess) throws -> PromptEditOutcome) -> Task<PromptEditOutcome, Never> {
+    func gesture(_ label: String, _ body: @escaping @MainActor (PromptAccess) async throws -> PromptEditOutcome) -> Task<PromptEditOutcome, Never> {
         let entered = semaphore.switches
         return Task { await self.edit(label, entered: entered, body) }
     }
@@ -623,6 +636,22 @@ final class PromptStore {
             }
         }
         return Self.outcome(bullets.add(section.field, items))
+    }
+
+    /// The lines `text` adds to `section` as a person typed them, and the field as stored to read them against; nil when
+    /// they stay as typed (`addBullet`): the writing style, a demo, a section marker, or no line. A line already shown in
+    /// the section, read as a person reads it, is dropped, so a line kept by its id is not stored again written out.
+    fileprivate func typedLines(_ text: String, to section: PromptSection) -> (lines: [String], field: PrivacyEncodedText)? {
+        let lines = Bullets.parse(.kb, text).bullets.map(\.text)
+        guard section.field != .composition, !DemoModeStore.isDemoActive, !lines.isEmpty,
+              !Self.holdsSectionMarker(text, in: section) else { return nil }
+        let shown = bullets.shown(section.field, section: section.key).map(\.decoded)
+        return (lines.filter { line in !shown.contains { Bullets.same($0, line) } }, bullets.encoded(section.field))
+    }
+
+    /// DS-ADD of typed lines in their stored form, each bullet with its entries.
+    fileprivate func addStored(_ lines: [PrivacyEncodedText], to section: PromptSection) -> PromptEditOutcome {
+        Self.outcome(bullets.add(section.field, lines.map { BulletItem(section: section.key, text: $0.text, values: $0.values) }))
     }
 
     /// DS-DISPLAYED of a shown bullet: exactly its labels, never a re-capture by text.
