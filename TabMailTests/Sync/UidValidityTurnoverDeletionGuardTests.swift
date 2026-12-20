@@ -612,10 +612,12 @@ struct UidValidityTurnoverDeletionGuardTests {
         try await provider.connect()
         let engine = await Self.makeEngine(accountId: accountId, provider: provider)
 
-        // Step 2 — the mailbox disappears. Full sync deletes the folder ROW; the
-        // headers are orphaned, not cascaded.
-        server.markMailboxDeleted("Archive", includeNonexistentCode: true)
-        try await engine.fullSync(account: account, provider: provider)
+        // Step 2 — the folder row is gone and its headers stay orphaned. Since
+        // #1067 a sync pass purges a vanished folder's rows
+        // (`VanishedFolderPurgeTests`), so orphans now come only from rows a
+        // protection kept or a failed purge left, or from before that fix: seeded
+        // here directly, as the state the re-create guard must still handle.
+        try await pool.write { db in _ = try Folder.deleteOne(db, key: folderId) }
         let folderRowGone = try await pool.read { db in try Folder.fetchOne(db, key: folderId) == nil }
         #expect(folderRowGone, "precondition: the vanished folder's row is deleted")
         #expect(try Self.survivingPreTurnoverCount(pool: pool, folderId: folderId) == Self.localHeaderCount,
@@ -623,7 +625,6 @@ struct UidValidityTurnoverDeletionGuardTests {
 
         // Step 3/4 — the same path reappears under a NEW epoch. The re-created row
         // is born with a nil epoch and re-adopts the orphaned E1 headers.
-        server.markMailboxRestored("Archive")
         server.setUidValidity(Self.newEpoch, for: "Archive")
         try await engine.fullSync(account: account, provider: provider)
 
