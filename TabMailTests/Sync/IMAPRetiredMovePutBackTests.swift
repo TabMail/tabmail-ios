@@ -320,8 +320,8 @@ struct IMAPRetiredMovePutBackTests {
                 try db.execute(sql: "UPDATE pendingOperation SET createdAt = 'not a date' WHERE id = ?", arguments: [row.id])
             }
             try await Self.crossReleaseBoundary(w)
-            let left = try await w.pool.read { db in try Row.fetchAll(db, sql: "SELECT id FROM pendingOperation") }
-            #expect(left.isEmpty, "every queued row is retired, the undecodable one included")
+            let left = try await w.pool.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM pendingOperation") ?? -1 }
+            #expect(left == 0, "every queued row is retired, the undecodable one included")
             let back = try w.heldTarget()
             #expect(back.count == 1 && back.first?.folderPath == "INBOX",
                     "the decodable move is still put back: \(back.map { "\($0.folderPath)/\($0.messageId)" })")
