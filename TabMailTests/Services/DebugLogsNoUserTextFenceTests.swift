@@ -294,6 +294,9 @@ struct DebugLogsNoUserTextFenceTests {
     static let jsTextRead = try! NSRegularExpression(
         pattern: #"\b(?:innerText|textContent|innerHTML|outerHTML)\b(?!(?:\s*\|\|\s*''\s*\))?(?:\.\w+\([^()]*\))*\.length\b)"#)
 
+    /// A single-quoted JavaScript string.
+    static let jsQuoted = try! NSRegularExpression(pattern: #"'(?:\\.|[^'\\\n])*'"#)
+
     /// The JavaScript log statements in `source`: each from its call to the
     /// parenthesis that closes it, quoted strings skipped, at most 800 characters.
     static func jsLogStatements(in source: String) -> [(line: Int, text: String)] {
@@ -327,9 +330,12 @@ struct DebugLogsNoUserTextFenceTests {
 
     /// Why a JavaScript log statement would put page text in a log line, or nil.
     static func jsViolation(in statement: String) -> String? {
-        if statement.contains("JSON.stringify(") { return "logs a JSON copy of a value; log its length" }
-        let ns = statement as NSString
-        if jsTextRead.firstMatch(in: statement, range: NSRange(location: 0, length: ns.length)) != nil {
+        // The quoted labels (`' innerHTML='`) are the line's own words, not reads.
+        let code = jsQuoted.stringByReplacingMatches(
+            in: statement, range: NSRange(location: 0, length: (statement as NSString).length), withTemplate: "''")
+        if code.contains("JSON.stringify(") { return "logs a JSON copy of a value; log its length" }
+        let ns = code as NSString
+        if jsTextRead.firstMatch(in: code, range: NSRange(location: 0, length: ns.length)) != nil {
             return "logs page text; log its length"
         }
         return nil
@@ -431,6 +437,7 @@ struct DebugLogsNoUserTextFenceTests {
         "_log('[X] len=' + (el.innerText || '').length + ' html=' + body.innerHTML.length);",
         "dl('[X] text=' + ((el.textContent || '').replace(/\\u00a0/g, ' ').trim().length > 0 ? 1 : 0));",
         "window.webkit.messageHandlers.consoleLog.postMessage('[X] (found) n=' + n);",
+        "window.webkit.messageHandlers.consoleLog.postMessage('[X] innerHTML=' + c.innerHTML.length);",
     ])
     func passesShape(line: String) {
         #expect(Self.scan(source: line, file: "control.swift").isEmpty, "flagged: \(line)")

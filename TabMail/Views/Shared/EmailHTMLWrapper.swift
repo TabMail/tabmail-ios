@@ -720,7 +720,7 @@ enum EmailHTMLWrapper {
         // (via neutralizeCSSRules) without leaking into our wrapper's <body>.
         if let bodyTagRange = result.range(of: #"<body\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
             var bodyTag = String(result[bodyTagRange])
-            if isDbg { BackgroundSyncLogger.logDebug("[HTMLDebug] unwrap: converting <body> → <div>, bodyTag='\(bodyTag)'") }
+            if isDbg { BackgroundSyncLogger.logDebug("[HTMLDebug] unwrap: converting <body> → <div>, bodyTagLen=\(bodyTag.count)") }
             bodyTag = bodyTag.replacingOccurrences(of: #"<body\b"#, with: "<div", options: [.regularExpression, .caseInsensitive])
             if let classRange = bodyTag.range(of: #"class\s*=\s*""#, options: .regularExpression) {
                 bodyTag.insert(contentsOf: "tm-email-body ", at: classRange.upperBound)

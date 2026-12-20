@@ -5835,7 +5835,7 @@ private var htmlDebugReportJS: String {
                 }
                 if (allImgs.length > 0) {
                     window.webkit.messageHandlers.consoleLog.postMessage(
-                        '[HTMLDebug] IMAGE TAG outerHTML: ' + allImgs[0].outerHTML.substring(0, 500)
+                        '[HTMLDebug] IMAGE TAG outerHTMLLen=' + allImgs[0].outerHTML.length
                     );
                 }
             }
