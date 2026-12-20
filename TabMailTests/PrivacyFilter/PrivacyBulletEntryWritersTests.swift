@@ -23,6 +23,7 @@ import Testing
 struct PrivacyBulletEntryWritersTests {
     typealias Caller = PrivacySingleShotCallerTests
     typealias Loop = PrivacyToolLoopTests
+    typealias Shot = PrivacySingleShotTests
     let store = PromptStore.shared
 
     /// A value stored as its id with its entry, as a writer before the test left it.

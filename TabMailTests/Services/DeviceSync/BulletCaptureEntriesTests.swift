@@ -13,7 +13,7 @@ import Testing
 struct BulletCaptureEntriesTests {
     static let gate = PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "731904")
     static let text = "Gate [CODE_k3m9q2x7wd]"
-    static let labels = BulletLabels(next: { (name: "writer-b", n: 1) })
+    static var labels: BulletLabels { BulletLabels(next: { (name: "writer-b", n: 1) }) }
 
     static func state(_ bullet: Bullet) -> FieldState {
         FieldState(head: [], tail: [], bullets: [bullet], seen: [bullet.name: bullet.n])
