@@ -19,7 +19,7 @@ struct NSEDataBridgeTests {
 
     private func cleanupSuite() {
         guard let s = suite else { return }
-        for key in ["nse.accountMap", "nse.userName", "nse.actionPrompt", "nse.kbText",
+        for key in ["nse.accountMap", "nse.userName", "nse.actionPrompt", "nse.kbText", "nse.actionValues", "nse.kbValues",
                      "nse.compositionPrompt", "nse.backendBaseURL", "nse.pushWorkerURL",
                      "nse.lastHistoryIds", "nse.filteringApproved",
                      "nse.deviceSyncEnabled", "nse.syncBaseURL", "nse.deviceToken",
@@ -190,7 +190,7 @@ struct NSEDataBridgeTests {
         #expect(mirrored?.contains(marker) == true)
         #expect(mirrored == PromptStore.shared.rawAction)
         // And snapshot reader (used by main-app action pipeline) agrees.
-        #expect(PromptStore.actionMarkdownSnapshot() == PromptStore.shared.rawAction)
+        #expect(PromptStore.actionMarkdownSnapshot().text == PromptStore.shared.rawAction)
 
         // Remove exactly the bullet this test added, by the labels the store shows for it (DS-DISPLAYED).
         if let shown = PromptStore.shared.shown(.deleteRules).first(where: { $0.text == marker }) {

@@ -36,8 +36,8 @@ extension AIService {
         cc: String,
         bodyText: String,
         userName: String,
-        compositionPrompt: String,
-        kbText: String,
+        compositionPrompt: PrivacyEncodedText,
+        kbText: PrivacyEncodedText,
         currentTime: String,
         relatedDate: String,
         relatedSubject: String,
@@ -67,12 +67,12 @@ extension AIService {
         BackgroundSyncLogger.logDebug("[AIService] generateReply: === PROMPT VARS ===")
         BackgroundSyncLogger.logDebug("[AIService]   mode=precache_reply")
         BackgroundSyncLogger.logDebug("[AIService]   user_name=\(userName)")
-        BackgroundSyncLogger.logDebug("[AIService]   user_composition_prompt len=\(compositionPrompt.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   user_composition_prompt len=\(compositionPrompt.text.count)")
         BackgroundSyncLogger.logDebug("[AIService]   recipients_formatted len=\(recipientsFormatted.count)")
         BackgroundSyncLogger.logDebug("[AIService]   current_subject len=\(replySubject.count)")
         BackgroundSyncLogger.logDebug("[AIService]   current_body=(empty)")
         BackgroundSyncLogger.logDebug("[AIService]   user_request=Write a reply to this email.")
-        BackgroundSyncLogger.logDebug("[AIService]   user_kb_content len=\(kbText.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   user_kb_content len=\(kbText.text.count)")
         BackgroundSyncLogger.logDebug("[AIService]   current_time=\(currentTime)")
         BackgroundSyncLogger.logDebug("[AIService]   message len=\(splitBody.message.count)")
         BackgroundSyncLogger.logDebug("[AIService]   quotes_section len=\(splitBody.quotes.count)")
@@ -87,12 +87,12 @@ extension AIService {
         let vars: [String: JSONValue] = [
             "mode": .string("precache_reply"),
             "user_name": .string(userName),
-            "user_composition_prompt": .string(compositionPrompt),
+            "user_composition_prompt": .encoded(compositionPrompt),
             "recipients_formatted": .string(recipientsFormatted),
             "current_subject": .string(replySubject),
             "current_body": .string(""), // Empty — generating from scratch
             "user_request": .string("Write a reply to this email."),
-            "user_kb_content": .string(kbText),
+            "user_kb_content": .encoded(kbText),
             "current_time": .string(currentTime),
             "message": .string(splitBody.message),
             "quotes_section": .string(splitBody.quotes),
@@ -180,8 +180,8 @@ extension AIService {
         bodyText: String,
         htmlContent: String?,
         userName: String,
-        kbText: String,
-        compositionPrompt: String,
+        kbText: PrivacyEncodedText,
+        compositionPrompt: PrivacyEncodedText,
         askPeer: Bool = true
     ) async throws -> AnsweredReply? {
         BackgroundSyncLogger.logDebug("[AIService] processReply START for \(messageId)")
@@ -190,8 +190,8 @@ extension AIService {
         BackgroundSyncLogger.logDebug("[AIService]   to length=\(to.count)")
         BackgroundSyncLogger.logDebug("[AIService]   userName=\(userName)")
         BackgroundSyncLogger.logDebug("[AIService]   bodyText length=\(bodyText.count)")
-        BackgroundSyncLogger.logDebug("[AIService]   compositionPrompt length=\(compositionPrompt.count)")
-        BackgroundSyncLogger.logDebug("[AIService]   kbText length=\(kbText.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   compositionPrompt length=\(compositionPrompt.text.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   kbText length=\(kbText.text.count)")
 
         // Quality filters (matching TB's analyzeEmailForReplyFilter + isInternalSender)
         let isNoReply = EmailFilter.isNoReply(fromAddress)
@@ -225,8 +225,9 @@ extension AIService {
                let cached = probeResults[probeKey],
                let peerReply = cached.reply, !peerReply.isEmpty {
                 BackgroundSyncLogger.logDebug("[AIService] Reply Device Sync HIT for \(messageId)")
-                // A peer (Thunderbird) has no text message for its reply.
-                return AnsweredReply(plain: ReplyResult(body: peerReply, textMessage: nil))
+                // A peer (Thunderbird) has no text message for its reply. Its stored form comes with its entries.
+                let stored = ReplyResult(body: peerReply, textMessage: nil)
+                return AnsweredReply(shown: stored.decoded(with: cached.replyValues), stored: stored, values: cached.replyValues)
             }
         }
 

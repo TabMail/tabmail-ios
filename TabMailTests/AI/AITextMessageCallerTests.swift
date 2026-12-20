@@ -310,6 +310,58 @@ struct AITextMessageCallerTests {
         }
     }
 
+    /// A queue job's requests are the queue's own, whatever started the launch (ios#1969): run from a
+    /// task no job marked, as a launch from opening a message is, the whole reply job (its task group,
+    /// the reply service and the tool loop, with no detached hop) still waits out another request's
+    /// rate limit before it sends.
+    @Test("A whole queue job started from outside the queue still waits out the backend's rate limit")
+    func queueJobFromOutsideWaitsOutTheRateLimit() async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture(summarized: true, messageId: UUID().uuidString)
+            let http = FakeHTTP.Scenario()
+            let key = ContentKey(rawValue: fixture.header.id)
+            defer {
+                http.close(); fixture.close()
+                Task { try? await SearchIndex.shared.removeMessages(contentKeys: [key]) }
+            }
+            var local = fixture.header
+            local.headerComplete = true
+            local.bodyComplete = true
+            let seeded = local
+            try await fixture.pool.write { try seeded.update($0) }
+            try await SearchIndex.shared.removeMessages(contentKeys: [key])
+            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+                contentKey: key, headerId: seeded.id, messageId: seeded.messageId, subject: seeded.subject,
+                from: "\(seeded.from) <\(seeded.fromAddress)>", to: seeded.to,
+                dateMs: Int64(seeded.date.timeIntervalSince1970 * 1000))])
+            try await SearchIndex.shared.updateBody(contentKey: key, body: "Can you send the budget?")
+
+            let start = Date()
+            let firstSentAfter = Mutex<TimeInterval?>(nil)
+            http.register(path: "/completions/chat", method: "POST") { _ in
+                firstSentAfter.withLock { if $0 == nil { $0 = Date().timeIntervalSince(start) } }
+                let assistant = #"{"subject":"Re: Plans","body":"Waited reply","text_message":"Waited text"}"#
+                let final = (try? JSONSerialization.data(withJSONObject: ["assistant": assistant])) ?? Data()
+                return .bytes(Data(("event: final\ndata: " + String(decoding: final, as: UTF8.self) + "\n\n").utf8),
+                              contentType: "text/event-stream")
+            }
+            let limits = AIRequestLimits()
+            limits.noteRateLimited(retryAfter: 3)
+            let service = AIService(
+                backendClient: BackendClient(llmSession: http.session, isAIOff: { false }, limits: limits), peerProbe: { _ in nil })
+            let queue = ActiveAIQueue()
+            await queue.setDispatchSuppressedForTesting(true)
+            let job = ActiveAIQueue.AIJob(headerId: seeded.id, accountId: "acc1", jobType: .reply, windowExempt: true)
+            #expect(!AIRequestLimits.queueJob, "control: the test's own task is not a queue job")
+
+            await queue.executeWholeJobForTesting(job, aiService: service)
+
+            let waited = try #require(firstSentAfter.withLock { $0 }, "control: the job asked for its reply")
+            #expect(waited >= 2.9, "the job sent \(waited)s into a 3 s rate limit")
+            #expect(try fixture.row()?.cachedReply == "Waited reply")
+        }
+    }
+
     /// The backend sends an empty reply when its retries are exhausted. That is a failure, not a
     /// filtered reply: the email stays without a reply and is picked up again, and the next answer
     /// is stored with its text message.
@@ -691,6 +743,89 @@ struct AITextMessageCallerTests {
             let cache = try fixture.cache()
             #expect(cache?.cachedReply == Self.peerReply)
             #expect(cache?.replyTextMessage == nil)
+        }
+    }
+
+    /// Another device's summary and reply holding a hidden value as its id, each with its entry (stored AI text).
+    static let peerCode = PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "731904")
+    static let peerWithEntries: AIService.PeerProbe = { keys in
+        Dictionary(uniqueKeysWithValues: keys.map { key in
+            (key, AICacheResult(
+                summary: AICacheSummary(blurb: "Gate code [CODE_k3m9q2x7wd].", todos: nil, detailed: nil,
+                                        reminderDate: nil, reminderTime: nil, reminderContent: nil,
+                                        values: PrivacyValues([AITextMessageCallerTests.peerCode])),
+                action: "reply", reply: "Use [CODE_k3m9q2x7wd] at the gate.",
+                replyValues: PrivacyValues([AITextMessageCallerTests.peerCode])))
+        })
+    }
+
+    /// `text` as a person reads it, with the entries the row keeps.
+    private static func shown(_ text: String?, _ json: String?) -> String? {
+        text.map { PrivacyStoredText.decode($0, values: PrivacyValues(json: json)) }
+    }
+
+    @Test("The queue stores another device's summary and reply with their entries: the row and the cache keep the ids, and each reads as the value")
+    func queuePeerResultKeepsEntries() async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture()
+            let backend = Backend()
+            let key = ContentKey(rawValue: fixture.header.id)
+            defer {
+                backend.close(); fixture.close()
+                Task { try? await SearchIndex.shared.removeMessages(contentKeys: [key]) }
+            }
+            let service = AIService(backendClient: BackendClient(llmSession: backend.http.session), peerProbe: Self.peerWithEntries)
+            // The job reads the email's text from the search index.
+            let h = fixture.header
+            try await SearchIndex.shared.removeMessages(contentKeys: [key])
+            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+                contentKey: key, headerId: h.id, messageId: h.messageId, subject: h.subject,
+                from: "\(h.from) <\(h.fromAddress)>", to: h.to,
+                dateMs: Int64(h.date.timeIntervalSince1970 * 1000))])
+            try await SearchIndex.shared.updateBody(contentKey: key, body: "Can you send the budget?")
+
+            // One whole job, as the drain runs it: its peer check writes the peer's summary and reply together.
+            await ActiveAIQueue().executeWholeJobForTesting(
+                ActiveAIQueue.AIJob(headerId: h.id, accountId: "acc1", jobType: .summary, windowExempt: true),
+                aiService: service)
+
+            #expect(backend.prompts.isEmpty, "control: no model call, the peer's results are stored")
+            let row = try fixture.row()
+            #expect(row?.summaryBlurb == "Gate code [CODE_k3m9q2x7wd].", "the row keeps the id")
+            #expect(row?.cachedReply == "Use [CODE_k3m9q2x7wd] at the gate.")
+            #expect(Self.shown(row?.summaryBlurb, row?.privacyValues) == "Gate code 731904.", "the summary reads as the value")
+            #expect(Self.shown(row?.cachedReply, row?.privacyValues) == "Use 731904 at the gate.", "the reply reads as the value")
+            let cache = try fixture.cache()
+            #expect(Self.shown(cache?.summaryBlurb, cache?.privacyValues) == "Gate code 731904.")
+            #expect(Self.shown(cache?.cachedReply, cache?.privacyValues) == "Use 731904 at the gate.")
+        }
+    }
+
+    @Test("Opening an email another device already summarized stores its summary and reply with their entries")
+    func directPathPeerResultKeepsEntries() async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture()
+            let backend = Backend()
+            defer { backend.close(); fixture.close() }
+            let service = AIService(backendClient: BackendClient(llmSession: backend.http.session), peerProbe: Self.peerWithEntries)
+
+            await AccountManager.shared.processMessage(
+                fixture.header, body: try fixture.body, account: fixture.account, target: fixture.target, aiService: service)
+
+            // The direct path runs detached; wait for both writes, bounded.
+            let deadline = Date().addingTimeInterval(20)
+            var row = try fixture.row()
+            while (row?.summaryBlurb == nil || row?.cachedReply == nil), Date() < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+                row = try fixture.row()
+            }
+            #expect(row?.summaryBlurb == "Gate code [CODE_k3m9q2x7wd].", "the row keeps the id")
+            #expect(Self.shown(row?.summaryBlurb, row?.privacyValues) == "Gate code 731904.", "the summary reads as the value")
+            #expect(Self.shown(row?.cachedReply, row?.privacyValues) == "Use 731904 at the gate.", "the reply reads as the value")
+            let cache = try fixture.cache()
+            #expect(Self.shown(cache?.summaryBlurb, cache?.privacyValues) == "Gate code 731904.")
+            #expect(Self.shown(cache?.cachedReply, cache?.privacyValues) == "Use 731904 at the gate.")
+            #expect(backend.prompts.isEmpty)
         }
     }
 

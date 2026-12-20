@@ -47,7 +47,7 @@ struct BulletListEditor: View {
 
     var body: some View {
         ForEach(store.shown(section)) { shown in
-            let item = shown.text
+            let item = shown.decoded
             Text(item)
                 .padding(.horizontal, item == highlightedItem ? 6 : 0)
                 .overlay {

@@ -314,7 +314,7 @@ struct PromptStoreCompositionMarkdownTests {
             try #require(store.rawComposition.contains(endMarker))
             store.applySyncedTemplates([template])
 
-            let result = store.compositionMarkdown()
+            let result = store.compositionMarkdown().text
 
             #expect(result.contains("## Inserted"))
             #expect(result.contains("- Insert me"))
@@ -330,7 +330,7 @@ struct PromptStoreCompositionMarkdownTests {
     func noTemplatesReturnsRaw() {
         withCleanTemplates {
             let store = PromptStore.shared
-            #expect(store.compositionMarkdown() == store.rawComposition)
+            #expect(store.compositionMarkdown().text == store.rawComposition)
         }
     }
 

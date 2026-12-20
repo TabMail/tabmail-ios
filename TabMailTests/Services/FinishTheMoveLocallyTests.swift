@@ -18,6 +18,11 @@ import Testing
 /// way inherits the spec error it was meant to catch.
 @Suite("Finish the move locally", .serialized, .processGlobalState)
 struct FinishTheMoveLocallyTests {
+    /// The ids posted as `.messageDataDidChange`: the views re-read each one.
+    private final class PostedIds: Sendable {
+        let ids = Mutex<[String]>([])
+    }
+
     private struct Fixture {
         let pool: DatabasePool
         let directory: URL
@@ -217,6 +222,134 @@ struct FinishTheMoveLocallyTests {
             \(server.messageIDs(in: "Trash")), Archive: \(server.messageIDs(in: "Archive"))
             """)
         #expect(server.wrongMessageViolations().isEmpty)
+        try? await provider.disconnect()
+        await finish(f)
+    }
+
+    // MARK: - A listing that sees the moved copy before the move's answer
+
+    /// **THE PROPERTY: a message the user moved takes their next gesture as
+    /// soon as the move is done, even when a listing of the destination saw the
+    /// moved copy before the server answered the move.**
+    ///
+    /// The undo of an archive moves the message back to INBOX. The server has
+    /// done the MOVE and still holds its answer when a sync of INBOX, on its own
+    /// connection, lists the copy at its new UID; the local row, moved there
+    /// optimistically, still carries its Archive UID. Then the answer arrives
+    /// with its COPYUID and, before any later sync, the user deletes the
+    /// message. Before the fix the listing re-keyed the row on Message-ID
+    /// evidence alone, with no epoch, the move's own re-key then found no row to
+    /// stamp, and the delete was refused until a later sync stamped it.
+    @Test("A listing that sees a moved copy before the move's answer leaves the message actionable")
+    @MainActor
+    func aListingBeforeTheMovesAnswerLeavesTheMessageActionable() async throws {
+        let target = "listing-race@example.com"
+        let low = "listing-race-low@example.com"
+        let high = "listing-race-high@example.com"
+        // INBOX's UIDs bracket the moved row's Archive UID, so the listing
+        // covers it.
+        let server = FakeIMAPServer(mailboxes: [
+            "INBOX": [Self.message(uid: 10, id: low), Self.message(uid: 100, id: high)],
+            "Archive": [Self.message(uid: 40, id: target)],
+            "Trash": [],
+        ])
+        for mailbox in ["INBOX", "Archive", "Trash"] { server.setUidValidity(10, for: mailbox) }
+        server.expectMutation(rfc822MessageId: target)
+        server.holdAnswerAfterApplying(containing: "UID MOVE")
+        try server.start()
+        defer { server.stop() }
+
+        let f = try fixture(accountId: "address-listing-race")
+        let provider = try await registeredIMAPProvider(server: server, fixture: f)
+        let lister = IMAPProvider(
+            host: "127.0.0.1", port: server.port,
+            username: server.username, password: server.password,
+            smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+        try await lister.connect()
+        let seeded = try seedHeader(f, uid: 40, rfc: target, folderPath: "Archive")
+        try seedHeader(f, uid: 10, rfc: low)
+        try seedHeader(f, uid: 100, rfc: high)
+
+        // `move` starts its own drain; the server applies the MOVE and holds
+        // the answer.
+        let moving = Task { await AccountManager.shared.move([seeded], to: "INBOX") }
+        for _ in 0..<500 where !server.isHoldingAnswer(containing: "UID MOVE") {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // NON-VACUITY: the move is done on the server and not yet answered.
+        try #require(server.isHoldingAnswer(containing: "UID MOVE"), "the move's answer was never held")
+        #expect(server.uids(in: "INBOX", rfc822MessageId: target) == [101])
+
+        let inbox = try await f.pool.read { db in
+            try Folder.filter(Column("accountId") == f.accountId && Column("path") == "INBOX").fetchOne(db)
+        }
+        let inboxFolder = try #require(inbox)
+        try await AccountManager.shared.syncEngine.syncFolderMessages(folder: inboxFolder, provider: lister)
+        // NON-VACUITY: the race happened. The listing re-keyed the row to the
+        // copy's address with no epoch read, so the move's own re-key will find
+        // no row at the source address.
+        let relisted = try rows(f).filter { $0.rfc822MessageId == target }
+        try #require(relisted.count == 1, "the listing left \(relisted.map(\.id))")
+        #expect(relisted[0].id == MessageIdentity.headerId(accountId: f.accountId, folderPath: "INBOX", messageId: "101"))
+        #expect(relisted[0].observedUidValidity == nil)
+        #expect(relisted[0].id != seeded.id)
+
+        // The drain lists INBOX again after the move, and that listing reads the
+        // row's epoch on its own. Hold it, so the user's delete comes right after
+        // the move, before any later sync, as it did on the device.
+        server.holdNextFetchAfterSnapshot(in: "INBOX")
+        let posted = PostedIds()
+        let observer = NotificationCenter.default.addObserver(
+            forName: .messageDataDidChange, object: nil, queue: nil
+        ) { note in
+            if let id = note.object as? String { posted.ids.withLock { $0.append(id) } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        server.releaseHeldAnswer(containing: "UID MOVE")
+        _ = await moving.value
+        var queued = 1
+        for _ in 0..<500 {
+            queued = try await f.pool.read { db in try PendingOperation.fetchCount(db) }
+            if queued == 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(queued == 0, "the move never finished")
+
+        // The user deletes the message they see in INBOX.
+        let visible = try rows(f).filter { $0.rfc822MessageId == target }
+        #expect(visible.count == 1 && visible.first?.folderPath == "INBOX",
+                "the moved message is not one row in INBOX: \(visible.map(\.id))")
+        if visible.count == 1 {
+            // The views hold their own copy of the row: they were told to re-read it.
+            #expect(posted.ids.withLock { $0 }.contains(visible[0].id),
+                    "the views were not told to re-read the row: \(posted.ids.withLock { $0 })")
+            // Bounded: a delete that waited on the held listing would hang the test.
+            let admission = await withTaskGroup(of: RoleMoveAdmission?.self) { group -> RoleMoveAdmission in
+                group.addTask { await AccountManager.shared.move(visible, to: "Trash") }
+                group.addTask { try? await Task.sleep(for: .seconds(10)); return nil }
+                if let first = await group.next() ?? nil {
+                    group.cancelAll()
+                    return first
+                }
+                Issue.record("the delete waited on a later sync of INBOX")
+                server.releaseFetchAfterSnapshot(in: "INBOX")
+                return await group.next().flatMap { $0 } ?? .empty
+            }
+            #expect(admission.perID[visible[0].id] == .durablyAdmitted,
+                    """
+                    the delete right after the move was not admitted: \(admission.perID); \
+                    row: \(visible.map { ($0.id, $0.observedUidValidity) })
+                    """)
+        }
+        server.releaseFetchAfterSnapshot(in: "INBOX")
+        try await drainToQuiescence(f)
+
+        // And the delete reached the server.
+        #expect(
+            server.messageIDs(in: "Trash") == ["<\(target)>"],
+            "Trash: \(server.messageIDs(in: "Trash")), INBOX: \(server.messageIDs(in: "INBOX"))")
+        #expect(server.wrongMessageViolations().isEmpty)
+        try? await lister.disconnect()
         try? await provider.disconnect()
         await finish(f)
     }
@@ -1308,6 +1441,99 @@ struct FinishTheMoveLocallyTests {
         #expect(
             outcome.pendingIds == [seeded.id] && outcome.failedIds.isEmpty,
             "the next gesture must remain pending while the destination address is uncorroborated")
+        await finish(f)
+    }
+
+    /// The row at the copy's address when a move retires with its source row
+    /// already gone (a listing re-keyed it first, ios#1930).
+    enum CopyRow: String, CaseIterable, Sendable {
+        case unstampedInDestination, epochsDisagree, alreadyStamped, absent, movedToTrash
+    }
+
+    /// **THE PROPERTY: a move's retirement gives the destination's epoch only
+    /// to the row the server's COPYUID names, still in the destination, with no
+    /// epoch read, and only when the server's epoch agrees with the folder's.**
+    /// Any other row keeps what it has: a row a later delete moved to Trash
+    /// keeps its id but not its folder, and the destination's epoch would let a
+    /// gesture reach whatever Trash holds at that UID.
+    @Test("A move's retirement stamps only the proven copy, in its destination, with no epoch yet, when the epochs agree",
+          arguments: CopyRow.allCases)
+    @MainActor
+    func retirementStampsOnlyTheProvenCopy(_ copyRow: CopyRow) async throws {
+        let f = try fixture(accountId: "address-stamp-\(copyRow.rawValue)")
+        let seeded = try seedHeader(f, uid: 77, rfc: "stamp-\(copyRow.rawValue)@example.com")
+        // The optimistic half through the production path; no provider is
+        // registered, so the op survives for the retirement below.
+        await AccountManager.shared.move([seeded], to: "Archive")
+
+        // What the listing left: the row at the copy's address, no source row.
+        let copyId = MessageIdentity.headerId(accountId: f.accountId, folderPath: "Archive", messageId: "1")
+        let copyPath = copyRow == .movedToTrash ? "Trash" : "Archive"
+        var copy = seeded
+        copy.id = copyId
+        copy.messageId = "1"
+        copy.folderPath = copyPath
+        copy.folderId = MessageIdentity.folderId(accountId: f.accountId, folderPath: copyPath)
+        copy.isInInbox = false
+        copy.observedUidValidity = copyRow == .alreadyStamped ? 7 : nil
+        let listed = copy
+        // Bystanders with no epoch read: another message in the destination, and one in another folder. The stamp
+        // is for the proven copy alone; either taking the destination's epoch would admit a gesture at an unproven UID.
+        var sameFolder = copy
+        sameFolder.id = MessageIdentity.headerId(accountId: f.accountId, folderPath: "Archive", messageId: "2")
+        sameFolder.messageId = "2"
+        sameFolder.folderPath = "Archive"
+        sameFolder.folderId = MessageIdentity.folderId(accountId: f.accountId, folderPath: "Archive")
+        sameFolder.rfc822MessageId = "bystander-archive-\(copyRow.rawValue)@example.com"
+        sameFolder.observedUidValidity = nil
+        var otherFolder = sameFolder
+        otherFolder.id = MessageIdentity.headerId(accountId: f.accountId, folderPath: "INBOX", messageId: "5")
+        otherFolder.messageId = "5"
+        otherFolder.folderPath = "INBOX"
+        otherFolder.folderId = MessageIdentity.folderId(accountId: f.accountId, folderPath: "INBOX")
+        otherFolder.rfc822MessageId = "bystander-inbox-\(copyRow.rawValue)@example.com"
+        otherFolder.isInInbox = true
+        let bystanders = [sameFolder, otherFolder]
+        try await f.pool.write { db in
+            _ = try MessageHeader.deleteOne(db, key: seeded.id)
+            if copyRow != .absent { try listed.insert(db) }
+            for row in bystanders { try row.insert(db) }
+        }
+
+        let result = try await f.pool.write { db -> MoveFinishResult in
+            guard let op = try PendingOperation.fetchAll(db).first(where: { $0.type == .move })
+            else { return .empty }
+            let result = try MessageHeaderRekey.finishMove(
+                op,
+                destinations: [ProvenDestinationAddress(
+                    sourceProviderId: "77", destinationProviderId: "1",
+                    destinationUidValidity: copyRow == .epochsDisagree ? 20_260_803 : 10)],
+                addressChangesOnMove: true, accountScopedIds: false,
+                copiedNothing: false, db: db)
+            _ = try PendingOperation.deleteOne(db, key: op.id)
+            return result
+        }
+
+        #expect(result.removedOldHeaderIds == [seeded.id], "control: the retirement found no source row")
+        #expect(result.stampedHeaderIds == (copyRow == .unstampedInDestination ? [copyId] : []))
+        let all = try rows(f)
+        let bystanderIds = Set(bystanders.map(\.id))
+        let untouched = all.filter { bystanderIds.contains($0.id) }
+        #expect(untouched.count == 2 && untouched.allSatisfy { $0.observedUidValidity == nil },
+                "a row the COPYUID does not name took an epoch: \(untouched.map { ($0.id, $0.observedUidValidity) })")
+        let after = all.filter { !bystanderIds.contains($0.id) }
+        if copyRow == .absent {
+            #expect(after.isEmpty, "the retirement made a row: \(after.map(\.id))")
+        } else {
+            try #require(after.count == 1)
+            #expect(after[0].id == copyId && after[0].messageId == "1" && after[0].folderPath == copyPath)
+            let expected: Int? = switch copyRow {
+            case .unstampedInDestination: 10
+            case .alreadyStamped: 7
+            default: nil
+            }
+            #expect(after[0].observedUidValidity == expected)
+        }
         await finish(f)
     }
 

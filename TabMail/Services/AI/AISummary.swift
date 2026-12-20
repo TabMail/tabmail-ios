@@ -51,7 +51,7 @@ extension AIService {
         bodyText: String,
         htmlContent: String?,
         userName: String,
-        kbText: String,
+        kbText: PrivacyEncodedText,
         recipientStatus: String = "",
         isSentByUser: Bool = false
     ) async throws -> SummaryResult {
@@ -74,7 +74,7 @@ extension AIService {
             htmlContent: htmlContent, textContent: bodyText,
             attachments: [], icsText: nil, hasUnresolvedCIDs: false, hasUnresolvedICS: false
         )
-        let account = AccountContext(userName: userName, kbText: kbText, actionPrompt: "")
+        let account = AccountContext(userName: userName, kbText: kbText, actionPrompt: PrivacyEncodedText(text: "", values: .empty))
         let rawVars = PromptVariables.summaryVariables(
             metadata: metadata, body: body, account: account, recipientStatus: recipientStatus,
             isSentByUser: isSentByUser

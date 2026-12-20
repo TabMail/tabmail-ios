@@ -604,6 +604,14 @@ extension AccountManager {
     /// container makes `manifestQueue()` nil and every call a no-op returning 0,
     /// which is the correct fail-safe: no assets means nothing to orphan.
     func publishMoveFinish(_ result: MoveFinishResult) async {
+        // A row the retirement stamped keeps its id, so no re-key reaches the
+        // views: each one re-reads it, as after an AI write (ios#1930).
+        let stamped = result.stampedHeaderIds
+        if !stamped.isEmpty {
+            await MainActor.run {
+                for id in stamped { NotificationCenter.default.post(name: .messageDataDidChange, object: id) }
+            }
+        }
         let applied = result.applied
         let removedOldHeaderIds = result.removedOldHeaderIds
         if !applied.isEmpty {

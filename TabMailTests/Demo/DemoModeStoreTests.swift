@@ -167,10 +167,10 @@ struct DemoModeStoreTests {
         #expect(PromptStore.storageKey("x") == "demo.x")
 
         store.enterDemoOverlay()
-        let outcome = await store.edit("demo kb edit") { try $0.editText(.kb) { $0 + "\n- demo kb edit\n" } }
+        let outcome = await store.edit("demo kb edit") { try $0.editText(.kb) { PrivacyEncodedText(text: $0.text + "\n- demo kb edit\n", values: $0.values) } }
         #expect(outcome == .saved)
         // Snapshot (the chat KB injection path) sees the demo overlay…
-        #expect(PromptStore.kbTextSnapshot().contains("- demo kb edit"))
+        #expect(PromptStore.kbTextSnapshot().text.contains("- demo kb edit"))
         #expect(store.rawKB.contains("- demo kb edit"))
         // …while the REAL key is untouched.
         #expect(d.string(forKey: "user_prompts:user_kb.md") == realKBBefore)
@@ -183,7 +183,7 @@ struct DemoModeStoreTests {
 
         DemoModeStore.shared.isActive = false
         #expect(PromptStore.storageKey("x") == "x")
-        #expect(PromptStore.kbTextSnapshot() == realKBBefore)
+        #expect(PromptStore.kbTextSnapshot().text == realKBBefore)
     }
 
     @Test("DisabledRemindersStore: demo dismissals live in a separate demo map")

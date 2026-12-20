@@ -29,6 +29,9 @@ enum PrivacyFilterError: Error, Equatable {
     /// A tool that cuts or excerpts text ran with no recorder (`PrivacyToolRound`) to hand its text to: it writes no
     /// raw cut or snippet, so the call fails.
     case noRecorder
+    /// A tool stores a text argument of a flagged call that its call did not give in the model's form (the config's
+    /// `modelFormArguments` does not name it): restored, its values would be stored bare, so the call fails.
+    case noModelForm
 }
 
 /// The filter's shared config, read from `privacy-filter-config.json`. Thunderbird and Voice ship the same bytes, and

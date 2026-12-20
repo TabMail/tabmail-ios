@@ -223,8 +223,8 @@ struct PromptStoreInvariantTests {
         quiet()
         try await inDemo {
             #expect(!store.rawKB.isEmpty)
-            #expect(PromptStore.kbTextSnapshot() == store.rawKB)
-            #expect(PromptStore.actionMarkdownSnapshot() == store.rawAction)
+            #expect(PromptStore.kbTextSnapshot().text == store.rawKB)
+            #expect(PromptStore.actionMarkdownSnapshot().text == store.rawAction)
             #expect(UserDefaults.standard.string(forKey: "demo.user_prompts:user_composition.md") == store.rawComposition)
         }
     }
@@ -244,7 +244,7 @@ struct PromptStoreInvariantTests {
             }))
         }
         for field in BulletField.allCases {
-            writers.append(("editText \(field.rawValue)", { _ = await store.edit("demo edit") { try $0.editText(field) { $0 + "\n- \(tag)" } } }))
+            writers.append(("editText \(field.rawValue)", { _ = await store.edit("demo edit") { try $0.editText(field) { PrivacyEncodedText(text: $0.text + "\n- \(tag)", values: $0.values) } } }))
             writers.append(("capture and commit \(field.rawValue)", {
                 _ = await store.edit("demo commit") { access in
                     guard let capture = try access.readForEdit(field) else { return .unsaved }

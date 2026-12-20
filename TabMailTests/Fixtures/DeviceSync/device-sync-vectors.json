@@ -8778,6 +8778,852 @@
           "op": "expect_quiet"
         }
       ]
+    },
+    {
+      "id": "values-travel-with-their-bullet",
+      "rules": [
+        "DS-VALUES",
+        "DS-ADD",
+        "DS-SEND"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "A bullet's privacy entries are stored and sent with it, beside the 4-element tuples (a released app refuses a tuple of another length), and kept only for ids standing in its text.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        },
+        {
+          "id": "B",
+          "init": "empty"
+        }
+      ],
+      "steps": [
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "connect",
+          "device": "B"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "add",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "Code [CODE_a1b2c3d4e5]",
+          "values": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            },
+            {
+              "kind": "CODE",
+              "id": "m1n2p3q4r5",
+              "value": "550011"
+            }
+          ]
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 1
+          }
+        },
+        {
+          "op": "expect",
+          "device": "B",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 1
+          }
+        },
+        {
+          "op": "expect_quiet"
+        }
+      ]
+    },
+    {
+      "id": "values-union-on-a-label-both-hold",
+      "rules": [
+        "DS-VALUES",
+        "DS-MERGE-1",
+        "DS-SEND"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "A label both sides hold with equal text keeps the union of both sides' entries for ids standing in its text (an entry for any other id is dropped); a values-only difference changes the stored state and sends no answer.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        }
+      ],
+      "steps": [
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "ffffffffffffffff",
+            "snap": "0000000000000001",
+            "part": 1,
+            "parts": 1,
+            "bullets": [
+              [
+                "",
+                "Codes [CODE_a1b2c3d4e5] and [CODE_F6G7H8J9K0]",
+                "ffffffff00000001",
+                1
+              ]
+            ],
+            "seen": {
+              "ffffffff00000001": 1
+            },
+            "values": [
+              [
+                "ffffffff00000001",
+                1,
+                [
+                  {
+                    "kind": "CODE",
+                    "id": "a1b2c3d4e5",
+                    "value": "482193"
+                  }
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Codes [CODE_a1b2c3d4e5] and [CODE_F6G7H8J9K0]",
+              "ffffffff00000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "ffffffff00000001": 1
+          }
+        },
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "ffffffffffffffff",
+            "snap": "0000000000000002",
+            "part": 1,
+            "parts": 1,
+            "bullets": [
+              [
+                "",
+                "Codes [CODE_a1b2c3d4e5] and [CODE_F6G7H8J9K0]",
+                "ffffffff00000001",
+                1
+              ]
+            ],
+            "seen": {
+              "ffffffff00000001": 1
+            },
+            "values": [
+              [
+                "ffffffff00000001",
+                1,
+                [
+                  {
+                    "kind": "CODE",
+                    "id": "f6g7h8j9k0",
+                    "value": "771234"
+                  },
+                  {
+                    "kind": "CODE",
+                    "id": "m1n2p3q4r5",
+                    "value": "550011"
+                  }
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Codes [CODE_a1b2c3d4e5] and [CODE_F6G7H8J9K0]",
+              "ffffffff00000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                },
+                {
+                  "kind": "CODE",
+                  "id": "f6g7h8j9k0",
+                  "value": "771234"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "ffffffff00000001": 1
+          }
+        },
+        {
+          "op": "expect_quiet"
+        }
+      ]
+    },
+    {
+      "id": "values-kept-when-the-incoming-label-has-none",
+      "rules": [
+        "DS-VALUES",
+        "DS-MERGE-1",
+        "DS-SEND"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "The same label arriving without entries keeps the local ones (neither replaced nor dropped), and sends no answer.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        }
+      ],
+      "steps": [
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "ffffffffffffffff",
+            "snap": "0000000000000001",
+            "part": 1,
+            "parts": 1,
+            "bullets": [
+              [
+                "",
+                "Code [CODE_a1b2c3d4e5]",
+                "ffffffff00000001",
+                1
+              ]
+            ],
+            "seen": {
+              "ffffffff00000001": 1
+            },
+            "values": [
+              [
+                "ffffffff00000001",
+                1,
+                [
+                  {
+                    "kind": "CODE",
+                    "id": "a1b2c3d4e5",
+                    "value": "482193"
+                  }
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "ffffffffffffffff",
+            "snap": "0000000000000002",
+            "part": 1,
+            "parts": 1,
+            "bullets": [
+              [
+                "",
+                "Code [CODE_a1b2c3d4e5]",
+                "ffffffff00000001",
+                1
+              ]
+            ],
+            "seen": {
+              "ffffffff00000001": 1
+            }
+          }
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "ffffffff00000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "ffffffff00000001": 1
+          }
+        },
+        {
+          "op": "expect_quiet"
+        }
+      ]
+    },
+    {
+      "id": "values-malformed-read-as-none",
+      "rules": [
+        "DS-VALUES",
+        "DS-VALIDATE"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "A malformed `values` row (an entry missing a field) reads as no entries and never refuses its bullets.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        }
+      ],
+      "steps": [
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "ffffffffffffffff",
+            "snap": "0000000000000001",
+            "part": 1,
+            "parts": 1,
+            "bullets": [
+              [
+                "",
+                "Code [CODE_a1b2c3d4e5]",
+                "ffffffff00000001",
+                1
+              ]
+            ],
+            "seen": {
+              "ffffffff00000001": 1
+            },
+            "values": [
+              [
+                "ffffffff00000001",
+                1,
+                [
+                  {
+                    "kind": "CODE",
+                    "id": "a1b2c3d4e5"
+                  }
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "ffffffff00000001",
+              1
+            ]
+          ],
+          "seen": {
+            "ffffffff00000001": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "values-are-not-part-of-the-parts-agree-check",
+      "rules": [
+        "DS-VALUES",
+        "DS-CHUNK-APPLY",
+        "R5"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "A part repeated with other entries is the same part: the snapshot is applied, not dropped as parts that disagree.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        }
+      ],
+      "steps": [
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "ffffffffffffffff",
+            "snap": "0000000000000001",
+            "part": 1,
+            "parts": 2,
+            "bullets": [
+              [
+                "",
+                "Code [CODE_a1b2c3d4e5]",
+                "ffffffff00000001",
+                1
+              ]
+            ],
+            "seen": {
+              "ffffffff00000001": 2
+            },
+            "values": [
+              [
+                "ffffffff00000001",
+                1,
+                [
+                  {
+                    "kind": "CODE",
+                    "id": "a1b2c3d4e5",
+                    "value": "482193"
+                  }
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "ffffffffffffffff",
+            "snap": "0000000000000001",
+            "part": 1,
+            "parts": 2,
+            "bullets": [
+              [
+                "",
+                "Code [CODE_a1b2c3d4e5]",
+                "ffffffff00000001",
+                1
+              ]
+            ],
+            "seen": {
+              "ffffffff00000001": 2
+            }
+          }
+        },
+        {
+          "op": "raw",
+          "to": "A",
+          "message": {
+            "type": "bullet_state",
+            "v": 1,
+            "field": "kb",
+            "sender": "ffffffffffffffff",
+            "snap": "0000000000000001",
+            "part": 2,
+            "parts": 2,
+            "bullets": [
+              [
+                "",
+                "Second",
+                "ffffffff00000001",
+                2
+              ]
+            ],
+            "seen": {
+              "ffffffff00000001": 2
+            }
+          }
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "texts": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]"
+            ],
+            [
+              "",
+              "Second"
+            ]
+          ],
+          "seen": {
+            "ffffffff00000001": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "values-count-toward-oversize",
+      "rules": [
+        "DS-VALUES",
+        "DS-OVERSIZE"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "A bullet plus its entries over the part budget holds the field back (no send without the entries); the same text without entries fits.",
+      "budget": 420,
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        },
+        {
+          "id": "B",
+          "init": "empty"
+        }
+      ],
+      "steps": [
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "connect",
+          "device": "B"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "add",
+          "device": "B",
+          "field": "kb",
+          "section": "",
+          "text": "Code [CODE_a1b2c3d4e5]"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect_oversize",
+          "device": "B",
+          "field": "kb",
+          "value": false
+        },
+        {
+          "op": "add",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "Codes [CODE_a1b2c3d4e5] and [CODE_F6G7H8J9K0]",
+          "values": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            },
+            {
+              "kind": "CODE",
+              "id": "f6g7h8j9k0",
+              "value": "777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777"
+            }
+          ]
+        },
+        {
+          "op": "expect_oversize",
+          "device": "A",
+          "field": "kb",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "id-without-an-entry-still-travels",
+      "rules": [
+        "DS-VALUES",
+        "DS-ADD",
+        "DS-SEND"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "A bullet holding an id with no entry is sent and kept as it is; its id shows as written.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        },
+        {
+          "id": "B",
+          "init": "empty"
+        }
+      ],
+      "steps": [
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "connect",
+          "device": "B"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "add",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "Code [CODE_a1b2c3d4e5]"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect",
+          "device": "B",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "dedup-keeps-both-labels-entries",
+      "rules": [
+        "DS-VALUES",
+        "DS-DEDUP",
+        "DS-MERGE-5"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "Two labels for one text (added on two devices apart) dedup to the smaller label, which keeps both labels' entries.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        },
+        {
+          "id": "B",
+          "init": "empty"
+        }
+      ],
+      "steps": [
+        {
+          "op": "add",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "Codes [CODE_a1b2c3d4e5] and [CODE_F6G7H8J9K0]",
+          "values": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "device": "B",
+          "field": "kb",
+          "section": "",
+          "text": "Codes [CODE_a1b2c3d4e5] and [CODE_F6G7H8J9K0]",
+          "values": [
+            {
+              "kind": "CODE",
+              "id": "f6g7h8j9k0",
+              "value": "771234"
+            }
+          ]
+        },
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "connect",
+          "device": "B"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Codes [CODE_a1b2c3d4e5] and [CODE_F6G7H8J9K0]",
+              "0000000100000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                },
+                {
+                  "kind": "CODE",
+                  "id": "f6g7h8j9k0",
+                  "value": "771234"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 1,
+            "0000000200000001": 1
+          }
+        },
+        {
+          "op": "expect",
+          "device": "B",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Codes [CODE_a1b2c3d4e5] and [CODE_F6G7H8J9K0]",
+              "0000000100000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                },
+                {
+                  "kind": "CODE",
+                  "id": "f6g7h8j9k0",
+                  "value": "771234"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 1,
+            "0000000200000001": 1
+          }
+        }
+      ]
     }
   ],
   "privacyKey": {
@@ -9037,6 +9883,305 @@
           "created": 1767225599999
         },
         "maxMessages": 9
+      }
+    ]
+  },
+  "probe": {
+    "note": "The AI-cache probe: a device answers a probe for a message from its stored summary and cached reply, and the asking device stores what it receives. Stored AI text travels as stored, its hidden values as keyed ids, with the entries of those ids: a summary's inside the summary (`values`), a reply's beside it (`replyValues`). `stored` is the answering device's record for the message, `answer` what it sends for it (only the fields asked for: those `stored` holds), `kept` the asking device's record after it receives `answer` (its timestamp left out). A case without `stored` is an answer as another app or an older version may send it. Entries are read as every `values` field is read: anything but a list, an entry that is not an object with string `kind`, `id` and `value` (`kind` and `id` not empty), or one id (kind and lower-cased id) given two values makes the whole field no entries ([]); ids are lower-cased; an entry given twice is kept once, at its first place. A text whose ids have no entries is still sent and kept: its ids show as ids.",
+    "rules": [
+      "DS-VALUES"
+    ],
+    "cases": [
+      {
+        "id": "summary-with-entries",
+        "note": "The summary's entries go inside it and are kept with it; an id in upper case is lower-cased, and an entry given twice is kept once.",
+        "stored": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "Confirm [CODE_a1b2c3d4e5]",
+            "detailed": "The code [CODE_a1b2c3d4e5] opens the door.",
+            "reminder": {
+              "date": "2030-01-04",
+              "time": "09:00",
+              "content": "Use [CODE_a1b2c3d4e5]"
+            },
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "A1B2C3D4E5",
+                "value": "482193"
+              },
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              }
+            ]
+          }
+        },
+        "answer": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "Confirm [CODE_a1b2c3d4e5]",
+            "detailed": "The code [CODE_a1b2c3d4e5] opens the door.",
+            "reminderDate": "2030-01-04",
+            "reminderTime": "09:00",
+            "reminderContent": "Use [CODE_a1b2c3d4e5]",
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              }
+            ]
+          }
+        },
+        "kept": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "detailed": "The code [CODE_a1b2c3d4e5] opens the door.",
+            "todos": "Confirm [CODE_a1b2c3d4e5]",
+            "reminder": {
+              "date": "2030-01-04",
+              "time": "09:00",
+              "content": "Use [CODE_a1b2c3d4e5]"
+            },
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "reply-with-entries",
+        "note": "The reply's entries go beside it as `replyValues` and are kept with it, in order.",
+        "stored": {
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              },
+              {
+                "kind": "LINK",
+                "id": "f6g7h8j9k0",
+                "value": "https://example.com/r/7731"
+              }
+            ]
+          }
+        },
+        "answer": {
+          "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+          "replyValues": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            },
+            {
+              "kind": "LINK",
+              "id": "f6g7h8j9k0",
+              "value": "https://example.com/r/7731"
+            }
+          ]
+        },
+        "kept": {
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              },
+              {
+                "kind": "LINK",
+                "id": "f6g7h8j9k0",
+                "value": "https://example.com/r/7731"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "stored-without-entries",
+        "note": "A record stored with no `values` (nothing hidden, or stored before encoding) is answered with no entries, never without the field.",
+        "stored": {
+          "summary": {
+            "blurb": "A plain summary.",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminder": null
+          },
+          "reply": {
+            "reply": "A plain reply."
+          }
+        },
+        "answer": {
+          "summary": {
+            "blurb": "A plain summary.",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminderDate": null,
+            "reminderTime": null,
+            "reminderContent": null,
+            "values": []
+          },
+          "reply": "A plain reply.",
+          "replyValues": []
+        },
+        "kept": {
+          "summary": {
+            "blurb": "A plain summary.",
+            "detailed": "Nothing hidden.",
+            "todos": "",
+            "reminder": null,
+            "values": []
+          },
+          "reply": {
+            "reply": "A plain reply.",
+            "values": []
+          }
+        }
+      },
+      {
+        "id": "answer-without-entries",
+        "note": "An answer whose summary has no `values` and whose reply has no `replyValues` is kept with no entries.",
+        "answer": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "",
+            "detailed": "",
+            "reminderDate": null,
+            "reminderTime": null,
+            "reminderContent": null
+          },
+          "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com]."
+        },
+        "kept": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "detailed": "",
+            "todos": "",
+            "reminder": null,
+            "values": []
+          },
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": []
+          }
+        }
+      },
+      {
+        "id": "stored-entries-malformed",
+        "note": "Stored entries that do not read (an entry without its value; one id given two values) are answered as no entries; the texts still go.",
+        "stored": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminder": null,
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              },
+              {
+                "kind": "LINK",
+                "id": "f6g7h8j9k0"
+              }
+            ]
+          },
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": [
+              {
+                "kind": "CODE",
+                "id": "a1b2c3d4e5",
+                "value": "482193"
+              },
+              {
+                "kind": "CODE",
+                "id": "A1B2C3D4E5",
+                "value": "999999"
+              }
+            ]
+          }
+        },
+        "answer": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminderDate": null,
+            "reminderTime": null,
+            "reminderContent": null,
+            "values": []
+          },
+          "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+          "replyValues": []
+        },
+        "kept": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "detailed": "Nothing hidden.",
+            "todos": "",
+            "reminder": null,
+            "values": []
+          },
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": []
+          }
+        }
+      },
+      {
+        "id": "answer-entries-malformed",
+        "note": "Received entries that do not read (not a list; an entry with an empty id) are kept as no entries; the texts are still kept.",
+        "answer": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "todos": "",
+            "detailed": "Nothing hidden.",
+            "reminderDate": null,
+            "reminderTime": null,
+            "reminderContent": null,
+            "values": "[CODE_a1b2c3d4e5]=482193"
+          },
+          "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+          "replyValues": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            },
+            {
+              "kind": "CODE",
+              "id": "",
+              "value": "1"
+            }
+          ]
+        },
+        "kept": {
+          "summary": {
+            "blurb": "Your code is [CODE_a1b2c3d4e5].",
+            "detailed": "Nothing hidden.",
+            "todos": "",
+            "reminder": null,
+            "values": []
+          },
+          "reply": {
+            "reply": "Thanks, I used [CODE_a1b2c3d4e5] and [LINK_f6g7h8j9k0 example.com].",
+            "values": []
+          }
+        }
       }
     ]
   }

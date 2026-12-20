@@ -4,6 +4,7 @@
 
 import Testing
 import Foundation
+import Synchronization
 @testable import TabMail
 
 // Tests for AIService.byokBundle — the synchronous resolver that
@@ -195,5 +196,78 @@ struct AIServiceBYOKBundleTests {
         #expect(bundle.background?.model == "gpt-5.4-mini")
         #expect(bundle.interactive?.model == "gpt-5.5-pro")
     }
-}
 
+    /// A request carries no bundle of its own until `BackendClient` attaches the configured one
+    /// (`augmentRequestWithDefaults`), on the queue's path and the user's alike: the configured key a
+    /// rejection names is held for the queue's next request, and the user's answered request lets it go
+    /// (ios#1969). Here, beside the other tests that set the configured keys, so none of them clears these
+    /// while this runs.
+    @Test("The configured bundle a request takes is the one a rejection holds and an answer lets go")
+    func theConfiguredBundleIsHeldAndReleased() async throws {
+        Self.clearAllBYOK()
+        defer { Self.clearAllBYOK() }
+        UserDefaults.standard.set("openai", forKey: AIService.byokProviderKey(tier: "background"))
+        UserDefaults.standard.set("gpt-5.5", forKey: AIService.byokModelKey(tier: "background", provider: "openai"))
+        try KeychainHelper.saveBYOK("sk-test-bg", provider: "openai")
+        let configured = try #require(AIService.shared.byokBundle)
+
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let fixedAtProvider = Mutex(false)
+        http.register(path: "/completions/chat", method: "POST") { _ in
+            let final = fixedAtProvider.withLock { $0 }
+                ? #"{"assistant":"Here is the answer.","byok_routed":true,"byok_tier":"background"}"#
+                : #"{"assistant":null,"error":null,"byok_routed":true,"byok_tier":"background","error_code":"byok_key_rejected"}"#
+            return .bytes(Data(("event: final\ndata: " + final + "\n\n").utf8), contentType: "text/event-stream")
+        }
+        let limits = AIRequestLimits()
+        let backend = BackendClient(llmSession: http.session, isAIOff: { false }, limits: limits)
+        let request = CompletionsRequest(messages: [], client_timezone: "UTC", disable_tools: nil,
+                                         web_search_enabled: false, byok: nil)
+
+        // The user's own request is answered with the rejection: the configured key is held.
+        _ = try await backend.sendCompletionsDirect(request, privacy: nil)
+        #expect(limits.isRejected(configured), "the rejection holds the configured key")
+        // A queue job's request, with no bundle of its own, is refused unsent.
+        await #expect(throws: BYOKKeyRejectedError.self) {
+            _ = try await AIRequestLimits.$queueJob.withValue(true) {
+                try await backend.sendCompletions(request, privacy: nil)
+            }
+        }
+        // The reply job's tool loop takes the configured bundle as well.
+        await #expect(throws: BYOKKeyRejectedError.self) {
+            _ = try await AIRequestLimits.$queueJob.withValue(true) {
+                try await backend.sendCompletionsWithTools(request, privacy: try PrivacyToolLoop(.text, scope: .single()))
+            }
+        }
+        #expect(http.recordedCalls().count == 1)
+        // The provider takes the key again; the user's next request is answered and lets it go.
+        fixedAtProvider.withLock { $0 = true }
+        _ = try await backend.sendCompletionsDirect(request, privacy: nil)
+        #expect(!limits.isRejected(configured))
+    }
+
+    /// The AI queue as the app builds it reads the configured bundle and Device Sync's connection itself: a
+    /// rejection of the configured key holds its jobs (ios#1969).
+    @Test("The queue's own readers hold its jobs for a rejected configured key")
+    func theQueuesDefaultReadersHoldForTheConfiguredKey() async throws {
+        Self.clearAllBYOK()
+        defer { Self.clearAllBYOK() }
+        UserDefaults.standard.set("openai", forKey: AIService.byokProviderKey(tier: "background"))
+        UserDefaults.standard.set("gpt-5.5", forKey: AIService.byokModelKey(tier: "background", provider: "openai"))
+        try KeychainHelper.saveBYOK("sk-test-bg", provider: "openai")
+        let configured = try #require(AIService.shared.byokBundle)
+        try #require(!DeviceSyncService.checkConnected(), "control: Device Sync is not connected in tests")
+
+        let limits = AIRequestLimits()
+        let queue = ActiveAIQueue(limits: limits)
+        await queue.setDispatchSuppressedForTesting(true)
+        await queue.enqueue(headerId: "byok-default-header", accountId: "byok-default-account", windowExempt: true)
+        let admitted = await queue.queuedJobsForTesting
+        try #require(!admitted.isEmpty, "control: the window-exempt offer is admitted")
+        limits.noteAnswer(errorCode: "byok_key_rejected", tier: "background", byok: configured)
+        await queue.launchCandidatesForTesting()
+        let left = await queue.queuedJobsForTesting
+        #expect(left.isEmpty, "jobs left to send with the rejected configured key: \(left.count)")
+    }
+}

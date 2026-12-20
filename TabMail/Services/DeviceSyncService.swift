@@ -967,7 +967,8 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
             composition: store.rawComposition,
             action: store.rawAction,
             kb: store.rawKB,
-            templatesJSON: templatesStr
+            templatesJSON: templatesStr,
+            privacyValues: PromptHistoryEntry.currentValues(defaults: .standard)
         )
         var history = try access.loadHistory()
         history.append(entry)
@@ -1306,12 +1307,120 @@ struct AICacheSummary: Codable {
     var reminderDate: String?
     var reminderTime: String?
     var reminderContent: String?
+    /// The entries of the ids the summary's texts hold (stored AI text), sent inside it as `values`.
+    var values: PrivacyValues = .empty
 }
 
 struct AICacheResult: Codable {
     var summary: AICacheSummary?
     var action: String?
     var reply: String?
+    /// The entries of the ids `reply` holds, sent beside it as `replyValues`.
+    var replyValues: PrivacyValues = .empty
+}
+
+// The entries of a cache answer on the wire: written as a list, always beside the text they serve (an empty list
+// when there are none), and read by the one rule every `values` field is read by (`PrivacyValues(parsed:)`): anything
+// malformed is no entries, and the texts are still kept.
+extension AICacheSummary {
+    enum CodingKeys: String, CodingKey { case blurb, todos, detailed, reminderDate, reminderTime, reminderContent, values }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(blurb: try c.decode(String.self, forKey: .blurb))
+        todos = try c.decodeIfPresent(String.self, forKey: .todos)
+        detailed = try c.decodeIfPresent(String.self, forKey: .detailed)
+        reminderDate = try c.decodeIfPresent(String.self, forKey: .reminderDate)
+        reminderTime = try c.decodeIfPresent(String.self, forKey: .reminderTime)
+        reminderContent = try c.decodeIfPresent(String.self, forKey: .reminderContent)
+        values = AICacheWire.readValues(c, .values)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(blurb, forKey: .blurb)
+        try c.encodeIfPresent(todos, forKey: .todos)
+        try c.encodeIfPresent(detailed, forKey: .detailed)
+        try c.encodeIfPresent(reminderDate, forKey: .reminderDate)
+        try c.encodeIfPresent(reminderTime, forKey: .reminderTime)
+        try c.encodeIfPresent(reminderContent, forKey: .reminderContent)
+        try c.encode(values.entries, forKey: .values)
+    }
+}
+
+extension AICacheResult {
+    enum CodingKeys: String, CodingKey { case summary, action, reply, replyValues }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(summary: try c.decodeIfPresent(AICacheSummary.self, forKey: .summary),
+                  action: try c.decodeIfPresent(String.self, forKey: .action),
+                  reply: try c.decodeIfPresent(String.self, forKey: .reply))
+        replyValues = AICacheWire.readValues(c, .replyValues)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(summary, forKey: .summary)
+        try c.encodeIfPresent(action, forKey: .action)
+        try c.encodeIfPresent(reply, forKey: .reply)
+        if reply != nil { try c.encode(replyValues.entries, forKey: .replyValues) }
+    }
+}
+
+/// What a device answers a probe with: a stored text goes as stored, with the row's entries for the ids it holds.
+enum AICacheAnswer {
+    /// `values` cut to the ids standing in `texts`; with no readable bundled config, all of them (the receiver keeps
+    /// only those its texts hold).
+    static func values(_ values: PrivacyValues, for texts: [String?]) -> PrivacyValues {
+        guard let patterns = try? MessageHeader.storedPatterns() else { return values }
+        return values.kept(in: texts.compactMap { $0 }, patterns: patterns)
+    }
+
+    /// One row's answer: the summary when `blurb` is given, the action, and the reply when it is not empty, each text as
+    /// stored with the entries for the ids it holds (the summary's for its blurb, todos and reminder; the reply's for
+    /// the reply alone). Nil when none of them is there. The caller passes nil for a text it was not asked for.
+    static func result(blurb: String?, todos: String?, reminderDate: String?, reminderTime: String?,
+                       reminderContent: String?, action: String?, reply: String?,
+                       values: PrivacyValues) -> AICacheResult? {
+        var result = AICacheResult()
+        if let blurb {
+            var summary = AICacheSummary(blurb: blurb)
+            summary.todos = todos
+            summary.reminderDate = reminderDate
+            summary.reminderTime = reminderTime
+            summary.reminderContent = reminderContent
+            summary.values = Self.values(values, for: [blurb, todos, reminderContent])
+            result.summary = summary
+        }
+        result.action = action
+        if let reply, !reply.isEmpty {
+            result.reply = reply
+            result.replyValues = Self.values(values, for: [reply])
+        }
+        return result.summary != nil || result.action != nil || result.reply != nil ? result : nil
+    }
+}
+
+private enum AICacheWire {
+    /// The `values` field at `key` read by the shared rule; a field of any shape decodes, so a malformed one never drops the
+    /// answer.
+    static func readValues<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> PrivacyValues {
+        guard let raw = try? c.decodeIfPresent(JSONValue.self, forKey: key) else { return .empty }
+        return PrivacyValues(parsed: plain(raw))
+    }
+
+    private static func plain(_ value: JSONValue) -> Any {
+        switch value {
+        case .string(let s): return s
+        case .bool(let b): return b
+        case .int(let i): return i
+        case .double(let d): return d
+        case .array(let a): return a.map(plain)
+        case .dictionary(let d): return d.mapValues(plain)
+        case .null, .encoded: return NSNull()
+        }
+    }
 }
 
 private struct SyncMessage: Encodable {

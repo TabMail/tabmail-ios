@@ -26,7 +26,7 @@ enum PrivacyToolHarness {
         let recorder = loop.recorder()
         let raw = try await tool.execute(arguments: arguments,
                                          invocation: ToolInvocation.noninteractive.with(privacyRound: loop.roundScope(recorder))
-                                             .with(forwardedArguments: forwarded))
+                                             .with(forwardedArguments: forwarded, stored: nil))
         let outputs = try loop.round(outputs: [raw], recorder: recorder)
         return (loop, outputs[0])
     }
