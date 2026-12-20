@@ -80,6 +80,7 @@ struct IMAPRetiredMovePutBackTests {
                                arguments: [PendingStatus.inFlight.rawValue, accountId])
             }
             try await Self.crossReleaseBoundary(w)
+            try Self.expectPutBackByTheBoundary(w)
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("boundary in flight")
             try await Self.expectActionable(w, "boundary in flight")
@@ -93,6 +94,7 @@ struct IMAPRetiredMovePutBackTests {
                               archive: [50], local: ["Archive": [50]], tracked: []) { w in
             try await Self.admitMoveWithoutDraining(w)
             try await Self.crossReleaseBoundary(w)
+            try Self.expectPutBackByTheBoundary(w)
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("boundary queued")
             try await Self.expectActionable(w, "boundary queued")
@@ -328,6 +330,15 @@ struct IMAPRetiredMovePutBackTests {
         }
     }
 
+    /// The boundary itself put the row back, before any listing: the
+    /// listing's stuck-row replace would repair it later and hide a boundary
+    /// that left it in the destination.
+    static func expectPutBackByTheBoundary(_ w: W.World) throws {
+        let held = try w.heldTarget()
+        #expect(held.count == 1 && held.first?.folderPath == "INBOX" && held.first?.observedUidValidity == W.epoch,
+                "put back by the boundary, before any listing: \(held.map { "\($0.folderPath)/\($0.messageId)" })")
+    }
+
     /// The queued move, read back as the queue holds it.
     static func queuedMove(_ w: W.World) throws -> PendingOperation {
         try #require(try w.pool.read { db in try PendingOperation.fetchOne(db) })
@@ -368,16 +379,23 @@ struct IMAPRetiredMovePutBackTests {
                 try db.execute(sql: "UPDATE folder SET unreadCount = 0 WHERE id = ?", arguments: ["\(accountId):Archive"])
             }
             try await Self.admitMoveWithoutDraining(w)
-            let movedInbox = try w.folder("INBOX").unreadCount
-            let movedArchive = try w.folder("Archive").unreadCount
-            #expect(movedInbox == 0, "setup: the gesture took the unread count out of INBOX")
-            #expect(movedArchive == 1, "setup: and into Archive")
             let op = try Self.queuedMove(w)
-            try await w.pool.write { db in _ = try AccountOperationExecutor.retireMoveWithoutResult(op, db: db) }
-            let backInbox = try w.folder("INBOX").unreadCount
-            let backArchive = try w.folder("Archive").unreadCount
-            #expect(backInbox == 1, "the unread count is back in INBOX")
-            #expect(backArchive == 0, "and gone from Archive")
+            // Counts read in the retirement's own write: the world's sync
+            // recounts folders from their rows at its own times, so only
+            // the change across the retirement is the put-back's.
+            let counts: [Int] = try await w.pool.write { db in
+                func unread(_ path: String) throws -> Int {
+                    try Int.fetchOne(db, sql: "SELECT unreadCount FROM folder WHERE id = ?",
+                                     arguments: ["\(accountId):\(path)"]) ?? -1
+                }
+                let before = [try unread("INBOX"), try unread("Archive")]
+                _ = try AccountOperationExecutor.retireMoveWithoutResult(op, db: db)
+                return before + [try unread("INBOX"), try unread("Archive")]
+            }
+            guard counts.count == 4 else { Issue.record("four counts"); return }
+            #expect(counts[1] >= 1, "setup: the gesture's unread count is in Archive (\(counts))")
+            #expect(counts[2] == counts[0] + 1, "the unread count is back in INBOX (\(counts))")
+            #expect(counts[3] == counts[1] - 1, "and gone from Archive (\(counts))")
         }
     }
 
