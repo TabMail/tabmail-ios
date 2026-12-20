@@ -994,6 +994,26 @@ final class FakeIMAPServer: @unchecked Sendable {
         }
     }
 
+    /// Test seam: hold the ANSWER to the next command containing `fragment`
+    /// AFTER the server has applied it, until `releaseHeldAnswer(containing:)`.
+    /// Other sessions then see the command's effect while its client still
+    /// waits: a MOVE the server has done but not yet answered.
+    func holdAnswerAfterApplying(containing fragment: String) {
+        holdNextCommand(containing: Self.answerGateKey(fragment))
+    }
+
+    func isHoldingAnswer(containing fragment: String) -> Bool {
+        isHoldingCommand(containing: Self.answerGateKey(fragment))
+    }
+
+    func releaseHeldAnswer(containing fragment: String) {
+        releaseHeldCommand(containing: Self.answerGateKey(fragment))
+    }
+
+    private static let answerGatePrefix = "\u{2}ANSWER "
+
+    private static func answerGateKey(_ fragment: String) -> String { answerGatePrefix + fragment.uppercased() }
+
     /// Test seam: hold the next FETCH in `mailbox` AFTER it has read the
     /// mailbox's messages (its snapshot), before it answers: whatever changes
     /// while it is held is invisible to that answer, the race a listing whose
@@ -2490,6 +2510,12 @@ final class FakeIMAPServer: @unchecked Sendable {
                     return true
                 }
                 if disconnectAfterCommit { break clientLoop }
+                if let answerGate = claimHeldGate(where: {
+                    $0.hasPrefix(Self.answerGatePrefix)
+                        && upperCommand.contains(String($0.dropFirst(Self.answerGatePrefix.count)))
+                }) {
+                    waitAtHeldGate(answerGate)
+                }
                 sendLine(fd: fd, response)
                 let closeAfterAnswer = withState { state -> Bool in
                     let upper = recordedCommand.uppercased()

@@ -224,6 +224,11 @@ struct MoveFinishResult: Sendable, Equatable {
     /// consumer that used to read it after the commit (the entered-inbox AI
     /// recorder) still can.
     var droppedRemnants: [DroppedRemnant] = []
+    /// Rows a listing had already re-keyed to this move's proven destination
+    /// address, which this retirement stamped with the destination epoch
+    /// (`stampProvenCopy`). The id did not change; the caller refreshes the
+    /// views' copies of these rows.
+    var stampedHeaderIds: [String] = []
 
     static let empty = MoveFinishResult()
 }
@@ -241,6 +246,36 @@ struct DroppedRemnant: Sendable, Equatable {
 // MARK: - The re-key itself
 
 enum MessageHeaderRekey {
+    /// A listing of the destination can re-key the optimistic row to the
+    /// copy's address on Message-ID evidence, with no epoch, before this move's
+    /// answer arrives; `finishMove`'s re-key then finds no row at the source address.
+    /// The server's COPYUID has just named that address as this message's copy,
+    /// so the row there with no epoch read takes the destination folder's epoch
+    /// when the server's agrees with it (G2). Its next gesture is then admitted
+    /// at once, not after a later sync (ios#1930). Nothing else changes: no id,
+    /// no folder, no other row. Only a row still in the destination folder is
+    /// stamped (G3's folder clause): a later gesture can have moved the row
+    /// with that id elsewhere, where the destination's epoch is not its own.
+    // Owner-approved 2026-12-20 (ios#1930): one primary-key read and one single-row UPDATE, only when a move retires and its source row is already gone; any change needs a new owner OK
+    private static func stampProvenCopy(
+        _ destination: ProvenDestinationAddress, accountId: String, destinationPath: String,
+        destinationFolderId: String, folderEpoch: Int?, db: Database
+    ) throws -> String? {
+        guard let provenEpoch = destination.destinationUidValidity,
+              let folderEpoch, folderEpoch == Int(provenEpoch) else { return nil }
+        let copyId = MessageIdentity.headerId(
+            accountId: accountId, folderPath: destinationPath,
+            messageId: destination.destinationProviderId)
+        guard let copy = try MessageHeader.fetchOne(db, key: copyId),
+              copy.folderPath == destinationPath,
+              copy.folderId == destinationFolderId,
+              copy.observedUidValidity == nil else { return nil }
+        try db.execute(
+            sql: "UPDATE messageHeader SET observedUidValidity = ? WHERE id = ?",
+            arguments: [folderEpoch, copyId])
+        return copyId
+    }
+
     private struct AddressHandoffState: Sendable {
         var aliases: [String: String] = [:]
         var insertionOrder: [String] = []
@@ -770,9 +805,17 @@ enum MessageHeaderRekey {
             } else {
                 guard let located = try MessageHeader.fetchOne(db, key: sourceShapedOldId) else {
                     result.removedOldHeaderIds.append(sourceShapedOldId)
-                    // With no proof the message may still sit in the source,
-                    // which the optimistic move emptied locally.
-                    if safeDestinations[sourceProviderId] == nil { possiblyWrongFolderIds.insert(sourceFolderId) }
+                    if let destination = safeDestinations[sourceProviderId] {
+                        if let stamped = try stampProvenCopy(
+                            destination, accountId: op.accountId, destinationPath: destinationPath,
+                            destinationFolderId: destinationFolderId, folderEpoch: folderEpoch, db: db) {
+                            result.stampedHeaderIds.append(stamped)
+                        }
+                    } else {
+                        // With no proof the message may still sit in the source,
+                        // which the optimistic move emptied locally.
+                        possiblyWrongFolderIds.insert(sourceFolderId)
+                    }
                     continue
                 }
                 // G3 — only the exact row this operation optimistically moved. A
