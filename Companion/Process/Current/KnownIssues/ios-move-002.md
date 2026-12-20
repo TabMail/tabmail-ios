@@ -117,11 +117,12 @@
 > no address ownership is derived from RFC 822 equality, and the destination-side two-sided refusal and its anchor
 > tests are unchanged. New retirements no longer leave such rows: they put the row back
 > (`AccountOperationExecutor.retireMoveWithoutResult`; a refused move in `commitFullRetirement`). Known remainder
-> (recoverable, fail closed): the replace runs in the source's window listing only, so a row stuck by an earlier
-> build below that window stays where it is until the window reaches it or the user moves it. Pre-existing and
-> unchanged: the catch-up's existence check reads by folder, misses that row, and its insert of the same key fails,
-> so that catch-up chunk rolls back on each pass. Pins: `IMAPRetiredMovePutBackTests`,
-> `RetiredMovePutBackFuzzTests`.
+> (recoverable, fail closed): a row stuck by an earlier build that neither the source's window listing nor its
+> UID walk or catch-up ever lists again stays where it is until the user moves it. Below the window, the UID walk
+> and catch-up insert replace it the same way (`SyncEngine.insertBackfillBatchGuardable`: one read per chunk of the
+> chunk's keys held in another folder), so the chunk no longer rolls back on it; a row still under a pending
+> operation is left to that operation and its message waits for a later pass. Pins: `IMAPRetiredMovePutBackTests`,
+> `RetiredMovePutBackFuzzTests`, `BackfillInsertFailureTests`.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-MOVE-002
 
