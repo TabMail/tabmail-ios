@@ -194,6 +194,59 @@ struct BackfillInsertFailureTests {
         #expect(held.first?.folderPath == "Receipts", "held in \(held.first?.folderPath ?? "nowhere"), not where the server holds it")
     }
 
+    /// **A stuck row whose key now names ANOTHER message gives way whole.** The
+    /// walk can meet the stuck key on a different message (the source was
+    /// renumbered since, so the walk walks the folder again). Replacing only
+    /// the header would leave the old message's body under the key, shown for
+    /// the new message, and its chat pill opening the new one. The invariant:
+    /// the key holds the server's message, nothing of the old one is reachable
+    /// through it, and its pill no longer names the key.
+    @Test("A stuck row whose key now names another message: the walk's row is the server's, the old body is gone and its chat pill is retired")
+    func stuckRowNamingAnotherMessageGivesWayWhole() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+
+        let world = try await Self.makeWorld(
+            accountId: "insert-stuck-other", path: "Receipts", role: .custom, cursor: Self.resumedCursor, pool: pool)
+        defer { Self.tearDown(world) }
+        let accountId = world.account.id
+        let stuckUID = Self.failingUID
+        let stuckId = MessageIdentity.headerId(accountId: accountId, folderPath: "Receipts", messageId: "\(stuckUID)")
+        let pill = 9201
+        try await pool.write { db in
+            var archive = Folder(name: "Archive", path: "Archive", role: .archive, accountId: accountId)
+            archive.isFavorite = false
+            try archive.insert(db)
+            var stuck = MessageHeader(
+                messageId: "\(stuckUID)", subject: "the old message", from: "Test Sender",
+                fromAddress: "sender@example.com", to: "recipient@example.com", date: Date(), snippet: "stuck",
+                folderId: "\(accountId):Archive", accountId: accountId, folderPath: "Archive", isInInbox: false)
+            stuck.id = stuckId
+            stuck.rfc822MessageId = "<the-old-message@example.com>"
+            try stuck.insert(db)
+            try MessageBody(contentKey: ContentKey(rawValue: stuckId), htmlContent: "the old message's body").insert(db)
+            try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (?, ?)", arguments: [pill, stuckId])
+        }
+
+        for _ in 0..<Self.convergenceCalls {
+            if try world.row().backfillComplete { break }
+            _ = await world.engine.runBackfill(account: world.account, deadline: F.deadline())
+        }
+        #expect(try world.row().backfillComplete, "the walk never got past the stuck row's chunk")
+        let (row, body, mapped) = try await pool.read { db in
+            (try MessageHeader.fetchOne(db, key: stuckId),
+             try MessageBody.fetchOne(db, key: ContentKey(rawValue: stuckId)),
+             try String.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = ?", arguments: [pill]))
+        }
+        #expect(row?.folderPath == "Receipts", "held in \(row?.folderPath ?? "nowhere"), not where the server holds it")
+        #expect(row?.rfc822MessageId?.contains("insert-failure-\(stuckUID)@example.com") == true,
+                "the key holds the server's message: \(String(describing: row?.rfc822MessageId))")
+        #expect(body?.htmlContent != "the old message's body", "the old message's body is still under the key")
+        #expect(mapped != stuckId && (mapped?.hasPrefix(ChatIdTranslator.retiredRealIdPrefix) ?? false),
+                "the old message's chat pill still names the key: \(String(describing: mapped))")
+        #expect(world.server.wrongMessageViolations().isEmpty)
+    }
+
     // MARK: - The IMAP UID walk
 
     @Test("A failed write chunk on the IMAP walk keeps the walk's cursor above it, and the next call loads the messages")
