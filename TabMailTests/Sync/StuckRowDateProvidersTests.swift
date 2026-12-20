@@ -44,11 +44,12 @@ struct StuckRowDateProvidersTests {
     }
 
     private static func gmailInbox(
-        _ accountId: String, pool: DatabasePool
+        _ accountId: String, m2: StatefulGmailActionServer.Seed = F.gmailSeed("m2", label: "INBOX", daysAgo: 2),
+        pool: DatabasePool
     ) throws -> (StatefulGmailActionServer, Account) {
         let server = StatefulGmailActionServer(messages: [
             F.gmailSeed("m1", label: "INBOX", daysAgo: 1),
-            F.gmailSeed("m2", label: "INBOX", daysAgo: 2),
+            m2,
             F.gmailSeed("m3", label: "INBOX", daysAgo: 3),
         ])
         server.servePagedListings(pageSize: F.pageSize)
@@ -105,6 +106,67 @@ struct StuckRowDateProvidersTests {
         #expect(held.first?.id == stuckId && held.first?.summaryBlurb == "the summary", "the row and its summary were not kept")
         #expect(body?.htmlContent == "the body", "the body was not kept")
         #expect(mapped == stuckId, "the chat pill no longer names the message: \(String(describing: mapped))")
+    }
+
+    /// As above, with m2 unread on the server, under a user label, with a
+    /// subject of its own and no Message-ID header. The row taken back is
+    /// INBOX's in every place that reads it: the inbox flag, search (its entry
+    /// named Receipts before), the unread counts of both folders and its label.
+    /// The Message-ID stored for it is kept, as the server sends none.
+    @Test("Gmail: a row taken back is in INBOX for search, unread counts and labels, and keeps its Message-ID")
+    func gmailWalkTakenBackRowIsInboxEverywhere() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+        let accountId = "gm-stuck-everywhere"
+        let m2 = StatefulGmailActionServer.Seed(
+            rfc822MessageId: "", providerMessageId: "m2", labels: ["INBOX", "UNREAD", "Label_7"],
+            internalDate: F.daysAgo(2), headers: ["Subject": "zebracrossing notice"])
+        let (server, account) = try Self.gmailInbox(accountId, m2: m2, pool: pool)
+        defer { server.close() }
+        try Self.insertStuckRow(
+            "m2", keyPath: "INBOX", in: "Receipts", accountId: accountId, rfc822: "m2@example.com", pool: pool)
+        let stuckId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "m2")
+        let inboxId = "\(accountId):INBOX", receiptsId = "\(accountId):Receipts"
+        // Where the row sat before: counted unread in Receipts, and indexed there.
+        try await pool.write { db in
+            try db.execute(sql: "UPDATE folder SET unreadCount = 1 WHERE id = ?", arguments: [receiptsId])
+        }
+        _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+            contentKey: ContentKey(rawValue: stuckId), headerId: stuckId, messageId: "m2",
+            subject: "stuck m2", from: "Sender", to: "recipient@example.com", cc: "", bcc: "",
+            dateMs: Int64(F.daysAgo(2).timeIntervalSince1970 * 1000), folderId: receiptsId)])
+        let engine = await F.registeredEngine(accountId: accountId, provider: server.provider())
+
+        _ = await engine.runBackfill(account: account, deadline: F.deadline())
+
+        let held = try Self.rows("m2", accountId: accountId, pool: pool)
+        #expect(held.count == 1 && held.first?.id == stuckId && held.first?.folderPath == "INBOX",
+                "m2 was not taken back into INBOX: \(held.map(\.folderPath))")
+        let row = try #require(held.first)
+        #expect(row.isInInbox, "the row taken back into INBOX is not marked as in the inbox")
+        #expect(row.rfc822MessageId == "m2@example.com",
+                "the stored Message-ID was replaced: \(String(describing: row.rfc822MessageId))")
+        let labels = try await pool.read { db in
+            try String.fetchAll(db, sql: "SELECT userLabelId FROM messageUserLabel WHERE messageId = ?", arguments: [stuckId])
+        }
+        #expect(labels.contains { $0.hasSuffix("Label_7") }, "the server's label was not recorded: \(labels)")
+        let hits = try await SearchIndex.shared.keywordSearch(query: "zebracrossing", folderIds: [inboxId])
+        #expect(hits.contains { $0.contentKey == ContentKey(rawValue: stuckId) },
+                "search does not find the row in INBOX: \(hits.map(\.contentKey))")
+        var counts: (inbox: Int?, receipts: Int?) = (nil, nil)
+        for _ in 0..<100 {
+            await UnreadCountManager.shared.awaitIdleForTesting()
+            counts = try await pool.read { db in
+                (try Int.fetchOne(db, sql: "SELECT unreadCount FROM folder WHERE id = ?", arguments: [inboxId]),
+                 try Int.fetchOne(db, sql: "SELECT unreadCount FROM folder WHERE id = ?", arguments: [receiptsId]))
+            }
+            if counts.inbox == 1 && counts.receipts == 0 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(counts.inbox == 1 && counts.receipts == 0,
+                "unread counts do not follow the row: INBOX \(String(describing: counts.inbox)), Receipts \(String(describing: counts.receipts))")
+        await UnreadCountManager.shared.awaitIdleForTesting()
+        try? await SearchIndex.shared.removeMessagesForAccount(accountId: accountId)
     }
 
     /// As above, but the user has since moved the stuck row again, from
