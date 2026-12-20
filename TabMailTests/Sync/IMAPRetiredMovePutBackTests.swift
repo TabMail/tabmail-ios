@@ -169,8 +169,10 @@ struct IMAPRetiredMovePutBackTests {
             let moved = try w.seeded()
             #expect(moved.folderPath == "Archive" && !moved.isInInbox && moved.summaryBlurb == nil,
                     "setup: the optimistic move left INBOX, with no Inbox AI fields")
-            #expect(try w.folder("INBOX").unreadCount == 0 && w.folder("Archive").unreadCount == 1,
-                    "setup: the optimistic move carried the unread count")
+            let movedInboxUnread = try w.folder("INBOX").unreadCount
+            let movedArchiveUnread = try w.folder("Archive").unreadCount
+            #expect(movedInboxUnread == 0, "setup: the optimistic move took the unread count out of INBOX")
+            #expect(movedArchiveUnread == 1, "setup: the optimistic move carried the unread count to Archive")
             await AccountManager.shared.registerProviderForTesting(accountId: accountId, provider: w.provider)
             try await w.drain()
             #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the move never ran")
@@ -179,8 +181,10 @@ struct IMAPRetiredMovePutBackTests {
                     "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)/\(String(describing: $0.observedUidValidity))" })")
             #expect(back.first?.isInInbox == true, "the row is an Inbox row again")
             #expect(back.first?.summaryBlurb == "cached summary", "its Inbox AI fields are back")
-            #expect(try w.folder("INBOX").unreadCount == 1 && w.folder("Archive").unreadCount == 0,
-                    "the unread count is back in INBOX")
+            let backInboxUnread = try w.folder("INBOX").unreadCount
+            let backArchiveUnread = try w.folder("Archive").unreadCount
+            #expect(backInboxUnread == 1, "the unread count is back in INBOX")
+            #expect(backArchiveUnread == 0, "and gone from Archive")
             #expect(tap.snapshot == [seeded.id], "the list releases the row its gesture hid")
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("retry limit")
@@ -188,27 +192,34 @@ struct IMAPRetiredMovePutBackTests {
         }
     }
 
-    @Test("Not found: a move whose email another client moved first ends held once where the server holds it, actionable, after one listing")
+    /// The single not-found arm. An IMAP move never answers `messageNotFound`
+    /// (a MOVE the server answers "no such message" settles through the
+    /// source-liveness check), so a provider that does answer it stands in, as
+    /// `IMAPMoveIntoTrackedFolderTests.notFoundAnswerRetirement` does.
+    @Test("Not found: a move whose email another client moved first releases the row it hid, and ends held once where the server holds it, actionable, after one listing")
     @MainActor
     func notFoundConverges() async throws {
         try await W.withWorld("putback-not-found", capabilities: Self.caps,
-                              archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
+                              archive: [50], local: ["Archive": [50]], tracked: []) { server in
+            // Another client moved it to Archive first.
+            server.setMessages([], in: "INBOX")
+            server.setMessages([W.filler(50), W.message(uid: 51, id: W.target)], in: "Archive")
+        } _: { w in
+            let answering = MockEmailProvider(staleWindowMode: .uid)
+            for path in ["INBOX", "Archive"] { await answering.setMockedUidValidity(UInt32(W.epoch), folderPath: path) }
+            await answering.setMoveThrows(ProviderError.messageNotFound)
             await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: answering)
             let seeded = try w.seeded()
             let tap = MoveRefusalTap(watching: [seeded.id])
             defer { tap.stop() }
             await AccountManager.shared.move([seeded], to: "Archive")
-            // Another client moved it to Archive first; this device's move then
-            // hears that the message is not there.
-            let inbox = w.server.messages(in: "INBOX")
-            let found = inbox.first(where: { $0.messageID.contains(W.target) })
-            let moving = try #require(found)
-            w.server.setMessages(inbox.filter { $0.uid != moving.uid }, in: "INBOX")
-            w.server.setMessages(w.server.messages(in: "Archive") + [moving.replacingUID(51)], in: "Archive")
-            w.server.failNextCommand(containing: "UID MOVE", message: "no such message")
-            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
             try await w.drain()
+            let leftOps = try await w.pool.read { db in try PendingOperation.fetchCount(db) }
+            #expect(leftOps == 0, "setup: the not-found answer retired the move")
             #expect(tap.snapshot == [seeded.id], "the list releases the row its gesture hid")
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("not found")
             try await Self.expectActionable(w, "not found")

@@ -2691,9 +2691,7 @@ extension SyncEngine {
                        folderPath: folderPath, folderId: folderId,
                        messageId: header.messageId, canonicalId: header.id,
                        windowMode: windowMode, sourceBoundEpoch: sourceBoundEpoch) {
-                    _ = try MessageBody.deleteOne(db, key: ContentKey(rawValue: stuck.id))
-                    try ChatIdTranslator.retireStoredMappings(db, realId: stuck.id)
-                    _ = try MessageHeader.deleteOne(db, key: stuck.id)
+                    try Self.replaceStuckRow(stuck, db: db)
                     // Its FTS entry is not removed: the fresh row inserted below
                     // owns the same id and overwrites it (`SearchIndex.upsertHeader`).
                     staleIds.append(stuck.id)
@@ -3105,5 +3103,19 @@ extension SyncEngine {
             Column("lastKnownHighestModSeq").set(to: counters.highestModSeq),
             Column("lastKnownUidNext").set(to: counters.uidNext),
         ])
+    }
+}
+
+extension SyncEngine {
+    /// THE STUCK-ROW REPLACE (IOS-MOVE-002, 2026-12-20 amendment): a row a
+    /// listing's key names that sits in another folder, with no pending
+    /// destructive operation and no proven ownership, is removed so the
+    /// listing's own fresh row can take its key: its body, its chat pills and
+    /// the row. Local data only; the server is untouched. The caller checks
+    /// the condition and inserts the fresh row in the same write.
+    nonisolated static func replaceStuckRow(_ stuck: MessageHeader, db: Database) throws {
+        _ = try MessageBody.deleteOne(db, key: ContentKey(rawValue: stuck.id))
+        try ChatIdTranslator.retireStoredMappings(db, realId: stuck.id)
+        _ = try MessageHeader.deleteOne(db, key: stuck.id)
     }
 }

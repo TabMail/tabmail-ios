@@ -142,6 +142,59 @@ struct BackfillInsertFailureTests {
         }
     }
 
+    // MARK: - A row an earlier build left stuck
+
+    /// **A stuck row below the walk's cursor never stops the walk (ios#1931,
+    /// IOS-MOVE-002).** An earlier build that retired a move without a
+    /// provider result left the row in the destination under its SOURCE key.
+    /// The walk's existence check reads by folder, so it misses that row,
+    /// fetches the UID, and the insert of the same key used to fail and roll
+    /// back the whole chunk on every call: the range stayed failed, the
+    /// cursor never moved and the older mail of that folder never loaded. The
+    /// invariant: every message the server holds in the folder ends up held
+    /// there once, and the walk completes.
+    @Test("A row an earlier build left stuck below the cursor: the walk completes and every message is held once, in its folder",
+          .disabled("waits for the owner's answer on ios-stuck-email-older-mail"))
+    func stuckRowBelowTheCursorDoesNotStopTheWalk() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+
+        let world = try await Self.makeWorld(
+            accountId: "insert-stuck-row", path: "Receipts", role: .custom, cursor: Self.resumedCursor, pool: pool)
+        defer { Self.tearDown(world) }
+        let accountId = world.account.id
+        let stuckUID = Self.failingUID
+        try await pool.write { db in
+            var archive = Folder(name: "Archive", path: "Archive", role: .archive, accountId: accountId)
+            archive.isFavorite = false
+            try archive.insert(db)
+            // The Receipts key, in Archive, with no numbering and no queued
+            // operation: what the retirement left behind.
+            var stuck = MessageHeader(
+                messageId: "\(stuckUID)", subject: "insert failure \(stuckUID)", from: "Test Sender",
+                fromAddress: "sender@example.com", to: "recipient@example.com", date: Date(), snippet: "stuck",
+                folderId: "\(accountId):Archive", accountId: accountId, folderPath: "Archive", isInInbox: false)
+            stuck.id = MessageIdentity.headerId(accountId: accountId, folderPath: "Receipts", messageId: "\(stuckUID)")
+            stuck.rfc822MessageId = "<insert-failure-\(stuckUID)@example.com>"
+            try stuck.insert(db)
+        }
+
+        for _ in 0..<Self.convergenceCalls {
+            if try world.row().backfillComplete { break }
+            _ = await world.engine.runBackfill(account: world.account, deadline: F.deadline())
+        }
+        #expect(try world.row().backfillComplete, "the walk never got past the stuck row's chunk")
+        let missing = Set(Self.serverUIDs).subtracting(try world.local())
+        #expect(missing.isEmpty, "the walk never loaded UIDs \(missing.sorted())")
+        let held = try pool.read { db in
+            try MessageHeader
+                .filter(Column("accountId") == accountId && Column("rfc822MessageId") == "<insert-failure-\(stuckUID)@example.com>")
+                .fetchAll(db)
+        }
+        #expect(held.count == 1, "held \(held.count) times")
+        #expect(held.first?.folderPath == "Receipts", "held in \(held.first?.folderPath ?? "nowhere"), not where the server holds it")
+    }
+
     // MARK: - The IMAP UID walk
 
     @Test("A failed write chunk on the IMAP walk keeps the walk's cursor above it, and the next call loads the messages")
