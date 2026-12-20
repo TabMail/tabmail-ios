@@ -12,18 +12,23 @@ import Testing
 /// exported with a bug report, so text there leaves the device.
 ///
 /// This fence reads the sources of the code that handles that text (the AI
-/// services and tools, search, the providers) and checks every interpolation in
-/// every log call:
+/// services and tools, search, the providers, the views) and checks every
+/// interpolation in every log call:
 ///
 /// 1. A preview (`.prefix(n)` / `.suffix(n)`) is refused unless it shortens an id.
 /// 2. A value named like text (`subject`, `query`, `body` …) is refused unless it
 ///    is reduced to a length, a count, an emptiness or a nil check.
 ///
 /// 3. A local bound to such a value (`let head = text.prefix(80)`) is text too,
-///    in the file that binds it.
+///    in the file that binds it, and so is a local bound to that local.
+///
+/// 4. A JavaScript log line in a view's script (`_log(…)`, `dl(…)`, `il(…)`,
+///    `consoleLog.postMessage(…)`) logs no page text: no `JSON.stringify`, and
+///    `innerText`, `textContent`, `innerHTML` and `outerHTML` only by length.
 ///
 /// What it cannot see, so review still must: text passed through a helper of
-/// its own that wraps a log call, text held in a stored property or a list
+/// its own that wraps a log call, a JavaScript variable that holds page text
+/// logged under its own name, text held in a stored property or a list
 /// under a neutral name, and calls outside the scope below. A false positive
 /// goes in `allowed` with its reason, by file and call text; an entry exempts
 /// the whole call, so keep its text specific to that one line.
@@ -63,6 +68,7 @@ struct DebugLogsNoUserTextFenceTests {
         "to", "cc", "bcc", "from", "recipients", "recipientsFormatted",
         "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName", "fromAddress",
         "head", "removedLine", "args",
+        "processed", "replyText", "newSubject", "newBody", "editHistoryJSON", "html", "chunk",
     ]
 
     /// `let name = value` and `var name = value`, one line.
@@ -249,28 +255,84 @@ struct DebugLogsNoUserTextFenceTests {
     /// A bound value holds text when it is a preview, or when it starts with a
     /// text-named value that it does not reduce (`String(text.prefix(80))`,
     /// `[ftsQuery]`, `subject.trimmingCharacters(in: .whitespaces)`).
-    static func holdsText(_ value: String) -> Bool {
+    static func holdsText(_ value: String, known: Set<String> = []) -> Bool {
         // A number made from text (`Int(desc.prefix(while: \.isNumber))`) is not text.
         if ["Int(", "Int64(", "Double("].contains(where: value.hasPrefix) { return false }
-        guard let why = violation(in: value) else { return false }
+        guard let why = violation(in: value, alsoText: known) else { return false }
         if why.hasPrefix("is a preview") { return true }
         let lead = value.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).inverted)
             .filter { !$0.isEmpty && !["try", "await", "String"].contains($0) }.first
-        return lead.map(textNames.contains) ?? false
+        return lead.map { textNames.contains($0) || known.contains($0) } ?? false
     }
 
-    /// Locals the file binds to a value that holds text.
+    /// Locals the file binds to a value that holds text, followed through any
+    /// number of bindings (`let preview = html.prefix(9)`, then
+    /// `let chunk = String(preview[…])`).
     static func textLocals(in source: String) -> Set<String> {
-        var names: Set<String> = []
         let ns = source as NSString
-        for match in binding.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
-            let name = ns.substring(with: match.range(at: 1))
-            let value = ns.substring(with: match.range(at: 2))
-            // A count spread over several lines (`let opsCount = patchText…` then `.count`).
-            if name.hasSuffix("Count") { continue }
-            if !textNames.contains(name), holdsText(value) { names.insert(name) }
+        let bindings = binding.matches(in: source, range: NSRange(location: 0, length: ns.length)).map {
+            (name: ns.substring(with: $0.range(at: 1)), value: ns.substring(with: $0.range(at: 2)))
         }
-        return names
+        var names: Set<String> = []
+        while true {
+            let before = names.count
+            for (name, value) in bindings {
+                // A count spread over several lines (`let opsCount = patchText…` then `.count`).
+                if name.hasSuffix("Count") { continue }
+                if !textNames.contains(name), holdsText(value, known: names) { names.insert(name) }
+            }
+            if names.count == before { return names }
+        }
+    }
+
+    /// A JavaScript log call in a script a view injects: its start.
+    static let jsLogCall = try! NSRegularExpression(
+        pattern: #"(?<![\w.$])(?:_log|dl|ll|gl|il|log)\('|consoleLog\.postMessage\("#)
+
+    /// A DOM text read that is not reduced to its length
+    /// (`(el.innerText || '').length` and `….trim().length` are lengths).
+    static let jsTextRead = try! NSRegularExpression(
+        pattern: #"\b(?:innerText|textContent|innerHTML|outerHTML)\b(?!(?:\s*\|\|\s*''\s*\))?(?:\.\w+\([^()]*\))*\.length\b)"#)
+
+    /// The JavaScript log statements in `source`: each from its call to the
+    /// parenthesis that closes it, quoted strings skipped, at most 800 characters.
+    static func jsLogStatements(in source: String) -> [(line: Int, text: String)] {
+        let ns = source as NSString
+        let chars = Array(source.utf16)
+        var statements: [(line: Int, text: String)] = []
+        for match in jsLogCall.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+            let open = match.range.location + match.range.length - (chars[match.range.location + match.range.length - 1] == 0x27 ? 2 : 1)
+            var depth = 0, k = open, quote: UInt16? = nil
+            let limit = min(chars.count, open + 800)
+            while k < limit {
+                let c = chars[k]
+                if let q = quote {
+                    if c == 0x5C { k += 1 } else if c == q { quote = nil }
+                } else if c == 0x27 {
+                    quote = c
+                } else if c == 0x28 {
+                    depth += 1
+                } else if c == 0x29 {
+                    depth -= 1
+                    if depth == 0 { break }
+                }
+                k += 1
+            }
+            let text = ns.substring(with: NSRange(location: match.range.location, length: min(k + 1, chars.count) - match.range.location))
+            let line = ns.substring(to: match.range.location).components(separatedBy: "\n").count
+            statements.append((line, text))
+        }
+        return statements
+    }
+
+    /// Why a JavaScript log statement would put page text in a log line, or nil.
+    static func jsViolation(in statement: String) -> String? {
+        if statement.contains("JSON.stringify(") { return "logs a JSON copy of a value; log its length" }
+        let ns = statement as NSString
+        if jsTextRead.firstMatch(in: statement, range: NSRange(location: 0, length: ns.length)) != nil {
+            return "logs page text; log its length"
+        }
+        return nil
     }
 
     static func scan(source: String, file: String) -> [Finding] {
@@ -283,18 +345,25 @@ struct DebugLogsNoUserTextFenceTests {
                 }
             }
         }
+        for statement in jsLogStatements(in: source) {
+            if let why = jsViolation(in: statement.text) {
+                findings.append(Finding(file: file, line: statement.line, expression: statement.text, why: why))
+            }
+        }
         return findings
     }
 
     // MARK: - The fence
 
-    @Test("No log call in the AI, search or provider code interpolates user or model text")
+    @Test("No log call in the AI, search, provider or view code interpolates user or model text")
     func noLogCallCarriesText() throws {
         let files = try DiagnosticPrintGateTests.appTargetSources().filter { Self.inScope($0.relativePath) }
         // Non-vacuous: the scope resolved and its log calls were read.
         #expect(files.count > 100, "only \(files.count) files in scope; the paths moved")
         let callCount = files.reduce(0) { $0 + Self.calls(in: $1.source).count }
         #expect(callCount > 500, "only \(callCount) log calls read; the lexer stopped matching")
+        let jsCount = files.reduce(0) { $0 + Self.jsLogStatements(in: $1.source).count }
+        #expect(jsCount > 50, "only \(jsCount) JavaScript log statements read; the pattern stopped matching")
         let unparsed = files.reduce(0) { $0 + Self.lex($1.source).unparsed }
         #expect(unparsed == 0, "\(unparsed) log calls the lexer could not read, so it checked none of their values")
         for file in Self.scopeFiles {
@@ -334,6 +403,13 @@ struct DebugLogsNoUserTextFenceTests {
         "let opening = String(text.prefix(80))\nBackgroundSyncLogger.logDebug(\"[X] head=\\(opening)\")",
         "let line = reply.trimmingCharacters(in: .whitespaces)\nBackgroundSyncLogger.logDebug(\"[X] \\(line)\")",
         "let terms = [query]\nBackgroundSyncLogger.logDebug(\"[X] \\(terms)\")",
+        "let preview = String(html.prefix(2400))\nlet piece = String(preview[a..<b])\nBackgroundSyncLogger.logDebug(\"[X] \\(piece)\")",
+        #"BackgroundSyncLogger.logDebug("[X] \(replyText)")"#,
+        "_log('[X] text: ' + JSON.stringify(dt));",
+        "dl('[X] ' + el.tagName + ' \"' + (el.innerText || '').slice(0, 12) + '\"');",
+        "dl('[X] ' + el.tagName\n    + ' \"' + (el.innerText || '').slice(0, 18) + '\"');",
+        "window.webkit.messageHandlers.consoleLog.postMessage('[X] html=' + body.innerHTML.substring(0, 500));",
+        "log('  culprit: ' + (culprit.outerHTML || '').substring(0, 300));",
     ])
     func flagsText(line: String) {
         #expect(!Self.scan(source: line, file: "control.swift").isEmpty, "not flagged: \(line)")
@@ -351,6 +427,10 @@ struct DebugLogsNoUserTextFenceTests {
         "let n = subject.count\nBackgroundSyncLogger.logDebug(\"[X] \\(n)\")",
         #"BackgroundSyncLogger.logDebug("[X] attachments=\(content.attachmentCount)")"#,
         #"BackgroundSyncLogger.logDebug("[X] raw=\((messagePayload["raw"] as? String)?.count ?? 0) n=\(contact.givenName.count + contact.familyName.count)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] subjectLen=\((newSubject?.count).map(String.init) ?? "nil")")"#,
+        "_log('[X] len=' + (el.innerText || '').length + ' html=' + body.innerHTML.length);",
+        "dl('[X] text=' + ((el.textContent || '').replace(/\\u00a0/g, ' ').trim().length > 0 ? 1 : 0));",
+        "window.webkit.messageHandlers.consoleLog.postMessage('[X] (found) n=' + n);",
     ])
     func passesShape(line: String) {
         #expect(Self.scan(source: line, file: "control.swift").isEmpty, "flagged: \(line)")

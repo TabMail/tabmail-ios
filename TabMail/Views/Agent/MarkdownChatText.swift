@@ -868,7 +868,7 @@ struct ChatPillChip: View {
         switch type {
         case "contact":
             if let detail = await ChatIdTranslator.shared.resolveContactDetail(numericId) {
-                BackgroundSyncLogger.logDebug("[AIChatDebug] Contact pill tapped: numericId=\(numericId) name=\(detail.name)")
+                BackgroundSyncLogger.logDebug("[AIChatDebug] Contact pill tapped: numericId=\(numericId) nameLen=\(detail.name.count)")
                 await present(.contact(detail))
             } else {
                 BackgroundSyncLogger.logDebug("[AIChatDebug] Contact pill tapped but could not resolve detail for numericId=\(numericId)")

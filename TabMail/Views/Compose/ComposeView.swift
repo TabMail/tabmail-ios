@@ -2540,7 +2540,7 @@ struct ComposeView: View {
             guard let d else { return "nil" }
             return "+\(d.adds.recipients.count)/-\(d.removes.count)\(d.clearsField ? "*" : "")"
         }
-        BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: subjectLen=\(newSubject.map { String($0.count) } ?? "nil") bodyLen=\(newBody?.count ?? 0) to=\(desc(toDelta)) cc=\(desc(ccDelta)) bcc=\(desc(bccDelta))")
+        BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: subjectLen=\((newSubject?.count).map(String.init) ?? "nil") bodyLen=\(newBody?.count ?? 0) to=\(desc(toDelta)) cc=\(desc(ccDelta)) bcc=\(desc(bccDelta))")
         // Hidden at once: the new text never shows before its dissolve.
         isApplyingEdit = true
         setRecipients(recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta))
@@ -2996,7 +2996,7 @@ struct ComposeView: View {
             let epoch = observed ?? UUID().uuidString
             admissionCursor = ComposeGenerationCursor(
                 newEpoch: epoch, initialExpectedPredecessor: observed)
-            BackgroundSyncLogger.logDebug("[ComposeView] Found draft: subjectLen=\(draft.subject.count) editHistoryLen=\(draft.editHistoryJSON.map { String($0.count) } ?? "nil")")
+            BackgroundSyncLogger.logDebug("[ComposeView] Found draft: subjectLen=\(draft.subject.count) editHistoryLen=\((draft.editHistoryJSON?.count).map(String.init) ?? "nil")")
             // Restore draft state
             subject = draft.subject
             messageBody = draft.body
