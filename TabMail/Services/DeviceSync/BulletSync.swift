@@ -230,7 +230,9 @@ final class BulletSync {
         let bullets: [Bullet]
         switch Self.validBullets(field, message["bullets"]) {
         case .failure(let reason): return refuse(reason.rawValue)
-        case .success(let valid): bullets = valid
+        // The part's privacy entries beside its bullets: a malformed field reads as none, and they are not part
+        // of the check that the parts agree (`content` is the tuples alone).
+        case .success(let valid): bullets = BulletJSON.withLabelValues(valid, message["values"])
         }
         guard let seen = Self.validSeen(message["seen"]) else { return refuse("seen") }
 
@@ -278,7 +280,9 @@ final class BulletSync {
         if BulletJSON.byteLength(whole) <= budget { return .messages([whole]) }
         // Measured with the largest part number there can be, so a part's number never takes it over.
         let most = max(1, state.bullets.count)
-        let envelope = BulletJSON.byteLength(message(most, most, []))
+        // A part holding any entries also carries the `values` key.
+        let withAnyValues = state.bullets.contains { !$0.values.isEmpty }
+        let envelope = BulletJSON.byteLength(message(most, most, [])) + (withAnyValues ? BulletJSON.byteLength(",\"values\":[]") : 0)
         // The seen list alone can make the envelope too big for the relay (a field with no live bullet left
         // sends one empty group): nothing is sent, as when one bullet is too big.
         if envelope > budget {
@@ -289,7 +293,8 @@ final class BulletSync {
         var group: [Bullet] = []
         var size = envelope
         for bullet in state.bullets {
-            let bytes = BulletJSON.byteLength(BulletJSON.tuple(bullet))
+            // A bullet with its entries (DS-OVERSIZE counts both: never sent without them).
+            let bytes = BulletJSON.byteLength(BulletJSON.tuple(bullet)) + (BulletJSON.valuesRow(bullet).map { BulletJSON.byteLength($0) + 1 } ?? 0)
             if envelope + bytes > budget {
                 options.error("DeviceSync: \(field.rawValue) not sent: one bullet makes a \(envelope + bytes)-byte message, over the relay's \(budget)")
                 return .oversize(bytes: envelope + bytes, budget: budget)

@@ -8,10 +8,11 @@ import SwiftUI
 @MainActor
 enum KBReminderDeletion {
     /// The knowledge-base bullet `reminder` was parsed from: the first whose reminder has exactly its content and
-    /// due date and time, so a reminder whose text another one contains never selects the other's bullet.
+    /// due date and time, so a reminder whose text another one contains never selects the other's bullet. A reminder
+    /// is built from the decoded knowledge base (`ReminderBuilder`), so each bullet is read decoded too.
     static func shown(for reminder: Reminder, in shownKB: [ShownBullet]) -> ShownBullet? {
         shownKB.first { bullet in
-            KBReminderParser.parse("- " + bullet.text).contains {
+            KBReminderParser.parse("- " + bullet.decoded).contains {
                 Bullets.same($0.content, reminder.content) && $0.dueDate == reminder.dueDate && $0.dueTime == reminder.dueTime
             }
         }

@@ -15,7 +15,7 @@ struct DeviceSyncTestError: Error, CustomStringConvertible {
 
 /// The shared files: the vectors from this bundle, the catalog as the app bundles it.
 enum DeviceSyncSharedFiles {
-    static let vectorsSHA256 = "c6aa7d6649338b7e273c4d54ea969f79cb86f11cfeaba8996346d0b327f8ba9b"
+    static let vectorsSHA256 = "047794446a1b21ba43f59a09b33fe56c6ab62c6b0ee33dafad15bb136f0819a0"
     static let catalogSHA256 = "1ca6383ba9af86b42e13736b453cc3932297da32141aaf21a08c2055d9339f5f"
 
     private final class BundleToken {}
@@ -40,5 +40,9 @@ enum DeviceSyncSharedFiles {
 
     static var parseCases: [[String: Any]] {
         vectors["parse"] as! [[String: Any]]
+    }
+
+    static var probeCases: [[String: Any]] {
+        (vectors["probe"] as! [String: Any])["cases"] as! [[String: Any]]
     }
 }

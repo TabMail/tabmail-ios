@@ -25,8 +25,8 @@ struct ComposeEditContext: Sendable {
     let senderName: String
     let senderEmail: String
     let mode: String  // "edit_new", "edit_reply", "edit_forward"
-    let compositionPrompt: String
-    let kbText: String
+    let compositionPrompt: PrivacyEncodedText
+    let kbText: PrivacyEncodedText
     // For reply/forward mode (original email metadata):
     let relatedDate: String
     let relatedSubject: String
@@ -47,7 +47,7 @@ extension ComposeEditContext {
     /// forwarded (`related`) with its body text (`relatedBodyText`; nil: its snippet).
     static func make(
         recipients: ComposeDraftGuards.Recipients, account: Account?, mode: String, related: MessageHeader?,
-        relatedBodyText: String?, compositionPrompt: String, kbText: String
+        relatedBodyText: String?, compositionPrompt: PrivacyEncodedText, kbText: PrivacyEncodedText
     ) -> ComposeEditContext {
         ComposeEditContext(
             recipients: recipients.to.tokens,
@@ -224,12 +224,12 @@ extension AIService {
         var vars: [String: JSONValue] = [
             "mode": .string(context.mode),
             "user_name": .string(context.senderName),
-            "user_composition_prompt": .string(context.compositionPrompt),
+            "user_composition_prompt": .encoded(context.compositionPrompt),
             "recipients_json": .string(recipientsJSON),
             "current_subject": .string(currentSubject),
             "current_body": .string(currentBody),
             "user_request": .string(instruction),
-            "user_kb_content": .string(context.kbText),
+            "user_kb_content": .encoded(context.kbText),
             "current_time": .string(currentTime),
             "original_to": .string(originalTo),
             "original_cc": .string(originalCc),

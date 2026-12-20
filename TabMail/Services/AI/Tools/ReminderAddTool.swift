@@ -12,6 +12,10 @@ struct ReminderAddTool: AgentTool, Sendable {
     let name = "reminder_add"
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         // The call belongs to the mode it started in (DS-DEMO): the demo-switch count is taken before anything
         // awaits and the prompt store compares it when the call's turn comes.
         let entered = PromptStore.switchesSeen
@@ -59,7 +63,12 @@ struct ReminderAddTool: AgentTool, Sendable {
         let entry = formatReminderEntry(text: text, dueDate: dueDate, dueTime: dueTime)
         BackgroundSyncLogger.logDebug("[ReminderAddTool] Formatted entry (len=\(entry.count))")
 
-        let patchText = "ADD\n\(entry)"
+        // Stored AI text: the knowledge base keeps the model's own form of the text, its ids in place, with their
+        // entries. The result the model reads is the entry as the call gave it (the round's filter hides it again).
+        let stored = try invocation.storedArgument("text", restored: text)
+        let storedEntry = formatReminderEntry(
+            text: AIService.normalizeUnicode(stored.text).trimmingCharacters(in: .whitespaces), dueDate: dueDate, dueTime: dueTime)
+        let patchText = "ADD\n\(storedEntry)"
 
         // One read-change-save of the KB through the prompt store (DS-CAPTURE); the commit sends it
         // (Device Sync).
@@ -67,9 +76,9 @@ struct ReminderAddTool: AgentTool, Sendable {
             var patched = false
             let outcome = await PromptStore.shared.edit("reminder_add tool", entered: entered) { hold in
                 try hold.editText(.kb) { current in
-                    guard let updated = KBPatchApplier.applyKBPatch(content: current, patchText: patchText) else { return nil }
+                    guard let updated = KBPatchApplier.applyKBPatch(content: current.text, patchText: patchText) else { return nil }
                     patched = true
-                    return updated
+                    return PrivacyEncodedText(text: updated, values: current.values.merging(stored.values))
                 }
             }
             return KBToolEdit(patched: patched, outcome: outcome)

@@ -22,7 +22,10 @@ enum ActionPatchApplier {
 
     /// Apply an action rules patch with multiple ADD/DEL operations.
     /// Returns the updated content, or nil if parsing/application failed.
-    static func applyActionPatch(content: String, patchText: String) -> String? {
+    /// `values` are the entries of the ids in `content` and `patchText` (stored AI text): a line is matched as a person
+    /// reads it, decoded, so a DEL or a duplicate ADD naming a value by its id finds the rule that holds the value
+    /// itself (a rule stored before its values were kept as ids, or typed by hand), and the other way round.
+    static func applyActionPatch(content: String, patchText: String, values: PrivacyValues = .empty) -> String? {
         let operations = PatchApplierUtils.parseOperations(patchText, hasActionType: true)
 
         guard !operations.isEmpty else {
@@ -35,7 +38,7 @@ enum ActionPatchApplier {
         var current = content
         for op in operations {
             BackgroundSyncLogger.logDebug("[PatchApplier] Applying \(op.operation) for \(op.actionType ?? "") (len=\(op.content.count))")
-            guard let updated = applySingleOperation(content: current, operation: op.operation, contentText: op.content, actionType: op.actionType ?? "") else {
+            guard let updated = applySingleOperation(content: current, operation: op.operation, contentText: op.content, actionType: op.actionType ?? "", values: values) else {
                 BackgroundSyncLogger.logDebug("[PatchApplier] Failed to apply \(op.operation) operation")
                 return nil
             }
@@ -48,7 +51,8 @@ enum ActionPatchApplier {
     // MARK: - Application
 
     /// Apply a single ADD or DEL operation.
-    private static func applySingleOperation(content: String, operation: String, contentText: String, actionType: String) -> String? {
+    private static func applySingleOperation(content: String, operation: String, contentText: String, actionType: String,
+                                             values: PrivacyValues) -> String? {
         // Validate action type
         let validTypes = ["delete", "archive", "reply", "none"]
         guard validTypes.contains(actionType) else {
@@ -70,10 +74,13 @@ enum ActionPatchApplier {
 
         let normalizedContent = PatchApplierUtils.normalizeContent(contentText)
         var contentLines = content.components(separatedBy: "\n")
+        // Compared as shown: each id with an entry decoded to its value (the text itself is kept as written).
+        let shownContent = PrivacyStoredText.decode(normalizedContent, values: values)
 
         if operation == "ADD" {
             // Check for duplicates
-            if PatchApplierUtils.isDuplicate(contentLines: contentLines, normalizedContent: normalizedContent) {
+            if PatchApplierUtils.isDuplicate(contentLines: contentLines.map { PrivacyStoredText.decode($0, values: values) },
+                                             normalizedContent: shownContent) {
                 BackgroundSyncLogger.logDebug("[PatchApplier] Duplicate content detected, skipping (len=\(normalizedContent.count))")
                 return content
             }
@@ -109,13 +116,13 @@ enum ActionPatchApplier {
 
         } else if operation == "DEL" {
             // Find and remove the specific content (case-insensitive)
-            let normalizedForComparison = normalizedContent.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
+            let normalizedForComparison = shownContent.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
 
             var contentRemoved = false
             for i in 0..<contentLines.count {
                 guard contentLines[i].trimmingCharacters(in: .whitespaces).hasPrefix("- ") else { continue }
 
-                var lineForComparison = contentLines[i].trimmingCharacters(in: .whitespaces).lowercased()
+                var lineForComparison = PrivacyStoredText.decode(contentLines[i], values: values).trimmingCharacters(in: .whitespaces).lowercased()
                 lineForComparison = lineForComparison.replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
 
                 if lineForComparison == normalizedForComparison {

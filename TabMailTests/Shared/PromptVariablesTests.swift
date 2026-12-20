@@ -85,7 +85,7 @@ struct PromptVariablesTests {
             metadata: fixtureMetadata(), body: fixtureBody(), account: account
         )
         #expect(vars["user_name"] as? String == "Kai")
-        #expect(vars["user_kb_content"] as? String == "Works at ACME. Prefers terse replies.")
+        #expect(vars["user_kb_content"] as? PrivacyEncodedText == PrivacyEncodedText(text: "Works at ACME. Prefers terse replies.", values: .empty))
     }
 
     @Test("Summary formats from_sender as 'Name <email>'")
@@ -731,7 +731,7 @@ struct PromptVariablesTests {
             account: account,
             recipientStatus: ""
         )
-        #expect(vars["user_action_prompt"] as? String == "# Action rules\n- delete promos")
+        #expect(vars["user_action_prompt"] as? PrivacyEncodedText == PrivacyEncodedText(text: "# Action rules\n- delete promos", values: .empty))
         #expect(vars["user_kb_content"] == nil)  // Action prompt does NOT include KB.
     }
 

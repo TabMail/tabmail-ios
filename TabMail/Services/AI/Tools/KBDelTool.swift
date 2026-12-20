@@ -36,13 +36,14 @@ struct KBDelTool: AgentTool, Sendable {
             var patched = false
             let outcome = await PromptStore.shared.edit("kb_del tool", entered: entered) { hold in
                 try hold.editText(.kb) { current in
-                    guard !current.isEmpty else {
+                    guard !current.text.isEmpty else {
                         empty = true
                         return nil
                     }
-                    guard let updated = KBPatchApplier.applyKBPatch(content: current, patchText: patchText) else { return nil }
+                    // The statement (restored words) is matched against the decoded lines.
+                    guard let updated = KBPatchApplier.deleteDecoded(content: current.text, values: current.values, patchText: patchText) else { return nil }
                     patched = true
-                    return updated
+                    return PrivacyEncodedText(text: updated, values: current.values)
                 }
             }
             return (empty, KBToolEdit(patched: patched, outcome: outcome))

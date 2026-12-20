@@ -150,16 +150,16 @@ actor AIService {
         htmlContent: String?,
         hasExistingAction: Bool,
         userName: String,
-        kbText: String,
-        actionPrompt: String,
+        kbText: PrivacyEncodedText,
+        actionPrompt: PrivacyEncodedText,
         recipientStatus: String,
         isSentByUser: Bool
-    ) async throws -> (summary: SummaryResult, action: ActionTag?, reply: String?)? {
+    ) async throws -> (summary: SummaryResult, action: ActionTag?, reply: PrivacyEncodedText?)? {
         // Device Sync probe (single roundtrip, results used independently below)
         // rfc822MessageId is already stored normalized (no angle brackets/whitespace)
         var peerSummary: SummaryResult?
         var peerAction: ActionTag?
-        var peerReply: String?
+        var peerReply: PrivacyEncodedText?
         if rfc822MessageId == nil {
             DeviceSyncLogger.log("AI_PROBE SKIP msgId=\(messageId.prefix(30)) — rfc822MessageId is nil")
             BackgroundSyncLogger.logDebug("[AIService] Device Sync probe SKIPPED for \(messageId) — rfc822MessageId is nil")
@@ -187,7 +187,7 @@ actor AIService {
                     reminderTime: ps.reminderTime?.isEmpty == true ? nil : ps.reminderTime,
                     reminderContent: ps.reminderContent?.isEmpty == true ? nil : ps.reminderContent,
                     textMessage: nil, // a peer (Thunderbird) summary has no text message
-                    values: .empty
+                    values: ps.values // its stored form's entries
                 )
             }
             if let pa = cached.action {
@@ -195,7 +195,7 @@ actor AIService {
                 BackgroundSyncLogger.logDebug("[AIService] Device Sync action HIT for \(messageId): \(peerAction?.displayName ?? pa)")
             }
             if let pr = cached.reply, !pr.isEmpty {
-                peerReply = pr
+                peerReply = PrivacyEncodedText(text: pr, values: cached.replyValues)
                 BackgroundSyncLogger.logDebug("[AIService] Device Sync reply HIT for \(messageId)")
             }
         } else if let probeKey, !probeKey.isEmpty {

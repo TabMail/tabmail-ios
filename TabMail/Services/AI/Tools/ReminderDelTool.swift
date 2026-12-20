@@ -44,10 +44,14 @@ struct ReminderDelTool: AgentTool, Sendable {
             var matches: [String] = []
             let outcome = await PromptStore.shared.edit("reminder_del tool", entered: entered) { hold in
                 try hold.editText(.kb) { current in
-                    matches = Self.reminderStatements(in: current, matching: textLower)
-                    guard matches.count == 1 else { return nil }
+                    // Stored AI text: the words are matched against each line decoded; the stored line is deleted.
+                    let found = Self.reminderStatements(in: current, matching: textLower)
+                    matches = found.map(\.statement)
+                    guard found.count == 1 else { return nil }
                     BackgroundSyncLogger.logDebug("[ReminderDelTool] Found match, deleting (len=\(matches[0].count))")
-                    return KBPatchApplier.applyKBPatch(content: current, patchText: "DEL\n\(matches[0])")
+                    var lines = current.text.components(separatedBy: "\n")
+                    lines.remove(at: found[0].line)
+                    return PrivacyEncodedText(text: lines.joined(separator: "\n"), values: current.values)
                 }
             }
             return (matches, outcome)
@@ -87,16 +91,16 @@ struct ReminderDelTool: AgentTool, Sendable {
         return ToolJSON.string(from: resultDict)
     }
 
-    /// The KB reminder lines ("- Reminder: …" or "- [Reminder] …") containing `textLower`, without their
-    /// leading "- ".
-    private static func reminderStatements(in kb: String, matching textLower: String) -> [String] {
+    /// The KB reminder lines ("- Reminder: …" or "- [Reminder] …") whose decoded text contains `textLower`: each
+    /// line's index in the stored text, and its decoded text without the leading "- ".
+    private static func reminderStatements(in kb: PrivacyEncodedText, matching textLower: String) -> [(line: Int, statement: String)] {
         let reminderPattern = /^-\s*(?:Reminder:|\[Reminder\])/.ignoresCase()
-        var matches: [String] = []
-        for line in kb.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+        var matches: [(line: Int, statement: String)] = []
+        for (index, line) in kb.text.components(separatedBy: "\n").enumerated() {
+            let trimmed = PrivacyStoredText.decode(line, values: kb.values).trimmingCharacters(in: .whitespaces)
             guard trimmed.prefixMatch(of: reminderPattern) != nil else { continue }
             if trimmed.lowercased().contains(textLower) {
-                matches.append(trimmed.replacingOccurrences(of: "^-\\s*", with: "", options: .regularExpression))
+                matches.append((index, trimmed.replacingOccurrences(of: "^-\\s*", with: "", options: .regularExpression)))
             }
         }
         return matches

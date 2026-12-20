@@ -37,6 +37,22 @@ enum KBPatchApplier {
         return currentContent
     }
 
+    /// `applyKBPatch` of a DEL patch on stored AI text: `patchText`'s statements, the user's or the model's
+    /// restored words, are matched against `content`'s lines decoded with `values`, and the stored lines they matched
+    /// are removed. Nil when one is not found. With no entries it is `applyKBPatch`.
+    static func deleteDecoded(content: String, values: PrivacyValues, patchText: String) -> String? {
+        var lines = content.components(separatedBy: "\n")
+        var decoded = lines.map { PrivacyStoredText.decode($0, values: values) }
+        for op in PatchApplierUtils.parseOperations(patchText, hasActionType: false) {
+            guard let after = applyKBPatch(content: decoded.joined(separator: "\n"), patchText: "\(op.operation)\n\(op.content)") else { return nil }
+            let kept = after.components(separatedBy: "\n")
+            guard let index = decoded.indices.first(where: { $0 >= kept.count || kept[$0] != decoded[$0] }) else { continue }
+            lines.remove(at: index)
+            decoded.remove(at: index)
+        }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: - Single Operation
 
     /// Apply a single KB operation (ADD or DEL).

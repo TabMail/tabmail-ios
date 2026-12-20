@@ -72,7 +72,8 @@ actor KBRefinementService {
             BackgroundSyncLogger.logDebug("[KBRefine] Skipped: the KB could not be read for editing")
             return
         }
-        let currentKB = capture.text
+        // Stored AI text: sent with its ids carried.
+        let currentKB = PrivacyEncodedText(text: capture.text, values: capture.values)
 
         // Build system message matching TB's system_prompt_kb_refine format
         let currentTime = AIService.formatTimestampForAgent(Date())
@@ -80,7 +81,7 @@ actor KBRefinementService {
             role: "system",
             content: "system_prompt_kb_refine",
             vars: [
-                "current_user_kb_md": .string(currentKB),
+                "current_user_kb_md": .encoded(currentKB),
                 // Each answer in its stored form, carried with its own entries; the user's words are fresh (TB:
                 // knowledgebase.js, `EncodedText.joined`).
                 "chat_history": .request(chatHistory),
@@ -119,7 +120,10 @@ actor KBRefinementService {
             // mode started or ended (DS-DEMO): the refine result is expendable. A saved write sends it
             // (Device Sync) and updates rawKB, which re-parses reminders via .onChange(of: rawKB) in
             // DynamicIslandChat.
-            let outcome = await PromptStore.shared.writeAfterRead(capture, text: refinedKB, "KB refine")
+            // Stored in its stored form, each hidden value its id, with its entries; an answer with nothing hidden
+            // has none.
+            let stored = response.privacyEncoded?.refinedKB ?? PrivacyEncodedText(text: refinedKB, values: .empty)
+            let outcome = await PromptStore.shared.writeAfterRead(capture, text: stored.text, values: stored.values, "KB refine")
 
             BackgroundSyncLogger.logDebug("[KBRefine] KB refinement complete (\(outcome))")
         } catch {
