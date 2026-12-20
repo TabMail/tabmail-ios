@@ -276,4 +276,32 @@ struct InboxViewModelBackgroundChangeDirtyBitTests {
         try await Task.sleep(for: .milliseconds(700))
         #expect(vm.loadedMessages.first(where: { $0.id == ids[0] })?.actionTag == .archive)
     }
+
+    @Test("Once its signals are handled the loop stops: a later change waits for its own signal")
+    @MainActor func loopStopsWhenClean() async throws {
+        let (pool, folder, dir, previous) = try makeTestDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+
+        let ids = try insertMessages(pool, count: 2, folderId: folder.id)
+        let vm = InboxViewModel(folders: [folder])
+        vm.start()
+        vm.loadInitialPage()
+        #expect(vm.loadedMessages.count == 2)
+
+        // One signal, and its reload (~500 ms).
+        try setTag(pool, headerId: ids[0], tag: .archive)
+        NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(vm.loadedMessages.first(where: { $0.id == ids[0] })?.actionTag == .archive)
+
+        // The bit is clean now, so the loop has ended: a change with no signal is not
+        // picked up, however long it waits. A loop that kept going without the bit would
+        // reload it within one more 500 ms turn.
+        try setTag(pool, headerId: ids[1], tag: .reply)
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(vm.loadedMessages.first(where: { $0.id == ids[1] })?.actionTag == nil)
+    }
 }
