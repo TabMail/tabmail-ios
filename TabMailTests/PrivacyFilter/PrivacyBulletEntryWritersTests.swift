@@ -155,6 +155,30 @@ struct PrivacyBulletEntryWritersTests {
         NSEDataBridge.mirrorPrompts()
     }
 
+    @Test("The extension sends a stored prompt variable as its id with its entry, never the value, and reads an answer naming the id as the value")
+    nonisolated func extensionSendsStoredTextWithItsEntries() async throws {
+        // A local copy: the suite's statics are main-actor isolated.
+        let gate = PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "731904")
+        let (answer, requests) = try await Shot.withExtensionBackend({ _ in "Open [CODE_k3m9q2x7wd]." }) {
+            try await BackendNSEClient.sendCompletions(
+                promptAlias: "system_prompt_action",
+                variables: BackendNSEClient.Vars([
+                    "body": "See you at lunch.",
+                    "user_action_prompt": PrivacyEncodedText(text: "- Gate [CODE_k3m9q2x7wd]", values: PrivacyValues([gate])),
+                ]),
+                authToken: "synthetic-token", privacy: try PrivacyExchange.fresh(.text))
+        }
+        #expect(requests.count == 1)
+        let object = try Shot.object(requests.first)
+        let message = try #require((object["messages"] as? [[String: Any]])?.first)
+        let rules = try #require(message["user_action_prompt"] as? String)
+        #expect(rules.contains("[CODE_k3m9q2x7wd]"), "the id goes as stored: \(rules)")
+        let raw = String(decoding: try #require(requests.first), as: UTF8.self)
+        #expect(!raw.contains(gate.value), "the value never leaves")
+        #expect(object["redacted_placeholders"] as? Bool == true, "the request is flagged")
+        #expect(answer?.assistant == "Open \(gate.value).", "an answer naming the id reads as the value")
+    }
+
     // MARK: - 4. Prompt history
 
     @Test("A history restore brings a deleted bullet back with its entry: it reads as the value, never as an id, and the history reads decoded")

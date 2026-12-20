@@ -1376,6 +1376,30 @@ enum AICacheAnswer {
         guard let patterns = try? MessageHeader.storedPatterns() else { return values }
         return values.kept(in: texts.compactMap { $0 }, patterns: patterns)
     }
+
+    /// One row's answer: the summary when `blurb` is given, the action, and the reply when it is not empty, each text as
+    /// stored with the entries for the ids it holds (the summary's for its blurb, todos and reminder; the reply's for
+    /// the reply alone). Nil when none of them is there. The caller passes nil for a text it was not asked for.
+    static func result(blurb: String?, todos: String?, reminderDate: String?, reminderTime: String?,
+                       reminderContent: String?, action: String?, reply: String?,
+                       values: PrivacyValues) -> AICacheResult? {
+        var result = AICacheResult()
+        if let blurb {
+            var summary = AICacheSummary(blurb: blurb)
+            summary.todos = todos
+            summary.reminderDate = reminderDate
+            summary.reminderTime = reminderTime
+            summary.reminderContent = reminderContent
+            summary.values = Self.values(values, for: [summary.blurb, summary.todos, summary.reminderContent])
+            result.summary = summary
+        }
+        result.action = action
+        if let reply, !reply.isEmpty {
+            result.reply = reply
+            result.replyValues = Self.values(values, for: [reply])
+        }
+        return result.summary != nil || result.action != nil || result.reply != nil ? result : nil
+    }
 }
 
 private enum AICacheWire {
