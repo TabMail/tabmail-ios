@@ -104,7 +104,8 @@ struct IMAPRetiredMovePutBackTests {
     /// The release boundary runs inside the database open, so a put-back there never depends on the filter config: a
     /// move back into INBOX whose email has an AI-cache entry opens the database even when the config cannot load. The
     /// row is back in INBOX with no refill in the open (the AI queue computes its results again), and the cache entry
-    /// stays. The gesture's put-back keeps its refill (`retryLimitIsPutBack`).
+    /// stays. Every other put-back keeps its refill: the gesture's move back (`gestureMoveBackRefillsInboxAI`), the
+    /// retry limit (`retryLimitIsPutBack`) and a refused move (`refusedMoveIsPutBack`).
     @Test("Release boundary: a move back into INBOX with an AI-cache entry opens the database when the filter config cannot load")
     @MainActor
     func boundaryPutBackNeedsNoFilterConfig() async throws {
@@ -279,11 +280,13 @@ struct IMAPRetiredMovePutBackTests {
             server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
         } _: { w in
             let seeded = try w.seeded()
+            try await Self.seedInboxAICache(w, seeded)
             let tap = MoveRefusalTap(watching: [seeded.id])
             defer { tap.stop() }
             await AccountManager.shared.move([seeded], to: "Archive")
             try await w.drain()
             #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the server refused the move")
+            #expect(try w.seeded().summaryBlurb == "cached summary", "its Inbox AI fields are back")
             let back = try w.heldTarget()
             #expect(back.count == 1 && back.first?.folderPath == "INBOX" && back.first?.observedUidValidity == W.epoch,
                     "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)/\(String(describing: $0.observedUidValidity))" })")
@@ -291,6 +294,36 @@ struct IMAPRetiredMovePutBackTests {
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("refused")
             try await Self.expectActionable(w, "refused")
+        }
+    }
+
+    /// The Inbox AI-cache entry of `seeded`'s email, holding a summary.
+    static func seedInboxAICache(_ w: W.World, _ seeded: MessageHeader) async throws {
+        let cacheKey = try #require(MessageAICache.cacheKey(
+            accountId: w.accountId, folderPath: "INBOX", rfc822MessageId: seeded.rfc822MessageId))
+        try await w.pool.write { db in
+            var cache = MessageAICache(key: cacheKey, rfc822MessageId: seeded.rfc822MessageId ?? "")
+            cache.summaryBlurb = "cached summary"
+            try cache.insert(db)
+        }
+    }
+
+    @Test("Moving an email back to INBOX while its move out was never sent cancels that move and refills its Inbox AI fields from the cache")
+    @MainActor
+    func gestureMoveBackRefillsInboxAI() async throws {
+        try await W.withWorld("putback-gesture-back", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { w in
+            try await Self.seedInboxAICache(w, try w.seeded())
+            try await Self.admitMoveWithoutDraining(w)
+            let moved = try w.seeded()
+            #expect(moved.folderPath == "Archive" && moved.summaryBlurb == nil, "setup: the move left INBOX, with no Inbox AI fields")
+            await AccountManager.shared.move([moved], to: "INBOX")
+            let ops = try await w.pool.read { db in try PendingOperation.fetchCount(db) }
+            #expect(ops == 0, "the move back cancelled the queued move")
+            let back = try w.seeded()
+            #expect(back.folderPath == "INBOX" && back.isInInbox, "back in INBOX")
+            #expect(back.summaryBlurb == "cached summary", "its Inbox AI fields are back")
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
         }
     }
 
