@@ -186,7 +186,7 @@ struct BackfillInsertFailureTests {
         #expect(try world.row().backfillComplete, "the walk never got past the stuck row's chunk")
         let missing = Set(Self.serverUIDs).subtracting(try world.local())
         #expect(missing.isEmpty, "the walk never loaded UIDs \(missing.sorted())")
-        let held = try pool.read { db in
+        let held = try await pool.read { db in
             try MessageHeader
                 .filter(Column("accountId") == accountId && Column("rfc822MessageId") == "<insert-failure-\(stuckUID)@example.com>")
                 .fetchAll(db)
