@@ -142,6 +142,111 @@ struct BackfillInsertFailureTests {
         }
     }
 
+    // MARK: - A row an earlier build left stuck
+
+    /// **A stuck row below the walk's cursor never stops the walk (ios#1931,
+    /// IOS-MOVE-002).** An earlier build that retired a move without a
+    /// provider result left the row in the destination under its SOURCE key.
+    /// The walk's existence check reads by folder, so it misses that row,
+    /// fetches the UID, and the insert of the same key used to fail and roll
+    /// back the whole chunk on every call: the range stayed failed, the
+    /// cursor never moved and the older mail of that folder never loaded. The
+    /// invariant: every message the server holds in the folder ends up held
+    /// there once, and the walk completes.
+    @Test("A row an earlier build left stuck below the cursor: the walk completes and every message is held once, in its folder")
+    func stuckRowBelowTheCursorDoesNotStopTheWalk() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+
+        let world = try await Self.makeWorld(
+            accountId: "insert-stuck-row", path: "Receipts", role: .custom, cursor: Self.resumedCursor, pool: pool)
+        defer { Self.tearDown(world) }
+        let accountId = world.account.id
+        let stuckUID = Self.failingUID
+        try await pool.write { db in
+            var archive = Folder(name: "Archive", path: "Archive", role: .archive, accountId: accountId)
+            archive.isFavorite = false
+            try archive.insert(db)
+            // The Receipts key, in Archive, with no numbering and no queued
+            // operation: what the retirement left behind.
+            var stuck = MessageHeader(
+                messageId: "\(stuckUID)", subject: "insert failure \(stuckUID)", from: "Test Sender",
+                fromAddress: "sender@example.com", to: "recipient@example.com", date: Date(), snippet: "stuck",
+                folderId: "\(accountId):Archive", accountId: accountId, folderPath: "Archive", isInInbox: false)
+            stuck.id = MessageIdentity.headerId(accountId: accountId, folderPath: "Receipts", messageId: "\(stuckUID)")
+            stuck.rfc822MessageId = "<insert-failure-\(stuckUID)@example.com>"
+            try stuck.insert(db)
+        }
+
+        for _ in 0..<Self.convergenceCalls {
+            if try world.row().backfillComplete { break }
+            _ = await world.engine.runBackfill(account: world.account, deadline: F.deadline())
+        }
+        #expect(try world.row().backfillComplete, "the walk never got past the stuck row's chunk")
+        let missing = Set(Self.serverUIDs).subtracting(try world.local())
+        #expect(missing.isEmpty, "the walk never loaded UIDs \(missing.sorted())")
+        let held = try await pool.read { db in
+            try MessageHeader
+                .filter(Column("accountId") == accountId && Column("subject") == "insert failure \(stuckUID)")
+                .fetchAll(db)
+        }
+        #expect(held.count == 1, "held \(held.count) times")
+        #expect(held.first?.folderPath == "Receipts", "held in \(held.first?.folderPath ?? "nowhere"), not where the server holds it")
+    }
+
+    /// **A stuck row whose key now names ANOTHER message gives way whole.** The
+    /// walk can meet the stuck key on a different message (the source was
+    /// renumbered since, so the walk walks the folder again). Replacing only
+    /// the header would leave the old message's body under the key, shown for
+    /// the new message, and its chat pill opening the new one. The invariant:
+    /// the key holds the server's message, nothing of the old one is reachable
+    /// through it, and its pill no longer names the key.
+    @Test("A stuck row whose key now names another message: the walk's row is the server's, the old body is gone and its chat pill is retired")
+    func stuckRowNamingAnotherMessageGivesWayWhole() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+
+        let world = try await Self.makeWorld(
+            accountId: "insert-stuck-other", path: "Receipts", role: .custom, cursor: Self.resumedCursor, pool: pool)
+        defer { Self.tearDown(world) }
+        let accountId = world.account.id
+        let stuckUID = Self.failingUID
+        let stuckId = MessageIdentity.headerId(accountId: accountId, folderPath: "Receipts", messageId: "\(stuckUID)")
+        let pill = 9201
+        try await pool.write { db in
+            var archive = Folder(name: "Archive", path: "Archive", role: .archive, accountId: accountId)
+            archive.isFavorite = false
+            try archive.insert(db)
+            var stuck = MessageHeader(
+                messageId: "\(stuckUID)", subject: "the old message", from: "Test Sender",
+                fromAddress: "sender@example.com", to: "recipient@example.com", date: Date(), snippet: "stuck",
+                folderId: "\(accountId):Archive", accountId: accountId, folderPath: "Archive", isInInbox: false)
+            stuck.id = stuckId
+            stuck.rfc822MessageId = "<the-old-message@example.com>"
+            try stuck.insert(db)
+            try MessageBody(contentKey: ContentKey(rawValue: stuckId), htmlContent: "the old message's body").insert(db)
+            try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (?, ?)", arguments: [pill, stuckId])
+        }
+
+        for _ in 0..<Self.convergenceCalls {
+            if try world.row().backfillComplete { break }
+            _ = await world.engine.runBackfill(account: world.account, deadline: F.deadline())
+        }
+        #expect(try world.row().backfillComplete, "the walk never got past the stuck row's chunk")
+        let (row, body, mapped) = try await pool.read { db in
+            (try MessageHeader.fetchOne(db, key: stuckId),
+             try MessageBody.fetchOne(db, key: ContentKey(rawValue: stuckId)),
+             try String.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = ?", arguments: [pill]))
+        }
+        #expect(row?.folderPath == "Receipts", "held in \(row?.folderPath ?? "nowhere"), not where the server holds it")
+        #expect(row?.rfc822MessageId?.contains("insert-failure-\(stuckUID)@example.com") == true,
+                "the key holds the server's message: \(String(describing: row?.rfc822MessageId))")
+        #expect(body?.htmlContent != "the old message's body", "the old message's body is still under the key")
+        #expect(mapped != stuckId && (mapped?.hasPrefix(ChatIdTranslator.retiredRealIdPrefix) ?? false),
+                "the old message's chat pill still names the key: \(String(describing: mapped))")
+        #expect(world.server.wrongMessageViolations().isEmpty)
+    }
+
     // MARK: - The IMAP UID walk
 
     @Test("A failed write chunk on the IMAP walk keeps the walk's cursor above it, and the next call loads the messages")

@@ -254,6 +254,27 @@ extension SyncEngine {
                         // uses to drop stored UIDs before its FETCH.
                         let existingIds = try MessageHeader.existingMessageIds(
                             db, folderId: folderId, among: chunk.map(\.messageId))
+                        // THE STUCK-ROW REPLACE below the listing's window
+                        // (ios#1931, as the listing's in `runSyncMessages`). A
+                        // row holding one of these keys in ANOTHER folder, left
+                        // there by a move an earlier build retired without a
+                        // provider result, is missed by the check above (it reads
+                        // this folder only), and inserting the key again would
+                        // hit the primary key and roll the whole chunk back on
+                        // every pass. Only premised (UID-epoch) loads, the IMAP
+                        // walk and catch-up: the premise-less overload serves the
+                        // Gmail/Exchange walks, which this change leaves as they
+                        // were (their listing reclaims a stuck row only inside
+                        // its window).
+                        let stuckById: [String: MessageHeader] = epochPremise == nil ? [:] : try Dictionary(
+                            MessageHeader
+                                .filter(keys: chunk.map {
+                                    MessageIdentity.headerId(accountId: accountId, folderPath: folderPath, messageId: $0.messageId)
+                                })
+                                .filter(Column("folderId") != folderId)
+                                .fetchAll(db)
+                                .map { ($0.id, $0) },
+                            uniquingKeysWith: { first, _ in first })
 
                         var fts: [FTSHeaderRecord] = []
                         // The inserted rows' In-Reply-To and Message-ID, for
@@ -308,6 +329,15 @@ extension SyncEngine {
                                     recentlyCompleted: catchUpShield.recentlyCompleted) { continue }
                             }
                             guard insertedIds.insert(info.messageId).inserted else { continue }
+                            if let stuck = stuckById[MessageIdentity.headerId(
+                                accountId: accountId, folderPath: folderPath, messageId: info.messageId)] {
+                                // A pending archive, delete or move of this address
+                                // was skipped above (`snapshot` holds this folder's,
+                                // and the stuck row shares this message id). Its
+                                // FTS entry is overwritten by the row inserted
+                                // below, which owns the same id.
+                                try SyncEngine.replaceStuckRow(stuck, db: db)
+                            }
 
                             var header = MessageHeader(
                                 messageId: info.messageId,
