@@ -53,8 +53,8 @@ extension PrivacyRequestFilter {
         /// An excerpt its producer cut from one of `sources` and marked with `marks`, aligned as `alignedExcerpt`
         /// aligns it; `withheld` is sent in its place when it is withheld. An excerpt of stored AI text has `values`,
         /// the text's entries: aligned, it is sent as an encoded text with them, so its ids are carried; withheld, it is
-        /// the plain note. The sources stay plain: each token in them is a protected range either way, so no id is sent
-        /// half cut.
+        /// the plain note. Its sources are read with the same entries: each token in them is a protected range, so no id
+        /// is sent half cut.
         case excerpt(String, sources: [String], marks: ExcerptMarks, withheld: String, values: PrivacyValues = .empty)
         /// Stored AI text read back with its entries, sent whole as an encoded text is: its region of the assembled
         /// text vouches for its own tokens.
@@ -104,14 +104,18 @@ extension PrivacyRequestFilter {
             case .pieces(let pieces): return [PieceGroup(pieces: pieces, read: true)]
             }
         }
-        // The sources: every read cut's text and excerpt's sources. The other texts: everything else the call sends.
+        // The sources: every read cut's text and excerpt's sources, an excerpt of stored AI text's with its entries
+        // (`sourceRegions`, by position). The other texts: everything else the call sends, a stored text part or text
+        // piece (`stored`) apart, so the cuts know its values by its entries, not only by its cues.
         var sources: [String] = []
+        var sourceRegions: [[PrivacyEncodedText.Region]] = []
         var others: [String] = []
+        var stored: [PrivacyEncodedText] = []
         var replacements: [String] = []
         for part in parts {
             switch part {
             case .text(let text): others.append(text)
-            case .encoded(let encoded): others.append(encoded.text)
+            case .encoded(let encoded): stored.append(encoded)
             case .json(let tree, let structural): others += PrivacyJSONValues.strings(in: tree, structural: structural)
             case .pieces: break
             }
@@ -120,10 +124,13 @@ extension PrivacyRequestFilter {
             for piece in group.pieces {
                 switch piece {
                 case .text(let text): others.append(text)
-                case .encoded(let encoded): others.append(encoded.text)
-                case .cut(let text, _, _, _): sources.append(text)
-                case .excerpt(_, let excerptSources, _, let replacement, _):
+                case .encoded(let encoded): stored.append(encoded)
+                case .cut(let text, _, _, _):
+                    sources.append(text)
+                    sourceRegions.append([])
+                case .excerpt(_, let excerptSources, _, let replacement, let values):
                     sources += excerptSources
+                    sourceRegions += excerptSources.map { PrivacyEncodedText(text: $0, values: values).regions }
                     replacements.append(replacement)
                 }
             }
@@ -157,9 +164,13 @@ extension PrivacyRequestFilter {
                 }.joined()
             }
         let uncutScanned = scanned(uncut)
-        let preparedSources = prepare(texts: sources,
-                                      scanned: callerScanned + scanned(others + replacements) + uncutScanned)
-        // The sources were read once as texts; the final filter takes those detections as its scan-only ones.
+        // The stored texts are prepared after the sources, so `protectedRanges` carries their entries (each value searched
+        // for like a detection's) and the sources keep their indices.
+        let preparedSources = prepare(texts: sources + stored.map(\.text),
+                                      scanned: callerScanned + scanned(others + replacements) + uncutScanned,
+                                      regions: sourceRegions + stored.map(\.regions))
+        // The sources and stored texts were read once as texts; the final filter takes those detections as its
+        // scan-only ones.
         let sourceScanned = Self.scanOnly(Array(preparedSources.detections.joined()), config: config)
         let (assembled, cuts, withheld, filtered) = try context.transaction { map in
             let protected = try protectedRanges(preparedSources, map: map, key: context.key)
