@@ -35,6 +35,20 @@ struct RowSenderDisplayTests {
         #expect(Self.count("Text(message.from)", in: text) == 0)
     }
 
+    @Test("The list row's sender line goes through the shared display")
+    func listRowUsesSharedDisplay() throws {
+        let text = try Self.source("TabMail/Views/Inbox/MessageRowView.swift")
+        #expect(Self.count("return Self.senderDisplay(from: message.from, to: message.to, showsRecipient: showsRecipientInsteadOfSender)", in: text) == 1)
+        #expect(Self.count("Text(senderDisplay)", in: text) == 1)
+    }
+
+    @Test("Drafts and Sent, as a folder or across accounts, are the user-authored folders; nothing else is")
+    func userAuthoredFoldersAreDraftsAndSent() throws {
+        let text = try Self.source("TabMail/Views/Inbox/InboxView.swift")
+        let predicate = "private var isUserAuthoredFolder: Bool { switch selection { case .unified(let role): return role == .drafts || role == .sent case .folder(let f): return f.role == .drafts || f.role == .sent default: return false } }"
+        #expect(Self.count(predicate, in: text) == 1)
+    }
+
     @Test("The inbox gives the list rows and the Triage rows the same user-authored-folder flag")
     func bothRowsGetTheFolderFlag() throws {
         let text = try Self.source("TabMail/Views/Inbox/InboxView.swift")
