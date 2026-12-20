@@ -102,7 +102,7 @@ struct PrivacyToolLoopTests {
     }
 
     static func client(_ http: FakeHTTP.Scenario) -> BackendClient {
-        BackendClient(llmSession: http.session, isAIOff: { false })
+        BackendClient(llmSession: http.session, isAIOff: { false }, limits: AIRequestLimits())
     }
 
     static func sessionLoop(_ session: PrivacySessionContext? = nil) throws -> PrivacyToolLoop {

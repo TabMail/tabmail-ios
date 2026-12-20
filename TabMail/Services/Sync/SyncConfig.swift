@@ -252,6 +252,8 @@ enum SyncConfig {
     /// Background AI processing tasks have no concurrency limit — the semaphore ensures
     /// exactly this many HTTP calls are in flight at any time.
     static let maxConcurrentLLMCalls = 32
+    /// How long every AI request waits after a 429 that names no `Retry-After` (`AIRequestLimits`, ios#1969).
+    static let llmRateLimitFallbackSeconds: TimeInterval = 5
     /// Backfill fetch+insert chunk — IMAP/Gmail backfill processes this many at a time.
     /// Used as default; overridden by BackfillProfile at runtime.
     static let backfillChunkSize = 500

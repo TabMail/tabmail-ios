@@ -86,7 +86,8 @@ struct AISettingAppliesToEveryRequestTests {
     }
 
     private func makeService(_ http: FakeHTTP.Scenario, _ setting: AISettingSwitch) -> AIService {
-        AIService(backendClient: BackendClient(llmSession: http.session, isAIOff: { setting.isOff }))
+        // Its own request limits: a 429 here must not hold other suites' requests (`AIRequestLimits`).
+        AIService(backendClient: BackendClient(llmSession: http.session, isAIOff: { setting.isOff }, limits: AIRequestLimits()))
     }
 
     // MARK: - Every way a request is sent
@@ -114,7 +115,7 @@ struct AISettingAppliesToEveryRequestTests {
         http.register(path: "/completions/chat", method: "POST", response: Self.answer)
         http.register(path: DictationConfig.transcribePath, method: "POST", response: .json(raw: #"{"text":"hello"}"#))
         let setting = AISettingSwitch()
-        let client = BackendClient(llmSession: http.session, isAIOff: { setting.isOff })
+        let client = BackendClient(llmSession: http.session, isAIOff: { setting.isOff }, limits: AIRequestLimits())
 
         setting.turnOff()
         await #expect(throws: AIOffError.self) { try await send(kind, client) }
@@ -248,7 +249,7 @@ struct AISettingAppliesToEveryRequestTests {
             enabledAnswered.next() == 1 ? Self.toolRound(tool.name) : Self.answer
         }
         let on = AISettingSwitch()
-        let answered = try await BackendClient(llmSession: enabled.session, isAIOff: { on.isOff })
+        let answered = try await BackendClient(llmSession: enabled.session, isAIOff: { on.isOff }, limits: AIRequestLimits())
             .sendCompletionsWithToolsDirect(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single()))
         #expect(answered.assistant == Self.answerText)
         #expect(tool.runs == 1)
@@ -266,7 +267,7 @@ struct AISettingAppliesToEveryRequestTests {
             setting.turnOff()
             return Self.toolRound(tool.name)
         }
-        let client = BackendClient(llmSession: http.session, isAIOff: { setting.isOff })
+        let client = BackendClient(llmSession: http.session, isAIOff: { setting.isOff }, limits: AIRequestLimits())
         await #expect(throws: AIOffError.self) { try await client.sendCompletionsWithToolsDirect(Self.request, privacy: try PrivacyToolLoop(.text, scope: .single())) }
         #expect(tool.runs == 2, "the requested tool ran exactly once more")
         #expect(http.recordedCalls().count == 1, "no continuation request")
@@ -433,7 +434,7 @@ struct AISettingAppliesToEveryRequestTests {
         http.register(path: "/completions/chat", method: "POST", response: Self.chatOrEditAnswer)
         http.register(path: DictationConfig.warmUpPath, response: .status(200))
         // The default reading of the setting: no injected switch.
-        let client = BackendClient(llmSession: http.session)
+        let client = BackendClient(llmSession: http.session, limits: AIRequestLimits())
         let service = AIService(backendClient: client)
 
         try await withTestDatabase { _ in
@@ -494,8 +495,9 @@ struct AISettingAppliesToEveryRequestTests {
         )?.shown
     }
 
-    @Test("a reply rate limited when AI is turned off is not tried again, and ends as with AI off at the start")
-    func aRateLimitedReplyIsNotTriedAgain() async throws {
+    @Test("a reply rate limited when AI is turned off is not tried again, and ends as with AI off at the start",
+          arguments: [false, true])
+    func aRateLimitedReplyIsNotTriedAgain(queueJob: Bool) async throws {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
         let setting = AISettingSwitch()
@@ -512,7 +514,8 @@ struct AISettingAppliesToEveryRequestTests {
 
         try await withRealSetting(aiOff: false) {
             // After the back-off, the retry is not sent: no reply, as the entry check returns.
-            let refused = try await reply(service)
+            // An AI queue job's reply ends at its first 429 (`AIRequestLimits.queueJob`), and ends as AI off.
+            let refused = try await AIRequestLimits.$queueJob.withValue(queueJob) { try await reply(service) }
             #expect(refused == nil)
             #expect(http.recordedCalls().count == 1)
 
@@ -663,7 +666,7 @@ struct AISettingAppliesToEveryRequestTests {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
         http.register(path: "/completions/chat", method: "POST", response: Self.answer)
-        let client = BackendClient(llmSession: http.session)
+        let client = BackendClient(llmSession: http.session, limits: AIRequestLimits())
         let transport: BackendNSEClient.Transport = { try await http.session.data(for: $0) }
 
         await withRealSetting(aiOff: true) {

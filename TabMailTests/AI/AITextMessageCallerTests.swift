@@ -310,6 +310,58 @@ struct AITextMessageCallerTests {
         }
     }
 
+    /// A queue job's requests are the queue's own, whatever started the launch (ios#1969): run from a
+    /// task no job marked, as a launch from opening a message is, the whole reply job (its task group,
+    /// the reply service and the tool loop, with no detached hop) still waits out another request's
+    /// rate limit before it sends.
+    @Test("A whole queue job started from outside the queue still waits out the backend's rate limit")
+    func queueJobFromOutsideWaitsOutTheRateLimit() async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture(summarized: true, messageId: UUID().uuidString)
+            let http = FakeHTTP.Scenario()
+            let key = ContentKey(rawValue: fixture.header.id)
+            defer {
+                http.close(); fixture.close()
+                Task { try? await SearchIndex.shared.removeMessages(contentKeys: [key]) }
+            }
+            var local = fixture.header
+            local.headerComplete = true
+            local.bodyComplete = true
+            let seeded = local
+            try await fixture.pool.write { try seeded.update($0) }
+            try await SearchIndex.shared.removeMessages(contentKeys: [key])
+            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+                contentKey: key, headerId: seeded.id, messageId: seeded.messageId, subject: seeded.subject,
+                from: "\(seeded.from) <\(seeded.fromAddress)>", to: seeded.to,
+                dateMs: Int64(seeded.date.timeIntervalSince1970 * 1000))])
+            try await SearchIndex.shared.updateBody(contentKey: key, body: "Can you send the budget?")
+
+            let start = Date()
+            let firstSentAfter = Mutex<TimeInterval?>(nil)
+            http.register(path: "/completions/chat", method: "POST") { _ in
+                firstSentAfter.withLock { if $0 == nil { $0 = Date().timeIntervalSince(start) } }
+                let assistant = #"{"subject":"Re: Plans","body":"Waited reply","text_message":"Waited text"}"#
+                let final = (try? JSONSerialization.data(withJSONObject: ["assistant": assistant])) ?? Data()
+                return .bytes(Data(("event: final\ndata: " + String(decoding: final, as: UTF8.self) + "\n\n").utf8),
+                              contentType: "text/event-stream")
+            }
+            let limits = AIRequestLimits()
+            limits.noteRateLimited(retryAfter: 3)
+            let service = AIService(
+                backendClient: BackendClient(llmSession: http.session, isAIOff: { false }, limits: limits), peerProbe: { _ in nil })
+            let queue = ActiveAIQueue()
+            await queue.setDispatchSuppressedForTesting(true)
+            let job = ActiveAIQueue.AIJob(headerId: seeded.id, accountId: "acc1", jobType: .reply, windowExempt: true)
+            #expect(!AIRequestLimits.queueJob, "control: the test's own task is not a queue job")
+
+            await queue.executeWholeJobForTesting(job, aiService: service)
+
+            let waited = try #require(firstSentAfter.withLock { $0 }, "control: the job asked for its reply")
+            #expect(waited >= 2.9, "the job sent \(waited)s into a 3 s rate limit")
+            #expect(try fixture.row()?.cachedReply == "Waited reply")
+        }
+    }
+
     /// The backend sends an empty reply when its retries are exhausted. That is a failure, not a
     /// filtered reply: the email stays without a reply and is picked up again, and the next answer
     /// is stored with its text message.
