@@ -2155,8 +2155,10 @@ struct IMAPProviderPoolInvariantTests {
         defer { awaitDisconnect(provider) }
 
         await provider.startIdle { _, _ in }
-        let idling = await waitUntil { server.recordedCommands().contains { $0.hasPrefix("IDLE") } }
-        #expect(idling, "setup: the IDLE command never reached the wire")
+        // The session itself in IDLE, not only its command logged: ending it
+        // before the server marks it idling would end nothing (ios#1368).
+        let idling = await waitUntil { server.idlingSessionCount() == 1 }
+        #expect(idling, "setup: no session reached IDLE")
         guard idling, let original = await provider.currentIdleServerForTesting() else {
             await provider.stopIdle()
             return
@@ -2263,8 +2265,7 @@ struct IMAPProviderPoolInvariantTests {
         // listened-to IDLE session.
         let settled = await waitUntilAsync(timeoutSeconds: 10) {
             guard let current = await provider.currentIdleServerForTesting() else { return false }
-            return current !== cancelled
-                && server.recordedCommands().filter { $0.hasPrefix("IDLE") }.count >= 1
+            return current !== cancelled && server.idlingSessionCount() >= 1
         }
         #expect(settled, "IDLE was not running on a connection after the quick stop and restart")
         await provider.setIdleLaunchPlantRaceTestHookForTesting(nil)
