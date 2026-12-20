@@ -15,8 +15,9 @@ import Testing
 /// The first upload runs the production push (`DraftStore.pushDraftToServer`)
 /// against `MockEmailProvider`, which moves the Drafts entry to the server key.
 /// Every header in the Drafts folder is counted, native and placeholder alike.
-/// IMAP and demo name the moved entry by the row's server id; Gmail does not
-/// and is tracked separately.
+/// IMAP and demo name the moved entry by the row's server id; Gmail by the
+/// copy's message id (`Draft.serverDraftMessageId`), while the row's server id
+/// is the draft resource id (ios#1094).
 ///
 /// `.serialized` + `.processGlobalState`: rebinds `AppDatabase.shared` and uses
 /// `PendingSendService.shared`. example.com addresses only; every instant
@@ -25,41 +26,74 @@ import Testing
 @MainActor
 struct UploadedDraftSingleEntryTests {
     enum Kind: String, CaseIterable, Sendable {
-        case imap, demo
+        case imap, demo, gmail
 
-        var runtimeKind: DraftRuntimeIdentityKind { self == .imap ? .imap : .demo }
+        var runtimeKind: DraftRuntimeIdentityKind {
+            switch self {
+            case .imap: .imap
+            case .demo: .demo
+            case .gmail: .gmail
+            }
+        }
 
         func accountId() -> String {
-            self == .demo ? DemoSeed.demoAccountId : "uploaded-imap-\(UUID().uuidString)"
+            self == .demo ? DemoSeed.demoAccountId : "uploaded-\(rawValue)-\(UUID().uuidString)"
         }
+
+        /// The Gmail draft resource: kept by every upload of the draft, and the
+        /// id of no Drafts entry.
+        static let gmailResourceId = "gmail-draft-r4242"
 
         var created: DraftCreatedAddress {
             switch self {
             case .imap: .imap(folder: UploadedDraftSingleEntryTests.draftsPath,
                               uidValidity: UploadedDraftSingleEntryTests.imapEpoch, uid: 4242)
             case .demo: .demo(localId: "demo-draft-4242")
+            case .gmail: .gmail(resourceId: Self.gmailResourceId, containedMessageId: "gmail-message-4242")
             }
         }
 
-        var serverId: String { self == .imap ? "4242" : "demo-draft-4242" }
+        /// The id the server copy's Drafts entry is keyed by.
+        var serverId: String {
+            switch self {
+            case .imap: "4242"
+            case .demo: "demo-draft-4242"
+            case .gmail: "gmail-message-4242"
+            }
+        }
+
+        /// The row's `serverDraftId` after the first upload.
+        var serverDraftId: String { self == .gmail ? Self.gmailResourceId : serverId }
 
         /// The address a replacement upload returns: the old copy is deleted and
-        /// the new one appended under a different id.
+        /// the new one appended under a different id. A Gmail update keeps the
+        /// draft resource and returns its new copy's message id.
         var replacement: DraftCreatedAddress {
             switch self {
             case .imap: .imap(folder: UploadedDraftSingleEntryTests.draftsPath,
                               uidValidity: UploadedDraftSingleEntryTests.imapEpoch, uid: 4343)
             case .demo: .demo(localId: "demo-draft-4343")
+            case .gmail: .gmail(resourceId: Self.gmailResourceId, containedMessageId: "gmail-message-4343")
             }
         }
 
-        var replacementServerId: String { self == .imap ? "4343" : "demo-draft-4343" }
+        var replacementServerId: String {
+            switch self {
+            case .imap: "4343"
+            case .demo: "demo-draft-4343"
+            case .gmail: "gmail-message-4343"
+            }
+        }
+
+        /// The row's `serverDraftId` after the replacement upload.
+        var replacementServerDraftId: String { self == .gmail ? Self.gmailResourceId : replacementServerId }
 
         var identity: DraftDeleteIdentity {
             switch self {
             case .imap: .imap(folder: UploadedDraftSingleEntryTests.draftsPath,
                               uidValidity: UploadedDraftSingleEntryTests.imapEpoch, uid: 4242)
             case .demo: .demo(localId: "demo-draft-4242")
+            case .gmail: .gmail(resourceId: Self.gmailResourceId)
             }
         }
     }
@@ -169,7 +203,7 @@ struct UploadedDraftSingleEntryTests {
         let entries = try await allDraftsEntries(fixture)
         try #require(entries.map(\.0.id) == [serverHeaderId],
                      "precondition: the upload left \(entries.map(\.0.id))")
-        #expect(try await row(fixture, draftId).serverDraftId == fixture.kind.serverId)
+        #expect(try await row(fixture, draftId).serverDraftId == fixture.kind.serverDraftId)
         return (draftId, cursor, serverHeaderId)
     }
 
@@ -205,7 +239,7 @@ struct UploadedDraftSingleEntryTests {
         }
         #expect(entries[0].0.snippet.contains(words))
         #expect(entries[0].1?.htmlContent?.contains(words) == true)
-        #expect(try await row(fixture, draftId).serverDraftId == fixture.kind.serverId)
+        #expect(try await row(fixture, draftId).serverDraftId == fixture.kind.serverDraftId)
 
         #expect(try await push(fixture, draftId: draftId, mock: mock) == .completed)
         let payloads = await mock.savedDraftPayloads
@@ -225,7 +259,7 @@ struct UploadedDraftSingleEntryTests {
             accountId: fixture.accountId, folderPath: Self.draftsPath,
             messageId: fixture.kind.replacementServerId)
         let draft = try await row(fixture, draftId)
-        #expect(draft.serverDraftId == fixture.kind.replacementServerId)
+        #expect(draft.serverDraftId == fixture.kind.replacementServerDraftId)
         let entries = try await allDraftsEntries(fixture)
         #expect(entries.count == 1, "Drafts shows \(entries.count) entries: \(entries.map(\.0.id))")
         guard entries.count == 1 else { return }
@@ -527,6 +561,42 @@ struct UploadedDraftSingleEntryTests {
         #expect(own.count == 1, "the draft's own entry: \(own.map(\.0.id))")
         guard own.count == 1 else { return }
         #expect(own[0].1?.htmlContent?.contains(edited) == true)
+    }
+
+    @Test("Saving a Gmail draft adopted from another app keeps its one Drafts entry")
+    func savedAdoptedGmailDraftKeepsOneEntry() async throws {
+        let fixture = try makeFixture(.gmail)
+        defer { finish(fixture) }
+        let messageId = Kind.gmail.serverId
+        var listed = MessageHeader(
+            messageId: messageId, subject: "Quarterly plan", from: "sender@example.com",
+            fromAddress: "sender@example.com", to: "recipient@example.com", date: Date(), snippet: "",
+            folderId: fixture.draftsFolderId, accountId: fixture.accountId, folderPath: Self.draftsPath,
+            isInInbox: false)
+        listed.rfc822MessageId = "adopted-\(UUID().uuidString)@example.com"
+        let header = listed
+        let adopted = try await fixture.pool.write { db -> String? in
+            try header.insert(db)
+            return try ExternalDraftAdoption.insertAdoptedDraft(
+                db: db, header: header,
+                address: .gmail(resourceId: Kind.gmailResourceId, containedMessageId: messageId),
+                runtimeKind: .gmail,
+                content: .init(subject: "Quarterly plan", to: "recipient@example.com", cc: "", bcc: "",
+                               body: "Written in another app.", attachmentsDirName: nil, attachmentCount: 0))
+        }
+        let draftId = try #require(adopted, "precondition: the listed copy was adopted")
+        let edited = "Edited after opening it in TabMail."
+
+        let loaded = try await row(fixture, draftId)
+        let observed = loaded.instanceEpoch.flatMap { $0.isEmpty ? nil : $0 }
+        let cursor = ComposeGenerationCursor(
+            newEpoch: observed ?? UUID().uuidString, initialExpectedPredecessor: observed)
+        try await write(fixture, draftId: draftId, body: edited, cursor: cursor)
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId))
+
+        let entries = try await allDraftsEntries(fixture)
+        #expect(entries.map(\.0.id) == [header.id], "Drafts shows \(entries.map(\.0.id))")
+        #expect(entries.first?.0.snippet.contains(edited) == true)
     }
 
     @Test("An offline edit-save of an uploaded draft keeps one Drafts entry with the new words", arguments: Kind.allCases)

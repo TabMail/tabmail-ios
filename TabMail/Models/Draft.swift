@@ -71,6 +71,12 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
     var pushAttemptVersion: Int = 0
     /// Mailbox component of the strong IMAP draft address.
     var serverDraftFolderPath: String? = nil
+    /// v122: the message id of the Gmail draft's current copy, the id its Drafts
+    /// entry is keyed by (`serverDraftId` holds the draft resource id, which names
+    /// no entry). Written with `serverDraftId` when an upload completes and nil
+    /// for every other provider, so a later save finds the entry to update
+    /// instead of adding a second one (ios#1094).
+    var serverDraftMessageId: String? = nil
     /// v104: the reply was opened as Reply All (#915). Shares the `reply:` key
     /// with a plain reply; only the mark recorded on the original differs.
     /// Restored on every reopen, like `isForward`, so a resend keeps its mode.

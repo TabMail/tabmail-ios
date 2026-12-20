@@ -288,8 +288,9 @@ enum ExternalDraftAdoption {
             draft.serverDraftId = uid
             draft.serverDraftFolderPath = folderPath
             draft.serverDraftUidValidity = uidValidity
-        case .gmail(let resourceId, _):
+        case .gmail(let resourceId, let containedMessageId):
             draft.serverDraftId = resourceId
+            draft.serverDraftMessageId = containedMessageId
         case .outlook(let graphId):
             draft.serverDraftId = graphId
         case .placeholder, .demo:
@@ -351,6 +352,7 @@ enum ExternalDraftAdoption {
               draft.serverPushStatus == decided.serverPushStatus,
               draft.serverDraftId == decided.serverDraftId,
               draft.serverDraftFolderPath == decided.serverDraftFolderPath,
+              draft.serverDraftMessageId == decided.serverDraftMessageId,
               draft.serverDraftUidValidity == decided.serverDraftUidValidity else {
             return .unchanged
         }

@@ -2663,10 +2663,9 @@ extension AccountManager {
         // A draft already uploaded has its Drafts entry under the server copy's
         // own key once the push completes (`DraftStore.applyPushCompletion`), the
         // exact provider-native header id `queueDraftDelete` also derives from
-        // `serverDraftId`. Update that entry rather than adding a placeholder
-        // beside it. Where the row's id does not name the moved entry (Gmail, whose
-        // entry is keyed by the contained message id), nothing matches and the
-        // placeholder is used as before. The stored address is reused only when
+        // `serverDraftId` (on Gmail, from `serverDraftMessageId`, the copy's
+        // message id that keys its entry). Update that entry rather than adding a
+        // placeholder beside it. The stored address is reused only when
         // it is proved to name this folder's copy (mailbox and UIDVALIDITY on
         // IMAP); otherwise the draft's own placeholder is used and any header
         // under that UID, which may now be another message, is left untouched.
@@ -2783,7 +2782,10 @@ extension AccountManager {
         guard let serverId = draft.serverDraftId, !serverId.isEmpty else { return nil }
         let folder = try Folder.fetchOne(db, key: "\(accountId):\(folderPath)")
         let identity: DraftDeleteIdentity
-        if draft.serverDraftFolderPath != nil || draft.serverDraftUidValidity != nil
+        if let messageId = draft.serverDraftMessageId {
+            // Gmail: the entry is keyed by the copy's message id.
+            identity = .gmailContainedMessage(messageId: messageId)
+        } else if draft.serverDraftFolderPath != nil || draft.serverDraftUidValidity != nil
             || folder?.lastKnownUidValidity != nil {
             guard let addressFolder = draft.serverDraftFolderPath,
                   let epoch = draft.serverDraftUidValidity,

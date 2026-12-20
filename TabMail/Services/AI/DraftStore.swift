@@ -499,11 +499,15 @@ actor DraftStore {
               draft.rfc822MessageId == context.freshRfc else {
             return PushCompletion(applied: false, migration: nil)
         }
+        // The Gmail copy this attempt replaced, whose message id keys its Drafts
+        // entry; read before the arms below overwrite it.
+        let previousGmailMessageId = draft.serverDraftMessageId
 
         switch outcome {
         case .unaddressable:
             // Terminal for this attempt, without persistent lifecycle state.
             draft.serverDraftId = nil
+            draft.serverDraftMessageId = nil
             draft.serverDraftUidValidity = nil
             draft.serverDraftFolderPath = nil
             draft.serverPushStatus = nil
@@ -522,8 +526,11 @@ actor DraftStore {
                 // not Draft mutation authority. If Gmail did not return it for
                 // this exact attempt, let sync create the provider header.
                 realMessageId = containedMessageId
+                // Kept so the next save finds the entry under this id.
+                draft.serverDraftMessageId = containedMessageId
             case (.outlook, .outlook(let graphId)):
                 draft.serverDraftId = graphId
+                draft.serverDraftMessageId = nil
                 draft.serverDraftUidValidity = nil
                 draft.serverDraftFolderPath = nil
                 realMessageId = graphId
@@ -533,6 +540,7 @@ actor DraftStore {
                         "IMAP draft address returned for a different mailbox")
                 }
                 draft.serverDraftId = String(uid)
+                draft.serverDraftMessageId = nil
                 draft.serverDraftUidValidity = uidValidity
                 draft.serverDraftFolderPath = folder
                 realMessageId = String(uid)
@@ -552,6 +560,7 @@ actor DraftStore {
                 }
             case (.demo, .demo(let localId)):
                 draft.serverDraftId = localId
+                draft.serverDraftMessageId = nil
                 draft.serverDraftUidValidity = nil
                 draft.serverDraftFolderPath = nil
                 realMessageId = localId
@@ -578,8 +587,16 @@ actor DraftStore {
                 draftId: context.draftId,
                 instanceEpoch: context.instanceEpoch)
             var oldHeaderId = placeholderHeaderId
+            // A Gmail entry is keyed by its copy's message id, not by the draft
+            // resource id `previousIdentity` names.
+            let previousEntryIdentity: DraftDeleteIdentity?
+            if runtimeKind == .gmail {
+                previousEntryIdentity = previousGmailMessageId.map { .gmailContainedMessage(messageId: $0) }
+            } else {
+                previousEntryIdentity = context.previousIdentity
+            }
             if try MessageHeader.fetchOne(db, key: placeholderHeaderId) == nil,
-               let previous = context.previousIdentity,
+               let previous = previousEntryIdentity,
                let address = try? AccountManager.validatedDraftAddress(
                    previous, accountId: context.accountId, folderPath: draftsFolderPath, db: db) {
                 oldHeaderId = "\(context.accountId):\(draftsFolderPath):\(address.encodedId)"

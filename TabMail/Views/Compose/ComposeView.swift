@@ -4087,6 +4087,7 @@ struct ComposeView: View {
             // typed `.imap(folder, uidValidity, uid)` address, per ADR-IOS-068/D4.)
             ownedDraft.serverDraftUidValidity = draftRecord?.serverDraftUidValidity
             ownedDraft.serverDraftFolderPath = draftRecord?.serverDraftFolderPath
+            ownedDraft.serverDraftMessageId = draftRecord?.serverDraftMessageId
             // T5.8 — the reply-target ADDRESS stamp must be taken from the SAME
             // source that supplied `replyToId` just above, branch for branch. An
             // independent `snapshot.x ?? draftRecord?.x` coalesce could pair the
