@@ -249,7 +249,9 @@ struct ChatThreadLayoutTests {
                 try await Self.waitFor { Self.frame(of: "chatSend", in: controller.view) != nil }
                 try await Task.sleep(for: .milliseconds(300))
                 let labels = HostedAccessibility.labels(in: controller.view)
-                #expect(labels.contains(ChatReplyField.writePlaceholder), "control: signed in, the field invites a message: \(labels.prefix(30))")
+                // VoiceOver reads the empty field's hint as the field's value (its hint label inside is no element).
+                #expect(HostedAccessibility.spokenElements(under: controller.view).contains { $0.accessibilityValue == ChatReplyField.writePlaceholder },
+                        "control: signed in, the field invites a message: \(labels.prefix(30))")
                 #expect(Self.frame(of: ChatAlternativeLink.linkId, in: controller.view) == nil, "no line under an AI Suggestion")
                 #expect(!labels.contains { $0.hasPrefix("alt: ") }, "no \"alt: \" label: \(labels.prefix(30))")
                 let field = try #require(Self.frame(of: ChatThreadView.replyPillId, in: controller.view))
