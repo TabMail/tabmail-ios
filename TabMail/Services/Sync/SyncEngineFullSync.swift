@@ -232,9 +232,13 @@ extension SyncEngine {
     /// pass (see shouldSkipFolderFetch). A skipped folder gets no deletion
     /// reconcile this pass: that runs only on a count this pass's listing proved.
     ///
-    /// - Returns: the paths whose fetch the full sync may skip (MODSEQ-unchanged).
-    nonisolated static func applyFolderList(_ remoteFolders: [FolderInfo], account: Account, db: Database) throws -> Set<String> {
+    /// - Returns: the paths whose fetch the full sync may skip (MODSEQ-unchanged),
+    ///   and the folders the list no longer holds, whose rows it deleted. Their
+    ///   mail is purged by the caller after its pass's reads
+    ///   (`purgeVanishedFolders`, #1067).
+    nonisolated static func applyFolderList(_ remoteFolders: [FolderInfo], account: Account, db: Database) throws -> FolderListApplied {
         var skippable: Set<String> = []
+        var vanished: [VanishedFolder] = []
         let localFolders = try Folder.filter(Column("accountId") == account.id).fetchAll(db)
 
         for info in remoteFolders {
@@ -336,8 +340,12 @@ extension SyncEngine {
             // same path re-adopts those orphans under a BRAND-NEW row whose
             // `lastKnownUidValidity` is nil — old-epoch mail under an unknown epoch.
             // See `Folder.lastKnownUidValidity`'s doc comment for why that is an open
-            // hazard rather than a benign one.
+            // hazard rather than a benign one. Since #1067 the caller purges those
+            // headers after its pass's reads (`purgeVanishedFolders`); only a row a
+            // protection keeps, or one a failed purge leaves, stays orphaned, and the
+            // `recreatedHoldsRows` guard above still covers it.
             try folder.delete(db)
+            vanished.append(VanishedFolder(id: folder.id, path: folder.path, role: folder.role))
             // A re-created path numbers its mail afresh, so a different email can
             // take either end of an address link into or out of this folder, the
             // same reason a UIDVALIDITY reset forgets them (#1139, #1513). A
@@ -381,7 +389,7 @@ extension SyncEngine {
                     .deleteAll(db)
             }
         }
-        return skippable
+        return FolderListApplied(skippable: skippable, vanished: vanished)
     }
 
 
@@ -402,9 +410,10 @@ extension SyncEngine {
         let remoteFolders = try await provider.fetchFullSyncFolders()
         BackgroundSyncLogger.logDebug("[FullSync] \(account.emailAddress) fetchFolders: \(Int((CFAbsoluteTimeGetCurrent() - fs0) * 1000))ms (\(remoteFolders.count) folders)")
         BootProfiler.mark("fullSync[\(acctTag)]: fetchFolders done in \(Int((CFAbsoluteTimeGetCurrent() - fs0) * 1000))ms (\(remoteFolders.count) folders)")
-        let skippablePaths = try await pool.write { db in
+        let folderList = try await pool.write { db in
             try Self.applyFolderList(remoteFolders, account: account, db: db)
         }
+        let skippablePaths = folderList.skippable
 
         if !skippablePaths.isEmpty {
             BootProfiler.mark("fullSync[\(acctTag)]: skipped \(skippablePaths.count) MODSEQ-unchanged folder(s) — no listing, so no count check either")
@@ -593,6 +602,9 @@ extension SyncEngine {
             }
             return (allMigratedIds, listing)
         }.value
+
+        // After the listings, so this pass's new mail is never behind it (#1067).
+        await purgeVanishedFolders(folderList.vanished, accountId: account.id)
 
         // T4.S6 re-drive, in the pass's own task (the turn's holder), after the
         // listing so no reaction delays it. The flag means "re-drive me", and

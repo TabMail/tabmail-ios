@@ -333,11 +333,12 @@ extension SyncEngine {
         var outcome = ChangePassOutcome()
         outcome.fromReader = true
 
+        var vanished: [VanishedFolder] = []
         switch changeSet.folderList {
         case .complete(let folderList):
-            _ = try await dbPool.write { db in
+            vanished = try await dbPool.write { db in
                 try Self.applyFolderList(folderList, account: account, db: db)
-            }
+            }.vanished
         case .updated(let updates):
             // Folders already stored, matched by path: nothing to add or remove.
             try await dbPool.write { db in try Self.applyFolderUpdates(updates, accountId: accountId, db: db) }
@@ -412,6 +413,10 @@ extension SyncEngine {
             BackgroundSyncLogger.logDebug("[Sync] Change apply: +\(newHeaders.count) new messages")
             await ActiveBodyQueue.shared.enqueueBatch(newHeaders)
         }
+        // After this read's new mail is written, counted, indexed and queued for
+        // its body, so it is never behind the purge; before a failed read can
+        // throw, so the folder rows deleted above never leave their mail (#1067).
+        await purgeVanishedFolders(vanished, accountId: accountId)
 
         // The rows the read did get are applied and every bookmark that moved is
         // stored with them. The pass fails only when every folder it read failed
