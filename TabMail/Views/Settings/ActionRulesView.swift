@@ -258,9 +258,13 @@ struct ActionRulesView: View {
         // awake while it runs and this page is frontmost (same pattern as speech;
         // the modifier releases automatically when the page disappears).
         .keepScreenAwake(while: compaction.isRunning)
+        // The form's own frame is already the visible band: it starts below the navigation bar
+        // (and the tutorial's coach card) and ends above the bottom safe area, while its rows
+        // scroll under the bar. Its `safeAreaInsets` repeat those same heights, so adding them
+        // would count the bar twice (measured hosted, #1793).
         .onGeometryChange(for: MessageDetailView.ListBand.self) { proxy in
             let frame = proxy.frame(in: .global)
-            return MessageDetailView.ListBand(top: frame.minY + proxy.safeAreaInsets.top, bottom: frame.maxY - proxy.safeAreaInsets.bottom)
+            return MessageDetailView.ListBand(top: frame.minY, bottom: frame.maxY)
         } action: { listBand = $0 }
         .onPreferenceChange(SectionVisibilityKey.self) { vis in
             guard let best = Self.dominantSection(vis, in: listBand) else { return }
