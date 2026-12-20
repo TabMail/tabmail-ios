@@ -261,9 +261,11 @@ extension SyncEngine {
                         // provider result, is missed by the check above (it reads
                         // this folder only), and inserting the key again would
                         // hit the primary key and roll the whole chunk back on
-                        // every pass. Only premised (UID-epoch) loads: the
-                        // premise-less overload serves the Gmail/Exchange walks,
-                        // whose date-window ownership the listing's reclaim owns.
+                        // every pass. Only premised (UID-epoch) loads, the IMAP
+                        // walk and catch-up: the premise-less overload serves the
+                        // Gmail/Exchange walks, which this change leaves as they
+                        // were (their listing reclaims a stuck row only inside
+                        // its window).
                         let stuckById: [String: MessageHeader] = epochPremise == nil ? [:] : try Dictionary(
                             MessageHeader
                                 .filter(keys: chunk.map {
@@ -333,12 +335,7 @@ extension SyncEngine {
                                 // operation's to settle; this message waits for a
                                 // later pass rather than failing the chunk.
                                 guard !snapshot.destructive.containsAnyKey(
-                                          messageId: stuck.messageId, rfc822MessageId: stuck.rfc822MessageId),
-                                      !SyncEngine.providerAddressOwnershipProven(
-                                          row: stuck, accountId: accountId,
-                                          folderPath: folderPath, folderId: folderId,
-                                          messageId: info.messageId, canonicalId: stuck.id,
-                                          windowMode: .uid, sourceBoundEpoch: sourceBoundEpoch) else {
+                                          messageId: stuck.messageId, rfc822MessageId: stuck.rfc822MessageId) else {
                                     insertedIds.remove(info.messageId)
                                     continue
                                 }
