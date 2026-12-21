@@ -406,7 +406,10 @@ struct BackfillPageWalkFailureTests {
         #expect(server.getFailuresServedCount(providerMessageId: "m3") == 2)
 
         Self.setHoldClock(start.addingTimeInterval(bound + margin))
-        _ = await engine.runBackfill(account: account, deadline: F.deadline())
+        // The walk alone past the bound: passing m3 over arms one more check of
+        // the folder by its catch-up (#849), whose own load asks for m3 again;
+        // that check is pinned in GmailCatchUpTests.walkPassingOverAMessageArmsOneCheck.
+        _ = await engine.runBackfillWalk(account: account, deadline: F.deadline())
 
         #expect(try Self.isComplete(accountId, "INBOX", pool: pool), "the page stayed held past the bound")
         #expect(try F.messageIds(accountId, "INBOX", pool: pool) == ["m1", "m2"])
@@ -449,7 +452,10 @@ struct BackfillPageWalkFailureTests {
         #expect(held[2] != nil && held[2] == held[1], "the held page was not listed by its saved token: \(held)")
 
         Self.setHoldClock(start.addingTimeInterval(bound + margin))
-        _ = await engine.runBackfill(account: account, deadline: F.deadline())
+        // The walk alone past the bound: passing m3 over arms one more check of
+        // the folder by its catch-up (#849), whose own load asks for m3 again;
+        // that check is pinned in GmailCatchUpTests.walkPassingOverAMessageArmsOneCheck.
+        _ = await engine.runBackfillWalk(account: account, deadline: F.deadline())
 
         #expect(try Self.isComplete(accountId, "INBOX", pool: pool), "a message with no answer held its page past the bound")
         #expect(try F.messageIds(accountId, "INBOX", pool: pool) == ["m1", "m2"])
