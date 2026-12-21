@@ -17,6 +17,8 @@ struct SettingsView: View {
     /// The files of changed calendar occurrences the account's queued or failed calendar changes
     /// still hold on this device (#718), read when its removal is asked; the alert warns of them.
     @State private var accountHeldFiles: [LateCalendarFailureStore.HeldFiles] = []
+    /// The account's unsent Outbox emails (#864), read when its removal is asked; the alert warns of them.
+    @State private var accountUnsentEmails = 0
     @State private var exportedHeldFiles: SavedPutBackFilesWarning.Export?
     @State private var settingsErrorMessage = ""
     @State private var showSettingsError = false
@@ -101,6 +103,7 @@ struct SettingsView: View {
                         Button(role: .destructive) {
                             Task {
                                 accountHeldFiles = await LateCalendarFailureStore.heldFiles(accountId: account.id)
+                                accountUnsentEmails = await AccountManager.unsentOutboxCount(accountId: account.id)
                                 accountToDelete = account
                             }
                         } label: {
@@ -435,13 +438,16 @@ struct SettingsView: View {
                 if let account = accountToDelete {
                     accountToDelete = nil
                     let warned = LateCalendarFailureStore.heldFileCount(accountHeldFiles)
+                    let warnedUnsent = accountUnsentEmails
                     Task {
                         do {
-                            try await AccountManager.shared.removeAccount(account, warnedSavedFiles: warned)
-                        } catch is AccountRemovalSavedFilesGrew {
-                            // More files were saved since the warning: warn again with the new
-                            // count and Save File, nothing removed (#718).
+                            try await AccountManager.shared.removeAccount(
+                                account, warnedSavedFiles: warned, warnedUnsentEmails: warnedUnsent)
+                        } catch is AccountRemovalSavedFilesGrew, is AccountRemovalUnsentEmailsGrew {
+                            // More files were saved (#718) or more emails queued (#864) since the
+                            // warning: warn again with the new counts, nothing removed.
                             accountHeldFiles = await LateCalendarFailureStore.heldFiles(accountId: account.id)
+                            accountUnsentEmails = await AccountManager.unsentOutboxCount(accountId: account.id)
                             accountToDelete = account
                         } catch let error as AccountRemovalError {
                             BackgroundSyncLogger.logDebug("[Settings] Account removal completed with derived cleanup failure: \(error)")
@@ -456,12 +462,10 @@ struct SettingsView: View {
                 }
             }
         } message: {
-            let count = LateCalendarFailureStore.heldFileCount(accountHeldFiles)
-            if count > 0 {
-                Text(SavedPutBackFilesWarning.accountRemovalMessage(count, email: accountToDelete?.emailAddress ?? "this account"))
-            } else {
-                Text("This will remove \(accountToDelete?.emailAddress ?? "this account") and all its local data.")
-            }
+            Text(AccountRemovalAlertText.message(
+                email: accountToDelete?.emailAddress ?? "this account",
+                savedFiles: LateCalendarFailureStore.heldFileCount(accountHeldFiles),
+                unsentEmails: accountUnsentEmails))
         }
         .sheet(item: $exportedHeldFiles) { export in
             SavedPutBackFilesWarning.sheet(export)

@@ -1098,8 +1098,8 @@ struct AgentToolRouterRemovedAccountTests {
 
         let first = router.takeCompose(for: host)
         let taken = try #require(first, "control: the screen takes the first card")
-        let opens = router.canOpen(taken, accounts: accounts)
-        #expect(!opens, "a card bound to an account that is not there never opens")
+        let opened = router.opening(taken, accounts: accounts)
+        #expect(opened == nil, "a card bound to an account that is not there never opens")
         let ended = outcomes.bySubject["from a missing account"]
         var reason: String?
         if case .failed(let text)? = ended { reason = text }
@@ -1112,26 +1112,77 @@ struct AgentToolRouterRemovedAccountTests {
         let next = router.takeCompose(for: host)
         #expect(next?.subject == "from kept", "the next card can open")
         if let next {
-            let nextOpens = router.canOpen(next, accounts: accounts)
-            #expect(nextOpens, "control: a card bound to an account that is there opens")
+            let nextOpened = router.opening(next, accounts: accounts)
+            #expect(nextOpened?.openingAccount?.id == Self.kept, "control: a card bound to an account that is there opens from it")
         }
         let keptOutcome = outcomes.bySubject["from kept"]
         #expect(keptOutcome == nil)
     }
 
-    @Test("A reply, a forward and an inbox new email bind no account, so the app's accounts never stop them")
-    func unboundRequestsAlwaysOpen() {
+    /// INVARIANT (#1660): a card opens only from an account found among the app's accounts as its
+    /// screen takes it, never from whichever account comes first. A reply or forward with no From
+    /// pick opens from its email's account.
+    @Test("A reply or forward with no pick opens from its email's account, and ends when that account is not listed")
+    func unpickedReplyOpensFromItsEmailsAccount() {
         let router = Self.router(Fence())
         let outcomes = Outcomes()
         let fromMissing = ComposeOrigin(sessionKey: Self.keptThread, screen: .chat, fromAccountId: "acc-missing")
-        let reply = Self.request("reply", mode: .reply, replyTo: Self.header(account: Self.kept), origin: fromMissing, outcomes: outcomes)
-        let forward = Self.request("forward", mode: .forward, replyTo: Self.header(account: Self.kept), origin: fromMissing, outcomes: outcomes)
-        let inboxNew = Self.request("inbox new email", mode: .compose, replyTo: nil, origin: ComposeTestOrigin.inbox, outcomes: outcomes)
-        for request in [reply, forward, inboxNew] {
-            let opens = router.canOpen(request, accounts: [])
-            #expect(opens, "\(request.subject ?? ""): its card picks its account itself")
+        let accounts = [Self.account("acc-first", "first@example.com"), Self.account(Self.kept, "kept@example.com")]
+        for mode in [AgentToolRouter.ComposeRequest.Mode.reply, .forward] {
+            let request = Self.request("\(mode) listed", mode: mode, replyTo: Self.header(account: Self.kept), origin: fromMissing, outcomes: outcomes)
+            let opened = router.opening(request, accounts: accounts)
+            #expect(opened?.openingAccount?.id == Self.kept, "\(mode): from its email's account, not the first listed")
+            let gone = Self.request("\(mode) gone", mode: mode, replyTo: Self.header(account: Self.kept), origin: fromMissing, outcomes: outcomes)
+            let refused = router.opening(gone, accounts: [Self.account("acc-first", "first@example.com")])
+            #expect(refused == nil, "\(mode): its email's account is not listed, so nothing opens")
+            var reason: String?
+            if case .failed(let text)? = outcomes.bySubject["\(mode) gone"] { reason = text }
+            #expect(reason == AgentToolRouter.fromAccountMissingReason)
         }
-        #expect(outcomes.bySubject.isEmpty)
+        #expect(outcomes.bySubject["reply listed"] == nil)
+        #expect(outcomes.bySubject["forward listed"] == nil)
+    }
+
+    /// INVARIANT (#1660): a reply or forward whose email is one of the chat's From pick's thread opens
+    /// from the picked account, not its email's own; when the picked account is not listed, it ends
+    /// instead of opening from its email's account or the first one.
+    @Test("A reply or forward of an email in the From pick's thread opens from the pick, and ends when the pick is not listed")
+    func pickedReplyOpensFromThePick() {
+        let router = Self.router(Fence())
+        let outcomes = Outcomes()
+        var email = Self.header(account: Self.kept)
+        email.rfc822MessageId = "<lunch@example.com>"
+        let picked = ComposeOrigin(sessionKey: Self.keptThread, screen: .chat, fromAccountId: nil,
+                                   pick: ComposeOrigin.Pick(accountId: "acc-picked", threadMessageIds: ["lunch@example.com"]))
+        let listed = [Self.account("acc-first", "first@example.com"), Self.account(Self.kept, "kept@example.com"),
+                      Self.account("acc-picked", "picked@example.com")]
+        for mode in [AgentToolRouter.ComposeRequest.Mode.reply, .forward] {
+            let request = Self.request("\(mode) picked", mode: mode, replyTo: email, origin: picked, outcomes: outcomes)
+            #expect(request.fromAccountId == "acc-picked", "control: the email is one of the pick's thread")
+            let opened = router.opening(request, accounts: listed)
+            #expect(opened?.openingAccount?.id == "acc-picked", "\(mode): from the pick, not its email's account or the first")
+            let unlisted = Self.request("\(mode) pick gone", mode: mode, replyTo: email, origin: picked, outcomes: outcomes)
+            let refused = router.opening(unlisted, accounts: [Self.account("acc-first", "first@example.com"), Self.account(Self.kept, "kept@example.com")])
+            #expect(refused == nil, "\(mode): the pick is not listed, so nothing opens, even with its email's account listed")
+            var reason: String?
+            if case .failed(let text)? = outcomes.bySubject["\(mode) pick gone"] { reason = text }
+            #expect(reason == AgentToolRouter.fromAccountMissingReason)
+        }
+        #expect(outcomes.bySubject["reply picked"] == nil)
+        #expect(outcomes.bySubject["forward picked"] == nil)
+    }
+
+    /// INVARIANT (#1660): a new email bound to no account never opens from the first listed one.
+    @Test("A new email bound to no account ends as its screen takes it instead of opening from the first account")
+    func unboundNewEmailNeverTakesTheFirstAccount() {
+        let router = Self.router(Fence())
+        let outcomes = Outcomes()
+        let request = Self.request("unbound new email", mode: .compose, replyTo: nil, origin: ComposeTestOrigin.inbox, outcomes: outcomes)
+        let opened = router.opening(request, accounts: [Self.account(Self.kept, "kept@example.com")])
+        #expect(opened == nil)
+        var reason: String?
+        if case .failed(let text)? = outcomes.bySubject["unbound new email"] { reason = text }
+        #expect(reason == AgentToolRouter.fromAccountMissingReason)
     }
 }
 

@@ -72,19 +72,13 @@ extension MessageDetailView {
 
     // MARK: - Agent Tool Compose
 
-    /// Takes a compose card this screen's pill took: a new email opens from the account bound
-    /// when its turn started, looked up in the app's accounts as the card is taken; when it is not
-    /// there the request ends and nothing opens (`AgentToolRouter.canOpen`).
+    /// Takes a compose card this screen's pill took, with the account it opens from, found in the
+    /// app's accounts as the card is taken (`AgentToolRouter.opening`): a new email's the one bound
+    /// when its turn started, never whichever email this screen shows now. With none, the request
+    /// ends and nothing opens.
     func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {
-        guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return }
+        guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return }
         agentCompose = req
-    }
-
-    /// The account a new email the agent asked for is sent from: the one bound when its turn
-    /// started (`ComposeRequest.fromAccountId`), never whichever email this screen shows now,
-    /// read from the same accounts `openAgentCompose` checked.
-    func fromAccount(of req: AgentToolRouter.ComposeRequest) -> Account? {
-        navigationStore.accounts.first { $0.id == req.fromAccountId }
     }
 
     func replyAllComposeView(for msg: MessageHeader) -> some View {

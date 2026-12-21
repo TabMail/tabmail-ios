@@ -696,6 +696,9 @@ struct ChatNewThreadScreenTests {
     private func retryAndRelease(
         in screen: Screen, backend: ChatComposeRoutingTests.Backend, hold: DispatchSemaphore, turns: Int
     ) async throws {
+        // The field shows only its hint while the email is written, so its input is back a redraw
+        // after the work ends.
+        try await Self.waitUntil { ThreadChatTests.type("", in: screen.view) }
         #expect(ThreadChatTests.type("", in: screen.view), "control: the field takes the clear")
         try await Self.waitUntil { HostedAccessibility.identifiers(in: screen.view).contains("chatRetry") }
         #expect(HostedAccessibility.activate("chatRetry", in: screen.view),
@@ -1912,7 +1915,8 @@ struct ChatNewThreadScreenTests {
             // request included.
             let next = AgentToolRouter.ComposeRequest(
                 mode: .compose, replyTo: nil, to: ["sam@example.com"], cc: [], bcc: [],
-                subject: "Next", body: nil, origin: ComposeOrigin(sessionKey: model.sessionKey, screen: .chat))
+                subject: "Next", body: nil,
+                origin: ComposeOrigin(sessionKey: model.sessionKey, screen: .chat, fromAccountId: fixture.account.id))
             router.enqueueCompose(next)
             var waited = true
             for _ in 0..<10 {

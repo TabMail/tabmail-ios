@@ -25,12 +25,16 @@ import Synchronization
 /// Per-test `AgentToolRouter` injected via `ToolContext` — same isolation
 /// pattern as `EmailReplyToolTests`. See that file's suite header for the
 /// cross-suite contention story this fixes.
-@Suite("EmailCompose blocking contract")
+// email_compose's sending account reads the app-wide demo mode, which other suites turn on.
+@Suite("EmailCompose blocking contract", .processGlobalState)
 @MainActor
 struct EmailComposeToolOutcomeTests {
 
+    /// A database with one mail account: a new email is always written from an account, and the
+    /// tool refuses without one.
     private func makeContext() throws -> (ToolContext, DatabaseQueue, AgentToolRouter) {
         let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db)
         let router = AgentToolRouter()
         let ctx = ToolContext(db: db, translator: MockChatIdTranslator(), router: router)
         return (ctx, db, router)
@@ -59,7 +63,6 @@ struct EmailComposeToolOutcomeTests {
           arguments: [true, false])
     func composeRequestOpensTheModelsDraft(editSucceeds: Bool) async throws {
         let (_, db, router) = try makeContext()
-        try TestDatabase.insertAccount(db)
         let ctx = ToolContext(db: db, translator: MockChatIdTranslator(), router: router)
         let modes = Mutex<[String]>([])
         let body = "Hi Pat,\n\nAre you free on Friday?\n\nAlex"
@@ -241,7 +244,10 @@ struct EmailComposeToolOutcomeTests {
             _ = try? await task.value
             return
         }
-        #expect(req.origin == ComposeTestOrigin.inbox)
+        // The asking chat's origin, with the account the tool writes from (the database's one account).
+        let expected = ComposeOrigin(
+            sessionKey: ComposeTestOrigin.inbox.sessionKey, screen: ComposeTestOrigin.inbox.screen, fromAccountId: "acc1")
+        #expect(req.origin == expected)
         req.onOutcome(.cancelled)
         _ = try await task.value
     }

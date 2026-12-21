@@ -301,7 +301,9 @@ struct ProviderNativeActionAdmissionTests {
         #expect(try stored(header, in: f.pool)?.actionTag == .reply)
     }
 
-    @Test("A locally moved IMAP row is unaddressable until sync assigns its destination UID and epoch")
+    /// The read is never sent to the unproven address. It is shown and held for the move's
+    /// proven address (#939, `HeldFlagChangeDuringMoveTests`), not dropped.
+    @Test("A locally moved IMAP row is unaddressable until its destination UID and epoch are known; a read is held, not dropped")
     @MainActor
     func movedRowNeedsDestinationObservation() async throws {
         let f = try fixture()
@@ -317,7 +319,9 @@ struct ProviderNativeActionAdmissionTests {
 
         await AccountManager.shared.markRead([moved])
 
-        #expect(try operations(f.pool).isEmpty)
-        #expect(try stored(moved, in: f.pool)?.isRead == false)
+        #expect(try operations(f.pool).isEmpty, "a read went to the unproven address")
+        #expect(try stored(moved, in: f.pool)?.isRead == true, "the read is not shown as set while it is held")
+        #expect(await AccountManager.shared.heldFlagChangesForTesting()[moved.id]?.read == true)
+        await AccountManager.shared.clearHeldFlagChangesForTesting()
     }
 }
