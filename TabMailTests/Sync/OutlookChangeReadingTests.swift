@@ -1215,32 +1215,68 @@ struct OutlookChangeReadingTests {
         }
     }
 
-    /// An edit that changes only the recipients is still an edit: the list row
-    /// and search follow it.
-    @Test("A draft whose recipients alone were edited in another app takes them, in the list and in search")
-    func recipientsOnlyEditIsTaken() async throws {
+    /// The one header field an edit changes.
+    enum EditedField: String, CaseIterable, Sendable { case subject, to, cc, bcc }
+
+    /// An edit that changes one field alone is still an edit: the list row and
+    /// search follow it, whichever field it is.
+    @Test("A draft whose one field alone was edited in another app takes it, in the list and in search",
+          arguments: EditedField.allCases)
+    func oneFieldEditIsTaken(field: EditedField) async throws {
         try await Self.withWorld(seeds: [Self.seed("d-1", in: Self.drafts)]) { w in
             try w.insertRow("d-1", in: Self.drafts)
             try await w.baselineAll()
             try await w.read()
             let drafts = try w.folder(Self.drafts)
-            let first = [Mailbox(name: "First Person", address: "first@example.com")]
-            w.server.editFromOtherClient(providerMessageId: "d-1", subject: "Same subject", to: first)
+            let to = [Mailbox(name: "First Person", address: "first@example.com")]
+            let cc = [Mailbox(name: "Second Person", address: "second@example.com")]
+            let bcc = [Mailbox(name: "Third Person", address: "third@example.com")]
+            w.server.editFromOtherClient(providerMessageId: "d-1", subject: "Same subject", to: to, cc: cc, bcc: bcc)
             try await w.delta()
             let before = try #require(try w.row("d-1", in: Self.drafts))
-            #expect(before.subject == "Same subject" && before.to == Self.text(first), "precondition: the first edit was taken")
+            #expect(before.subject == "Same subject" && before.to == Self.text(to), "precondition: the first edit was taken")
             try await Self.index(before, folderId: drafts.id)
 
-            let second = [Mailbox(name: "Kingfisher Person", address: "kingfisher@example.com")]
-            w.server.editFromOtherClient(providerMessageId: "d-1", subject: "Same subject", to: second)
+            let word = "kingfisher"
+            let mailbox = [Mailbox(name: "Kingfisher Person", address: "kingfisher@example.com")]
+            w.server.editFromOtherClient(
+                providerMessageId: "d-1",
+                subject: field == .subject ? "Kingfisher plan" : "Same subject",
+                to: field == .to ? mailbox : to,
+                cc: field == .cc ? mailbox : cc,
+                bcc: field == .bcc ? mailbox : bcc)
             try await w.delta()
 
             let row = try #require(try w.row("d-1", in: Self.drafts))
-            #expect(row.to == Self.text(second), "the list row kept the old recipient: \(row.to)")
-            #expect(row.subject == "Same subject")
-            let found = try await Self.searchFinds("kingfisher", row: row, folderId: drafts.id)
-            #expect(found, "search does not find the draft by its new recipient")
+            switch field {
+            case .subject: #expect(row.subject == "Kingfisher plan", "the list row kept the old subject: \(row.subject)")
+            case .to: #expect(row.to == Self.text(mailbox), "the list row kept the old To: \(row.to)")
+            case .cc: #expect(row.cc == Self.text(mailbox), "the list row kept the old Cc: \(row.cc)")
+            case .bcc: #expect(row.bcc == Self.text(mailbox), "the list row kept the old Bcc: \(row.bcc)")
+            }
+            let found = try await Self.searchFinds(word, row: row, folderId: drafts.id)
+            #expect(found, "search does not find the draft by its new \(field.rawValue)")
             try? await SearchIndex.shared.removeMessagesForAccount(accountId: w.accountId)
+        }
+    }
+
+    /// A draft the device does not hold yet arrives through the change read:
+    /// its row is written in the form the app writes a draft's row, its own
+    /// subject (empty here) and its recipients with their names.
+    @Test("A new draft the change read inserts keeps its empty subject and its recipients' names")
+    func newDraftIsInsertedInDraftForm() async throws {
+        try await Self.withWorld { w in
+            try await w.baselineAll()
+            try await w.read()
+            #expect(try w.cursor(Self.drafts)?.phase == .tracking, "precondition: the Drafts folder tracks")
+            let to = [Mailbox(name: "Named Person", address: "named@example.com")]
+            w.server.deliver(Self.seed("d-new", in: Self.drafts, daysAgo: 1))
+            w.server.editFromOtherClient(providerMessageId: "d-new", subject: "", to: to)
+            try await w.delta()
+
+            let row = try #require(try w.row("d-new", in: Self.drafts), "the new draft was not inserted")
+            #expect(row.subject == "", "an empty subject became \(row.subject)")
+            #expect(row.to == Self.text(to), "the recipients lost their names: \(row.to)")
         }
     }
 
