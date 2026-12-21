@@ -7,6 +7,7 @@ import Testing
 struct RowSenderDisplayTests {
 
     @Test("A user-authored folder shows the recipients; elsewhere the sender")
+    @MainActor
     func senderOrRecipients() {
         #expect(MessageRowView.senderDisplay(from: "Me", to: "Ann <ann@example.com>", showsRecipient: true)
                 == "To: Ann <ann@example.com>")
