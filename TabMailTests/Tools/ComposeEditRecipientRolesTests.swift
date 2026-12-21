@@ -596,6 +596,54 @@ struct ComposeEditRecipientRolesTests {
         #expect(bodyReads == 0, "the body of a row that no longer holds the email was read")
     }
 
+    /// ios#1661: a compose edit request takes every setting it sends as it starts. A setting changed
+    /// while the email's body is read reaches the next request, never this one.
+    @Test("A compose edit request sends the settings given at its start, and its body read's answer decides the rest")
+    func requestContextKeepsTheSettingsItStartedWith() async throws {
+        let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db)
+        try TestDatabase.insertFolder(db)
+        let header = try TestDatabase.insertMessageHeader(db, messageId: "src5", subject: "Offsite")
+        let recipients = ComposeDraftGuards.Recipients()
+            .filling(to: RecipientEntry([Self.primary]), cc: RecipientEntry([Self.copied]), bcc: RecipientEntry([]))
+        var prompt = PrivacyEncodedText(text: "Sign as Sam.", values: .empty)
+        var kb = PrivacyEncodedText(text: "Works at Example.", values: .empty)
+
+        // The settings change while the body is read: the request keeps the ones it started with.
+        let context = await ComposeEditContext.requestContext(
+            recipients: recipients, account: nil, mode: "edit_reply", related: header,
+            compositionPrompt: prompt, kbText: kb
+        ) { _ in
+            prompt = PrivacyEncodedText(text: "Sign as Pat.", values: .empty)
+            kb = PrivacyEncodedText(text: "Works elsewhere.", values: .empty)
+            return .some("Offsite body")
+        }
+        #expect(context?.compositionPrompt.text == "Sign as Sam.")
+        #expect(context?.kbText.text == "Works at Example.")
+        #expect(context?.bodyText == "Offsite body")
+        #expect(context?.relatedSubject == "Offsite")
+        #expect(context?.ccRecipients == [Self.copied])
+
+        // A held email with no stored body sends its snippet; a refused read refuses the request.
+        let noBody = await ComposeEditContext.requestContext(
+            recipients: recipients, account: nil, mode: "edit_reply", related: header,
+            compositionPrompt: prompt, kbText: kb) { _ in .some(nil) }
+        #expect(noBody?.bodyText == header.snippet)
+        let refused = await ComposeEditContext.requestContext(
+            recipients: recipients, account: nil, mode: "edit_reply", related: header,
+            compositionPrompt: prompt, kbText: kb) { _ in nil }
+        #expect(refused == nil, "a row that no longer holds the email refuses the request")
+
+        // A new message reads no body.
+        var reads = 0
+        let new = await ComposeEditContext.requestContext(
+            recipients: recipients, account: nil, mode: "edit_new", related: nil,
+            compositionPrompt: prompt, kbText: kb) { _ in reads += 1; return nil }
+        #expect(reads == 0)
+        #expect(new?.mode == "edit_new")
+        #expect(new?.bodyText == "")
+    }
+
     @Test("relatedBodyText: a failed body read is thrown, unless the caller reads it as no body")
     func relatedBodyTextSurvivesAFailedBodyRead() throws {
         let db = try TestDatabase.make()
@@ -716,7 +764,7 @@ struct ComposeEditRecipientRolesTests {
         #expect(!edit.contains("messageheader.fetch"))
         #expect(!edit.contains("messageheader.filter"))
         let makeStart = try #require(inline.range(of: "static func make("))
-        let makeEnd = try #require(inline.range(of: "static func relatedBodyText(", range: makeStart.upperBound..<inline.endIndex))
+        let makeEnd = try #require(inline.range(of: "static func requestContext(", range: makeStart.upperBound..<inline.endIndex))
         let make = inline[makeStart.lowerBound..<makeEnd.lowerBound]
         #expect(make.contains("bodyText: related.map { relatedBodyText ?? $0.snippet } ?? \"\")"))
         #expect(!make.lowercased().contains("messagebody.fetch"))

@@ -152,9 +152,6 @@ struct ChatThreadView: View {
     /// The held ghost turning into the sent reply's bubble.
     @Namespace private var sentMorph
     @State private var agentCompose: AgentToolRouter.ComposeRequest?
-    /// A compose card opened for the field's last request, so the agent's closing words open
-    /// no sheet.
-    @State private var fieldComposeOpened = false
     /// The chat's sends as bubbles (`ChatSendBubbles`): its replies in the outbox, read from the
     /// database, each kept, "Sent", from its filing until the chat shows its email.
     @State private var sends = ChatSendBubbles()
@@ -1728,13 +1725,12 @@ struct ChatThreadView: View {
 
     /// A compose card this chat's agent asked for, taken by this chat's pill (ADR-IOS-053 Phase 2),
     /// never one another screen asked for. The reply the closed field's Send wrote
-    /// (`ComposeRequest.isFieldsOwnReply`): no closing words open anything after it. Who the card
+    /// (`ComposeRequest.isFieldsOwnReply`) asks the agent nothing, so no answer follows it. Who the card
     /// goes to travels with the request (`fieldReply`); this chat's own state decides nothing.
     private func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {
         // A new email opens from the account bound when its turn started, looked up in the app's
         // accounts as the card is taken; when it is not there the request ends and nothing opens.
         guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return }
-        fieldComposeOpened = req.isFieldsOwnReply
         // The field's own reply: the user's own message is held in its place while its card is
         // up, as a tapped ghost is, and turns into the reply once sent.
         if req.isFieldsOwnReply, let message = fieldMessage {
@@ -1776,7 +1772,6 @@ struct ChatThreadView: View {
     /// The closed field's Send: the words go up at once, verbatim, as the user's own bubble in the
     /// AI Suggestion's place (`ChatFieldMessage`), pulsing while the email that says them is written.
     private func fieldSent(_ text: String) {
-        fieldComposeOpened = false
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[Chat] field send: message up len=\(text.count)")
         }
@@ -1797,12 +1792,10 @@ struct ChatThreadView: View {
         try? await Task.sleep(for: .seconds(ChatSuggestionConfig.writtenHold))
     }
 
-    /// The agent finished a request from the field with something to say: the sheet rises with
-    /// the request and the answer. After a compose card the reply was the point, so nothing opens.
-    /// The field's words are the request's to complete, on its own chat key (`ChatFieldWords`,
-    /// `.answered`), not this view's.
+    /// The agent answered with the panel collapsed: the sheet rises with the answer, whatever
+    /// card opened before it. Only the panel talks to the agent: the field's own compose asks it
+    /// nothing, so no answer ever follows a field card (ios#1253).
     private func agentAnswered() {
-        guard !fieldComposeOpened else { return }
         withAnimation(Self.pillSpring) { chatExpanded = true }
     }
 
