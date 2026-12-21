@@ -63,6 +63,66 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertTrue(bubbleActionsShow(app), "the actions stay open")
     }
 
+    // MARK: - A quick, short drag held still before the lift (ios#1235)
+    //
+    // UIKit's pan reports at its end the speed of the finger's last move, however long the finger
+    // then held still. Each pair: the quick, short drag lifted at once is a flick (the control, so the
+    // drag is fast enough to count as one); the same drag held still before the lift must settle by
+    // its distance alone, which is short of half the buttons.
+
+    func testQuickShortRightDragOnABubbleFlicksItOpen() {
+        let app = launchIntoChat()
+        quickShortDrag(atY: bubble(2, in: app).frame.midY, from: 0.3, by: Self.quickTravel, hold: 0, in: app)
+        XCTAssertTrue(bubbleActionsShow(app), "control: the quick, short drag lifted at once flicks the bubble's actions open")
+    }
+
+    func testQuickShortRightDragOnABubbleHeldStillStaysClosed() {
+        let app = launchIntoChat()
+        quickShortDrag(atY: bubble(2, in: app).frame.midY, from: 0.3, by: Self.quickTravel, hold: Self.stillHold, in: app)
+        XCTAssertFalse(app.buttons["Move"].waitForExistence(timeout: 2), "held still before the lift, the short drag opens nothing")
+    }
+
+    func testQuickShortLeftDragOnABubbleFlicksTheChatButtonsOpen() {
+        let app = launchIntoChat()
+        quickShortDrag(atY: bubble(2, in: app).frame.midY, from: 0.8, by: -Self.quickTravel, hold: 0, in: app)
+        XCTAssertTrue(app.buttons["Trash"].waitForExistence(timeout: 3), "control: the quick, short drag lifted at once flicks the chat's buttons open")
+    }
+
+    func testQuickShortLeftDragOnABubbleHeldStillLeavesTheChatButtonsClosed() {
+        let app = launchIntoChat()
+        quickShortDrag(atY: bubble(2, in: app).frame.midY, from: 0.8, by: -Self.quickTravel, hold: Self.stillHold, in: app)
+        XCTAssertFalse(app.buttons["Trash"].waitForExistence(timeout: 2), "held still before the lift, the short drag opens nothing")
+    }
+
+    func testQuickShortDragBackOnAnOpenBubbleFlicksItShut() {
+        let app = launchIntoChat()
+        openBubble(2, in: app)
+        quickShortDrag(atY: bubble(2, in: app).frame.midY, from: 0.6, by: -Self.quickTravel, hold: 0, in: app)
+        XCTAssertTrue(app.buttons["Move"].waitForNonExistence(timeout: 3), "control: the quick, short drag back lifted at once flicks it shut")
+    }
+
+    func testQuickShortDragBackOnAnOpenBubbleHeldStillLeavesItOpen() {
+        let app = launchIntoChat()
+        openBubble(2, in: app)
+        quickShortDrag(atY: bubble(2, in: app).frame.midY, from: 0.6, by: -Self.quickTravel, hold: Self.stillHold, in: app)
+        XCTAssertFalse(app.buttons["Move"].waitForNonExistence(timeout: 2), "held still before the lift, the short drag back leaves it open")
+    }
+
+    /// A sideways drag of `travel` points from `x` (a share of the width) at row height `y`, at a
+    /// flick's speed, held still `hold` seconds before the lift.
+    private func quickShortDrag(atY y: CGFloat, from x: CGFloat, by travel: CGFloat, hold: TimeInterval,
+                                in app: XCUIApplication) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y / app.frame.height))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: travel, dy: 0)),
+                    withVelocity: Self.quickSpeed, thenHoldForDuration: hold)
+    }
+
+    /// Well under half of one swipe button (`ChatViewLayout.swipeButtonWidth`), at well over the
+    /// flick speed (`ChatViewLayout.swipeFlickVelocity`), held well past `ChatViewLayout.fieldFlickRest`.
+    private static let quickTravel: CGFloat = 30
+    private static let quickSpeed = XCUIGestureVelocity(2000)
+    private static let stillHold: TimeInterval = 0.5
+
     /// The open bubble owns only its buttons: a tap just above them, inside the room the clip leaves
     /// for the grown icon, only closes it, as a tap anywhere else does.
     func testOwnActionsOpenTapJustAboveTheButtonsOnlyCloses() {
