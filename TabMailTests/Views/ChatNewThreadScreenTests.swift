@@ -1586,7 +1586,8 @@ struct ChatNewThreadScreenTests {
             // request included.
             let next = AgentToolRouter.ComposeRequest(
                 mode: .compose, replyTo: nil, to: ["sam@example.com"], cc: [], bcc: [],
-                subject: "Next", body: nil, origin: ComposeOrigin(sessionKey: model.sessionKey, screen: .chat))
+                subject: "Next", body: nil,
+                origin: ComposeOrigin(sessionKey: model.sessionKey, screen: .chat, fromAccountId: fixture.account.id))
             router.enqueueCompose(next)
             var waited = true
             for _ in 0..<10 {

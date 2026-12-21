@@ -579,9 +579,17 @@ struct ChatComposeRoutingTests {
     /// The origin of a turn sent from the root screen's own pill.
     private static func rootOrigin(_ root: Root, _ screens: Screens) -> ComposeOrigin {
         switch root {
-        // A new email always carries the account it is sent from: the tool binds it as it signs the body.
-        case .inbox: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: account)
+        case .inbox: ComposeOrigin(sessionKey: "inbox", screen: .inbox)
         case .email: ComposeOrigin(sessionKey: screens.threadKey, screen: .email, fromAccountId: account)
+        }
+    }
+
+    /// The origin of a new email the root screen's pill asks for. A new email always carries the
+    /// account it is sent from: the tool binds it as it signs the body.
+    private static func rootNewEmailOrigin(_ root: Root, _ screens: Screens) -> ComposeOrigin {
+        switch root {
+        case .inbox: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: account)
+        case .email: rootOrigin(.email, screens)
         }
     }
 
@@ -733,7 +741,7 @@ struct ChatComposeRoutingTests {
                 router.composePresentationDidEnd()
                 // The screen under the closed chat opens a card of its own: the chat's request was
                 // in the queue before it, and that screen passed it over.
-                let own = try await Self.openOwnCard(Self.rootOrigin(root, screens), in: screens)
+                let own = try await Self.openOwnCard(Self.rootNewEmailOrigin(root, screens), in: screens)
                 #expect(Self.addresses(own["to"]) == [Self.ownCardAddress],
                         "the \(root.rawValue) screen under the closed chat opens only its own card: \(own)")
                 let waiting = router.composeQueueDepth

@@ -29,8 +29,11 @@ import Synchronization
 @MainActor
 struct EmailComposeToolOutcomeTests {
 
+    /// A database with one mail account: a new email is always written from an account, and the
+    /// tool refuses without one.
     private func makeContext() throws -> (ToolContext, DatabaseQueue, AgentToolRouter) {
         let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db)
         let router = AgentToolRouter()
         let ctx = ToolContext(db: db, translator: MockChatIdTranslator(), router: router)
         return (ctx, db, router)
@@ -59,7 +62,6 @@ struct EmailComposeToolOutcomeTests {
           arguments: [true, false])
     func composeRequestOpensTheModelsDraft(editSucceeds: Bool) async throws {
         let (_, db, router) = try makeContext()
-        try TestDatabase.insertAccount(db)
         let ctx = ToolContext(db: db, translator: MockChatIdTranslator(), router: router)
         let modes = Mutex<[String]>([])
         let body = "Hi Pat,\n\nAre you free on Friday?\n\nAlex"

@@ -139,7 +139,8 @@ struct ComposeEditRecipientRolesTests {
 
     @Test("email_compose: To Sam, Cc Pat, Bcc Lee reaches the edit request as To Sam, Cc Pat")
     func composeKeepsCcAsCc() async throws {
-        let (ctx, _, _, router) = try makeContext()
+        let (ctx, db, _, router) = try makeContext()
+        try TestDatabase.insertAccount(db)
         let contexts = try await captureEditContexts(router: router) { composeEdit in
             try await EmailComposeTool(context: ctx, composeEdit: composeEdit).execute(arguments: [
                 "to": .array([.string(Self.primary)]),
@@ -157,7 +158,8 @@ struct ComposeEditRecipientRolesTests {
 
     @Test("email_compose: recipient display names reach the edit request with bare addresses")
     func composeKeepsDisplayNames() async throws {
-        let (ctx, _, _, router) = try makeContext()
+        let (ctx, db, _, router) = try makeContext()
+        try TestDatabase.insertAccount(db)
         let contexts = try await captureEditContexts(router: router) { composeEdit in
             try await EmailComposeTool(context: ctx, composeEdit: composeEdit).execute(arguments: [
                 "recipients": .array([.dictionary(["name": .string("Sam Lee"), "email": .string(Self.primary)])]),
@@ -279,7 +281,8 @@ struct ComposeEditRecipientRolesTests {
 
     @Test("email_compose: named To, Cc and Bcc reach the compose card with their names")
     func composeRequestKeepsNames() async throws {
-        let (ctx, _, _, router) = try makeContext()
+        let (ctx, db, _, router) = try makeContext()
+        try TestDatabase.insertAccount(db)
         let captured = try await captureEditAndRequest(router: router) { composeEdit in
             try await EmailComposeTool(context: ctx, composeEdit: composeEdit).execute(arguments: [
                 "recipients": .array([Self.namedObject(Self.primary)]),
