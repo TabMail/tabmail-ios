@@ -28,4 +28,9 @@ extension Account {
                 && Column("id") != DemoSeed.demoAccountId)
             .order(Column("createdAt"))
     }
+
+    /// Whether `sidebarRequest(demoActive:)` lists this account: the same filter, on a row already read.
+    func isListedInSidebar(demoActive: Bool) -> Bool {
+        demoActive ? id == DemoSeed.demoAccountId : isActive && !calendarOnly && id != DemoSeed.demoAccountId
+    }
 }

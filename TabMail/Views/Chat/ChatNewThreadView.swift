@@ -53,11 +53,9 @@ struct ChatNewThreadView: View {
     @State private var photoPickerItems: [PhotosPickerItem] = []
     @State private var showsFilePicker = false
     @State private var showsCamera = false
-    /// The app's accounts, read as the chat opens: a card opens only from an account still here
-    /// (`AgentToolRouter.canOpen`).
-    @State private var accounts: [Account] = []
     /// "Add recipient"'s From lists the accounts compose's From lists (`NavigationStore.accounts`:
-    /// active mail accounts, no calendar-only one), not every account row (ios#1890).
+    /// active mail accounts, no calendar-only one), not every account row (ios#1890), and a card
+    /// opens only from one of them still listed as the card is taken (`AgentToolRouter.opening`).
     @Environment(NavigationStore.self) private var navigationStore
     /// The compose card the agent wrote from the field's words (`email_compose`), taken by this
     /// chat's pill for this chat's own session only.
@@ -443,7 +441,7 @@ struct ChatNewThreadView: View {
     /// 2). A new email opens from the account bound when its turn started; when that account is
     /// gone the request ends and nothing opens.
     private func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {
-        guard AgentToolRouter.shared.canOpen(req, accounts: accounts) else { return }
+        guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return }
         cardOpened = true
         // The field's own card: its Send's message is held in its place while the card is up.
         if let message = fieldMessage {
@@ -460,7 +458,7 @@ struct ChatNewThreadView: View {
     /// this chat's.
     private func cardView(for card: AgentCard) -> ComposeView {
         let req = card.request
-        let account = accounts.first { $0.id == req.fromAccountId }
+        let account = req.openingAccount
         guard req.mode == .compose else { return req.composeView(account: account, onOutcome: req.onOutcome) }
         return model.card(for: req, account: account, draftId: card.draftId) { outcome in
             req.onOutcome(outcome)
@@ -682,12 +680,10 @@ struct ChatNewThreadView: View {
         }
     }
 
-    /// The user's own addresses, which "Add recipient"'s Recent section leaves out, and the accounts
-    /// a card may open from.
+    /// The user's own addresses, which "Add recipient"'s Recent section leaves out.
     private func loadOwnAddresses() async {
         do {
             let accounts = try await AppDatabase.dbPool.read { db in try Account.fetchAll(db) }
-            self.accounts = accounts
             ownAddresses = Set(accounts.map { $0.emailAddress.lowercased() })
         } catch {
             if DebugModeManager.isLoggingEnabled() {

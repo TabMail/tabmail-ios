@@ -1882,7 +1882,7 @@ struct ChatReplyFieldTests {
                 "the chat's pill binds the account From shows as a new message's From and the pick with its thread for replies and forwards, reads the header's accounts (no redraw on a sidebar refresh), takes nothing while the chat is covered, and shows as the navigation's slot says (ADR-IOS-054)")
         // A new message's card opens from the account bound when the turn started, and records the
         // chat's screen, in the one presenter call.
-        #expect(Self.count("req.composeView(account: navigationStore.accounts.first { $0.id == req.fromAccountId }, openedOn: composeScreen(answering: req.replyTo)) { outcome in", in: chat) == 1,
+        #expect(Self.count("req.composeView(account: req.openingAccount, openedOn: composeScreen(answering: req.replyTo)) { outcome in", in: chat) == 1,
                 "every agent card opens from the account bound as its turn started, the one its body was signed as")
         #expect(!chat.contains("} : sender, openedOn: composeScreen(answering: req.replyTo))"), "never the pick as it is now")
         // The card and fieldComposeOpened are set only for a request this chat's own pill took
@@ -1892,7 +1892,7 @@ struct ChatReplyFieldTests {
         // doc comment would end it.
         let open = try Self.body(of: "private func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {",
                                  in: try Self.code("TabMail/Views/Chat/ChatThreadView.swift"))
-        #expect(open.hasPrefix(" guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } fieldComposeOpened = req.isFieldsOwnReply"),
+        #expect(open.hasPrefix(" guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } fieldComposeOpened = req.isFieldsOwnReply"),
                 "a new email's bound account is looked up as the card is taken, before anything is set")
         #expect(open.hasSuffix(" agentCompose = req }"))
         #expect(Self.count("private func agentAnswered() { guard !fieldComposeOpened else { return }", in: chat) == 1)
@@ -1947,7 +1947,7 @@ struct ChatReplyFieldTests {
         }
         let inbox = try Self.source("TabMail/Views/Inbox/InboxView.swift")
         let detail = try Self.source("TabMail/Views/Message/MessageDetailView.swift")
-        #expect(Self.count("onAgentCompose: { req in guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } agentCompose = req }, composeHostCovered: isAnyPresentation, composeHostShown: composeHostShown)", in: inbox) == 1,
+        #expect(Self.count("onAgentCompose: { req in guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req }, composeHostCovered: isAnyPresentation, composeHostShown: composeHostShown)", in: inbox) == 1,
                 "the inbox says from its navigation whether it shows, and passes its own sheets, covers and alert; a new email's bound account is looked up as the card is taken")
         #expect(Self.count("private var composeHostShown: Bool { emailsOpenBeside || (selectedMessageId == nil && pushedMessageId == nil) }", in: inbox) == 1)
         // Whether an opened email shows beside the inbox comes from the split view's own width, read
@@ -1983,11 +1983,11 @@ struct ChatReplyFieldTests {
                     "\(name): the tests' disappear runs the same handler")
             #expect(Self.count(".environment(\\.chatNavigationSlot, nil)", in: text) == 1, "\(name) clears the slot for what it presents")
         }
-        #expect(Self.count(".fullScreenCover(item: $agentCompose) { req in req.composeView(account: fromAccount(of: req), onOutcome: req.onOutcome) }", in: detail) == 1,
+        #expect(Self.count(".fullScreenCover(item: $agentCompose) { req in req.composeView(account: req.openingAccount, onOutcome: req.onOutcome) }", in: detail) == 1,
                 "the email screen's new message opens from its bound account, through the one presenter")
         let detailActions = try Self.source("TabMail/Views/Message/MessageDetailView+Actions.swift")
-        #expect(Self.count("guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } agentCompose = req", in: detailActions) == 1)
-        #expect(Self.count("navigationStore.accounts.first { $0.id == req.fromAccountId }", in: detailActions) == 1)
+        #expect(Self.count("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req", in: detailActions) == 1)
+        #expect(Self.count("req.fromAccountId", in: detailActions) == 0, "the card's account is never looked up again (#1660)")
         #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin, privacy: resumable.privacy)", in: island) == 1)
         #expect(Self.count("lastFailedSend = .init(text: text)", in: island) == 1)
         #expect(Self.count("sendAgentChat(failed.text)", in: island) == 1)

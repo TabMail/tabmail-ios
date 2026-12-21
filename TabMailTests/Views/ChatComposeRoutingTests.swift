@@ -579,7 +579,8 @@ struct ChatComposeRoutingTests {
     /// The origin of a turn sent from the root screen's own pill.
     private static func rootOrigin(_ root: Root, _ screens: Screens) -> ComposeOrigin {
         switch root {
-        case .inbox: ComposeOrigin(sessionKey: "inbox", screen: .inbox)
+        // A new email always carries the account it is sent from: the tool binds it as it signs the body.
+        case .inbox: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: account)
         case .email: ComposeOrigin(sessionKey: screens.threadKey, screen: .email, fromAccountId: account)
         }
     }
@@ -1161,7 +1162,7 @@ struct ChatComposeRoutingTests {
                 screens.route.inboxNavigationSaysPushed = false
                 router.enqueueCompose(AgentToolRouter.ComposeRequest(
                     mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
-                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox)))
+                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))
                 try await Self.waitUntil { router.composeQueueDepth == 0 }
                 let depth = router.composeQueueDepth
                 #expect(depth == 0, "the inbox takes its card: its navigation, not its pill's appearance, says it shows")
@@ -1181,7 +1182,7 @@ struct ChatComposeRoutingTests {
                 screens.route.inboxNavigationSaysPushed = true
                 router.enqueueCompose(AgentToolRouter.ComposeRequest(
                     mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
-                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox)))
+                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))
                 // A window for a take that must not happen: it can only miss a late take (and
                 // pass), never fail a correct inbox.
                 try await Task.sleep(for: .seconds(2))
@@ -1213,7 +1214,7 @@ struct ChatComposeRoutingTests {
                 screens.route.inboxSelected = screens.email.id
                 router.enqueueCompose(AgentToolRouter.ComposeRequest(
                     mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
-                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox)))
+                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))
                 // A window for a take that must not happen: it can only miss a late take (and
                 // pass), never fail a correct inbox.
                 try await Task.sleep(for: .seconds(2))
@@ -1248,7 +1249,7 @@ struct ChatComposeRoutingTests {
                 screens.route.inboxNavigationSaysPushed = true
                 router.enqueueCompose(AgentToolRouter.ComposeRequest(
                     mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
-                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox)))
+                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))
                 let card = try await Self.openedCard(in: screens)
                 #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "the inbox's card, with the email beside it: \(card)")
                 #expect(router.composeQueueDepth == 0)
@@ -1272,7 +1273,7 @@ struct ChatComposeRoutingTests {
                 #expect(screens.route.inboxSaysPushed, "control: the email is pushed over the inbox")
                 router.enqueueCompose(AgentToolRouter.ComposeRequest(
                     mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
-                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox)))
+                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))
                 // A window for a take that must not happen: it can only miss a late take (and
                 // pass), never fail a correct inbox.
                 try await Task.sleep(for: .seconds(2))
@@ -1303,7 +1304,7 @@ struct ChatComposeRoutingTests {
                 try await Self.waitUntil { !screens.presented.isEmpty }
                 router.enqueueCompose(AgentToolRouter.ComposeRequest(
                     mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
-                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox)))
+                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))
                 // A window for a take that must not happen: it can only miss a late take (and
                 // pass), never fail a correct inbox.
                 try await Task.sleep(for: .seconds(2))
@@ -1333,7 +1334,7 @@ struct ChatComposeRoutingTests {
         // shows.
         let waiting = AgentToolRouter.ComposeRequest(
             mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
-            subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox))
+            subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account))
         try await HostedAccessibility.withAutomation {
             try await withScreens(.inbox, backend, tag: "inbox-entered", chat: false, waiting: waiting) { screens in
                 let router = AgentToolRouter.shared
@@ -1409,17 +1410,22 @@ struct ChatComposeRoutingTests {
         }
     }
 
-    @Test("Control: a new email asked in the inbox binds no account and opens from the app's first account")
+    /// INVARIANT (#1660): the inbox's new email opens from the account it is bound to, never from
+    /// the app's first account.
+    @Test("A new email asked in the inbox opens from the account it is bound to, not the app's first account")
     func inboxNewEmailPicksItsAccount() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted screens")
         let backend = Backend(asksForReply: false)
         try await HostedAccessibility.withAutomation {
             try await withScreens(.inbox, backend, tag: "from-inbox", chat: false, earlier: true) { screens in
-                let card = try await Self.openOwnCard(Self.rootOrigin(.inbox, screens), in: screens)
+                let bound = ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.otherAccount)
+                let card = try await Self.openOwnCard(bound, in: screens)
                 #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "control: the new email's card: \(card)")
                 if let labels = try await Self.cardFromLabels(in: screens) {
+                    let fromBound = labels.contains { $0.contains(Self.other) }
                     let fromFirst = labels.contains { $0.contains(Self.me) }
-                    #expect(fromFirst, "the inbox's new email picks the app's first account: \(labels)")
+                    #expect(fromBound, "the inbox's new email opens from its bound account: \(labels)")
+                    #expect(!fromFirst, "never the app's first account: \(labels)")
                 }
             }
         }

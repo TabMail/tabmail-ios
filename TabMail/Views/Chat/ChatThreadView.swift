@@ -1733,7 +1733,7 @@ struct ChatThreadView: View {
     private func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {
         // A new email opens from the account bound when its turn started, looked up in the app's
         // accounts as the card is taken; when it is not there the request ends and nothing opens.
-        guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return }
+        guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return }
         fieldComposeOpened = req.isFieldsOwnReply
         // The field's own reply: the user's own message is held in its place while its card is
         // up, as a tapped ghost is, and turns into the reply once sent.
@@ -1886,12 +1886,12 @@ struct ChatThreadView: View {
         if replyTo != nil { replyTarget = .replyAll }
     }
 
-    /// A card opens from the account bound when its turn started (`ComposeRequest.fromAccountId`), the
-    /// one its body was signed as, read from the same accounts `openAgentCompose` checked: a new
-    /// email's, or a reply's or forward's From pick for an email of this thread. Never the pick as
-    /// it is now, nor whichever email this chat shows; nil, a reply or forward goes from its email's.
+    /// A card opens from the account `openAgentCompose` checked as it took the card
+    /// (`ComposeRequest.openingAccount`): the one bound when its turn started, its body was signed as
+    /// (a new email's, or a reply's or forward's From pick for an email of this thread), else a reply's
+    /// or forward's email's. Never the pick as it is now, nor whichever email this chat shows.
     private func composeView(for req: AgentToolRouter.ComposeRequest) -> some View {
-        req.composeView(account: navigationStore.accounts.first { $0.id == req.fromAccountId },
+        req.composeView(account: req.openingAccount,
                         openedOn: composeScreen(answering: req.replyTo)) { outcome in
             req.onOutcome(outcome)
             composeEnded(outcome, replyTo: req.mode == .reply ? req.replyTo : nil)

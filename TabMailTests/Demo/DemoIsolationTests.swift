@@ -283,6 +283,31 @@ struct DemoIsolationTests {
         #expect(ids == ["real-1", "real-2"])
     }
 
+    /// `Account.isListedInSidebar(demoActive:)` is the sidebar request's filter on a row already
+    /// read (#1660: the new-email chat checks its bound account with it, with no query of its own).
+    @Test("isListedInSidebar keeps exactly the accounts sidebarRequest lists, in and out of demo", arguments: [true, false])
+    func inMemorySidebarFilterMatchesTheRequest(demoActive: Bool) throws {
+        let db = try TestDatabase.make()
+        let now = Date()
+        let rows: [(id: String, active: Bool, calendarOnly: Bool)] = [
+            (DemoSeed.demoAccountId, true, false), ("real-1", true, false), ("real-2", true, false),
+            ("calendar", true, true), ("inactive", false, false), ("inactive-calendar", false, true),
+        ]
+        for (index, row) in rows.enumerated() {
+            var account = Account(emailAddress: "\(row.id)@example.com", displayName: row.id, provider: .gmail)
+            account.id = row.id
+            account.isActive = row.active
+            account.calendarOnly = row.calendarOnly
+            account.createdAt = now.addingTimeInterval(Double(index))
+            try db.write { [account] in try account.insert($0) }
+        }
+        let listed = try db.read { try Account.sidebarRequest(demoActive: demoActive).fetchAll($0).map(\.id) }
+        let kept = try db.read { try Account.order(Column("createdAt")).fetchAll($0) }
+            .filter { $0.isListedInSidebar(demoActive: demoActive) }.map(\.id)
+        #expect(!listed.isEmpty, "control: the request lists some account")
+        #expect(kept == listed)
+    }
+
     // MARK: - Sidebar folder filter
 
     private func makeFoldersDB() throws -> DatabaseQueue {

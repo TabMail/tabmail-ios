@@ -523,6 +523,38 @@ struct ChatFieldComposeTests {
         #expect(await task.value == .sent(ComposeOutcome.sent.describeForLLM))
     }
 
+    /// The account a new email's chat binds as its Send starts.
+    enum BoundAccount: String, CaseIterable, Sendable { case none, missing, calendarOnly, inactive }
+
+    /// INVARIANT (#1660): a new email is written as, and opens from, only the account bound as its
+    /// Send started while the sidebar lists it; without one nothing is written and no card opens,
+    /// so no screen falls back to its first account.
+    @Test("A new email bound to no listed account writes nothing and opens no card", arguments: BoundAccount.allCases)
+    func newEmailWithoutItsAccountWritesNothing(bound: BoundAccount) async throws {
+        let fixture = try await fixture()
+        var unlisted = Account(emailAddress: "second@example.com", displayName: "Second", provider: .gmail)
+        unlisted.id = "acc2"
+        unlisted.calendarOnly = bound == .calendarOnly
+        unlisted.isActive = bound != .inactive
+        try await fixture.db.write { [unlisted] in try unlisted.insert($0) }
+        let asked = Asked()
+        let compose = compose(fixture, asked: asked, reply: .fails)
+        let boundId: String? = switch bound {
+        case .none: nil
+        case .missing: "acc-gone"
+        case .calendarOnly, .inactive: "acc2"
+        }
+        let hold = Hold()
+        let invocation = ToolInvocation(
+            composeOrigin: ComposeOrigin(sessionKey: "new:chat", screen: .chat, fromAccountId: boundId),
+            fieldWritten: { hold.queuedAtHold.append(0) })
+        let written = await compose.newEmail(Self.words, to: ["pat@example.com"], subject: "", invocation: invocation)
+        #expect(asked.all.isEmpty, "nothing is written")
+        #expect(written == .failed(EmailComposeTool.noSendingAccountReason))
+        #expect(hold.queuedAtHold.isEmpty)
+        #expect(fixture.router.composeQueueDepth == 0, "no card")
+    }
+
     @Test("A new email whose request fails, or answers with no email (AI off), opens nothing: no hold, no card", arguments: [false, true])
     func newEmailFailureOpensNothing(answersWithNoEmail: Bool) async throws {
         let fixture = try await fixture()
@@ -530,7 +562,8 @@ struct ChatFieldComposeTests {
         let compose = compose(fixture, asked: asked, reply: answersWithNoEmail ? .aiOff : .fails)
         let hold = Hold()
         let invocation = ToolInvocation(
-            composeOrigin: ComposeOrigin(sessionKey: "new:chat", screen: .chat), fieldWritten: { hold.queuedAtHold.append(0) })
+            composeOrigin: ComposeOrigin(sessionKey: "new:chat", screen: .chat, fromAccountId: "acc1"),
+            fieldWritten: { hold.queuedAtHold.append(0) })
         let written = await compose.newEmail(Self.words, to: ["pat@example.com"], subject: "", invocation: invocation)
         #expect(asked.all.map(\.mode) == [.new], "control: the request was asked once, for a new email")
         guard case .nothing = written else {

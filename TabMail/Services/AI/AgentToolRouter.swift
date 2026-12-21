@@ -79,7 +79,7 @@ final class AgentToolRouter {
 
     /// Bumped whenever a queued compose request may have become takeable: a request
     /// was queued, the last compose window closed, or a taken card was refused because
-    /// its bound From account is missing (`canOpen`). The only observable compose
+    /// it has no account to open from (`opening`). The only observable compose
     /// state: every host pill watches it and asks `takeCompose(for:)` for its own
     /// requests, so no view ever takes another screen's request (ADR-IOS-053 Phase 2,
     /// replacing the global `pendingCompose` slot that the first observer took).
@@ -226,20 +226,26 @@ final class AgentToolRouter {
         return composeQueue.remove(at: index)
     }
 
-    /// Whether a request its screen just took can open: a request bound to an account (a new
-    /// email's, or a reply's or forward's From pick: `ComposeRequest.fromAccountId`) opens only
-    /// when that account is in `accounts`, the
-    /// app's accounts as the screen takes the card, so the card never opens from another account.
-    /// When it is not, the request ends with `.failed(fromAccountMissingReason)`, which the model
-    /// reports, the take's hold is released and the queue is offered again; nothing opens.
-    func canOpen(_ request: ComposeRequest, accounts: [Account]) -> Bool {
-        guard let accountId = request.fromAccountId,
-              !accounts.contains(where: { $0.id == accountId }) else { return true }
-        BackgroundSyncLogger.logDebug("[AgentCompose] cannot open: its account is gone")
+    /// A request its screen just took, with the account its card opens from
+    /// (`ComposeRequest.openingAccount`), or nil when it cannot open. The account is found in
+    /// `accounts`, the app's accounts as the screen takes the card: a request bound to an account
+    /// (a new email's, or a reply's or forward's From pick: `ComposeRequest.fromAccountId`) opens
+    /// from that one, a reply or forward with no pick from its email's account. A new email bound to
+    /// none, or an account not in `accounts`, ends the request with `.failed(fromAccountMissingReason)`,
+    /// which the model reports; the take's hold is released and the queue is offered again; nothing
+    /// opens. The card never falls back to another account.
+    func opening(_ request: ComposeRequest, accounts: [Account]) -> ComposeRequest? {
+        let accountId = request.fromAccountId ?? (request.mode == .compose ? nil : request.replyTo?.accountId)
+        if let account = accounts.first(where: { $0.id == accountId }) {
+            var opened = request
+            opened.openingAccount = account
+            return opened
+        }
+        BackgroundSyncLogger.logDebug("[AgentCompose] cannot open: no account to open from mode=\(request.mode) bound=\(accountId != nil)")
         awaitingAppear = false
         composeOffer += 1
         request.onOutcome(.failed(Self.fromAccountMissingReason))
-        return false
+        return nil
     }
 
     /// Called by `ComposeView.onAppear`. Marks the compose UI as busy so the queue holds
@@ -346,6 +352,10 @@ final class AgentToolRouter {
         /// The draft the card saves to; nil, the reply's usual one. The field's reply opens on a draft
         /// of its own (`Draft.separateReplyKey`), as the ghost's card does.
         let draftId: String?
+        /// The account the card opens from, set only by `AgentToolRouter.opening(_:accounts:)` as its
+        /// screen takes the card, from the accounts it checked: the card never looks it up again, so an
+        /// account removed or turned off after the check cannot leave it with none.
+        private(set) var openingAccount: Account?
 
         /// Fires once when the user's compose session reaches a terminal state
         /// (send / cancel / persist-failure). Invoked on MainActor from
