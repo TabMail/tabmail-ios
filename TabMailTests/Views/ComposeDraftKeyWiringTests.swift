@@ -135,7 +135,8 @@ struct ComposeDraftKeyWiringTests {
         let firstRead = try #require(load.range(of: "let draftKey = draftId"))
         let gateOff = try #require(load.range(of: "defer { isLoadingSavedDraft = false }"))
         #expect(gateOff.upperBound <= firstRead.lowerBound, "every exit of the load ends the gate, its failures included")
-        #expect(Self.count("isLoadingSavedDraft = false", in: text) == 1, "only the load's end turns it off")
+        #expect(Self.count("isLoadingSavedDraft = false", in: text) == 2,
+                "its declared start value and the load's end: nothing else turns it off")
         #expect(Self.count("isLoadingSavedDraft", in: text) == 4, "declared, set at open, read by the pill, cleared by the load")
     }
 
