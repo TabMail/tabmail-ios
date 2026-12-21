@@ -25,9 +25,20 @@ struct ChatTurn: Codable, FetchableRecord, PersistableRecord, Sendable {
     let remindersSnapshot: String? // v20: JSON array of reminders shown when session started (first turn only)
     let emailContextJSON: String?  // v22: JSON with email context for message-detail sessions (first turn only)
     let thinkingContent: String?   // v29: extended thinking / reasoning content from the LLM
-    /// The turn's hidden-value entries: the entries for the hidden-value tokens its stored AI texts hold, a JSON `[{kind, id, value}]` (`PrivacyValues`, v121); nil when there are none. A `var` with a default so the memberwise
-    /// init keeps it optional.
+    /// The turn's hidden-value entries: the entries for the hidden-value tokens its stored AI texts hold, a JSON
+    /// `[{kind, id, value}]` (`PrivacyValues`, v121). An answer always stores them, `[]` when it holds none
+    /// (`storedValues`); nil on an assistant turn means it was stored before entries were kept (`isSentToModel`).
+    /// Always nil on a user turn. A `var` with a default so the memberwise init keeps it optional.
     var privacyValues: String? = nil
+
+    /// An answer's entries as its turn stores them: `[]` when there are none, never nil. Every writer of an assistant
+    /// turn uses this; one that stored nil would drop its answer from every later request.
+    static func storedValues(_ values: PrivacyValues) -> String { values.json ?? "[]" }
+
+    /// Whether a request may carry this turn: a user's words always; an answer only when it was stored with its
+    /// entries. An older answer stays in the chat and in search, and is left out of the chat's resent history and the
+    /// knowledge base refine.
+    var isSentToModel: Bool { role != "assistant" || privacyValues != nil }
 
     /// Generate a unique turn ID matching TB's `generateTurnId()`.
     static func generateId() -> String {
@@ -469,12 +480,12 @@ actor ChatStore {
             case "assistant":
                 // Skip session_break and other structural turns
                 if turn.type == "session_break" { return nil }
+                guard turn.isSentToModel else { return nil }
                 var vars: [String: JSONValue] = [:]
                 if let thinking = turn.thinkingContent {
                     vars["thinking"] = .string(thinking)
                 }
-                // The stored answer resent with its tokens carried; a turn stored before it kept entries
-                // goes as it is (no entries: its tokens, if any, are literals).
+                // The stored answer resent with its tokens carried.
                 return CompletionsMessage(
                     role: "assistant",
                     content: turn.content,
