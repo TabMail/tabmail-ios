@@ -1764,28 +1764,36 @@ final class MessageDetailViewModel {
                     // Reads and writes in one display turn (#992), so a refresh that
                     // read newer data publishes after this, never before it.
                     let published = await self.inDisplayTurn { () -> Bool in
-                        let reread = try? await self.readUntilSettled { () async throws -> (MessageBody?, MessageHeader?, Bool) in
+                        let reread = try? await self.readUntilSettled { () async throws -> (MessageBody?, MessageHeader?, MessageHeader?) in
                             let body = try await self.dbPool.pool.read({ db in try MessageBody.fetchOne(db, key: rid) })
                             let header = try await self.dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
                             // A missing row is gone only when no copy resolves either (#1020).
-                            let gone = header == nil ? try await self.openedEmailIsGone() : false
+                            let copy = header == nil ? try await self.resolveMessageThrowing(compositeId: self.messageId) : nil
                             #if DEBUG
                             await self._displayReadHook?(.pollReread)
                             #endif
-                            return (body, header, gone)
+                            return (body, header, copy)
                         }
                         // A failed read keeps what is on screen and the poll goes on (#1020).
                         guard let reread else { return false }
-                        let (freshBody, freshHeader, gone) = reread
+                        let (freshBody, freshHeader, copy) = reread
                         guard !self.isRefetchingBody, !self.openRefused, let freshBody else { return false }
                         if let freshHeader, !self.rereadAdmits(freshHeader) {
                             self.refuseOpen()
                             return true
                         }
-                        if gone {
-                            // The email and every copy of it are gone: show it gone, not an empty screen.
-                            self.showGone()
-                            return true
+                        if freshHeader == nil {
+                            guard let copy else {
+                                // The email and every copy of it are gone: show it gone, not an empty screen.
+                                self.showGone()
+                                return true
+                            }
+                            // On IMAP a row under the same id in another folder is a different email:
+                            // the shown email's witness refuses it, as at every re-read (#1507).
+                            guard self.rereadAdmits(copy) else {
+                                self.refuseOpen()
+                                return true
+                            }
                         }
                         self.messageBody = freshBody
                         self.isLoading = false
@@ -1795,9 +1803,10 @@ final class MessageDetailViewModel {
                             self.applyOverlay(to: &refreshed)
                             self.message = refreshed
                         } else {
-                            // A copy resolves (another label's row on Gmail): publish none, and the
-                            // next tick's header recovery opens the copy.
+                            // A copy resolves (another label's row on Gmail): publish no header and
+                            // keep polling, so the next tick's header recovery opens the copy.
                             self.message = nil
+                            return false
                         }
                         self.loadThreadMessagesAsync()
                         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Body fetched via poll for \(rid.prefix(40))") }
@@ -2301,16 +2310,16 @@ final class MessageDetailViewModel {
         await inDisplayTurn {
             let postFetchId = resolvedId
             let postFetchHeader: MessageHeader?
-            let gone: Bool
+            let copy: MessageHeader?
             do {
-                (postFetchHeader, gone) = try await readUntilSettled { () async throws -> (MessageHeader?, Bool) in
+                (postFetchHeader, copy) = try await readUntilSettled { () async throws -> (MessageHeader?, MessageHeader?) in
                     let header = try await dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: postFetchId) })
                     // A missing row is gone only when no copy resolves either (#1020).
-                    let gone = header == nil ? try await openedEmailIsGone() : false
+                    let copy = header == nil ? try await resolveMessageThrowing(compositeId: messageId) : nil
                     #if DEBUG
                     await _displayReadHook?(.openReread)
                     #endif
-                    return (header, gone)
+                    return (header, copy)
                 }
             } catch {
                 // A failed read keeps what is on screen (#1020).
@@ -2321,17 +2330,25 @@ final class MessageDetailViewModel {
                 refuseOpen()
                 return
             }
-            if gone {
-                // The email and every copy of it are gone: show it gone, not an empty screen (#1020).
-                showGone()
-                return
+            if postFetchHeader == nil {
+                guard let copy else {
+                    // The email and every copy of it are gone: show it gone, not an empty screen (#1020).
+                    showGone()
+                    return
+                }
+                // On IMAP a row under the same id in another folder is a different email:
+                // the shown email's witness refuses it, as at every re-read (#1507).
+                guard rereadAdmits(copy) else {
+                    refuseOpen()
+                    return
+                }
             }
             if var refreshed = postFetchHeader {
                 applyOverlay(to: &refreshed)
                 message = refreshed
             } else {
                 // A copy resolves (another label's row on Gmail): publish none, and the body
-                // poll's header recovery opens the copy.
+                // poll's header recovery opens the copy (the poll starts below).
                 message = nil
             }
             do {
@@ -2359,7 +2376,9 @@ final class MessageDetailViewModel {
         // case is not reachable there, because a row that already has `bodyComplete = 1`
         // (fetched once, `messageBody` later evicted) is invisible to both the flag's writer
         // and `isBodyQuarantined`. See `BodyFetchRefusal.endsPolling`. (Found by audit.)
-        if messageBody == nil, !(lastFetchError.map(BodyFetchRefusal.endsPolling) ?? false) {
+        // A copy resolved at the re-read with its body already shown (`message` nil): the poll's
+        // header recovery opens the copy (#1020).
+        if messageBody == nil || message == nil, !(lastFetchError.map(BodyFetchRefusal.endsPolling) ?? false) {
             startBodyPoll()
         }
     }
@@ -3377,13 +3396,6 @@ final class MessageDetailViewModel {
         // caller defers to the poll.
         try Task.checkCancellation()
         return stagedRowFallback(compositeId: compositeId)
-    }
-
-    /// Whether the opened email is gone, asked when its row is missing: the resolve finds no copy
-    /// either (no row of the same provider id in another folder, as a Gmail label removal leaves,
-    /// and no staged row). Throws when a read fails, so a failed read never shows it gone (#1020).
-    private func openedEmailIsGone() async throws -> Bool {
-        try await resolveMessageThrowing(compositeId: messageId) == nil
     }
 
     /// Sync the original folder from the composite ID to pick up the message with its new UID.
