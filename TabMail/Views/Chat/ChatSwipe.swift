@@ -437,8 +437,8 @@ final class ChatSwipeHold {
 /// UIKit's pan, noting when its finger last moved and when it lifted, on the touches' own clock:
 /// UIKit reports at the let-go the speed of the finger's last move however long it then held
 /// still, so the let-go reads how long it rested (`restedBeforeLift`, `ChatHorizontalPan.deliver`).
-/// Every pan the chat builds is one: the swipes' (`ChatHorizontalPan.Recognizer`) and the reply
-/// field's (`ChatFieldPan.Recognizer`).
+/// Every chat pan that acts on its let-go speed is one: the swipes' (`ChatHorizontalPan.Recognizer`)
+/// and the reply field's (`ChatFieldPan.Recognizer`). The closer's pan only closes and reads no speed.
 class ChatRestingPan: UIPanGestureRecognizer {
     private var lastMove: TimeInterval?
     private var lift: TimeInterval?
@@ -487,7 +487,8 @@ struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
     /// screen's left edge.
     let shouldBegin: (CGFloat, Bool) -> Bool
     let changed: (CGFloat) -> Void
-    /// The drag's last velocity, and whether the user finished it (false when the system cancelled
+    /// The drag's last velocity (zero once the finger held still before it lifted,
+    /// `ChatHorizontalPan.letGo`), and whether the user finished it (false when the system cancelled
     /// or failed it).
     let ended: (CGFloat, Bool) -> Void
 
