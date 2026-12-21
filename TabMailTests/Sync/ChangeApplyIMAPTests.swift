@@ -271,6 +271,26 @@ struct ChangeApplyIMAPTests {
         }
     }
 
+    /// #983 with #989: the untracked read that lost its modseqs also carries a
+    /// UID a refused confirming SEARCH left uncertain. One apply owes the check
+    /// and keeps the UID on the re-read list, with the bookmark kept.
+    @Test("Untracked with the modseqs lost and a UID left to re-read: the check is owed and the UID stays on the re-read list")
+    func untrackedModSeqsLostKeepsTheReread() async throws {
+        try await Base.withWorld { w in
+            var state = FolderChangeState(raw: nil)
+            state.tracking = true
+            try Self.setEpoch(w, w.inboxId, Self.storedEpoch, cursor: "c", state: state.encoded)
+            var observation = UntrackedObservation(messageCount: 3, uidNext: 4, highestModSeq: nil, uidValidity: Self.storedEpoch)
+            observation.modSeqsLost = true
+            _ = try Self.apply(w, FolderChanges(folderId: w.inboxId, status: .untracked(observation), rereadLater: ["3"]))
+            let folder = try Self.folder(w, w.inboxId)
+            let after = FolderChangeState(raw: folder.changeState)
+            #expect(folder.changeCursor == "c", "the bookmark is kept as it was")
+            #expect(after.selfHealOwed == 1, "the check is owed")
+            #expect(after.recheck.contains("3"), "the uncertain UID is read again next pass")
+        }
+    }
+
     // MARK: - Server-reported \Deleted removals
 
     @Test("A server-reported \\Deleted removal never takes a row the user's pending operation owns: the row stays and is read again, and a removal for a UID with no row writes nothing",
