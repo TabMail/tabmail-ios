@@ -83,6 +83,10 @@ struct IMAPRefusedChangeReReadTests {
         } _: { w in
             let seeded = try w.seeded()
             let otherId = MessageIdentity.headerId(accountId: w.accountId, folderPath: "INBOX", messageId: "89")
+            // Stamped with the folder's numbering, as a read stores it, so the gesture admits it.
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE messageHeader SET observedUidValidity = ? WHERE id = ?", arguments: [W.epoch, otherId])
+            }
             let other = try #require(try await w.pool.read { db in try MessageHeader.fetchOne(db, key: otherId) })
             RefusedMailChangeStore.shared.removeAllForTesting()
             // The store is the app's own: leave no warning for the live test host's inbox.
