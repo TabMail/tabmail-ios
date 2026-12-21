@@ -27,6 +27,7 @@ struct GmailLabelNamedLikeLabelIdTests {
     private static let labelsJSON = #"""
     { "labels": [
       { "id": "INBOX", "name": "INBOX", "type": "system" },
+      { "id": "DRAFT", "name": "DRAFT", "type": "system" },
       { "id": "Label_77", "name": "Label_5", "type": "user" },
       { "id": "Label_8", "name": "Label_8", "type": "user" },
       { "id": "Label_100", "name": "Work", "type": "user" },
@@ -75,6 +76,10 @@ struct GmailLabelNamedLikeLabelIdTests {
         #expect(labelNames.contains("Work"))
         #expect(!labelNames.contains("Notes"))
         #expect(!labelNames.contains("tm_reply"))
+        // Drafts reaches the catalog under a name no rule hides; only its id marks
+        // it a system label, which keeps it out of the label menu.
+        #expect(!labelNames.contains("Drafts"))
+        #expect(!labelNames.contains("DRAFT"))
 
         let found = try await provider.findLabelByName("label_5")
         #expect(found?.id == "Label_77")
