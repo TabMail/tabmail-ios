@@ -2769,7 +2769,10 @@ struct ComposeView: View {
                 htmlContent: body?.htmlContent,
                 userName: account.displayName,
                 kbText: kbText,
-                compositionPrompt: compositionPrompt
+                compositionPrompt: compositionPrompt,
+                // A peer's stored reply is the one written for the email's account, not for another
+                // sender: another sender's card asks the model for its own (ios#1670).
+                askPeer: account.id == reply.accountId
             )
             // Shown restored; stored as answered, each hidden value its token, with its entries.
             if let answered, !answered.shown.body.isEmpty {
