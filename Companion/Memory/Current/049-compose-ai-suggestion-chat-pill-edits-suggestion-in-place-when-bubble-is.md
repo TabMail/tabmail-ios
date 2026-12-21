@@ -52,7 +52,8 @@
 > asks `ComposeDraftGuards.sendReplyTarget`), with no second copy of the selection: a saved draft's resolved row wins over the compose argument (as
 > `confirmedReply` does on main); a row whose email no longer resolves (`.blocked`) refuses the inline
 > edit and Recompute, as it blocks Send. The editor, Recompute (`ComposeView.recomputedReply`, stored
-> through `writeCachedReplyToDB`) and the inline edit's store all take that email, and a request's
+> through `writeCachedReplyToDB`; a refused store still shows its answer in the card, tabmail-ios
+> #1719) and the inline edit's store all take that email, and a request's
 > context is built from the one email captured, its body read with the check in one snapshot
 > (`ComposeEditContext.relatedBodyText`). A failed body read refuses the compose card's edit and the
 > chat field's reply; only the assistant's `email_reply` and `email_forward` read it as no body
