@@ -84,6 +84,22 @@ struct MessageDetailDeletedEmailTests {
         try await pool.writeWithoutTransaction { db in try db.execute(sql: "ALTER TABLE messageHeaderAway RENAME TO messageHeader") }
     }
 
+    /// Only the resolve's cross-folder read fails from here until `restoreResolveReads`: a read
+    /// by primary key still answers (no row), the read by provider id names a column that is gone.
+    private func failResolveReads(in pool: DatabasePool) async throws {
+        try await pool.writeWithoutTransaction { db in try db.execute(sql: "ALTER TABLE messageHeader RENAME COLUMN folderId TO folderIdAway") }
+    }
+
+    private func restoreResolveReads(in pool: DatabasePool) async throws {
+        try await pool.writeWithoutTransaction { db in try db.execute(sql: "ALTER TABLE messageHeader RENAME COLUMN folderIdAway TO folderId") }
+    }
+
+    private func insertArchiveFolder(in pool: DatabasePool) async throws {
+        try await pool.writeWithoutTransaction { db in
+            try Folder(name: "All Mail", path: "Archive", role: .archive, accountId: "acc1").insert(db)
+        }
+    }
+
     private final class Fetches: @unchecked Sendable {
         private let lock = NSLock()
         private var asked: [String] = []
@@ -315,6 +331,181 @@ struct MessageDetailDeletedEmailTests {
         #expect(!notFound, "a failed read is not a deleted email")
         #expect(shownId == opened.id, "the opened email stays on screen")
         #expect(shownBody == Self.openedBody, "with its body")
+    }
+
+    // MARK: - The resolve's own read fails
+
+    @MainActor
+    @Test("a failed read in the resolve that asks for a copy keeps the opened email on screen, at the open's re-read")
+    func loadBodyResolveFailedRead() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        let opened = openedEmail()
+        try insert(opened, into: pool)
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            try await storeBody(under: msg.id, in: pool)
+            try await deleteHeader(msg.id, in: pool)
+            try await failResolveReads(in: pool)
+        })
+        defer { vm.cancelBodyPollForTesting() }
+
+        await vm.loadBody()
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+        let notFound = vm.messageNotFound
+        let shownId = vm.message?.id
+        vm.cancelBodyPollForTesting()
+        try await restoreResolveReads(in: pool)
+
+        #expect(!notFound, "a failed read is not a deleted email")
+        #expect(shownId == opened.id, "the opened email stays on screen")
+    }
+
+    @MainActor
+    @Test("a failed read in the resolve that asks for a copy keeps the opened email on screen, at the poll's re-read")
+    func bodyPollResolveFailedRead() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        let opened = openedEmail()
+        try insert(opened, into: pool)
+        let fetches = Fetches()
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            fetches.record(msg.id)
+            if fetches.ids.count == 1 {
+                try await storeBody(under: msg.id, in: pool)
+                try await deleteHeader(msg.id, in: pool)
+                try await failResolveReads(in: pool)
+            }
+        })
+        defer { vm.cancelBodyPollForTesting() }
+        vm._testSeedMessage(opened)
+
+        vm.startBodyPoll()
+        try await waitUntil(seconds: 10) { vm.messageNotFound || vm.messageBody != nil || fetches.ids.count >= 2 }
+        let notFound = vm.messageNotFound
+        let shownId = vm.message?.id
+        vm.cancelBodyPollForTesting()
+        try await restoreResolveReads(in: pool)
+
+        #expect(!notFound, "a failed read is not a deleted email")
+        #expect(shownId == opened.id, "the opened email stays on screen")
+    }
+
+    @MainActor
+    @Test("a failed read in the resolve that asks for a copy keeps the opened email and its body on screen, at pull to refresh")
+    func refetchResolveFailedRead() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        let opened = openedEmail()
+        try insert(opened, into: pool)
+        try await storeBody(under: opened.id, in: pool)
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in })
+        defer { vm.cancelBodyPollForTesting() }
+        await vm.loadBody()
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+        expectShown(vm, opened)
+
+        try await deleteHeader(opened.id, in: pool)
+        try await failResolveReads(in: pool)
+        await vm.refetchBody()
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+        let notFound = vm.messageNotFound
+        let shownId = vm.message?.id
+        let shownBody = vm.messageBody?.htmlContent
+        try await restoreResolveReads(in: pool)
+
+        #expect(!notFound, "a failed read is not a deleted email")
+        #expect(shownId == opened.id, "the opened email stays on screen")
+        #expect(shownBody == Self.openedBody, "with its body")
+    }
+
+    // MARK: - A copy whose body the fetch stored under the removed row
+
+    enum RereadSite: String, CaseIterable { case open, poll }
+
+    @MainActor
+    @Test("a Gmail email whose Inbox row goes after its fetch stored the body opens its All Mail copy, at the open's and the poll's re-read",
+          arguments: RereadSite.allCases)
+    func copyWithStoredBodyOpens(_ site: RereadSite) async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        try await insertArchiveFolder(in: pool)
+        let opened = openedEmail()
+        let copy = openedEmail(messageId: opened.messageId, rfc822MessageId: opened.rfc822MessageId, folderPath: "Archive")
+        try insert(opened, into: pool)
+        try insert(copy, into: pool)
+        let openedId = opened.id
+        let copyId = copy.id
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            // The fetch stores the body, then the Inbox label goes; the All Mail row stays.
+            try await storeBody(under: msg.id, in: pool)
+            if msg.id == openedId { try await deleteHeader(openedId, in: pool) }
+        })
+        defer { vm.cancelBodyPollForTesting() }
+
+        switch site {
+        case .open:
+            await vm.loadBody()
+        case .poll:
+            vm._testSeedMessage(opened)
+            vm.startBodyPoll()
+        }
+        try await waitUntil(seconds: 10) { vm.message?.id == copyId }
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+
+        #expect(!vm.messageNotFound, "the email is still there under All Mail: not gone")
+        #expect(vm.message?.id == copyId, "the copy opens, not an endless placeholder")
+        #expect(vm.messageBody?.htmlContent == Self.openedBody)
+    }
+
+    // MARK: - A different email under the same provider id in another folder
+
+    @MainActor
+    @Test("a different email stored under the opened email's provider id in another folder is refused at the open's re-read, and a later move does not open it again")
+    func rereadRefusesADifferentEmailInAnotherFolder() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        try await insertArchiveFolder(in: pool)
+        let providerId = "100-\(UUID().uuidString)"
+        var opened = openedEmail(messageId: providerId)
+        opened.observedUidValidity = 7
+        // As on IMAP, where the provider id is the UID: the same id in another folder is another email.
+        var other = openedEmail(messageId: providerId, rfc822MessageId: "<other-\(UUID().uuidString)@example.com>", folderPath: "Archive")
+        other.subject = "Subject other"
+        other.observedUidValidity = 7
+        try insert(opened, into: pool)
+        try insert(other, into: pool)
+        let openedId = opened.id
+        let otherId = other.id
+        let fetches = Fetches()
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            fetches.record(msg.id)
+            if msg.id == openedId {
+                try await storeBody(under: openedId, in: pool)
+                try await deleteHeader(openedId, in: pool)
+            }
+        })
+        defer { vm.cancelBodyPollForTesting() }
+
+        await vm.loadBody()
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+        // A poll that took the other row would open it on its first tick.
+        try await Task.sleep(for: .seconds(3))
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+
+        expectGone(vm)
+        #expect(vm.message?.id != otherId, "the other email never shows")
+        #expect(!fetches.ids.contains(otherId), "nothing is fetched for the other email: \(fetches.ids)")
+
+        // A refused open stays refused: a posted move naming the opened email does not open it again.
+        let moved = openedEmail(messageId: "moved-\(UUID().uuidString)", rfc822MessageId: opened.rfc822MessageId)
+        try insert(moved, into: pool)
+        try await storeBody(under: moved.id, in: pool)
+        let record = HeaderRekeyRecord(oldHeaderId: opened.id, newHeaderId: moved.id, newProviderMessageId: moved.messageId)
+        vm.applyPointerMoves(MailPointerMoves([.row(record)]))
+        try await Task.sleep(for: .seconds(1.5))
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+
+        expectGone(vm)
     }
 
     // MARK: - A move that reaches the view after it was shown gone
