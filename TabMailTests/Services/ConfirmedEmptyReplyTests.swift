@@ -66,6 +66,29 @@ struct ConfirmedEmptyReplyTests {
         #expect(!ActiveAIQueue.jobDone(ordinary, for: ordinaryJob), "forChat \(forChat): an ordinary email still wants its reply")
     }
 
+    /// The live query text, explained on the query fence's schemas next to the same text without the
+    /// no-content filter: the filter only drops rows the window already read, so the plan is unchanged.
+    @Test("The no-content filter leaves the repopulation query's plan as it was",
+          arguments: DatabaseIndexTests.StatisticsRegime.allCases)
+    func filterLeavesThePlanUnchanged(_ regime: DatabaseIndexTests.StatisticsRegime) throws {
+        let directory = try DatabaseIndexTests.makeFenceDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let schemas = try DatabaseIndexTests.fenceSchemas(regime, stagingDirectory: directory)
+        let site = try #require(try QueryCensusScanner.scan(root: DatabaseIndexTests.repositoryRoot).first {
+            $0.file == "TabMail/Services/AI/ActiveAIQueue.swift" && $0.context == "ActiveAIQueue.repopulationCandidates" && $0.kind == "sql"
+        })
+        let filter = "(replyMissing AND summaryBlurb IS NOT ?)"
+        #expect(site.sql.contains(filter), "the live query carries the no-content filter")
+        let before = site.sql.replacingOccurrences(of: filter, with: "replyMissing")
+        guard case .plans(_, let now) = DatabaseIndexTests.explain(site.sql, in: schemas),
+              case .plans(_, let was) = DatabaseIndexTests.explain(before, in: schemas) else {
+            Issue.record("[\(regime.rawValue)] the query did not prepare on the fence schemas")
+            return
+        }
+        #expect(!now.isEmpty)
+        #expect(now.map(\.plans) == was.map(\.plans), "[\(regime.rawValue)] the plan changed")
+    }
+
     @Test("Opening a confirmed-empty email asks for no reply: the direct path asks the one reply-done check")
     func directPathAsksTheReplyDoneCheck() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
