@@ -2514,11 +2514,13 @@ extension SyncEngine {
                                     complete: nextToken == nil, db: db)
                                 // #849: a message this walk passes over gets one
                                 // more try from the folder's catch-up, which lists
-                                // the whole folder once per lapse. Only the walk
-                                // marks this lapse, never the catch-up, so a
-                                // message that always fails costs one listing,
-                                // not a loop. Calling markCatchUpLapse from this
-                                // write was approved as a query site (2026-12-21).
+                                // the folder once per lapse (down to the oldest
+                                // loaded message while the walk is unfinished).
+                                // Only the walk marks this lapse, never the
+                                // catch-up, so a message that always fails costs
+                                // one listing per page that passed it over, not a
+                                // loop. Calling markCatchUpLapse from this write
+                                // was approved as a query site (2026-12-21).
                                 if moved, passedOver {
                                     try Self.markCatchUpLapse(folderId: folder.id, db: db)
                                 }
