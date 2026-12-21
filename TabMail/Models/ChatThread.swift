@@ -40,11 +40,12 @@ struct ChatThread: Equatable {
         let isOwn: Bool
         let sender: Person
         /// The bubble's text message: the user's own words for an email sent from the chat with
-        /// them (`MessageHeader.userTextMessage`), else the summary's; nil while it is being
-        /// summarized. An email with nothing to summarize is done without one
-        /// (`MessageHeader.noContentSummary`): its bubble says so, never "Summarizing".
+        /// them (`MessageHeader.userTextMessage`, on this copy or another, `userWords`), else the
+        /// summary's; nil while it is being summarized. An email with nothing to summarize is done
+        /// without one (`MessageHeader.noContentSummary`): its bubble says so, never "Summarizing".
         var textMessage: String? {
             if let words = header.userTextMessage, !words.isEmpty { return words }
+            if let words = userWords, !words.isEmpty { return words }
             if let text = header.shown(header.summaryTextMessage), !text.isEmpty { return text }
             return header.summaryBlurb == MessageHeader.noContentSummary ? MessageHeader.noContentSummary : nil
         }
@@ -62,6 +63,9 @@ struct ChatThread: Equatable {
         let showsTimeStamp: Bool
         /// The "Unread" line goes above this bubble: the first email unread at open.
         let showsUnreadLine: Bool
+        /// The user's own words kept on another copy of this email: only the Sent copy holds them
+        /// (`SentEmailSummary`), so a note to self shown by its Inbox copy shows them too (ios#1632).
+        var userWords: String? = nil
     }
 
     /// The people an email went to when it did not go to everyone in the chat.
@@ -106,8 +110,11 @@ struct ChatThread: Equatable {
     ///     user's own.
     ///   - unreadAtOpen: emails that were unread when the chat opened (the Unread line).
     ///   - preferredId: the copy to keep when one email sits in two folders (the opened one).
+    ///   - copies: the rows left out as other copies of the thread's emails
+    ///     (`MessageDetailViewModel.threadCopies`), read only for the user's own words.
     init(
         members: [MessageHeader],
+        copies: [MessageHeader] = [],
         replyAddresses: (MessageHeader) -> [String],
         ownAddresses: Set<String>,
         ownNames: [String: String] = [:],
@@ -121,6 +128,7 @@ struct ChatThread: Equatable {
             members.filter { !draftFolderIds.contains($0.folderId) }, preferredId: preferredId)
             .sorted { ($0.date, $0.id) < ($1.date, $1.id) }
         let names = Self.names(in: kept)
+        let words = Self.userWords(in: members + copies)
         /// Everyone on the emails so far (for "replied only to").
         var chatPeople = Set<String>()
 
@@ -138,7 +146,8 @@ struct ChatThread: Equatable {
                 sender: Person(address: address, name: Self.name(for: address, header: header, names: names)),
                 repliedOnlyTo: Self.onlyTo(header, chatPeople: chatPeople, ownAddresses: ownAddresses, names: names),
                 showsTimeStamp: previous.map { header.date.timeIntervalSince($0) >= timeStampGap } ?? true,
-                showsUnreadLine: showsUnread))
+                showsUnreadLine: showsUnread,
+                userWords: words[Self.copyKey(header)]))
             chatPeople.formUnion(Self.audience(of: header, ownAddresses: ownAddresses))
         }
 
@@ -242,6 +251,15 @@ struct ChatThread: Equatable {
     static func copyKey(_ header: MessageHeader) -> String {
         if let rfc822 = header.rfc822MessageId, !rfc822.isEmpty { return "rfc:\(rfc822)" }
         return "row:\(header.id)"
+    }
+
+    /// The user's own words of each email, by `copyKey`, from whichever copy holds them.
+    static func userWords(in headers: [MessageHeader]) -> [String: String] {
+        var words: [String: String] = [:]
+        for header in headers {
+            if let text = header.userTextMessage, !text.isEmpty { words[Self.copyKey(header)] = text }
+        }
+        return words
     }
 
     /// One header per email: copies of one message in two folders share a `copyKey`. Keeps the
