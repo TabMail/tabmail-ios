@@ -340,8 +340,10 @@ extension SyncEngine {
     /// Every id is kept, whatever `SyncConfig.changeRecheckLimit`, as the release
     /// boundary keeps its retired ids: the set is written once, and each pass
     /// reads at most `SyncConfig.changeRereadBudgetPerPass`, so a long list
-    /// drains over passes. A label added in the gap to a row that had none is not
-    /// found this way (IOS-LABEL-005).
+    /// drains over passes. While a folder's stored list is over the limit, a
+    /// pass's own additions there are cut to the catch-up, as at the release
+    /// boundary (`applyFolderChanges`). A label added in the gap to a row that
+    /// had none is not found this way (IOS-LABEL-005).
     nonisolated static func applyChangeRefusal(accountId: String, db: Database) throws {
         try lapseDeltaCursor(accountId: accountId, newCursor: nil, db: db)
         var labelled: [String: [String]] = [:]

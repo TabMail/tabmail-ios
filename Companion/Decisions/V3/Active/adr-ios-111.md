@@ -1923,7 +1923,11 @@ is bounded by the account's labelled rows and is never a `messageHeader` scan.
   again, at most `SyncConfig.changeRereadBudgetPerPass` ids a pass, and the merge replaces the label set
   (the #882 amendment). The user's queued label change still wins: the shield keeps the stored set and the
   id stays listed. As with the release boundary's retired ids (#903), every id is kept whatever
-  `SyncConfig.changeRecheckLimit`; the set is written once and drains over passes.
+  `SyncConfig.changeRecheckLimit`; the set is written once and drains over passes. While a folder's stored list
+  is over the limit, that folder's own additions in a pass (a kept-back record, an unknown label set, an unreadable
+  message) are cut and its catch-up is armed, as at the release boundary: the catch-up restores read, flag and
+  membership but not labels, so a label changed on such a message during the drain shows after its next server
+  change.
 - **Cost.** One query inside the refusal write, before that pass's re-listing (sync timing promise 8): it
   reads only labelled rows. One `messages.get` per labelled message, spread over passes (2,000 labelled
   messages take about 40 passes). No new queue, timer, gate or column.
