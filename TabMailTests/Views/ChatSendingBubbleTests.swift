@@ -88,7 +88,8 @@ struct ChatSendingBubbleTests {
     /// Message-ID by default), with `textVersion` in hand when given, and returns its outbox row.
     private static func queueReply(
         _ fixture: Fixture, draftId: String, holdsForUndo: Bool,
-        from account: String = Self.account, inReplyTo: String? = nil, textVersion: String? = nil
+        from account: String = Self.account, inReplyTo: String? = nil, textVersion: String? = nil,
+        attachments: [DraftAttachment] = []
     ) async throws -> OutboxMessage {
         try await fixture.pool.write { db in
             var draft = Draft(
@@ -100,7 +101,7 @@ struct ChatSendingBubbleTests {
         }
         let queued = try await AccountManager.persistQueuedSend(
             draft: DraftMessage(to: ["sender@example.com"], subject: "Re: Lunch plans", body: "Tuesday works for me.",
-                                inReplyTo: inReplyTo ?? fixture.parent.rfc822MessageId),
+                                inReplyTo: inReplyTo ?? fixture.parent.rfc822MessageId, attachments: attachments),
             accountId: account, replyToHeaderId: fixture.parent.id, isForward: false, serverDraftId: nil,
             draftId: draftId, instanceEpoch: "E1", holdsForUndo: holdsForUndo, textVersion: textVersion)
         return try #require(try await fixture.pool.read { try OutboxMessage.fetchOne($0, key: queued.outboxId) })
@@ -109,7 +110,7 @@ struct ChatSendingBubbleTests {
     /// Queues a new email as a new email's compose card does (no In-Reply-To), with `textVersion` in
     /// hand when given, and returns its outbox row.
     private static func queueNewEmail(
-        _ fixture: Fixture, draftId: String, textVersion: String? = nil
+        _ fixture: Fixture, draftId: String, textVersion: String? = nil, attachments: [DraftAttachment] = []
     ) async throws -> OutboxMessage {
         try await fixture.pool.write { db in
             var draft = Draft(
@@ -120,7 +121,8 @@ struct ChatSendingBubbleTests {
             try draft.insert(db)
         }
         let queued = try await AccountManager.persistQueuedSend(
-            draft: DraftMessage(to: ["friend@example.com"], subject: "Lunch on Friday", body: "Friday works for lunch?"),
+            draft: DraftMessage(to: ["friend@example.com"], subject: "Lunch on Friday", body: "Friday works for lunch?",
+                                attachments: attachments),
             accountId: Self.account, replyToHeaderId: nil, isForward: false, serverDraftId: nil,
             draftId: draftId, instanceEpoch: "E1", holdsForUndo: false, textVersion: textVersion)
         return try #require(try await fixture.pool.read { try OutboxMessage.fetchOne($0, key: queued.outboxId) })
@@ -890,6 +892,53 @@ struct ChatSendingBubbleTests {
         #expect(bubbles.map(\.id) == [row.id], "the sent row waits for its cleanup and shows: its copy is not one of the chat's emails yet")
         let handedOver = try await pool.read { try ChatUnsentReply.fetch(answering: chat.union([copyMessageId]), db: $0) }
         #expect(handedOver.isEmpty, "once the copy is one of the chat's emails, the bubble ends: the email shows once")
+    }
+
+    /// The files a send carries: three attachments, one more than the chips show, and a calendar
+    /// invite sent as an alternative part, which is no attachment.
+    private static let sentFiles = [
+        DraftAttachment(filename: "Agenda.pdf", mimeType: "application/pdf", data: Data("agenda".utf8)),
+        DraftAttachment(filename: "Map.png", mimeType: "image/png", data: Data("map".utf8)),
+        DraftAttachment(filename: "Menu.txt", mimeType: "text/plain", data: Data("menu".utf8)),
+        DraftAttachment(filename: "invite.ics", mimeType: "text/calendar", data: Data("BEGIN:VCALENDAR".utf8), isAlternative: true),
+    ]
+
+    /// #1704: an email sent with attachments showed no sign of them on its bubble until the chat
+    /// showed its Sent copy. THE PROPERTY: from the queue write on, a reply's bubble and a new
+    /// email's bubble carry the attachments' chips, the ones the sent email's own bubble shows
+    /// (`ChatExtras.make`'s chips and "+N"), the invite part left out; a send with no attachments
+    /// carries none.
+    @Test("A send's bubble carries its attachments' chips from the queue write, a reply's and a new email's, as its own bubble will show them")
+    func sendingBubbleCarriesItsAttachments() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let fixture = try await Self.makeFixture(pool)
+        let parentId = try #require(fixture.parent.rfc822MessageId)
+        let chat: Set<String> = [EmailFilter.normalizeMessageId(parentId)]
+        let reply = try await Self.queueReply(fixture, draftId: "draft-attach-reply", holdsForUndo: false, attachments: Self.sentFiles)
+        let newEmail = try await Self.queueNewEmail(fixture, draftId: "draft-attach-new", attachments: Self.sentFiles)
+        defer {
+            reply.deleteAttachments()
+            newEmail.deleteAttachments()
+        }
+
+        let expectedNames = Array(["Agenda.pdf", "Map.png", "Menu.txt"].prefix(ChatViewLayout.attachmentChipCount))
+        let expectedMore = 3 - expectedNames.count
+        #expect(expectedMore > 0, "control: one attachment more than the chips show, counted into +N")
+        let bubbles = try await pool.read { try ChatUnsentReply.fetch(answering: chat, db: $0) }
+        let replyBubble = try #require(bubbles.first { $0.id == reply.id }, "control: the reply shows")
+        #expect(replyBubble.attachmentChips?.chips?.map(\.filename) == expectedNames,
+                "the reply's bubble names its attachments in the send's order: \(String(describing: replyBubble.attachmentChips))")
+        #expect(replyBubble.attachmentChips?.moreAttachments == expectedMore, "and counts the rest as +N, the invite part not among them")
+        #expect(replyBubble.attachmentChips?.chips?.map(\.contentType) == ["application/pdf", "image/png"].prefix(expectedNames.count).map { $0 },
+                "each chip keeps its file's type")
+
+        let follow = try await pool.read { try ChatNewEmailSend.fetch(ChatNewEmailSend.Key(draftId: "draft-attach-new"), db: $0) }
+        #expect(follow.reply?.attachmentChips == replyBubble.attachmentChips, "a new email's bubble shows the same chips")
+
+        let plain = try await Self.queueReply(fixture, draftId: "draft-attach-none", holdsForUndo: false)
+        let plainBubble = try await pool.read { try ChatUnsentReply.fetch(answering: chat, db: $0) }.first { $0.id == plain.id }
+        #expect(plainBubble != nil && plainBubble?.attachmentChips == nil, "control: a send with no attachments carries no chips")
     }
 
     @Test("A new email's chat finds its email's Sent copy, whatever Message-ID the provider gave the copy, while the send's row waits and after the row is gone",
