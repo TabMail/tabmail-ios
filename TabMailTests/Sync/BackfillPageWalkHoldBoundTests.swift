@@ -178,7 +178,10 @@ struct BackfillPageWalkHoldBoundTests {
 
         Self.setHoldClock(start.addingTimeInterval(Self.bound + Self.margin))
         let third = await F.registeredEngine(accountId: accountId, provider: server.provider())
-        _ = await third.runBackfill(account: account, deadline: F.deadline())
+        // The walk alone past the bound: passing m3 over arms one more check of
+        // the folder by its catch-up (#849), whose own load asks for m3 again;
+        // that check is pinned in GmailCatchUpTests.walkPassingOverAMessageArmsOneCheck.
+        _ = await third.runBackfillWalk(account: account, deadline: F.deadline())
 
         #expect(try Self.isComplete(accountId, "INBOX", pool: pool), "a relaunch restarted the bound: the page stayed held past it")
         #expect(try F.messageIds(accountId, "INBOX", pool: pool) == ["m1", "m2"])
