@@ -2507,10 +2507,24 @@ extension SyncEngine {
                             // page whose messages all failed per message (or
                             // past the hold bound) has been passed over, and
                             // the folder is done.
+                            let passedOver = failedCount > 0
                             let advanced = try await AppDatabase.backgroundPool.write { db in
-                                try Self.advanceBackfillPageWalk(
+                                let moved = try Self.advanceBackfillPageWalk(
                                     folderId: folder.id, readVersion: readVersion, nextToken: nextToken,
                                     complete: nextToken == nil, db: db)
+                                // #849: a message this walk passes over gets one
+                                // more try from the folder's catch-up, which lists
+                                // the folder once per lapse (down to the oldest
+                                // loaded message while the walk is unfinished).
+                                // Only the walk marks this lapse, never the
+                                // catch-up, so a message that always fails costs
+                                // one listing per page that passed it over, not a
+                                // loop. Calling markCatchUpLapse from this write
+                                // was approved as a query site (2026-12-21).
+                                if moved, passedOver {
+                                    try Self.markCatchUpLapse(folderId: folder.id, db: db)
+                                }
+                                return moved
                             }
                             guard advanced else {
                                 BackgroundSyncLogger.logDebug("[Backfill] \(folder.name) bookkeeping changed during the iteration (a reset, a second walk or a folder rewrite) — re-reading it")

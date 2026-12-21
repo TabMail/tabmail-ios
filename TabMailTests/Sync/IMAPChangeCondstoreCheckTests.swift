@@ -41,6 +41,32 @@ struct IMAPChangeCondstoreCheckTests {
         }
     }
 
+    /// #989 through the removal check: its chunk SEARCH leaves out a held
+    /// message, and the proof SEARCH that would confirm it gone is refused. The
+    /// check still completes (the folder is tracked) and nothing is removed; the
+    /// message waits on the re-read list, and the next read removes it.
+    @Test("A refused proof SEARCH in the removal check leaves the candidate on the re-read list; the next read removes it")
+    func refusedProofSearchRereadsTheCandidate() async throws {
+        try await C.withWorld(inbox: [1, 2, 3, 4]) { w in
+            let base = try await R.baseline(w)
+            C.remove([1], from: w.server)
+            let before = w.server.recordedCommands().count
+            // The chunk SEARCH is the read's first UID SEARCH; the proof is its second.
+            w.server.failCommand(containing: "UID SEARCH", onMatch: 2)
+            let first = try await R.inbox(w, R.read(w, cursors: [w.inboxId: base]))
+            let searches = w.server.recordedCommands().dropFirst(before).filter { $0.uppercased().contains("UID SEARCH") }.count
+            #expect(searches == 2, "setup: the chunk SEARCH and the refused proof SEARCH, got \(searches)")
+            #expect(R.isTracked(first.status), "the check completes: \(first.status)")
+            #expect(first.removals.isEmpty, "a refused proof removes nothing: \(first.removals)")
+            #expect(first.rereadLater == ["1"], "the candidate waits on the re-read list: \(first.rereadLater)")
+            let cursor = try #require(first.cursor)
+
+            let second = try await R.inbox(w, R.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: first.rereadLater]))
+            #expect(second.removals == ["1"], "the next read proves it gone and removes it: \(second.removals)")
+            #expect(second.rereadLater.isEmpty)
+        }
+    }
+
     @Test("T5: a failed or unlisted chunk SEARCH keeps every row and the bookmark, with the failure time set")
     func failedChunkSearchKeepsEverything() async throws {
         // "unlisted" reports matches and lists none, which the IMAP library refuses itself.

@@ -818,10 +818,22 @@ extension IMAPProvider {
             var set = UIDSet()
             for uid in missing { set.insert(UID(uid)) }
             let missingSet = set
-            let found: ExtendedSearchResult<UID> = try await withTimeout(seconds: requestTimeout) {
-                try await server.extendedSearch(identifierSet: missingSet, criteria: [.all])
+            // A SEARCH the server refused, or answered without listing its matches
+            // or with a UID it was not asked about, proves nothing about these
+            // UIDs: they are read again next pass, and the folder's read goes on
+            // (#989). SwiftMail reports a refusal, and an answer that reports
+            // matches without listing them, as exactly these two cases; a lost
+            // connection, a timeout or a teardown still throws.
+            let present: MessageIdentifierSet<UID>
+            do {
+                let found: ExtendedSearchResult<UID> = try await withTimeout(seconds: requestTimeout) {
+                    try await server.extendedSearch(identifierSet: missingSet, criteria: [.all])
+                }
+                present = try found.listed(within: missingSet)
+            } catch is ExtendedSearchUnlisted, IMAPError.commandFailed, IMAPError.searchCharsetNotSupported {
+                return (fetched.records, removals, unreadable + missing.map(String.init))
             }
-            let confirmed = Self.confirmMissing(missing, present: try found.listed(within: missingSet))
+            let confirmed = Self.confirmMissing(missing, present: present)
             unreadable += confirmed.unreadable
             removals += confirmed.removals
         }
