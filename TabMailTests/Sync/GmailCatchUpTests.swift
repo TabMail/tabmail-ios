@@ -2145,16 +2145,16 @@ struct GmailCatchUpTests {
         }
     }
 
-    /// #849: the folder's first check ran while its walk was unfinished (so it
-    /// loaded nothing), then the walk passed over a message whose fetch failed
-    /// for that message alone. The walk marks one lapse on the folder, so the
-    /// next pass checks the folder again and loads the message once it can load,
-    /// with no lapse of the account's change history. A message that keeps
-    /// failing costs that one check, never a loop; a walk that passed over
-    /// nothing marks no lapse and costs no check.
+    /// #849: the folder's first check ran while its walk was unfinished and did
+    /// not load `m` (its GET failed then), then the walk passed `m` over: per
+    /// message, or past the page hold bound. The walk marks one lapse on the
+    /// folder, so the next pass checks the folder again and loads `m` once it can
+    /// load, with no lapse of the account's change history. A message that keeps
+    /// failing costs that one check, never a loop; a walk that loads `m` and
+    /// passes nothing over marks no lapse and costs no check.
     @Test("A message the walk passed over after the folder's first check gets one more check, and loads once it can",
           .enabled(if: !NetworkMonitor.checkExpensive()),
-          arguments: ["loadsLater", "keepsFailing", "nothingPassedOver"])
+          arguments: ["loadsLater", "keepsFailing", "heldPastTheBound", "nothingPassedOver"])
     func walkPassingOverAMessageArmsOneCheck(_ scenario: String) async throws {
         let clock = Clock()
         let seeds = [
@@ -2167,20 +2167,39 @@ struct GmailCatchUpTests {
             Local(id: "l3", path: labelPath, date: clock.daysAgo(40)),
         ]
         try await Self.withWorld("gcu-walk-arms-\(scenario)", seeds: seeds, local: local) { world async throws in
+            defer { SyncEngine.backfillPageHoldNowForTesting.withLock { $0 = nil } }
             let accountId = world.accountId
             let account = try #require(try await world.pool.read { db in try Account.fetchOne(db, key: accountId) })
             let labelId = world.folderId(labelPath)
             try await world.pool.write { db in
                 try db.execute(sql: "UPDATE folder SET backfillComplete = 0, backfillPageToken = NULL WHERE id = ?", arguments: [labelId])
             }
-            if scenario != "nothingPassedOver" { world.server.injectUnclassified400OnGet(providerMessageId: "m") }
 
-            // The first check runs while the walk is unfinished: it loads nothing.
+            // The first check runs while the walk is unfinished; m's GET fails then.
+            world.server.injectUnclassified400OnGet(providerMessageId: "m")
             let first = Self.checkDay(clock, 1)
             await Self.pass(world, [labelPath], context: Self.unlimited(at: { first }))
             #expect(try Self.state(world, labelPath)?.lastCompletedAt == first, "precondition: the first check completed")
+            #expect(try Self.rows(world, labelPath)["m"] == nil, "precondition: the first check did not load m")
             let lapsesBefore = try Self.state(world, labelPath)?.lapseCount ?? 0
 
+            // How the walk meets m.
+            switch scenario {
+            case "nothingPassedOver":
+                world.server.clearUnclassified400sOnGet()
+            case "heldPastTheBound":
+                world.server.clearUnclassified400sOnGet()
+                world.server.injectGetFailure(providerMessageId: "m", .status(503))
+                SyncEngine.backfillPageHoldNowForTesting.withLock { $0 = clock.now }
+                _ = await world.engine.runBackfillWalk(account: account)
+                #expect(try !Self.folder(world, labelPath).backfillComplete, "precondition: inside the bound the page is held")
+                #expect((try Self.state(world, labelPath)?.lapseCount ?? 0) == lapsesBefore, "a held page marks no lapse")
+                SyncEngine.backfillPageHoldNowForTesting.withLock {
+                    $0 = clock.now.addingTimeInterval(SyncConfig.backfillPageHoldSeconds + 1)
+                }
+            default:
+                break
+            }
             // The walk alone, until the folder completes.
             for _ in 0..<5 {
                 if try Self.folder(world, labelPath).backfillComplete { break }
@@ -2200,12 +2219,17 @@ struct GmailCatchUpTests {
             }
             #expect(try Self.rows(world, labelPath)["m"] == nil, "precondition: the walk passed over m")
             #expect(lapsesAfter == lapsesBefore + 1, "the walk marks one lapse for the message it passed over")
-            if scenario == "loadsLater" { world.server.clearUnclassified400sOnGet() }
+            switch scenario {
+            case "loadsLater": world.server.clearUnclassified400sOnGet()
+            case "heldPastTheBound": world.server.clearGetFailures()
+            default: break
+            }
+            SyncEngine.backfillPageHoldNowForTesting.withLock { $0 = nil }
 
             let second = Self.checkDay(clock, 2)
             await Self.pass(world, [labelPath], context: Self.unlimited(at: { second }))
             #expect(try Self.state(world, labelPath)?.lastCompletedAt == second, "the next pass checks the folder again")
-            if scenario == "loadsLater" {
+            if scenario != "keepsFailing" {
                 #expect(try Self.rows(world, labelPath)["m"] != nil, "the check loads the message the walk passed over")
                 return
             }
