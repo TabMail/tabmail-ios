@@ -706,6 +706,64 @@ struct IMAPChangeReaderTests {
         }
     }
 
+    /// #989: the confirming SEARCH of the re-read list is optional; an answer the
+    /// app refuses (matches reported but not listed, or UIDs it was not asked
+    /// about) proves nothing about those UIDs. They wait on the re-read list, and
+    /// the rest of the folder's read stands: here a flag changed elsewhere.
+    @Test("Recheck: a refused confirming SEARCH answer leaves its UIDs on the re-read list, and the tracked folder's other changes still come in",
+          arguments: ["COUNT 1", "ALL 1:50000000"])
+    func refusedConfirmingAnswerKeepsTheTrackedRead(_ answer: String) async throws {
+        try await Self.withWorld(inbox: [1, 2, 3]) { w in
+            let cursor = try await Self.baseline(w)
+            w.server.setFlags(["\\Seen"], in: Self.inboxPath, uid: 1)
+            w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
+            w.server.answerNextUIDSearch(in: Self.inboxPath, esearchData: answer)
+            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]]))
+            #expect(w.server.compactUIDSearchAnswersServed() == 1, "setup: the confirming SEARCH got the answer under test")
+            #expect(Self.isTracked(changes.status), "the folder's read stands: \(changes.status)")
+            #expect(changes.records.first { $0.messageId == "1" }?.isRead == true, "the flag changed elsewhere comes in")
+            #expect(changes.rereadLater == ["3"], "the uncertain message is read again next pass")
+            #expect(changes.removals.isEmpty, "a refused answer removes nothing")
+        }
+    }
+
+    @Test("Recheck: on an untracked folder a refused confirming SEARCH answer leaves its UIDs on the re-read list; the folder is untracked, not failed",
+          arguments: ["COUNT 1", "ALL 1:50000000"])
+    func refusedConfirmingAnswerOnUntrackedFolder(_ answer: String) async throws {
+        try await Self.withWorld(inbox: [1, 2, 3]) { w in
+            w.server.setNoModSeq(true, for: Self.inboxPath)
+            w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
+            w.server.answerNextUIDSearch(in: Self.inboxPath, esearchData: answer)
+            let changes = try await Self.inbox(w, Self.read(w, recheck: [w.inboxId: ["3"]]))
+            #expect(w.server.compactUIDSearchAnswersServed() == 1, "setup: the confirming SEARCH got the answer under test")
+            var isUntracked = false
+            if case .untracked = changes.status { isUntracked = true }
+            #expect(isUntracked, "untracked, not failed: \(changes.status)")
+            #expect(changes.rereadLater == ["3"], "the uncertain message is read again next pass")
+            #expect(changes.removals.isEmpty, "a refused answer removes nothing")
+        }
+    }
+
+    /// Sync timing promise (a new-mail signal is never left to the next poll):
+    /// a message that arrives in the same pass as a refused confirming SEARCH
+    /// comes in with that pass. The arrivals' own SEARCH, which comes first, is
+    /// answered with the new UID; the confirming one is refused.
+    @Test("Recheck: new mail in the same pass as a refused confirming SEARCH answer comes in with that pass")
+    func newMailComesInBesideARefusedConfirmingAnswer() async throws {
+        try await Self.withWorld(inbox: [1, 2, 3]) { w in
+            let cursor = try await Self.baseline(w)
+            w.server.setMessages([1, 2, 3, 4].map(Self.message), in: Self.inboxPath)
+            w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
+            w.server.answerNextUIDSearch(in: Self.inboxPath, esearchData: "ALL 4")
+            w.server.answerNextUIDSearch(in: Self.inboxPath, esearchData: "COUNT 1")
+            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]]))
+            #expect(Self.isTracked(changes.status), "the folder's read stands: \(changes.status)")
+            let arrival = changes.records.first { $0.messageId == "4" }
+            #expect(arrival?.header?.subject == "change fixture 4", "the new message comes in this pass")
+            #expect(changes.rereadLater == ["3"], "the uncertain message is read again next pass")
+        }
+    }
+
     @Test("Connection lost: folders not yet read fail with their bookmark kept, never read as unchanged")
     func connectionLostFailsRest() async throws {
         try await Self.withWorld(inbox: [1], archive: [1]) { w in
