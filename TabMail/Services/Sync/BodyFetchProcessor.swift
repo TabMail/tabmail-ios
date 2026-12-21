@@ -323,6 +323,8 @@ enum BodyFetchProcessor {
         let item: Item
         let renderedBody: MessageBody
         let plainText: String?
+        /// The stored body lists a file: one of the provider's, or an inline image
+        /// the render listed because the body does not show it (#831).
         let hasAttachments: Bool
         /// True when the message carries a `text/calendar` (invite) part whose ICS
         /// bytes this render had to fetch on demand but couldn't get this attempt
@@ -410,7 +412,7 @@ enum BodyFetchProcessor {
                 item: item,
                 renderedBody: renderedBody,
                 plainText: plainText,
-                hasAttachments: !fullMessage.attachments.isEmpty,
+                hasAttachments: renderedBody.attachmentsJSON != nil,
                 hasUnresolvedICS: hasUnresolvedICS,
                 fetchedRfc822MessageId: fullMessage.header.rfc822MessageId
             ))
@@ -994,7 +996,7 @@ enum BodyFetchProcessor {
             item: item,
             renderedBody: renderedBody,
             plainText: plainText,
-            hasAttachments: !fullMessage.attachments.isEmpty,
+            hasAttachments: renderedBody.attachmentsJSON != nil,
             hasUnresolvedICS: hasUnresolvedICS,
             fetchedRfc822MessageId: fullMessage.header.rfc822MessageId
         ))
@@ -1049,7 +1051,11 @@ enum BodyFetchProcessor {
             )
         }
         let sharedInlineImages = fullMessage.inlineImages.map {
-            InlineImageRef(contentId: $0.contentId, contentType: $0.contentType, data: $0.data)
+            InlineImageRef(
+                contentId: $0.contentId, contentType: $0.contentType, data: $0.data,
+                file: $0.file.map { AttachmentRef(
+                    filename: $0.filename, contentType: $0.contentType,
+                    section: $0.section, size: $0.size, encoding: $0.encoding) })
         }
         let ingredients = RawBodyIngredients(
             rawHTML: fullMessage.htmlBody, rawText: fullMessage.textBody,
@@ -1094,8 +1100,16 @@ enum BodyFetchProcessor {
         // tabmail.log (`AppLogStore.read(channel: .bodyRender)`), exported by
         // DebugMenu › Logs › "App Logs".
         BackgroundSyncLogger.diagnoseStoredBody(source: "BodyFetch", headerId: headerId, htmlContent: body.htmlContent)
-        if !fullMessage.attachments.isEmpty {
-            body.attachmentsJSON = String(data: (try? JSONEncoder().encode(fullMessage.attachments)) ?? Data(), encoding: .utf8)
+        // The provider's files, plus each inline image the render listed because
+        // the body does not show it (`BodyRenderer.render`), as the provider
+        // described it (`InlineImage.file` keeps `parentEmlSection`).
+        let renderedSections = Set(rendered.attachments.map(\.section))
+        let providerSections = Set(fullMessage.attachments.map(\.section))
+        let files = fullMessage.attachments + fullMessage.inlineImages.compactMap(\.file).filter {
+            renderedSections.contains($0.section) && !providerSections.contains($0.section)
+        }
+        if !files.isEmpty {
+            body.attachmentsJSON = String(data: (try? JSONEncoder().encode(files)) ?? Data(), encoding: .utf8)
         }
         body.icsText = rendered.icsText
         return (body, rendered.textContent, rendered.hasUnresolvedICS)

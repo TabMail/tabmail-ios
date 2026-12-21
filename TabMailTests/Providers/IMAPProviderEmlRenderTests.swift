@@ -613,7 +613,7 @@ struct EmlRenderTests {
             makeTextHtmlPart(section: "2.1.1", html: "<img src=\"cid:fwd@example.com\">"),
             MessagePart(sectionString: "2.1.2", contentType: "image/png", contentId: "<fwd@example.com>", data: image),
         ]
-        let images = IMAPFetchMapping.extractInlineImages(message: makeMessage(parts: parts), maxInlineImages: 10)
+        let images = IMAPFetchMapping.inlineImageParts(message: makeMessage(parts: parts), maxInlineImages: 10).downloaded
         #expect(images.map(\.contentId) == ["own@example.com", "fwd@example.com"])
     }
 

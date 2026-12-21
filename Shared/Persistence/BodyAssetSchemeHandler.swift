@@ -106,7 +106,7 @@ enum BodyAssetServePolicy {
     /// UX regression is a stop-and-report and never an accepted limitation. An
     /// enumerated subtype set carries an **unbounded** regression risk: inline-image
     /// parts arrive with whatever `Content-Type` the sender's mailer wrote
-    /// (`IMAPFetchMapping.extractInlineImages` passes `part.contentType` through
+    /// (`IMAPFetchMapping.inlineImageRef` passes `part.contentType` through
     /// unfiltered), Apple's image stack renders a long and version-dependent list, and
     /// legacy spellings such as `image/pjpeg` and `image/x-png` are still emitted in the
     /// wild — so any list I could write would silently break some real message's logo.

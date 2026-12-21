@@ -315,18 +315,24 @@ actor ExchangeProvider: EmailProvider {
                att.isInline == true, let ct = att.contentType, ct.lowercased().hasPrefix("image/") {
                 // The body has a cid: reference, so this inline image is fetched:
                 // its content id comes with its bytes, in one GET (the list cannot
-                // carry the content id). It is resolved inline only when that GET
-                // returns bytes and a content id. Otherwise (the GET failed, or
-                // returned no bytes or no content id) it is listed below like any
-                // file, as is an inline image that is not fetched (no cid: in the
-                // body, or past the cap), so it is never lost.
+                // carry the content id). It goes to the render when that GET
+                // returns bytes and a content id; the render shows it where the
+                // body references it and lists it otherwise (`InlineImage.file`).
+                // Otherwise (the GET failed, or returned no bytes or no content
+                // id) it is listed below like any file, as is an inline image that
+                // is not fetched (no cid: in the body, or past the cap), so it is
+                // never lost (#550).
                 do {
                     let file = try await fetchFileAttachment(messageId: id, attachmentId: att.id)
                     let cid = (file.contentId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                         .trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     if !cid.isEmpty {
-                        inlineImages.append(InlineImage(contentId: cid, contentType: ct, data: file.data))
+                        // Listed under its name, as any file below is.
+                        let listing = (att.name?.isEmpty == false ? att.name : nil).map {
+                            AttachmentInfo(filename: $0, contentType: ct, section: att.id, size: att.size ?? 0, encoding: nil)
+                        }
+                        inlineImages.append(InlineImage(contentId: cid, contentType: ct, data: file.data, file: listing))
                         continue
                     }
                 } catch {

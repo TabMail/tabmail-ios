@@ -29,6 +29,14 @@ enum BodyRenderer {
     /// and NSE body fetch so they decode the same subset.
     static let maxInlineImages = 20
 
+    /// Whether `render` shows an inline image in `html`: the HTML references its
+    /// content id (`cid:`, any case) and the image is within `maxInlineImageBytes`.
+    /// An image `render` does not show is listed as a file (`InlineImageRef.file`).
+    static func showsInlineImage(contentId: String, byteCount: Int, in html: String) -> Bool {
+        !contentId.isEmpty && byteCount <= maxInlineImageBytes
+            && html.range(of: "cid:\(contentId)", options: .caseInsensitive) != nil
+    }
+
     /// Fetch an attachment body (IMAP MIME section / Gmail attachment ID / Graph attachment ID).
     /// Providers supply their own closure; NSE + batched flows can pass nil.
     typealias AttachmentFetcher = @Sendable (_ section: String, _ encoding: String?) async throws -> Data
@@ -114,19 +122,35 @@ enum BodyRenderer {
         //    Any cid: that remains afterwards is "unresolved" — flagged so the
         //    merge path defers MessageBody persistence to the main app's
         //    re-fetch (which has access to the attachments).
-        if var html = resolvedHtml, !ingredients.inlineImages.isEmpty {
-            for inline in ingredients.inlineImages {
-                guard inline.data.count <= maxInlineImageBytes else { continue }
-                let resolvedSrc: String
-                if let writer = inlineImageWriter, let written = writer(inline) {
-                    resolvedSrc = written
-                } else {
-                    let base64 = inline.data.base64EncodedString()
-                    resolvedSrc = "data:\(inline.contentType);base64,\(base64)"
-                }
-                html = html.replacingOccurrences(of: "cid:\(inline.contentId)", with: resolvedSrc, options: .caseInsensitive)
+        //    An image the HTML does not show (no reference left to it, too large,
+        //    or no HTML at all) is listed as a file instead, so every inline
+        //    image is shown or listed, never neither (#550, #831). Each image is
+        //    checked against the HTML as substituted so far, so a second image
+        //    with an already-substituted content id is listed too.
+        var unshownFiles: [AttachmentRef] = []
+        for inline in ingredients.inlineImages {
+            guard var html = resolvedHtml,
+                  showsInlineImage(contentId: inline.contentId, byteCount: inline.data.count, in: html) else {
+                if let file = inline.file { unshownFiles.append(file) }
+                continue
             }
+            let resolvedSrc: String
+            if let writer = inlineImageWriter, let written = writer(inline) {
+                resolvedSrc = written
+            } else {
+                let base64 = inline.data.base64EncodedString()
+                resolvedSrc = "data:\(inline.contentType);base64,\(base64)"
+            }
+            html = html.replacingOccurrences(of: "cid:\(inline.contentId)", with: resolvedSrc, options: .caseInsensitive)
             resolvedHtml = html
+        }
+        // A file the provider already lists (Gmail lists every named part) is not
+        // listed twice.
+        let listedSections = Set(ingredients.attachments.map(\.section))
+        var attachments = ingredients.attachments
+        for file in unshownFiles where !listedSections.contains(file.section)
+            && !attachments.contains(where: { $0.section == file.section }) {
+            attachments.append(file)
         }
         // A whitespace-only HTML part counts as "no HTML part" EVERYWHERE — CID
         // detection, plain-text extraction, AND display. Otherwise a real text/plain
@@ -177,7 +201,7 @@ enum BodyRenderer {
         return RenderedBody(
             htmlContent: displayHtml,
             textContent: textContent,
-            attachments: ingredients.attachments,
+            attachments: attachments,
             icsText: rawIcsText,
             hasUnresolvedCIDs: hasUnresolvedCIDs,
             hasUnresolvedICS: hasUnresolvedICS

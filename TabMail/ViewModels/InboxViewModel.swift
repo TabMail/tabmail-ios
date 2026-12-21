@@ -343,7 +343,7 @@ final class InboxViewModel {
         }
     }
 
-    /// Primary account for compose (explicit isPrimary flag, fallback to oldest active).
+    /// Primary account for compose (explicit isPrimary flag, fallback to oldest active; mail accounts only).
     var primaryAccount: Account? {
         Account.primary(pool: dbPool)
     }
@@ -1899,10 +1899,18 @@ final class InboxViewModel {
             // SyncEngineOneSyncAtATime.swift; ADR-IOS-104).
             // An account whose change read found it busy was not read by this pull,
             // so the run is partial (its follow-up reports for it).
-            let busy = try await manager.syncFolders(folders, connecting: uniqueAccounts)
+            let reads = try await manager.syncFolders(folders, connecting: uniqueAccounts)
 
-            AccountManagerState.shared.lastSyncFailed = false
-            AccountManagerState.shared.finishSyncRun(coverage: busy ? .partial : coverage, countedFailure: false, completed: true)
+            if reads.readFailed {
+                // An account's change read failed and its pass returned the error
+                // instead of throwing (#902): the pull read nothing new for it, so
+                // it shows nothing new, neither an error nor "Updated just now",
+                // and leaves the banner as it was (#918).
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Sync] A change read failed; the refresh reports nothing") }
+            } else {
+                AccountManagerState.shared.lastSyncFailed = false
+                AccountManagerState.shared.finishSyncRun(coverage: reads.busy ? .partial : coverage, countedFailure: false, completed: true)
+            }
         } catch is CancellationError {
             // Task cancelled (e.g., user navigated away) — not user-facing
         } catch let error where SyncEngine.isTransientError(error) {
