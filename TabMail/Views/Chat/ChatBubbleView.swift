@@ -153,8 +153,8 @@ struct ChatBubbleView: View {
 /// fill, dark-blue text (`Palette.chatSuggestion*`), and "AI Suggestion · Tap to use" under it, so it reads plainly as not sent. A tap
 /// on the bubble or its caption opens the compose card with the suggestion written out; nothing is sent from here.
 /// Under the caption, the other reply that came with it, when there is one (`alternative`). Held in its
-/// place while its card is up (`ChatHeldGhost`), it has nothing to tap (`onTap` nil): no button, no
-/// hint, and its caption is "AI Suggestion" alone.
+/// place while its card is up, and after a send until the reply's own bubble shows (`ChatHeldGhost`),
+/// it has nothing to tap (`onTap` nil): no button, no hint, and its caption is "AI Suggestion" alone.
 struct ChatSuggestionBubble: View {
     /// The suggestion's text version (`MessageHeader.replyTextMessage`).
     let text: String
@@ -162,7 +162,7 @@ struct ChatSuggestionBubble: View {
     var pulses = false
     /// The "or reply:" link under the caption, with its own tap; nil, none.
     var alternative: ChatAlternativeLink? = nil
-    /// Opens the suggestion's card; nil while it is held behind that card.
+    /// Opens the suggestion's card; nil while it is held (`ChatHeldGhost`).
     let onTap: (() -> Void)?
 
     /// The line under the bubble: "Tap to use" only when there is a tap.
