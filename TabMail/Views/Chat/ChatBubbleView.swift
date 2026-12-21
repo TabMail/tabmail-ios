@@ -479,6 +479,11 @@ struct ChatUnsentReplyBubble: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(Self.bubbleId)
+                // The email's attachments from the Send on, as its own bubble shows them, with
+                // nothing to tap until that bubble takes over (#1704).
+                if let chips = reply.attachmentChips {
+                    AttachmentChipLabels(extras: chips, alignment: .trailing)
+                }
                 ChatUndoSendStatus(reply: reply, secondsLeft: secondsLeft, undo: undo)
             }
         }

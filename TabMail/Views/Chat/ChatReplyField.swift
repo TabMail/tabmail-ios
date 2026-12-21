@@ -725,6 +725,9 @@ struct ChatUnsentReply: Identifiable, Equatable, Sendable {
     /// The summary's text message alone, never the user's own words: what the chat's "Report a
     /// concern" sends for this reply (`AISummariesNotice.reportContent`).
     var summaryTextMessage: String? = nil
+    /// The email's attachment chips, as its own bubble will show them (`OutboxMessage.attachmentChips`):
+    /// on the bubble from the Send on, never tappable while it sends (#1704).
+    var attachmentChips: ChatExtras? = nil
 
     var id: String { outboxId }
 
@@ -750,7 +753,8 @@ struct ChatUnsentReply: Identifiable, Equatable, Sendable {
             let texts = try SentEmailSummary.texts(of: row, db: db)
             return ChatUnsentReply(outboxId: row.id, status: row.outboxStatus, sentAt: row.sentAt, holdUntil: row.holdUntil,
                                    draftId: row.draftId, instanceEpoch: row.instanceEpoch,
-                                   textMessage: texts.shown, summaryTextMessage: texts.summary)
+                                   textMessage: texts.shown, summaryTextMessage: texts.summary,
+                                   attachmentChips: row.attachmentChips())
         }
     }
 
