@@ -42,6 +42,21 @@ enum UserLabelStore {
     /// chips. The parameter keeps its name because the other callers
     /// (`isGmailSystemLabel`, the sync arms) already pass raw provider values.
     static func shouldExcludeLabel(id: String? = nil, name: String) -> Bool {
+        if isExcludedName(name, id: id) { return true }
+        // Check ID too if provided
+        if let id = id {
+            let lowerId = id.lowercased()
+            if excludedNames.contains(lowerId) { return true }
+            // Recheck prefixes on ID (Gmail system label IDs are uppercase)
+            if lowerId.hasPrefix("[imap]") || lowerId.hasPrefix("[gmail]") || lowerId.hasPrefix("category_") { return true }
+        }
+        return false
+    }
+
+    /// The name checks of `shouldExcludeLabel` alone. `id` is read only by the
+    /// Label_N rule: the Gmail label catalog filters names this way and flags the
+    /// id checks as `isSystem` instead of dropping those labels.
+    static func isExcludedName(_ name: String, id: String? = nil) -> Bool {
         let lower = name.lowercased()
         // Prefix patterns — catches entire families
         if lower.hasPrefix("tm_") { return true }        // TabMail internal
@@ -58,15 +73,11 @@ enum UserLabelStore {
         // Conversation History, etc. that Gmail assigns Label_N IDs. Checked on the name
         // (not the ID) because user-created labels also have Label_N IDs but always have
         // proper display names. Only the fallback UserLabel rows (created during sync with
-        // name = raw label ID) have "Label_N" as the name.
-        if isGmailInternalLabelId(lower) { return true }
-        // Check ID too if provided
-        if let id = id {
-            let lowerId = id.lowercased()
-            if excludedNames.contains(lowerId) { return true }
-            // Recheck prefixes on ID (Gmail system label IDs are uppercase)
-            if lowerId.hasPrefix("[imap]") || lowerId.hasPrefix("[gmail]") || lowerId.hasPrefix("category_") { return true }
-        }
+        // name = raw label ID) have "Label_N" as the name, so the shape hides a name only
+        // where it IS the raw id: no id given (a bare keyword), or the id itself. A
+        // display name Gmail reports under a different id is the user's own, whatever its
+        // shape (#809).
+        if isGmailInternalLabelId(lower), id == nil || id?.lowercased() == lower { return true }
         return false
     }
 
