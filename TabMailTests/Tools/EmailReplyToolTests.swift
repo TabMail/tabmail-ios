@@ -322,3 +322,107 @@ struct EmailReplyToolTests {
         _ = try await task.value
     }
 }
+
+/// A reply the agent asks for with a compose request, on an IMAP email whose address may no longer
+/// hold it by the time its body is read (ADR-IOS-114, the one identity-checked body read,
+/// `ComposeEditContext.relatedBodyText`).
+///
+/// THE SYSTEM PROPERTY pinned here: a reply whose email is no longer provably the row at its address
+/// (a UIDVALIDITY reset is pending, or the folder's numbering moved on and the row has no Message-ID
+/// to prove it) never sends that row's body to the model and never opens a reply card; it reports
+/// that the email changed. Only a reset seats another email at an IMAP address, and these are the
+/// states the body read finds once one has begun, whenever it began after the tool read the email.
+/// The same request on an email that still holds sends the email's own body as a reply edit and
+/// opens the reply card with the model's draft.
+@Suite("A reply's body read refuses an email that is no longer itself")
+@MainActor
+struct EmailReplyToolBodyReadTests {
+
+    final class Calls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [ComposeEditContext] = []
+        func add(_ context: ComposeEditContext) { lock.withLock { items.append(context) } }
+        var all: [ComposeEditContext] { lock.withLock { items } }
+    }
+
+    nonisolated static let draftBody = "Hi Sam,\n\nYes, count me in for the offsite.\n\nAlex"
+
+    @Test("A pending reset, or numbering that moved on with no Message-ID, refuses the reply with no model call and no card; an unchanged email sends its own body",
+          arguments: EmailIdentityAtBodyRead.allCases)
+    func changedEmailRefusesTheReply(state: EmailIdentityAtBodyRead) async throws {
+        let refused = state != .unchanged
+        let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db, provider: .imap)
+        try TestDatabase.insertFolder(db)
+        let inserted = try TestDatabase.insertMessageHeader(
+            db, messageId: "7", subject: "Offsite", from: "Sam <sam@example.com>", fromAddress: "sam@example.com",
+            rfc822MessageId: state.rfc822MessageId("<offsite@example.com>"))
+        let id = inserted.id, folderId = inserted.folderId
+        try await db.write { db in
+            try db.execute(sql: "UPDATE folder SET lastKnownUidValidity = 111 WHERE id = ?", arguments: [folderId])
+            try db.execute(sql: "UPDATE messageHeader SET observedUidValidity = 111 WHERE id = ?", arguments: [id])
+            try MessageBody(contentKey: ContentKey(rawValue: id), htmlContent: "<p>Are you in for the offsite?</p>").insert(db)
+            try state.apply(folderId: folderId, db: db)
+        }
+        let fetched = try await db.read { try MessageHeader.fetchOne($0, key: id) }
+        let header = try #require(fetched)
+        let translator = MockChatIdTranslator()
+        await translator.seed(header.id, as: 1)
+        let router = AgentToolRouter()
+        let calls = Calls()
+        let answer = try #require(AIService.parseInlineEditResponse(ComposeEditJSON.make(
+            response: "Done.", subject: "Re: Offsite", body: Self.draftBody,
+            textMessage: "Count me in.", changeCommand: "")))
+        let tool = EmailReplyTool(context: ToolContext(db: db, translator: translator, router: router),
+                                  composeEdit: { context, _, _, _ in
+            calls.add(context)
+            return answer
+        })
+        let arguments: [String: JSONValue] = [
+            "unique_id": .int(1),
+            "request": .string("Say I'm in"),
+        ]
+
+        // Bounded: a reply that wrongly opens its card is cancelled, never awaited forever.
+        let task = Task { @MainActor in try await tool.execute(arguments: arguments, invocation: ComposeTestOrigin.invocation) }
+        var card: AgentToolRouter.ComposeRequest?
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline, card == nil {
+            card = router.takeCompose(for: ComposeTestOrigin.inboxHost)
+            if card == nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        card?.onOutcome(.cancelled)
+        if card == nil, !refused {
+            // The control's card was not taken: end the tool, so the test fails here instead of
+            // waiting for a card no host takes. A refused reply ends before any card.
+            task.cancel()
+            _ = try? await task.value
+            Issue.record("control: the reply card opens")
+            return
+        }
+        // Bounded in both arms: a tool that parks with no card to take fails here, never hangs.
+        guard let finished = await BoundedWait.result(of: task, within: .seconds(5)) else {
+            Issue.record("the reply tool ends")
+            return
+        }
+        let output = try finished.get()
+
+        if refused {
+            #expect(calls.all.isEmpty, "the row's body never goes to the model")
+            #expect(card == nil, "no reply card opens for an email that may no longer be itself")
+            #expect(router.composeQueueDepth == 0, "nothing is queued either")
+            #expect(output.hasPrefix("Failed: ") && output.contains("email changed"), "the agent is told: \(output)")
+        } else {
+            // Control: the same request on an unchanged email is edited and opens its card.
+            #expect(calls.all.count == 1)
+            let sent = try #require(calls.all.first)
+            #expect(sent.mode == "edit_reply")
+            #expect(sent.bodyText.contains("Are you in for the offsite?"), "the email's own body goes as the reply's context")
+            let opened = try #require(card, "control: the reply card opens")
+            #expect(opened.mode == .reply)
+            #expect(opened.replyTo?.id == header.id && opened.replyTo?.rfc822MessageId == header.rfc822MessageId)
+            #expect(opened.subject == "Re: Offsite" && opened.body == Self.draftBody, "the card holds the model's draft")
+            #expect(!output.contains("email changed"))
+        }
+    }
+}
