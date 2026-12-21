@@ -40,7 +40,7 @@ struct StoredAITextReadFenceTests {
         "TabMail/Models/ChatThread.swift": ["oneCopyEach": 2],
         "TabMail/Services/AI/ActiveAIQueue+ChatSummaries.swift": ["enqueueChatSummaries": 1, "restoreSummariesFromCache": 1],
         "TabMail/Services/AI/ActiveAIQueue.swift": ["summaryDone": 2, "replyDone": 2],
-        "TabMail/Services/Account/AccountManagerAI.swift": ["processOpenedMessage": 3, "applyManualTag": 2],
+        "TabMail/Services/Account/AccountManagerAI.swift": ["processOpenedMessage": 2, "applyManualTag": 2],
         "TabMail/Services/NSEDataBridge.swift": ["stageKey": 3],
         "TabMail/Views/Chat/ChatReplyField.swift": ["suggestionPhase": 1],
         "TabMail/Views/Chat/ChatThreadView.swift": ["memberKey": 1, "logReadyCard": 1, "init": 1, "==": 2],
