@@ -434,7 +434,9 @@ struct DestructiveCleanupReliabilityTests {
     /// INVARIANT (#864): account removal deletes no unsent Outbox email the user was not warned
     /// of. They are counted again in the delete's own transaction; more than the warning said
     /// refuses the removal with the new count and changes nothing. An email already sent (only
-    /// waiting for its Sent copy) is not unsent. As many as the warning said removes the account.
+    /// waiting for its Sent copy) is not unsent. As many as the warning said removes the account, and
+    /// so do fewer (one sent while the alert was up). Another account's unsent email is never
+    /// counted, and it survives the removal.
     @Test("account removal refuses, changing nothing, when more unsent Outbox emails exist than the user was warned of")
     func accountRemovalRecountsUnsentEmails() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -468,11 +470,17 @@ struct DestructiveCleanupReliabilityTests {
         let unsent = OutboxMessage(accountId: account.id, draft: DraftMessage(to: ["a@example.com"], subject: "Waiting", body: "Waiting"))
         var sent = OutboxMessage(accountId: account.id, draft: DraftMessage(to: ["b@example.com"], subject: "Gone", body: "Gone"))
         sent.sentAt = Date()
+        var other = Account(emailAddress: "other-\(UUID().uuidString)@example.com", displayName: "Other", provider: .gmail)
+        other.id = "unsent-emails-other-\(UUID().uuidString)"
+        let otherUnsent = OutboxMessage(accountId: other.id, draft: DraftMessage(to: ["c@example.com"], subject: "Other", body: "Other"))
         let snapshot = account
+        let otherSnapshot = other
         let sentRow = sent
         try await pool.write { conn in
             try snapshot.insert(conn)
             try sentRow.insert(conn)
+            try otherSnapshot.insert(conn)
+            try otherUnsent.insert(conn)
         }
         // The user saw the alert with no unsent email; one is queued before Remove lands.
         #expect(await AccountManager.unsentOutboxCount(accountId: account.id) == 0, "a sent email counted as unsent")
@@ -482,13 +490,19 @@ struct DestructiveCleanupReliabilityTests {
         await #expect(throws: AccountRemovalUnsentEmailsGrew(unsentEmails: 1)) {
             try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0, warnedUnsentEmails: 0)
         }
-        #expect(try await pool.read { try Account.fetchCount($0) } == 1, "the refused removal deleted the account")
-        #expect(try await pool.read { try OutboxMessage.fetchCount($0) } == 2, "the refused removal deleted Outbox emails")
+        #expect(try await pool.read { try Account.fetchCount($0) } == 2, "the refused removal deleted the account")
+        #expect(try await pool.read { try OutboxMessage.fetchCount($0) } == 3, "the refused removal deleted Outbox emails")
         #expect(PendingRemovedAccountPushCleanup.load(from: defaults).isEmpty, "the refused removal left cleanup work behind")
 
         // Warned of it: the removal goes ahead and takes the Outbox with the account.
         try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0, warnedUnsentEmails: 1)
-        #expect(try await pool.read { try Account.fetchCount($0) } == 0, "control: the removal committed")
+        #expect(try await pool.read { try Account.fetchCount($0) } == 1, "control: the removal committed")
+        #expect(try await pool.read { try OutboxMessage.fetchAll($0).map(\.id) } == [otherUnsent.id],
+                "the removal took another account's unsent email")
+
+        // Warned of more than remain (one sent while the alert was up): the removal goes ahead.
+        try await AccountManager.shared.removeAccount(other, warnedSavedFiles: 0, warnedUnsentEmails: 2)
+        #expect(try await pool.read { try Account.fetchCount($0) } == 0, "fewer unsent emails than warned of refused the removal")
         #expect(try await pool.read { try OutboxMessage.fetchCount($0) } == 0)
     }
 
