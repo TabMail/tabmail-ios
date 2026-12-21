@@ -435,11 +435,13 @@ extension AccountManager {
     /// `SyncEngine.followFolders`), and after its account's listings and change
     /// read a catch-up run reconciles the whole of those folders
     /// (`SyncEngine.startAccessCatchUp`), which this call does not wait for.
-    /// Returns whether a change read found its account busy (its follow-up flag
-    /// set instead): the pull did not read that account, so its run is not a
-    /// success for every account (it never clears the inbox banner).
+    /// Returns what the change reads did: whether one found its account busy (its
+    /// follow-up flag set instead), so the pull did not read that account and its
+    /// run is not a success for every account (it never clears the inbox banner);
+    /// and whether one failed (the pass catches the error and returns it, #918),
+    /// so the pull read nothing new for that account and reports nothing.
     @discardableResult
-    func syncFolders(_ folders: [Folder], connecting accounts: [Account]) async throws -> Bool {
+    func syncFolders(_ folders: [Folder], connecting accounts: [Account]) async throws -> FolderSyncReads {
         let grouped = Dictionary(grouping: folders) { $0.accountId }
         let affectedAccountIds = Array(grouped.keys)
         let accountsById = Dictionary(accounts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -451,7 +453,7 @@ extension AccountManager {
                 }
             }
         }
-        return try await withThrowingTaskGroup(of: Bool.self) { group in
+        return try await withThrowingTaskGroup(of: FolderSyncReads.self) { group in
             for (accountId, accountFolders) in grouped {
                 let connected = providers[accountId]
                 let account = accountsById[accountId]
@@ -476,7 +478,7 @@ extension AccountManager {
                         provider = await self.provider(accountId: accountId)
                     }
                     // Removed while connecting (or connected with no mail provider): nothing to sync.
-                    guard let provider else { return false }
+                    guard let provider else { return FolderSyncReads() }
                     // Pool creates connections on demand via checkout — no explicit connect needed.
                     for folder in accountFolders where !folder.path.isEmpty {
                         // Every listing goes through the one classifier (#755): an
@@ -510,10 +512,10 @@ extension AccountManager {
                     // follows when that pass ends (the sync design block in
                     // SyncEngineOneSyncAtATime.swift; #1289). So it never counts a
                     // wait for another pass's turn. The pass reports a failed read in its
-                    // result (the refresh still succeeds, as in the background); a
-                    // timeout or what it rethrows (a database error, a failed retry
-                    // after a connection error) fails the refresh.
-                    guard let account else { return false }
+                    // result: the refresh then shows nothing new, neither an error nor
+                    // a success (#918); a timeout or what it rethrows (a database
+                    // error, a failed retry after a connection error) fails the refresh.
+                    guard let account else { return FolderSyncReads() }
                     let timeout = SyncConfig.perAccountSyncTimeoutSeconds
                     let deadline = Date().addingTimeInterval(timeout)
                     let read = try await withTimeout(seconds: timeout) {
@@ -537,21 +539,32 @@ extension AccountManager {
                         let outcome = read.map { "changed=\($0.changed) reason=\($0.reason)" } ?? "busy, follow-up wanted"
                         BackgroundSyncLogger.logDebug("[SyncFolders] change read for account \(accountId.prefix(6)): \(outcome)")
                     }
-                    return read == nil
+                    return FolderSyncReads(busy: read == nil, readFailed: read?.failure != nil)
                 }
             }
             // Every account runs to the end; the first error is rethrown after
             // all of them (#689), as `waitForAll` does.
-            var busy = false
+            var reads = FolderSyncReads()
             var firstError: (any Error)?
             while let result = await group.nextResult() {
                 switch result {
-                case .success(let skipped): busy = busy || skipped
+                case .success(let account):
+                    reads.busy = reads.busy || account.busy
+                    reads.readFailed = reads.readFailed || account.readFailed
                 case .failure(let error): if firstError == nil { firstError = error }
                 }
             }
             if let firstError { throw firstError }
-            return busy
+            return reads
         }
     }
+}
+
+/// What the change reads of a refresh's accounts did (`AccountManager.syncFolders`).
+struct FolderSyncReads: Sendable, Equatable {
+    /// A change read found its account busy: another pass holds the account, and
+    /// its follow-up flag is set instead.
+    var busy = false
+    /// A change read failed: the pass caught the error and returned (#918).
+    var readFailed = false
 }

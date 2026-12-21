@@ -740,8 +740,8 @@ struct MessageCardView: View {
                     .padding(.bottom, 80)
             }
         } else {
-            // Thread card reads from viewModel.bodyFor() (loaded on demand)
-            if let body = viewModel.bodyFor(message.id) {
+            // Thread card shows the body its expansion loaded (viewModel.threadBodies, ios#1817)
+            if let body = viewModel.threadBodies[message.id] {
                 if let html = body.htmlContent, !html.isEmpty {
                     // P1d: same explicit ownership carry as the focused card above.
                     AutoSizingHTMLView(
@@ -784,7 +784,7 @@ struct MessageCardView: View {
                     .padding(.bottom, 16)
             }
         } else {
-            if let body = viewModel.bodyFor(message.id), !body.attachments.isEmpty {
+            if let body = viewModel.threadBodies[message.id], !body.attachments.isEmpty {
                 AttachmentListView(message: message, attachments: body.attachments, bodyHtml: body.htmlContent)
                     .padding(.horizontal)
                     .padding(.bottom, 16)
@@ -807,7 +807,7 @@ struct MessageCardView: View {
             viewModel.markReadIfNeeded(message)
 
             // Load body on demand for non-focused cards
-            if !isFocused && viewModel.bodyFor(message.id) == nil && !loadingBody {
+            if !isFocused && viewModel.threadBodies[message.id] == nil && !loadingBody {
                 loadingBody = true
                 Task {
                     await viewModel.loadThreadMessageBody(message)
