@@ -292,12 +292,19 @@ struct SyncRunBannerEntryPointTests {
             #expect(banner == InboxErrorBanner.genericMessage, "precondition: the refresh raised")
             await world.setFailing(false)
             _ = try await registerA(world, reader: Self.failingReader)
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
 
             let failed = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
             let readsAfterFailure = await world.providerA.changeRequests.count
             #expect(readsAfterFailure == 1, "precondition: A's change read ran and failed")
             #expect(failed.countedFailure, "the failed read counts for the banner")
             #expect(banner == InboxErrorBanner.genericMessage, "a run whose change read failed cleared the banner")
+            // B read: the run is not a failed run, so it still moves "Updated".
+            #expect(!failed.failed, "a run where one account read was counted as failed")
+            let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
+            #expect(advanced, "a run where one account read did not move \"Updated\"")
 
             _ = try await registerA(world)
             let clean = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
@@ -330,6 +337,79 @@ struct SyncRunBannerEntryPointTests {
             _ = await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: false)
             let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
             #expect(advanced, "a push run whose read succeeded did not move \"Updated\"")
+
+            _ = try await register(world.accountB, world.providerB, world)
+            let pushStamp = try #require(state.lastSyncCompletedAt)
+            state.lastSyncCompletedAt = completedBefore
+            let clean = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let cleanAdvanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
+            #expect(pushStamp > completedBefore)
+            #expect(!clean.failed, "a run of every account where every read succeeded was counted as failed")
+            #expect(cleanAdvanced, "a run of every account where every read succeeded did not move \"Updated\"")
+        }
+    }
+
+    /// The errors a caught read failure carries that never count for the
+    /// banner (`InboxErrorBanner.countsAsFailure`), and a counted error on an
+    /// account marked sign-in-needed: a full run with such a read still clears.
+    enum UncountedReadFailure: String, CaseIterable, Sendable {
+        case temporary, cancellation, signIn, markedAccount
+
+        var error: any Error {
+            switch self {
+            case .temporary: ProviderError.networkError(underlying: NSError(domain: "com.example.test", code: 503))
+            case .cancellation: CancellationError()
+            case .signIn: ProviderError.authenticationFailed
+            case .markedAccount: NSError(domain: "com.example.test", code: 918)
+            }
+        }
+    }
+
+    @Test("a background run whose change read fails with an error that does not count still clears the banner",
+          arguments: UncountedReadFailure.allCases)
+    func uncountedReadFailureStillClears(failure: UncountedReadFailure) async throws {
+        try await withWorld { world in
+            await raiseThroughRefresh(world)
+            #expect(banner == InboxErrorBanner.genericMessage, "precondition: the refresh raised")
+            await world.setFailing(false)
+            if failure == .markedAccount { await AccountManager.shared.markAuthFailed(world.accountA.id) }
+            let error = failure.error
+            _ = try await registerA(world, reader: { _, _ in throw error })
+
+            let run = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            #expect(!run.countedFailure, "\(failure.rawValue): the read failure counted for the banner")
+            #expect(banner == nil, "\(failure.rawValue): a read failure that does not count kept the banner")
+        }
+    }
+
+    @Test("a connection error whose retry reads is no failure: the run clears and moves Updated")
+    func connectionErrorRecoveredOnRetryIsNoFailure() async throws {
+        try await withWorld { world in
+            await raiseThroughRefresh(world)
+            #expect(banner == InboxErrorBanner.genericMessage, "precondition: the refresh raised")
+            await world.setFailing(false)
+            let calls = Mutex(0)
+            _ = try await registerA(world, reader: { _, request in
+                let call = calls.withLock { count -> Int in count += 1; return count }
+                if call == 1 { throw ProviderError.notConnected }
+                return ChangeSet(account: .set("200"), folderList: nil, folders: request.folders.map {
+                    FolderChanges(folderId: $0.id, status: .tracked, addressEpoch: nil, records: [], removals: [])
+                })
+            })
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
+
+            let run = await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: false)
+            let reads = calls.withLock { $0 }
+            #expect(reads == 2, "precondition: the first read failed to connect and the retry read")
+            #expect(!run.failed, "a read that succeeded on its retry was counted as failed")
+            let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
+            #expect(advanced, "a read that succeeded on its retry did not move \"Updated\"")
+
+            let full = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            #expect(!full.countedFailure)
+            #expect(banner == nil, "a run whose read succeeded on its retry kept the banner")
         }
     }
 
@@ -352,10 +432,16 @@ struct SyncRunBannerEntryPointTests {
             #expect(state.lastSyncCompletedAt == completedBefore, "a refresh whose change read failed moved \"Updated\"")
             #expect(state.lastSyncFailed == failedBefore, "a refresh whose change read failed changed the failed state")
 
+            // Each refresh starts a catch-up of A's folders it does not wait for.
+            let engine = await AccountManager.shared.syncEngine
+            await engine.awaitAccessCatchUpForTesting(accountId: world.accountA.id)
             AccountManagerState.shared.syncErrorBanner = nil
             await InboxViewModel(folders: [world.inboxA, world.inboxB]).refreshSync()
+            let readsAgain = await world.providerA.changeRequests.count
+            #expect(readsAgain == 2, "precondition: the second refresh read A again")
             #expect(banner == nil, "a refresh never raises the banner for a failed change read")
 
+            await engine.awaitAccessCatchUpForTesting(accountId: world.accountA.id)
             _ = try await registerA(world)
             AccountManagerState.shared.syncErrorBanner = InboxErrorBanner.genericMessage
             await InboxViewModel(folders: [world.inboxA, world.inboxB]).refreshSync()
