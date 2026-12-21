@@ -438,13 +438,14 @@ struct InlineImageShownOrListedTests {
     func gmailPastTheCap() async throws {
         let cap = BodyRenderer.maxInlineImages
         #expect(SyncConfig.maxInlineImages == cap, "both readers share one cap")
-        let images = (0...cap).map { Image(name: "i\($0)", contentId: "i\($0)@example.com", section: "att-\($0)") }
+        let images = (0...cap + 1).map { Image(name: "i\($0)", contentId: "i\($0)@example.com", section: "att-\($0)") }
         let html = images.map { "<img src=\"cid:\($0.contentId!)\">" }.joined()
         let id = "g-cap"
-        // The one past the cap is named: Gmail lists it already, and it must stay listed once.
+        // Two past the cap: the first unnamed (only the cap's listing lists it),
+        // the last named (Gmail lists it already, and it must stay listed once).
         let json = Self.gmailJSON(id: id, html: html, parts: images.map {
             Self.gmailImagePart(contentId: $0.contentId!, attachmentId: $0.section,
-                                filename: $0.name == "i\(cap)" ? "late.png" : "")
+                                filename: $0.name == "i\(cap + 1)" ? "late.png" : "")
         })
         let shown = Set(images.prefix(cap).map(\.name))
 
@@ -469,16 +470,18 @@ struct InlineImageShownOrListedTests {
     @Test("Gmail: an image whose download fails is listed, in both readers")
     func gmailFailedDownloadIsListed() async throws {
         let images = [Image(name: "logo", contentId: "logo@example.com", section: "att-logo"),
-                      Image(name: "chart", contentId: "chart@example.com", section: "att-chart")]
-        let html = "<img src=\"cid:logo@example.com\"><img src=\"cid:chart@example.com\">"
+                      Image(name: "chart", contentId: "chart@example.com", section: "att-chart"),
+                      Image(name: "map", contentId: "map@example.com", section: "att-map")]
+        let html = "<img src=\"cid:logo@example.com\"><img src=\"cid:chart@example.com\"><img src=\"cid:map@example.com\">"
         let id = "g-fail"
-        // The failing image is named: Gmail lists it already, and it must stay listed once.
+        // Two downloads fail: `map` unnamed (only the failure's listing lists it),
+        // `chart` named (Gmail lists it already, and it must stay listed once).
         let json = Self.gmailJSON(id: id, html: html, parts: images.map {
             Self.gmailImagePart(contentId: $0.contentId!, attachmentId: $0.section,
                                 filename: $0.name == "chart" ? "chart.png" : "")
         })
 
-        let mainServer = Self.gmailServer(id: id, json: json, attachmentIds: images.map(\.section), failing: ["att-chart"])
+        let mainServer = Self.gmailServer(id: id, json: json, attachmentIds: images.map(\.section), failing: ["att-chart", "att-map"])
         defer { mainServer.close() }
         let (rendered, stored) = try await Self.mainAppRender(
             Self.gmailProvider(mainServer).fetchMessage(id: id, folder: "INBOX"))
@@ -486,7 +489,7 @@ struct InlineImageShownOrListedTests {
                                                       listedSections: stored.map(\.section)), expectShown: ["logo"])
         #expect(stored.count == Set(stored.map(\.section)).count, "nothing is listed twice")
 
-        let nseServer = Self.gmailServer(id: id, json: json, attachmentIds: images.map(\.section), failing: ["att-chart"])
+        let nseServer = Self.gmailServer(id: id, json: json, attachmentIds: images.map(\.section), failing: ["att-chart", "att-map"])
         defer { nseServer.close() }
         let (_, nse) = try await GmailAPI.messageFull(http: Self.gmailAPI(nseServer), id: id)
         Self.expectShownOrListed(images, Self.outcome(images, html: html, rendered: nse.htmlContent,
