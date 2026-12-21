@@ -225,8 +225,9 @@ enum ThreadDetection {
     /// of a forward, on its source forward's side and on its own, stands apart from both.
     /// A forward stored before the split shares its source's thread, so that thread is its
     /// side: seen from it, the conversation's emails in other threads are left out, and seen
-    /// from them, that whole thread is (IOS-THREAD-002). An email with no thread (not stored
-    /// yet) always stays, and one opened with no thread leaves nothing out.
+    /// from them, that whole thread is (IOS-THREAD-002). A result with no thread (an email
+    /// not stored yet, or a stored one with no thread id) always stays, and one opened with no thread
+    /// leaves nothing out.
     static func idsAcrossForwards(_ results: [MessageHeader], of msg: MessageHeader) -> Set<String> {
         guard !msg.computedThreadId.isEmpty else { return [] }
         let forwards = ([msg] + results).filter {

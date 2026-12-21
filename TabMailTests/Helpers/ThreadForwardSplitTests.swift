@@ -354,6 +354,24 @@ struct ThreadDetectionForwardSplitTests {
                 "from the source: both forwards leave")
     }
 
+    /// A reply to the forward of a forward, stored outside that forward's thread, naming both
+    /// forwards: on the second forward's side, which also holds the forward it names.
+    @Test("a reply to a forward of a forward stored under another thread stays with it, seen from each side; the first forward and the source see it leave")
+    func strayReplyToTheSecondForward() {
+        let reply = header("z1", subject: "Re: Fwd: Fwd: Plans", rfc822: "z1@example.com", thread: "T-z",
+                           inReplyTo: "k1@example.com",
+                           references: ["a1@example.com", "p1@example.com", "g1@example.com", "k1@example.com"],
+                           minutesAgo: 2)
+        #expect(kept([root, forwardOfParent, reply], of: secondForward).map(\.messageId) == ["z1"],
+                "from the second forward: its reply stays, the first forward and the source leave")
+        #expect(kept([root, parent, forwardOfParent, secondForward], of: reply).map(\.messageId) == ["k1"],
+                "from the reply: the second forward stays, the first forward and the source leave")
+        #expect(kept([root, parent, secondForward, reply], of: forwardOfParent).isEmpty,
+                "from the first forward: the second forward and its reply leave")
+        #expect(kept([parent, earlyReply, forwardOfParent, reply], of: root).map(\.messageId) == ["p1", "e1"],
+                "from the source: the forwards and the reply leave")
+    }
+
     /// A reply to the forward that names it in References only (no In-Reply-To), and one that names
     /// it in In-Reply-To only, each stored under another thread id: each is on the forward's side.
     @Test("a reply naming the forward in References only, or in In-Reply-To only, stays on the forward's side, seen from each side",
