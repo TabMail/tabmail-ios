@@ -995,13 +995,42 @@ struct ChatComposeRoutingTests {
                     router.composePresentationDidEnd()
                     let card = try await Self.openedCard(in: screens, showing: ["to", "cc"])
                     #expect(Self.addresses(card["to"]) == ["alex@example.com", "david@example.com"], "the \(root.rawValue) screen's Reply All: \(card)")
-                    if let labels = try await Self.cardFromLabels(in: screens) {
-                        #expect(labels.contains { $0.contains(Self.me) }, "the card sends from the account the model was told: \(labels)")
-                    }
+                    // The card's actual From is what its Send queues: its From row can stay out of
+                    // the accessibility tree (#1124), the queued email cannot.
+                    let sent = try await Self.sendCard(in: screens)
+                    #expect(sent?.accountId == Self.account, "the card sends from the account the model was told: \(String(describing: sent?.accountId))")
+                    #expect(sent?.inReplyTo == screens.email.rfc822MessageId, "it answers the screen's email")
+                    #expect(sent?.body.contains("Friday works for us") == true, "it sends the model's draft")
                     #expect(router.composeQueueDepth == 0)
                 }
             }
         }
+    }
+
+    /// Taps Send on the open card once Send is enabled, and returns the email its send queued, or nil
+    /// when none is queued within ten seconds.
+    private static func sendCard(in screens: Screens) async throws -> OutboxMessage? {
+        let before = try await AppDatabase.rawPool.read { try OutboxMessage.fetchAll($0).map(\.id) }
+        func sendEnabled() -> Bool {
+            screens.presented.contains { controller in
+                HostedAccessibility.elements(under: controller.view).contains {
+                    HostedAccessibility.identifier(of: $0) == ComposeView.sendButtonId
+                        && !$0.accessibilityTraits.contains(.notEnabled)
+                }
+            }
+        }
+        for _ in 0..<80 where !sendEnabled() { try await Task.sleep(for: .milliseconds(100)) }
+        let card = try #require(screens.presented.last, "control: the card is open")
+        #expect(HostedAccessibility.activate(ComposeView.sendButtonId, in: card.view), "control: Send was tapped")
+        for _ in 0..<100 {
+            let queued = try await AppDatabase.rawPool.read { db in
+                try OutboxMessage.order(Column("createdAt")).fetchAll(db).last { !before.contains($0.id) }
+            }
+            if let queued { return queued }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        Issue.record("the card's Send queued no email")
+        return nil
     }
 
     @Test("A reply asked in the chat's open sheet over the inbox names the chat view, and its card opens there")
