@@ -111,6 +111,34 @@ struct MessageDetailDeletedEmailTests {
         func record(_ id: String) { lock.withLock { asked.append(id) } }
     }
 
+    /// Whether the shown header was ever blanked, read just after each change of it lands: a
+    /// header blanked and put back within one 20 ms sample (a tick's blank that the move's own
+    /// refresh fills a moment later) is still seen. Observation reports a change as it is made,
+    /// so the check runs before any later display read can put a header back.
+    @MainActor
+    private final class HeaderWatch {
+        private(set) var sawNoHeader = false
+        private weak var vm: MessageDetailViewModel?
+
+        init(_ vm: MessageDetailViewModel) {
+            self.vm = vm
+            watch()
+        }
+
+        private func watch() {
+            guard let vm else { return }
+            withObservationTracking {
+                _ = vm.message
+            } onChange: { [weak self] in
+                Task { @MainActor in
+                    guard let self, let vm = self.vm else { return }
+                    if vm.message == nil { self.sawNoHeader = true }
+                    self.watch()
+                }
+            }
+        }
+    }
+
     @MainActor
     private func waitUntil(seconds: Double, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
@@ -487,6 +515,7 @@ struct MessageDetailDeletedEmailTests {
             vm.applyPointerMoves(MailPointerMoves([.row(record)]))
         }
 
+        let headerWatch = HeaderWatch(vm)
         vm.startBodyPoll()
         // Sampled every 20 ms: a header blanked for a tick (2 s) is seen.
         var sawNoHeader = false
@@ -498,6 +527,8 @@ struct MessageDetailDeletedEmailTests {
 
         #expect(posted.ids == ["move"], "the move landed mid-resolve")
         #expect(!sawNoHeader, "the followed email's header is never blanked")
+        #expect(!headerWatch.sawNoHeader,
+                "not even for a moment: the tick took the moved row for a copy and dropped the header the move's refresh then put back")
         #expect(!vm.messageNotFound, "a moved email is not gone")
         #expect(vm.message?.id == moved.id, "the poll followed the move")
         #expect(fetches.ids == [moved.id], "only the moved row is fetched: \(fetches.ids)")
