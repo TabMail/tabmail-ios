@@ -47,10 +47,10 @@ struct MessageDetailDeletedEmailTests {
     }
 
     /// A unique opened email per test: the shared `AccountManager` overlay is keyed by id.
-    private func openedEmail(messageId: String? = nil, rfc822MessageId: String? = nil) -> MessageHeader {
+    private func openedEmail(messageId: String? = nil, rfc822MessageId: String? = nil, folderPath: String = "INBOX") -> MessageHeader {
         let messageId = messageId ?? "opened-\(UUID().uuidString)"
         return StagedInboxRow(
-            accountId: "acc1", folderPath: "INBOX", messageId: messageId,
+            accountId: "acc1", folderPath: folderPath, messageId: messageId,
             rfc822MessageId: rfc822MessageId ?? "<\(messageId)@example.com>", threadId: nil, inReplyTo: nil,
             references: [], subject: "Subject opened", senderName: "Sender",
             senderAddress: "sender@example.com", to: "me@example.com", snippet: "snip",
@@ -138,6 +138,46 @@ struct MessageDetailDeletedEmailTests {
     }
 
     @MainActor
+    @Test("A Gmail email whose All Mail copy is deleted too shows Message Not Found; with the copy kept, the poll opens the copy",
+          arguments: [true, false])
+    func gmailCopy(copyDeleted: Bool) async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        try pool.writeWithoutTransaction { db in
+            try Folder(name: "All Mail", path: "Archive", role: .archive, accountId: "acc1").insert(db)
+        }
+        // The same Gmail email under two labels: an Inbox row and an All Mail row.
+        let opened = openedEmail()
+        let copy = openedEmail(messageId: opened.messageId, rfc822MessageId: opened.rfc822MessageId, folderPath: "Archive")
+        try insert(opened, into: pool)
+        try insert(copy, into: pool)
+        let openedId = opened.id
+        let copyId = copy.id
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            if msg.id == openedId {
+                // During the open's fetch the Inbox label goes; with `copyDeleted` the email goes altogether.
+                try await deleteHeader(openedId, in: pool)
+                if copyDeleted { try await deleteHeader(copyId, in: pool) }
+            } else {
+                try await storeBody(under: msg.id, in: pool)
+            }
+        })
+        defer { vm.cancelBodyPollForTesting() }
+
+        await vm.loadBody()
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+        if copyDeleted {
+            expectGone(vm)
+            #expect(!vm.hasStartedBodyPollForTesting, "nothing is polled for a gone email")
+        } else {
+            #expect(!vm.messageNotFound, "the email is still there under All Mail: not gone")
+            try await waitUntil(seconds: 8) { vm.message?.id == copyId && vm.messageBody != nil }
+            #expect(vm.message?.id == copyId, "the poll opened the All Mail copy")
+            #expect(!vm.messageNotFound)
+        }
+    }
+
+    @MainActor
     @Test("loadBody's re-read that fails keeps the opened email on screen")
     func loadBodyFailedRead() async throws {
         let (pool, dir, previous) = try makePool()
@@ -209,15 +249,15 @@ struct MessageDetailDeletedEmailTests {
         vm._testSeedMessage(opened)
 
         vm.startBodyPoll()
-        // The second fetch comes only after the first re-read published nothing.
-        try await waitUntil(seconds: 10) { fetches.ids.count >= 2 }
+        // The failed re-read publishes nothing; the poll's next tick adopts the body the fetch stored.
+        try await waitUntil(seconds: 10) { vm.messageBody != nil || fetches.ids.count >= 2 }
         let notFound = vm.messageNotFound
         let shownId = vm.message?.id
-        let fetchedCount = fetches.ids.count
+        let wentOn = vm.messageBody != nil || fetches.ids.count >= 2
         vm.cancelBodyPollForTesting()
         try await restoreReads(in: pool)
 
-        #expect(fetchedCount >= 2, "the poll went on after the failed read")
+        #expect(wentOn, "the poll went on after the failed read")
         #expect(!notFound, "a failed read is not a deleted email")
         #expect(shownId == opened.id, "the opened email stays on screen")
     }
