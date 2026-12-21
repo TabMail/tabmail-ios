@@ -81,6 +81,11 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
         /// (`conversation-<Message-ID>`). A forward and the email it forwards
         /// share one on Outlook.
         var conversationId: String? = nil
+        /// Header fields another app changed in place (an edited draft keeps its
+        /// id); nil = the fixture's defaults.
+        var subject: String? = nil
+        var toAddress: String? = nil
+        var preview: String? = nil
     }
 
     struct State: Sendable {
@@ -937,7 +942,7 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
     static func graphRow(_ message: Message) -> [String: Any] {
         [
             "id": message.providerMessageId,
-            "subject": "Stateful action message",
+            "subject": message.subject ?? "Stateful action message",
             "from": [
                 "emailAddress": [
                     "name": "Sender",
@@ -947,7 +952,7 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
             "toRecipients": [[
                 "emailAddress": [
                     "name": "Recipient",
-                    "address": "recipient@example.com",
+                    "address": message.toAddress ?? "recipient@example.com",
                 ],
             ]],
             "ccRecipients": [],
@@ -960,7 +965,7 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
             "internetMessageId": "<\(message.rfc822MessageId)>",
             "conversationId": message.conversationId ?? "conversation-\(message.rfc822MessageId)",
             "categories": message.categories,
-            "bodyPreview": "",
+            "bodyPreview": message.preview ?? "",
             "body": ["contentType": "text", "content": "Stateful draft body"],
             "parentFolderId": message.folderId,
         ]

@@ -443,7 +443,9 @@ extension ExchangeProvider {
     /// records' marks. The same answer carries the threading ids, which the
     /// delta page cannot (#1559): they go on the record's header, which only the
     /// apply's insert reads, so a new message threads under the one it answers
-    /// and a stored row's chain and thread stay (`fullRecord`). Returns the ids
+    /// and a stored row's chain and thread stay (`fullRecord`). The whole header
+    /// goes on the record too (`ChangeRecord.currentHeader`), which a Drafts
+    /// folder's merge takes an in-place edit from (#1069). Returns the ids
     /// not read: past the budget or allowance, a failed batch, a throttle or an
     /// unusable answer. A message gone or now in another folder needs nothing
     /// (that folder's round reports it).
@@ -473,6 +475,7 @@ extension ExchangeProvider {
                     changes.records[index].isForwarded = header.isForwarded
                     changes.records[index].header?.inReplyTo = header.inReplyTo
                     changes.records[index].header?.references = header.references
+                    changes.records[index].currentHeader = header
                 }
                 notRead += batch.unreadable + batch.unanswered.keys
             } catch {

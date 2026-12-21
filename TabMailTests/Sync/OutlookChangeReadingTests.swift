@@ -1151,4 +1151,88 @@ struct OutlookChangeReadingTests {
             #expect(row.subject == "Held p-1", "nor any header field")
         }
     }
+
+    // MARK: - A draft edited in another app (#1069)
+
+    /// Outlook saves a draft in place: same id, new subject and recipients. Its
+    /// Drafts delta carries only the state fields, so before #1069 the list row
+    /// and search kept the old subject and recipients until the folder started
+    /// over.
+    @Test("A draft edited in another app takes its new subject, recipient and preview, in the list and in search")
+    func draftEditedElsewhereTakesItsNewHeaders() async throws {
+        try await Self.withWorld(seeds: [Self.seed("d-1", in: Self.drafts)]) { w in
+            try w.insertRow("d-1", in: Self.drafts)
+            try await w.baselineAll()
+            try await w.read()
+            let drafts = try w.folder(Self.drafts)
+            #expect(try w.cursor(Self.drafts)?.phase == .tracking, "precondition: the Drafts folder tracks")
+            let held = try #require(try w.row("d-1", in: Self.drafts))
+            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+                contentKey: ContentKey(rawValue: held.id), headerId: held.id, messageId: held.messageId,
+                subject: held.subject, from: held.from, to: held.to, cc: "", bcc: "",
+                dateMs: Int64(held.date.timeIntervalSince1970 * 1000), folderId: drafts.id)])
+
+            w.server.editFromOtherClient(
+                providerMessageId: "d-1", subject: "Zebrafinch plan", to: "edited@example.com", preview: "Edited words")
+            try await w.delta()
+
+            let row = try #require(try w.row("d-1", in: Self.drafts))
+            #expect(row.subject == "Zebrafinch plan", "the list row kept the old subject")
+            #expect(row.to.contains("edited@example.com"), "the list row kept the old recipient: \(row.to)")
+            #expect(row.snippet == "Edited words", "the list row kept the old preview")
+            #expect(row.id == held.id, "the edit is the same draft, not a new row")
+            let hits = try await SearchIndex.shared.keywordSearch(query: "zebrafinch", folderIds: [drafts.id])
+            let found = hits.contains { $0.contentKey == ContentKey(rawValue: held.id) }
+            #expect(found, "search does not find the draft by its new subject")
+            try? await SearchIndex.shared.removeMessagesForAccount(accountId: w.accountId)
+        }
+    }
+
+    @Test("A message changed in place outside the Drafts folder keeps its stored headers",
+          arguments: [inbox, archive, sent])
+    func messageOutsideDraftsKeepsItsHeaders(folder path: String) async throws {
+        try await Self.withWorld(seeds: [Self.seed("m-1", in: path)]) { w in
+            try w.insertRow("m-1", in: path)
+            try await w.baselineAll()
+            try await w.read()
+            #expect(try w.cursor(path)?.phase == .tracking, "precondition: the folder tracks")
+
+            w.server.editFromOtherClient(providerMessageId: "m-1", subject: "Changed", to: "other@example.com", preview: "Changed")
+            w.server.setFlagFromOtherClient(providerMessageId: "m-1", isFlagged: true)
+            try await w.read()
+
+            let row = try #require(try w.row("m-1", in: path))
+            #expect(row.isFlagged, "precondition: the change round reached the message")
+            #expect(row.subject == "Held m-1", "a received or sent message's subject changed")
+            #expect(row.to == "recipient@example.com", "a received or sent message's recipients changed")
+        }
+    }
+
+    @Test("A draft with edits on the phone not yet uploaded keeps the phone's version; an uploaded one takes the edit",
+          arguments: [("dirty", false), ("pushing", false), ("pushed", true)])
+    func unsentPhoneEditsKeepThePhoneVersion(status: String, takesEdit: Bool) async throws {
+        try await Self.withWorld(seeds: [Self.seed("d-2", in: Self.drafts)]) { w in
+            try w.insertRow("d-2", in: Self.drafts)
+            try await w.baselineAll()
+            try await w.read()
+            #expect(try w.cursor(Self.drafts)?.phase == .tracking, "precondition: the Drafts folder tracks")
+            let now = Date().timeIntervalSince1970
+            let draft = Draft(
+                id: "new:\(UUID().uuidString)", accountId: w.accountId,
+                toJSON: Draft.encodeStringArray(["phone@example.com"]), ccJSON: Draft.encodeStringArray([]),
+                bccJSON: Draft.encodeStringArray([]), subject: "Phone subject", body: "Phone words", replyToId: nil,
+                isForward: false, editHistoryJSON: nil, createdAt: now, updatedAt: now,
+                serverDraftId: "d-2", serverPushStatus: status, rfc822MessageId: nil, attachmentsDirName: nil)
+            try await w.pool.write { db in try draft.insert(db) }
+
+            w.server.editFromOtherClient(providerMessageId: "d-2", subject: "Other app subject", to: "edited@example.com", preview: "Edited")
+            try await w.read()
+
+            let row = try #require(try w.row("d-2", in: Self.drafts))
+            let took = row.subject == "Other app subject"
+            #expect(took == takesEdit, "status \(status): the list row has \(row.subject)")
+            let kept = row.subject == "Held d-2" && row.to == "recipient@example.com"
+            #expect(kept == !takesEdit, "status \(status): the phone's version was not kept whole")
+        }
+    }
 }

@@ -67,6 +67,9 @@ struct FolderChangeApplyResult {
     /// Placeholder rows replaced by the server's copy (`placeholderReplacement`),
     /// posted to open views once this folder's transaction has committed.
     var headerRekeys: [HeaderRekeyRecord] = []
+    /// Stored Drafts rows that took an edit made elsewhere (`takeDraftEdit`),
+    /// for search to index again once the transaction has committed.
+    var editedDrafts: [MessageHeader] = []
     var discoveredParents: [String] = []
     var wroteRows = false
     var armedCatchUp = false
@@ -152,11 +155,13 @@ extension SyncEngine {
         // The folder's re-read list as stored, read inside this transaction: a
         // record for one of its ids answers it.
         let listed = Set(FolderChangeState(raw: folder.changeState).recheck)
+        let unsentDrafts = try unsentDraftIds(folder: folder, records: changes.records, db: db)
         for record in changes.records {
             let applied = try applyChangeRecord(
                 record, folder: folder, addressEpoch: changes.addressEpoch,
                 heldRangeApplies: changes.status.isBaseline && !listed.contains(record.messageId),
-                snapshot: snapshot, recentlyCompleted: recentlyCompleted, result: &result, db: db)
+                snapshot: snapshot, recentlyCompleted: recentlyCompleted, unsentDrafts: unsentDrafts,
+                result: &result, db: db)
             if !applied {
                 declined.insert(record.messageId)
             } else if record.carriesKeptBackFields {
@@ -438,7 +443,7 @@ extension SyncEngine {
     /// One record in one folder. Returns false when a shield kept the change back.
     private nonisolated static func applyChangeRecord(
         _ record: ChangeRecord, folder: Folder, addressEpoch: Int?, heldRangeApplies: Bool,
-        snapshot: PendingOperationSnapshot, recentlyCompleted: [String: Date],
+        snapshot: PendingOperationSnapshot, recentlyCompleted: [String: Date], unsentDrafts: Set<String>,
         result: inout FolderChangeApplyResult, db: Database
     ) throws -> Bool {
         let rfc822 = record.rfc822MessageId ?? record.header?.rfc822MessageId
@@ -466,7 +471,8 @@ extension SyncEngine {
             }
             return try mergeChangeRecord(
                 record, into: &existing, folder: folder, addressEpoch: addressEpoch,
-                snapshot: snapshot, recentlyCompleted: recentlyCompleted, result: &result, db: db)
+                snapshot: snapshot, recentlyCompleted: recentlyCompleted, unsentDrafts: unsentDrafts,
+                result: &result, db: db)
         }
         // A partial record for a message this folder does not hold: nothing to update.
         guard let info = record.header else { return true }
@@ -511,10 +517,11 @@ extension SyncEngine {
 
     /// The existing-row merge: PRESENT fields only; flags and the server tag
     /// under the flag shield; the user-label set under the label shield; rfc822
-    /// and references always.
+    /// and references always; in a Drafts folder, an edit made elsewhere
+    /// (`takeDraftEdit`).
     private nonisolated static func mergeChangeRecord(
         _ record: ChangeRecord, into existing: inout MessageHeader, folder: Folder, addressEpoch: Int?,
-        snapshot: PendingOperationSnapshot, recentlyCompleted: [String: Date],
+        snapshot: PendingOperationSnapshot, recentlyCompleted: [String: Date], unsentDrafts: Set<String>,
         result: inout FolderChangeApplyResult, db: Database
     ) throws -> Bool {
         let rfc822 = record.rfc822MessageId ?? existing.rfc822MessageId
@@ -568,9 +575,44 @@ extension SyncEngine {
             }
         }
         if record.isForwarded { existing.isForwarded = true }
+        let editTaken = folder.role == .drafts && !unsentDrafts.contains(record.messageId)
+            && record.currentHeader.map { takeDraftEdit($0, into: &existing) } == true
         try existing.update(db)
+        if editTaken { result.editedDrafts.append(existing) }
         result.wroteRows = true
         return !keptBack
+    }
+
+    /// A stored draft takes the subject, recipients, preview and date of its
+    /// copy as read by id: another app edited it in place, under the same id
+    /// (#1069). Returns whether anything changed. Other folders never take
+    /// these fields from a change: a received or sent message's headers never
+    /// change.
+    private nonisolated static func takeDraftEdit(_ current: MessageHeaderInfo, into row: inout MessageHeader) -> Bool {
+        let before = row
+        row.subject = current.subject
+        row.to = current.to
+        row.cc = current.cc
+        row.bcc = current.bcc
+        row.snippet = EmailFilter.cleanSnippet(current.snippet)
+        row.date = current.date
+        row.providerDate = current.providerOrderDate
+        return row.subject != before.subject || row.to != before.to || row.cc != before.cc
+            || row.bcc != before.bcc || row.snippet != before.snippet || row.date != before.date
+            || row.providerDate != before.providerDate
+    }
+
+    /// The server ids of this account's drafts with edits on the phone not yet
+    /// uploaded (`Draft.serverPushStatus` other than "pushed"). Their list rows
+    /// keep the phone's version: its next upload replaces the server copy (last
+    /// save wins). Read only for a Drafts folder whose records carry a header
+    /// read by id; the draft table holds only the phone's own drafts.
+    private nonisolated static func unsentDraftIds(folder: Folder, records: [ChangeRecord], db: Database) throws -> Set<String> {
+        guard folder.role == .drafts, records.contains(where: { $0.currentHeader != nil }) else { return [] }
+        return try Set(String.fetchAll(db, sql: """
+            SELECT serverDraftId FROM draft
+            WHERE accountId = ? AND serverDraftId IS NOT NULL AND serverPushStatus IS NOT 'pushed'
+            """, arguments: [folder.accountId]))
     }
 
     /// ReplyDetect: an already-replied message tagged "reply" becomes "none".
