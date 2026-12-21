@@ -770,11 +770,13 @@ extension AccountManager {
             sql: #"DELETE FROM messageBody WHERE id LIKE ? ESCAPE '\'"#,
             arguments: [MessageIdentity.escapeForLike(accountId) + ":%"])
 
-        // Promote next oldest active account to primary if we just removed the primary
+        // Promote next oldest active account to primary if we just removed the primary.
+        // Only an account with mail: a calendar-only one cannot send, so with none left no
+        // account is primary until the next mail account is added (#1596).
         if wasPrimary {
             try db.execute(sql: """
                 UPDATE account SET isPrimary = 1
-                WHERE id = (SELECT id FROM account WHERE isActive = 1 ORDER BY createdAt LIMIT 1)
+                WHERE id = (SELECT id FROM account WHERE isActive = 1 AND calendarOnly = 0 ORDER BY createdAt LIMIT 1)
             """)
         }
     }
