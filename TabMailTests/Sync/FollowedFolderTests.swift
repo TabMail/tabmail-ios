@@ -707,7 +707,7 @@ struct FollowedFolderIMAPTests {
             let release = AsyncStream<Void>.makeStream()
             let opened = try w.folder(w.folderId)
             let account = try w.account()
-            var pull: Task<Bool, Error>?
+            var pull: Task<FolderSyncReads, Error>?
             var holder: Task<Void, Never>?
             // A precondition that fails ends the test here: the held listing and
             // the held pass are let go, and both tasks are waited for.
@@ -733,7 +733,7 @@ struct FollowedFolderIMAPTests {
                 return await stop("precondition: the pass waits behind the listing")
             }
             w.server.releaseFetchAfterSnapshot(in: Self.path)
-            guard case .success(true) = await pull?.result else {
+            guard case .success(let reads) = await pull?.result, reads.busy else {
                 return await stop("precondition: the pull returned, its change read having found the account busy")
             }
             guard await OneSyncAtATimeTests.eventually({ log.snapshot == ["start held"] }) else {

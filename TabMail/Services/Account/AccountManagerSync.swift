@@ -75,9 +75,15 @@ extension AccountManager {
                 BackgroundSyncLogger.logDebug("bgSync: BUSY \(account.emailAddress): another pass runs, follow-up wanted")
                 return SyncResult(hadChanges: false, failed: false, skipped: true)
             }
-            let (changed, reason) = read
+            let (changed, reason, failure) = read
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             BackgroundSyncLogger.log("bgSync: END \(account.emailAddress): \(elapsed)ms, changes=\(changed), reason=\(reason)")
+            // The pass caught a failed read and returned: the account read
+            // nothing, so it is a failed account, as a thrown error is. Its run
+            // then neither clears the inbox banner nor advances "Updated" (#918).
+            if let failure {
+                return .failure(failure, accountMarkedSignInNeeded: authFailedAccounts.contains(account.id))
+            }
             return SyncResult(hadChanges: changed, failed: false)
         } catch let error as TimeoutError {
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
@@ -209,7 +215,8 @@ extension AccountManager {
     // MARK: - Parallel Launchers
 
     /// Background delta sync ALL active accounts in parallel.
-    /// Returns whether any account had changes and whether any failed.
+    /// Returns whether any account had changes, whether any counted failure
+    /// happened, and whether every account failed (the run's `failed`).
     /// All account types (Gmail, Exchange, IMAP, iCloud) sync on every opportunity.
     func backgroundSyncAll(inboxOnly: Bool = false) async -> SyncResult {
         let t0 = CFAbsoluteTimeGetCurrent()
@@ -245,7 +252,10 @@ extension AccountManager {
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             let summary = results.map { "\($0.0)=\($0.1)" }.joined(separator: ", ")
             BackgroundSyncLogger.log("\(label) END in \(elapsed)ms: [\(summary)]")
-            return SyncResult(hadChanges: hadChanges, failed: false, countedFailure: countedFailure,
+            // A run fails when every account failed, as `foregroundSyncAll` counts
+            // it: such a run read no mail and does not advance "Updated" (#918).
+            return SyncResult(hadChanges: hadChanges, failed: accountResults.allSatisfy(\.failed),
+                              countedFailure: countedFailure,
                               skipped: accountResults.contains { $0.skipped })
         }
     }
@@ -328,7 +338,9 @@ extension AccountManager {
     /// The background poll's delta sync: every active account (a full run), or the
     /// one account a push named (a partial run). A run with a busy account that
     /// was skipped is partial too, and does not advance "Updated" (as
-    /// `foregroundPollRun`).
+    /// `foregroundPollRun`); nor does a run whose every account failed, a failed
+    /// change read included (#918). It never shows a failure: it clears the
+    /// subtitle's failed state, which only the foreground and a refresh set.
     func backgroundPollRun(accountEmail: String?, inboxOnly: Bool) async -> SyncResult {
         let result: SyncResult
         if let accountEmail {
@@ -340,7 +352,7 @@ extension AccountManager {
             let state = AccountManagerState.shared
             state.lastSyncFailed = false
             state.finishSyncRun(coverage: accountEmail == nil && !result.skipped ? .full : .partial,
-                                countedFailure: result.countedFailure, completed: !result.skipped)
+                                countedFailure: result.countedFailure, completed: !result.failed && !result.skipped)
         }
         return result
     }
