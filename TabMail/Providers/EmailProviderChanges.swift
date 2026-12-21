@@ -296,6 +296,12 @@ struct ChangeRecord: Sendable {
     /// so a forward after a reply reads as "not replied").
     var isReplied = false
     var isForwarded = false
+    /// The message's header as read by id this round (Outlook's per-change
+    /// read of a delta page's record, or its re-read). Only a Drafts
+    /// folder's merge takes fields from it: a draft is edited in place there,
+    /// under the same id, so its subject and recipients change while the delta
+    /// carries only its state (#1069).
+    var currentHeader: MessageHeaderInfo?
 
     /// A full record built from a fetched header. Its user labels are the
     /// message's whole set only when the header says so
