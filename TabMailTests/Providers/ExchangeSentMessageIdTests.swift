@@ -177,8 +177,8 @@ struct ExchangeOutboxSentMessageIdTests {
         ExchangeSentMessageIdHarness.registerDraftRoutes(http)
         // The post-send Sent sync's listing reads which Sent rows exist the
         // moment it is asked for: the optimistic row the send left. This fake's
-        // Sent folder is empty, so once that sync ends it has removed the row;
-        // the row is read here, before it can.
+        // Sent folder is empty, so the row is read here, before that sync's
+        // stale pass can act on it (it now keeps the row for a while, #548).
         let sentRowsAtListing = Mutex<[String?]?>(nil)
         let sentFolderId = "\(accountId):SentItems"
         http.register(path: Self.sentListingPath, method: "GET") { [pool] _ in
@@ -198,7 +198,7 @@ struct ExchangeOutboxSentMessageIdTests {
             // session: a request on an invalidated session raises an exception
             // Swift cannot catch, which ends the whole test process.
             let queue = try #require(await AccountManager.shared.workQueues[accountId])
-            #expect(await Self.postSendSentSyncEnded(http: http, queue: queue),
+            #expect(await Self.postSendSentSyncEnded(http: http, queue: queue, accountId: accountId),
                     "the post-send Sent sync reached the fake and finished")
         }
 
@@ -369,7 +369,7 @@ struct ExchangeOutboxSentMessageIdTests {
             // The post-send Sent sync must end before `http.close()` (see
             // `outboxSendAsksGraphForTheRowsId`).
             let queue = try #require(await AccountManager.shared.workQueues[accountId])
-            #expect(await postSendSentSyncEnded(http: http, queue: queue),
+            #expect(await postSendSentSyncEnded(http: http, queue: queue, accountId: accountId),
                     "the post-send Sent sync reached the fake and finished")
             let context = SentContext(
                 pool: pool, accountId: accountId, provider: provider, rfc822: rfc822,
@@ -463,15 +463,24 @@ struct ExchangeOutboxSentMessageIdTests {
     private static let settleInterval = Duration.milliseconds(10)
 
     /// True once the post-send Sent sync has begun (its listing request reached
-    /// the fake) and ended (the work queue holds no running or waiting work).
-    /// Checking the request first closes the start race: the queue is also idle
-    /// before the unstructured sync has been scheduled at all.
-    private static func postSendSentSyncEnded(http: FakeHTTP.Scenario, queue: ProviderWorkQueue) async -> Bool {
+    /// the fake) and ended. That listing runs inside the account's sync turn, not
+    /// in a work-queue slot, and the fake records its request before the answer
+    /// is applied: so once the request is seen, this takes the account's turn
+    /// once, which it gets only after the listing's write has committed. The
+    /// work queue is idle too (nothing else of the send still running).
+    /// Checking the request first closes the start race: everything is also
+    /// idle before the unstructured sync has been scheduled at all.
+    private static func postSendSentSyncEnded(
+        http: FakeHTTP.Scenario, queue: ProviderWorkQueue, accountId: String
+    ) async -> Bool {
         for _ in 0..<settleAttempts {
             let began = http.recordedCalls().contains { $0.method == "GET" && $0.url.contains(sentListingPath) }
-            let idle = await queue.activeOperations == 0
-            let empty = await queue.waitingCount == 0
-            if began && idle && empty { return true }
+            if began {
+                await AccountManager.shared.syncEngine.oneSyncAtATime(accountId: accountId) {}
+                let idle = await queue.activeOperations == 0
+                let empty = await queue.waitingCount == 0
+                if idle && empty { return true }
+            }
             try? await Task.sleep(for: settleInterval)
         }
         return false
