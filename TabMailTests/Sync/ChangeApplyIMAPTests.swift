@@ -255,7 +255,12 @@ struct ChangeApplyIMAPTests {
             var state = FolderChangeState(raw: nil)
             state.tracking = bookmarked
             try Self.setEpoch(w, w.inboxId, Self.storedEpoch, cursor: bookmarked ? "c" : nil, state: state.encoded)
+            // A catch-up state a lapse could be marked on (a NULL one takes no mark).
+            try w.pool.write { db in
+                try db.execute(sql: "UPDATE folder SET catchUpState = '{}' WHERE id = ?", arguments: [w.inboxId])
+            }
             let catchUpBefore = try Self.folder(w, w.inboxId).catchUpState
+            #expect(catchUpBefore == "{}", "precondition: a state that can take a lapse")
             var observation = UntrackedObservation(messageCount: 1, uidNext: 5, highestModSeq: nil, uidValidity: Self.storedEpoch)
             observation.modSeqsLost = true
             _ = try Self.apply(w, FolderChanges(folderId: w.inboxId, status: .untracked(observation)))
