@@ -242,24 +242,7 @@ enum IMAPFetchMapping {
     /// fetching — a concern the renderer doesn't need).
     static func extractAttachments(info: MessageInfo, message: Message) -> [AttachmentRef] {
         var out: [AttachmentRef] = info.parts.compactMap { part in
-            let ct = part.contentType.lowercased()
-            let disposition = part.disposition?.lowercased()
-            let hasFilename = part.filename != nil
-            let isExplicitAttachment = disposition == "attachment"
-            let hasFileNotInline = hasFilename && disposition != "inline" && !isRelatedPartNamedByContentID(part)
-            // text/calendar (ICS invites) are attachments even without explicit
-            // disposition or filename — Outlook often omits both.
-            let isCalendar = ct.hasPrefix("text/calendar")
-            let isAttachment = isExplicitAttachment || hasFileNotInline || isCalendar
-            guard isAttachment, !isSignatureOfSignedBody(part) else { return nil }
-            let filename = part.filename ?? part.suggestedFilename
-            return AttachmentRef(
-                filename: filename,
-                contentType: part.contentType,
-                section: part.section.description,
-                size: part.data?.count ?? 0,
-                encoding: part.encoding
-            )
+            isListedAsFile(part) ? fileRef(part) : nil
         }
 
         // Surface attachments nested INSIDE file-uploaded `.eml` parts.
@@ -289,26 +272,83 @@ enum IMAPFetchMapping {
         return out
     }
 
-    /// Inline image extraction from a fetched message, shared by
-    /// `IMAPProvider.buildFullMessageInfo` — takes the first `maxInlineImages`
-    /// parts with a Content-ID with `decodedData()` to
-    /// handle base64/quoted-printable transfer encoding before the
-    /// renderer re-encodes as a `data:` URI. Strips angle brackets +
-    /// whitespace from the Content-ID.
+    /// Whether the message's attachment list carries `part` as a file:
+    /// `extractAttachments` and `IMAPProvider.buildFullMessageInfo` use this one rule.
+    static func isListedAsFile(_ part: MessagePart) -> Bool {
+        let ct = part.contentType.lowercased()
+        let disposition = part.disposition?.lowercased()
+        let hasFilename = part.filename != nil
+        let isExplicitAttachment = disposition == "attachment"
+        let hasFileNotInline = hasFilename && disposition != "inline" && !isRelatedPartNamedByContentID(part)
+        // text/calendar (ICS invites) are attachments even without explicit
+        // disposition or filename — Outlook often omits both.
+        let isCalendar = ct.hasPrefix("text/calendar")
+        return (isExplicitAttachment || hasFileNotInline || isCalendar) && !isSignatureOfSignedBody(part)
+    }
+
+    /// `part` as a file in the attachment list.
+    static func fileRef(_ part: MessagePart) -> AttachmentRef {
+        AttachmentRef(
+            filename: part.filename ?? part.suggestedFilename,
+            contentType: part.contentType,
+            section: part.section.description,
+            size: part.data?.count ?? 0,
+            encoding: part.encoding
+        )
+    }
+
+    /// The inline images of a fetched message, so each is shown or listed, never
+    /// neither (#550, #831):
+    /// - `downloaded`: the first `maxInlineImages` parts with a Content-ID whose
+    ///   bytes decode, for `BodyRenderer.render` to show where the body references
+    ///   them (and to list the images among them it does not show);
+    /// - `unshowable`: every other image part `isListedAsFile` does not list (no
+    ///   Content-ID, past the cap, bytes that do not decode). The body can never
+    ///   show one, so the caller lists it as a file.
+    /// A signed body's signature is neither.
+    static func inlineImageParts(
+        message: Message, maxInlineImages: Int
+    ) -> (downloaded: [(part: MessagePart, contentId: String, data: Data)], unshowable: [MessagePart]) {
+        var downloaded: [(part: MessagePart, contentId: String, data: Data)] = []
+        for part in message.parts where part.contentId != nil {
+            guard downloaded.count < maxInlineImages else { break }
+            let contentId = (part.contentId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !contentId.isEmpty, let data = part.decodedData() else { continue }
+            downloaded.append((part, contentId, data))
+        }
+        let downloadedSections = Set(downloaded.map { $0.part.section.description })
+        let unshowable = message.parts.filter { part in
+            isImage(part) && !isListedAsFile(part) && !isSignatureOfSignedBody(part)
+                && !downloadedSections.contains(part.section.description)
+        }
+        return (downloaded, unshowable)
+    }
+
+    static func isImage(_ part: MessagePart) -> Bool {
+        part.contentType.lowercased().hasPrefix("image/")
+    }
+
+    /// The downloaded half of `inlineImageParts`: the first `maxInlineImages`
+    /// parts with a Content-ID, decoded with `decodedData()` to handle
+    /// base64/quoted-printable transfer encoding before the renderer re-encodes
+    /// as a `data:` URI. Strips angle brackets + whitespace from the Content-ID.
     ///
     /// Every part at every depth, not `message.cids`: SwiftMail's `cids` holds
     /// only the message's own parts, but `renderBodyWithEmbeddedHeaders` puts the
     /// HTML of each carried `message/rfc822` into the same rendered body, and its
     /// `cid:` references name images that live under that part.
     static func extractInlineImages(message: Message, maxInlineImages: Int) -> [InlineImageRef] {
-        message.parts.filter { $0.contentId != nil }.prefix(maxInlineImages).compactMap { part in
-            guard let rawId = part.contentId, let data = part.decodedData() else { return nil }
-            let contentId = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !contentId.isEmpty else { return nil }
-            return InlineImageRef(contentId: contentId, contentType: part.contentType, data: data)
-        }
+        inlineImageParts(message: message, maxInlineImages: maxInlineImages).downloaded.map(inlineImageRef)
+    }
+
+    /// A downloaded inline part for the render; an image carries its file, so the
+    /// render lists it when the body does not show it.
+    static func inlineImageRef(_ item: (part: MessagePart, contentId: String, data: Data)) -> InlineImageRef {
+        InlineImageRef(
+            contentId: item.contentId, contentType: item.part.contentType, data: item.data,
+            file: isImage(item.part) ? fileRef(item.part) : nil)
     }
 
     /// First `text/calendar` part's decoded bytes, if any. Mirrors
@@ -339,11 +379,12 @@ enum IMAPFetchMapping {
     ) -> RawBodyIngredients {
         let htmlBody = renderBodyWithEmbeddedHeaders(message: message, type: "text/html")
         let textBody = renderBodyWithEmbeddedHeaders(message: message, type: "text/plain")
+        let inline = inlineImageParts(message: message, maxInlineImages: maxInlineImages)
         return RawBodyIngredients(
             rawHTML: htmlBody,
             rawText: textBody,
-            attachments: extractAttachments(info: info, message: message),
-            inlineImages: extractInlineImages(message: message, maxInlineImages: maxInlineImages),
+            attachments: extractAttachments(info: info, message: message) + inline.unshowable.map(fileRef),
+            inlineImages: inline.downloaded.map(inlineImageRef),
             icsData: extractICSData(message: message)
         )
     }
