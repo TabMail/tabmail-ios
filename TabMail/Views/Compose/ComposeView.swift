@@ -1308,11 +1308,11 @@ struct ComposeView: View {
     /// While set, the fields and the attachment controls are disabled, and for #1684
     /// also the Edit pill.
     @State private var isHydratingPreparedDraft = false
-    /// True while a saved draft's open (`prefillDraftId`) has not finished `loadDraftOrPrepopulate`,
-    /// for an open that is not hydrating a prepared draft too (the Undo Send reopen). Until the load
-    /// binds the row, the email it replies to is unknown (`persistedReplyTargetClaim`), so the Edit
-    /// pill takes no request: one admitted now would run as a new message's edit (ios#1661). The
-    /// fields stay as they are.
+    /// True while any saved draft's open (`prefillDraftId`) has not finished `loadDraftOrPrepopulate`;
+    /// the open that needs it is the Undo Send reopen, which carries no caller email and hydrates no
+    /// prepared draft. Until the load binds the row, the email it replies to is unknown
+    /// (`persistedReplyTargetClaim`), so the Edit pill takes no request: one admitted now would run
+    /// as a new message's edit (ios#1661). The fields stay editable.
     @State private var isLoadingSavedDraft = false
     /// Debug logging only: when this card's onAppear ran, for the bodyBranch log's timing.
     @State private var debugAppearedAt: ContinuousClock.Instant?
