@@ -1907,6 +1907,35 @@ was approved for this. Not covered here: a session with no change mode at all (#
 
 Keywords: NOMODSEQ, HIGHESTMODSEQ missing, modSeqsLost, selfHealOwed, untracked schedule, daily check, #983, #1264.
 
+### Amendment 2026-12-21 (#891): an expired account bookmark re-reads every labelled row
+
+An expired Gmail history (`.refused(.expired)`, the only account-bookmark refusal) leaves the changes in its
+gap to the full sync's listing and the catch-up. Neither replaces a stored row's user labels (the listing
+writes labels only on an insert, the catch-up carries read, flag and membership), so a label removed on the
+server in the gap stayed on the phone's row for good. The refusal transaction (`SyncEngine.applyChangeRefusal`)
+now also puts every stored row of the account that carries a user label on its own folder's re-read list
+(`FolderChangeState.recheck`), skipping local placeholders (`isSyntheticPlaceholderId`). The rows come from
+one new query, approved for this (`SyncEngine.labelledRowsSQL`): the account's `userLabel` rows, their messages
+through `idx_messageUserLabel_userLabelId`, each row by primary key, with `CROSS JOIN` fixing that order. It
+is bounded by the account's labelled rows and is never a `messageHeader` scan.
+
+- **The re-read is the existing one.** The Gmail reader reads every folder's list once a bookmark is stored
+  again, at most `SyncConfig.changeRereadBudgetPerPass` ids a pass, and the merge replaces the label set
+  (the #882 amendment). The user's queued label change still wins: the shield keeps the stored set and the
+  id stays listed. As with the release boundary's retired ids (#903), every id is kept whatever
+  `SyncConfig.changeRecheckLimit`; the set is written once and drains over passes.
+- **Cost.** One query inside the refusal write, before that pass's re-listing (sync timing promise 8): it
+  reads only labelled rows. One `messages.get` per labelled message, spread over passes (2,000 labelled
+  messages take about 40 passes). No new queue, timer, gate or column.
+- **Not covered, registered:** a label added in the gap to a stored row that had no label (IOS-LABEL-005).
+  Finding it would mean re-reading every stored row.
+- **Tests:** `GmailDeltaApplyInvariantTests` (`GmailExpiredHistoryLabelTests.swift`):
+  `labelRemovedDuringExpiryLeaves`, `queuedLabelChangeWinsAfterExpiry`, `refusalListsLabelledRows`,
+  `refusalKeepsEveryLabelledRow`, `labelledRowsQuerySeeks`.
+
+Keywords: history expired, expired bookmark, applyChangeRefusal, labelledRowsSQL, user labels, label chip,
+stale label, re-read list, recheck, IOS-LABEL-005, #891.
+
 ### Amendment 2026-12-22 (#984): the held range starts at the listed window, before the walk gets there
 
 **Context.** The held range of a changed-not-held UID (IMAP item 3) came from the older-mail walk alone. Before

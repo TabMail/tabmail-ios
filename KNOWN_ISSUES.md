@@ -101,6 +101,10 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **Current tracker census (2026-12-22, #891): unchanged at 6 `open` records.** Adds one
+> `accepted` record, `IOS-LABEL-005`: a Gmail label added on the server, during an expired change history,
+> to an email the phone holds with no label shows only after that email next changes on the server.
+
 > **Current tracker census (2026-12-22, #1587): unchanged at 6 `open` records.** Adds one
 > `accepted` record, `IOS-UI-008`: a refused Undo closes the database upgrade's notice or progress
 > screen if it is up at that moment (a rare, harmless display glitch; the banner stays).
@@ -444,6 +448,12 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | ID | Class | Executive statement |
 |---|---|---|
 | [IOS-TEST-012](Companion/Process/Current/KnownIssues/Amendments/ios-test-012.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-10-26, owner; extended after review round c4)** — eight guided-tutorial hooks in SwiftUI view code have no committed test (the scripted chat prompt forwarded to the script, the practice reply's no-undo send, the found-on-their-own records for inbox tag taps, message-view tag taps and inbox chat, Compose's Use Suggestion gate, the chat's scripted-edit send, and opening Jordan's email finishing part 3). Unit tests cannot reach a view's private function; the decisions behind each hook are tested at the coordinator and service. A lost hook re-teaches a part, delays the practice send, skips or stalls part 2's edit step, or shows an error in part 3 or leaves it unfinished; nothing is lost |
+
+### LABEL (1)
+
+| ID | Class | Executive statement |
+|---|---|---|
+| [IOS-LABEL-005](Companion/Process/Current/KnownIssues/Amendments/ios-label-005.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-21, #891)** — a Gmail label added on the server while the app's change history was expired, to an email the phone holds with no label, shows only after that email next changes on the server; labels changed on labelled emails are re-read after the expiry. |
 
 ## GitHub live trackers (updated 2026-08-20)
 
