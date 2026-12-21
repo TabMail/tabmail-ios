@@ -88,7 +88,14 @@ extension IMAPProvider {
             return FolderChanges(folderId: folder.id, status: .refused(.addressEpochChanged(Int(served))))
         }
         // S-14: NOMODSEQ, or no EXISTS: untracked this pass, nothing removed.
-        guard let modseq = selection.highestModificationSequenceValue, let m1 = selection.reportedMessageCount else {
+        // NOMODSEQ (or no HIGHESTMODSEQ, which a SELECT on a CONDSTORE session
+        // must send in its place) also owes the folder a catch-up check, as on
+        // QRESYNC (#983).
+        guard let modseq = selection.highestModificationSequenceValue else {
+            return try await untracked(
+                folder, observation: observation, ids: recheckIds, server: server, request: request, modSeqsLost: true)
+        }
+        guard let m1 = selection.reportedMessageCount else {
             return try await untracked(folder, observation: observation, ids: recheckIds, server: server, request: request)
         }
         let uidNext = selection.uidNext.value

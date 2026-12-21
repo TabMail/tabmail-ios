@@ -486,8 +486,13 @@ extension IMAPProvider {
             // it reported describes the bookmark's numbering.
             return FolderChanges(folderId: folder.id, status: .refused(.addressEpochChanged(Int(served))))
         }
+        // NOMODSEQ (or no HIGHESTMODSEQ, which a QRESYNC SELECT must send in its
+        // place): untracked this pass, the bookmark kept, so no arrival is lost.
+        // The server no longer keeps the modseqs the bookmark counts on, so the
+        // apply owes the folder a catch-up check (#983).
         guard let modseq = selection.highestModificationSequenceValue else {
-            return try await untracked(folder, observation: observation, ids: recheckIds, server: server, request: request)
+            return try await untracked(
+                folder, observation: observation, ids: recheckIds, server: server, request: request, modSeqsLost: true)
         }
         let uidNext = selection.uidNext.value
         guard uidNext != 0 else { throw IMAPChangeReadIncomplete(folder: folder.path, missing: "UIDNEXT") }
@@ -689,9 +694,11 @@ extension IMAPProvider {
     }
 
     /// A folder no bookmark can cover, with its re-read list answered.
+    /// `modSeqsLost`: the folder holds a bookmark that counts on modseqs and
+    /// the server answered this SELECT without them (#983).
     func untracked(
         _ folder: ChangeFolder, observation: FolderObservation, ids: [UInt32],
-        server: IMAPServer, request: ChangeRequest
+        server: IMAPServer, request: ChangeRequest, modSeqsLost: Bool = false
     ) async throws -> FolderChanges {
         // A counter the server left out is unknown, never 0: the folder is
         // unreadable this pass (no count written, never reported as changed).
@@ -701,9 +708,10 @@ extension IMAPProvider {
         guard let uidNext = observation.uidNext else {
             throw IMAPChangeReadIncomplete(folder: folder.path, missing: "UIDNEXT")
         }
-        let untracked = UntrackedObservation(
+        var untracked = UntrackedObservation(
             messageCount: messageCount, uidNext: uidNext,
             highestModSeq: observation.highestModSeq, uidValidity: observation.uidValidity)
+        untracked.modSeqsLost = modSeqsLost
         guard !ids.isEmpty, request.context.hasBudget() else {
             return FolderChanges(folderId: folder.id, status: .untracked(untracked))
         }

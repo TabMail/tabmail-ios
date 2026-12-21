@@ -1541,7 +1541,8 @@ the #1268 label sets and the #1276 cost, as their bullets say):
   window). Cost only, nothing shown is wrong; skipping counters that show only arrivals is #1276.
 - Pre-existing, not changed here: an IMAP folder the reader can no longer track keeps its bookmark on
   purpose, so the catch-up plan counts it as tracked and it gets neither the daily nor the access check
-  (#1264).
+  (#1264). *Amended 2026-12-21 (#983):* the per-folder case (a SELECT answered NOMODSEQ) is fixed (the
+  #983 amendment below); a session with no change mode at all is still #1264.
 
 Tests: `FollowedFolderTests` (`FollowedFolderMarkTests`: the mark, the order, the access plan: moved
 counters list with or without a MODSEQ pair, the age rule only without one, including a missing fresh
@@ -1882,3 +1883,25 @@ catch-up, AI content kept and filled, the inbox AI enqueue, a refused move, the 
 Keywords: placeholder, remnant, optimistic row, copiedNothing, droppedRemnants, DroppedRemnant, no proven
 destination, COPYUID withheld, retireStoredMappings, retireOutsideStoresInOrder, retired pill, releaseRecentlyCompleted, MessageAICache,
 restoreIfCached, IOS-MOVE-002, #537, #1062, #963, #964.
+
+### Amendment 2026-12-21 (#983): a folder answered NOMODSEQ is owed a catch-up check
+
+A folder tracked through MODSEQ (QRESYNC or CONDSTORE) that the server later answers with NOMODSEQ (or
+with no HIGHESTMODSEQ in its place) keeps its bookmark and reads as untracked for the pass, as before (so
+no arrival is lost: a refused bookmark would start a new baseline past every message that arrived
+meanwhile). The read now also reports the modseqs lost (`UntrackedObservation.modSeqsLost`), and the
+apply owes the folder one catch-up check through `FolderChangeState.selfHealOwed`, only when it holds a
+bookmark and is not owed already, with no lapse marked. While owed, the IMAP catch-up treats the folder
+as untracked (`isTracked` in `catchUpFolder`) and lists it on the untracked schedule: the daily check
+(at once when the last listing is over a day old) or when its counters move. A clean listing settles the
+debt; while the server still answers NOMODSEQ the next pass owes it again, so the folder costs one listing
+a day, never one a pass; once modseqs return nothing owes it again. The `changeState` write in this apply
+was approved for this. Not covered here: a session with no change mode at all (#1264).
+
+- **Rejected:** refusing the bookmark (loses arrivals in background passes, `noArrivalLostWhenSelectOmitsModSeq`)
+  and marking a catch-up lapse on every NOMODSEQ pass (a whole-folder listing every pass).
+- **Tests:** `IMAPCatchUpTests.noModSeqArmsTheCatchUp` (QRESYNC and CONDSTORE, on the wire),
+  `ChangeApplyIMAPTests.untrackedModSeqsLostOwesACheck` and `untrackedKeepsBookmark`,
+  `IMAPChangeCondstoreTests` T10.
+
+Keywords: NOMODSEQ, HIGHESTMODSEQ missing, modSeqsLost, selfHealOwed, untracked schedule, daily check, #983, #1264.
