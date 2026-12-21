@@ -62,14 +62,16 @@ extension Account {
     }
 
     /// The account a new email starts from when nothing else chose one: the active primary
-    /// account, or else the oldest active account. The mailbox list's compose button and every
+    /// mail account, or else the oldest active mail account. The mailbox list's compose button and every
     /// other start of a new email (the email screen's compose button, a contact, a `mailto:` link)
     /// read it, so they all start from the same account.
     static func primary(in db: Database) throws -> Account? {
-        if let primary = try Account.filter(Column("isActive") == true && Column("isPrimary") == true).fetchOne(db) {
+        // Mail accounts only: a calendar-only account cannot send, even one a removal made
+        // primary before #1596 was fixed.
+        if let primary = try Account.filter(Column("isActive") == true && Column("isPrimary") == true && Column("calendarOnly") == false).fetchOne(db) {
             return primary
         }
-        return try Account.filter(Column("isActive") == true).order(Column("createdAt")).fetchOne(db)
+        return try Account.filter(Column("isActive") == true && Column("calendarOnly") == false).order(Column("createdAt")).fetchOne(db)
     }
 
     /// `primary(in:)` from `pool`; nil when there is none or the read fails.
