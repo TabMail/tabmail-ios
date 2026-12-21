@@ -624,8 +624,11 @@ struct AITextMessageCallerTests {
             let fixture = try Fixture(fromAddress: fromAddress)
             // A second registered account: an email from it is the user's own too.
             _ = try FolderEpochTestFixture.makeAccount(id: "acc2", provider: .imap, pool: fixture.pool)
+            // The own-address list is cached app-wide; an earlier test may have filled it without acc2, and
+            // then the second account's email is not the user's own and starts a reply request (#1975).
+            EmailFilter.invalidateUserEmailCache()
             let backend = Backend()
-            defer { backend.close(); fixture.close() }
+            defer { backend.close(); fixture.close(); EmailFilter.invalidateUserEmailCache() }
 
             await AccountManager.shared.processMessage(
                 fixture.header, body: try fixture.body, account: fixture.account,
@@ -653,8 +656,11 @@ struct AITextMessageCallerTests {
         try await withAIEnabled {
             let fixture = try Fixture(fromAddress: fromAddress)
             _ = try FolderEpochTestFixture.makeAccount(id: "acc2", provider: .imap, pool: fixture.pool)
+            // The own-address list is cached app-wide; an earlier test may have filled it without acc2, and
+            // then the second account's email is not the user's own and starts a reply request (#1975).
+            EmailFilter.invalidateUserEmailCache()
             let backend = Backend()
-            defer { backend.close(); fixture.close() }
+            defer { backend.close(); fixture.close(); EmailFilter.invalidateUserEmailCache() }
 
             _ = await runJob(.summary, fixture, backend.service)
 
