@@ -117,10 +117,10 @@ final class ChatSwipeUITests: XCTestCase {
                     withVelocity: Self.quickSpeed, thenHoldForDuration: hold)
     }
 
-    /// Well under half of one swipe button (`ChatViewLayout.swipeButtonWidth`), at well over the
+    /// Under half of one swipe button (`ChatViewLayout.swipeButtonWidth`), at well over the
     /// flick speed (`ChatViewLayout.swipeFlickVelocity`), held well past `ChatViewLayout.fieldFlickRest`.
-    private static let quickTravel: CGFloat = 30
-    private static let quickSpeed = XCUIGestureVelocity(2000)
+    private static let quickTravel: CGFloat = 35
+    private static let quickSpeed = XCUIGestureVelocity.fast
     private static let stillHold: TimeInterval = 0.5
 
     /// The open bubble owns only its buttons: a tap just above them, inside the room the clip leaves
