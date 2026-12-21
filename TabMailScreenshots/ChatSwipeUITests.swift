@@ -118,7 +118,7 @@ final class ChatSwipeUITests: XCTestCase {
     }
 
     /// Under half of one swipe button (`ChatViewLayout.swipeButtonWidth`), at well over the
-    /// flick speed (`ChatViewLayout.swipeFlickVelocity`), held well past `ChatViewLayout.fieldFlickRest`.
+    /// flick speed (`ChatViewLayout.swipeFlickVelocity`), held well past `ChatViewLayout.flickRest`.
     private static let quickTravel: CGFloat = 35
     private static let quickSpeed = XCUIGestureVelocity.fast
     private static let stillHold: TimeInterval = 0.5
