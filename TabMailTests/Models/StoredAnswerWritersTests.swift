@@ -101,6 +101,8 @@ struct StoredAnswerWritersTests {
     func answerWithoutEntriesIsNotResent() async {
         let messages = await ChatStore.shared.turnsToMessages([Self.question, Self.answer(nil, thinking: "The code is 482913")])
         #expect(messages.map(\.role) == ["user"])
+        #expect(ThreadChatReader.chatMessages(for: [Self.answer(nil)]).map(\.content) == ["Your code is 482913."],
+                "the chat still shows it")
     }
 
     @Test("An answer stored with an empty entry list is resent, with its reasoning")
@@ -143,7 +145,7 @@ struct StoredAnswerWritersTests {
             .appendingPathComponent("TabMail")
         let walk = try #require(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
         let call = try NSRegularExpression(pattern: #"(?<![A-Za-z.])Chat(?:History)?Turn\("#)
-        var writers = 0, copies = 0
+        var writers: [String] = [], copies: [String] = []
         for case let url as URL in walk where url.pathExtension == "swift" {
             let source = try String(contentsOf: url, encoding: .utf8)
             for match in call.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
@@ -155,18 +157,19 @@ struct StoredAnswerWritersTests {
                 }
                 if arguments.contains(#"role: "user""#) { continue }
                 if arguments.contains(#"role: "assistant""#) {
-                    writers += 1
-                    #expect(arguments.contains("privacyValues: ChatTurn.storedValues("), "\(url.lastPathComponent): \(arguments)")
+                    let found = arguments.range(of: "privacyValues: ChatTurn.storedValues(")
+                    writers.append(found.map { String(arguments[$0.upperBound...].prefix { $0 != "\n" }) } ?? "none: \(arguments)")
                 } else {
-                    copies += 1
-                    #expect(arguments.contains("privacyValues: "), "\(url.lastPathComponent): \(arguments)")
+                    let found = arguments.range(of: "privacyValues: ")
+                    copies.append(found.map { String(arguments[$0.upperBound...].prefix { $0 != "\n" }) } ?? "none: \(arguments)")
                 }
             }
         }
-        // The chat's answer, the inline edit's answer and the focus test scene; the session move, the history copy
-        // and the queued refine. A new one is counted here once it is checked.
-        #expect(writers == 3)
-        #expect(copies == 3)
+        // The chat's answer, the inline edit's answer and the focus test scene, each with its own answer's entries; the
+        // session move, the history copy and the queued refine, each with its turn's. A new one is added here once it is
+        // checked.
+        #expect(writers.sorted() == [".empty)", "result.stored?.values ?? .empty)", "values)"])
+        #expect(copies.sorted() == ["privacyValues", "turn.privacyValues", "turn.values"])
     }
 
     @Test("After the chat's filter context renews, an earlier answer's value hidden only on a cue stays hidden in what the chat resends",
