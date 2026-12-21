@@ -1,0 +1,72 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import GRDB
+import Testing
+@testable import TabMail
+
+/// ios#946: a read or flag change the server refuses every time, in a folder read
+/// through changes (IMAP with QRESYNC, tracked).
+///
+/// THE SYSTEM PROPERTY pinned here: once the queue gives the change up (the retry
+/// limit), the device does not keep showing a state the server never took. The next
+/// change pass shows the server's state again, although the server's copy never
+/// changed and so its change report never names the email. The server is never told
+/// anything (the change is given up, not retried), and nothing reaches another
+/// message. The inbox warns the user once, naming the gesture and the email.
+@Suite("A change the server refused for good is read again", .serialized, .processGlobalState)
+struct IMAPRefusedChangeReReadTests {
+    typealias W = IMAPMoveIntoTrackedFolderTests
+
+    static let caps = FakeIMAPServer.defaultCapabilities + W.qresync
+
+    /// The ids on INBOX's re-read list.
+    static func reReadList(_ w: W.World) throws -> [String] {
+        FolderChangeState(raw: try w.folder("INBOX").changeState).recheck
+    }
+
+    @Test("A read or flag the server refused every time is shown as the server holds it after the next change pass",
+          arguments: ["read", "flag"])
+    @MainActor
+    func refusedChangeIsReadAgain(change: String) async throws {
+        try await W.withWorld("refused-\(change)", capabilities: Self.caps,
+                              archive: [], local: [:], tracked: ["INBOX"]) { server in
+            for _ in 0..<SyncConfig.pendingOperationServerRefusalRetryLimit {
+                server.failNextCommand(containing: "UID STORE", message: "Server busy")
+            }
+        } _: { w in
+            let seeded = try w.seeded()
+            #expect(!seeded.isRead && !seeded.isFlagged, "setup: the email is unread and not flagged")
+            #expect(try Self.reReadList(w).isEmpty, "setup: nothing is listed to read again")
+            RefusedMailChangeStore.shared.removeAllForTesting()
+            if change == "read" {
+                await AccountManager.shared.markRead([seeded])
+            } else {
+                await AccountManager.shared.markFlagged([seeded], flagged: true)
+            }
+            try await w.drain()
+            let given = try await w.pool.read { db in try PendingOperation.fetchCount(db) }
+            #expect(given == 0, "setup: the queue gave the change up")
+            #expect(w.server.flags(in: "INBOX", uid: 88).isDisjoint(with: ["\\Seen", "\\Flagged"]),
+                    "setup: the server never took the change")
+            let shown = try w.seeded()
+            #expect(change == "read" ? shown.isRead : shown.isFlagged, "setup: the device still shows the change")
+            #expect(try Self.reReadList(w) == ["88"], "the given-up change's email is listed to read again")
+            let warned = RefusedMailChangeStore.shared.accounts
+            let action = change == "read" ? "mark as read" : "flag"
+            #expect(warned == [RefusedMailChanges(id: w.accountId, changes: [
+                RefusedMailChange(action: action, subject: "tracked move 88")])],
+                    "the inbox warns once, for this account, with the gesture and the subject")
+
+            try await w.changePass()
+            let after = try w.seeded()
+            #expect(!after.isRead && !after.isFlagged, "after the next change pass the device shows the server's state")
+            #expect(try Self.reReadList(w).isEmpty, "the list is answered")
+            #expect(w.server.flags(in: "INBOX", uid: 88).isDisjoint(with: ["\\Seen", "\\Flagged"]),
+                    "the server is never told the given-up change")
+            #expect(w.server.wrongMessageViolations().isEmpty)
+        }
+    }
+}
