@@ -1078,9 +1078,10 @@ final class MessageDetailViewModel {
         if restored { localChangeEpoch += 1 }
     }
 
-    /// Points this view at the rows `moves` re-keyed. The opened message and
-    /// each thread member named by an old id take the new id, provider id and
-    /// epoch in place, so no gesture after this names a row that is gone; then
+    /// Points this view at the rows `moves` re-keyed. The opened message,
+    /// each thread member and each hidden copy (`threadCopies`, which a
+    /// whole-chat action acts on too, ios#1669) named by an old id take the new
+    /// id, provider id and epoch in place, so no gesture after this names a row that is gone; then
     /// the opened message is re-read from its committed row and the thread read
     /// runs again (both existing reads). A view holding none of the old ids is
     /// untouched. Under the preview freeze every post waits for its release,
@@ -1095,7 +1096,8 @@ final class MessageDetailViewModel {
         let opened = moves.row(movedFrom: messageId)
             ?? message.flatMap { moves.row(movedFrom: $0.id) }
         let namesMember = threadMessages.contains { moves.row(movedFrom: $0.id) != nil }
-        guard opened != nil || namesMember else { return }
+        let namesCopy = threadCopies.contains { moves.row(movedFrom: $0.id) != nil }
+        guard opened != nil || namesMember || namesCopy else { return }
         // A display read taken before this follow may name a row this post
         // moved: it reads again, under the ids followed here, before it
         // publishes (`readUntilSettled`).
@@ -1112,6 +1114,14 @@ final class MessageDetailViewModel {
                 }
             }
             recomputeThreadSplit()
+        }
+        if namesCopy {
+            threadCopies = threadCopies.map { copy in
+                guard let record = moves.row(movedFrom: copy.id) else { return copy }
+                var followed = copy
+                followed.follow(record)
+                return followed
+            }
         }
         pendingRefreshIds = moves.following(headers: pendingRefreshIds)
         if let opened {
