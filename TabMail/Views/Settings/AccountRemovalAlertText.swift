@@ -6,6 +6,7 @@ import Foundation
 
 /// The message of Settings' Remove Account alert: what removing the account deletes from this
 /// iPhone, with the saved calendar files (#718) and the unsent Outbox emails (#864) it would take.
+@MainActor
 enum AccountRemovalAlertText {
     static func message(email: String, savedFiles: Int, unsentEmails: Int) -> String {
         let removal = savedFiles > 0

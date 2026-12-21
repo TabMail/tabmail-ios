@@ -8,6 +8,7 @@ import Testing
 /// The Remove Account alert names the unsent Outbox emails the removal deletes (#864), with or
 /// without saved calendar files, and says nothing of them when there are none.
 @Suite("Remove Account alert text")
+@MainActor
 struct AccountRemovalAlertTextTests {
     @Test("no unsent email: the alert is as before")
     func noUnsentEmails() {
