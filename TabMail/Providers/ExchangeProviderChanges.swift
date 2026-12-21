@@ -271,7 +271,7 @@ extension ExchangeProvider {
                 let batch: ExchangeDetailBatch
                 do {
                     batch = try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
-                        try await self.fetchMessageDetails(ids: ids)
+                        try await self.fetchMessageDetails(ids: ids, asDrafts: folder.role == .drafts)
                     }
                 } catch {
                     if error is CancellationError || Task.isCancelled { throw error }
@@ -420,7 +420,7 @@ extension ExchangeProvider {
             let batch: ExchangeDetailBatch
             do {
                 batch = try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
-                    try await self.fetchMessageDetails(ids: chunk)
+                    try await self.fetchMessageDetails(ids: chunk, asDrafts: folder.role == .drafts)
                 }
             } catch {
                 if error is CancellationError || Task.isCancelled { throw error }
@@ -443,7 +443,9 @@ extension ExchangeProvider {
     /// records' marks. The same answer carries the threading ids, which the
     /// delta page cannot (#1559): they go on the record's header, which only the
     /// apply's insert reads, so a new message threads under the one it answers
-    /// and a stored row's chain and thread stay (`fullRecord`). Returns the ids
+    /// and a stored row's chain and thread stay (`fullRecord`). The whole header
+    /// goes on the record too (`ChangeRecord.currentHeader`), which a Drafts
+    /// folder's merge takes an in-place edit from (#1069). Returns the ids
     /// not read: past the budget or allowance, a failed batch, a throttle or an
     /// unusable answer. A message gone or now in another folder needs nothing
     /// (that folder's round reports it).
@@ -462,7 +464,7 @@ extension ExchangeProvider {
             context.onProgress(width)
             do {
                 let batch = try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
-                    try await self.fetchMessageDetails(ids: chunk)
+                    try await self.fetchMessageDetails(ids: chunk, asDrafts: folder.role == .drafts)
                 }
                 let verbs = Dictionary(
                     batch.details.filter { $0.parentFolderId == folder.path }.map { ($0.header.messageId, $0.header) },
@@ -473,6 +475,7 @@ extension ExchangeProvider {
                     changes.records[index].isForwarded = header.isForwarded
                     changes.records[index].header?.inReplyTo = header.inReplyTo
                     changes.records[index].header?.references = header.references
+                    changes.records[index].currentHeader = header
                 }
                 notRead += batch.unreadable + batch.unanswered.keys
             } catch {
@@ -491,10 +494,13 @@ extension ExchangeProvider {
 
     /// A record from a whole Graph message. Its references stay unset, so a
     /// stored row's chain stays; a new row takes its threading ids from the
-    /// header, present when the read expanded them (#1559).
+    /// header, present when the read expanded them (#1559). The header is also
+    /// the message as read now (`currentHeader`), so a draft whose read was
+    /// left for a re-read still takes its edit (#1069).
     private nonisolated static func fullRecord(_ header: MessageHeaderInfo) -> ChangeRecord {
         var change = ChangeRecord(header: header)
         change.references = nil
+        change.currentHeader = header
         return change
     }
 
