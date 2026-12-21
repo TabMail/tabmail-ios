@@ -1143,7 +1143,8 @@ final class SyncScheduler {
         let t0 = CFAbsoluteTimeGetCurrent()
         // Syncs and reports the run (`AccountManager.backgroundPollRun`): it stamps
         // the sync-status timestamp so the "Updated N min ago" subtitle reflects
-        // background / push / startup (NSE-coalesce) delta syncs too, never raises
+        // background / push / startup (NSE-coalesce) delta syncs too (not a run
+        // that skipped a busy account or in which every account failed), never raises
         // the inbox banner, and clears it only when a run of every account had
         // no counted failure.
         let anyChanges = await manager.backgroundPollRun(accountEmail: accountEmail, inboxOnly: inboxOnly).hadChanges

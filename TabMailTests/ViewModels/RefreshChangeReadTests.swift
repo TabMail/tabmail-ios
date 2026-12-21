@@ -123,27 +123,69 @@ struct RefreshChangeReadTests {
 
     @Test("one account's failing change read does not stop the other account's changes, in either order")
     func failingChangeReadDoesNotStopTheOtherAccount() async throws {
+        // Both the order the accounts start in and the order their reads end
+        // in: the pull reports a failed read whichever account finishes last.
         for failingFirst in [true, false] {
             try await withAccounts(2) { pool, members in
                 guard members.count == 2 else { return }
                 let failing = members[failingFirst ? 0 : 1]
                 let healthy = members[failingFirst ? 1 : 0]
-                await failing.mock.setChangeReader { _, _ in
-                    throw NSError(domain: "com.example.test", code: 12)
-                }
                 await Self.markOldRead(healthy)
+                let healthyMock = healthy.mock
+                let failingMock = failing.mock
+                if failingFirst {
+                    // The failing read ends first: the healthy one waits for it.
+                    await healthyMock.setChangeReader { [archiveId = healthy.archiveId] _, request in
+                        await Self.waitForARead(failingMock)
+                        try await Task.sleep(for: Self.finishGap)
+                        var record = ChangeRecord(messageId: "old")
+                        record.isRead = true
+                        return ChangeSet(account: .set("200"), folderList: nil, folders: request.folders.map {
+                            FolderChanges(folderId: $0.id, status: .tracked, addressEpoch: nil,
+                                          records: $0.id == archiveId ? [record] : [], removals: [])
+                        })
+                    }
+                    await failingMock.setChangeReader { _, _ in
+                        throw NSError(domain: "com.example.test", code: 12)
+                    }
+                } else {
+                    // The failing read ends last: it waits for the healthy one.
+                    await failingMock.setChangeReader { _, _ in
+                        await Self.waitForARead(healthyMock)
+                        try await Task.sleep(for: Self.finishGap)
+                        throw NSError(domain: "com.example.test", code: 12)
+                    }
+                }
+                let state = AccountManagerState.shared
+                let completedBefore = Date(timeIntervalSinceNow: -300)
+                state.lastSyncCompletedAt = completedBefore
                 await InboxViewModel(folders: members.map(\.inbox)).refreshSync()
                 let healthyRead = try Self.oldIsRead(healthy, pool)
                 let failingRead = try Self.oldIsRead(failing, pool)
                 #expect(healthyRead == true,
                         "the healthy account's change did not land (failing account first: \(failingFirst))")
                 #expect(failingRead == false)
-                // A read failure the pass swallows keeps the background meaning:
-                // the pull still succeeds (coordinator ruling Q1 = a).
+                // A read failure the pass reports in its result never fails the
+                // pull (coordinator ruling Q1 = a): it shows nothing new, neither
+                // a failure nor a success (#918; SyncRunBannerEntryPointTests).
                 #expect(!AccountManagerState.shared.lastSyncFailed,
                         "a change-read failure the pass reports in its result failed the pull")
                 #expect(AccountManagerState.shared.syncErrorBanner == nil)
+                #expect(state.lastSyncCompletedAt == completedBefore,
+                        "a pull with a failed change read moved \"Updated\" (failing account first: \(failingFirst))")
             }
+        }
+    }
+
+    /// Time a read waits after the other account's read began, so that the
+    /// other account's part of the pull ends first.
+    nonisolated private static let finishGap = Duration.milliseconds(300)
+
+    /// Waits until `mock` has been asked for its changes.
+    nonisolated private static func waitForARead(_ mock: MockEmailProvider) async {
+        let until = Date().addingTimeInterval(10)
+        while await mock.changeRequests.isEmpty, Date() < until {
+            try? await Task.sleep(for: .milliseconds(5))
         }
     }
 
