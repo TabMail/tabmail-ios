@@ -491,6 +491,9 @@ actor AccountManager {
     /// the process dies, or the server names no new address, the change is not sent and the
     /// folder shows the server's state at its next listing.
     struct HeldFlagChange: Sendable, Equatable {
+        /// The email the change was made on. A row at that id that is not this email (a stuck
+        /// row replaced by a listing, an id reset) never receives it.
+        let identity: ExpectedMessageIdentity
         var read: Bool?
         var flagged: Bool?
     }

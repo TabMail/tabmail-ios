@@ -979,12 +979,14 @@ extension AccountManager {
         await ensureDurable(messages)
 
         let affectedFolderIds: Set<String>
-        var held: [String] = []
+        var held: [MessageHeader] = []
+        var queued: [String] = []
         do {
-            (affectedFolderIds, held) = try await dbPool.write { db in
+            (affectedFolderIds, held, queued) = try await dbPool.write { db in
                 let grouped = Dictionary(grouping: messages) { "\($0.accountId)|\($0.folderPath)" }
                 var folderIds: Set<String> = []
-                var held: [String] = []
+                var held: [MessageHeader] = []
+                var queued: [String] = []
                 for (_, msgs) in grouped {
                     let accountId = msgs[0].accountId
                     let folderPath = msgs[0].folderPath
@@ -1002,20 +1004,22 @@ extension AccountManager {
                     if newlyRead > 0 {
                         try db.execute(sql: "UPDATE folder SET unreadCount = MAX(0, unreadCount - ?) WHERE id = ?", arguments: [newlyRead, folderId])
                     }
-                    held += waiting.map(\.id)
+                    held += waiting
                     guard let admission else { continue }
+                    queued += admission.messages.map(\.id)
                     var markReadOp = PendingOperation(
                         type: .markRead, messageIds: admission.providerIds,
                         accountId: accountId, folderPath: folderPath,
                         observedUidValidity: admission.observedUidValidity)
                     try markReadOp.insert(db)
                 }
-                return (folderIds, held)
+                return (folderIds, held, queued)
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Queue] ERROR: markRead write failed: \(error)")
             affectedFolderIds = []
         }
+        forgetHeld(queued, read: true)
         holdUntilMoveAddressed(held, read: true)
         // Clear delivered notifications for messages the user just read
         NSEDataBridge.clearNotifications(Self.notifiedInboxEmails(messages))
@@ -1037,12 +1041,14 @@ extension AccountManager {
         await ensureDurable(messages)
 
         let affectedFolderIds: Set<String>
-        var held: [String] = []
+        var held: [MessageHeader] = []
+        var queued: [String] = []
         do {
-            (affectedFolderIds, held) = try await dbPool.write { db in
+            (affectedFolderIds, held, queued) = try await dbPool.write { db in
                 let grouped = Dictionary(grouping: messages) { "\($0.accountId)|\($0.folderPath)" }
                 var folderIds: Set<String> = []
-                var held: [String] = []
+                var held: [MessageHeader] = []
+                var queued: [String] = []
                 for (_, msgs) in grouped {
                     let accountId = msgs[0].accountId
                     let folderPath = msgs[0].folderPath
@@ -1062,20 +1068,22 @@ extension AccountManager {
                     if newlyUnread > 0 {
                         try db.execute(sql: "UPDATE folder SET unreadCount = unreadCount + ? WHERE id = ?", arguments: [newlyUnread, folderId])
                     }
-                    held += waiting.map(\.id)
+                    held += waiting
                     guard let admission else { continue }
+                    queued += admission.messages.map(\.id)
                     var markUnreadOp = PendingOperation(
                         type: .markUnread, messageIds: admission.providerIds,
                         accountId: accountId, folderPath: folderPath,
                         observedUidValidity: admission.observedUidValidity)
                     try markUnreadOp.insert(db)
                 }
-                return (folderIds, held)
+                return (folderIds, held, queued)
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Queue] ERROR: markUnread write failed: \(error)")
             affectedFolderIds = []
         }
+        forgetHeld(queued, read: true)
         holdUntilMoveAddressed(held, read: false)
         // Post immediately from actor for responsive sidebar badges, then async recount for accuracy
         Task { @MainActor in
@@ -1760,10 +1768,12 @@ extension AccountManager {
         await ensureDurable(messages)
 
         let grouped = Dictionary(grouping: messages) { "\($0.accountId)|\($0.folderPath)" }
-        var held: [String] = []
+        var held: [MessageHeader] = []
+        var queued: [String] = []
         do {
-            held = try await dbPool.write { db in
-                var held: [String] = []
+            (held, queued) = try await dbPool.write { db in
+                var held: [MessageHeader] = []
+                var queued: [String] = []
                 for (_, msgs) in grouped {
                     let accountId = msgs[0].accountId
                     let folderPath = msgs[0].folderPath
@@ -1774,8 +1784,9 @@ extension AccountManager {
                     for msg in (admission?.messages ?? []) + waiting {
                         try db.execute(sql: "UPDATE messageHeader SET isFlagged = ? WHERE id = ?", arguments: [flagged, msg.id])
                     }
-                    held += waiting.map(\.id)
+                    held += waiting
                     guard let admission else { continue }
+                    queued += admission.messages.map(\.id)
                     let opType: OperationType = flagged ? .markFlagged : .markUnflagged
                     var flagOp = PendingOperation(
                         type: opType, messageIds: admission.providerIds,
@@ -1783,11 +1794,12 @@ extension AccountManager {
                         observedUidValidity: admission.observedUidValidity)
                     try flagOp.insert(db)
                 }
-                return held
+                return (held, queued)
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Queue] ERROR: markFlagged write failed: \(error)")
         }
+        forgetHeld(queued, flagged: true)
         holdUntilMoveAddressed(held, flagged: flagged)
         Task { @MainActor in NotificationCenter.default.post(name: .inboxDataDidChange, object: nil) }
         Task { await drainPendingQueue() }

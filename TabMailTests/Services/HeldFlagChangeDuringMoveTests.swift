@@ -131,7 +131,9 @@ struct HeldFlagChangeDuringMoveTests {
         let shown = try await fixture.pool.read { db in try MessageHeader.fetchOne(db, key: moved.id) }
         #expect(shown?.isRead == true, "the read was undone on screen")
         #expect(try await flagOperations(fixture).isEmpty, "a change went to the unproven address")
-        #expect(await manager.heldFlagChangesForTesting()[moved.id] == AccountManager.HeldFlagChange(read: true, flagged: nil))
+        let held = await manager.heldFlagChangesForTesting()[moved.id]
+        #expect(held?.read == true)
+        #expect(held?.flagged == nil)
 
         let result = try await finishMove(fixture, forward)
         await manager.sendHeldFlagChanges(after: forward, result: result)
@@ -186,7 +188,8 @@ struct HeldFlagChangeDuringMoveTests {
 
         await manager.markFlagged([moved], flagged: true)
         try await fixture.pool.write { db in _ = try PendingOperation.deleteOne(db, key: forward.id) }
-        await manager.sendHeldFlagChanges(after: forward, result: .empty)
+        // The move left the queue with no result, and its row is still where the move put it.
+        await manager.releaseMoveFollowers(of: forward)
         await manager.awaitWriteQueueDrain()
 
         #expect(try await flagOperations(fixture).isEmpty, "a change went to an unproven address")
@@ -262,9 +265,7 @@ struct HeldFlagChangeDuringMoveTests {
         #expect(await manager.deferredMoveSuccessorCountForTesting() == 1)
 
         let result = try await finishMove(fixture, forward)
-        // As the drain's publish step runs them.
-        await manager.sendHeldFlagChanges(after: forward, result: result)
-        await manager.materializeDeferredMoveSuccessors(after: forward, result: result)
+        await manager.publishMoveFollowers(after: forward, result: result)
         await manager.awaitWriteQueueDrain()
 
         let ops = try await fixture.pool.read { db in try PendingOperation.order(Column("queuePosition")).fetchAll(db) }
@@ -274,6 +275,162 @@ struct HeldFlagChangeDuringMoveTests {
         #expect(ops[0].folderPath == "Archive")
         #expect(ops[1].messageIds == ["901"])
         #expect(ops[1].destinationPath == "INBOX")
+        await uninstall(fixture)
+    }
+
+    /// Puts the row at `id` back in INBOX under its INBOX address (a move that left the queue
+    /// with no result), optionally as a different email.
+    private func putBackInInbox(_ fixture: Fixture, id: String, rfc822: String? = nil) async throws {
+        try await fixture.pool.write { db in
+            try MessageHeader.filter(Column("id") == id).updateAll(
+                db,
+                Column("folderId").set(to: "\(fixture.accountId):INBOX"),
+                Column("folderPath").set(to: "INBOX"),
+                Column("isInInbox").set(to: true),
+                Column("observedUidValidity").set(to: 41))
+            if let rfc822 {
+                try MessageHeader.filter(Column("id") == id).updateAll(db, Column("rfc822MessageId").set(to: rfc822))
+            }
+        }
+    }
+
+    @Test("a move that left the queue with no result sends the held read where the email is now")
+    @MainActor
+    func noResultSendsTheReadWhereTheEmailIsNow() async throws {
+        let fixture = try await install()
+        let manager = AccountManager.shared
+        let moved = try await movedToArchive(fixture)
+        let forward = try await moveOperation(fixture, inFlight: true)
+
+        await manager.markRead([moved])
+        try await fixture.pool.write { db in _ = try PendingOperation.deleteOne(db, key: forward.id) }
+        try await putBackInInbox(fixture, id: moved.id)
+        await manager.releaseMoveFollowers(of: forward)
+        await manager.awaitWriteQueueDrain()
+
+        let ops = try await flagOperations(fixture)
+        #expect(ops.count == 1, "the held read was lost")
+        guard ops.count == 1 else { await uninstall(fixture); return }
+        #expect(ops[0].type == .markRead)
+        #expect(ops[0].messageIds == ["101"])
+        #expect(ops[0].folderPath == "INBOX")
+        #expect(ops[0].observedUidValidity == 41)
+        await uninstall(fixture)
+    }
+
+    @Test("a different email now at the held id never receives the held change, whichever way it is sent")
+    @MainActor
+    func aDifferentEmailAtTheIdNeverReceivesIt() async throws {
+        let fixture = try await install()
+        let manager = AccountManager.shared
+
+        // Sent where the email is now: the row there is another email.
+        var moved = try await movedToArchive(fixture)
+        let firstForward = try await moveOperation(fixture, inFlight: true)
+        await manager.markRead([moved])
+        try await fixture.pool.write { db in _ = try PendingOperation.deleteOne(db, key: firstForward.id) }
+        try await putBackInInbox(fixture, id: moved.id, rfc822: "other@example.com")
+        await manager.releaseMoveFollowers(of: firstForward)
+        await manager.awaitWriteQueueDrain()
+        #expect(try await flagOperations(fixture).isEmpty, "a held read reached another email after a no-result move")
+        await uninstall(fixture)
+
+        // Sent at the proven address: the re-keyed row is another email.
+        let second = try await install()
+        moved = try await movedToArchive(second)
+        let forward = try await moveOperation(second, inFlight: true)
+        await manager.markRead([moved])
+        let result = try await finishMove(second, forward)
+        try await second.pool.write { db in
+            try db.execute(sql: "UPDATE messageHeader SET rfc822MessageId = 'other@example.com' WHERE id = ?",
+                           arguments: [self.newHeaderId])
+        }
+        await manager.publishMoveFollowers(after: forward, result: result)
+        await manager.awaitWriteQueueDrain()
+        #expect(try await flagOperations(second).isEmpty, "a held read reached another email at the proven address")
+        await uninstall(second)
+
+        // Sent after a move back: the row put back is another email.
+        let third = try await install()
+        moved = try await movedToArchive(third)
+        _ = try await moveOperation(third, inFlight: false)
+        await manager.markRead([moved])
+        try await putBackInInbox(third, id: moved.id, rfc822: "other@example.com")
+        await manager.resendHeldFlagChanges(ofHeaderIds: [moved.id])
+        await manager.awaitWriteQueueDrain()
+        #expect(try await flagOperations(third).isEmpty, "a held read reached another email after a move back")
+        await uninstall(third)
+    }
+
+    @Test("an ordinary read or flag queued later on the same email replaces the held one")
+    @MainActor
+    func aLaterQueuedGestureReplacesTheHeldOne() async throws {
+        let fixture = try await install()
+        let manager = AccountManager.shared
+        let moved = try await movedToArchive(fixture)
+        let forward = try await moveOperation(fixture, inFlight: true)
+
+        await manager.markRead([moved])
+        await manager.markFlagged([moved], flagged: true)
+        try await fixture.pool.write { db in _ = try PendingOperation.deleteOne(db, key: forward.id) }
+        try await putBackInInbox(fixture, id: moved.id)
+        let back = try await fixture.pool.read { db in try #require(try MessageHeader.fetchOne(db, key: moved.id)) }
+        await manager.markUnread([back])
+        await manager.markFlagged([back], flagged: false)
+        #expect(await manager.heldFlagChangesForTesting()[moved.id] == nil, "an older held change outlived a newer gesture")
+
+        await manager.releaseMoveFollowers(of: forward)
+        await manager.awaitWriteQueueDrain()
+        let ops = try await flagOperations(fixture)
+        #expect(ops.map(\.type) == [.markUnread, .markUnflagged], "the older held read or flag was sent after the newer gesture")
+        await uninstall(fixture)
+    }
+
+    @Test("an Undo that cancels a queued move sends the held read at the source")
+    @MainActor
+    func undoOfAQueuedMoveSendsTheReadAtTheSource() async throws {
+        let fixture = try await install()
+        let manager = AccountManager.shared
+        let moved = try await movedToArchive(fixture)
+        _ = try await moveOperation(fixture, inFlight: false)
+        var original = moved
+        original.folderId = "\(fixture.accountId):INBOX"
+        original.folderPath = "INBOX"
+        original.isInInbox = true
+        original.observedUidValidity = 41
+
+        await manager.markRead([moved])
+        let restored = await manager.undoMove(
+            accountId: fixture.accountId, forwardDestinationPath: "Archive",
+            members: [UndoMember(header: original)])
+        #expect(restored == [moved.id])
+        await manager.awaitWriteQueueDrain()
+
+        let ops = try await fixture.pool.read { db in try PendingOperation.fetchAll(db) }
+        #expect(ops.count == 1, "the queued move was not cancelled, or the read not sent")
+        guard ops.count == 1 else { await uninstall(fixture); return }
+        #expect(ops[0].type == .markRead)
+        #expect(ops[0].messageIds == ["101"])
+        #expect(ops[0].folderPath == "INBOX")
+        #expect(ops[0].observedUidValidity == 41)
+        await uninstall(fixture)
+    }
+
+    @Test("an email with no Message-ID is not held: the read is refused, as before")
+    @MainActor
+    func noMessageIdIsNotHeld() async throws {
+        let fixture = try await install()
+        let manager = AccountManager.shared
+        let moved = try await movedToArchive(fixture)
+        _ = try await moveOperation(fixture, inFlight: true)
+        try await fixture.pool.write { db in
+            try MessageHeader.filter(Column("id") == moved.id).updateAll(db, Column("rfc822MessageId").set(to: nil as String?))
+        }
+        let bare = try await fixture.pool.read { db in try #require(try MessageHeader.fetchOne(db, key: moved.id)) }
+
+        await manager.markRead([bare])
+        #expect(await manager.heldFlagChangesForTesting().isEmpty)
+        #expect(try await fixture.pool.read { db in try MessageHeader.fetchOne(db, key: moved.id)?.isRead } == false)
         await uninstall(fixture)
     }
 }

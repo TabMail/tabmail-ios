@@ -297,6 +297,29 @@ struct IMAPRetiredMovePutBackTests {
         }
     }
 
+    @Test("A read made while a refused move was pending reaches the email back in its folder (#939)")
+    @MainActor
+    func readDuringRefusedMoveReachesTheSource() async throws {
+        try await W.withWorld("putback-held-read", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { server in
+            server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+        } _: { w in
+            let seeded = try w.seeded()
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.move([seeded], to: "Archive")
+            await AccountManager.shared.markRead([try w.seeded()])
+            #expect(try w.seeded().isRead, "setup: the read is shown while the move is pending")
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+            try await w.drain()
+            await AccountManager.shared.awaitWriteQueueDrain()
+            try await w.drain()
+            #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the server refused the move")
+            #expect(w.server.flags(in: "INBOX", uid: 88).contains("\\Seen"), "the held read was lost")
+            #expect(!w.server.flags(in: "Archive", uid: 50).contains("\\Seen"), "the read reached another email")
+            #expect(w.server.wrongMessageViolations().isEmpty)
+        }
+    }
+
     /// The Inbox AI-cache entry of `seeded`'s email, holding a summary.
     static func seedInboxAICache(_ w: W.World, _ seeded: MessageHeader) async throws {
         let cacheKey = try #require(MessageAICache.cacheKey(

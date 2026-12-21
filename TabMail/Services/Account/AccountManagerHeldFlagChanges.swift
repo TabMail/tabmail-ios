@@ -10,14 +10,16 @@ import Foundation
 /// change is not dropped: the row is shown as the user set it, and the change is held in memory,
 /// tied to that email (`heldFlagChanges`, keyed by the row's id), until the move's COPYUID proves
 /// the email's new address. It is then sent through the ordinary path, ahead of any move held
-/// behind the same move (read-then-move order). Never sent to an unproven address. Not covered:
-/// a server that names no new address, and the app ending before the move is answered; the read
-/// or flag is then not sent, and the folder shows the server's state at its next listing.
+/// behind the same move (read-then-move order). Never sent to an unproven address, and never to a
+/// row that is not the email it was made on (checked by Message-ID when it is used). Not covered:
+/// a server that names no new address, the app ending before the move is answered, and an email
+/// with no Message-ID (its change is not held, as before); the read or flag is then not sent, and
+/// the folder shows the server's state at its next listing.
 extension AccountManager {
     /// The members of `msgs` admission refused that wait for their move's new address: the row
     /// sits in a folder other than the one its id names (an optimistic IMAP move keeps the source
-    /// id until the move re-keys it), with no epoch. A change held on a row no move retires is
-    /// never sent.
+    /// id until the move re-keys it), with no epoch, and has a Message-ID to tie the change to. A
+    /// change held on a row no move retires is never sent.
     nonisolated static func waitingForMoveAddress(
         _ msgs: [MessageHeader], admitted: [MessageHeader]
     ) -> [MessageHeader] {
@@ -25,24 +27,55 @@ extension AccountManager {
         return msgs.filter { message in
             !admittedIds.contains(message.id)
                 && message.observedUidValidity == nil
+                && ExpectedMessageIdentity(header: message) != nil
                 && message.id != MessageIdentity.headerId(
                     accountId: message.accountId, folderPath: message.folderPath,
                     messageId: message.messageId)
         }
     }
 
-    /// Holds the read or flag just set on `ids` until their moves prove the new addresses. A later
-    /// change of the same kind replaces an earlier one: the latest gesture wins.
-    func holdUntilMoveAddressed(_ ids: [String], read: Bool? = nil, flagged: Bool? = nil) {
-        for id in ids {
-            var change = heldFlagChanges[id] ?? HeldFlagChange()
+    /// Holds the read or flag just set on `messages` until their moves prove the new addresses,
+    /// tied to each email. A later change of the same kind on the same email replaces an earlier
+    /// one: the latest gesture wins. A change held for a different email at that id is replaced.
+    func holdUntilMoveAddressed(_ messages: [MessageHeader], read: Bool? = nil, flagged: Bool? = nil) {
+        for message in messages {
+            guard let identity = ExpectedMessageIdentity(header: message) else { continue }
+            var change = heldFlagChanges[message.id].flatMap { $0.identity == identity ? $0 : nil }
+                ?? HeldFlagChange(identity: identity)
             if let read { change.read = read }
             if let flagged { change.flagged = flagged }
-            heldFlagChanges[id] = change
+            heldFlagChanges[message.id] = change
             BackgroundSyncLogger.logInbox(
-                "[RoleActionTrace] manager held.flag id=\(id) "
+                "[RoleActionTrace] manager held.flag id=\(message.id) "
                     + "read=\(change.read.map(String.init) ?? "-") flagged=\(change.flagged.map(String.init) ?? "-")")
         }
+    }
+
+    /// An ordinary read or flag on `ids` was just queued: an older held change of the same kind
+    /// there would undo it when sent, so it is forgotten.
+    func forgetHeld(_ ids: [String], read: Bool = false, flagged: Bool = false) {
+        guard !heldFlagChanges.isEmpty else { return }
+        for id in ids {
+            guard var change = heldFlagChanges[id] else { continue }
+            if read { change.read = nil }
+            if flagged { change.flagged = nil }
+            heldFlagChanges[id] = change.read == nil && change.flagged == nil ? nil : change
+        }
+    }
+
+    /// The drain's step after a move retired with `result`: the held reads and flags first, so a
+    /// read reaches the email before a move held behind the same move takes it elsewhere, then
+    /// those held moves.
+    func publishMoveFollowers(after retired: PendingOperation, result: MoveFinishResult) async {
+        await sendHeldFlagChanges(after: retired, result: result)
+        await materializeDeferredMoveSuccessors(after: retired, result: result)
+    }
+
+    /// The drain's step after a move left the queue with no result: the moves held behind it are
+    /// dropped, and the held reads and flags go to wherever its emails are now.
+    func releaseMoveFollowers(of op: PendingOperation) async {
+        dropDeferredMoveSuccessors(for: op.id)
+        await sendHeldFlagChanges(after: op, result: .empty)
     }
 
     /// `retired`, a move, has left the queue: sends the changes held on its members. A member the
@@ -53,6 +86,7 @@ extension AccountManager {
     /// admission, and called before the deferred successors are, so a held read reaches the
     /// email before a move held behind the same move takes it elsewhere.
     func sendHeldFlagChanges(after retired: PendingOperation, result: MoveFinishResult) async {
+        // Every move kind: archive and delete are moves too.
         guard [.archive, .delete, .move].contains(retired.type), !heldFlagChanges.isEmpty else { return }
         var held: [(id: String, change: HeldFlagChange)] = []
         for providerId in retired.messageIds {
@@ -87,7 +121,10 @@ extension AccountManager {
             await resolveHeadersForAction(ids: held.map(\.id)).map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first })
         for (id, change) in held {
-            guard let row = rows[id] else { continue }
+            guard let row = rows[id], change.identity.matches(row) else {
+                BackgroundSyncLogger.logInbox("[RoleActionTrace] manager held.flag.refused id=\(id)")
+                continue
+            }
             await apply(change, to: row, holdingDuringMove: true)
         }
     }
@@ -103,6 +140,7 @@ extension AccountManager {
         for (id, change) in held {
             if let record = proven[id] {
                 guard let row = rows[record.newHeaderId],
+                      change.identity.matches(row),
                       row.folderPath == destinationPath,
                       row.messageId == record.newProviderMessageId,
                       // The address the provider proved, not a different email an id reset has
@@ -113,8 +151,10 @@ extension AccountManager {
                     continue
                 }
                 await apply(change, to: row, holdingDuringMove: false)
-            } else if let row = rows[id] {
+            } else if let row = rows[id], change.identity.matches(row) {
                 await apply(change, to: row, holdingDuringMove: false)
+            } else {
+                BackgroundSyncLogger.logInbox("[RoleActionTrace] manager held.flag.refused id=\(id)")
             }
         }
     }
