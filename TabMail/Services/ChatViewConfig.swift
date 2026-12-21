@@ -245,11 +245,11 @@ enum ChatViewLayout {
     /// (`ChatFieldDrag.begins`), opens the panel exactly when it did. It is not a promise that every
     /// physical flick does, since UIKit's pan and SwiftUI's drag measure a finger in their own ways.
     static let fieldFlickCarry: CGFloat = 0.25
-    /// How long the finger may hold still before it lifts and still flick (`ChatFieldDrag.letGo`),
-    /// in seconds: UIKit's pan keeps the speed of the finger's last move at its let-go, so a drag
-    /// held still this long lets go at rest. Six frames at 60 Hz; a flick lifts within a frame or
-    /// two of its last move.
-    static let fieldFlickRest: TimeInterval = 0.1
+    /// How long the finger may hold still before it lifts and still flick, on every chat pan (the
+    /// swipes and the field's drag, `ChatHorizontalPan.letGo`), in seconds: UIKit's pan keeps the
+    /// speed of the finger's last move at its let-go, so a drag held still this long lets go at
+    /// rest. Six frames at 60 Hz; a flick lifts within a frame or two of its last move.
+    static let flickRest: TimeInterval = 0.1
     /// How close to its end the focused field's overflowing text counts as at its end, where the
     /// rest of a drag becomes the field's (`ChatFieldPan.Coordinator.isAtEnd`), in points: the
     /// end is computed from the text's sizes while UIKit stops its scroll on its own value, so a
