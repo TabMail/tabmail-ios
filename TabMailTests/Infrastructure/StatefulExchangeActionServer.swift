@@ -84,8 +84,15 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
         /// Header fields another app changed in place (an edited draft keeps its
         /// id); nil = the fixture's defaults.
         var subject: String? = nil
-        var toAddress: String? = nil
-        var preview: String? = nil
+        var to: [Mailbox]? = nil
+        var cc: [Mailbox] = []
+        var bcc: [Mailbox] = []
+    }
+
+    /// A recipient as Graph lists one (`emailAddress` name and address).
+    struct Mailbox: Sendable {
+        let name: String
+        let address: String
     }
 
     struct State: Sendable {
@@ -926,6 +933,10 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
     /// request expands them, like Graph (measured 2026-11-27).
     static let threadingPropertyIds = ["String 0x1042", "String 0x1039"]
 
+    static func recipientRows(_ mailboxes: [Mailbox]) -> [[String: Any]] {
+        mailboxes.map { ["emailAddress": ["name": $0.name, "address": $0.address]] }
+    }
+
     static func graphRow(_ message: Message, expanding ids: Set<String>) -> [String: Any] {
         var row = graphRow(message)
         var properties: [[String: String]] = []
@@ -949,14 +960,9 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
                     "address": "sender@example.com",
                 ],
             ],
-            "toRecipients": [[
-                "emailAddress": [
-                    "name": "Recipient",
-                    "address": message.toAddress ?? "recipient@example.com",
-                ],
-            ]],
-            "ccRecipients": [],
-            "bccRecipients": [],
+            "toRecipients": Self.recipientRows(message.to ?? [Mailbox(name: "Recipient", address: "recipient@example.com")]),
+            "ccRecipients": Self.recipientRows(message.cc),
+            "bccRecipients": Self.recipientRows(message.bcc),
             "replyTo": [],
             "receivedDateTime": message.receivedAt.iso8601String(),
             "isRead": message.isRead,
@@ -965,7 +971,7 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
             "internetMessageId": "<\(message.rfc822MessageId)>",
             "conversationId": message.conversationId ?? "conversation-\(message.rfc822MessageId)",
             "categories": message.categories,
-            "bodyPreview": message.preview ?? "",
+            "bodyPreview": "",
             "body": ["contentType": "text", "content": "Stateful draft body"],
             "parentFolderId": message.folderId,
         ]

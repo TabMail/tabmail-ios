@@ -176,16 +176,19 @@ extension StatefulExchangeActionServer {
         }
     }
 
-    /// Another app edits the message in place, as Outlook saves a draft: same
-    /// id, new subject, recipient and preview. Graph reports it as an update,
-    /// carrying only the fields the delta selects (the state selection outside
-    /// the Inbox).
-    func editFromOtherClient(providerMessageId: String, subject: String, to: String, preview: String) {
+    /// A client saves the message in place, as Outlook saves a draft (another
+    /// app's edit, or the app's own upload): same id, this subject and these
+    /// recipients. Graph reports it as an update, carrying only the fields the
+    /// delta selects (the state selection outside the Inbox).
+    func editFromOtherClient(
+        providerMessageId: String, subject: String, to: [Mailbox], cc: [Mailbox] = [], bcc: [Mailbox] = []
+    ) {
         state.value.withLock { model in
             guard var message = model.messagesByProviderId[providerMessageId] else { return }
             message.subject = subject
-            message.toAddress = to
-            message.preview = preview
+            message.to = to
+            message.cc = cc
+            message.bcc = bcc
             model.messagesByProviderId[providerMessageId] = message
             model.delta.log(folderId: message.folderId, messageId: providerMessageId, kind: .edited)
         }

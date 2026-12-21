@@ -580,28 +580,27 @@ extension SyncEngine {
         return !keptBack
     }
 
-    /// A stored draft takes the subject, recipients and date of its copy as
-    /// read by id, and its preview when the read carries one: another app
-    /// edited it in place, under the same id (#1069). The list row follows the
-    /// server's copy even when the phone holds edits not uploaded yet: those
-    /// edits stay on the phone's draft, its upload never overwrites a changed
-    /// server copy, and opening it asks whether to overwrite, reload or save as
-    /// new (ADR-IOS-091). An empty preview is not known (Outlook's header read
-    /// carries none; the body sets it), so the stored one stays. Returns whether anything changed. Other folders never
-    /// take these fields from a change: a received or sent message's headers
-    /// never change.
+    /// A stored draft takes the subject and recipients of its copy as read by
+    /// id: another app edited it in place, under the same id (#1069). The list row follows the server's copy
+    /// even when the phone holds edits not uploaded yet: the last save wins
+    /// (ADR-IOS-091), and the phone's next upload replaces the server copy and
+    /// reads back as its own text. A Drafts folder's copies are read in the form
+    /// the app writes a draft's row (`fetchMessageDetails(ids:asDrafts:)`), so
+    /// the app's own upload changes nothing here. The date stays: the app dates
+    /// a draft by its last local edit, which Graph's message has no field for.
+    /// The preview stays too: the Outlook header parser keeps none (Graph's
+    /// `bodyPreview` is not read; the body sets the preview), so the list's
+    /// preview line can lag an edit made elsewhere. Returns whether anything
+    /// changed. Other folders never take these fields from a change: a received
+    /// or sent message's headers never change.
     private nonisolated static func takeDraftEdit(_ current: MessageHeaderInfo, into row: inout MessageHeader) -> Bool {
         let before = row
         row.subject = current.subject
         row.to = current.to
         row.cc = current.cc
         row.bcc = current.bcc
-        if !current.snippet.isEmpty { row.snippet = EmailFilter.cleanSnippet(current.snippet) }
-        row.date = current.date
-        row.providerDate = current.providerOrderDate
         return row.subject != before.subject || row.to != before.to || row.cc != before.cc
-            || row.bcc != before.bcc || row.snippet != before.snippet || row.date != before.date
-            || row.providerDate != before.providerDate
+            || row.bcc != before.bcc
     }
 
     /// ReplyDetect: an already-replied message tagged "reply" becomes "none".

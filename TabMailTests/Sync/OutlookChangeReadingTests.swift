@@ -1154,11 +1154,32 @@ struct OutlookChangeReadingTests {
 
     // MARK: - A draft edited in another app (#1069)
 
+    typealias Mailbox = StatefulExchangeActionServer.Mailbox
+
+    /// How the app writes a recipient into a draft's row, and how a Drafts
+    /// folder's copy reads back.
+    static func text(_ mailboxes: [Mailbox]) -> String {
+        mailboxes.map { IMAPFetchMapping.mailboxText(name: $0.name, address: $0.address) }.joined(separator: ", ")
+    }
+
+    /// Indexes a row's current headers for search, as a sync would have.
+    static func index(_ row: MessageHeader, folderId: String) async throws {
+        _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
+            contentKey: ContentKey(rawValue: row.id), headerId: row.id, messageId: row.messageId,
+            subject: row.subject, from: row.from, to: row.to, cc: row.cc, bcc: row.bcc,
+            dateMs: Int64(row.date.timeIntervalSince1970 * 1000), folderId: folderId)])
+    }
+
+    static func searchFinds(_ word: String, row: MessageHeader, folderId: String) async throws -> Bool {
+        let hits = try await SearchIndex.shared.keywordSearch(query: word, folderIds: [folderId])
+        return hits.contains { $0.contentKey == ContentKey(rawValue: row.id) }
+    }
+
     /// Outlook saves a draft in place: same id, new subject and recipients. Its
     /// Drafts delta carries only the state fields, so before #1069 the list row
     /// and search kept the old subject and recipients until the folder started
     /// over.
-    @Test("A draft edited in another app takes its new subject and recipient, in the list and in search; its preview is kept, not blanked")
+    @Test("A draft edited in another app takes its new subject, To, Cc and Bcc, in the list and in search; its date and preview stay")
     func draftEditedElsewhereTakesItsNewHeaders() async throws {
         try await Self.withWorld(seeds: [Self.seed("d-1", in: Self.drafts)]) { w in
             try w.insertRow("d-1", in: Self.drafts)
@@ -1167,26 +1188,113 @@ struct OutlookChangeReadingTests {
             let drafts = try w.folder(Self.drafts)
             #expect(try w.cursor(Self.drafts)?.phase == .tracking, "precondition: the Drafts folder tracks")
             let held = try #require(try w.row("d-1", in: Self.drafts))
-            _ = try await SearchIndex.shared.indexHeaders([FTSHeaderRecord(
-                contentKey: ContentKey(rawValue: held.id), headerId: held.id, messageId: held.messageId,
-                subject: held.subject, from: held.from, to: held.to, cc: "", bcc: "",
-                dateMs: Int64(held.date.timeIntervalSince1970 * 1000), folderId: drafts.id)])
+            try await Self.index(held, folderId: drafts.id)
 
-            w.server.editFromOtherClient(
-                providerMessageId: "d-1", subject: "Zebrafinch plan", to: "edited@example.com", preview: "Edited words")
+            let to = [Mailbox(name: "Edited Person", address: "edited@example.com")]
+            let cc = [Mailbox(name: "Copied Person", address: "copied@example.com")]
+            let bcc = [Mailbox(name: "Hidden Person", address: "hidden@example.com")]
+            w.server.editFromOtherClient(providerMessageId: "d-1", subject: "Zebrafinch plan", to: to, cc: cc, bcc: bcc)
             try await w.delta()
 
             let row = try #require(try w.row("d-1", in: Self.drafts))
             #expect(row.subject == "Zebrafinch plan", "the list row kept the old subject")
-            #expect(row.to.contains("edited@example.com"), "the list row kept the old recipient: \(row.to)")
+            #expect(row.to == Self.text(to), "the list row's To: \(row.to)")
+            #expect(row.cc == Self.text(cc), "the list row's Cc: \(row.cc)")
+            #expect(row.bcc == Self.text(bcc), "the list row's Bcc: \(row.bcc)")
+            #expect(row.date == held.date, "the draft's date is its last local edit; the read does not move it")
+            #expect(row.providerDate == held.providerDate)
             // Outlook's header read carries no preview (the body sets it): the
             // stored one stays rather than going blank.
             #expect(row.snippet == held.snippet, "the list row's preview was blanked: \(row.snippet)")
             #expect(row.id == held.id, "the edit is the same draft, not a new row")
-            let hits = try await SearchIndex.shared.keywordSearch(query: "zebrafinch", folderIds: [drafts.id])
-            let found = hits.contains { $0.contentKey == ContentKey(rawValue: held.id) }
-            #expect(found, "search does not find the draft by its new subject")
+            let bySubject = try await Self.searchFinds("zebrafinch", row: row, folderId: drafts.id)
+            #expect(bySubject, "search does not find the draft by its new subject")
+            let byCc = try await Self.searchFinds("copied", row: row, folderId: drafts.id)
+            #expect(byCc, "search does not find the draft by its new Cc")
             try? await SearchIndex.shared.removeMessagesForAccount(accountId: w.accountId)
+        }
+    }
+
+    /// An edit that changes only the recipients is still an edit: the list row
+    /// and search follow it.
+    @Test("A draft whose recipients alone were edited in another app takes them, in the list and in search")
+    func recipientsOnlyEditIsTaken() async throws {
+        try await Self.withWorld(seeds: [Self.seed("d-1", in: Self.drafts)]) { w in
+            try w.insertRow("d-1", in: Self.drafts)
+            try await w.baselineAll()
+            try await w.read()
+            let drafts = try w.folder(Self.drafts)
+            let first = [Mailbox(name: "First Person", address: "first@example.com")]
+            w.server.editFromOtherClient(providerMessageId: "d-1", subject: "Same subject", to: first)
+            try await w.delta()
+            let before = try #require(try w.row("d-1", in: Self.drafts))
+            #expect(before.subject == "Same subject" && before.to == Self.text(first), "precondition: the first edit was taken")
+            try await Self.index(before, folderId: drafts.id)
+
+            let second = [Mailbox(name: "Kingfisher Person", address: "kingfisher@example.com")]
+            w.server.editFromOtherClient(providerMessageId: "d-1", subject: "Same subject", to: second)
+            try await w.delta()
+
+            let row = try #require(try w.row("d-1", in: Self.drafts))
+            #expect(row.to == Self.text(second), "the list row kept the old recipient: \(row.to)")
+            #expect(row.subject == "Same subject")
+            let found = try await Self.searchFinds("kingfisher", row: row, folderId: drafts.id)
+            #expect(found, "search does not find the draft by its new recipient")
+            try? await SearchIndex.shared.removeMessagesForAccount(accountId: w.accountId)
+        }
+    }
+
+    /// Graph reports the app's own upload as an update too. Its read-back is
+    /// the row as the app wrote it (an empty subject stays empty, recipients
+    /// keep their names), so nothing in the row changes.
+    @Test("The app's own draft upload, read back by the change read, leaves its row as the app wrote it")
+    func ownUploadLeavesTheRowAlone() async throws {
+        try await Self.withWorld(seeds: [Self.seed("d-1", in: Self.drafts)]) { w in
+            try w.insertRow("d-1", in: Self.drafts)
+            try await w.baselineAll()
+            try await w.read()
+            let to = [Mailbox(name: "Named Person", address: "named@example.com")]
+            // The row as `admitDraftToDrafts` writes it: the draft's own subject
+            // (empty here), its recipients with their names.
+            try await w.pool.write { db in
+                _ = try MessageHeader.filter(Column("messageId") == "d-1" && Column("folderId") == w.folderId(Self.drafts))
+                    .updateAll(db, Column("subject").set(to: ""), Column("to").set(to: Self.text(to)))
+            }
+            let held = try #require(try w.row("d-1", in: Self.drafts))
+
+            w.server.editFromOtherClient(providerMessageId: "d-1", subject: "", to: to)
+            try await w.delta()
+
+            let row = try #require(try w.row("d-1", in: Self.drafts))
+            #expect(row.subject == "", "an empty subject became \(row.subject)")
+            #expect(row.to == held.to, "the recipients lost their names: \(row.to)")
+            #expect(row.date == held.date)
+        }
+    }
+
+    /// The by-id read of an edited draft can be left for a later re-read (a
+    /// throttle, the allowance or budget spent): the re-read takes the edit too.
+    @Test("A draft edit whose read was left for a re-read is taken by the re-read")
+    func deferredDraftReadTakesTheEdit() async throws {
+        try await Self.withWorld(seeds: [Self.seed("d-1", in: Self.drafts)]) { w in
+            try w.insertRow("d-1", in: Self.drafts)
+            try await w.baselineAll()
+            try await w.read()
+            let to = [Mailbox(name: "Edited Person", address: "edited@example.com")]
+            w.server.editFromOtherClient(providerMessageId: "d-1", subject: "Zebrafinch plan", to: to)
+            w.server.injectGetFailure(providerMessageId: "d-1", status: 429)
+            try await w.delta()
+            #expect(w.server.getFailuresServedCount(providerMessageId: "d-1") > 0, "precondition: the read was throttled")
+            #expect(try w.row("d-1", in: Self.drafts)?.subject == "Held d-1", "precondition: the edit waits for its read")
+            #expect(try w.recheck(Self.drafts) == ["d-1"], "precondition: the draft is listed for a re-read")
+
+            w.server.clearGetFailures()
+            try await w.delta()
+
+            let row = try #require(try w.row("d-1", in: Self.drafts))
+            #expect(row.subject == "Zebrafinch plan", "the re-read did not take the edit")
+            #expect(row.to == Self.text(to))
+            #expect(try w.recheck(Self.drafts).isEmpty)
         }
     }
 
@@ -1199,7 +1307,8 @@ struct OutlookChangeReadingTests {
             try await w.read()
             #expect(try w.cursor(path)?.phase == .tracking, "precondition: the folder tracks")
 
-            w.server.editFromOtherClient(providerMessageId: "m-1", subject: "Changed", to: "other@example.com", preview: "Changed")
+            w.server.editFromOtherClient(
+                providerMessageId: "m-1", subject: "Changed", to: [Mailbox(name: "Other", address: "other@example.com")])
             w.server.setFlagFromOtherClient(providerMessageId: "m-1", isFlagged: true)
             try await w.read()
 

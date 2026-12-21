@@ -271,7 +271,7 @@ extension ExchangeProvider {
                 let batch: ExchangeDetailBatch
                 do {
                     batch = try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
-                        try await self.fetchMessageDetails(ids: ids)
+                        try await self.fetchMessageDetails(ids: ids, asDrafts: folder.role == .drafts)
                     }
                 } catch {
                     if error is CancellationError || Task.isCancelled { throw error }
@@ -420,7 +420,7 @@ extension ExchangeProvider {
             let batch: ExchangeDetailBatch
             do {
                 batch = try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
-                    try await self.fetchMessageDetails(ids: chunk)
+                    try await self.fetchMessageDetails(ids: chunk, asDrafts: folder.role == .drafts)
                 }
             } catch {
                 if error is CancellationError || Task.isCancelled { throw error }
@@ -464,7 +464,7 @@ extension ExchangeProvider {
             context.onProgress(width)
             do {
                 let batch = try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
-                    try await self.fetchMessageDetails(ids: chunk)
+                    try await self.fetchMessageDetails(ids: chunk, asDrafts: folder.role == .drafts)
                 }
                 let verbs = Dictionary(
                     batch.details.filter { $0.parentFolderId == folder.path }.map { ($0.header.messageId, $0.header) },
@@ -494,10 +494,13 @@ extension ExchangeProvider {
 
     /// A record from a whole Graph message. Its references stay unset, so a
     /// stored row's chain stays; a new row takes its threading ids from the
-    /// header, present when the read expanded them (#1559).
+    /// header, present when the read expanded them (#1559). The header is also
+    /// the message as read now (`currentHeader`), so a draft whose read was
+    /// left for a re-read still takes its edit (#1069).
     private nonisolated static func fullRecord(_ header: MessageHeaderInfo) -> ChangeRecord {
         var change = ChangeRecord(header: header)
         change.references = nil
+        change.currentHeader = header
         return change
     }
 
