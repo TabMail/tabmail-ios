@@ -423,7 +423,7 @@ struct HeldFlagChangeDuringMoveTests {
         let manager = AccountManager.shared
         let moved = try await movedToArchive(fixture)
         _ = try await moveOperation(fixture, inFlight: true)
-        try await fixture.pool.write { db in
+        _ = try await fixture.pool.write { db in
             try MessageHeader.filter(Column("id") == moved.id).updateAll(db, Column("rfc822MessageId").set(to: nil as String?))
         }
         let bare = try await fixture.pool.read { db in try #require(try MessageHeader.fetchOne(db, key: moved.id)) }
