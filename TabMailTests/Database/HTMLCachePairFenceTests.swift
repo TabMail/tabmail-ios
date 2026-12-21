@@ -79,7 +79,7 @@ struct HTMLCachePairFenceTests {
         "TabMail/Services/Sync/SyncEngineSettingsReset.swift\tSyncEngine.resetMessageDataTxn": Allowed(count: 2, reason: deletesHTML),
         "TabMail/ViewModels/InboxViewModel.swift\tInboxViewModel.deleteDraftMessage": Allowed(count: 1, reason: deletesHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.adoptReadyBody": Allowed(count: 1, reason: readsHTML),
-        "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.bodyFor": Allowed(count: 1, reason: readsHTML),
+        "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.loadThreadMessageBody": Allowed(count: 1, reason: readsHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.loadBody": Allowed(count: 2, reason: readsHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.refetchBody": Allowed(count: 2, reason: readsHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.startBodyPoll": Allowed(count: 1, reason: readsHTML),
