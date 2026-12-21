@@ -226,7 +226,9 @@ struct ComposeEditRecipientRolesRequestTests {
     @MainActor
     private static func runNamedCompose(service: AIService) async throws {
         let router = AgentToolRouter()
-        let ctx = ToolContext(db: try TestDatabase.make(), translator: MockChatIdTranslator(), router: router)
+        let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db)
+        let ctx = ToolContext(db: db, translator: MockChatIdTranslator(), router: router)
         let tool = EmailComposeTool(context: ctx, composeEdit: { context, subject, body, instruction in
             try await service.performInlineEdit(
                 currentSubject: subject, currentBody: body, context: context,

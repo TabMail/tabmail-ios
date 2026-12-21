@@ -156,12 +156,18 @@ struct ChatFieldCompose: Sendable {
         do {
             accounts = try await ctx.db.read { db in try Account.fetchAll(db) }
         } catch {
-            return .failed("the email could not be written; nothing was done")
+            return .failed(EmailComposeTool.accountsUnreadableReason)
+        }
+        // The account bound as the Send started, while the sidebar still lists it: the email is
+        // written as it and its card opens from it. Without it nothing is written.
+        let demoActive = DemoModeStore.isDemoActive
+        guard let account = accounts.first(where: { $0.id == origin.fromAccountId && $0.isListedInSidebar(demoActive: demoActive) }) else {
+            return .failed(EmailComposeTool.noSendingAccountReason)
         }
         let recipients = ComposeDraftGuards.Recipients()
             .filling(to: RecipientEntry(to), cc: RecipientEntry([]), bcc: RecipientEntry([]))
         let context = await Self.context(
-            recipients: recipients, account: accounts.first { $0.id == origin.fromAccountId },
+            recipients: recipients, account: account,
             mode: .new, related: nil, relatedBodyText: nil)
         guard let written = await write(words, mode: .new, subject: subject, context: context) else {
             return .failed("the email could not be written; nothing was done")
