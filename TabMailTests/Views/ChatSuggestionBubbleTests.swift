@@ -15,7 +15,8 @@ import UIKit
 ///  1. The ready suggestion shows as a ghost of the user's next message, labelled "AI Suggestion",
 ///     with "AI Suggestion · Tap to use" under it; the field stays empty.
 ///  2. A tap on it opens the compose card, and sends nothing; the ghost stays in its place while
-///     the card is open. The card's body is checked in the running app only (`ChatSwipeUITests`).
+///     the card is open, with nothing to tap (no button, no hint, no "Tap to use"). The card's body
+///     is checked in the running app only (`ChatSwipeUITests`).
 ///  3. One copy: the ghost reads the email's row, so a new text version there rewrites it in place,
 ///     and the old text is gone.
 ///  4. The field's Send: the words go up at once, verbatim, as the user's own bubble in the AI
@@ -209,7 +210,7 @@ struct ChatSuggestionBubbleTests {
 
     // MARK: - 2. A tap opens the compose card
 
-    @Test("A tap on the AI Suggestion opens the compose card, and sends nothing")
+    @Test("A tap on the AI Suggestion opens the compose card, and sends nothing; held behind the card, it is no button")
     func tapOpensTheComposeCard() async throws {
         DebugModeManager.loggingEnabledOverrideForTesting.withLock { $0 = true }
         defer { DebugModeManager.loggingEnabledOverrideForTesting.withLock { $0 = nil } }
@@ -218,6 +219,8 @@ struct ChatSuggestionBubbleTests {
             #expect(chat.controller.presentedViewController == nil, "control: nothing open yet")
             #expect(ghost.accessibilityLabel == "\(ChatSuggestionConfig.label): Yes, Tuesday works for me.",
                     "the ghost still reads as one element: \(String(describing: ghost.accessibilityLabel))")
+            #expect(ghost.accessibilityTraits.contains(.button) && !(ghost.accessibilityHint ?? "").isEmpty,
+                    "control: the ready ghost is a button with its hint")
             #expect(ghost.accessibilityActivate(), "the ghost takes a tap")
             // The card's body is checked in the running app only
             // (`ChatSwipeUITests.testSavedDraftGhostCardShowsTheSuggestionAndUseSuggestionFillsTheBody`):
@@ -225,11 +228,16 @@ struct ChatSuggestionBubbleTests {
             try await Self.openCard(chat)
             let queued = try await chat.pool.read { try OutboxMessage.fetchCount($0) }
             #expect(queued == 0, "nothing was sent")
-            #expect(Self.ghost(in: chat.view) != nil, "the ghost stays in its place while its own card is open")
+            let held = try #require(Self.ghost(in: chat.view), "the ghost stays in its place while its own card is open")
+            #expect(held.accessibilityLabel == "\(ChatSuggestionConfig.label): Yes, Tuesday works for me.", "it reads the same")
+            // Its card is already open: VoiceOver must not offer a tap that opens nothing.
+            #expect(!held.accessibilityTraits.contains(.button), "held, it is no button")
+            #expect((held.accessibilityHint ?? "").isEmpty, "held, it has no hint: \(String(describing: held.accessibilityHint))")
             chat.controller.dismiss(animated: false)
             try await Self.waitUntil { chat.controller.presentedViewController == nil }
-            try await Self.waitUntil { Self.ghost(in: chat.view) != nil }
-            #expect(Self.ghost(in: chat.view) != nil, "Close goes back with the ghost still there")
+            try await Self.waitUntil { Self.ghost(in: chat.view)?.accessibilityTraits.contains(.button) == true }
+            #expect(Self.ghost(in: chat.view)?.accessibilityTraits.contains(.button) == true,
+                    "Close goes back with the ghost still there, a button again")
         }
     }
 
