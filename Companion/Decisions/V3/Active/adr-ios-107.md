@@ -767,7 +767,9 @@ The owner's rulings of 2026-11-09:
        per-message failure) or keeps failing past the page hold bound (#713), completes without it,
        and the next check finds it missing and re-arms. Test:
        `GmailCatchUpTests.idPassedOverByTheWalkLoadsAtTheNextCheck`. *Note (2026-11-12, no periodic
-       check):* the next check of a tracked folder is the listing after the next lapse.
+       check):* the next check of a tracked folder is the listing after the next lapse. *Amended
+       2026-12-21 (#849):* the walk itself marks that lapse, on that folder only, when it passes such
+       a message over (amendment below).
      - **Bounds.** Ids that stay missing cost at most one re-arm per completed listing per folder:
        the first listing, plus the listing after each lapse (*superseded 2026-11-12:* "one per week
        on the weekly schedule, plus the listing after each lapse"; *superseded:* "plus the check
@@ -1598,3 +1600,24 @@ this runner too (`CatchUpRun.readsOtherFolders`): ADR-IOS-111, amendment 2026-11
 proof" (#1062).
 
 (other folder, catchUpFolderIds, otherFolderIds, weekly other-folder check, later group, #1110)
+
+### Amendment (2026-12-21, #849): a message the walk passes over arms one more check
+
+Decision 8's "what leaves an id missing": a folder's first check can run while its walk is unfinished (it
+loads nothing then), and with no periodic Gmail check a message the walk later passed over waited for a
+lapse of the account's change history, which on a phone that syncs regularly may never come. The walk's
+page-move write (`SyncEngine.runBackfillWalk`, the advance branch) now also marks one catch-up lapse on
+that folder (`markCatchUpLapse`, the existing update by primary key, approved for this site) when the page
+passed a message over, per message or past the page hold bound. The folder's next catch-up lists it once
+and loads the message if it can load. Only the walk marks this lapse, never the catch-up, so a message
+that always fails costs one listing, never a loop; a walk that passes nothing over marks nothing. Outlook
+shares the walk: its catch-up already checks again once the walk completes, so the mark changes nothing
+there. No new state, column or migration; no sync timing change (the listing runs in the catch-up's own
+slices and budget).
+
+- **Tests:** `GmailCatchUpTests.walkPassingOverAMessageArmsOneCheck` (loads once it can; keeps failing:
+  one check, then no request; nothing passed over: no lapse, no request). The hold-bound tests in
+  `BackfillPageWalkFailureTests` and `BackfillPageWalkHoldBoundTests` run their last call as the walk
+  alone, so they still count the walk's own requests.
+
+(passed over, page walk, markCatchUpLapse, lapse, one more check, first check during the walk, #849)
