@@ -70,6 +70,28 @@ extension ComposeEditContext {
             bodyText: related.map { relatedBodyText ?? $0.snippet } ?? "")
     }
 
+    /// A compose edit request's context. Everything but the related email's body is given as the
+    /// request starts, so a setting changed while the body is read reaches the next request, never
+    /// this one (snapshot at the operation's start). The body is read after (`readBody`, the
+    /// identity-checked `relatedBodyText`); its nil refuses the request (the row no longer holds that
+    /// email, or the read failed), its `.some(nil)` sends the snippet. With no related email nothing
+    /// is read.
+    @MainActor
+    static func requestContext(
+        recipients: ComposeDraftGuards.Recipients, account: Account?, mode: String, related: MessageHeader?,
+        compositionPrompt: PrivacyEncodedText, kbText: PrivacyEncodedText,
+        readBody: (MessageHeader) async -> String??
+    ) async -> ComposeEditContext? {
+        var bodyText: String?
+        if let related {
+            guard case .some(let read) = await readBody(related) else { return nil }
+            bodyText = read
+        }
+        return make(
+            recipients: recipients, account: account, mode: mode, related: related,
+            relatedBodyText: bodyText, compositionPrompt: compositionPrompt, kbText: kbText)
+    }
+
     /// What a failed body read means to a caller of `relatedBodyText`.
     enum BodyReadFailure: Sendable {
         /// The read's error is thrown, so the request takes its caller's failure path (the compose

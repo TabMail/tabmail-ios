@@ -168,9 +168,9 @@ struct ComposeRecipientWiringTests {
         #expect(builderBody.contains("ComposeEditContext.make( recipients: recipients, account: resolvedAccount,"),
                 "the card's recipients and From account: \(builderBody)")
         let reader = try #require(text.range(of: "private func composeEditContextForRequest() async -> ComposeEditContext? {"))
-        let readerBody = String(text[reader.upperBound...].prefix(700))
+        let readerBody = String(text[reader.upperBound...].prefix(900))
         #expect(readerBody.contains("ComposeEditContext.relatedBodyText(of: reply, db: db)")
-                    && readerBody.contains("return buildComposeEditContext(related: reply, relatedBodyText: bodyText)"),
+                    && readerBody.contains("ComposeEditContext.requestContext( recipients: recipients, account: resolvedAccount,"),
                 "the body through the identity-checked read, into the card's context: \(readerBody)")
     }
 
