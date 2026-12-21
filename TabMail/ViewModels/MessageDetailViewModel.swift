@@ -28,7 +28,7 @@ final class MessageDetailViewModel {
                 dropOpenedFromThreadRows()
                 if oldValue != nil, message != nil { reloadThread() }
             }
-            refreshChatInboxCopy()
+            refreshFolderRoles()
             #if DEBUG
             recordPublicationForTesting(.message)
             #endif
@@ -47,7 +47,7 @@ final class MessageDetailViewModel {
     var messageNotFound = false
     var threadMessages: [MessageHeader] = [] {
         didSet {
-            refreshChatInboxCopy()
+            refreshFolderRoles()
             #if DEBUG
             recordPublicationForTesting(.threadMessages)
             #endif
@@ -57,7 +57,7 @@ final class MessageDetailViewModel {
     /// (`ThreadDetection.related`), from the same load: another folder's or account's copy, the
     /// opened email's included. Shown nowhere; the chat acts on them with the email it shows.
     private(set) var threadCopies: [MessageHeader] = [] {
-        didSet { refreshChatInboxCopy() }
+        didSet { refreshFolderRoles() }
     }
     /// The copies of the opened email the email screen's open has read (`noteOpenedCopies`).
     @ObservationIgnored private var notedOpenedCopyIds = Set<String>()
@@ -2945,28 +2945,39 @@ final class MessageDetailViewModel {
 
     /// Whether any row the chat loaded is in an Inbox: the chat offers Archive only then, since a
     /// whole-chat Archive takes only the Inbox copies. The chat view reads it on every body
-    /// evaluation, so it is stored, never read from the database there: a body that read it
-    /// waited on the main thread for a free reader (ios#1815). `refreshChatInboxCopy` reads the
-    /// roles of the rows' folders off the main thread whenever that set of folders changes; until
-    /// a read lands the value from the rows before stays, and a failed read offers no Archive.
+    /// evaluation, so it comes from the stored roles (`folderRoles`), never the database: a body
+    /// that read it waited on the main thread for a free reader (ios#1815). Until a read lands the
+    /// value from the rows before stays, and a failed read offers no Archive. Stored, not computed
+    /// from `folderRoles`: a Bool set to what it already holds redraws nothing, so the chat redraws
+    /// only when the answer changes, not on every roles read as the thread loads (a chat redrawn
+    /// while it slides in can show an empty frame).
     private(set) var chatHasInboxCopy = false
-    /// The folders of `chatRows` the last read of `chatHasInboxCopy` was for: only a read for the
-    /// current folders sets it.
-    @ObservationIgnored private var chatInboxCopyFolderIds: Set<String>?
-    /// The last read of `chatHasInboxCopy`, so a test can wait for it.
-    @ObservationIgnored private(set) var chatInboxCopyRead: Task<Void, Never>?
 
-    /// Reads `chatHasInboxCopy` again when the folders of `chatRows` changed: the same roles
-    /// fetch, on a reader, never on the main thread. Called by the setters of the rows.
-    private func refreshChatInboxCopy() {
+    /// The roles of the folders of every row the chat loaded (`chatRows`), and the folders that
+    /// read was for: a folder with no Folder row has no role. The views read these on every body
+    /// evaluation (`chatHasInboxCopy`, `folderMoveIsForbidden`), so `refreshFolderRoles` reads
+    /// them off the main thread whenever that set of folders changes (ios#1815, ios#1817). Until a
+    /// read lands the roles from the rows before stay; a failed read stores nil.
+    private(set) var folderRoles: (folderIds: Set<String>, roles: [String: FolderRole])? {
+        didSet { chatHasInboxCopy = folderRoles?.roles.values.contains(.inbox) ?? false }
+    }
+    /// The folders the last read of `folderRoles` was asked for: only a read for the current
+    /// folders sets it.
+    @ObservationIgnored private var folderRolesAskedFor: Set<String>?
+    /// The last read of `folderRoles`, so a test can wait for it.
+    @ObservationIgnored private(set) var folderRolesRead: Task<Void, Never>?
+
+    /// Reads `folderRoles` again when the folders of `chatRows` changed, on a reader, never on the
+    /// main thread. Called by the setters of the rows.
+    private func refreshFolderRoles() {
         let folderIds = Set(chatRows.map(\.folderId))
-        guard folderIds != chatInboxCopyFolderIds else { return }
-        chatInboxCopyFolderIds = folderIds
-        chatInboxCopyRead = Task { [weak self] in
+        guard folderIds != folderRolesAskedFor else { return }
+        folderRolesAskedFor = folderIds
+        folderRolesRead = Task { [weak self] in
             guard let self else { return }
             let roles = await self.lookupFolderRoles(folderIds)
-            guard self.chatInboxCopyFolderIds == folderIds else { return }
-            self.chatHasInboxCopy = roles?.values.contains(.inbox) ?? false
+            guard self.folderRolesAskedFor == folderIds else { return }
+            self.folderRoles = roles.map { (folderIds: folderIds, roles: $0) }
         }
     }
 
@@ -3103,9 +3114,11 @@ final class MessageDetailViewModel {
     }
 
     /// The roles of the folders `folderIds` name, in one read on a reader, off the main thread: a
-    /// folder with no Folder row has none. Nil when the read fails.
+    /// folder with no Folder row has none. Nil when the read fails. GRDB's own read, never the
+    /// prioritized one, which first waits for a pending staging merge (seconds on a notification
+    /// tap, see `loadBody`): the merge writes no Folder row, and the controls would wait greyed.
     private func lookupFolderRoles(_ folderIds: Set<String>) async -> [String: FolderRole]? {
-        try? await dbPool.read { db in
+        try? await dbPool.pool.read { db in
             Dictionary(try Folder.fetchAll(db, keys: Array(folderIds)).map { ($0.id, $0.role) }) { first, _ in first }
         }
     }
@@ -3136,10 +3149,14 @@ final class MessageDetailViewModel {
         return (roles: read.roles, rows: read.rows.merging(staged) { stored, _ in stored })
     }
 
-    /// Whether ordinary Archive/Move controls must be inert for this row.
-    /// Draft deletion is deliberately separate and remains available.
+    /// Whether ordinary Archive/Move controls must be inert for this row: a draft's, or one whose
+    /// folder role has not been read yet. Draft deletion is deliberately separate and remains
+    /// available. The email screen asks on every body evaluation, so this reads the stored roles
+    /// (`folderRoles`), never the database: a body that read them waited on the main thread for a
+    /// free reader (ios#1817).
     func folderMoveIsForbidden(_ message: MessageHeader) -> Bool {
-        lookupFolderRole(message.folderId) == .drafts
+        guard let read = folderRoles, read.folderIds.contains(message.folderId) else { return true }
+        return read.roles[message.folderId] == .drafts
     }
 
     // MARK: - Thread Messages
@@ -3342,19 +3359,32 @@ final class MessageDetailViewModel {
         }
     }
 
-    /// Fetch body for any message by ID (used by thread card expansion)
-    func bodyFor(_ messageId: String) -> MessageBody? {
-        try? dbPool.read { db in try MessageBody.fetchOne(db, key: messageId) }
-    }
+    /// The bodies of the thread's other emails that a card expanded, by header id
+    /// (`loadThreadMessageBody`). A card reads them on every body evaluation, so they are kept here,
+    /// never read from the database there: a body that read them waited on the main thread for a
+    /// free reader (ios#1817).
+    private(set) var threadBodies: [String: MessageBody] = [:]
 
-    /// Load body for a thread message on demand (when user expands a bubble)
+    /// Load body for a thread message on demand (when user expands a bubble), fetching it first
+    /// when it is not stored, then keep it for the card (`threadBodies`). A body that cannot be read
+    /// is not kept, so the card shows none.
+    /// Its reads use GRDB's own pool, never the prioritized read that first waits for a pending
+    /// staging merge (seconds on a notification tap, see `loadBody`): a stored body shows at once.
     func loadThreadMessageBody(_ threadMsg: MessageHeader) async {
-        let hasBody = (try? await dbPool.read { db in try HTMLCachePair.isCached(db, headerId: threadMsg.id) }) ?? false
-        guard !hasBody else { return }
-        do {
-            try await fetchBodyWithRetry(for: threadMsg)
-        } catch {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Failed to load thread message body: \(error)") }
+        let hasBody = (try? await dbPool.pool.read { db in try HTMLCachePair.isCached(db, headerId: threadMsg.id) }) ?? false
+        if !hasBody {
+            do {
+                if let override = _fetchBodyOverride {
+                    try await override(threadMsg)
+                } else {
+                    try await fetchBodyWithRetry(for: threadMsg)
+                }
+            } catch {
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Failed to load thread message body: \(error)") }
+            }
+        }
+        if let body = try? await dbPool.pool.read({ db in try MessageBody.fetchOne(db, key: threadMsg.id) }) {
+            threadBodies[threadMsg.id] = body
         }
     }
 
