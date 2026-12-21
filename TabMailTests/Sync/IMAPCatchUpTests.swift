@@ -985,6 +985,90 @@ struct IMAPCatchUpTests {
         }
     }
 
+    /// #983: a tracked folder the server later answers with NOMODSEQ (QRESYNC or
+    /// CONDSTORE session) keeps its bookmark, so no arrival is lost, but the
+    /// bookmark no longer covers its older mail: the folder is owed a catch-up
+    /// check, once, and its catch-up then applies the older flag change and
+    /// expunge another client made meanwhile. The debt is settled by that
+    /// listing, owed again while the server still answers NOMODSEQ, and no
+    /// longer once modseqs return. On the wire, not by setting state by hand.
+    @Test("NOMODSEQ on a tracked folder: the bookmark stays, the folder is owed a check that applies older changes, and the debt ends once modseqs return",
+          arguments: ["qresync", "condstore"])
+    func noModSeqArmsTheCatchUp(_ mode: String) async throws {
+        let caps = FakeIMAPServer.defaultCapabilities + (mode == "qresync" ? ["ENABLE", "CONDSTORE", "QRESYNC"] : ["ENABLE", "CONDSTORE"])
+        try await Self.withWorld("cu-nomodseq-\(mode)", serverUIDs: [1, 2, 3, 4, 5], localUIDs: [1, 2, 3, 4, 5], capabilities: caps) { world in
+            await Self.pass(world)
+            #expect(try Self.state(world)?.lastCompletedAt != nil, "precondition: a completed catch-up")
+
+            let folderId = world.folderId
+            let local = IMAPChangeReaderTests.LocalRows()
+            local.set(folderId, [1, 2, 3, 4, 5])
+            func cursor() async throws -> String? {
+                try await world.pool.read { db in try Folder.fetchOne(db, key: folderId)?.changeCursor }
+            }
+            func owed() async throws -> Int {
+                let raw = try await world.pool.read { db in
+                    try String.fetchOne(db, sql: "SELECT changeState FROM folder WHERE id = ?", arguments: [folderId])
+                }
+                return FolderChangeState(raw: raw).selfHealOwed
+            }
+            func readAndApply() async throws -> FolderChanges {
+                let request = ChangeRequest(
+                    folders: [ChangeFolder(id: folderId, path: Self.path, role: .archive,
+                                           cursor: try await cursor(), isSynced: true, addressEpoch: Int(Self.epoch))],
+                    scope: .all, recheck: [:], context: ChangeContext(onProgress: { _ in }), localRows: local)
+                let set = try #require(try await world.provider.fetchChanges(since: ChangeCursor(account: nil), request: request))
+                let changes = try #require(set.folders.first)
+                _ = try await world.pool.write { db in try SyncEngine.applyFolderChanges(changes, db: db) }
+                return changes
+            }
+            func isUntracked(_ changes: FolderChanges) -> Bool {
+                if case .untracked = changes.status { return true }
+                return false
+            }
+            // The untracked schedule's daily check comes due.
+            func dayPasses() throws {
+                var state = try #require(try Self.state(world))
+                state.lastCompletedAt = Date().addingTimeInterval(-2 * SyncConfig.catchUpFullCheckIntervalSeconds)
+                try Self.setState(state, world)
+            }
+            _ = try await readAndApply()
+            let started = try await cursor()
+            #expect(started != nil, "precondition: the folder is tracked")
+            #expect(try await owed() == 0, "precondition: nothing owed")
+
+            // The server stops keeping modseqs; another client reads 2 and expunges 3.
+            world.server.setNoModSeq(true, for: Self.path)
+            world.server.setMessages([1, 2, 4, 5].map(Self.message), in: Self.path)
+            world.server.setFlags(["\\Seen"], in: Self.path, uid: 2)
+            let lost = try await readAndApply()
+            #expect(isUntracked(lost), "untracked this pass, got \(lost.status)")
+            #expect(try await cursor() == started, "the bookmark is kept, so no arrival is lost")
+            #expect(try await owed() == 1, "the folder is owed a catch-up check")
+            _ = try await readAndApply()
+            #expect(try await owed() == 1, "owed once, however many passes answer NOMODSEQ")
+
+            try dayPasses()
+            await Self.pass(world)
+            let rows = try Self.rows(world)
+            #expect(rows["2"]?.isRead == true, "the older flag change is applied")
+            #expect(rows["3"] == nil, "the older expunge is applied")
+            #expect(try await owed() == 0, "the clean listing settles the debt")
+            _ = try await readAndApply()
+            #expect(try await owed() == 1, "still NOMODSEQ: owed again, for the next daily check")
+
+            // Modseqs return: the debt is settled by the next listing and not owed again.
+            world.server.setNoModSeq(false, for: Self.path)
+            _ = try await readAndApply()
+            try dayPasses()
+            await Self.pass(world)
+            #expect(try await owed() == 0, "settled by the listing after modseqs return")
+            let back = try await readAndApply()
+            #expect(!isUntracked(back), "tracked again: \(back.status)")
+            #expect(try await owed() == 0, "nothing owed once the server keeps modseqs again")
+        }
+    }
+
     @Test("The plan: cheap check, interval")
     func planDecision() {
         let now = Date()

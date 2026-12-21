@@ -133,6 +133,9 @@ struct IMAPChangeCondstoreTests {
             w.server.suppressSelectExists(true, for: R.inboxPath)
             let changes = try await R.inbox(w, R.read(w, cursors: [w.inboxId: cursor]))
             #expect({ if case .untracked = changes.status { return true }; return false }(), "no EXISTS: untracked, got \(changes.status)")
+            var lost = true
+            if case .untracked(let observation) = changes.status { lost = observation.modSeqsLost }
+            #expect(!lost, "no EXISTS with modseqs kept: nothing owed")
             #expect(changes.removals.isEmpty)
             #expect(changes.cursor == nil, "the bookmark is unchanged")
         }
@@ -141,7 +144,11 @@ struct IMAPChangeCondstoreTests {
             w.server.setNoModSeq(true, for: R.inboxPath)
             Self.remove([1], from: w.server)
             let changes = try await R.inbox(w, R.read(w, cursors: [w.inboxId: cursor]))
-            #expect({ if case .untracked = changes.status { return true }; return false }(), "NOMODSEQ: untracked, got \(changes.status)")
+            // The server keeps no modseqs for the folder any more: untracked,
+            // and the observation says so, so the apply owes it a check (#983).
+            var lost = false
+            if case .untracked(let observation) = changes.status { lost = observation.modSeqsLost }
+            #expect(lost, "NOMODSEQ: untracked with the modseqs reported lost, got \(changes.status)")
             #expect(changes.removals.isEmpty)
         }
     }
