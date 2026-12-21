@@ -1763,6 +1763,45 @@ struct OtherFolderOutlookTests {
         }
     }
 
+    /// Another client moves a message into a custom folder outside the syncable
+    /// set whose older-mail walk completed with a held-from date. The move gives
+    /// the message a new Graph id in that folder (and a queued action on its old
+    /// id gets a 404, which removes the old row), so the device lacks it there. A
+    /// tracking read fetches and inserts a moved-in record at any age: the held
+    /// range bounds only a baseline (#536).
+    @Test("Outlook: a message another client moves into an other folder, older than the folder's held range, comes in with the runs' next read once the folder tracks")
+    func movedInOlderThanTheHeldRangeComesIn() async throws {
+        let c = C.Clock()
+        try await C.withWorld(seeds: [
+            C.seed("o-keep", in: Self.projects, at: c.daysAgo(2)),
+        ]) { w, engine in
+            w.server.addFolder(id: Self.projects, name: "Projects")
+            var custom = Folder(name: "Projects", path: Self.projects, role: .custom, accountId: w.accountId)
+            custom.oldestSyncedDate = R.daysAgo(30)
+            let toInsert = custom
+            try await w.pool.write { db in try toInsert.insert(db) }
+            try C.setWalkComplete(w, Self.projects, true)
+            try w.insertRow("o-keep", in: Self.projects, date: c.daysAgo(2))
+            try await w.baselineAll()
+            let syncable = SyncEngine.isSyncable(try w.folder(Self.projects))
+            #expect(!syncable, "setup: the folder is outside the syncable set")
+
+            for _ in 0..<Self.runs {
+                try await Self.run(w, engine)
+                if try w.cursor(Self.projects)?.phase == .tracking { break }
+            }
+            let phase = try w.cursor(Self.projects)?.phase
+            #expect(phase == .tracking, "precondition: the runs completed the folder's first read")
+
+            // Another client moves an old message in: it lands under a new id,
+            // dated far below the folder's held range.
+            w.server.deliver(C.seed("o-moved-in", in: Self.projects, at: c.daysAgo(400)))
+            try await Self.run(w, engine)
+            let rows = try w.rowIds(in: Self.projects)
+            #expect(rows == ["o-keep", "o-moved-in"], "the moved-in message is in the folder: \(rows)")
+        }
+    }
+
     /// Delta records per page in `aBaselinePageNotPassedIsCut`: two, so the
     /// second page holds one message the device holds and one it does not.
     static let twoPerPage = 2

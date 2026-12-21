@@ -43,6 +43,18 @@
 > a folder whose own bookmark is tracking; it still applies to a folder in its first round (its baseline
 > inserts only within the held range) and to one that is not synced. The text below is kept as written.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+> **Amendment (2026-12-21, #536): path (2) is closed for folders outside the synced set too.** Since
+> #1543 (2026-11-25) every Outlook folder outside the syncable set gets its own Graph change read in the
+> other-folder runs (`SyncEngine.readOtherFolders`, every 15 minutes), so the "not synced" case in the
+> amendment above no longer exists: once that folder tracks, a message another client moved in is
+> fetched and inserted under its current id at any age (`ExchangeProvider.needsHeader` is true for
+> `.tracking`; the held range bounds only a baseline). A move that lands during the folder's first
+> round is found by Outlook's first older-mail listing, which starts once the folder tracks
+> (`catchUpTrackingGateOpen`). Pinned by
+> `OtherFolderRunTests.movedInOlderThanTheHeldRangeComesIn` (a message dated far below the folder's
+> held range, moved into a tracked custom folder outside the syncable set, arrives with the next run).
+<!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-GRAPH-003
 
 > Routed from `KNOWN_ISSUES.md` line 648 during the 2026-08-09 hierarchy split. The exact pre-split source is hash-pinned in [`known-issues-pre-hierarchy-2026-08-09.txt`](../../History/KnownIssues/known-issues-pre-hierarchy-2026-08-09.txt) (`SHA-256 dfa31256dfc43d25d741408ed6e33e2e58ae9984d7cc825a2d59c6c1ae1b6535`).
