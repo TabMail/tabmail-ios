@@ -215,7 +215,8 @@ extension AccountManager {
     // MARK: - Parallel Launchers
 
     /// Background delta sync ALL active accounts in parallel.
-    /// Returns whether any account had changes and whether any failed.
+    /// Returns whether any account had changes, whether any counted failure
+    /// happened, and whether every account failed (the run's `failed`).
     /// All account types (Gmail, Exchange, IMAP, iCloud) sync on every opportunity.
     func backgroundSyncAll(inboxOnly: Bool = false) async -> SyncResult {
         let t0 = CFAbsoluteTimeGetCurrent()
@@ -338,8 +339,8 @@ extension AccountManager {
     /// one account a push named (a partial run). A run with a busy account that
     /// was skipped is partial too, and does not advance "Updated" (as
     /// `foregroundPollRun`); nor does a run whose every account failed, a failed
-    /// change read included (#918). It never shows a failure either: the
-    /// subtitle's failed state stays the foreground's and a refresh's.
+    /// change read included (#918). It never shows a failure: it clears the
+    /// subtitle's failed state, which only the foreground and a refresh set.
     func backgroundPollRun(accountEmail: String?, inboxOnly: Bool) async -> SyncResult {
         let result: SyncResult
         if let accountEmail {
