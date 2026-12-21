@@ -48,7 +48,9 @@ extension GmailProvider {
     static func userLabelCatalog(from folders: [FolderInfo]) -> [ProviderUserLabel]? {
         folders.compactMap { info in
             // Skip tm_* labels (handled by ActionTag) and system/auto-created labels
-            if UserLabelStore.isExcludedKeyword(info.name) { return nil }
+            // Name rules only (system ids are kept, flagged below); with the id, a
+            // display name shaped like a label id is the user's (#809).
+            if UserLabelStore.isExcludedName(info.name, id: info.path) { return nil }
             return ProviderUserLabel(
                 providerLabelId: info.path, name: info.name,
                 isSystem: UserLabelStore.isGmailSystemLabel(id: info.path, name: info.name))

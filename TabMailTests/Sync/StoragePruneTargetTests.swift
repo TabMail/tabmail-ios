@@ -255,6 +255,43 @@ struct StoragePruneTargetTests {
                 "the cancelled prune deleted \(before.bodies - after.bodies) bodies and \(before.headers - after.headers) headers")
     }
 
+    /// #1156: a header write that fails rolls its batch back and ends that folder's
+    /// prune for the run. The same batch would be selected again, so a write that
+    /// keeps failing (a full disk, a locked database) must not be retried while the
+    /// space stays above the target: the run returns with every header kept.
+    /// The space here stays above the target until the measure has been asked
+    /// `measureCap` times, then falls to 0, so a prune that retries the batch ends
+    /// at the cap instead of hanging the test.
+    @Test("A header write that keeps failing ends the folder's prune after one attempt; the run returns with every header kept")
+    func aFailingHeaderWriteEndsTheFolder() async throws {
+        let fixture = try Paging.makeFixture()
+        defer { TestDatabaseTeardown.retire(pool: fixture.pool, directory: fixture.directory) }
+        try Paging.seedHeaders(
+            fixture, path: "Archive", rows: Paging.Shape(mode: .uid, count: 3 * Paging.floor, ties: [], pages: 0).rows())
+        try await fixture.pool.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuseHeaderDelete BEFORE DELETE ON messageHeader
+                BEGIN SELECT RAISE(ABORT, 'test: header delete refused'); END
+                """)
+        }
+        let before = try Self.counts(fixture)
+        let measureCap = 200
+        let measures = Calls()
+        let space = StorageEstimator.SpaceSource(
+            reportedBytes: { Int64.max },
+            databaseFileBytes: { measures.next() > measureCap ? Int64.max : 0 },
+            pageTotals: { StorageEstimator.PageTotals(allBytes: 0, emptyBytes: 0) })
+        await Self.withLimit(Self.budgetMB) {
+            await SyncEngine.runPruneIfOverBudget(
+                dbPool: fixture.database, pruneOrder: [fixture.accountId: .uid], gate: .foreground,
+                space: space, afterEachBatch: {})
+        }
+        let after = try Self.counts(fixture)
+        let asked = measures.total
+        #expect(after.headers == before.headers, "headers \(before.headers) -> \(after.headers) under a refused delete")
+        #expect(asked < measureCap, "the prune asked the measure \(asked) times: it retried the refused batch")
+    }
+
     // MARK: - The target, on the app's measure
 
     /// A body large enough to sit on overflow pages of its own, so deleting it frees
