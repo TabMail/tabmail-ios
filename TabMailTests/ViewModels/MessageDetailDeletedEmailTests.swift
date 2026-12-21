@@ -396,8 +396,9 @@ struct MessageDetailDeletedEmailTests {
     }
 
     @MainActor
-    @Test("a notification-tap email only staged, not yet written by the merge, is fetched by the poll, not taken for a copy")
-    func pollTickFetchesAStagedOpenedEmail() async throws {
+    @Test("a notification-tap email only staged, not yet written by the merge, is fetched by the poll and keeps its header, whether or not the merge writes the row meanwhile",
+          arguments: [true, false])
+    func pollTickFetchesAStagedOpenedEmail(mergeWritesRow: Bool) async throws {
         let (pool, dir, previous) = try makePool()
         defer { cleanUp(pool, dir, previous) }
         let staged = openedRow()
@@ -409,18 +410,53 @@ struct MessageDetailDeletedEmailTests {
         let fetches = Fetches()
         let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
             fetches.record(msg.id)
-            // The fetch stores the body; the merge writes the row meanwhile.
+            // The fetch stores the body; the merge may write the row meanwhile.
             try await storeBody(under: msg.id, in: pool)
-            try insert(opened, into: pool)
+            if mergeWritesRow { try insert(opened, into: pool) }
         })
         defer { vm.cancelBodyPollForTesting() }
         vm._testSeedMessage(opened)
 
         vm.startBodyPoll()
-        try await waitUntil(seconds: 8) { vm.messageBody != nil || vm.messageNotFound }
+        // Sampled every 20 ms: a header blanked for a tick (2 s) is seen.
+        var sawNoHeader = false
+        try await waitUntil(seconds: 8) {
+            if vm.message == nil { sawNoHeader = true }
+            return vm.messageBody != nil || vm.messageNotFound
+        }
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+        // Two more ticks' time: a poll still running would fetch again.
+        try await Task.sleep(for: .seconds(4.5))
+
+        #expect(fetches.ids == [opened.id], "the poll fetched the opened email once: \(fetches.ids)")
+        #expect(!sawNoHeader, "the opened email's header is never blanked")
+        expectShown(vm, opened)
+    }
+
+    @MainActor
+    @Test("loadBody's re-read after its fetch keeps the header of a notification-tap email only staged, and starts no poll")
+    func loadBodyKeepsAStagedOpenedEmail() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        let staged = openedRow()
+        let opened = staged.toMessageHeader()
+        let previousStaged = NSEDataBridge.latestStagedRows.withLock { rows -> [StagedInboxRow] in
+            let was = rows; rows = [staged]; return was
+        }
+        defer { NSEDataBridge.latestStagedRows.withLock { $0 = previousStaged } }
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            // The fetch stores the body; the merge has not written the row yet.
+            try await storeBody(under: msg.id, in: pool)
+        })
+        defer { vm.cancelBodyPollForTesting() }
+
+        await vm.loadBody()
+        let headerRightAfter = vm.message?.id
         try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
 
-        #expect(fetches.ids.first == opened.id, "the poll fetched the opened email: \(fetches.ids)")
+        let pollStarted = vm.hasStartedBodyPollForTesting
+        #expect(headerRightAfter == opened.id, "the header stays on screen through the re-read")
+        #expect(!pollStarted, "nothing is polled for: the email and its body are shown")
         expectShown(vm, opened)
     }
 

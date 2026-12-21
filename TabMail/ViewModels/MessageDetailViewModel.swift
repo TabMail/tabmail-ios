@@ -1864,12 +1864,14 @@ final class MessageDetailViewModel {
                         if var refreshed = freshHeader {
                             self.applyOverlay(to: &refreshed)
                             self.message = refreshed
-                        } else {
+                        } else if copy?.id != rid {
                             // A copy resolves (another label's row on Gmail): publish no header and
                             // keep polling, so the next tick's header recovery opens the copy.
                             self.message = nil
                             return false
                         }
+                        // A row only staged under the opened id (the merge has not written it yet)
+                        // is the opened email itself: its header stays on screen.
                         self.loadThreadMessagesAsync()
                         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Body fetched via poll for \(rid.prefix(40))") }
                         BootProfiler.mark("detail body via poll SERVER fetch \(rid.prefix(24))")
@@ -2408,11 +2410,13 @@ final class MessageDetailViewModel {
             if var refreshed = postFetchHeader {
                 applyOverlay(to: &refreshed)
                 message = refreshed
-            } else {
+            } else if copy?.id != postFetchId {
                 // A copy resolves (another label's row on Gmail): publish none, and the body
                 // poll's header recovery opens the copy (the poll starts below).
                 message = nil
             }
+            // A row only staged under the opened id (the merge has not written it yet) is the
+            // opened email itself: its header stays on screen.
             do {
                 messageBody = try await dbPool.pool.read { db in try MessageBody.fetchOne(db, key: postFetchId) }
             } catch {
