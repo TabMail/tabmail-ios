@@ -214,6 +214,8 @@ struct IMAPRetiredMovePutBackTests {
             let tap = MoveRefusalTap(watching: [seeded.id])
             defer { tap.stop() }
             RefusedMailChangeStore.shared.removeAllForTesting()
+            // The store is the app's own: leave no warning for the live test host's inbox.
+            defer { RefusedMailChangeStore.shared.removeAllForTesting() }
             // The gesture holds the move while the queue is stopped, so the
             // optimistic state can be read before the retirement.
             await AccountManager.shared.unregisterProviderForTesting(accountId: accountId)

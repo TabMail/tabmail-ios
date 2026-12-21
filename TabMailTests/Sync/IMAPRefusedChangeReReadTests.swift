@@ -41,6 +41,8 @@ struct IMAPRefusedChangeReReadTests {
             #expect(!seeded.isRead && !seeded.isFlagged, "setup: the email is unread and not flagged")
             #expect(try Self.reReadList(w).isEmpty, "setup: nothing is listed to read again")
             RefusedMailChangeStore.shared.removeAllForTesting()
+            // The store is the app's own: leave no warning for the live test host's inbox.
+            defer { RefusedMailChangeStore.shared.removeAllForTesting() }
             if change == "read" {
                 await AccountManager.shared.markRead([seeded])
             } else {
