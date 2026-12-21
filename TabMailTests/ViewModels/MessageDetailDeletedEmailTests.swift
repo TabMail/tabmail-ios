@@ -342,7 +342,7 @@ struct MessageDetailDeletedEmailTests {
     enum GoneBeforeTick: String, CaseIterable { case noCopy, copyKept, resolveFails }
 
     @MainActor
-    @Test("a poll whose opened row went before its tick shows it gone without fetching, opens a kept copy, and keeps the screen when the resolve's read fails",
+    @Test("a poll whose opened row went before its tick shows it gone without fetching, opens a kept copy, and keeps the screen and the poll while the resolve's read fails",
           arguments: GoneBeforeTick.allCases)
     func pollTickFindsTheRowGone(_ state: GoneBeforeTick) async throws {
         let (pool, dir, previous) = try makePool()
@@ -382,10 +382,16 @@ struct MessageDetailDeletedEmailTests {
             try await Task.sleep(for: .seconds(4.5))
             let notFound = vm.messageNotFound
             let shownId = vm.message?.id
-            vm.cancelBodyPollForTesting()
+            let fetchedWhileFailing = fetches.ids
+            // The reads come back with the poll still running: its next tick decides.
             try await restoreResolveReads(in: pool)
             #expect(!notFound, "a failed read is not a deleted email")
             #expect(shownId == opened.id, "the opened email stays on screen")
+            #expect(fetchedWhileFailing.isEmpty, "the removed row is not fetched while the read fails: \(fetchedWhileFailing)")
+            try await waitUntil(seconds: 8) { vm.messageNotFound }
+            try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+            expectGone(vm)
+            #expect(fetches.ids.isEmpty, "nothing is fetched for a gone email: \(fetches.ids)")
         }
     }
 
