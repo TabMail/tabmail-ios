@@ -237,7 +237,7 @@ struct IMAPRetiredMovePutBackTests {
             #expect(back.first?.summaryBlurb == "cached summary", "its Inbox AI fields are back")
             #expect(tap.snapshot == [seeded.id], "the list releases the row its gesture hid")
             #expect(RefusedMailChangeStore.shared.accounts == [RefusedMailChanges(id: accountId, changes: [
-                RefusedMailChange(action: "move to Archive", subject: "tracked move 88")])],
+                RefusedMailChange(action: "move", subject: "tracked move 88", emailCount: 1)])],
                     "the inbox warns that the move was refused, naming the email put back (ios#946)")
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("retry limit")

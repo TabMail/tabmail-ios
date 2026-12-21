@@ -30,6 +30,10 @@ history.
 ids on the re-read lists of a change-tracked account's folders (or arms the catch-up); see "Retired
 actions read again" below. The "full sync restores the server's state" sentence is kept as history.
 
+**AMENDED 2026-12-21 (ios#946):** the boundary is no longer the only writer of retired ids to the re-read
+lists. `AccountOperationExecutor.settleProviderFailure` lists a read, flag or label change it retires at
+the retry limit through the same `SyncEngine.recheckRetired`, in the retiring transaction.
+
 ## Subsystem and search terms
 
 Action queue; `pendingOperation`; app upgrade; app version; release boundary; `appReleaseStamp`;

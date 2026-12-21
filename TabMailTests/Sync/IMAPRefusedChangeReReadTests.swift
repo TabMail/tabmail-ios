@@ -59,7 +59,7 @@ struct IMAPRefusedChangeReReadTests {
             let warned = RefusedMailChangeStore.shared.accounts
             let action = change == "read" ? "mark as read" : "flag"
             #expect(warned == [RefusedMailChanges(id: w.accountId, changes: [
-                RefusedMailChange(action: action, subject: "tracked move 88")])],
+                RefusedMailChange(action: action, subject: "tracked move 88", emailCount: 1)])],
                     "the inbox warns once, for this account, with the gesture and the subject")
 
             try await w.changePass()

@@ -1232,12 +1232,10 @@ final class AccountOperationExecutor {
         }
     }
 
-    /// Consume one eligible failure against the LIVE durable count. Accounting
-    /// and terminal deletion share one transaction; the scheduler must not charge
-    /// again. A refused transaction keeps this one event in the existing owner.
     /// The kinds whose retirement for a refused change puts their ids on the re-read
     /// lists: the read, flag and label changes of the app-update recheck
-    /// (`SyncEngine.retiredActionKindsReadAgain`) without the moves, which are put back.
+    /// (`SyncEngine.retiredActionKindsReadAgain`) without the moves, which this unit leaves to
+    /// `retireMoveWithoutResult` (put back on IMAP while the source's numbering holds).
     nonisolated static let readAgainWhenRetired = SyncEngine.retiredActionKindsReadAgain
         .subtracting(PendingOperationSnapshot.destructiveTypes)
 
@@ -1245,7 +1243,7 @@ final class AccountOperationExecutor {
     /// ios#946): its emails' subjects, read by primary key after the retirement (a retired
     /// move's rows are put back under these ids). A read that fails warns without subjects.
     private static func warnRefused(_ op: PendingOperation, using manager: isolated AccountManager) async {
-        guard let action = RefusedMailChangeStore.action(for: op.type, destinationPath: op.destinationPath) else { return }
+        guard let action = RefusedMailChangeStore.action(for: op.type) else { return }
         let ids = op.messageIds.map {
             MessageIdentity.headerId(accountId: op.accountId, folderPath: op.folderPath, messageId: $0)
         }
@@ -1256,6 +1254,9 @@ final class AccountOperationExecutor {
             accountId: op.accountId, action: action, subjects: subjects, emailCount: op.messageIds.count)
     }
 
+    /// Consume one eligible failure against the LIVE durable count. Accounting
+    /// and terminal deletion share one transaction; the scheduler must not charge
+    /// again. A refused transaction keeps this one event in the existing owner.
     private func settleProviderFailure(_ op: PendingOperation,
         using manager: isolated AccountManager) async -> QueueAttemptDisposition {
         do {
