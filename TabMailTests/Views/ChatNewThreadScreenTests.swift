@@ -523,6 +523,24 @@ struct ChatNewThreadScreenTests {
             backend.http.close()
             AgentToolRouter.shared.resetComposeQueueForTesting()
         }
+        // The registry's email_compose keeps the database it was made with, an earlier test's once
+        // one has run: it picks the new email's account from this test's database instead.
+        let registry = ToolRegistry.shared
+        await registry.ensureDefaultToolsRegistered()
+        let registeredCompose = await registry.tool(named: "email_compose")
+        await registry.register(EmailComposeTool(context: ToolContext(db: fixture.pool, translator: ChatIdTranslator.shared)))
+        do {
+            try await ownCardKeepsItsAnswerDownScreen(fixture: fixture, backend: backend, hold: hold)
+        } catch {
+            if let registeredCompose { await registry.register(registeredCompose) }
+            throw error
+        }
+        if let registeredCompose { await registry.register(registeredCompose) }
+    }
+
+    private func ownCardKeepsItsAnswerDownScreen(
+        fixture: Fixture, backend: ChatComposeRoutingTests.Backend, hold: DispatchSemaphore
+    ) async throws {
         let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
         try await withScreen(model) { screen in
             try await ThreadChatTests.openPanel(in: screen.view)
