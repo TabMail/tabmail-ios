@@ -203,8 +203,13 @@ enum FolderEpochTestFixture {
                 (try Folder.filter(Column("accountId") == accountId).fetchAll(db).map(\.path),
                  try UserLabel.filter(Column("accountId") == accountId).fetchAll(db).map { ($0.providerLabelId, $0.name) })
             }) ?? ([], [])
+            // A user label's display name is never its raw id, as on Gmail: a name equal
+            // to a Label_N id reads as a placeholder and is left out of the folder list (#809).
+            let seededNames = Dictionary(userLabels, uniquingKeysWith: { first, _ in first })
             var labels = paths.filter { $0 != GmailProvider.archivePath }.sorted().map { path in
-                #"{ "id": "\#(path)", "name": "\#(path)", "type": "\#(path == path.uppercased() ? "system" : "user")" }"#
+                let isSystem = path == path.uppercased()
+                let name = isSystem ? path : (seededNames[path] ?? "Name of \(path)")
+                return #"{ "id": "\#(path)", "name": "\#(name)", "type": "\#(isSystem ? "system" : "user")" }"#
             }
             for (id, name) in userLabels.sorted(by: { $0.0 < $1.0 }) where !paths.contains(id) {
                 labels.append(#"{ "id": "\#(id)", "name": "\#(name)", "type": "user" }"#)
