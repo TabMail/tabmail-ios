@@ -487,9 +487,11 @@ actor AccountManager {
     /// A read or flag the user set on an email an IMAP move has put in its new folder before the
     /// server proved its address there (#939). The row is already shown as the user set it; the
     /// change is sent once the move's COPYUID proves the new address
-    /// (`sendHeldFlagChanges(after:result:)`). Held in memory, like `deferredMoveSuccessors`: if
-    /// the process dies, or the server names no new address, the change is not sent and the
-    /// folder shows the server's state at its next listing.
+    /// (`sendHeldFlagChanges(after:result:)`); a move that leaves the queue with no result sends it
+    /// wherever the email is now (back in its folder after a refused move). Held in memory, like
+    /// `deferredMoveSuccessors`: if the process dies, or the move's copy landed but the server
+    /// named no new address, the change is not sent and the folder shows the server's state at its
+    /// next listing.
     struct HeldFlagChange: Sendable, Equatable {
         /// The email the change was made on. A row at that id that is not this email (a stuck
         /// row replaced by a listing, an id reset) never receives it.

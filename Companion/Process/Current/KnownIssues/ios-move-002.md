@@ -3,9 +3,9 @@
 > tag "revert VISIBLY" on a refused row. Read and flag no longer do: a read or flag on a row an IMAP
 > move has put in its new folder before its address is proven is shown as set and held in memory
 > (`AccountManager.heldFlagChanges`, tied to the email's Message-ID) for the address the move
-> proves. On a stuck row no move will retire, the change stays shown as set and is never sent, until
-> the INBOX listing replaces the row; the held change never reaches the replacement (a different
-> Message-ID). Tags still revert visibly.
+> proves. On a stuck row no move will retire, the change stays shown as set and is never sent. The
+> held change is checked against the email's Message-ID wherever it would be sent, so it never
+> reaches another email at that id. Tags still revert visibly.
 >
 > **⚠️ CORRECTION (2026-08-12) — ONE CLAUSE OF THE STATUS CELL BELOW IS FACTUALLY WRONG, AND IT WAS
 > WRONG BEFORE THIS AMENDMENT.** The body is preserved unedited (it is regenerated from the
