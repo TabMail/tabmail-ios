@@ -138,8 +138,9 @@ struct RefreshChangeReadTests {
                 #expect(healthyRead == true,
                         "the healthy account's change did not land (failing account first: \(failingFirst))")
                 #expect(failingRead == false)
-                // A read failure the pass swallows keeps the background meaning:
-                // the pull still succeeds (coordinator ruling Q1 = a).
+                // A read failure the pass reports in its result never fails the
+                // pull (coordinator ruling Q1 = a): it shows nothing new, neither
+                // a failure nor a success (#918; SyncRunBannerEntryPointTests).
                 #expect(!AccountManagerState.shared.lastSyncFailed,
                         "a change-read failure the pass reports in its result failed the pull")
                 #expect(AccountManagerState.shared.syncErrorBanner == nil)
