@@ -132,6 +132,7 @@ struct ChatComposeRoutingTests {
         final class Record: Sendable {
             let bodies = Mutex<[String]>([])
             let emailNumber = Mutex<Int?>(nil)
+            let newEmailAsks = Mutex(0)
         }
         private let record = Record()
 
@@ -141,11 +142,14 @@ struct ChatComposeRoutingTests {
             body: "Hi,\n\nFriday works for us.\n\nMe", textMessage: "Friday works for us.", changeCommand: "suggest Monday")
         static let fieldComposePrompt = "system_prompt_compose_text"
 
+        /// `holdsChatTurns`: each turn for the agent (not the field's compose) is answered only once
+        /// the test signals it, so the test can act while the agent works.
         /// With `replyRequest`, the agent's `email_reply` carries that compose request instead of a
         /// body, so the reply tool asks the model for the draft (`edit_reply`), answered with
         /// `composed`.
         init(asksForReply: Bool = true, asksForNewEmail: Bool = false,
-             failsFirst: ChatReplyRecoveryTests.Failure? = nil, failures: Int = 1, composedSubject: String = "",
+             failsFirst: ChatReplyRecoveryTests.Failure? = nil, failures: Int = 1, firstFailure: Int = 1,
+             composedSubject: String = "", newEmailAsks: Int = .max, holdsChatTurns: DispatchSemaphore? = nil,
              replyRequest: String? = nil) {
             http.register(path: "/completions/chat", method: "POST") { [record] request in
                 let body = String(decoding: request.body ?? Data(), as: UTF8.self)
@@ -153,7 +157,8 @@ struct ChatComposeRoutingTests {
                     bodies.append(body)
                     return bodies.count
                 }
-                if count <= failures, let failsFirst {
+                // Requests `firstFailure` up to `firstFailure + failures - 1`, counted from 1, fail.
+                if count >= firstFailure, count < firstFailure + failures, let failsFirst {
                     switch failsFirst {
                     case .connectionLost: return .transportError(.networkConnectionLost)
                     case .serverError: return .status(500)
@@ -165,6 +170,9 @@ struct ChatComposeRoutingTests {
                         response: "Done.", subject: composedSubject, body: Backend.composed.body,
                         textMessage: Backend.composed.textMessage ?? "", changeCommand: Backend.composed.changeCommand ?? "")]
                 } else if body.contains("conversation_state") || !asksForReply {
+                    final = ["assistant": "Done"]
+                } else if asksForNewEmail, record.newEmailAsks.withLock({ asked in asked += 1; return asked > newEmailAsks }) {
+                    // The question asked for a new email `newEmailAsks` times already; later ones are answered.
                     final = ["assistant": "Done"]
                 } else if asksForNewEmail {
                     let arguments: [String: Any] = ["to": [Backend.newEmailTo], "subject": "Lunch", "body": "Lunch on Friday?"]
@@ -187,7 +195,11 @@ struct ChatComposeRoutingTests {
                     ]
                 }
                 let text = String(decoding: try! JSONSerialization.data(withJSONObject: final), as: UTF8.self)
-                return .bytes(Data("event: final\ndata: \(text)\n\n".utf8), contentType: "text/event-stream")
+                let answer = FakeHTTP.CannedResponse.bytes(Data("event: final\ndata: \(text)\n\n".utf8), contentType: "text/event-stream")
+                if let holdsChatTurns, !body.contains(Backend.fieldComposePrompt) {
+                    return .parked { holdsChatTurns.wait(); return answer }
+                }
+                return answer
             }
         }
 
@@ -805,6 +817,100 @@ struct ChatComposeRoutingTests {
                 #expect(backend.chatTurns.isEmpty, "the agent is asked nothing: \(backend.chatTurns.count)")
                 #expect(!HostedAccessibility.identifiers(in: screens.view).contains("chatClose"),
                         "the reply was the point: no sheet opens: \(HostedAccessibility.identifiers(in: screens.view))")
+            }
+        }
+    }
+
+    @Test("After a field reply's card, a question asked in the panel that answers with the panel collapsed raises the sheet")
+    func laterAnswerRisesAfterAFieldCard() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let hold = DispatchSemaphore(value: 0)
+        // Never leave the parked answer waiting, whatever the test does.
+        defer { for _ in 0..<4 { hold.signal() } }
+        let backend = Backend(asksForReply: false, holdsChatTurns: hold)
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "card-then-ask") { screens in
+                let router = AgentToolRouter.shared
+                try await Self.toggle(["alex@example.com", "sam@example.com"], in: screens)
+                _ = try await Self.askHeld(in: screens, backend: backend)
+                router.composePresentationDidEnd()
+                let card = try await Self.openedCard(in: screens)
+                #expect(Self.addresses(card["to"]) == ["david@example.com"], "control: the field's reply card opened: \(card)")
+                screens.controller.dismiss(animated: false)
+                try await Self.waitUntil { screens.presented.isEmpty }
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                #expect(!HostedAccessibility.identifiers(in: screens.view).contains("chatClose"),
+                        "control: the field card's own turn opened no sheet")
+
+                // A plain question in the panel; the panel collapses while the agent works.
+                try await ThreadChatTests.openPanel(in: screens.view)
+                #expect(ThreadChatTests.type("When is the meeting?", in: screens.view), "control: the panel takes words")
+                try await Task.sleep(for: .milliseconds(300))
+                #expect(HostedAccessibility.activate("chatSend", in: screens.view),
+                        "control: the panel's Send takes a tap: \(HostedAccessibility.identifiers(in: screens.view))")
+                try await Self.waitUntil { backend.chatTurns.count == 1 }
+                #expect(HostedAccessibility.activate("chatClose", in: screens.view), "control: the panel's close takes a tap")
+                try await Self.waitUntil { !HostedAccessibility.identifiers(in: screens.view).contains("chatClose") }
+                #expect(ActiveAgentTracker.shared.anyWorking, "control: the answer is still held")
+
+                hold.signal()
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatClose") }
+                #expect(HostedAccessibility.identifiers(in: screens.view).contains("chatClose"),
+                        "the answer raises the sheet, as any answer with the panel collapsed: \(HostedAccessibility.identifiers(in: screens.view))")
+                #expect(backend.chatTurns.count == 1, "one question, one turn: \(backend.chatTurns.count)")
+            }
+        }
+    }
+
+    @Test("A panel question cut off in transit, then a field reply's card, then Retry with the panel collapsed: the resumed answer raises the sheet")
+    func resumedAnswerRisesAfterAFieldCard() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let hold = DispatchSemaphore(value: 0)
+        // Never leave the parked answer waiting, whatever the test does.
+        defer { for _ in 0..<4 { hold.signal() } }
+        // The first request (the panel's question) is cut off; the field's compose is answered at
+        // once; the resumed question waits for the test.
+        let backend = Backend(asksForReply: false, failsFirst: .connectionLost, holdsChatTurns: hold)
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "cut-card-retry") { screens in
+                let router = AgentToolRouter.shared
+                try await ThreadChatTests.openPanel(in: screens.view)
+                #expect(ThreadChatTests.type("When is the meeting?", in: screens.view), "control: the panel takes words")
+                try await Task.sleep(for: .milliseconds(300))
+                #expect(HostedAccessibility.activate("chatSend", in: screens.view),
+                        "control: the panel's Send takes a tap: \(HostedAccessibility.identifiers(in: screens.view))")
+                try await Self.waitUntil { backend.bodies.count == 1 && !ActiveAgentTracker.shared.anyWorking }
+                #expect(backend.chatTurns.count == 1, "control: the question went out once and was cut off")
+                #expect(HostedAccessibility.activate("chatClose", in: screens.view), "control: the panel's close takes a tap")
+                try await Self.waitUntil { !HostedAccessibility.identifiers(in: screens.view).contains("chatClose") }
+
+                // A reply from the closed field; its card opens and closes.
+                try await Self.toggle(["alex@example.com", "sam@example.com"], in: screens)
+                _ = try await Self.askHeld(in: screens, backend: backend)
+                router.composePresentationDidEnd()
+                let card = try await Self.openedCard(in: screens)
+                #expect(Self.addresses(card["to"]) == ["david@example.com"], "control: the field's reply card opened: \(card)")
+                screens.controller.dismiss(animated: false)
+                try await Self.waitUntil { screens.presented.isEmpty }
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+
+                // The card closed unsent leaves its words in the field; the user clears them, and the
+                // empty field offers Retry, which resumes the cut-off question.
+                #expect(Self.type("", in: screens.view), "control: the field takes the clear")
+                try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatRetry") }
+                #expect(HostedAccessibility.activate("chatRetry", in: screens.view),
+                        "control: the field offers the cut-off turn: \(HostedAccessibility.identifiers(in: screens.view))")
+                try await Self.waitUntil { backend.chatTurns.count == 2 }
+                #expect(backend.chatTurns.count == 2, "control: the question was asked again")
+                #expect(!HostedAccessibility.identifiers(in: screens.view).contains("chatClose"),
+                        "control: the panel stays collapsed while the agent works")
+
+                hold.signal()
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatClose") }
+                #expect(HostedAccessibility.identifiers(in: screens.view).contains("chatClose"),
+                        "the resumed answer raises the sheet: the field's card before it held nothing down: \(HostedAccessibility.identifiers(in: screens.view))")
             }
         }
     }
