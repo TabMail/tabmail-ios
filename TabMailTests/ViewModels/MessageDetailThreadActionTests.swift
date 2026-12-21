@@ -648,36 +648,38 @@ struct MessageDetailThreadActionTests {
         let inbox = try insertHeader(pool, messageId: "offer-inbox")
         // The Inbox email is the chat's last row, after two that are not in an Inbox.
         let offered = openChat(pool, focused: filed, others: [sent, inbox])
-        await offered.chatInboxCopyRead?.value
+        await offered.folderRolesRead?.value
         #expect(offered.chatRows.map(\.id) == [filed.id, sent.id, inbox.id], "control: the chat loaded all three")
         #expect(offered.chatHasInboxCopy, "an Inbox email anywhere in the chat offers Archive")
 
         let notOffered = openChat(pool, focused: filed, others: [sent])
-        await notOffered.chatInboxCopyRead?.value
+        await notOffered.folderRolesRead?.value
         #expect(!notOffered.chatHasInboxCopy, "a chat with no Inbox email offers no Archive")
         // The rows change: the answer follows them.
         notOffered.threadMessages = [sent, inbox]
-        await notOffered.chatInboxCopyRead?.value
+        await notOffered.folderRolesRead?.value
         #expect(notOffered.chatHasInboxCopy, "an Inbox email that joins the chat offers Archive")
         notOffered.threadMessages = [sent]
-        await notOffered.chatInboxCopyRead?.value
+        await notOffered.folderRolesRead?.value
         #expect(!notOffered.chatHasInboxCopy, "once it leaves, no Archive is offered")
         // A row moved in place, as a local move does: the answer follows its new folder.
         guard offered.threadMessages.count == 2 else { Issue.record("control: two thread rows"); return }
         offered.threadMessages[1].folderId = "acc1:\(Self.archivePath)"
         offered.threadMessages[1].folderPath = Self.archivePath
-        await offered.chatInboxCopyRead?.value
+        await offered.folderRolesRead?.value
         #expect(!offered.chatHasInboxCopy, "the Inbox email moved to Archive: no Archive is offered")
 
         // Every folder read fails, as it does on a database error: no Archive is offered.
         try await pool.write { try $0.execute(sql: "ALTER TABLE folder RENAME TO folderUnreadable") }
         let unreadable = openChat(pool, focused: filed, others: [sent, inbox])
-        await unreadable.chatInboxCopyRead?.value
+        await unreadable.folderRolesRead?.value
         #expect(!unreadable.chatHasInboxCopy, "unreadable roles offer no Archive")
+        #expect(unreadable.folderMoveIsForbidden(inbox), "unreadable roles leave the email screen's Archive and Move inert (ios#1817)")
         try await pool.write { try $0.execute(sql: "ALTER TABLE folderUnreadable RENAME TO folder") }
         let readable = openChat(pool, focused: filed, others: [sent, inbox])
-        await readable.chatInboxCopyRead?.value
+        await readable.folderRolesRead?.value
         #expect(readable.chatHasInboxCopy, "control: readable roles offer it again")
+        #expect(!readable.folderMoveIsForbidden(inbox), "control: readable roles make the Inbox email's controls live")
     }
 
     @Test("A one-email chat offers Archive by its opened email alone, and follows the opened email when another replaces it")
@@ -691,12 +693,12 @@ struct MessageDetailThreadActionTests {
         // The thread load finds no other email, so only the opened email is set.
         let vm = MessageDetailViewModel(messageId: inbox.id, dbPool: pool, fetchBodyOverride: { _ in })
         vm._testSeedMessage(inbox)
-        await vm.chatInboxCopyRead?.value
+        await vm.folderRolesRead?.value
         #expect(vm.chatRows.map(\.id) == [inbox.id], "control: the chat is the opened email alone")
         #expect(vm.chatHasInboxCopy, "an opened Inbox email alone offers Archive")
 
         vm._testSeedMessage(filed)
-        await vm.chatInboxCopyRead?.value
+        await vm.folderRolesRead?.value
         #expect(vm.chatRows.map(\.id) == [filed.id], "control: the chat is the new opened email alone")
         #expect(!vm.chatHasInboxCopy, "an opened email filed elsewhere offers no Archive")
     }
@@ -708,7 +710,7 @@ struct MessageDetailThreadActionTests {
         defer { teardown(previous: previous, pool: pool, dir: dir) }
 
         let (vm, copy, _) = try await openChatWithHiddenInboxCopy(pool, tag: nil)
-        await vm.chatInboxCopyRead?.value
+        await vm.folderRolesRead?.value
         #expect(vm.threadMessages.isEmpty && vm.threadCopies.map(\.id) == [copy.id],
                 "control: the Inbox email is only a hidden copy: \(vm.threadMessages.map(\.id)) \(vm.threadCopies.map(\.id))")
         #expect(vm.message?.folderPath == Self.projectsPath, "control: the chat opened on the label's copy")
@@ -776,12 +778,12 @@ struct MessageDetailThreadActionTests {
         hold.arm()
         // The chat's first rows: the label email alone. Its read is held on its reader.
         vm._testSeedMessage(filed)
-        let earlier = vm.chatInboxCopyRead
+        let earlier = vm.folderRolesRead
         await waitUntil { hold.state.withLock { $0.held } }
         #expect(hold.state.withLock { $0.held }, "control: the read for the earlier rows is held")
         // The thread's Inbox email joins: the read for the current rows ends first.
         vm.threadMessages = [inbox]
-        await vm.chatInboxCopyRead?.value
+        await vm.folderRolesRead?.value
         #expect(vm.chatHasInboxCopy, "control: the current rows offer Archive")
 
         hold.release.signal()
@@ -1697,7 +1699,7 @@ struct MessageDetailThreadActionTests {
         let stagedRow = staged.toMessageHeader()
         let shown = chat + [stagedRow]
         let vm = openChat(pool, focused: inbox, others: [filed, stagedRow])
-        await vm.chatInboxCopyRead?.value
+        await vm.folderRolesRead?.value
 
         // Every email read fails, as it does on a database error, while the folder roles read.
         try await pool.write { try $0.execute(sql: "ALTER TABLE messageHeader RENAME TO messageHeaderUnreadable") }
