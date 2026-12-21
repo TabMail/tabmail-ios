@@ -246,19 +246,8 @@ struct AttachmentListView: View {
                     open(attachment)
                 }
             } label: {
-                chipLabel {
-                    HStack(spacing: 4) {
-                        if downloadingSection == attachment.section {
-                            ProgressView()
-                                .controlSize(.mini)
-                        } else {
-                            Image(systemName: "paperclip")
-                        }
-                        // The label, as the row's: see the row's note on `displayLabel`.
-                        Text(AttachmentFilename.displayLabel(attachment.filename))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
+                Self.chipLabel {
+                    Self.chipName(attachment.filename, loading: downloadingSection == attachment.section)
                 }
             }
             .buttonStyle(.plain)
@@ -269,7 +258,7 @@ struct AttachmentListView: View {
         if more > 0 {
             // "+N": the email's card, which lists every attachment.
             Button(action: chips.openCard) {
-                chipLabel {
+                Self.chipLabel {
                     Text("+\(more)")
                 }
             }
@@ -278,7 +267,24 @@ struct AttachmentListView: View {
         }
     }
 
-    private func chipLabel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    /// A chip's icon and name: the paperclip, or a spinner while its file downloads.
+    @ViewBuilder
+    static func chipName(_ filename: String, loading: Bool) -> some View {
+        HStack(spacing: 4) {
+            if loading {
+                ProgressView()
+                    .controlSize(.mini)
+            } else {
+                Image(systemName: "paperclip")
+            }
+            // The label, as the row's: see the row's note on `displayLabel`.
+            Text(AttachmentFilename.displayLabel(filename))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    static func chipLabel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .font(.caption)
             .foregroundStyle(Theme.textPrimary)
@@ -869,4 +875,35 @@ enum AttachmentQuickLook {
             Task { @MainActor in AttachmentQuickLook.handleDismiss() }
         }
     }
+}
+
+/// The chat bubble's attachment chips with nothing to tap: what the bubble of an email still
+/// sending shows (`ChatUnsentReplyBubble`, #1704), in the look and layout of `AttachmentListView`'s
+/// chips, so nothing moves when the sent email's own bubble takes its place and its chips open.
+struct AttachmentChipLabels: View {
+    let extras: ChatExtras
+    let alignment: HorizontalAlignment
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: 4) {
+            ForEach(extras.chips ?? [], id: \.section) { chip in
+                AttachmentListView.chipLabel {
+                    AttachmentListView.chipName(chip.filename, loading: false)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Attachment \(AttachmentFilename.displayLabel(chip.filename))")
+            }
+            if let more = extras.moreAttachments, more > 0 {
+                AttachmentListView.chipLabel {
+                    Text("+\(more)")
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(more) more attachments")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(Self.id)
+    }
+
+    static let id = "chat.attachmentChips"
 }

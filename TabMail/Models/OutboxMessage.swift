@@ -334,6 +334,35 @@ struct OutboxMessage: Codable, FetchableRecord, PersistableRecord, Identifiable,
         }
     }
 
+    /// The chips the chat's sending bubble shows for this row's attachments (ADR-IOS-114 decision
+    /// 10, #1704): the files in its folder by the send's own sidecar rule (`loadAttachments`), read
+    /// without their data, through the sent bubble's own filter (`ChatExtras.make`), so the bubble
+    /// that takes over shows the same chips. A calendar invite sent as an alternative part is not an
+    /// attachment and is left out. Nil with none, or when the folder cannot be listed: the bubble
+    /// then shows no chips, as before. Read once per bubble fetch, off the main thread
+    /// (`ChatUnsentReply.fetch`, `ChatNewEmailSend.fetch`).
+    nonisolated func attachmentChips() -> ChatExtras? {
+        guard let dir = attachmentsDir,
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])
+        else { return nil }
+        let allNames = Set(files.map { $0.lastPathComponent })
+        // In the send's order (`loadAttachments`).
+        let dataFiles = files
+            .filter { DraftAttachmentStorage.metaBase($0.lastPathComponent).map(allNames.contains) != true }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let attachments: [AttachmentInfo] = dataFiles.enumerated().compactMap { index, fileURL in
+            let meta = (try? String(contentsOf: fileURL.appendingPathExtension("meta"), encoding: .utf8)) ?? "application/octet-stream"
+            let metaLines = meta.components(separatedBy: "\n")
+            guard !metaLines.contains("isAlternative") else { return nil }
+            let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            return AttachmentInfo(
+                filename: DraftAttachmentStorage.afterIndexPrefix(fileURL.lastPathComponent),
+                contentType: metaLines[0], section: "outbox-\(index)", size: size, encoding: nil)
+        }
+        let extras = ChatExtras.make(attachments: attachments, icsText: nil)
+        return extras.chips == nil ? nil : extras
+    }
+
     /// Delete attachment directory from disk.
     func deleteAttachments() {
         guard let dir = attachmentsDir else { return }

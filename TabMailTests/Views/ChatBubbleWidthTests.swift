@@ -83,6 +83,45 @@ struct ChatBubbleWidthTests {
         }
     }
 
+    /// #1704: the Sending bubble shows its email's attachments as the sent email's bubble will, in
+    /// the same chips, with nothing to tap until the sent email's bubble takes over.
+    @Test("The Sending bubble shows its email's attachment chips as the sent email's bubble does, none of them a button; the sent email's open their files")
+    func sendingBubbleShowsTheSentChips() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        let files = [
+            AttachmentInfo(filename: "Agenda.pdf", contentType: "application/pdf", section: "2", size: 10, encoding: nil),
+            AttachmentInfo(filename: "Map.png", contentType: "image/png", section: "3", size: 10, encoding: nil),
+            AttachmentInfo(filename: "Menu.txt", contentType: "text/plain", section: "4", size: 10, encoding: nil),
+        ]
+        let extras = ChatExtras.make(attachments: files, icsText: nil)
+        var reply = ChatUnsentReply(outboxId: "o-chips", status: .queued, sentAt: nil, holdUntil: nil,
+                                    draftId: "d", instanceEpoch: "E1", textMessage: Self.shortWords)
+        reply.attachmentChips = extras
+        let sending = VStack { ChatUnsentReplyBubble(reply: reply, retry: {}, delete: {}, undo: {}) }
+        let sent = VStack { ChatBubbleView(item: Self.item(Self.shortWords), isGroup: false, extras: extras, isHighlighted: false, onOpen: {}) }
+        func chipLabels(_ root: UIView) -> [String] {
+            HostedAccessibility.labels(in: root).filter { $0.hasPrefix("Attachment ") || $0.hasSuffix("more attachments") }
+        }
+        var sentLabels: [String] = []
+        try await Self.withHosted(sent) { root in
+            sentLabels = chipLabels(root)
+            let buttons = HostedAccessibility.elements(under: root)
+                .filter { $0.accessibilityTraits.contains(.button) }
+                .compactMap { $0.accessibilityLabel }
+            #expect(sentLabels.allSatisfy(buttons.contains), "control: the sent email's chips open their files: \(buttons)")
+        }
+        #expect(sentLabels == ["Attachment Agenda.pdf", "Attachment Map.png", "1 more attachments"], "control: the sent email's chips: \(sentLabels)")
+        try await Self.withHosted(sending) { root in
+            #expect(chipLabels(root) == sentLabels, "the Sending bubble shows the same chips: \(chipLabels(root))")
+            let buttons = HostedAccessibility.elements(under: root)
+                .filter { $0.accessibilityTraits.contains(.button) }
+                .compactMap { $0.accessibilityLabel }
+            #expect(!buttons.contains { $0.hasPrefix("Attachment ") || $0.hasSuffix("more attachments") },
+                    "no chip of the Sending bubble is a button: \(buttons)")
+            #expect(Self.frame(of: AttachmentChipLabels.id, in: root) != nil, "the chips sit under the Sending bubble")
+        }
+    }
+
     @Test("The Details pin takes the same size active or inactive; inactive, it is dimmed")
     func pinKeepsItsSize() {
         let fit = CGSize(width: Self.screenWidth, height: .greatestFiniteMagnitude)
