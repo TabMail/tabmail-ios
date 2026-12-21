@@ -343,7 +343,7 @@ final class InboxViewModel {
         }
     }
 
-    /// Primary account for compose (explicit isPrimary flag, fallback to oldest active).
+    /// Primary account for compose (explicit isPrimary flag, fallback to oldest active; mail accounts only).
     var primaryAccount: Account? {
         Account.primary(pool: dbPool)
     }
