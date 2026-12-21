@@ -2803,17 +2803,20 @@ final class MessageDetailViewModel {
     /// whole-chat Archive takes only the Inbox copies. The chat view reads it on every body
     /// evaluation, so it comes from the stored roles (`folderRoles`), never the database: a body
     /// that read it waited on the main thread for a free reader (ios#1815). Until a read lands the
-    /// value from the rows before stays, and a failed read offers no Archive.
-    var chatHasInboxCopy: Bool {
-        folderRoles?.roles.values.contains(.inbox) ?? false
-    }
+    /// value from the rows before stays, and a failed read offers no Archive. Stored, not computed
+    /// from `folderRoles`: a Bool set to what it already holds redraws nothing, so the chat redraws
+    /// only when the answer changes, not on every roles read as the thread loads (a chat redrawn
+    /// while it slides in can show an empty frame).
+    private(set) var chatHasInboxCopy = false
 
     /// The roles of the folders of every row the chat loaded (`chatRows`), and the folders that
     /// read was for: a folder with no Folder row has no role. The views read these on every body
     /// evaluation (`chatHasInboxCopy`, `folderMoveIsForbidden`), so `refreshFolderRoles` reads
     /// them off the main thread whenever that set of folders changes (ios#1815, ios#1817). Until a
     /// read lands the roles from the rows before stay; a failed read stores nil.
-    private(set) var folderRoles: (folderIds: Set<String>, roles: [String: FolderRole])?
+    private(set) var folderRoles: (folderIds: Set<String>, roles: [String: FolderRole])? {
+        didSet { chatHasInboxCopy = folderRoles?.roles.values.contains(.inbox) ?? false }
+    }
     /// The folders the last read of `folderRoles` was asked for: only a read for the current
     /// folders sets it.
     @ObservationIgnored private var folderRolesAskedFor: Set<String>?

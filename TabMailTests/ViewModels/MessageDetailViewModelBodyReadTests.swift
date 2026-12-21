@@ -185,6 +185,31 @@ struct MessageDetailViewModelBodyReadTests {
         #expect(!vm.folderMoveIsForbidden(inbox) && vm.chatHasInboxCopy)
     }
 
+    @Test("The chat redraws when its Archive answer changes, not on every roles read")
+    func chatRedrawsOnlyWhenItsAnswerChanges() async throws {
+        let env = try makeEnv()
+        defer { env.finish() }
+        let inbox = try insertRow(env, id: "1", folderPath: "INBOX")
+        let archived = try insertRow(env, id: "2", folderPath: "Archive")
+        let drafted = try insertRow(env, id: "3", folderPath: "Drafts")
+        let vm = MessageDetailViewModel(messageId: inbox.id, dbPool: env.pool, fetchBodyOverride: { _ in })
+        vm._testSeedMessage(inbox)
+        await vm.folderRolesRead?.value
+        #expect(vm.chatHasInboxCopy, "control: the opened Inbox email offers Archive")
+
+        let redrawn = Mutex(false)
+        withObservationTracking { _ = vm.chatHasInboxCopy } onChange: { redrawn.withLock { $0 = true } }
+        vm.threadMessages = [archived]
+        await vm.folderRolesRead?.value
+        #expect(vm.folderRoles?.folderIds.contains(archived.folderId) == true, "control: a new roles read landed")
+        #expect(!redrawn.withLock { $0 }, "a roles read that leaves the answer as it was does not redraw the chat")
+
+        vm.threadMessages = [archived, drafted]
+        await vm.folderRolesRead?.value
+        #expect(vm.folderRoles?.folderIds.contains(drafted.folderId) == true, "control: a second roles read landed")
+        #expect(!redrawn.withLock { $0 }, "nor does the next one")
+    }
+
     private static func source(_ path: String) throws -> String {
         var root = URL(fileURLWithPath: #filePath)
         while !FileManager.default.fileExists(atPath: root.appendingPathComponent("project.yml").path) {
