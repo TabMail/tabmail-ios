@@ -3092,7 +3092,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      - compose opens without it from another account (`ComposeDraftGuards.suggestionToShow`), and a From
        change drops the shown suggestion and its bubble with no automatic rewrite
        (`ComposeDraftGuards.suggestionAfterFromChange`); the compose pill still writes for the new sender on
-       request.
+       request;
+     - compose's Recompute from another account asks the model, not a Device Sync peer's stored reply
+       (`ComposeView.recomputedReply` passes `askPeer` only for the email's own account, ios#1670;
+       `AITextMessageCallerTests.composeRecomputePeerReplyOnlyForOwnAccount`).
    Pinned by `ChatFieldComposeTests.replySignsAsTheAccountItSendsFrom`,
    `SuggestionSendingAccountTests`, `ComposeEditSenderAccountTests.storedSuggestionOnlyForItsOwnAccount`,
    `ComposeEditSenderAccountTests.pickReachesOnlyTheThreadsEmails`, `ChatReplyFieldTests.cardsOpenFromThePickedSender`,
