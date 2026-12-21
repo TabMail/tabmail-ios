@@ -560,6 +560,60 @@ struct MessageDetailDeletedEmailTests {
         expectGone(vm)
     }
 
+    enum PollSite: String, CaseIterable { case beforeTick, afterFetch }
+
+    @MainActor
+    @Test("a different email stored under the opened email's provider id in another folder is refused by the poll, before its tick's fetch and after it, and a later move does not open it again",
+          arguments: PollSite.allCases)
+    func pollRefusesADifferentEmailInAnotherFolder(_ site: PollSite) async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        try await insertArchiveFolder(in: pool)
+        let providerId = "100-\(UUID().uuidString)"
+        var opened = openedEmail(messageId: providerId)
+        opened.observedUidValidity = 7
+        // As on IMAP, where the provider id is the UID: the same id in another folder is another email.
+        var other = openedEmail(messageId: providerId, rfc822MessageId: "<other-\(UUID().uuidString)@example.com>", folderPath: "Archive")
+        other.subject = "Subject other"
+        other.observedUidValidity = 7
+        try insert(opened, into: pool)
+        try insert(other, into: pool)
+        let openedId = opened.id
+        let otherId = other.id
+        let fetches = Fetches()
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            fetches.record(msg.id)
+            try await storeBody(under: msg.id, in: pool)
+            if msg.id == openedId { try await deleteHeader(openedId, in: pool) }
+        })
+        defer { vm.cancelBodyPollForTesting() }
+        vm._testSeedMessage(opened)
+        // beforeTick: a sync removed the row before the poll's first tick; afterFetch: the
+        // poll's fetch stores the body, then the row goes.
+        if site == .beforeTick { try await deleteHeader(openedId, in: pool) }
+
+        vm.startBodyPoll()
+        try await waitUntil(seconds: 8) { vm.messageNotFound || vm.message?.id == otherId }
+        // Two more ticks' time: a poll that took the other row would open and fetch it.
+        try await Task.sleep(for: .seconds(4.5))
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+
+        expectGone(vm)
+        #expect(vm.message?.id != otherId, "the other email never shows")
+        #expect(fetches.ids == (site == .beforeTick ? [] : [openedId]), "nothing is fetched for the other email: \(fetches.ids)")
+
+        // A refused open stays refused: a posted move naming the opened email does not open it again.
+        let moved = openedEmail(messageId: "moved-\(UUID().uuidString)", rfc822MessageId: opened.rfc822MessageId)
+        try insert(moved, into: pool)
+        try await storeBody(under: moved.id, in: pool)
+        let record = HeaderRekeyRecord(oldHeaderId: opened.id, newHeaderId: moved.id, newProviderMessageId: moved.messageId)
+        vm.applyPointerMoves(MailPointerMoves([.row(record)]))
+        try await Task.sleep(for: .seconds(1.5))
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+
+        expectGone(vm)
+    }
+
     // MARK: - A move that reaches the view after it was shown gone
 
     @MainActor
