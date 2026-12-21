@@ -2145,6 +2145,79 @@ struct GmailCatchUpTests {
         }
     }
 
+    /// #849: the folder's first check ran while its walk was unfinished (so it
+    /// loaded nothing), then the walk passed over a message whose fetch failed
+    /// for that message alone. The walk marks one lapse on the folder, so the
+    /// next pass checks the folder again and loads the message once it can load,
+    /// with no lapse of the account's change history. A message that keeps
+    /// failing costs that one check, never a loop; a walk that passed over
+    /// nothing marks no lapse and costs no check.
+    @Test("A message the walk passed over after the folder's first check gets one more check, and loads once it can",
+          .enabled(if: !NetworkMonitor.checkExpensive()),
+          arguments: ["loadsLater", "keepsFailing", "nothingPassedOver"])
+    func walkPassingOverAMessageArmsOneCheck(_ scenario: String) async throws {
+        let clock = Clock()
+        let seeds = [
+            Self.seed("l1", clock.daysAgo(30), [labelPath]),
+            Self.seed("m", clock.daysAgo(35), [labelPath]),
+            Self.seed("l3", clock.daysAgo(40), [labelPath]),
+        ]
+        let local = [
+            Local(id: "l1", path: labelPath, date: clock.daysAgo(30)),
+            Local(id: "l3", path: labelPath, date: clock.daysAgo(40)),
+        ]
+        try await Self.withWorld("gcu-walk-arms-\(scenario)", seeds: seeds, local: local) { world async throws in
+            let accountId = world.accountId
+            let account = try #require(try await world.pool.read { db in try Account.fetchOne(db, key: accountId) })
+            let labelId = world.folderId(labelPath)
+            try await world.pool.write { db in
+                try db.execute(sql: "UPDATE folder SET backfillComplete = 0, backfillPageToken = NULL WHERE id = ?", arguments: [labelId])
+            }
+            if scenario != "nothingPassedOver" { world.server.injectUnclassified400OnGet(providerMessageId: "m") }
+
+            // The first check runs while the walk is unfinished: it loads nothing.
+            let first = Self.checkDay(clock, 1)
+            await Self.pass(world, [labelPath], context: Self.unlimited(at: { first }))
+            #expect(try Self.state(world, labelPath)?.lastCompletedAt == first, "precondition: the first check completed")
+            let lapsesBefore = try Self.state(world, labelPath)?.lapseCount ?? 0
+
+            // The walk alone, until the folder completes.
+            for _ in 0..<5 {
+                if try Self.folder(world, labelPath).backfillComplete { break }
+                _ = await world.engine.runBackfillWalk(account: account)
+            }
+            #expect(try Self.folder(world, labelPath).backfillComplete, "precondition: the walk completed")
+            let lapsesAfter = try Self.state(world, labelPath)?.lapseCount ?? 0
+
+            if scenario == "nothingPassedOver" {
+                #expect(try Self.rows(world, labelPath)["m"] != nil, "precondition: the walk loaded m")
+                #expect(lapsesAfter == lapsesBefore, "a walk that passed over nothing marks no lapse")
+                let before = world.server.http.recordedCalls().count
+                let second = Self.checkDay(clock, 2)
+                await Self.pass(world, [labelPath], context: Self.unlimited(at: { second }))
+                #expect(world.server.http.recordedCalls().count == before, "no extra check without a passed-over message")
+                return
+            }
+            #expect(try Self.rows(world, labelPath)["m"] == nil, "precondition: the walk passed over m")
+            #expect(lapsesAfter == lapsesBefore + 1, "the walk marks one lapse for the message it passed over")
+            if scenario == "loadsLater" { world.server.clearUnclassified400sOnGet() }
+
+            let second = Self.checkDay(clock, 2)
+            await Self.pass(world, [labelPath], context: Self.unlimited(at: { second }))
+            #expect(try Self.state(world, labelPath)?.lastCompletedAt == second, "the next pass checks the folder again")
+            if scenario == "loadsLater" {
+                #expect(try Self.rows(world, labelPath)["m"] != nil, "the check loads the message the walk passed over")
+                return
+            }
+            #expect(try Self.rows(world, labelPath)["m"] == nil, "precondition: m still fails")
+            #expect(try Self.state(world, labelPath)?.lapseCount == lapsesAfter, "the check marks no lapse of its own")
+            let before = world.server.http.recordedCalls().count
+            let third = Self.checkDay(clock, 3)
+            await Self.pass(world, [labelPath], context: Self.unlimited(at: { third }))
+            #expect(world.server.http.recordedCalls().count == before, "a message that keeps failing costs one check, not a loop")
+        }
+    }
+
     /// How the walk comes to pass over a message whose fetch failed.
     enum PassedOverFetch: String, CaseIterable, Sendable {
         /// Its GET answers a 400 about the message: the walk moves past it at once.
