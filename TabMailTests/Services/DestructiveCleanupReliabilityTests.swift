@@ -119,7 +119,7 @@ struct DestructiveCleanupReliabilityTests {
             }
 
             await #expect(throws: (any Error).self) {
-                try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0)
+                try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0, warnedUnsentEmails: 1)
             }
 
             let cardStillWaits = await MainActor.run {
@@ -311,7 +311,7 @@ struct DestructiveCleanupReliabilityTests {
             let bothWait = await Self.eventually { router.composeQueueDepth == 2 }
             #expect(bothWait, "the tool's card and the other account's card wait for their chat")
 
-            removal = Task { try await AccountManager.shared.removeAccount(gone, warnedSavedFiles: 0) }
+            removal = Task { try await AccountManager.shared.removeAccount(gone, warnedSavedFiles: 0, warnedUnsentEmails: 0) }
             let disconnecting = await Self.eventually { await parked.hasEntered() }
             #expect(disconnecting, "the removal reaches the provider's disconnect")
 
@@ -408,7 +408,7 @@ struct DestructiveCleanupReliabilityTests {
         _ = try CalendarPutBackFiles.save(bytes, opId: op.id)
 
         await #expect(throws: AccountRemovalSavedFilesGrew(savedFiles: 1)) {
-            try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0)
+            try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0, warnedUnsentEmails: 0)
         }
         #expect(try await pool.read { try Account.fetchCount($0) } == 1)
         #expect(try await pool.read { try PendingCalendarOperation.fetchCount($0) } == 1)
@@ -423,12 +423,73 @@ struct DestructiveCleanupReliabilityTests {
                 """)
         }
         do {
-            try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 1)
+            try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 1, warnedUnsentEmails: 0)
             Issue.record("the injected abort did not fire")
         } catch {
             #expect(!(error is AccountRemovalSavedFilesGrew), "warned of as many files as are saved, the removal was still refused: \(error)")
         }
         #expect(CalendarPutBackFiles.holdsBytes(op.id), "the saved file went with an aborted removal")
+    }
+
+    /// INVARIANT (#864): account removal deletes no unsent Outbox email the user was not warned
+    /// of. They are counted again in the delete's own transaction; more than the warning said
+    /// refuses the removal with the new count and changes nothing. An email already sent (only
+    /// waiting for its Sent copy) is not unsent. As many as the warning said removes the account.
+    @Test("account removal refuses, changing nothing, when more unsent Outbox emails exist than the user was warned of")
+    func accountRemovalRecountsUnsentEmails() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        let pool = try DatabasePool(path: directory.appendingPathComponent("cleanup.sqlite").path, configuration: config)
+        let appDatabase = try AppDatabase(dbPool: pool)
+        let previousDatabase = AppDatabase.shared.withLock { current -> AppDatabase? in
+            let previous = current
+            current = appDatabase
+            return previous
+        }
+        let suiteName = "DestructiveCleanupReliabilityTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let nseDefaults = UserDefaults(suiteName: "group.ai.tabmail")!
+        let previousNSEAccountMap = nseDefaults.string(forKey: "nse.accountMap")
+        let previousNSEIMAPAccounts = nseDefaults.string(forKey: "nse.imapAccounts")
+        await PushNotificationService.shared._setRemovedAccountCleanupDependenciesForTesting(
+            client: nil, defaults: SendableRemovedAccountCleanupDefaults(value: defaults))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            if let previousNSEAccountMap { nseDefaults.set(previousNSEAccountMap, forKey: "nse.accountMap") } else { nseDefaults.removeObject(forKey: "nse.accountMap") }
+            if let previousNSEIMAPAccounts { nseDefaults.set(previousNSEIMAPAccounts, forKey: "nse.imapAccounts") } else { nseDefaults.removeObject(forKey: "nse.imapAccounts") }
+            AppDatabase.shared.withLock { $0 = previousDatabase }
+            TestDatabaseTeardown.retire(pool: pool, directory: directory)
+        }
+
+        var account = Account(emailAddress: "unsent-\(UUID().uuidString)@example.com", displayName: "Unsent", provider: .gmail)
+        account.id = "unsent-emails-account-\(UUID().uuidString)"
+        let unsent = OutboxMessage(accountId: account.id, draft: DraftMessage(to: ["a@example.com"], subject: "Waiting", body: "Waiting"))
+        var sent = OutboxMessage(accountId: account.id, draft: DraftMessage(to: ["b@example.com"], subject: "Gone", body: "Gone"))
+        sent.sentAt = Date()
+        let snapshot = account
+        let sentRow = sent
+        try await pool.write { conn in
+            try snapshot.insert(conn)
+            try sentRow.insert(conn)
+        }
+        // The user saw the alert with no unsent email; one is queued before Remove lands.
+        #expect(await AccountManager.unsentOutboxCount(accountId: account.id) == 0, "a sent email counted as unsent")
+        try await pool.write { conn in try unsent.insert(conn) }
+        #expect(await AccountManager.unsentOutboxCount(accountId: account.id) == 1)
+
+        await #expect(throws: AccountRemovalUnsentEmailsGrew(unsentEmails: 1)) {
+            try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0, warnedUnsentEmails: 0)
+        }
+        #expect(try await pool.read { try Account.fetchCount($0) } == 1, "the refused removal deleted the account")
+        #expect(try await pool.read { try OutboxMessage.fetchCount($0) } == 2, "the refused removal deleted Outbox emails")
+        #expect(PendingRemovedAccountPushCleanup.load(from: defaults).isEmpty, "the refused removal left cleanup work behind")
+
+        // Warned of it: the removal goes ahead and takes the Outbox with the account.
+        try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0, warnedUnsentEmails: 1)
+        #expect(try await pool.read { try Account.fetchCount($0) } == 0, "control: the removal committed")
+        #expect(try await pool.read { try OutboxMessage.fetchCount($0) } == 0)
     }
 
     /// INVARIANT (#979, ADR-IOS-117): the real account removal owns its chats' unsent words. A
@@ -495,7 +556,7 @@ struct DestructiveCleanupReliabilityTests {
 
         // Refused (more saved files than warned of): the words stay, and the account's chats write again.
         await #expect(throws: AccountRemovalSavedFilesGrew(savedFiles: 1)) {
-            try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0)
+            try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0, warnedUnsentEmails: 0)
         }
         #expect(await MainActor.run { ChatFieldWords.shared.fill(for: typed).words } == "Typed before")
         await MainActor.run { ChatFieldWords.shared.apply(.put("Typed after the refusal"), to: after) }
@@ -504,7 +565,7 @@ struct DestructiveCleanupReliabilityTests {
                 "the refused removal released its hold")
 
         // Committed: the words go from disk and the store, and new ones are never written.
-        try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 1)
+        try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 1, warnedUnsentEmails: 0)
         #expect(try await pool.read { try Account.fetchCount($0) } == 0, "control: the removal committed")
         #expect(await MainActor.run { ChatFieldWords.shared.fill(for: typed).words } == "", "forgotten by the store")
         await MainActor.run { ChatFieldWords.shared.apply(.put("Typed after the removal"), to: after) }
