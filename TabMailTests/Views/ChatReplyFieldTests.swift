@@ -313,6 +313,9 @@ struct ChatReplyFieldTests {
             #expect(Self.count(gone, in: config + field) == 0, "\(gone) is gone")
         }
         #expect(ChatSuggestionConfig.statusLine == "AI Suggestion · Tap to use")
+        #expect(ChatSuggestionBubble(text: "Sure") {}.caption == "AI Suggestion · Tap to use", "the ready ghost says to tap it")
+        #expect(ChatSuggestionBubble(text: "Sure", onTap: nil).caption == "AI Suggestion",
+                "held behind its card, nothing to tap: no Tap to use")
     }
 
     // MARK: - 3. No message to the agent
@@ -979,7 +982,7 @@ struct ChatReplyFieldTests {
         #expect(Self.count(".matchedGeometryEffect(id: ChatOutgoing.sentMorphId(reply, newest: unsentReplies.last), in: morph)", in: rows) == 1)
         // The held one is the ghost tapped open, or the user's own message the field sent, in the
         // ghost's look or the message's.
-        #expect(Self.count("if let held = heldGhost { Group { if held.isMessage { ChatFieldMessageBubble(text: held.text, pulses: false) } else { ChatSuggestionBubble(text: held.text) {} } } .matchedGeometryEffect(id: ChatOutgoing.heldGhostMorphId, in: morph)", in: rows) == 1)
+        #expect(Self.count("if let held = heldGhost { Group { if held.isMessage { ChatFieldMessageBubble(text: held.text, pulses: false) } else { ChatSuggestionBubble(text: held.text, onTap: nil) } } .matchedGeometryEffect(id: ChatOutgoing.heldGhostMorphId, in: morph)", in: rows) == 1)
         #expect(Self.count("} else if let message = fieldMessage {", in: rows) == 1 && Self.count("} else { last() }", in: rows) == 1,
                 "the live ghost only when none is held and the field writes nothing")
         #expect(Self.count("morph: sentMorph, undoScreen: .chat) { if let newest = thread.newest, let suggestion {", in: text) == 1,
@@ -1057,16 +1060,16 @@ struct ChatReplyFieldTests {
         let bubble = try Self.source("TabMail/Views/Chat/ChatBubbleView.swift")
         let ghost = try #require(bubble.range(of: "struct ChatSuggestionBubble: View {")
             .flatMap { start in bubble[start.lowerBound...].range(of: "struct ChatSuggestionWorkingBubble").map { String(bubble[start.lowerBound..<$0.lowerBound]) } })
-        let captionText = "Text(ChatSuggestionConfig.statusLine)"
+        let captionText = "Text(caption)"
         #expect(Self.count(".stroke(Palette.chatSuggestionStroke, style: StrokeStyle( lineWidth: ChatViewLayout.suggestionStrokeWidth, dash: ChatViewLayout.suggestionDash))", in: ghost) == 1, "a dashed outline")
         #expect(Self.count(".fill(Palette.chatSuggestionFill)", in: ghost) == 1, "on a faded fill")
         #expect(Self.count(".foregroundStyle(Palette.chatSuggestionText)", in: ghost) == 1, "dark-blue text")
         #expect(Self.count(captionText, in: ghost) == 1, "the caption shows")
-        // The caption sits inside the button's label, so it takes the tap too.
-        let button = try #require(ghost.range(of: "Button(action: onTap) {"))
+        // The caption is part of the look that is the button's label, so it takes the tap too.
+        #expect(Self.count("Button(action: onTap) { look .contentShape(Rectangle()) } .buttonStyle(.plain)", in: ghost) == 1)
+        let look = try #require(ghost.range(of: "private var look: some View {"))
         let caption = try #require(ghost.range(of: captionText))
-        let style = try #require(ghost.range(of: ".buttonStyle(.plain)"))
-        #expect(button.upperBound <= caption.lowerBound && caption.upperBound <= style.lowerBound)
+        #expect(look.upperBound <= caption.lowerBound, "the caption is in the look")
         #expect(Self.count("if pulses { TutorialPulseRing(", in: ghost) == 1, "the tutorial rings it")
         #expect(ChatViewLayout.suggestionDash.count == 2 && ChatViewLayout.suggestionDash.allSatisfy { $0 > 0 }, "the dash is a dash")
         // The working bubble: the ghost's dashed bubble on its fill, with capped pulsing dots and the Writing line.
@@ -1875,9 +1878,6 @@ struct ChatReplyFieldTests {
                 "no card decides the kind or the Reply All recipients itself")
         #expect(Self.count("openedOn: composeScreen(answering: req.replyTo)", in: chat) == 1,
                 "the agent's reply and forward cards record the chat's screen as they open")
-        // A card from a field request: the agent's closing words open nothing; a field send starts afresh.
-        #expect(Self.count("fieldComposeOpened = req.isFieldsOwnReply", in: chat) == 1,
-                "the chat reads the reply tool's one decision of the field's own reply (FieldReplyCardWordsTests)")
         #expect(Self.count("onFieldSend: { fieldSent($0) }, onFieldWritten: { await fieldMessageWritten() }, onAgentCompose: openAgentCompose, composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: context.isLoaded ? context.accounts : navigationStore.accounts)?.id ?? viewModel.message?.accountId, composePick: sender.map { ComposeOrigin.Pick(accountId: $0.id, threadMessageIds: messageIds) }, composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)", in: chat) == 1,
                 "the chat's pill binds the account From shows as a new message's From and the pick with its thread for replies and forwards, reads the header's accounts (no redraw on a sidebar refresh), takes nothing while the chat is covered, and shows as the navigation's slot says (ADR-IOS-054)")
         // A new message's card opens from the account bound when the turn started, and records the
@@ -1885,18 +1885,29 @@ struct ChatReplyFieldTests {
         #expect(Self.count("req.composeView(account: navigationStore.accounts.first { $0.id == req.fromAccountId }, openedOn: composeScreen(answering: req.replyTo)) { outcome in", in: chat) == 1,
                 "every agent card opens from the account bound as its turn started, the one its body was signed as")
         #expect(!chat.contains("} : sender, openedOn: composeScreen(answering: req.replyTo))"), "never the pick as it is now")
-        // The card and fieldComposeOpened are set only for a request this chat's own pill took
+        // The card is set only for a request this chat's own pill took
         // (ADR-IOS-053 Phase 2; ChatComposeRoutingTests runs it with the inbox and the email screen mounted).
         #expect(Self.count("private func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {", in: chat) == 1)
         // Read with comments blanked: the body's first line is a comment, and the next function's
         // doc comment would end it.
         let open = try Self.body(of: "private func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {",
                                  in: try Self.code("TabMail/Views/Chat/ChatThreadView.swift"))
-        #expect(open.hasPrefix(" guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } fieldComposeOpened = req.isFieldsOwnReply"),
+        #expect(open.hasPrefix(" guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } if req.isFieldsOwnReply, let message = fieldMessage {"),
                 "a new email's bound account is looked up as the card is taken, before anything is set")
         #expect(open.hasSuffix(" agentCompose = req }"))
-        #expect(Self.count("private func agentAnswered() { guard !fieldComposeOpened else { return }", in: chat) == 1)
-        #expect(Self.count("fieldComposeOpened = true", in: chat) == 0)
+        // In the thread's chat every answer that arrives collapsed raises the sheet: only the panel
+        // talks to the agent, so no answer follows a field card and nothing holds one down (ios#1253).
+        let chatCode = try Self.code("TabMail/Views/Chat/ChatThreadView.swift")
+        #expect(Self.count("private func agentAnswered() { withAnimation(Self.pillSpring) { chatExpanded = true } }", in: chatCode) == 1)
+        #expect(Self.count("onAgentReply: { _ in agentAnswered() }, replyField:", in: chatCode) == 1)
+        // In a new email's chat a panel turn's own card keeps its answer down, and only that turn's:
+        // every new turn clears it.
+        let newEmailChat = try Self.code("TabMail/Views/Chat/ChatNewThreadView.swift")
+        #expect(Self.count("onAgentReply: { _ in agentAnswered() }, onTurnStart: { cardOpened = false },", in: newEmailChat) == 1)
+        let pill = try Self.code("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
+        #expect(Self.count("onTurnStart?()", in: pill) == 1, "one new-turn point: the send, never a resume")
+        let resume = try Self.body(of: "private func resumeAgentChat() {", in: pill)
+        #expect(!resume.contains("onTurnStart"), "a resume continues its turn: the card it opened still keeps its answer down")
         #expect(Self.count("if replyTo != nil { replyTarget = .replyAll }", in: chat) == 1, "a sent reply clears it")
         #expect(Self.count("sender: shown, accounts: navigationStore.accounts) { target, picked in replyTarget = target", in: chat) == 1,
                 "Done sets it")

@@ -8,6 +8,9 @@ import GRDB
 import Synchronization
 @testable import TabMail
 
+/// The providers whose numbering can be reset under an email (main's `epochProviders`).
+private let recomputeEpochProviders: [AccountProvider] = [.imap, .icloud]
+
 /// ADR-IOS-114: every producer of an AI summary or reply stores its text message with it, on the
 /// header and in the AI cache, from the reply the backend actually sends (protocol 2.0.0 JSON).
 ///
@@ -24,9 +27,6 @@ import Synchronization
 ///     message, and asks the model nothing.
 ///
 /// `.processGlobalState`: the AI opt-out flag and `AppDatabase.shared` are process-wide.
-/// The providers whose numbering can be reset under an email (main's `epochProviders`).
-private let recomputeEpochProviders: [AccountProvider] = [.imap, .icloud]
-
 @Suite("AI text messages through their producers", .serialized, .processGlobalState)
 struct AITextMessageCallerTests {
 

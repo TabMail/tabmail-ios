@@ -861,6 +861,20 @@ struct ComposeSuggestionPersistTests {
                 "the card hands the chat its request-time context read")
         let reader = try functionBody("private func composeEditContextForRequest()", before: "\n    }\n", in: compose)
         #expect(reader.contains("ComposeEditContext.relatedBodyText(of: reply, db: db)"), "the identity-checked body read")
+        // ios#1661: every setting the request sends is taken as it starts, as an argument of the one
+        // call, before the body read can suspend; nothing after that read reads a setting again.
+        let contextCall = try #require(reader.range(of: "let context = await ComposeEditContext.requestContext("))
+        let bodyRead = try #require(reader.range(of: ") { reply in\n"))
+        let arguments = reader[contextCall.upperBound..<bodyRead.lowerBound]
+        for setting in ["recipients: recipients,", "account: resolvedAccount,", "PromptStore.shared.compositionMarkdown()",
+                        "PromptStore.shared.kbText()", "isForward: isForward"] {
+            #expect(arguments.contains(setting), "taken as the request starts: \(setting)")
+        }
+        let afterCall = reader[bodyRead.upperBound...]
+        for setting in ["PromptStore", "resolvedAccount", "recipients", "isForward", "buildComposeEditContext"] {
+            #expect(!afterCall.contains(setting), "read again after the body read: \(setting)")
+        }
+        #expect(!reader[..<contextCall.lowerBound].contains("await"), "nothing suspends before the settings are taken")
         let source = try #require(Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift"))
         let send = try functionBody("private func sendComposeEdit(", before: "private func finishAutoSave(", in: source)
         let capture = try #require(send.range(of: "let contextSource = composeEditContext\n"))
@@ -1250,8 +1264,9 @@ struct ComposeSuggestionPersistTests {
         #expect(recompute.contains("guard let reply = aiReplyEmail, let account = resolvedAccount,"))
         let reader = try functionBody("private func composeEditContextForRequest()", before: "\n    }\n", in: source)
         #expect(reader.contains("guard case .send = sendReplyTarget else {"))
-        #expect(reader.contains("guard let reply = aiReplyEmail else {"), "the context reads the AI's email, at its row as it is now")
-        #expect(reader.contains("return buildComposeEditContext(related: reply, relatedBodyText: bodyText)"))
+        #expect(reader.contains("let reply = aiReplyEmail\n"), "the context reads the AI's email, at its row as it is now")
+        #expect(reader.contains("mode: ComposeDraftGuards.editorMode(related: reply, isForward: isForward), related: reply,"),
+                "the context names the email whose body is read")
     }
 
     /// Production wiring for `WriteTierRoutingTests.recomputeStoreIsAdmittedThroughTheWriteQueue`, which

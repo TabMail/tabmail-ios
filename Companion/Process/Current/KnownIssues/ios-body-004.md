@@ -1,6 +1,15 @@
 # IOS-BODY-004
 
 <!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+## Note (2026-12-21): a vanished key with no copy now shows Message Not Found
+
+A polling view whose opened row is missing at a tick now asks the existing resolve before fetching
+(tabmail-ios #1020). With no copy of the email anywhere it shows the app's Message Not Found state
+instead of polling forever; an admitted copy (another Gmail label's row, found by its provider id and checked
+against the open's witnesses) is opened by the poll's header recovery, never found by Message-ID matching,
+so the `DO NOT RE-ADD` rule stands. A key that vanished with a copy
+the resolve cannot name (the date-window RFC repair) still needs the reopen, so this row stays accepted.
+
 ## Note (2026-11-26): a live view now follows a posted re-key
 
 Every path that changes a header's primary key posts the old-key to new-key mapping it holds, after
