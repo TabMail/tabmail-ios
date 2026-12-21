@@ -1722,7 +1722,43 @@ final class MessageDetailViewModel {
                 // poll's job is complete too, since we just read the row. `refetchBody`
                 // (pull-to-refresh in the inbox detail, the error's Retry button in both
                 // hosts) remains the user's genuine retry, and it is exempt at the funnel.
-                let latestForQuarantine = try? await self.dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
+                let latestForQuarantine: MessageHeader?
+                let latestReadFailed: Bool
+                do {
+                    latestForQuarantine = try await self.dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
+                    latestReadFailed = false
+                } catch {
+                    latestForQuarantine = nil
+                    latestReadFailed = true
+                }
+                // The opened row is missing before this tick's fetch (deleted on the server and
+                // removed by a sync): ask the resolve, as the re-reads after a fetch do (#1020).
+                // No copy: show it gone instead of fetching it every 2 s. A copy the shown email's
+                // witness refuses: refuse the open (#1507). An admitted copy: publish no header,
+                // and the next tick's header recovery opens it. A failed read decides nothing.
+                if !latestReadFailed, latestForQuarantine == nil {
+                    let ended = await self.inDisplayTurn { () -> Bool? in
+                        let copy: MessageHeader?
+                        do {
+                            copy = try await self.readUntilSettled { try await self.resolveMessageThrowing(compositeId: self.messageId) }
+                        } catch {
+                            return nil
+                        }
+                        guard !self.isRefetchingBody, !self.openRefused, self.messageBody == nil, self.resolvedId == rid else { return nil }
+                        guard let copy else {
+                            self.showGone()
+                            return true
+                        }
+                        guard self.rereadAdmits(copy) else {
+                            self.refuseOpen()
+                            return true
+                        }
+                        self.message = nil
+                        return false
+                    }
+                    if ended == true { return }
+                    continue
+                }
                 if let latestForQuarantine, latestForQuarantine.isBodyQuarantined {
                     guard !self.isRefetchingBody else { continue }
                     if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Poll stopping — body quarantined (oversized metadata FETCH) for \(rid.prefix(40))") }
