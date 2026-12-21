@@ -102,9 +102,18 @@ struct ChatBubbleWidthTests {
         func chipLabels(_ root: UIView) -> [String] {
             HostedAccessibility.labels(in: root).filter { $0.hasPrefix("Attachment ") || $0.hasSuffix("more attachments") }
         }
+        /// The first chip's place against its bubble: the gap below it and from its trailing edge.
+        func firstChipOffset(_ root: UIView, bubbleId: String) throws -> (top: CGFloat, trailing: CGFloat) {
+            let bubble = try #require(Self.frame(of: bubbleId, in: root), "control: the bubble shows")
+            let chip = try #require(HostedAccessibility.elements(under: root)
+                .first { $0.accessibilityLabel == "Attachment Agenda.pdf" }?.accessibilityFrame, "control: the first chip shows")
+            return (chip.minY - bubble.maxY, bubble.maxX - chip.maxX)
+        }
         var sentLabels: [String] = []
+        var sentOffset: (top: CGFloat, trailing: CGFloat) = (0, 0)
         try await Self.withHosted(sent) { root in
             sentLabels = chipLabels(root)
+            sentOffset = try firstChipOffset(root, bubbleId: ChatBubbleView.bubbleId)
             let buttons = HostedAccessibility.elements(under: root)
                 .filter { $0.accessibilityTraits.contains(.button) }
                 .compactMap { $0.accessibilityLabel }
@@ -118,8 +127,34 @@ struct ChatBubbleWidthTests {
                 .compactMap { $0.accessibilityLabel }
             #expect(!buttons.contains { $0.hasPrefix("Attachment ") || $0.hasSuffix("more attachments") },
                     "no chip of the Sending bubble is a button: \(buttons)")
-            #expect(Self.frame(of: AttachmentChipLabels.id, in: root) != nil, "the chips sit under the Sending bubble")
+            // Where they sit: under the bubble, above the "Sending" line, at the bubble's trailing
+            // edge, as the sent email's chips sit under its bubble.
+            let bubble = try #require(Self.frame(of: ChatUnsentReplyBubble.bubbleId, in: root), "control: the Sending bubble shows")
+            let chips = try #require(Self.frame(of: AttachmentChipLabels.id, in: root), "the chips show")
+            let status = try #require(HostedAccessibility.elements(under: root)
+                .first { $0.accessibilityLabel == "Sending" }?.accessibilityFrame, "control: the Sending line shows")
+            #expect(chips.minY >= bubble.maxY - 0.5, "the chips under the bubble: \(chips) \(bubble)")
+            #expect(chips.maxY <= status.minY + 0.5, "the chips above the Sending line: \(chips) \(status)")
+            #expect(abs(chips.maxX - bubble.maxX) <= 1, "the chips at the bubble's trailing edge: \(chips) \(bubble)")
+            let offset = try firstChipOffset(root, bubbleId: ChatUnsentReplyBubble.bubbleId)
+            #expect(abs(offset.top - sentOffset.top) <= 1 && abs(offset.trailing - sentOffset.trailing) <= 1,
+                    "the first chip where the sent email's sits: \(offset), sent \(sentOffset)")
+            // A chip still loading draws a spinner; a Sending chip has nothing to load.
+            #expect(Self.spinners(in: root) == 0, "no spinner on a Sending chip: \(Self.spinners(in: root))")
         }
+        // Control: the spinner count sees a spinner, the one of a bubble still being summarized.
+        var summarizing = ChatUnsentReply(outboxId: "o-chips", status: .queued, sentAt: nil, holdUntil: nil,
+                                          draftId: "d", instanceEpoch: "E1", textMessage: nil)
+        summarizing.attachmentChips = extras
+        try await Self.withHosted(VStack { ChatUnsentReplyBubble(reply: summarizing, retry: {}, delete: {}, undo: {}) }) { root in
+            #expect(Self.spinners(in: root) == 1, "control: the Summarizing spinner is counted: \(Self.spinners(in: root))")
+        }
+    }
+
+    /// The spinners drawn under `view`.
+    private static func spinners(in view: UIView) -> Int {
+        (view is UIActivityIndicatorView && !view.isHidden && view.alpha > 0 ? 1 : 0)
+            + view.subviews.reduce(0) { $0 + spinners(in: $1) }
     }
 
     @Test("The Details pin takes the same size active or inactive; inactive, it is dimmed")
