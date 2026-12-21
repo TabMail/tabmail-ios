@@ -18,7 +18,7 @@ struct ChatStoreTurnsToMessagesTests {
             type: "normal", chars: 20, renderedContent: nil,
             sessionId: nil, remindersSnapshot: nil,
             emailContextJSON: nil,
-            thinkingContent: nil
+            thinkingContent: nil, privacyValues: "[]"
         )
         let messages = await ChatStore.shared.turnsToMessages([turn])
         #expect(messages.count == 1)
@@ -62,7 +62,7 @@ struct ChatStoreTurnsToMessagesTests {
             type: "normal", chars: 8, renderedContent: nil,
             sessionId: nil, remindersSnapshot: nil,
             emailContextJSON: nil,
-            thinkingContent: "I reasoned about this"
+            thinkingContent: "I reasoned about this", privacyValues: "[]"
         )
         let messages = await ChatStore.shared.turnsToMessages([turn])
         #expect(messages.count == 1)
@@ -88,7 +88,7 @@ struct ChatStoreTurnsToMessagesTests {
             type: "normal", chars: 8, renderedContent: nil,
             sessionId: nil, remindersSnapshot: nil,
             emailContextJSON: nil,
-            thinkingContent: nil
+            thinkingContent: nil, privacyValues: "[]"
         )
         let messages = await ChatStore.shared.turnsToMessages([turn])
         #expect(messages.count == 1)
@@ -115,7 +115,7 @@ struct ChatStoreTurnsToMessagesTests {
             ChatTurn(id: "t2", timestamp: 2000, role: "assistant",
                      content: "Hello!", userMessage: nil,
                      type: "normal", chars: 6, renderedContent: nil,
-                     sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil),
+                     sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: "[]"),
             ChatTurn(id: "t3", timestamp: 3000, role: "assistant",
                      content: "break", userMessage: nil,
                      type: "session_break", chars: 5, renderedContent: nil,
