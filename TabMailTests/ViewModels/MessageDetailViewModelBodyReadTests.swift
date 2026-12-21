@@ -1,0 +1,137 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import GRDB
+import Synchronization
+import Testing
+@testable import TabMail
+
+/// ios#1817: the email screen and its thread cards read no database while they draw.
+///
+/// THE SYSTEM PROPERTY pinned here: what the email screen's body asks of its view model on every
+/// evaluation (the Archive and Move controls' `folderMoveIsForbidden`, a thread card's body) runs no
+/// statement: a synchronous read there waits on the main thread for a free reader. The answers stay
+/// what the stored rows say: a Drafts row's controls are inert, other rows' are not, a folder with
+/// no Folder row has no role (so it is not a draft), and a row whose folder has not been read yet
+/// stays inert until it is. A thread card shows the body its expansion loaded.
+///
+/// `.serialized, .processGlobalState`: the fixture swaps `AppDatabase.shared`.
+@Suite("ios#1817: the email screen reads no database while it draws", .serialized, .processGlobalState)
+@MainActor
+struct MessageDetailViewModelBodyReadTests {
+    private static let account = "acc-body-read"
+
+    /// The statements run on the main thread while recording.
+    final class Tape: Sendable {
+        let statements = Mutex<[String]>([])
+        let recording = Mutex(false)
+        func record(_ sql: String) {
+            guard Thread.isMainThread, recording.withLock({ $0 }) else { return }
+            statements.withLock { $0.append(sql) }
+        }
+        func during(_ work: () -> Void) -> [String] {
+            statements.withLock { $0 = [] }
+            recording.withLock { $0 = true }
+            work()
+            recording.withLock { $0 = false }
+            return statements.withLock { $0 }
+        }
+    }
+
+    private struct Env {
+        let pool: DatabasePool
+        let dir: URL
+        let previous: AppDatabase?
+        let tape: Tape
+        func finish() { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
+    }
+
+    private func makeEnv() throws -> Env {
+        let tape = Tape()
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB { tape.record($0) }
+        _ = try FolderEpochTestFixture.makeAccount(id: Self.account, provider: .imap, pool: pool)
+        for (path, role) in [("INBOX", FolderRole.inbox), ("Drafts", .drafts), ("Archive", .archive)] {
+            try FolderEpochTestFixture.insertFolder(accountId: Self.account, path: path, role: role, pool: pool)
+        }
+        return Env(pool: pool, dir: dir, previous: previous, tape: tape)
+    }
+
+    /// A stored row in `folderPath` (a folder that may have no Folder row), with a body when
+    /// `body` is given. Marked as cached, so expanding its card reads the store and fetches nothing
+    /// (the fetch is the provider's, unchanged here).
+    private func insertRow(_ env: Env, id: String, folderPath: String, body: String? = nil) throws -> MessageHeader {
+        var h = MessageHeader(
+            messageId: id, subject: "Garden", from: "Ann", fromAddress: "ann@example.com",
+            to: "me@example.com", date: Date().addingTimeInterval(-600), snippet: "Plans",
+            folderId: MessageIdentity.folderId(accountId: Self.account, folderPath: folderPath),
+            accountId: Self.account, folderPath: folderPath, isInInbox: folderPath == "INBOX")
+        h.headerComplete = true
+        let row = h
+        try env.pool.write { db in
+            try row.insert(db)
+            try db.execute(sql: "UPDATE messageHeader SET htmlCachedAt = ? WHERE id = ?", arguments: [Date(), row.id])
+            if let body { try MessageBody(contentKey: ContentKey(rawValue: row.id), htmlContent: body).insert(db) }
+        }
+        return row
+    }
+
+    @Test("The Archive and Move controls run no statement, and follow the shown rows' folders")
+    func controlsReadNoDatabase() async throws {
+        let env = try makeEnv()
+        defer { env.finish() }
+        let draft = try insertRow(env, id: "1", folderPath: "Drafts")
+        let inbox = try insertRow(env, id: "2", folderPath: "INBOX")
+        let archived = try insertRow(env, id: "3", folderPath: "Archive")
+        let vm = MessageDetailViewModel(messageId: inbox.id, dbPool: env.pool, fetchBodyOverride: { _ in })
+        vm._testSeedMessage(inbox)
+        vm.threadMessages = [draft, inbox, archived]
+        await vm.shownFolderRolesRead?.value
+
+        var verdicts: [String: Bool] = [:]
+        let statements = env.tape.during {
+            for _ in 0..<20 {
+                for row in [draft, inbox, archived] { verdicts[row.id] = vm.folderMoveIsForbidden(row) }
+            }
+        }
+        #expect(statements.isEmpty, "the controls ran statements on the main thread: \(statements.prefix(4))")
+        #expect(verdicts == [draft.id: true, inbox.id: false, archived.id: false])
+    }
+
+    @Test("A row whose folder has not been read is inert until it is; a folder with no Folder row is not a draft")
+    func unreadFolderStaysInert() async throws {
+        let env = try makeEnv()
+        defer { env.finish() }
+        let inbox = try insertRow(env, id: "1", folderPath: "INBOX")
+        let unlisted = try insertRow(env, id: "2", folderPath: "Projects")   // no Folder row
+        let vm = MessageDetailViewModel(messageId: inbox.id, dbPool: env.pool, fetchBodyOverride: { _ in })
+        #expect(vm.folderMoveIsForbidden(inbox), "control: nothing read yet, so inert")
+        vm._testSeedMessage(inbox)
+        await vm.shownFolderRolesRead?.value
+        #expect(!vm.folderMoveIsForbidden(inbox))
+        #expect(vm.folderMoveIsForbidden(unlisted), "a folder the read did not cover stays inert")
+
+        // The row joins the shown rows (a thread load, or a move into that folder): its folder is read.
+        vm.threadMessages = [unlisted]
+        await vm.shownFolderRolesRead?.value
+        #expect(!vm.folderMoveIsForbidden(unlisted), "a folder with no Folder row has no role, so it is not a draft")
+        #expect(!vm.folderMoveIsForbidden(inbox))
+    }
+
+    @Test("A thread card shows the body its expansion loaded; none when the store has none")
+    func expandedCardKeepsItsBody() async throws {
+        let env = try makeEnv()
+        defer { env.finish() }
+        let stored = try insertRow(env, id: "1", folderPath: "INBOX", body: "<p>Stored plans</p>")
+        let missing = try insertRow(env, id: "2", folderPath: "INBOX")
+        let vm = MessageDetailViewModel(messageId: stored.id, dbPool: env.pool, fetchBodyOverride: { _ in })
+        #expect(vm.threadBodies.isEmpty, "control: no card expanded yet")
+        for row in [stored, missing] { await vm.loadThreadMessageBody(row) }
+        #expect(vm.threadBodies[stored.id]?.htmlContent == "<p>Stored plans</p>")
+        #expect(vm.threadBodies[missing.id] == nil)
+        // What the card reads on every body evaluation runs no statement.
+        let statements = env.tape.during { for _ in 0..<20 { _ = vm.threadBodies[stored.id] } }
+        #expect(statements.isEmpty)
+    }
+}

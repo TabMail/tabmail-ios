@@ -29,6 +29,7 @@ final class MessageDetailViewModel {
                 if oldValue != nil, message != nil { reloadThread() }
             }
             refreshChatInboxCopy()
+            refreshShownFolderRoles()
             #if DEBUG
             recordPublicationForTesting(.message)
             #endif
@@ -48,6 +49,7 @@ final class MessageDetailViewModel {
     var threadMessages: [MessageHeader] = [] {
         didSet {
             refreshChatInboxCopy()
+            refreshShownFolderRoles()
             #if DEBUG
             recordPublicationForTesting(.threadMessages)
             #endif
@@ -2992,10 +2994,40 @@ final class MessageDetailViewModel {
         return (roles: read.roles, rows: read.rows.merging(staged) { stored, _ in stored })
     }
 
-    /// Whether ordinary Archive/Move controls must be inert for this row.
-    /// Draft deletion is deliberately separate and remains available.
+    /// Whether ordinary Archive/Move controls must be inert for this row: a draft's, or one whose
+    /// folder role has not been read yet. Draft deletion is deliberately separate and remains
+    /// available. The email screen asks on every body evaluation, so this reads the stored roles
+    /// (`shownFolderRoles`), never the database: a body that read them waited on the main thread
+    /// for a free reader (ios#1817).
     func folderMoveIsForbidden(_ message: MessageHeader) -> Bool {
-        lookupFolderRole(message.folderId) == .drafts
+        guard let read = shownFolderRoles, read.folderIds.contains(message.folderId) else { return true }
+        return read.roles[message.folderId] == .drafts
+    }
+
+    /// The roles of the folders of the rows the email screen shows (`message` and
+    /// `threadMessages`), and the folders that read was for: a folder with no Folder row has no
+    /// role. `refreshShownFolderRoles` reads them off the main thread whenever that set of folders
+    /// changes; until a read lands the roles from the rows before stay, and a failed read leaves
+    /// the controls inert.
+    private(set) var shownFolderRoles: (folderIds: Set<String>, roles: [String: FolderRole])?
+    /// The folders the last read of `shownFolderRoles` was asked for: only a read for the current
+    /// folders sets it.
+    @ObservationIgnored private var shownFolderIdsAskedFor: Set<String>?
+    /// The last read of `shownFolderRoles`, so a test can wait for it.
+    @ObservationIgnored private(set) var shownFolderRolesRead: Task<Void, Never>?
+
+    /// Reads `shownFolderRoles` again when the folders of the shown rows changed, on a reader,
+    /// never on the main thread. Called by the setters of the rows.
+    private func refreshShownFolderRoles() {
+        let folderIds = Set(([message].compactMap { $0 } + threadMessages).map(\.folderId))
+        guard folderIds != shownFolderIdsAskedFor else { return }
+        shownFolderIdsAskedFor = folderIds
+        shownFolderRolesRead = Task { [weak self] in
+            guard let self else { return }
+            let roles = await self.lookupFolderRoles(folderIds)
+            guard self.shownFolderIdsAskedFor == folderIds else { return }
+            self.shownFolderRoles = roles.map { (folderIds: folderIds, roles: $0) }
+        }
     }
 
     // MARK: - Thread Messages
@@ -3198,19 +3230,26 @@ final class MessageDetailViewModel {
         }
     }
 
-    /// Fetch body for any message by ID (used by thread card expansion)
-    func bodyFor(_ messageId: String) -> MessageBody? {
-        try? dbPool.read { db in try MessageBody.fetchOne(db, key: messageId) }
-    }
+    /// The bodies of the thread's other emails that a card expanded, by header id
+    /// (`loadThreadMessageBody`). A card reads them on every body evaluation, so they are kept here,
+    /// never read from the database there: a body that read them waited on the main thread for a
+    /// free reader (ios#1817).
+    private(set) var threadBodies: [String: MessageBody] = [:]
 
-    /// Load body for a thread message on demand (when user expands a bubble)
+    /// Load body for a thread message on demand (when user expands a bubble), fetching it first
+    /// when it is not stored, then keep it for the card (`threadBodies`). A body that cannot be read
+    /// is not kept, so the card shows none.
     func loadThreadMessageBody(_ threadMsg: MessageHeader) async {
         let hasBody = (try? await dbPool.read { db in try HTMLCachePair.isCached(db, headerId: threadMsg.id) }) ?? false
-        guard !hasBody else { return }
-        do {
-            try await fetchBodyWithRetry(for: threadMsg)
-        } catch {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Failed to load thread message body: \(error)") }
+        if !hasBody {
+            do {
+                try await fetchBodyWithRetry(for: threadMsg)
+            } catch {
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Failed to load thread message body: \(error)") }
+            }
+        }
+        if let body = try? await dbPool.read({ db in try MessageBody.fetchOne(db, key: threadMsg.id) }) {
+            threadBodies[threadMsg.id] = body
         }
     }
 
