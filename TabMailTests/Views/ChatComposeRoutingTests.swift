@@ -1410,14 +1410,30 @@ struct ChatComposeRoutingTests {
         }
     }
 
-    /// INVARIANT (#1660): the inbox's new email opens from the account it is bound to, never from
-    /// the app's first account.
-    @Test("A new email asked in the inbox opens from the account it is bound to, not the app's first account")
+    /// INVARIANT (#1660): the inbox's new email never opens from the app's first account. One bound
+    /// to no account ends as the inbox takes it and opens nothing; one bound to an account (as the
+    /// tool always binds it) opens from that account.
+    @Test("A new email asked in the inbox with no account refuses; one bound to an account opens from it, not the app's first")
     func inboxNewEmailPicksItsAccount() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted screens")
         let backend = Backend(asksForReply: false)
         try await HostedAccessibility.withAutomation {
             try await withScreens(.inbox, backend, tag: "from-inbox", chat: false, earlier: true) { screens in
+                let router = AgentToolRouter.shared
+                let ended = OutcomeBox()
+                router.enqueueCompose(AgentToolRouter.ComposeRequest(
+                    mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
+                    subject: "From no account", body: "Hello",
+                    origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox),
+                    onOutcome: { ended.outcome = $0 }))
+                try await Self.waitUntil { ended.outcome != nil }
+                var reason: String?
+                if case .failed(let text)? = ended.outcome { reason = text }
+                #expect(reason == AgentToolRouter.fromAccountMissingReason,
+                        "an unbound new email is refused: \(String(describing: ended.outcome))")
+                #expect(router.composePresentationCount == 0, "nothing opened from the app's first account")
+
+                // Control: an eligible sender's card opens, from that sender.
                 let bound = ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.otherAccount)
                 let card = try await Self.openOwnCard(bound, in: screens)
                 #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "control: the new email's card: \(card)")

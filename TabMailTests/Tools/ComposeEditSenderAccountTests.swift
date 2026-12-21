@@ -523,6 +523,20 @@ struct ComposeEditSenderAccountTests {
         }
     }
 
+    /// Control for the refusal above: in demo with the demo account, the new email is the demo
+    /// account's and its card opens.
+    @Test("email_compose: in demo with the demo account the new email is the demo account's and its card opens")
+    func newEmailInDemoWithTheDemoAccountOpens() async throws {
+        try await withDemoMode(true) {
+            let (ctx, _, _, router) = try makeContext(primaryId: Self.home.id, withDemoRow: true)
+            let captured = try await captureEditAndRequest(router: router) { composeEdit in
+                try await Self.composeInTheInbox(ctx, composeEdit: composeEdit)
+            }
+            #expect(captured.card?.fromAccountId == Self.demo.id, "the card opens from the demo account")
+            #expect(captured.contexts.map(\.senderEmail) == [Self.demo.email])
+        }
+    }
+
     /// #1660: a failed read of the accounts is not "no account": the tool says the accounts could
     /// not be read, writes nothing and opens no card.
     @Test("email_compose: when the accounts cannot be read, nothing is written and no card opens")
