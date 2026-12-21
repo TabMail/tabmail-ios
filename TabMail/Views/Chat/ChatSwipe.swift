@@ -567,7 +567,7 @@ struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
     /// so a drag held before the let-go would carry that old speed into a flick (a swipe opening or
     /// closing, the card closing, the field's panel opening). Held still for
     /// `ChatViewLayout.flickRest` or longer, it lets go at rest.
-    static func letGo(_ drag: Sample, rested: TimeInterval) -> Sample {
+    nonisolated static func letGo(_ drag: Sample, rested: TimeInterval) -> Sample {
         guard rested >= ChatViewLayout.flickRest else { return drag }
         return Sample(travel: drag.travel, velocity: .zero)
     }

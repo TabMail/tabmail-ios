@@ -370,7 +370,7 @@ struct ChatSwipeTests {
                 "the pan holds the freeze under its reveal's id, the one the reveal releases when its view leaves")
         #expect(text.contains("startsAtScreenEdge: atEdge) }, changed: changed, ended: ended))"),
                 "the reveal hands the pan its drag")
-        #expect(text.contains("func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) { Self.handle(recognizer, holding: holdId, changed: changed, ended: ended) }"),
+        #expect(text.contains("func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) { Self.handle(recognizer, holding: holdId, changed: changed, ended: ended) }"),
                 "every recognizer event goes through `handle` (the freeze, ChatSwipeFreezeTests) and `deliver`")
         #expect(text.contains(".onDisappear { ChatSwipeHold.shared.releaseNow(id) open.left(id) }"),
                 "a reveal torn down mid-drag lets go of the id it held")
