@@ -333,6 +333,58 @@ struct MessageDetailDeletedEmailTests {
         #expect(shownBody == Self.openedBody, "with its body")
     }
 
+    // MARK: - The opened row goes before a poll tick's fetch
+
+    enum GoneBeforeTick: String, CaseIterable { case noCopy, copyKept, resolveFails }
+
+    @MainActor
+    @Test("a poll whose opened row went before its tick shows it gone without fetching, opens a kept copy, and keeps the screen when the resolve's read fails",
+          arguments: GoneBeforeTick.allCases)
+    func pollTickFindsTheRowGone(_ state: GoneBeforeTick) async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        try await insertArchiveFolder(in: pool)
+        let opened = openedEmail()
+        try insert(opened, into: pool)
+        let copy = openedEmail(messageId: opened.messageId, rfc822MessageId: opened.rfc822MessageId, folderPath: "Archive")
+        if state == .copyKept { try insert(copy, into: pool) }
+        let fetches = Fetches()
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            fetches.record(msg.id)
+            try await storeBody(under: msg.id, in: pool)
+        })
+        defer { vm.cancelBodyPollForTesting() }
+        vm._testSeedMessage(opened)
+        // A sync removed the row before the poll's first tick.
+        try await deleteHeader(opened.id, in: pool)
+        if state == .resolveFails { try await failResolveReads(in: pool) }
+
+        vm.startBodyPoll()
+        switch state {
+        case .noCopy:
+            try await waitUntil(seconds: 8) { vm.messageNotFound }
+            try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+            // Two more ticks' time: a poll still running would fetch.
+            try await Task.sleep(for: .seconds(4.5))
+            expectGone(vm)
+            #expect(fetches.ids.isEmpty, "nothing is fetched for a gone email: \(fetches.ids)")
+        case .copyKept:
+            try await waitUntil(seconds: 10) { vm.message?.id == copy.id && vm.messageBody != nil }
+            #expect(!vm.messageNotFound, "the email is still there under All Mail: not gone")
+            #expect(vm.message?.id == copy.id, "the copy opens")
+            #expect(fetches.ids == [copy.id], "the copy's body is fetched, not the removed row's: \(fetches.ids)")
+        case .resolveFails:
+            // Two ticks' time.
+            try await Task.sleep(for: .seconds(4.5))
+            let notFound = vm.messageNotFound
+            let shownId = vm.message?.id
+            vm.cancelBodyPollForTesting()
+            try await restoreResolveReads(in: pool)
+            #expect(!notFound, "a failed read is not a deleted email")
+            #expect(shownId == opened.id, "the opened email stays on screen")
+        }
+    }
+
     // MARK: - The resolve's own read fails
 
     @MainActor
