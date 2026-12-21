@@ -54,6 +54,10 @@ struct IMAPChangeFuzzTests {
     struct Mirror {
         var held: [Int: (read: Bool, flagged: Bool)] = [:]
         var cursor: String?
+        /// The folder's re-read list, as the apply keeps it: the ids a read
+        /// returned to read again, until a read removes them or reads them in
+        /// full (`SyncEngine.applyFolderChanges`).
+        var recheck: [String] = []
     }
 
     static func shown(_ server: FakeIMAPServer) -> [Int: (read: Bool, flagged: Bool)] {
@@ -170,8 +174,13 @@ struct IMAPChangeFuzzTests {
         let context = budget ?? (cut
             ? ChangeContext(deadline: Date.distantPast, onProgress: { _ in })
             : ChangeContext(onProgress: { _ in }))
-        let set = try await R.read(w, cursors: [w.inboxId: mirror.cursor], context: context)
+        let set = try await R.read(
+            w, cursors: [w.inboxId: mirror.cursor],
+            recheck: mirror.recheck.isEmpty ? [:] : [w.inboxId: mirror.recheck], context: context)
         let changes = try R.inbox(w, set)
+        let settled = Set(changes.removals).union(changes.records.filter { $0.header != nil }.map(\.messageId))
+        mirror.recheck = mirror.recheck.filter { !settled.contains($0) && !changes.rereadLater.contains($0) }
+            + changes.rereadLater.filter { !settled.contains($0) }
         let server = shown(w.server)
         let present = Set(w.server.messages(in: R.inboxPath).map(\.uid))
 
