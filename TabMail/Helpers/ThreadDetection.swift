@@ -217,10 +217,10 @@ enum ThreadDetection {
     /// thread id), so the search above reaches across it both ways. The rows it found
     /// are split into the sides of each forward: a forward's side is its own thread
     /// (`computedThreadId`, `ThreadUtils.assignComputedThreadId`: the forward, its copies and
-    /// replies), its other copies (its Message-ID), and every email that names it in
-    /// In-Reply-To or References, whatever thread that email was stored under. An email's
-    /// place is the set of sides it is on, and `msg` keeps exactly the emails whose place is
-    /// its own. So the boundary holds the same from either side even when the emails of one
+    /// replies) and every email that names it in In-Reply-To or References, whatever thread
+    /// that email was stored under. An email's place is the set of sides it is on (an email in
+    /// a forward's thread takes that thread's place), and `msg` keeps exactly the emails whose
+    /// place is its own. So the boundary holds the same from either side even when the emails of one
     /// side carry several thread ids (a reply stored before its parent, #1668), and a forward
     /// of a forward, on its source forward's side and on its own, stands apart from both.
     /// A forward stored before the split shares its source's thread, so that thread is its
@@ -233,16 +233,21 @@ enum ThreadDetection {
             ThreadUtils.hasForwardPrefix($0.subject) && !$0.computedThreadId.isEmpty
         }
         guard !forwards.isEmpty else { return [] }
+        func side(_ forward: MessageHeader) -> String {
+            forward.rfc822MessageId.flatMap { $0.isEmpty ? nil : $0 } ?? forward.id
+        }
+        /// The forwards `header` names in In-Reply-To or References.
+        func named(by header: MessageHeader) -> [MessageHeader] {
+            let names = Set((header.inReplyTo.map { [$0] } ?? []) + header.references)
+            return forwards.filter { $0.rfc822MessageId.map { !$0.isEmpty && names.contains($0) } ?? false }
+        }
+        /// An email in a forward's own thread takes that thread's place: the thread's forwards and every
+        /// forward they name, so a reply that names only the nearest forward stays with it. Any other
+        /// email is on the side of each forward it names.
         func place(_ header: MessageHeader) -> Set<String> {
-            let named = Set((header.inReplyTo.map { [$0] } ?? []) + header.references)
-            var sides = Set<String>()
-            for forward in forwards {
-                let rfc = forward.rfc822MessageId ?? ""
-                let onSide = header.computedThreadId == forward.computedThreadId
-                    || (!rfc.isEmpty && (header.rfc822MessageId == rfc || named.contains(rfc)))
-                if onSide { sides.insert(rfc.isEmpty ? forward.id : rfc) }
-            }
-            return sides
+            let threadForwards = forwards.filter { $0.computedThreadId == header.computedThreadId }
+            guard !threadForwards.isEmpty else { return Set(named(by: header).map(side)) }
+            return Set((threadForwards + threadForwards.flatMap { named(by: $0) }).map(side))
         }
         let own = place(msg)
         return Set(results.filter { !$0.computedThreadId.isEmpty && place($0) != own }.map(\.id))

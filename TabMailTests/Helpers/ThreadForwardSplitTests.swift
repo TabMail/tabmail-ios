@@ -354,6 +354,35 @@ struct ThreadDetectionForwardSplitTests {
                 "from the source: both forwards leave")
     }
 
+    /// A reply to the forward that names it in References only (no In-Reply-To), and one that names
+    /// it in In-Reply-To only, each stored under another thread id: each is on the forward's side.
+    @Test("a reply naming the forward in References only, or in In-Reply-To only, stays on the forward's side, seen from each side",
+          arguments: [true, false])
+    func replyNamingTheForwardOneWay(byReferences: Bool) {
+        let reply = header("q1", subject: "Re: Fwd: Plans", rfc822: "q1@example.com", thread: "T-q",
+                           inReplyTo: byReferences ? nil : "g1@example.com",
+                           references: byReferences ? ["a1@example.com", "p1@example.com", "g1@example.com"] : [],
+                           minutesAgo: 8)
+        #expect(kept([root, parent, earlyReply, reply], of: forwardOfParent).map(\.messageId) == ["q1"],
+                "from the forward: the reply stays, the source leaves")
+        #expect(kept([parent, earlyReply, forwardOfParent, reply], of: root).map(\.messageId) == ["p1", "e1"],
+                "from the source: the reply leaves with the forward")
+        #expect(kept([root, parent, forwardOfParent], of: reply).map(\.messageId) == ["g1"],
+                "from the reply: the forward stays, the source leaves")
+    }
+
+    /// A reply to a forward of a forward, in that forward's thread, naming only it (a client that
+    /// writes In-Reply-To or a trimmed chain): it is in the thread the list shows with that forward.
+    @Test("a reply in a forward of a forward's thread that names only that forward stays with it, seen from each")
+    func replyNamingOnlyTheSecondForward() {
+        let reply = header("m1", subject: "Re: Fwd: Fwd: Plans", rfc822: "m1@example.com", thread: "k1@example.com",
+                           inReplyTo: "k1@example.com", references: ["k1@example.com"], minutesAgo: 3)
+        #expect(kept([root, forwardOfParent, reply], of: secondForward).map(\.messageId) == ["m1"],
+                "from the second forward: its reply stays, the first forward and the source leave")
+        #expect(kept([root, forwardOfParent, secondForward], of: reply).map(\.messageId) == ["k1"],
+                "from the reply: the second forward stays, the first forward and the source leave")
+    }
+
     /// A forward stored before the split shares its source's thread, so that thread is its side
     /// (IOS-THREAD-002 case 8): seen from it, the conversation's emails stored under another
     /// thread leave; seen from them, the whole shared thread does.

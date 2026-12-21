@@ -43,7 +43,8 @@ failing that, a stored email that names it (the reverse and lateral probes, unch
    the forward, with no stored ancestor or copy of its own, joins the forward's thread through the
    forward's References (or In-Reply-To, which Thunderbird writes on a forward); a forward stored
    after a reply to it joins that reply's thread, which is the source's when the reply was stored
-   before the forward. Either way the two show together, as before #1555. This is common, not rare:
+   before the forward. Either way the two show together, as before #1555. Such a shared thread is
+   then the forward's side of the split, as in case 8 (#1668). This is common, not rare:
    an account's first sync, and every load of older mail, stores newest first, so on a newly added
    account most forwards whose source is also stored show with it.
 4. **Outlook accounts: a forward stands alone.** The Microsoft Graph sync reads no In-Reply-To or
