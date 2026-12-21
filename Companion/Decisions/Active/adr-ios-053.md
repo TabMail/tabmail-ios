@@ -9,7 +9,8 @@
 > **Amendment 5, 2026-12-21 (ios#1253): only a panel turn's own card keeps its answer down.** The thread's chat
 > holds no answer down: only the panel talks to the agent, so no answer follows the field's own reply card, and every
 > answer that arrives with the panel collapsed raises the sheet (amendment 3's `fieldComposeOpened` is gone). In a new
-> email's chat, a card a panel turn opens (`email_compose`) keeps that turn's answer down (`ChatNewThreadView.cardOpened`).
+> email's chat, a card a panel turn opens (`email_compose`) keeps that turn's answer down (`ChatNewThreadView.cardOpened`);
+> the field's own card there sets nothing, as in the thread's chat.
 > The flag is cleared by every new turn the pill starts from a message (`DynamicIslandChat.onTurnStart`: the panel's
 > Send, Re-send, Rewind, a failed send's Retry) and by the next field Send, never by a resume of a turn cut off in
 > transit, which continues the turn whose card opened.

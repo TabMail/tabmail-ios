@@ -144,15 +144,16 @@ struct ChatComposeRoutingTests {
         /// `holdsChatTurns`: each turn for the agent (not the field's compose) is answered only once
         /// the test signals it, so the test can act while the agent works.
         init(asksForReply: Bool = true, asksForNewEmail: Bool = false,
-             failsFirst: ChatReplyRecoveryTests.Failure? = nil, failures: Int = 1, composedSubject: String = "",
-             holdsChatTurns: DispatchSemaphore? = nil) {
+             failsFirst: ChatReplyRecoveryTests.Failure? = nil, failures: Int = 1, firstFailure: Int = 1,
+             composedSubject: String = "", holdsChatTurns: DispatchSemaphore? = nil) {
             http.register(path: "/completions/chat", method: "POST") { [record] request in
                 let body = String(decoding: request.body ?? Data(), as: UTF8.self)
                 let count = record.bodies.withLock { bodies in
                     bodies.append(body)
                     return bodies.count
                 }
-                if count <= failures, let failsFirst {
+                // Requests `firstFailure` up to `firstFailure + failures - 1`, counted from 1, fail.
+                if count >= firstFailure, count < firstFailure + failures, let failsFirst {
                     switch failsFirst {
                     case .connectionLost: return .transportError(.networkConnectionLost)
                     case .serverError: return .status(500)
