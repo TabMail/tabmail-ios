@@ -238,7 +238,7 @@ extension SyncEngine {
                     result.armedTurnoverPath = folder.path
                 }
             }
-        case .untracked:
+        case .untracked(let observation):
             // The reader could not track the folder this pass (no change tracking
             // on this session or this selection): it is not covered, so the engine
             // lists it when it changed, and the full sync lists it too. The
@@ -248,6 +248,19 @@ extension SyncEngine {
             // start a new baseline past every message that arrived meanwhile,
             // which only a foreground listing would then fetch.
             state.tracking = false
+            // #983: the server stopped keeping the modseqs the bookmark counts
+            // on, so the bookmark no longer covers the folder's older mail. The
+            // folder is owed a catch-up check: the catch-up then treats it as
+            // untracked and lists it on the untracked schedule (its daily check,
+            // or when its counters move). A clean listing settles the debt; while
+            // the server still answers NOMODSEQ the next pass owes it again, and
+            // once modseqs return nothing does. No lapse is marked, so a server
+            // that never sends modseqs again costs one listing a day, never one
+            // a pass. Writing changeState for this was approved (2026-12-21).
+            if observation.modSeqsLost, cursor != nil, !state.selfHealDue {
+                state.selfHealOwed += 1
+                state.selfHealLapse = nil
+            }
         case .baselining:
             state.tracking = false
         case .baselineReady:
