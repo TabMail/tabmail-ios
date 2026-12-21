@@ -125,6 +125,10 @@ devices and apps, and the "tag alphabet" above now means that id alphabet.
   id have an entry is sent as it is; any other token-shaped string, in it or in fresh text, is a literal and is hidden
   as `TEXT`. One helper decodes stored text for a screen or an action (`PrivacyStoredText.decode`). The earlier stored
   list of hidden values and its seeding are removed.
+  *Chat answers (2026-12-21):* an assistant turn always stores its entry list, `[]` when it has none
+  (`ChatTurn.storedValues`), so NULL there means the answer was stored before entries were kept. Such an answer is still
+  shown and searchable, and is left out of the chat's resent history and the knowledge base refine, its saved reasoning
+  with it (`ChatTurn.isSentToModel`). Every other column keeps NULL for none.
 
 Trade-off: anyone holding the key and a guessed value can compute its id, so the key is kept like a credential and never
 logged; the per-account key keeps two accounts' ids unrelated.

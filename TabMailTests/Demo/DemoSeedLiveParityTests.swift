@@ -13,8 +13,9 @@ import GRDB
 /// - an Inbox email from a person: a summary with its text message, a tag, and a suggestion with
 ///   its body, its text version and its other reply (`changeCommand`), cached like a live reply;
 /// - an Inbox email from a no-reply sender: a summary, a tag, and the filtered sentinel (`AIService.processReply`), never cached (`AccountManager.storeSuggestion`);
-/// - any other folder: the chat summary only (no tag, no suggestion), and nothing for a draft
-///   (`ActiveAIQueue.chatSummaryAllowed`).
+/// - any other folder: the chat summary, no tag, and a suggestion only for a thread's newest email
+///   from someone else, which the chat asks for in any folder but Drafts and Sent (#1734); nothing
+///   for a draft (`ActiveAIQueue.chatSummaryAllowed`).
 /// Seeds the real demo data into an installed `AppDatabase.shared`: `.serialized`, `.processGlobalState`.
 @Suite("Demo seed — every email as the live AI steps leave it", .serialized, .processGlobalState)
 struct DemoSeedLiveParityTests {
@@ -57,6 +58,12 @@ struct DemoSeedLiveParityTests {
             let folders = try Folder.filter(Column("accountId") == DemoSeed.demoAccountId).fetchAll(db)
             let roles = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0.role) })
             #expect(headers.count == 16)
+            // The newest email of each thread, drafts left out as the chat leaves them out; an email
+            // with no thread stands alone.
+            let newestIds = Set(Dictionary(grouping: headers.filter { roles[$0.folderId] != .drafts }) {
+                $0.computedThreadId.isEmpty ? $0.id : $0.computedThreadId
+            }.values.compactMap { thread in thread.max { $0.date < $1.date }?.id })
+            var newestElsewhere: Set<String> = []
 
             for header in headers {
                 let id = header.messageId
@@ -79,13 +86,19 @@ struct DemoSeedLiveParityTests {
                 #expect(Self.nonEmpty(header.summaryBlurb), "\(id): summary")
                 #expect(Self.nonEmpty(header.summaryTextMessage), "\(id): summary text message")
 
-                guard role == .inbox else {
+                if role == .inbox {
+                    #expect(header.isInInbox, "\(id)")
+                    #expect(header.actionTag != nil, "\(id): an Inbox email is tagged")
+                } else {
                     #expect(header.actionTag == nil, "\(id): only the Inbox is tagged")
-                    #expect(header.suggestion == nil, "\(id): only the Inbox gets a reply")
-                    continue
+                    guard role != .sent, newestIds.contains(header.id) else {
+                        #expect(header.suggestion == nil, "\(id): no step asks for its reply")
+                        continue
+                    }
+                    newestElsewhere.insert(id)
                 }
-                #expect(header.isInInbox, "\(id)")
-                #expect(header.actionTag != nil, "\(id): an Inbox email is tagged")
+                // THE INVARIANT (#1734): the chat has nothing to ask the AI for.
+                #expect(ActiveAIQueue.replyDone(header, forChat: true), "\(id): opening its chat would ask for a reply")
 
                 if EmailFilter.isNoReply(header.fromAddress) {
                     #expect(header.suggestion == ReplyResult.filtered, "\(id): the filtered sentinel")
@@ -100,6 +113,7 @@ struct DemoSeedLiveParityTests {
                     #expect(cachedSuggestion == suggestion, "\(id): cached like a live reply")
                 }
             }
+            #expect(newestElsewhere == ["demo-msg-12", "demo-msg-13"], "control: the two newest emails outside the Inbox were checked")
         }
     }
 

@@ -548,9 +548,9 @@ struct ChatStoreTurnsToMessagesExtendedTests {
     func preservesOrder() async {
         let turns = [
             ChatTurn(id: "t1", timestamp: 1000, role: "user", content: "chat_converse", userMessage: "First", type: "normal", chars: 5, renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil),
-            ChatTurn(id: "t2", timestamp: 2000, role: "assistant", content: "Response 1", userMessage: nil, type: "normal", chars: 10, renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil),
+            ChatTurn(id: "t2", timestamp: 2000, role: "assistant", content: "Response 1", userMessage: nil, type: "normal", chars: 10, renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: "[]"),
             ChatTurn(id: "t3", timestamp: 3000, role: "user", content: "chat_converse", userMessage: "Second", type: "normal", chars: 6, renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil),
-            ChatTurn(id: "t4", timestamp: 4000, role: "assistant", content: "Response 2", userMessage: nil, type: "normal", chars: 10, renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil),
+            ChatTurn(id: "t4", timestamp: 4000, role: "assistant", content: "Response 2", userMessage: nil, type: "normal", chars: 10, renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: "[]"),
         ]
         let messages = await ChatStore.shared.turnsToMessages(turns)
         #expect(messages.count == 4)

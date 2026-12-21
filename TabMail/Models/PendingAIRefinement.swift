@@ -99,7 +99,7 @@ struct KBRefineSnapshot: Codable, Sendable {
         let type: String         // "normal" | "greeting" | ...
         let text: String         // dereferenced, role-specific per rules above
         /// An assistant turn's `privacyValues`: the entries for the tokens `text` holds. Nil for a user turn, and
-        /// in a snapshot queued before entries were kept.
+        /// for an answer stored before entries were kept, which the refine leaves out.
         var values: String? = nil
 
         /// Build a snapshot Turn from a live `ChatTurn` with the role-aware text
