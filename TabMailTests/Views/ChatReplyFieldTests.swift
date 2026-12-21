@@ -1670,8 +1670,8 @@ struct ChatReplyFieldTests {
         // One bridge for every chat pan: the field's drag reads the swipes' sample and outcome, with
         // no delivery of its own.
         let swipe = try Self.source("TabMail/Views/Chat/ChatSwipe.swift")
-        #expect(Self.count("ChatHorizontalPan.deliver(recognizer, moved: { moved(coordinator.share($0)) }, ended: { coordinator.letGo() ended(coordinator.share(ChatFieldDrag.letGo($0, rested: recognizer.restedBeforeLift), atLetGo: true), $1) })", in: swipe) == 1,
-                "the field's pan hands on only the field's share of each sample (`ChatFieldPan.Coordinator.share`), its let-go at rest after a hold (`ChatFieldDrag.letGo`)")
+        #expect(Self.count("ChatHorizontalPan.deliver(recognizer, moved: { moved(coordinator.share($0)) }, ended: { coordinator.letGo() ended(coordinator.share($0, atLetGo: true), $1) })", in: swipe) == 1,
+                "the field's pan hands on only the field's share of each sample (`ChatFieldPan.Coordinator.share`), its let-go at rest after a hold (`ChatHorizontalPan.deliver`)")
         // The rest is read on the touches' clock from the last move to the lift; a touch coming
         // down is not a move (a second finger landing during a hold leaves it a hold), and each
         // new drag starts with nothing.

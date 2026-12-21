@@ -183,28 +183,28 @@ struct ChatFieldDragTests {
     // then held still, so a drag held before the let-go must not carry that speed into the flick.
     @Test("A finger held still before it lifts lets go at rest; one lifted with its move keeps its speed")
     func heldLetGoIsAtRest() {
-        let rest = ChatViewLayout.fieldFlickRest
+        let rest = ChatViewLayout.flickRest
         // 25 up at 250 pt/s predicts 87.5: a flick that opens.
         let flick = ChatHorizontalPan.Sample(travel: CGSize(width: 0, height: -25), velocity: CGSize(width: 0, height: -250))
         let atRest = ChatHorizontalPan.Sample(travel: flick.travel, velocity: .zero)
-        let lifted = ChatFieldDrag.letGo(flick, rested: 0)
-        let liftedSoon = ChatFieldDrag.letGo(flick, rested: rest / 2)
-        let justShort = ChatFieldDrag.letGo(flick, rested: rest.nextDown)
-        let heldTheRest = ChatFieldDrag.letGo(flick, rested: rest)
-        let heldLong = ChatFieldDrag.letGo(flick, rested: 0.3)
+        let lifted = ChatHorizontalPan.letGo(flick, rested: 0)
+        let liftedSoon = ChatHorizontalPan.letGo(flick, rested: rest / 2)
+        let justShort = ChatHorizontalPan.letGo(flick, rested: rest.nextDown)
+        let heldTheRest = ChatHorizontalPan.letGo(flick, rested: rest)
+        let heldLong = ChatHorizontalPan.letGo(flick, rested: 0.3)
         #expect(lifted == flick && ChatFieldDrag.opens(letGo: lifted), "lifted with its move, it is a flick")
         #expect(liftedSoon == flick && ChatFieldDrag.opens(letGo: liftedSoon), "lifted a few frames after its move, still a flick")
         #expect(justShort == flick, "just short of the rest, its speed is kept")
         #expect(heldTheRest == atRest, "held still the rest, it lets go at rest, its travel kept")
         #expect(heldLong == atRest && !ChatFieldDrag.opens(letGo: heldLong), "held still 0.3 s at 25 up, it settles back")
         let far = ChatHorizontalPan.Sample(travel: CGSize(width: 0, height: -70), velocity: CGSize(width: 0, height: -250))
-        let farHeld = ChatFieldDrag.letGo(far, rested: 0.3)
+        let farHeld = ChatHorizontalPan.letGo(far, rested: 0.3)
         #expect(ChatFieldDrag.opens(letGo: farHeld), "held still past the open distance, it still opens")
         // Both axes go to rest: a drag that ends more sideways than up (80 across, 65 up), held
         // after a move back toward the middle (-160 pt/s across), would predict 40 across and 65
         // up, and open, if its sideways speed were kept.
         let sideways = ChatHorizontalPan.Sample(travel: CGSize(width: 80, height: -65), velocity: CGSize(width: -160, height: 0))
-        let sidewaysHeld = ChatFieldDrag.letGo(sideways, rested: 0.3)
+        let sidewaysHeld = ChatHorizontalPan.letGo(sideways, rested: 0.3)
         #expect(ChatFieldDrag.opens(letGo: sideways), "control: lifted with that speed, it would open")
         #expect(sidewaysHeld == ChatHorizontalPan.Sample(travel: sideways.travel, velocity: .zero), "held, its travel is kept and both speeds go to rest")
         #expect(!ChatFieldDrag.opens(letGo: sidewaysHeld), "held, it ends more sideways than up and settles back")
@@ -245,13 +245,13 @@ struct ChatFieldDragTests {
         #expect(coordinator.gestureRecognizer(pan, shouldReceive: second), "control: the pan takes the second finger")
         pan.lifted(at: 10.25)
         let rested = pan.restedBeforeLift
-        let held = ChatFieldDrag.letGo(flick, rested: rested)
+        let held = ChatHorizontalPan.letGo(flick, rested: rested)
         #expect(rested == 0.25, "the rest counts from the last move, not from the second finger")
         #expect(!ChatFieldDrag.opens(letGo: held), "held, it settles back")
         pan.reset()
         pan.moved(at: 20)
         pan.lifted(at: 20)
-        let lifted = ChatFieldDrag.letGo(flick, rested: pan.restedBeforeLift)
+        let lifted = ChatHorizontalPan.letGo(flick, rested: pan.restedBeforeLift)
         #expect(ChatFieldDrag.opens(letGo: lifted), "control: the same drag lifted with its move opens")
     }
 
@@ -413,7 +413,7 @@ struct ChatFieldDragTests {
         text.contentOffset = CGPoint(x: 0, y: 40)
         let further = coordinator.share(Self.sample(0, -170, speed: -200))
         #expect(further == Self.sample(0, -70, speed: -200), "the finger went on up: the rest is still the field's")
-        let letGo = coordinator.share(ChatFieldDrag.letGo(Self.sample(0, -170, speed: -200), rested: 0), atLetGo: true)
+        let letGo = coordinator.share(ChatHorizontalPan.letGo(Self.sample(0, -170, speed: -200), rested: 0), atLetGo: true)
         let opens = ChatFieldDrag.opens(letGo: letGo)
         #expect(opens, "and its let-go opens the panel")
 
@@ -426,7 +426,7 @@ struct ChatFieldDragTests {
             let past = coordinator.share(Self.sample(0, -130, speed: -600))
             #expect(past == Self.sample(0, -30, speed: -600), "control: past the end the field has the rest")
             text.contentOffset = .zero
-            let flick = coordinator.share(ChatFieldDrag.letGo(Self.sample(0, -130, speed: -600), rested: rested), atLetGo: true)
+            let flick = coordinator.share(ChatHorizontalPan.letGo(Self.sample(0, -130, speed: -600), rested: rested), atLetGo: true)
             #expect(flick == Self.sample(0, -30, speed: speed), "the field keeps its 30 and, unless the finger rested, the flick")
             let flickOpens = ChatFieldDrag.opens(letGo: flick)
             #expect(flickOpens == opensIt, "30 alone is short of the open distance; only the flick carries it past")
@@ -462,7 +462,7 @@ struct ChatFieldDragTests {
                 let down = coordinator.share(Self.sample(0, -160, speed: 200))
                 #expect(down == Self.sample(0, 0), "10 down took 10 of the text back: nothing, no speed, is the field's")
             }
-            let rested = ChatFieldDrag.letGo(Self.sample(0, -160, speed: 200), rested: Self.parked)
+            let rested = ChatHorizontalPan.letGo(Self.sample(0, -160, speed: 200), rested: Self.parked)
             let letGo = coordinator.share(rested, atLetGo: true)
             #expect(letGo == Self.sample(0, 0), "the let-go gives the field nothing (the 10 down first seen at the let-go: \(seenAtLetGo))")
             let shut = !ChatFieldDrag.opens(letGo: letGo)
@@ -518,7 +518,7 @@ struct ChatFieldDragTests {
         let back = coordinator.share(Self.sample(0, -165, speed: 300))
         #expect(back == Self.sample(0, -65, speed: 300), "control: the text has not shown the 15 down yet")
         text.contentOffset = CGPoint(x: 0, y: end - 15)
-        let rested = ChatFieldDrag.letGo(Self.sample(0, -165, speed: 300), rested: Self.parked)
+        let rested = ChatHorizontalPan.letGo(Self.sample(0, -165, speed: 300), rested: Self.parked)
         let letGo = coordinator.share(rested, atLetGo: true)
         #expect(letGo == Self.sample(0, 0), "the let-go reads the text 15 short: the finger brought it back, nothing is the field's")
         let shut = !ChatFieldDrag.opens(letGo: letGo)
@@ -542,7 +542,7 @@ struct ChatFieldDragTests {
             text.contentOffset = CGPoint(x: 0, y: end - 15)
             let nearTop = Self.sample(0, -179.5, speed: -300)
             let shared = atLetGo
-                ? coordinator.share(ChatFieldDrag.letGo(nearTop, rested: 0), atLetGo: true)
+                ? coordinator.share(ChatHorizontalPan.letGo(nearTop, rested: 0), atLetGo: true)
                 : coordinator.share(nearTop)
             #expect(shared == Self.sample(0, 0),
                     "the text shows the 15 down with the finger half a point under its highest: nothing, no speed, is the field's (at the let-go: \(atLetGo))")
@@ -575,7 +575,7 @@ struct ChatFieldDragTests {
         #expect(upAgain == Self.sample(0, 0), "the text took the 10 down back: nothing, no speed, is the field's")
         // A quick flick up as the finger lifts, the text half a point short of its end.
         text.contentOffset = CGPoint(x: 0, y: end - 0.5)
-        let flick = coordinator.share(ChatFieldDrag.letGo(Self.sample(0, -109.5, speed: -300), rested: 0), atLetGo: true)
+        let flick = coordinator.share(ChatHorizontalPan.letGo(Self.sample(0, -109.5, speed: -300), rested: 0), atLetGo: true)
         #expect(flick == Self.sample(0, 0), "the let-go gives the field nothing")
         let shut = !ChatFieldDrag.opens(letGo: flick)
         #expect(shut, "the panel stays shut")
@@ -670,7 +670,7 @@ struct ChatFieldDragTests {
         }
         // A flick up as the finger lifts, the text 5 short.
         text.contentOffset = CGPoint(x: 0, y: end - 5)
-        let flick = coordinator.share(ChatFieldDrag.letGo(Self.sample(0, -125, speed: -600), rested: 0), atLetGo: true)
+        let flick = coordinator.share(ChatHorizontalPan.letGo(Self.sample(0, -125, speed: -600), rested: 0), atLetGo: true)
         #expect(flick == Self.sample(0, 0), "the let-go gives the field nothing")
         let shut = !ChatFieldDrag.opens(letGo: flick)
         #expect(shut, "the panel stays shut")
@@ -1006,7 +1006,7 @@ struct ChatFieldDragTests {
 
     /// A pan whose travel and speed the test sets, as UIKit reports them to the delegate and the
     /// action.
-    private final class MovedPan: UIPanGestureRecognizer {
+    private final class MovedPan: ChatRestingPan {
         var event: UIGestureRecognizer.State = .possible
         var travel = CGPoint.zero
         var speed = CGPoint.zero
