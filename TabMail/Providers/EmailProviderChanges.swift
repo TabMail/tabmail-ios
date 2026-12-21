@@ -299,8 +299,8 @@ struct ChangeRecord: Sendable {
     /// The message's header as read by id this round, for a message whose
     /// record came from a delta page (Outlook's per-change read). Only a Drafts
     /// folder's merge takes fields from it: a draft is edited in place there,
-    /// under the same id, so its subject, recipients, preview and date change
-    /// while the delta carries only its state (#1069).
+    /// under the same id, so its subject, recipients and date change while the
+    /// delta carries only its state (#1069).
     var currentHeader: MessageHeaderInfo?
 
     /// A full record built from a fetched header. Its user labels are the

@@ -1158,7 +1158,7 @@ struct OutlookChangeReadingTests {
     /// Drafts delta carries only the state fields, so before #1069 the list row
     /// and search kept the old subject and recipients until the folder started
     /// over.
-    @Test("A draft edited in another app takes its new subject, recipient and preview, in the list and in search")
+    @Test("A draft edited in another app takes its new subject and recipient, in the list and in search; its preview is kept, not blanked")
     func draftEditedElsewhereTakesItsNewHeaders() async throws {
         try await Self.withWorld(seeds: [Self.seed("d-1", in: Self.drafts)]) { w in
             try w.insertRow("d-1", in: Self.drafts)
@@ -1179,7 +1179,9 @@ struct OutlookChangeReadingTests {
             let row = try #require(try w.row("d-1", in: Self.drafts))
             #expect(row.subject == "Zebrafinch plan", "the list row kept the old subject")
             #expect(row.to.contains("edited@example.com"), "the list row kept the old recipient: \(row.to)")
-            #expect(row.snippet == "Edited words", "the list row kept the old preview")
+            // Outlook's header read carries no preview (the body sets it): the
+            // stored one stays rather than going blank.
+            #expect(row.snippet == held.snippet, "the list row's preview was blanked: \(row.snippet)")
             #expect(row.id == held.id, "the edit is the same draft, not a new row")
             let hits = try await SearchIndex.shared.keywordSearch(query: "zebrafinch", folderIds: [drafts.id])
             let found = hits.contains { $0.contentKey == ContentKey(rawValue: held.id) }

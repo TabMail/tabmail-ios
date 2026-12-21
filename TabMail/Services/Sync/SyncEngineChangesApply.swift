@@ -583,18 +583,20 @@ extension SyncEngine {
         return !keptBack
     }
 
-    /// A stored draft takes the subject, recipients, preview and date of its
-    /// copy as read by id: another app edited it in place, under the same id
-    /// (#1069). Returns whether anything changed. Other folders never take
-    /// these fields from a change: a received or sent message's headers never
-    /// change.
+    /// A stored draft takes the subject, recipients and date of its copy as
+    /// read by id, and its preview when the read carries one: another app
+    /// edited it in place, under the same id (#1069). An empty preview is not
+    /// known (Outlook's header read carries none; the body sets it), so the
+    /// stored one stays. Returns whether anything changed. Other folders never
+    /// take these fields from a change: a received or sent message's headers
+    /// never change.
     private nonisolated static func takeDraftEdit(_ current: MessageHeaderInfo, into row: inout MessageHeader) -> Bool {
         let before = row
         row.subject = current.subject
         row.to = current.to
         row.cc = current.cc
         row.bcc = current.bcc
-        row.snippet = EmailFilter.cleanSnippet(current.snippet)
+        if !current.snippet.isEmpty { row.snippet = EmailFilter.cleanSnippet(current.snippet) }
         row.date = current.date
         row.providerDate = current.providerOrderDate
         return row.subject != before.subject || row.to != before.to || row.cc != before.cc
