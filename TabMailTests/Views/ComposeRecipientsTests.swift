@@ -72,6 +72,41 @@ struct ComposeRecipientsTests {
         #expect(edited[role].tokens == ["new@example.com"])
     }
 
+    /// An AI edit that adds someone the field already holds, spelled in another case, with a name:
+    /// the field keeps its one token, and the name is kept under it, where the chip and the card
+    /// read it (ios#1179). A new address keeps its own spelling and name (control).
+    @Test("An AI add of a held address in another case keeps the name under the field's own token",
+          arguments: Role.allCases)
+    func readdInAnotherCaseKeepsTheName(role: Role) throws {
+        let held = try #require(Self.start[role].tokens.first)
+        let delta = RecipientDelta(
+            adds: RecipientEntry(["\"Dana Roe\" <\(held.uppercased())>", "\"New Person\" <New@example.com>"]),
+            removes: [])
+        let edited: ComposeDraftGuards.Recipients
+        switch role {
+        case .to: edited = Self.start.applying(to: delta, cc: nil, bcc: nil)
+        case .cc: edited = Self.start.applying(to: nil, cc: delta, bcc: nil)
+        case .bcc: edited = Self.start.applying(to: nil, cc: nil, bcc: delta)
+        }
+        Self.expectOnly(role, changed: edited, "AI edit")
+        #expect(edited[role].tokens == [held, "New@example.com"], "one token for the held address, as the field spells it")
+        #expect(edited[role].displayNames == [held: "Dana Roe", "New@example.com": "New Person"],
+                "each name is kept under the token the field holds: \(edited[role].displayNames)")
+    }
+
+    /// The field holds the address in mixed case, with a name; the edit spells it in lower case
+    /// with another name: still one token, as the field spells it, now with the edit's name
+    /// (ios#1179). Matching must ignore case on the field's side too, or the person is added twice.
+    @Test("An AI add of a mixed-case held address in lower case keeps one token and gives it the edit's name")
+    func readdOfAMixedCaseTokenKeepsOneToken() {
+        var field = ComposeDraftGuards.RecipientField(tokens: ["Dana@Example.com", "to@example.com"])
+        field.displayNames["Dana@Example.com"] = "Dana"
+        let delta = RecipientDelta(adds: RecipientEntry(["\"Dana Roe\" <dana@example.com>"]), removes: [])
+        let edited = ComposeDraftGuards.applying(delta, to: field)
+        #expect(edited.tokens == ["Dana@Example.com", "to@example.com"], "one token, in the field's spelling: \(edited.tokens)")
+        #expect(edited.displayNames == ["Dana@Example.com": "Dana Roe"], "the edit's name, under that token: \(edited.displayNames)")
+    }
+
     /// Text that names no address is kept as a rejected entry of the field it
     /// was given to, saved there, and refuses Send until the user edits it.
     @Test("A commit and an AI add keep text that names no address in their field, and a tap edits it",

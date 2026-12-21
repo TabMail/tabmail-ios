@@ -645,10 +645,18 @@ enum ComposeDraftGuards {
                 value.input = inputLine(kept)
             }
         }
-        var seen = Set(value.tokens.map { $0.lowercased() })
         for recipient in delta.adds.recipients {
-            if seen.insert(recipient.address.lowercased()).inserted { value.tokens.append(recipient.address) }
-            if let name = recipient.name, !name.isEmpty { value.displayNames[recipient.address] = name }
+            // An address the field holds in any case keeps its token, and the name goes under that
+            // token, where the chip and the card read it (ios#1179).
+            let key = recipient.address.lowercased()
+            let token: String
+            if let held = value.tokens.first(where: { $0.lowercased() == key }) {
+                token = held
+            } else {
+                token = recipient.address
+                value.tokens.append(token)
+            }
+            if let name = recipient.name, !name.isEmpty { value.displayNames[token] = name }
         }
         value.rejected += delta.adds.leftovers
         return value
