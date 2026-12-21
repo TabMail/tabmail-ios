@@ -72,8 +72,17 @@ struct EmailComposeTool: AgentTool, Sendable {
 
         // The account the new email is sent from, read once: the AI signs the body as this
         // account, and the card opens from it on every screen (`ComposeOrigin.fromAccountId`), so
-        // the two cannot differ.
-        let account = await Self.sendingAccount(openEmailAccountId: origin.fromAccountId, db: ctx.db)
+        // the two cannot differ. Without one, nothing is written and no card opens.
+        let account: Account
+        do {
+            guard let found = try await Self.sendingAccount(openEmailAccountId: origin.fromAccountId, db: ctx.db) else {
+                return ComposeOutcome.failed(Self.noSendingAccountReason).describeForLLM
+            }
+            account = found
+        } catch {
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[EmailComposeTool] sending account read failed: \(error)") }
+            return ComposeOutcome.failed(Self.accountsUnreadableReason).describeForLLM
+        }
 
         // When a compose instruction is present, run it through the backend LLM
         // to generate the actual email content — matching TB's runComposeEdit() flow.
@@ -110,7 +119,7 @@ struct EmailComposeTool: AgentTool, Sendable {
                 bcc: bcc,
                 subject: generatedSubject,
                 body: generatedBody,
-                origin: ComposeOrigin(sessionKey: origin.sessionKey, screen: origin.screen, fromAccountId: account?.id),
+                origin: ComposeOrigin(sessionKey: origin.sessionKey, screen: origin.screen, fromAccountId: account.id),
                 onOutcome: onOutcome,
                 outcomeState: state
             )
@@ -119,6 +128,14 @@ struct EmailComposeTool: AgentTool, Sendable {
     }
 
     // MARK: - Compose Edit (TB Parity)
+
+    /// What the model hears when no mail account can send the new email (none is set up, or in demo
+    /// the demo account is gone): nothing is written and no card opens.
+    static let noSendingAccountReason = "there is no email account to send from, so no email was written"
+
+    /// What the model hears when the accounts could not be read to pick the sender: nothing is
+    /// written and no card opens.
+    static let accountsUnreadableReason = "the email accounts could not be read, so no email was written; try again"
 
     /// The account a new email the assistant writes is sent from: the account of the email open
     /// where the user asked (`openEmailAccountId`: the chat's `ComposeOrigin.fromAccountId`, bound
@@ -130,11 +147,12 @@ struct EmailComposeTool: AgentTool, Sendable {
     /// debug-menu coexistence the real primary is ALSO isPrimary, so an unscoped lookup could
     /// pick (and send via) the real account. The sidebar's list is the demo account alone in
     /// demo and never has it otherwise.
-    static func sendingAccount(openEmailAccountId: String?, db: any DatabaseReader & Sendable) async -> Account? {
+    /// Nil when that list has no account; a failed read throws, so it is never taken for "no account".
+    static func sendingAccount(openEmailAccountId: String?, db: any DatabaseReader & Sendable) async throws -> Account? {
         let demoActive = DemoModeStore.isDemoActive
-        let accounts = ((try? await db.read { db in
+        let accounts = try await db.read { db in
             try Account.sidebarRequest(demoActive: demoActive).fetchAll(db)
-        }) ?? []).filter(\.isActive)
+        }.filter(\.isActive)
         return accounts.first { $0.id == openEmailAccountId }
             ?? accounts.first { $0.isPrimary }
             ?? accounts.first

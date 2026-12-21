@@ -900,29 +900,24 @@ struct IMAPMoveIntoTrackedFolderTests {
             #expect(!moved.isFlagged, "the bystander's flag is not applied to the moved message")
             #expect(moved.observedUidValidity == nil, "the moved row is not given the destination's epoch")
             // The user marks the message they see read while its move is still
-            // queued. Its address is unknown until the move lands, so the read is
-            // refused (fail closed, the design since the address fix): nothing is
-            // queued and the row stays unread, so no action can reach Archive/88.
+            // queued. Its address is unknown until the move lands, so nothing is
+            // queued for it and no action can reach Archive/88; the read is shown
+            // and held for the address the move proves (#939).
             await AccountManager.shared.markRead([moved])
             #expect(try await w.pool.read { db in try PendingOperation.filter(Column("type") == "markRead").fetchCount(db) } == 0,
                     "a read on an address not yet known is never queued")
-            #expect(try !w.seeded().isRead, "the refused read leaves the row unread, as the user can see")
+            #expect(try w.seeded().isRead, "the held read is shown, not dropped")
             await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
             try await w.drain()
-            try await w.normalSync()
-            #expect(!w.server.flags(in: "Archive", uid: 88).contains("\\Seen"), "the bystander is untouched")
-            #expect(w.server.wrongMessageViolations().isEmpty)
-            // Recoverable by one ordinary gesture: once the move has landed, the
-            // same read reaches the message the user saw, and only it.
-            let landed = try w.seeded()
-            await AccountManager.shared.markRead([landed])
+            await AccountManager.shared.awaitWriteQueueDrain()
             try await w.drain()
             let onServer = ["INBOX", "Archive"].flatMap { path in w.server.uids(in: path, rfc822MessageId: Self.target).map { (path, $0) } }
             #expect(onServer.count == 1, "one copy of the moved message: \(onServer)")
             if let (path, uid) = onServer.first {
-                #expect(w.server.flags(in: path, uid: uid).contains("\\Seen"), "the repeated read reaches the message the user read")
+                #expect(path == "Archive" && uid != 88, "the move landed under a new UID: \(onServer)")
+                #expect(w.server.flags(in: path, uid: uid).contains("\\Seen"), "the held read reaches the message the user read")
             }
-            #expect(!w.server.flags(in: "Archive", uid: 88).contains("\\Seen"), "the bystander is still untouched")
+            #expect(!w.server.flags(in: "Archive", uid: 88).contains("\\Seen"), "the bystander is untouched")
             #expect(w.server.flags(in: "Archive", uid: 88).contains("\\Flagged"))
             #expect(w.server.wrongMessageViolations().isEmpty)
         }

@@ -504,24 +504,65 @@ struct ComposeEditSenderAccountTests {
     }
 
     /// Demo boundary (ADR-IOS-038): in demo with no demo account, a new email is never signed as,
-    /// or opened with, a real account.
+    /// or opened with, a real account. With no account to send from nothing is written and no card
+    /// opens, so no screen can fall back to its first account (#1660).
     @Test("email_compose: in demo without the demo account the new email never takes a real account")
     func newEmailInDemoWithoutTheDemoAccountTakesNoRealAccount() async throws {
         try await withDemoMode(true) {
             let (ctx, _, _, router) = try makeContext(primaryId: Self.home.id)
+            let box = ContextBox()
+            let task = Task { @MainActor () -> String in
+                try await Self.composeInTheInbox(ctx, composeEdit: { context, _, _, _ in
+                    await box.append(context)
+                    return Self.cannedEdit()
+                })
+            }
+            // A card that opens is the regression: the tool would wait on it, so close it and
+            // record it, and the test fails instead of hanging.
+            let opened = await waitForPendingCompose(on: router, host: ComposeTestOrigin.inboxHost, timeout: 1.0)
+            opened?.onOutcome(.cancelled)
+            let output = try await task.value
+            let openedFrom = opened?.fromAccountId
+            #expect(openedFrom == nil, "no card opens")
+            let contexts = await box.contexts
+            #expect(contexts.isEmpty, "nothing is written as any account")
+            #expect(output == ComposeOutcome.failed(EmailComposeTool.noSendingAccountReason).describeForLLM)
+            let queued = router.composeQueueDepth
+            #expect(queued == 0, "no card waits to open")
+        }
+    }
+
+    /// Control for the refusal above: in demo with the demo account, the new email is the demo
+    /// account's and its card opens.
+    @Test("email_compose: in demo with the demo account the new email is the demo account's and its card opens")
+    func newEmailInDemoWithTheDemoAccountOpens() async throws {
+        try await withDemoMode(true) {
+            let (ctx, _, _, router) = try makeContext(primaryId: Self.home.id, withDemoRow: true)
             let captured = try await captureEditAndRequest(router: router) { composeEdit in
                 try await Self.composeInTheInbox(ctx, composeEdit: composeEdit)
             }
-            let realNames: Set<String> = [Self.home.name, Self.work.name]
-            let realEmails: Set<String> = [Self.home.email, Self.work.email]
-            let realIds: Set<String> = [Self.home.id, Self.work.id]
-            for context in captured.contexts {
-                #expect(!realNames.contains(context.senderName))
-                #expect(!realEmails.contains(context.senderEmail))
-            }
-            #expect(captured.card != nil, "control: the card opened")
-            let cardAccountId = captured.card?.fromAccountId ?? ""
-            #expect(!realIds.contains(cardAccountId))
+            #expect(captured.card?.fromAccountId == Self.demo.id, "the card opens from the demo account")
+            #expect(captured.contexts.map(\.senderEmail) == [Self.demo.email])
+        }
+    }
+
+    /// #1660: a failed read of the accounts is not "no account": the tool says the accounts could
+    /// not be read, writes nothing and opens no card.
+    @Test("email_compose: when the accounts cannot be read, nothing is written and no card opens")
+    func unreadableAccountsWriteNothing() async throws {
+        try await withDemoMode(false) {
+            let (ctx, db, _, router) = try makeContext(primaryId: Self.home.id)
+            try await db.write { try $0.execute(sql: "ALTER TABLE account RENAME TO account_unreadable") }
+            let box = ContextBox()
+            let output = try await Self.composeInTheInbox(ctx, composeEdit: { context, _, _, _ in
+                await box.append(context)
+                return Self.cannedEdit()
+            })
+            let contexts = await box.contexts
+            #expect(contexts.isEmpty)
+            #expect(output == ComposeOutcome.failed(EmailComposeTool.accountsUnreadableReason).describeForLLM)
+            let queued = router.composeQueueDepth
+            #expect(queued == 0)
         }
     }
 
@@ -726,10 +767,10 @@ struct AssistantChatOpenEmailAccountWiringTests {
         let tool = constructions["EmailComposeTool.swift"] ?? []
         #expect(tool.count == 1)
         for arguments in tool {
-            #expect(arguments == "sessionKey: origin.sessionKey, screen: origin.screen, fromAccountId: account?.id)")
+            #expect(arguments == "sessionKey: origin.sessionKey, screen: origin.screen, fromAccountId: account.id)")
         }
         let toolCode = Self.code(of: "EmailComposeTool.swift", in: code)
-        #expect(toolCode.contains("let account = await Self.sendingAccount(openEmailAccountId: origin.fromAccountId, db: ctx.db)"))
+        #expect(toolCode.contains("guard let found = try await Self.sendingAccount(openEmailAccountId: origin.fromAccountId, db: ctx.db) else { return ComposeOutcome.failed(Self.noSendingAccountReason).describeForLLM } account = found"))
         #expect(toolCode.contains("sender: account,"), "the body is signed as that account")
         // The compose editor's pill and a host that presents no card build no origin.
         let island = Self.code(of: "DynamicIslandChatButton.swift", in: code)
@@ -805,10 +846,9 @@ struct AssistantChatOpenEmailAccountWiringTests {
 }
 
 /// Every classic screen that presents an assistant compose card opens it with the account the
-/// body was signed as: a new email from the request's account (`fromAccountId`), looked up in the
-/// app's accounts after `canOpen` checked it is there, and a reply or forward with no account of
-/// the screen's own, so the card sends from the replied or forwarded email's account
-/// (`ComposeView` prefers a passed account over `replyTo`'s). Every screen opens the card through
+/// body was signed as: the account `AgentToolRouter.opening` found in the app's accounts as the
+/// card was taken (`openingAccount`): a new email's bound account, a reply's or forward's From pick,
+/// else the replied or forwarded email's account. Every screen opens the card through
 /// one presenter (`AgentToolRouter.ComposeRequest.composeView(account:)`).
 @Suite("Assistant compose card account wiring")
 struct AssistantComposeCardAccountWiringTests {
@@ -849,16 +889,22 @@ struct AssistantComposeCardAccountWiringTests {
             #expect(parentCase.components(separatedBy: "account:").count - 1 == 1, "a reply or forward: one account argument, the request's")
         }
 
-        // The inbox and the email screen open the card from the request's account, after `canOpen`.
+        // The inbox and the email screen open the card from the account `opening` checked as the card
+        // was taken, never one looked up again (#1660).
         let inbox = try Self.code("Views/Inbox/InboxView.swift")
         #expect(inbox.components(separatedBy: ".composeView(account:").count - 1 == 1)
-        #expect(inbox.contains("req.composeView(account: navigationStore.accounts.first { $0.id == req.fromAccountId }, onOutcome: req.onOutcome)"))
-        #expect(inbox.contains("guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } agentCompose = req"))
+        #expect(inbox.contains("req.composeView(account: req.openingAccount, onOutcome: req.onOutcome)"))
+        #expect(inbox.contains("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req"))
         let detail = try Self.code("Views/Message/MessageDetailView.swift")
         #expect(detail.components(separatedBy: ".composeView(account:").count - 1 == 1)
-        #expect(detail.contains("req.composeView(account: fromAccount(of: req), onOutcome: req.onOutcome)"))
+        #expect(detail.contains("req.composeView(account: req.openingAccount, onOutcome: req.onOutcome)"))
         let detailActions = try Self.code("Views/Message/MessageDetailView+Actions.swift")
-        #expect(detailActions.contains("func fromAccount(of req: AgentToolRouter.ComposeRequest) -> Account? { navigationStore.accounts.first { $0.id == req.fromAccountId } }"))
-        #expect(detailActions.contains("guard AgentToolRouter.shared.canOpen(req, accounts: navigationStore.accounts) else { return } agentCompose = req"))
+        #expect(detailActions.contains("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req"))
+        // The new email's chat checks its card the same way and opens it from that account (#1660).
+        let newThread = try Self.code("Views/Chat/ChatNewThreadView.swift")
+        #expect(newThread.contains("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } if let message = fieldMessage {"))
+        #expect(newThread.contains("} else { cardOpened = true } agentCompose = AgentCard(request: req) }"))
+        #expect(newThread.contains("let req = card.request let account = req.openingAccount guard req.mode == .compose else { return req.composeView(account: account, onOutcome: req.onOutcome) } return model.card(for: req, account: account, draftId: card.draftId)"))
+        #expect(newThread.components(separatedBy: "AgentToolRouter.shared.opening(").count - 1 == 1, "one check, where the card is taken")
     }
 }

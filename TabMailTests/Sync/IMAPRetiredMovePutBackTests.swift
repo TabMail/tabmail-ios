@@ -297,6 +297,94 @@ struct IMAPRetiredMovePutBackTests {
         }
     }
 
+    @Test("A read made while a refused move was pending reaches the email back in its folder (#939)")
+    @MainActor
+    func readDuringRefusedMoveReachesTheSource() async throws {
+        try await W.withWorld("putback-held-read", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { server in
+            server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+        } _: { w in
+            let seeded = try w.seeded()
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.move([seeded], to: "Archive")
+            await AccountManager.shared.markRead([try w.seeded()])
+            #expect(try w.seeded().isRead, "setup: the read is shown while the move is pending")
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+            try await w.drain()
+            await AccountManager.shared.awaitWriteQueueDrain()
+            try await w.drain()
+            #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the server refused the move")
+            #expect(w.server.flags(in: "INBOX", uid: 88).contains("\\Seen"), "the held read was lost")
+            #expect(!w.server.flags(in: "Archive", uid: 50).contains("\\Seen"), "the read reached another email")
+            #expect(w.server.wrongMessageViolations().isEmpty)
+        }
+    }
+
+    /// The no-result exits a provider answer can take (#939). Each must release the read held on
+    /// the move's email: sent where the email is now, or dropped, never left behind.
+    enum HeldReadExit: String, CaseIterable, Sendable {
+        case notFound, uidValidityChanged, identityRefused
+    }
+
+    @Test("A move that leaves the queue with no result releases the read held on its email (#939)",
+          arguments: HeldReadExit.allCases)
+    @MainActor
+    func heldReadIsReleasedAtEveryNoResultExit(_ exit: HeldReadExit) async throws {
+        try await W.withWorld("putback-held-\(exit.rawValue)", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
+            let answering = MockEmailProvider(staleWindowMode: .uid)
+            for path in ["INBOX", "Archive"] { await answering.setMockedUidValidity(UInt32(W.epoch), folderPath: path) }
+            switch exit {
+            case .notFound:
+                await answering.setMoveThrows(ProviderError.messageNotFound)
+            case .uidValidityChanged:
+                await answering.setMoveThrows(ProviderError.uidValidityChanged(
+                    folderPath: "INBOX", stored: UInt32(W.epoch), live: UInt32(W.epoch + 1)))
+            case .identityRefused:
+                await answering.setMoveThrows(ProviderError.actionIdentityResolutionFailed("88"))
+            }
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            let seeded = try w.seeded()
+            await AccountManager.shared.move([seeded], to: "Archive")
+            await AccountManager.shared.markRead([try w.seeded()])
+            #expect(await AccountManager.shared.heldFlagChangesForTesting()[seeded.id]?.read == true, "setup: the read is held")
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: answering)
+            try await w.drain()
+            await AccountManager.shared.awaitWriteQueueDrain()
+            let leftMoves = try await w.pool.read { db in try PendingOperation.filter(Column("type") == "move").fetchCount(db) }
+            #expect(leftMoves == 0, "setup: the move left the queue")
+            #expect(await AccountManager.shared.heldFlagChangesForTesting()[seeded.id] == nil, "the held read outlived its move")
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+        }
+    }
+
+    @Test("A read made while a move reached its retry limit reaches the email back in its folder (#939)")
+    @MainActor
+    func readDuringRetryLimitedMoveReachesTheSource() async throws {
+        var caps = Self.caps
+        caps.removeAll { $0 == "MOVE" }
+        try await W.withWorld("putback-held-retry-limit", capabilities: caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { server in
+            for _ in 0..<SyncConfig.pendingOperationServerRefusalRetryLimit {
+                server.failNextCommand(containing: "UID COPY", message: "Server busy")
+            }
+        } _: { w in
+            let seeded = try w.seeded()
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.move([seeded], to: "Archive")
+            await AccountManager.shared.markRead([try w.seeded()])
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+            try await w.drain()
+            await AccountManager.shared.awaitWriteQueueDrain()
+            try await w.drain()
+            #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the move never ran")
+            #expect(w.server.flags(in: "INBOX", uid: 88).contains("\\Seen"), "the held read was lost")
+            #expect(await AccountManager.shared.heldFlagChangesForTesting()[seeded.id] == nil)
+            #expect(w.server.wrongMessageViolations().isEmpty)
+        }
+    }
+
     /// The Inbox AI-cache entry of `seeded`'s email, holding a summary.
     static func seedInboxAICache(_ w: W.World, _ seeded: MessageHeader) async throws {
         let cacheKey = try #require(MessageAICache.cacheKey(

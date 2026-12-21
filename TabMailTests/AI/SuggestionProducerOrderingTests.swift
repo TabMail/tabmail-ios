@@ -249,7 +249,8 @@ struct SuggestionProducerOrderingTests {
             }
             #expect(try fixture.row()?.suggestion == expected)
             #expect(try fixture.cache()?.suggestion == expected)
-            #expect(result == (during == .nothing ? produced : nil), "the card shows the reply only when it was stored")
+            #expect(result == (during == .close ? nil : produced),
+                    "the card shows its Recompute's reply, stored or refused (#1719), and nothing after it closed")
             #expect(changes.value == (during == .close ? 0 : 1), "one change: the edit's, or the recompute's own")
             #expect(backend.replyRequests == 1, "the reply was asked for once")
         }

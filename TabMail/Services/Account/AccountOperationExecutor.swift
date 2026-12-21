@@ -298,7 +298,7 @@ final class AccountOperationExecutor {
         MailPointerMoves.retireOutsideStoresInOrder(realIds: result.droppedRemnants.map(\.headerId))
         await manager.publishMoveFinish(result)
         await manager.retireConfirmedGoneMemberHeaders(retired, memberIds: confirmedGoneMembers)
-        await manager.materializeDeferredMoveSuccessors(after: retired, result: result)
+        await manager.publishMoveFollowers(after: retired, result: result)
         if [.archive, .delete, .move].contains(retired.type), let dest = retired.destinationPath {
             context.foldersAccessed[retired.accountId, default: []].formUnion([
                 MessageIdentity.folderId(accountId: retired.accountId, folderPath: retired.folderPath),
@@ -843,7 +843,7 @@ final class AccountOperationExecutor {
                     try await retryWrite(manager.dbPool, label: "Queue") { db -> Void in
                         try Self.deleteRetiringOperation(currentOp, db: db)
                     }
-                    manager.dropDeferredMoveSuccessors(for: currentOp.id)
+                    await manager.releaseMoveFollowers(of: currentOp)
                     // A dropped move has no provider-confirmed result: usually
                     // its source stays, though a COPY, or after a lost response
                     // the whole move, may already have landed, which the
@@ -962,7 +962,7 @@ final class AccountOperationExecutor {
                 // in-memory successor an undo already gestured (and releases its
                 // overlay entry); doing that for an operation that is still LIVE
                 // would drop a user intention whose predecessor has not retired.
-                manager.dropDeferredMoveSuccessors(for: currentOp.id)
+                await manager.releaseMoveFollowers(of: currentOp)
                 // Its rows may be back in the source (`retireMoveWithoutResult`):
                 // release the rows its gesture hid (#814).
                 await AccountManager.announceMovesRefused(AccountManager.movedHeaderIds(of: currentOp))
@@ -1123,7 +1123,7 @@ final class AccountOperationExecutor {
                     await manager.requeueOrRetain(currentOp.id)
                     return .blockedOnCommit
                 }
-                manager.dropDeferredMoveSuccessors(for: currentOp.id)
+                await manager.releaseMoveFollowers(of: currentOp)
                 return .completed
             }
             // 🚨 EVIDENCE UNAVAILABLE — RETRYABLE, AND NOT AN ACCOUNT-LEVEL FACT.
@@ -1258,7 +1258,7 @@ final class AccountOperationExecutor {
                         ? "the replied/forwarded mark on the original message could not be set; the sent message is not affected."
                         : "repeat the gesture to try again."),
                 source: "actionQueue")
-            manager.dropDeferredMoveSuccessors(for: op.id)
+            await manager.releaseMoveFollowers(of: op)
             // A retired move's rows may be back in the source
             // (`retireMoveWithoutResult`): release the rows its gesture hid, as
             // the other exits with no provider result do (#814).
