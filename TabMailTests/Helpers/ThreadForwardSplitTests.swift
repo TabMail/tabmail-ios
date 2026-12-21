@@ -207,6 +207,12 @@ struct AssignComputedThreadIdForwardSplitTests {
 @Suite("ThreadDetection — a forward's thread and its source's stay apart")
 struct ThreadDetectionForwardSplitTests {
 
+    /// `results` less the threads `ThreadDetection.threadsAcrossForwards` names: the filter `related` applies.
+    private func kept(_ results: [MessageHeader], of msg: MessageHeader) -> [MessageHeader] {
+        let across = ThreadDetection.threadsAcrossForwards(results, of: msg)
+        return results.filter { !across.contains($0.computedThreadId) }
+    }
+
     private func header(
         _ id: String, subject: String, rfc822: String, thread: String,
         inReplyTo: String? = nil, references: [String] = [], minutesAgo: Double
@@ -241,19 +247,19 @@ struct ThreadDetectionForwardSplitTests {
 
     @Test("from the source: the forward and the replies to it are left out")
     func fromSource() {
-        let kept = ThreadDetection.excludeAcrossForwards([sourceReply, forward, forwardReply], of: source)
+        let kept = kept([sourceReply, forward, forwardReply], of: source)
         #expect(kept.map(\.messageId) == ["s2"])
     }
 
     @Test("from the forward: the source's thread is left out, the replies to it stay")
     func fromForward() {
-        let kept = ThreadDetection.excludeAcrossForwards([source, sourceReply, forwardReply], of: forward)
+        let kept = kept([source, sourceReply, forwardReply], of: forward)
         #expect(kept.map(\.messageId) == ["r1"])
     }
 
     @Test("from a reply to the forward: the source's thread is left out, the forward stays")
     func fromForwardReply() {
-        let kept = ThreadDetection.excludeAcrossForwards([source, sourceReply, forward], of: forwardReply)
+        let kept = kept([source, sourceReply, forward], of: forwardReply)
         #expect(kept.map(\.messageId) == ["f1"])
     }
 
@@ -261,7 +267,7 @@ struct ThreadDetectionForwardSplitTests {
     func unstoredEmailKeepsEverything() {
         let staged = header("n1", subject: "Re: Plans", rfc822: "n1@example.com", thread: "",
                             inReplyTo: "s2@example.com", references: ["s1@example.com", "s2@example.com"], minutesAgo: 1)
-        let kept = ThreadDetection.excludeAcrossForwards([source, sourceReply, forward, forwardReply], of: staged)
+        let kept = kept([source, sourceReply, forward, forwardReply], of: staged)
         #expect(kept.map(\.messageId) == ["s1", "s2", "f1", "r1"])
     }
 
@@ -269,7 +275,7 @@ struct ThreadDetectionForwardSplitTests {
     func sourceWithNoThreadLeavesNothingOut() {
         let unthreadedSource = header("s1", subject: "Plans", rfc822: "s1@example.com", thread: "", minutesAgo: 30)
         let unthreadedOther = header("u1", subject: "Lunch", rfc822: "u1@example.com", thread: "", minutesAgo: 15)
-        let kept = ThreadDetection.excludeAcrossForwards([unthreadedSource, unthreadedOther, forwardReply], of: forward)
+        let kept = kept([unthreadedSource, unthreadedOther, forwardReply], of: forward)
         #expect(kept.map(\.messageId) == ["s1", "u1", "r1"])
     }
 
@@ -277,9 +283,9 @@ struct ThreadDetectionForwardSplitTests {
     func storedForwardStaysWithSource() {
         let stored = header("f0", subject: "Fwd: Plans", rfc822: "f0@example.com", thread: "T-source",
                             references: ["s1@example.com"], minutesAgo: 22)
-        let fromSource = ThreadDetection.excludeAcrossForwards([sourceReply, stored], of: source)
+        let fromSource = kept([sourceReply, stored], of: source)
         #expect(fromSource.map(\.messageId) == ["s2", "f0"])
-        let fromStored = ThreadDetection.excludeAcrossForwards([source, sourceReply], of: stored)
+        let fromStored = kept([source, sourceReply], of: stored)
         #expect(fromStored.map(\.messageId) == ["s1", "s2"])
     }
 
@@ -327,9 +333,9 @@ struct ThreadDetectionForwardSplitTests {
         #expect(f1.computedThreadId == r1.computedThreadId)
         #expect(f1.computedThreadId != s1.computedThreadId)
 
-        let fromSource = try Set(ThreadDetection.findRelatedMessages(for: s1, in: pool).map(\.id))
-        let fromForward = try Set(ThreadDetection.findRelatedMessages(for: f1, in: pool).map(\.id))
-        let fromForwardReply = try Set(ThreadDetection.findRelatedMessages(for: r1, in: pool).map(\.id))
+        let fromSource = try Set(ThreadDetection.related(to: s1, in: pool).messages.map(\.id))
+        let fromForward = try Set(ThreadDetection.related(to: f1, in: pool).messages.map(\.id))
+        let fromForwardReply = try Set(ThreadDetection.related(to: r1, in: pool).messages.map(\.id))
         #expect(fromSource == [s2.id])
         #expect(fromForward == [r1.id])
         #expect(fromForwardReply == [f1.id])

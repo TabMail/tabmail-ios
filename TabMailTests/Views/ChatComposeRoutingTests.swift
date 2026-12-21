@@ -144,9 +144,13 @@ struct ChatComposeRoutingTests {
 
         /// `holdsChatTurns`: each turn for the agent (not the field's compose) is answered only once
         /// the test signals it, so the test can act while the agent works.
+        /// With `replyRequest`, the agent's `email_reply` carries that compose request instead of a
+        /// body, so the reply tool asks the model for the draft (`edit_reply`), answered with
+        /// `composed`.
         init(asksForReply: Bool = true, asksForNewEmail: Bool = false,
              failsFirst: ChatReplyRecoveryTests.Failure? = nil, failures: Int = 1, firstFailure: Int = 1,
-             composedSubject: String = "", newEmailAsks: Int = .max, holdsChatTurns: DispatchSemaphore? = nil) {
+             composedSubject: String = "", newEmailAsks: Int = .max, holdsChatTurns: DispatchSemaphore? = nil,
+             replyRequest: String? = nil) {
             http.register(path: "/completions/chat", method: "POST") { [record] request in
                 let body = String(decoding: request.body ?? Data(), as: UTF8.self)
                 let count = record.bodies.withLock { bodies in
@@ -161,7 +165,7 @@ struct ChatComposeRoutingTests {
                     }
                 }
                 let final: [String: Any]
-                if body.contains(Backend.fieldComposePrompt) {
+                if body.contains(Backend.fieldComposePrompt) || Backend.vars(of: body)?["mode"] as? String == "edit_reply" {
                     final = ["assistant": ComposeEditJSON.make(
                         response: "Done.", subject: composedSubject, body: Backend.composed.body,
                         textMessage: Backend.composed.textMessage ?? "", changeCommand: Backend.composed.changeCommand ?? "")]
@@ -181,7 +185,8 @@ struct ChatComposeRoutingTests {
                 } else {
                     let number = ChatReplyRecoveryTests.Backend.emailNumber(in: body)
                         ?? record.emailNumber.withLock { $0 } ?? 0
-                    let arguments: [String: Any] = ["unique_id": number, "body": "Friday works"]
+                    let arguments: [String: Any] = replyRequest.map { ["unique_id": number, "request": $0] }
+                        ?? ["unique_id": number, "body": "Friday works"]
                     let argumentsText = String(decoding: try! JSONSerialization.data(withJSONObject: arguments), as: UTF8.self)
                     final = [
                         "assistant": "",
@@ -203,6 +208,13 @@ struct ChatComposeRoutingTests {
         }
 
         var bodies: [String] { record.bodies.withLock { $0 } }
+        /// The prompt variables of a request, as the backend reads them (its first message).
+        static func vars(of body: String) -> [String: Any]? {
+            let json = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
+            return (json?["messages"] as? [[String: Any]])?.first
+        }
+        /// The reply tool's compose edits (`edit_reply`), by their prompt variables.
+        var replyEdits: [[String: Any]] { bodies.compactMap { Backend.vars(of: $0) }.filter { $0["mode"] as? String == "edit_reply" } }
         /// The requests that were chat turns for the agent, not the field's compose.
         var chatTurns: [String] { bodies.filter { !$0.contains(Backend.fieldComposePrompt) } }
 
@@ -930,6 +942,40 @@ struct ChatComposeRoutingTests {
         }
     }
 
+    /// The field's own refusal, not a failed compose: the email's body cannot be read, so the reply
+    /// is refused before the AI is asked (`ChatFieldCompose`, `relatedBodyText` with `.refuse`), and
+    /// that refusal reaches the field, which keeps the user's words as after any failed Send.
+    @Test("A field Send whose email's body cannot be read asks nothing and opens nothing; the words stay in the field")
+    func unreadableBodyKeepsTheWords() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let backend = Backend()
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "body-unreadable") { screens in
+                let router = AgentToolRouter.shared
+                let words = "Tell them Friday works"
+                #expect(Self.type(words, in: screens.view), "control: the field takes words")
+                try await Task.sleep(for: .milliseconds(300))
+                // Every read of a body from here on fails.
+                try await AppDatabase.rawPool.write { db in try db.execute(sql: "DROP TABLE messageBody") }
+                #expect(HostedAccessibility.activate("chatSend", in: screens.view),
+                        "control: the field's Send takes a tap: \(HostedAccessibility.identifiers(in: screens.view))")
+                let key = ChatFieldWords.key(for: screens.email)
+                try await Self.waitUntil {
+                    !ActiveAgentTracker.shared.anyWorking && ChatFieldWords.shared.fill(for: key).unsent == words
+                }
+                // Bounded: anything the refusal should have stopped has half a second more to show.
+                try await Task.sleep(for: .milliseconds(500))
+                #expect(backend.bodies.isEmpty && backend.chatTurns.isEmpty,
+                        "no compose and no turn for the agent: \(backend.bodies.map { $0.suffix(200) })")
+                #expect(router.composeQueueDepth == 0 && screens.presented.isEmpty, "no card opens")
+                let fill = ChatFieldWords.shared.fill(for: key)
+                #expect(fill.words == words && fill.unsent == words, "the words are the user's again: \(fill)")
+                let texts = ChatFieldWordsRuntimeTests.fieldTexts(screens.view)
+                #expect(texts.contains(words), "they stay in the field: \(texts)")
+            }
+        }
+    }
+
     @Test("A field Send right after a reply to the same email went out opens its card again: every Send is a new ask")
     func fieldSendAgainAfterASentReplyOpensItsCard() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
@@ -1025,6 +1071,73 @@ struct ChatComposeRoutingTests {
                 }
             }
         }
+    }
+
+    /// The classic screens with the chat view off (#1663): the inbox's and the email screen's own
+    /// pills are the agent's way to a reply there. The request names the screen, the model writing
+    /// the draft is told the account the card sends from, and the card opens there with that From.
+    @Test("With the chat view off, a reply the agent writes from the inbox's or the email screen's pill tells the model the account's name and opens there from that account",
+          arguments: Root.allCases)
+    func classicPillReplyWithTheChatViewOff(root: Root) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted pill")
+        let backend = Backend(replyRequest: "Say Friday works")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withOpenablePill {
+                try await withScreens(root, backend, tag: "classic-\(root.rawValue)", chat: false, chatView: false) { screens in
+                    #expect(!ChatViewConfig.isActive, "control: the chat view is off")
+                    let router = AgentToolRouter.shared
+                    let number = await ChatIdTranslator.shared.toNumericId(screens.email.id)
+                    backend.reply(to: number)
+                    try await Self.openPill(in: screens)
+                    let request = try await Self.askHeld(in: screens, backend: backend)
+                    #expect(request.origin == Self.rootOrigin(root, screens), "the request names the screen that asked: \(request.origin)")
+                    #expect(request.replyTo?.id == screens.email.id, "the reply answers the screen's email")
+
+                    let edits = backend.replyEdits
+                    #expect(edits.count == 1, "one draft written by the model: \(edits.count)")
+                    #expect(edits.first?["user_name"] as? String == "Me", "the model signs as the account the card sends from: \(String(describing: edits.first?["user_name"]))")
+                    #expect(request.body == Backend.composed.body, "the card holds the model's draft")
+
+                    router.composePresentationDidEnd()
+                    let card = try await Self.openedCard(in: screens, showing: ["to", "cc"])
+                    #expect(Self.addresses(card["to"]) == ["alex@example.com", "david@example.com"], "the \(root.rawValue) screen's Reply All: \(card)")
+                    // The card's actual From is what its Send queues: its From row can stay out of
+                    // the accessibility tree (#1124), the queued email cannot.
+                    let sent = try await Self.sendCard(in: screens)
+                    #expect(sent?.accountId == Self.account, "the card sends from the account the model was told: \(String(describing: sent?.accountId))")
+                    let parentId = ThreadUtils.outgoingInReplyTo(parentRfc822MessageId: screens.email.rfc822MessageId)
+                    #expect(parentId != nil && sent?.inReplyTo == parentId, "it answers the screen's email: \(String(describing: sent?.inReplyTo))")
+                    #expect(sent?.body.contains("Friday works for us") == true, "it sends the model's draft")
+                    #expect(router.composeQueueDepth == 0)
+                }
+            }
+        }
+    }
+
+    /// Taps Send on the open card once Send is enabled, and returns the email its send queued, or nil
+    /// when none is queued within ten seconds.
+    private static func sendCard(in screens: Screens) async throws -> OutboxMessage? {
+        let before = try await AppDatabase.rawPool.read { try OutboxMessage.fetchAll($0).map(\.id) }
+        func sendEnabled() -> Bool {
+            screens.presented.contains { controller in
+                HostedAccessibility.elements(under: controller.view).contains {
+                    HostedAccessibility.identifier(of: $0) == ComposeView.sendButtonId
+                        && !$0.accessibilityTraits.contains(.notEnabled)
+                }
+            }
+        }
+        for _ in 0..<80 where !sendEnabled() { try await Task.sleep(for: .milliseconds(100)) }
+        let card = try #require(screens.presented.last, "control: the card is open")
+        #expect(HostedAccessibility.activate(ComposeView.sendButtonId, in: card.view), "control: Send was tapped")
+        for _ in 0..<100 {
+            let queued = try await AppDatabase.rawPool.read { db in
+                try OutboxMessage.order(Column("createdAt")).fetchAll(db).last { !before.contains($0.id) }
+            }
+            if let queued { return queued }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        Issue.record("the card's Send queued no email")
+        return nil
     }
 
     @Test("A reply asked in the chat's open sheet over the inbox names the chat view, and its card opens there")

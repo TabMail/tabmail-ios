@@ -88,7 +88,7 @@ struct ThreadDetectionTests {
 
         let h = try insertHeader(pool, messageId: "1", rfc822MessageId: "<standalone@test.com>")
 
-        let related = try ThreadDetection.findRelatedMessages(for: h, in: pool)
+        let related = try ThreadDetection.related(to: h, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -104,7 +104,7 @@ struct ThreadDetectionTests {
         let child = try insertHeader(pool, messageId: "2", rfc822MessageId: "<child@test.com>",
                                      inReplyTo: "<parent@test.com>")
 
-        let related = try ThreadDetection.findRelatedMessages(for: child, in: pool)
+        let related = try ThreadDetection.related(to: child, in: pool).messages
         #expect(related.count == 1)
         #expect(related[0].rfc822MessageId == "parent@test.com")
     }
@@ -124,7 +124,7 @@ struct ThreadDetectionTests {
         let _ = try insertHeader(pool, messageId: "3", rfc822MessageId: "<c2@test.com>",
                                  inReplyTo: "<parent@test.com>")
 
-        let related = try ThreadDetection.findRelatedMessages(for: parent, in: pool)
+        let related = try ThreadDetection.related(to: parent, in: pool).messages
         #expect(related.count == 2)
     }
 
@@ -143,7 +143,7 @@ struct ThreadDetectionTests {
         let _ = try insertHeader(pool, messageId: "3", rfc822MessageId: "<s2@test.com>",
                                  inReplyTo: "<parent@test.com>")
 
-        let related = try ThreadDetection.findRelatedMessages(for: sibling1, in: pool)
+        let related = try ThreadDetection.related(to: sibling1, in: pool).messages
         #expect(related.count == 2)
     }
 
@@ -159,7 +159,7 @@ struct ThreadDetectionTests {
         let _ = try insertHeader(pool, messageId: "2", rfc822MessageId: "<m2@test.com>",
                                  threadId: "thread-abc")
 
-        let related = try ThreadDetection.findRelatedMessages(for: msg1, in: pool)
+        let related = try ThreadDetection.related(to: msg1, in: pool).messages
         #expect(related.count == 1)
         #expect(related[0].rfc822MessageId == "m2@test.com")
     }
@@ -176,7 +176,7 @@ struct ThreadDetectionTests {
         let _ = try insertHeader(pool, messageId: "2", rfc822MessageId: "<m2@test.com>",
                                  threadId: "subj:acc1:meeting")
 
-        let related = try ThreadDetection.findRelatedMessages(for: msg1, in: pool)
+        let related = try ThreadDetection.related(to: msg1, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -200,7 +200,7 @@ struct ThreadDetectionTests {
                                  inReplyTo: "<p@test.com>",
                                  date: now)
 
-        let related = try ThreadDetection.findRelatedMessages(for: parent, in: pool)
+        let related = try ThreadDetection.related(to: parent, in: pool).messages
         #expect(related.count == 3)
         for i in 0..<(related.count - 1) {
             #expect(related[i].date >= related[i + 1].date)
@@ -222,7 +222,7 @@ struct ThreadDetectionTests {
         let child = try insertHeader(pool, messageId: "3", rfc822MessageId: "<c@test.com>",
                                      inReplyTo: "<p@test.com>")
 
-        let related = try ThreadDetection.findRelatedMessages(for: child, in: pool)
+        let related = try ThreadDetection.related(to: child, in: pool).messages
         #expect(related.count == 2)
         let ids = Set(related.map { $0.rfc822MessageId })
         #expect(ids.contains("gp@test.com"))
@@ -256,7 +256,7 @@ struct ThreadDetectionTests {
                                  inReplyTo: "<e@test.com>",
                                  date: now)
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgC, in: pool)
+        let related = try ThreadDetection.related(to: msgC, in: pool).messages
         // Should find A, B, D, E, F (all 5 other messages)
         #expect(related.count == 5)
         let ids = Set(related.map { $0.rfc822MessageId })
@@ -286,7 +286,7 @@ struct ThreadDetectionTests {
                 date: now.addingTimeInterval(Double(index - count) * 60))
             if index == count / 2 { opened = header }
         }
-        let related = try ThreadDetection.findRelatedMessages(for: try #require(opened), in: pool)
+        let related = try ThreadDetection.related(to: try #require(opened), in: pool).messages
 
         #expect(related.count == count - 1)
         #expect(Set(related.map(\.messageId)) == Set((0..<count).map(String.init)).subtracting(["\(count / 2)"]))
@@ -308,7 +308,7 @@ struct ThreadDetectionTests {
             _ = try insertHeader(pool, messageId: "r\(index)", rfc822MessageId: "<r\(index)@example.com>",
                                  inReplyTo: "<root@example.com>", date: now.addingTimeInterval(Double(-index)))
         }
-        let related = try ThreadDetection.findRelatedMessages(for: root, in: pool)
+        let related = try ThreadDetection.related(to: root, in: pool).messages
 
         #expect(related.count == replies)
         #expect(Set(related.map(\.messageId)) == Set((0..<replies).map { "r\($0)" }))
@@ -338,7 +338,7 @@ struct ThreadDetectionTests {
                                  inReplyTo: "<d@test.com>",
                                  date: now)
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let related = try ThreadDetection.related(to: msgA, in: pool).messages
         #expect(related.count == 4)
         let ids = Set(related.map { $0.rfc822MessageId })
         #expect(ids.contains("b@test.com"))
@@ -356,7 +356,7 @@ struct ThreadDetectionTests {
 
         let msg = try insertHeader(pool, messageId: "1")
 
-        let related = try ThreadDetection.findRelatedMessages(for: msg, in: pool)
+        let related = try ThreadDetection.related(to: msg, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -379,7 +379,7 @@ struct ThreadDetectionTests {
                                     references: ["<a@test.com>", "<missing@test.com>"],
                                     date: now)
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgB, in: pool)
+        let related = try ThreadDetection.related(to: msgB, in: pool).messages
         #expect(related.count == 1)
         guard related.count == 1 else { return }
         #expect(related[0].rfc822MessageId == "a@test.com")
@@ -402,7 +402,7 @@ struct ThreadDetectionTests {
                                  references: ["<a@test.com>", "<missing@test.com>"],
                                  date: now)
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let related = try ThreadDetection.related(to: msgA, in: pool).messages
         #expect(related.count == 1)
         guard related.count == 1 else { return }
         #expect(related[0].rfc822MessageId == "b@test.com")
@@ -441,7 +441,7 @@ struct ThreadDetectionTests {
         // Message 1: found via forward references (original@test.com in msg2's refs)
         // Message 3: found via BFS expansion — after finding msg1, reverse lookup on msg1
         //            finds msg3 (msg3's refs contain original@test.com)
-        let related = try ThreadDetection.findRelatedMessages(for: msg2, in: pool)
+        let related = try ThreadDetection.related(to: msg2, in: pool).messages
         #expect(related.count == 2)
         guard related.count == 2 else { return }
         let ids = Set(related.map { $0.rfc822MessageId })
@@ -474,7 +474,7 @@ struct ThreadDetectionTests {
                                  references: ["<original@test.com>", "<missing@test.com>", "<missing2@test.com>"],
                                  date: now)
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let related = try ThreadDetection.related(to: msgA, in: pool).messages
         #expect(related.count == 2)
         guard related.count == 2 else { return }
         let ids = Set(related.map { $0.rfc822MessageId })
@@ -514,7 +514,7 @@ struct ThreadDetectionTests {
                                       threadId: "thread-1",
                                       date: now)
 
-        let related = try ThreadDetection.findRelatedMessages(for: opened, in: pool)
+        let related = try ThreadDetection.related(to: opened, in: pool).messages
         // Should find all 4 other messages
         #expect(related.count == 4)
         guard related.count == 4 else { return }
@@ -543,7 +543,7 @@ struct ThreadDetectionTests {
                                  references: ["<a@test.com>"],
                                  date: now)
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let related = try ThreadDetection.related(to: msgA, in: pool).messages
         #expect(related.count == 1)
         guard related.count == 1 else { return }
         #expect(related[0].rfc822MessageId == "b@test.com")
@@ -567,7 +567,7 @@ struct ThreadDetectionTests {
                                  references: ["<a@test.com>"],
                                  date: now)
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let related = try ThreadDetection.related(to: msgA, in: pool).messages
         #expect(related.count == 2)
         guard related.count == 2 else { return }
         let ids = Set(related.map { $0.rfc822MessageId })
@@ -596,7 +596,7 @@ struct ThreadDetectionTests {
                                  date: now)
 
         // Opening B should find A (forward ref) and C (BFS: A found → reverse lookup on A finds C)
-        let related = try ThreadDetection.findRelatedMessages(for: msgB, in: pool)
+        let related = try ThreadDetection.related(to: msgB, in: pool).messages
         #expect(related.count == 2)
         guard related.count == 2 else { return }
         let ids = Set(related.map { $0.rfc822MessageId })
@@ -616,7 +616,7 @@ struct ThreadDetectionTests {
         // B: also standalone, no references at all
         let _ = try insertHeader(pool, messageId: "2", rfc822MessageId: "<b@test.com>")
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let related = try ThreadDetection.related(to: msgA, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -631,7 +631,7 @@ struct ThreadDetectionTests {
         let msgA = try insertHeader(pool, messageId: "1", rfc822MessageId: "<a@test.com>",
                                     references: ["<a@test.com>"])
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let related = try ThreadDetection.related(to: msgA, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -659,7 +659,7 @@ struct ThreadDetectionTests {
                                  folderId: "acc1:Trash",
                                  folderPath: "Trash")
 
-        let related = try ThreadDetection.findRelatedMessages(for: parent, in: pool)
+        let related = try ThreadDetection.related(to: parent, in: pool).messages
         #expect(related.count == 1)
         guard related.count == 1 else { return }
         #expect(related[0].rfc822MessageId == "live@test.com")
@@ -685,7 +685,7 @@ struct ThreadDetectionTests {
                                  folderId: "acc1:Spam",
                                  folderPath: "Spam")
 
-        let related = try ThreadDetection.findRelatedMessages(for: parent, in: pool)
+        let related = try ThreadDetection.related(to: parent, in: pool).messages
         #expect(related.count == 1)
         guard related.count == 1 else { return }
         #expect(related[0].rfc822MessageId == "ham@test.com")
@@ -710,7 +710,7 @@ struct ThreadDetectionTests {
                                  folderId: "acc1:Trash",
                                  folderPath: "Trash")
 
-        let related = try ThreadDetection.findRelatedMessages(for: msg1, in: pool)
+        let related = try ThreadDetection.related(to: msg1, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -731,7 +731,7 @@ struct ThreadDetectionTests {
                                  folderId: "acc1:Trash",
                                  folderPath: "Trash")
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let related = try ThreadDetection.related(to: msgA, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -763,7 +763,7 @@ struct ThreadDetectionTests {
                                  folderId: "acc1:Trash",
                                  folderPath: "Trash")
 
-        let related = try ThreadDetection.findRelatedMessages(for: live, in: pool)
+        let related = try ThreadDetection.related(to: live, in: pool).messages
         #expect(related.count == 2)
         let ids = Set(related.compactMap(\.rfc822MessageId))
         #expect(ids.contains("p@test.com"))
@@ -790,7 +790,7 @@ struct ThreadDetectionTests {
                                      rfc822MessageId: "<c@test.com>",
                                      inReplyTo: "<p@test.com>")
 
-        let related = try ThreadDetection.findRelatedMessages(for: child, in: pool)
+        let related = try ThreadDetection.related(to: child, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -815,7 +815,7 @@ struct ThreadDetectionTests {
                                     references: ["<a@test.com>", "<missing@test.com>"],
                                     date: Date())
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgB, in: pool)
+        let related = try ThreadDetection.related(to: msgB, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -844,7 +844,7 @@ struct ThreadDetectionTests {
                                  folderPath: "INBOX",
                                  accountId: "acc2")
 
-        let related = try ThreadDetection.findRelatedMessages(for: parent, in: pool)
+        let related = try ThreadDetection.related(to: parent, in: pool).messages
         #expect(related.count == 1)
         guard related.count == 1 else { return }
         #expect(related[0].rfc822MessageId == "reply@test.com")
@@ -983,12 +983,12 @@ struct ThreadDetectionTests {
                                                  "<gmail-ancestor-z@mail.example.com>"],
                                     date: now)
 
-        let relatedFromA = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let relatedFromA = try ThreadDetection.related(to: msgA, in: pool).messages
         #expect(relatedFromA.count == 1)
         guard relatedFromA.count == 1 else { return }
         #expect(relatedFromA[0].rfc822MessageId == "exchange-b-001@example.com")
 
-        let relatedFromB = try ThreadDetection.findRelatedMessages(for: msgB, in: pool)
+        let relatedFromB = try ThreadDetection.related(to: msgB, in: pool).messages
         #expect(relatedFromB.count == 1)
         guard relatedFromB.count == 1 else { return }
         #expect(relatedFromB[0].rfc822MessageId == "exchange-a-001@example.com")
@@ -1017,7 +1017,7 @@ struct ThreadDetectionTests {
                                   date: now)
         _ = s2
 
-        let related = try ThreadDetection.findRelatedMessages(for: s1, in: pool)
+        let related = try ThreadDetection.related(to: s1, in: pool).messages
         #expect(related.count == 1)
         guard related.count == 1 else { return }
         #expect(related[0].rfc822MessageId == "s2@test.com")
@@ -1046,7 +1046,7 @@ struct ThreadDetectionTests {
                                  folderId: "acc1:Trash",
                                  folderPath: "Trash")
 
-        let related = try ThreadDetection.findRelatedMessages(for: live, in: pool)
+        let related = try ThreadDetection.related(to: live, in: pool).messages
         #expect(related.isEmpty)
     }
 
@@ -1073,7 +1073,7 @@ struct ThreadDetectionTests {
         let _ = try insertHeader(pool, messageId: "3", rfc822MessageId: "<c@test.com>",
                                  inReplyTo: "<b@test.com>")
 
-        let related = try ThreadDetection.findRelatedMessages(for: msgA, in: pool)
+        let related = try ThreadDetection.related(to: msgA, in: pool).messages
         // B is trashed (excluded). C is discoverable only via B, so it stays hidden.
         #expect(related.isEmpty)
     }

@@ -313,6 +313,9 @@ struct ChatReplyFieldTests {
             #expect(Self.count(gone, in: config + field) == 0, "\(gone) is gone")
         }
         #expect(ChatSuggestionConfig.statusLine == "AI Suggestion · Tap to use")
+        #expect(ChatSuggestionBubble(text: "Sure") {}.caption == "AI Suggestion · Tap to use", "the ready ghost says to tap it")
+        #expect(ChatSuggestionBubble(text: "Sure", onTap: nil).caption == "AI Suggestion",
+                "held behind its card, nothing to tap: no Tap to use")
     }
 
     // MARK: - 3. No message to the agent
@@ -979,7 +982,7 @@ struct ChatReplyFieldTests {
         #expect(Self.count(".matchedGeometryEffect(id: ChatOutgoing.sentMorphId(reply, newest: unsentReplies.last), in: morph)", in: rows) == 1)
         // The held one is the ghost tapped open, or the user's own message the field sent, in the
         // ghost's look or the message's.
-        #expect(Self.count("if let held = heldGhost { Group { if held.isMessage { ChatFieldMessageBubble(text: held.text, pulses: false) } else { ChatSuggestionBubble(text: held.text) {} } } .matchedGeometryEffect(id: ChatOutgoing.heldGhostMorphId, in: morph)", in: rows) == 1)
+        #expect(Self.count("if let held = heldGhost { Group { if held.isMessage { ChatFieldMessageBubble(text: held.text, pulses: false) } else { ChatSuggestionBubble(text: held.text, onTap: nil) } } .matchedGeometryEffect(id: ChatOutgoing.heldGhostMorphId, in: morph)", in: rows) == 1)
         #expect(Self.count("} else if let message = fieldMessage {", in: rows) == 1 && Self.count("} else { last() }", in: rows) == 1,
                 "the live ghost only when none is held and the field writes nothing")
         #expect(Self.count("morph: sentMorph, undoScreen: .chat) { if let newest = thread.newest, let suggestion {", in: text) == 1,
@@ -1057,16 +1060,16 @@ struct ChatReplyFieldTests {
         let bubble = try Self.source("TabMail/Views/Chat/ChatBubbleView.swift")
         let ghost = try #require(bubble.range(of: "struct ChatSuggestionBubble: View {")
             .flatMap { start in bubble[start.lowerBound...].range(of: "struct ChatSuggestionWorkingBubble").map { String(bubble[start.lowerBound..<$0.lowerBound]) } })
-        let captionText = "Text(ChatSuggestionConfig.statusLine)"
+        let captionText = "Text(caption)"
         #expect(Self.count(".stroke(Palette.chatSuggestionStroke, style: StrokeStyle( lineWidth: ChatViewLayout.suggestionStrokeWidth, dash: ChatViewLayout.suggestionDash))", in: ghost) == 1, "a dashed outline")
         #expect(Self.count(".fill(Palette.chatSuggestionFill)", in: ghost) == 1, "on a faded fill")
         #expect(Self.count(".foregroundStyle(Palette.chatSuggestionText)", in: ghost) == 1, "dark-blue text")
         #expect(Self.count(captionText, in: ghost) == 1, "the caption shows")
-        // The caption sits inside the button's label, so it takes the tap too.
-        let button = try #require(ghost.range(of: "Button(action: onTap) {"))
+        // The caption is part of the look that is the button's label, so it takes the tap too.
+        #expect(Self.count("Button(action: onTap) { look .contentShape(Rectangle()) } .buttonStyle(.plain)", in: ghost) == 1)
+        let look = try #require(ghost.range(of: "private var look: some View {"))
         let caption = try #require(ghost.range(of: captionText))
-        let style = try #require(ghost.range(of: ".buttonStyle(.plain)"))
-        #expect(button.upperBound <= caption.lowerBound && caption.upperBound <= style.lowerBound)
+        #expect(look.upperBound <= caption.lowerBound, "the caption is in the look")
         #expect(Self.count("if pulses { TutorialPulseRing(", in: ghost) == 1, "the tutorial rings it")
         #expect(ChatViewLayout.suggestionDash.count == 2 && ChatViewLayout.suggestionDash.allSatisfy { $0 > 0 }, "the dash is a dash")
         // The working bubble: the ghost's dashed bubble on its fill, with capped pulsing dots and the Writing line.

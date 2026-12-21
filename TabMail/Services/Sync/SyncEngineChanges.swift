@@ -351,6 +351,7 @@ extension SyncEngine {
         }
 
         var newHeaders: [MessageHeader] = []
+        var editedDrafts: [MessageHeader] = []
         var removedIds: [String] = []
         var discoveredParents: [String] = []
         var failures: [any Error] = []
@@ -387,6 +388,7 @@ extension SyncEngine {
                 outcome.trackableFolderIds.remove(changes.folderId)
             }
             newHeaders += applied.newHeaders
+            editedDrafts += applied.editedDrafts
             removedIds += applied.removedIds
             discoveredParents += applied.discoveredParents
             wroteRows = wroteRows || applied.wroteRows
@@ -416,6 +418,11 @@ extension SyncEngine {
             await indexHeadersForFTS(newHeaders)
             BackgroundSyncLogger.logDebug("[Sync] Change apply: +\(newHeaders.count) new messages")
             await ActiveBodyQueue.shared.enqueueBatch(newHeaders)
+        }
+        if !editedDrafts.isEmpty {
+            // Search finds a draft edited elsewhere by its new subject and
+            // recipients (the index takes the changed fields of an entry it has).
+            await indexHeadersForFTS(editedDrafts)
         }
         // After this read's new mail is written, counted, indexed and queued for
         // its body, so it is never behind the purge; before a failed read can

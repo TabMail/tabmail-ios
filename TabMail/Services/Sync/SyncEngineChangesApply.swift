@@ -67,6 +67,9 @@ struct FolderChangeApplyResult {
     /// Placeholder rows replaced by the server's copy (`placeholderReplacement`),
     /// posted to open views once this folder's transaction has committed.
     var headerRekeys: [HeaderRekeyRecord] = []
+    /// Stored Drafts rows that took an edit made elsewhere (`takeDraftEdit`),
+    /// for search to index again once the transaction has committed.
+    var editedDrafts: [MessageHeader] = []
     var discoveredParents: [String] = []
     var wroteRows = false
     var armedCatchUp = false
@@ -511,7 +514,8 @@ extension SyncEngine {
 
     /// The existing-row merge: PRESENT fields only; flags and the server tag
     /// under the flag shield; the user-label set under the label shield; rfc822
-    /// and references always.
+    /// and references always; in a Drafts folder, an edit made elsewhere
+    /// (`takeDraftEdit`).
     private nonisolated static func mergeChangeRecord(
         _ record: ChangeRecord, into existing: inout MessageHeader, folder: Folder, addressEpoch: Int?,
         snapshot: PendingOperationSnapshot, recentlyCompleted: [String: Date],
@@ -568,9 +572,35 @@ extension SyncEngine {
             }
         }
         if record.isForwarded { existing.isForwarded = true }
+        let editTaken = folder.role == .drafts
+            && record.currentHeader.map { takeDraftEdit($0, into: &existing) } == true
         try existing.update(db)
+        if editTaken { result.editedDrafts.append(existing) }
         result.wroteRows = true
         return !keptBack
+    }
+
+    /// A stored draft takes the subject and recipients of its copy as read by
+    /// id: another app edited it in place, under the same id (#1069). The list row follows the server's copy
+    /// even when the phone holds edits not uploaded yet: the last save wins
+    /// (ADR-IOS-091), and the phone's next upload replaces the server copy and
+    /// reads back as its own text. A Drafts folder's copies are read in the form
+    /// the app writes a draft's row (`fetchMessageDetails(ids:asDrafts:)`), so
+    /// the app's own upload changes nothing here. The date stays: the app dates
+    /// a draft by its last local edit, which Graph's message has no field for.
+    /// The preview stays too: the Outlook header parser keeps none (Graph's
+    /// `bodyPreview` is not read; the body sets the preview), so the list's
+    /// preview line can lag an edit made elsewhere. Returns whether anything
+    /// changed. Other folders never take these fields from a change: a received
+    /// or sent message's headers never change.
+    private nonisolated static func takeDraftEdit(_ current: MessageHeaderInfo, into row: inout MessageHeader) -> Bool {
+        let before = row
+        row.subject = current.subject
+        row.to = current.to
+        row.cc = current.cc
+        row.bcc = current.bcc
+        return row.subject != before.subject || row.to != before.to || row.cc != before.cc
+            || row.bcc != before.bcc
     }
 
     /// ReplyDetect: an already-replied message tagged "reply" becomes "none".

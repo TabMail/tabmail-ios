@@ -1637,7 +1637,13 @@ actor ExchangeProvider: EmailProvider {
     ///   authorization failure, or no answer in the batch), with its status (0
     ///   when the batch had none); the caller asks again.
     /// A failure of the batch request itself throws.
-    func fetchMessageDetails(ids: [String]) async throws -> ExchangeDetailBatch {
+    ///
+    /// `asDrafts`: the ids are a Drafts folder's, read as the draft-copy read
+    /// reads them (`readMessage(id:forDraft:)`): an empty subject stays empty and
+    /// recipients keep their names, the form the app writes a draft's own row
+    /// in (`admitDraftToDrafts`), so the app's own upload reads back unchanged
+    /// (#1069).
+    func fetchMessageDetails(ids: [String], asDrafts: Bool = false) async throws -> ExchangeDetailBatch {
         let selection = ExchangeGraphMessageRequest.fetchMessageDetails.selection
         var result = ExchangeDetailBatch()
         var start = 0
@@ -1675,7 +1681,8 @@ actor ExchangeProvider: EmailProvider {
                 case 200..<300:
                     guard let raw = item.body,
                           let msg = try? JSONDecoder().decode(GraphMessage.self, from: raw),
-                          let header = parseGraphMessage(msg, selection: selection) else {
+                          let header = parseGraphMessage(
+                            msg, selection: selection, keepEmptySubject: asDrafts, keepRecipientNames: asDrafts) else {
                         result.unreadable.append(id)
                         continue
                     }

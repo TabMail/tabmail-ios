@@ -7,7 +7,7 @@ import GRDB
 import Testing
 @testable import TabMail
 
-/// #1563: the In-Reply-To lookups of the thread view (`ThreadDetection.findRelatedMessages`, run on
+/// #1563: the In-Reply-To lookups of the thread view (`ThreadDetection.related`, run on
 /// every email opened) and of the parent-side reply discovery
 /// (`ReplyParentResolver.markInsertedParentsOfStoredReplies`, run on every batch of stored headers)
 /// must seek `messageHeader_inReplyTo` whatever the planner statistics say. On a mailbox with no
@@ -83,7 +83,7 @@ struct InReplyToLookupPlanTests {
     @Test("The thread view's In-Reply-To lookup seeks messageHeader_inReplyTo, with no statistics and with no In-Reply-To stored",
           arguments: InReplyToProbeStatistics.allCases)
     func threadViewLookupSeeksItsIndex(statistics: InReplyToProbeStatistics) throws {
-        // `findRelatedMessages` reads through a pool; every connection records what it runs.
+        // `related` reads through a pool; every connection records what it runs.
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("inreplyto_plan_\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -105,7 +105,7 @@ struct InReplyToLookupPlanTests {
         var opened = Self.parent
         opened.referencesJSON = MessageHeader.encodeReferences(["root@example.com"])
         let before = tape.all.count
-        let none = try ThreadDetection.findRelatedMessages(for: opened, in: pool)
+        let none = try ThreadDetection.related(to: opened, in: pool).messages
         #expect(none.isEmpty, "nothing stored is connected to the opened email: \(none.map(\.id))")
         // Only the statements the lookup ran. A one-value list is written `=`, so either form counts.
         let probes = tape.all.dropFirst(before).map { $0.replacingOccurrences(of: "\"", with: "") }
@@ -142,7 +142,7 @@ struct InReplyToLookupPlanTests {
             try reply.insert(db)
             try trashed.insert(db)
         }
-        let related = try ThreadDetection.findRelatedMessages(for: opened, in: pool).map(\.id)
+        let related = try ThreadDetection.related(to: opened, in: pool).messages.map(\.id)
         #expect(related == [reply.id], "the thread view did not find exactly the stored reply: \(related)")
     }
 
