@@ -90,6 +90,7 @@ struct ConfirmedEmptyReplyTests {
         #expect(now.map(\.plans) == was.map(\.plans), "[\(regime.rawValue)] the plan changed")
     }
 
+    @MainActor
     @Test("Opening a confirmed-empty email asks for no reply and reports no failure; an ordinary email with no body does",
           .processGlobalState, arguments: [true, false])
     func openingAConfirmedEmptyEmailReportsNoFailure(_ confirmedEmpty: Bool) async throws {
@@ -139,6 +140,7 @@ struct ConfirmedEmptyReplyTests {
 
     /// Installs a signed-in session for `body` and restores the previous one after
     /// (as `AppleSignInRevokeTests.withSession`): the direct path does nothing without one.
+    @MainActor
     private static func withSession<T: Sendable>(_ body: () async throws -> T) async throws -> T {
         let previous = TabMailSessionStore.shared.loadActiveSession()?.data
         defer {
