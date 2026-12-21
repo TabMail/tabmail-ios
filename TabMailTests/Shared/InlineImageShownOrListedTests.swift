@@ -236,6 +236,35 @@ struct InlineImageShownOrListedTests {
                                                       listedSections: stored.map(\.section)), expectShown: ["a"])
     }
 
+    @Test("IMAP: an image with no bytes or an empty Content-ID is listed, in both readers")
+    func imapUndownloadableImagesAreListed() async throws {
+        // `a`'s bytes never came (a part the batch fetch dropped); `b`'s
+        // Content-ID is empty. The body can show neither.
+        let html = "<img src=\"cid:a@example.com\"><img src=\"cid:b@example.com\">"
+        var info = MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Undownloadable")
+        info.parts = [
+            MessagePart(sectionString: "1", contentType: "text/html", data: Data(html.utf8)),
+            MessagePart(sectionString: "2", contentType: "image/png", disposition: "inline",
+                        contentId: "<a@example.com>"),
+            MessagePart(sectionString: "3", contentType: "image/png", disposition: "inline",
+                        contentId: "<>", data: Self.png),
+        ]
+        let message = Message(header: info, parts: info.parts)
+        let images = [Image(name: "a", contentId: "a@example.com", section: "2"),
+                      Image(name: "b", contentId: nil, section: "3")]
+
+        let nse = await IMAPFetchMapping.renderBody(info: info, message: message)
+        Self.expectShownOrListed(images, Self.outcome(images, html: html, rendered: nse.htmlContent,
+                                                      listedSections: nse.attachments.map(\.section)), expectShown: [])
+
+        let (files, inlineImages) = IMAPProvider.filesAndInlineImages(info: info, message: message)
+        let (rendered, stored) = try await Self.mainAppRender(FullMessageInfo(
+            header: Self.header("imap-undownloadable"), htmlBody: html, textBody: nil,
+            attachments: files, inlineImages: inlineImages))
+        Self.expectShownOrListed(images, Self.outcome(images, html: html, rendered: rendered,
+                                                      listedSections: stored.map(\.section)), expectShown: [])
+    }
+
     @Test("IMAP, main app: an unshown image of an attached email is listed inside that email")
     func imapAttachedEmailImageStaysInItsEmail() async throws {
         var info = MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Fwd")
@@ -332,10 +361,11 @@ struct InlineImageShownOrListedTests {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    /// An unnamed image part with a Content-ID, fetched by `attachmentId`.
-    private static func gmailImagePart(contentId: String, attachmentId: String) -> String {
+    /// An image part with a Content-ID, fetched by `attachmentId`; a `filename`
+    /// makes it one Gmail already lists by name.
+    private static func gmailImagePart(contentId: String, attachmentId: String, filename: String = "") -> String {
         """
-        {"mimeType": "image/png", "filename": "", "headers": [{"name": "Content-ID", "value": "<\(contentId)>"}],
+        {"mimeType": "image/png", "filename": "\(filename)", "headers": [{"name": "Content-ID", "value": "<\(contentId)>"}],
          "body": {"size": 4, "attachmentId": "\(attachmentId)"}}
         """
     }
@@ -399,6 +429,9 @@ struct InlineImageShownOrListedTests {
                                                                 rendered: rendered.htmlContent, listedSections: sections),
                                  expectShown: ["logo"])
         #expect(sections.count == Set(sections).count)
+        #expect(rendered.attachments.first { $0.section == "att-chart" }?.filename == "chart@example.com",
+                "an unnamed image is listed under its Content-ID")
+        #expect(rendered.attachments.first { $0.section == "att-photo" }?.filename == "image")
     }
 
     @Test("Gmail: an image past the inline-image cap is listed, in both readers, and is never downloaded")
@@ -408,8 +441,10 @@ struct InlineImageShownOrListedTests {
         let images = (0...cap).map { Image(name: "i\($0)", contentId: "i\($0)@example.com", section: "att-\($0)") }
         let html = images.map { "<img src=\"cid:\($0.contentId!)\">" }.joined()
         let id = "g-cap"
+        // The one past the cap is named: Gmail lists it already, and it must stay listed once.
         let json = Self.gmailJSON(id: id, html: html, parts: images.map {
-            Self.gmailImagePart(contentId: $0.contentId!, attachmentId: $0.section)
+            Self.gmailImagePart(contentId: $0.contentId!, attachmentId: $0.section,
+                                filename: $0.name == "i\(cap)" ? "late.png" : "")
         })
         let shown = Set(images.prefix(cap).map(\.name))
 
@@ -419,6 +454,7 @@ struct InlineImageShownOrListedTests {
             Self.gmailProvider(mainServer).fetchMessage(id: id, folder: "INBOX"))
         Self.expectShownOrListed(images, Self.outcome(images, html: html, rendered: rendered,
                                                       listedSections: stored.map(\.section)), expectShown: shown)
+        #expect(stored.count == Set(stored.map(\.section)).count, "nothing is listed twice")
         #expect(Self.attachmentGets(mainServer, id: id) == cap, "the main app downloads no image past the cap")
 
         let nseServer = Self.gmailServer(id: id, json: json, attachmentIds: images.map(\.section))
@@ -426,6 +462,7 @@ struct InlineImageShownOrListedTests {
         let (_, nse) = try await GmailAPI.messageFull(http: Self.gmailAPI(nseServer), id: id)
         Self.expectShownOrListed(images, Self.outcome(images, html: html, rendered: nse.htmlContent,
                                                       listedSections: nse.attachments.map(\.section)), expectShown: shown)
+        #expect(nse.attachments.count == Set(nse.attachments.map(\.section)).count, "nothing is listed twice")
         #expect(Self.attachmentGets(nseServer, id: id) == cap, "the extension downloads no image past the cap")
     }
 
@@ -435,8 +472,10 @@ struct InlineImageShownOrListedTests {
                       Image(name: "chart", contentId: "chart@example.com", section: "att-chart")]
         let html = "<img src=\"cid:logo@example.com\"><img src=\"cid:chart@example.com\">"
         let id = "g-fail"
+        // The failing image is named: Gmail lists it already, and it must stay listed once.
         let json = Self.gmailJSON(id: id, html: html, parts: images.map {
-            Self.gmailImagePart(contentId: $0.contentId!, attachmentId: $0.section)
+            Self.gmailImagePart(contentId: $0.contentId!, attachmentId: $0.section,
+                                filename: $0.name == "chart" ? "chart.png" : "")
         })
 
         let mainServer = Self.gmailServer(id: id, json: json, attachmentIds: images.map(\.section), failing: ["att-chart"])
@@ -445,12 +484,14 @@ struct InlineImageShownOrListedTests {
             Self.gmailProvider(mainServer).fetchMessage(id: id, folder: "INBOX"))
         Self.expectShownOrListed(images, Self.outcome(images, html: html, rendered: rendered,
                                                       listedSections: stored.map(\.section)), expectShown: ["logo"])
+        #expect(stored.count == Set(stored.map(\.section)).count, "nothing is listed twice")
 
         let nseServer = Self.gmailServer(id: id, json: json, attachmentIds: images.map(\.section), failing: ["att-chart"])
         defer { nseServer.close() }
         let (_, nse) = try await GmailAPI.messageFull(http: Self.gmailAPI(nseServer), id: id)
         Self.expectShownOrListed(images, Self.outcome(images, html: html, rendered: nse.htmlContent,
                                                       listedSections: nse.attachments.map(\.section)), expectShown: ["logo"])
+        #expect(nse.attachments.count == Set(nse.attachments.map(\.section)).count, "nothing is listed twice")
     }
 
     @Test("Gmail, main app: a body with no cid: reference downloads no image and lists every one")
@@ -460,13 +501,14 @@ struct InlineImageShownOrListedTests {
         let html = "<p>No images referenced</p>"
         let id = "g-noref"
         let http = Self.gmailServer(id: id, json: Self.gmailJSON(id: id, html: html, parts: images.map {
-            Self.gmailImagePart(contentId: $0.contentId!, attachmentId: $0.section)
+            Self.gmailImagePart(contentId: $0.contentId!, attachmentId: $0.section, filename: $0.name == "b" ? "b.png" : "")
         }), attachmentIds: images.map(\.section))
         defer { http.close() }
         let (rendered, stored) = try await Self.mainAppRender(
             Self.gmailProvider(http).fetchMessage(id: id, folder: "INBOX"))
         Self.expectShownOrListed(images, Self.outcome(images, html: html, rendered: rendered,
                                                       listedSections: stored.map(\.section)), expectShown: [])
+        #expect(stored.count == Set(stored.map(\.section)).count, "a named image is listed once")
         #expect(Self.attachmentGets(http, id: id) == 0, "nothing to show, so nothing is downloaded")
     }
 
@@ -497,7 +539,7 @@ struct InlineImageShownOrListedTests {
 @Suite("A listed inline image counts as an attachment", .serialized, .processGlobalState)
 struct InlineImageCountsAsAttachmentTests {
 
-    @Test("renderFetched: a message whose only file is an unshown inline image has attachments", arguments: [true, false])
+    @Test("renderFetched and fetch: a message whose only file is an unshown inline image has attachments", arguments: [true, false])
     func unshownInlineImageIsAnAttachment(referenced: Bool) async throws {
         let accountId = "inline-has-attachments-\(referenced)"
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
@@ -526,18 +568,24 @@ struct InlineImageCountsAsAttachmentTests {
             header: InlineImageShownOrListedTests.header("7"), htmlBody: html, textBody: nil,
             attachments: [], inlineImages: [InlineImage(contentId: "only@example.com", contentType: "image/png",
                                                         data: Data([0x89, 0x50, 0x4E, 0x47]), file: file)])
-        let result = await BodyFetchProcessor.renderFetched(
-            item: BodyFetchProcessor.Item(headerId: header.id, accountId: accountId, folderPath: "INBOX",
-                                          messageId: "7", isInInbox: true),
-            fullMessage: full)
+        let item = BodyFetchProcessor.Item(headerId: header.id, accountId: accountId, folderPath: "INBOX",
+                                           messageId: "7", isInInbox: true)
+        // Both producers of a fetch result: the batch path (`renderFetched`) and
+        // the single fetch a user open takes (`fetch`).
+        let provider = MockEmailProvider()
+        await provider.setFetchMessageResult(full)
+        let results = [await BodyFetchProcessor.renderFetched(item: item, fullMessage: full),
+                       await BodyFetchProcessor.fetch(item: item, provider: provider)]
         if let folder = BodyAssetStore.folder(for: ContentKey(rawValue: header.id)) {
             try? FileManager.default.removeItem(at: folder)
         }
-        guard case .success(let fetched) = result else {
-            Issue.record("a settled address must render")
-            return
+        for result in results {
+            guard case .success(let fetched) = result else {
+                Issue.record("a settled address must render")
+                continue
+            }
+            #expect(fetched.hasAttachments == !referenced)
+            #expect((fetched.renderedBody.attachmentsJSON != nil) == !referenced)
         }
-        #expect(fetched.hasAttachments == !referenced)
-        #expect((fetched.renderedBody.attachmentsJSON != nil) == !referenced)
     }
 }
