@@ -511,10 +511,19 @@ struct ComposeEditSenderAccountTests {
         try await withDemoMode(true) {
             let (ctx, _, _, router) = try makeContext(primaryId: Self.home.id)
             let box = ContextBox()
-            let output = try await Self.composeInTheInbox(ctx, composeEdit: { context, _, _, _ in
-                await box.append(context)
-                return Self.cannedEdit()
-            })
+            let task = Task { @MainActor () -> String in
+                try await Self.composeInTheInbox(ctx, composeEdit: { context, _, _, _ in
+                    await box.append(context)
+                    return Self.cannedEdit()
+                })
+            }
+            // A card that opens is the regression: the tool would wait on it, so close it and
+            // record it, and the test fails instead of hanging.
+            let opened = await waitForPendingCompose(on: router, host: ComposeTestOrigin.inboxHost, timeout: 1.0)
+            opened?.onOutcome(.cancelled)
+            let output = try await task.value
+            let openedFrom = opened?.fromAccountId
+            #expect(openedFrom == nil, "no card opens")
             let contexts = await box.contexts
             #expect(contexts.isEmpty, "nothing is written as any account")
             #expect(output == ComposeOutcome.failed(EmailComposeTool.noSendingAccountReason).describeForLLM)
