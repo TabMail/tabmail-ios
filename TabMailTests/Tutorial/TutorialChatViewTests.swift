@@ -287,7 +287,7 @@ struct TutorialChatViewSeedTests {
                 .filter(Column("accountId") == DemoSeed.demoAccountId && Column("messageId") == messageId)
                 .fetchOne(db)
         })
-        let related = try ThreadDetection.findRelatedMessages(for: opened, in: pool)
+        let related = try ThreadDetection.related(to: opened, in: pool).messages
         let account = DemoSeed.demoAccountId
         return ChatThread(
             members: [opened] + related,
@@ -478,7 +478,7 @@ struct TutorialChatViewRunTests {
                 }
                 let sent = try #require(sentCopy, "the demo provider files the Sent copy")
                 #expect(sent.summaryTextMessage == reply)
-                let related = try ThreadDetection.findRelatedMessages(for: priya, in: pool)
+                let related = try ThreadDetection.related(to: priya, in: pool).messages
                 #expect(related.contains { $0.id == sent.id }, "the sent reply is in Priya's chat")
                 let chat = ChatThread(
                     members: [priya] + related, replyAddresses: { [$0.fromAddress] },

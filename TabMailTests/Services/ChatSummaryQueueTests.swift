@@ -552,7 +552,7 @@ struct ChatSummaryQueueTests {
         // The user's reply draft to the newest email, the thread's newest member, with its body.
         let draft = try insertHeader(accountId: acc, uid: "reply-draft", folderPath: "Drafts", date: now,
                                      inReplyTo: Self.rfc("d\(length - 1)"), pool: pool)
-        let thread = try ThreadDetection.findRelatedMessages(for: draft, in: pool)
+        let thread = try ThreadDetection.related(to: draft, in: pool).messages
         #expect(thread.count == length, "control: the draft is a member of the thread")
 
         let candidates = try ActiveAIQueue.chatWalkCandidates(pool: pool).summaries.map(\.headerId)
