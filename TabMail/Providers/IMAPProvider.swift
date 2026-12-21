@@ -4490,6 +4490,44 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         return full
     }
 
+    /// The message's files and its downloaded inline images (data is already
+    /// fetched by SwiftMail). Every inline image is shown or listed, never neither
+    /// (#550, #831): the render shows a downloaded one where the body references it
+    /// and lists it otherwise (`InlineImage.file`); one that can never be shown (no
+    /// Content-ID, past the cap) is listed here. Each file sits inside the attached
+    /// email it belongs to (`parentEmlSection`): a section like "2.2" is nested
+    /// under the rfc822 at "2", compared by section COMPONENTS (not string
+    /// prefix), so "12" is NOT nested under "1".
+    static func filesAndInlineImages(
+        info: MessageInfo, message: Message, maxInlineImages: Int = SyncConfig.maxInlineImages
+    ) -> (files: [AttachmentInfo], inlineImages: [InlineImage]) {
+        let rfc822Sections: [[Int]] = info.parts.compactMap { part in
+            part.contentType.lowercased().hasPrefix("message/rfc822")
+                ? part.section.components
+                : nil
+        }
+        func file(_ part: MessagePart) -> AttachmentInfo {
+            let ref = IMAPFetchMapping.fileRef(part)
+            return AttachmentInfo(
+                filename: ref.filename,
+                contentType: ref.contentType,
+                section: ref.section,
+                size: ref.size,
+                encoding: ref.encoding,
+                parentEmlSection: IMAPFetchMapping.parentEmlSection(
+                    for: part.section.components, rfc822Sections: rfc822Sections)
+            )
+        }
+        let inline = IMAPFetchMapping.inlineImageParts(message: message, maxInlineImages: maxInlineImages)
+        let files = info.parts.filter(IMAPFetchMapping.isListedAsFile).map(file) + inline.unshowable.map(file)
+        let inlineImages = inline.downloaded.map { item in
+            InlineImage(
+                contentId: item.contentId, contentType: item.part.contentType, data: item.data,
+                file: IMAPFetchMapping.isImage(item.part) ? file(item.part) : nil)
+        }
+        return (files, inlineImages)
+    }
+
     /// Build FullMessageInfo from BODYSTRUCTURE info + fetched message data.
     /// Extracted from fetchMessageOnConnection so batch fetch can reuse it.
     /// Returns nil if the header can't be parsed — caller should treat as fetch failure.
@@ -4497,42 +4535,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     private func buildFullMessageInfo(info: MessageInfo, message: Message, keepEmptySubject: Bool = false) -> FullMessageInfo? {
         guard let header = mapMessageInfo(info, keepEmptySubject: keepEmptySubject) else { return nil }
 
-        // Classify each attachment as top-level vs nested-in-.eml by checking
-        // whether its MIME section is a descendant of any message/rfc822 section.
-        // A section like "2.2" is nested under the rfc822 at "2". The prefix
-        // match uses section COMPONENTS (not string prefix), so "12" is NOT
-        // considered nested under "1".
-        let rfc822Sections: [[Int]] = info.parts.compactMap { part in
-            part.contentType.lowercased().hasPrefix("message/rfc822")
-                ? part.section.components
-                : nil
-        }
-
-        // Extract attachment metadata
-        var attachments: [AttachmentInfo] = info.parts.compactMap { part in
-            let ct = part.contentType.lowercased()
-            let disposition = part.disposition?.lowercased()
-            let hasFilename = part.filename != nil
-            let isExplicitAttachment = disposition == "attachment"
-            let hasFileNotInline = hasFilename && disposition != "inline"
-                && !IMAPFetchMapping.isRelatedPartNamedByContentID(part)
-            // text/calendar (ICS invites) are attachments even without explicit
-            // disposition or filename — Outlook often omits both.
-            let isCalendar = ct.hasPrefix("text/calendar")
-            let isAttachment = isExplicitAttachment || hasFileNotInline || isCalendar
-            guard isAttachment, !IMAPFetchMapping.isSignatureOfSignedBody(part) else { return nil }
-            let filename = part.filename ?? part.suggestedFilename
-            let parentEml = IMAPFetchMapping.parentEmlSection(for: part.section.components, rfc822Sections: rfc822Sections)
-
-            return AttachmentInfo(
-                filename: filename,
-                contentType: part.contentType,
-                section: part.section.description,
-                size: part.data?.count ?? 0,
-                encoding: part.encoding,
-                parentEmlSection: parentEml
-            )
-        }
+        let (files, inlineImages) = Self.filesAndInlineImages(info: info, message: message)
+        var attachments = files
 
         // Surface attachments nested INSIDE file-uploaded `.eml` parts.
         // Server-parsed `message/rfc822` parts already have their children
@@ -4565,11 +4569,6 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 ))
             }
         }
-
-        // Extract CID inline images — data is already fetched by SwiftMail.
-        let inlineImages: [InlineImage] = IMAPFetchMapping
-            .extractInlineImages(message: message, maxInlineImages: SyncConfig.maxInlineImages)
-            .map { InlineImage(contentId: $0.contentId, contentType: $0.contentType, data: $0.data) }
 
         // Extract ICS calendar data from already-fetched parts (avoids re-fetch in renderBody)
         let icsData: Data? = message.parts.first(where: {

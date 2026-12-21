@@ -207,6 +207,43 @@ enum GmailParse {
         /// Gmail attachment id — use for `users.messages.attachments.get`
         /// when `inlineBase64URL` is nil.
         let attachmentId: String?
+        /// The image as a file (`inlineImageFile`), listed when the body does not
+        /// show it.
+        let file: AttachmentRef?
+    }
+
+    /// An inline image as a file: its filename, else its Content-ID (as SwiftMail
+    /// names such a part on IMAP), else "image", fetched by its attachment id.
+    /// nil when Gmail returned its bytes in the message itself, with no
+    /// attachment id to fetch it by later.
+    static func inlineImageFile(part: [String: Any], contentId: String?) -> AttachmentRef? {
+        let body = part["body"] as? [String: Any]
+        guard let attachmentId = body?["attachmentId"] as? String, !attachmentId.isEmpty else { return nil }
+        let filename = part["filename"] as? String ?? ""
+        return AttachmentRef(
+            filename: !filename.isEmpty ? filename : (contentId ?? "image"),
+            contentType: (part["mimeType"] as? String ?? "").lowercased(),
+            section: attachmentId, size: body?["size"] as? Int ?? 0, encoding: nil)
+    }
+
+    /// Image parts with no Content-ID and no filename: the body can never show
+    /// one and `extractAttachmentRefs` does not list it, so the caller lists it
+    /// (#831). One with no attachment id cannot be listed.
+    static func extractUnnamedImageFiles(from json: [String: Any]) -> [AttachmentRef] {
+        guard let payload = json["payload"] as? [String: Any] else { return [] }
+        var out: [AttachmentRef] = []
+        walkParts(payload) { part in
+            let mime = (part["mimeType"] as? String ?? "").lowercased()
+            guard mime.hasPrefix("image/"), (part["filename"] as? String ?? "").isEmpty else { return }
+            let headers = part["headers"] as? [[String: Any]] ?? []
+            let hasContentId = headers.contains {
+                ($0["name"] as? String)?.lowercased() == "content-id"
+                    && !(($0["value"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "<> \t\r\n")).isEmpty
+            }
+            guard !hasContentId, let file = inlineImageFile(part: part, contentId: nil) else { return }
+            out.append(file)
+        }
+        return out
     }
 
     static func extractInlineImageRefs(from json: [String: Any]) -> [InlineImageRefMeta] {
@@ -228,7 +265,8 @@ enum GmailParse {
                 contentId: contentId,
                 contentType: mime,
                 inlineBase64URL: body?["data"] as? String,
-                attachmentId: body?["attachmentId"] as? String
+                attachmentId: body?["attachmentId"] as? String,
+                file: inlineImageFile(part: part, contentId: contentId)
             ))
         }
         return out

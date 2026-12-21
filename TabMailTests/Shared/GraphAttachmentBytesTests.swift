@@ -13,11 +13,11 @@ import Synchronization
 /// **The invariant, stated as a system property:** *the attachment bytes Graph
 /// serves while a message is read are inline images' (`isInline`, `image/*`),
 /// each once, only when the HTML has a `cid:` reference, and at most the
-/// inline-image cap of them; no other file's, the files of an attached email
-/// included. Every attachment is still listed or shown inline (except an
-/// inline image whose content id the body does not reference, #550), an
-/// attached email's files when the user opens it, and every referenced image
-/// still resolves.* The list does not carry a content id, so
+/// inline-image cap of those that come back with a content id, shown or not;
+/// no other file's, the files of an attached email included. Every attachment
+/// is still listed or shown inline (#550: an inline image the body does not
+/// show is listed), an attached email's files when the user opens it, and every
+/// referenced image still resolves.* The list does not carry a content id, so
 /// which image a `cid:` names is known only from the image's own GET. Both
 /// readers are held to it: the notification service extension
 /// (`GraphAPI.messageFull`) and the main app (`ExchangeProvider.fetchMessage`).
@@ -101,7 +101,10 @@ struct GraphAttachmentBytesTests {
             let unresolved = byContentId.keys.contains {
                 html.range(of: "cid:\($0)", options: .caseInsensitive) != nil && !resolved.contains(byContentId[$0]!.id)
             }
-            return Read(listed: info.attachments.map(\.filename), resolvedImages: resolved, unresolved: unresolved)
+            // The list the main app stores: the provider's files plus each inline
+            // image the render does not show (`BodyFetchProcessor.renderBody`).
+            let listed = try await InlineImageShownOrListedTests.mainAppRender(info).files
+            return Read(listed: listed.map(\.filename), resolvedImages: resolved, unresolved: unresolved)
         }
     }
 
@@ -273,12 +276,20 @@ struct GraphAttachmentBytesTests {
         case noReference
         /// The body references more inline images than a read resolves.
         case pastTheCap
+        /// The body references another inline image, not this one (#550).
+        case notReferenced
+        /// The body references this image, but it is past the renderer's size
+        /// limit, so the render leaves its `cid:` unresolved (#550).
+        case pastTheSizeLimit
+        /// More inline images than the cap, and the body references only the
+        /// first: a read still downloads at most the cap of them (#550).
+        case unreferencedPastTheCap
         var testDescription: String { rawValue }
     }
 
-    @Test("Main app: an inline image the body does not show is listed as a file, without its bytes",
-          arguments: NotShown.allCases)
-    func inlineImageNotShownIsListed(_ notShown: NotShown) async throws {
+    @Test("An inline image the body does not show is listed, never both, and a read downloads at most the cap of images",
+          arguments: Reader.allCases, NotShown.allCases)
+    func inlineImageNotShownIsListed(reader: Reader, notShown: NotShown) async throws {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
         let cap = SyncConfig.maxInlineImages
@@ -304,14 +315,43 @@ struct GraphAttachmentBytesTests {
             html = files.map { "<img src=\"cid:\($0.contentId!)\">" }.joined()
             expectedListed = ["img\(cap).png"]
             expectedServed = Dictionary(uniqueKeysWithValues: (0..<cap).map { ("img\($0)", 1) })
+        case .notReferenced:
+            // A signature logo the body shows, and an image marked inline that
+            // the HTML never references: its content id is known only from its
+            // own GET, so it is fetched once, then listed.
+            html = "<p>Hi</p><img src=\"cid:logo@example.com\">"
+            files = [Self.chart, Self.logo]
+            expectedListed = ["chart.png"]
+            expectedServed = ["chart": 1, "logo": 1]
+        case .pastTheSizeLimit:
+            let big = GraphAttachmentServer.File(
+                id: "big", name: "big.png", contentType: "image/png", isInline: true,
+                contentId: "big@example.com", bytes: Data(repeating: 0x7F, count: SyncConfig.maxInlineImageBytes + 1))
+            html = "<p>Hi</p><img src=\"cid:big@example.com\"><img src=\"cid:logo@example.com\">"
+            files = [big, Self.logo]
+            expectedListed = ["big.png"]
+            expectedServed = ["big": 1, "logo": 1]
+        case .unreferencedPastTheCap:
+            // An image the body does not show still uses up the cap: the read
+            // downloads the first cap of them, shows the one referenced, and
+            // lists the rest, fetched or not.
+            files = (0...cap).map { index in
+                GraphAttachmentServer.File(
+                    id: "img\(index)", name: "img\(index).png", contentType: "image/png", isInline: true,
+                    contentId: "img\(index)@example.com", bytes: Data(repeating: UInt8(index % 256), count: 16))
+            }
+            html = "<p>Hi</p><img src=\"cid:img0@example.com\">"
+            expectedListed = Set((1...cap).map { "img\($0).png" })
+            expectedServed = Dictionary(uniqueKeysWithValues: (0..<cap).map { ("img\($0)", 1) })
         }
         let server = GraphAttachmentServer(
             messageId: Self.messageId, html: html, files: files, pageSize: files.count)
         server.install(on: http)
 
-        let read = try await Self.read(.mainApp, from: http)
+        let read = try await Self.read(reader, from: http)
 
-        #expect(Set(read.listed) == expectedListed, "an inline image TabMail does not show is not lost")
+        #expect(Set(read.listed) == expectedListed, "an inline image TabMail does not show is listed, and one it shows is not")
+        #expect(read.listed.count == Set(read.listed).count, "nothing is listed twice")
         #expect(server.bytesServed() == expectedServed)
     }
 
