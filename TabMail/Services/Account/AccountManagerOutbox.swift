@@ -981,6 +981,12 @@ extension AccountManager {
         }
     }
 
+    /// The message id of a send's Sent placeholder: the row written when the
+    /// send named no copy of its own, which the sync replaces by Message-ID.
+    nonisolated static func sentPlaceholderMessageId(outboxId: String) -> String {
+        "sent-\(outboxId)"
+    }
+
     /// Insert a placeholder MessageHeader into the Sent folder so the message appears
     /// immediately in the UI after send succeeds.
     ///
@@ -1044,7 +1050,7 @@ extension AccountManager {
                 let senderDisplayName = senderAccount?.displayName ?? senderEmail
                 let plainText = draft.isHTML ? EmailFilter.htmlToPlainText(draft.body) : draft.body
                 let snippet = EmailFilter.snippetFromPlainText(plainText)
-                let rowMessageId = sentCopy?.identity.providerMessageId ?? "sent-\(msg.id)"
+                let rowMessageId = sentCopy?.identity.providerMessageId ?? Self.sentPlaceholderMessageId(outboxId: msg.id)
                 let headerId = "\(msg.accountId):\(sentFolder.path):\(rowMessageId)"
                 // The copy's own date, as the sync stores it: the sync never
                 // rewrites the date of a row it already holds.
@@ -1542,6 +1548,23 @@ extension AccountManager {
         } catch {
             return
         }
+
+        // The write below deletes the Outbox row, and with it the protection its
+        // `sentMessageId` gave the Sent placeholder in every stale check
+        // (`outboxProtectedRfc822s`). A provider that files its Sent copy itself
+        // after accepting the send (Outlook) may not list that copy yet when the
+        // post-send listing below runs, and that listing's stale check removed the
+        // placeholder until a later sync listed the copy (#548). So the
+        // placeholder's id goes on the recently-completed shield first, which every
+        // stale check reads inside its write: a check sees the Outbox row or the
+        // shield, never neither. A listing that lists the copy still swaps the
+        // placeholder for it by Message-ID; once the shield ends, a listing still
+        // without the copy removes it as before. A send whose row was written
+        // under the provider's own id (`readSentCopy`) has no placeholder, and the
+        // entry then names no row.
+        recordRecentlyCompleted(
+            messageIds: [Self.sentPlaceholderMessageId(outboxId: msg.id)],
+            ttl: SyncConfig.sentPlaceholderProtectionSeconds)
 
         let disposition: CompletedSendCleanupDisposition
         do {
