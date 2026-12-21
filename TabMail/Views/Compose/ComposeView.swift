@@ -3476,10 +3476,12 @@ struct ComposeView: View {
 
     /// The AI Suggestion a reply card shows at open when the caller gave none (`prepopulate`'s
     /// `freshSuggestion`): the row's own, read only while the row is still the email replied to.
-    /// Another email seated at its address (a UIDVALIDITY reset) never lends the card its
-    /// suggestion. Internal for testability.
+    /// When nothing proves it is (the row is gone, another email sits at its address after a
+    /// UIDVALIDITY reset, or the email has nothing to prove it by), the suggestion the held header
+    /// carries, which is the email's own as the caller captured it (#1718). Another email seated at
+    /// its address never lends the card its suggestion. Internal for testability.
     nonisolated static func storedSuggestionAtOpen(for reply: MessageHeader, db: Database) throws -> ReplyResult? {
-        guard try AIWriteTarget.stillHolds(reply, db: db) else { return nil }
+        guard try AIWriteTarget.stillHolds(reply, db: db) else { return reply.suggestionAsShown }
         // Shown decoded; the card passes it back as the `expected` of its stores.
         return try MessageHeader.fetchOne(db, key: reply.id)?.suggestionAsShown
     }
