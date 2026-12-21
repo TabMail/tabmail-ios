@@ -90,7 +90,6 @@ struct ConfirmedEmptyReplyTests {
         #expect(now.map(\.plans) == was.map(\.plans), "[\(regime.rawValue)] the plan changed")
     }
 
-    @MainActor
     @Test("Opening a confirmed-empty email asks for no reply and reports no failure; an ordinary email with no body does",
           .processGlobalState, arguments: [true, false])
     func openingAConfirmedEmptyEmailReportsNoFailure(_ confirmedEmpty: Bool) async throws {
@@ -140,20 +139,32 @@ struct ConfirmedEmptyReplyTests {
 
     /// Installs a signed-in session for `body` and restores the previous one after
     /// (as `AppleSignInRevokeTests.withSession`): the direct path does nothing without one.
-    @MainActor
     private static func withSession<T: Sendable>(_ body: () async throws -> T) async throws -> T {
         let previous = TabMailSessionStore.shared.loadActiveSession()?.data
-        defer {
-            _ = TabMailAuthService.completeSession(mode: .deactivate, notify: false)
-            if let previous { _ = try? TabMailSessionStore.shared.installNewSession(previous) }
-        }
-        _ = TabMailAuthService.completeSession(mode: .deactivate, notify: false)
         let expires = Int(Date().addingTimeInterval(3600).timeIntervalSince1970)
         let user: [String: Any] = ["id": "test-user", "email": "user@example.com"]
         let json: [String: Any] = [
             "access_token": "test-access", "refresh_token": "test-refresh", "expires_at": expires, "user": user,
         ]
-        _ = try TabMailSessionStore.shared.installNewSession(try JSONSerialization.data(withJSONObject: json))
-        return try await body()
+        let session = try JSONSerialization.data(withJSONObject: json)
+        // The session install and removal are main-actor methods.
+        let restore = {
+            await MainActor.run {
+                _ = TabMailAuthService.completeSession(mode: .deactivate, notify: false)
+                if let previous { _ = try? TabMailSessionStore.shared.installNewSession(previous) }
+            }
+        }
+        do {
+            try await MainActor.run {
+                _ = TabMailAuthService.completeSession(mode: .deactivate, notify: false)
+                _ = try TabMailSessionStore.shared.installNewSession(session)
+            }
+            let result = try await body()
+            await restore()
+            return result
+        } catch {
+            await restore()
+            throw error
+        }
     }
 }
