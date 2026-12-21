@@ -79,6 +79,24 @@ struct CompletedSendCleanupDisposition: Sendable {
     let preservedMismatchedDraftId: String?
 }
 
+
+extension AccountManager {
+    /// The account's Outbox emails not sent yet (queued, sending or failed, `sentAt` unset): what
+    /// removing the account deletes unsent (#864). A row with `sentAt` set has gone out and only
+    /// waits for its Sent copy. Read for the removal alert, and again inside the removal's delete.
+    nonisolated static func unsentOutboxCount(_ db: Database, accountId: String) throws -> Int {
+        try Int.fetchOne(
+            db, sql: "SELECT COUNT(*) FROM outboxMessage WHERE accountId = ? AND sentAt IS NULL",
+            arguments: [accountId]) ?? 0
+    }
+
+    /// `unsentOutboxCount` for the removal alert. 0 when the row can't be read: the removal counts
+    /// again in its own transaction and refuses when there are more than the alert said.
+    nonisolated static func unsentOutboxCount(accountId: String) async -> Int {
+        (try? await AppDatabase.dbPool.read { db in try unsentOutboxCount(db, accountId: accountId) }) ?? 0
+    }
+}
+
 extension AccountManager {
 
     // MARK: - Outbox (Offline Send Queue)

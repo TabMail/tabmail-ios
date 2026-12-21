@@ -24,6 +24,13 @@ struct AccountRemovalSavedFilesGrew: Error, Equatable {
     let savedFiles: Int
 }
 
+/// Account removal refused before anything was changed (#864): the account has more unsent emails
+/// in the Outbox than the user was warned of (`unsentEmails` now). The user is warned again with
+/// the new count, and nothing is removed until they confirm it.
+struct AccountRemovalUnsentEmailsGrew: Error, Equatable {
+    let unsentEmails: Int
+}
+
 extension AccountManager {
 
     // MARK: - Gmail Account Setup
@@ -575,8 +582,9 @@ extension AccountManager {
     /// files (#718) the user's confirmation warned would be deleted
     /// (`LateCalendarFailureStore.heldFileCount`): it is counted again in the row-delete
     /// transaction, and when it has grown the removal throws `AccountRemovalSavedFilesGrew`, with
-    /// nothing changed.
-    func removeAccount(_ account: Account, warnedSavedFiles: Int) async throws {
+    /// nothing changed. `warnedUnsentEmails` is the same for the account's unsent Outbox emails
+    /// (#864, `unsentOutboxCount`); more than that throws `AccountRemovalUnsentEmailsGrew`.
+    func removeAccount(_ account: Account, warnedSavedFiles: Int, warnedUnsentEmails: Int) async throws {
         let acctId = account.id
 
         // Capture every identifier needed for post-commit file/Keychain cleanup
@@ -632,6 +640,9 @@ extension AccountManager {
                 let held = try LateCalendarFailureStore.heldFiles(db, accountId: acctId)
                 let count = LateCalendarFailureStore.heldFileCount(held)
                 if count > warnedSavedFiles { throw AccountRemovalSavedFilesGrew(savedFiles: count) }
+                // The same for unsent emails (#864): one queued since the warning is not deleted unseen.
+                let unsent = try Self.unsentOutboxCount(db, accountId: acctId)
+                if unsent > warnedUnsentEmails { throw AccountRemovalUnsentEmailsGrew(unsentEmails: unsent) }
                 let ids = try String.fetchAll(
                     db, sql: "SELECT id FROM pendingCalendarOperation WHERE accountId = ?", arguments: [acctId])
                 try Self.removeAccountRowsTxn(db, accountId: acctId, wasPrimary: wasPrimary)
