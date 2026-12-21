@@ -387,9 +387,11 @@ enum DemoSeed {
             isRead: true, isFlagged: false,
             action: nil,
             summaryBlurb: "HR confirmed all onboarding paperwork is on file.",
-            replyBody: nil,
+            replyBody: "Hi,\n\nThank you for confirming. I'm glad to be on board.\n\nBest,\nAlex",
             daysAgo: 30,
-            textMessage: "All your paperwork is on file. Welcome aboard!"
+            textMessage: "All your paperwork is on file. Welcome aboard!",
+            replyText: "Thanks, glad to be on board!",
+            changeCommand: "Thanks! Can you send me copies for my records?"
         ),
 
         // Newsletters
@@ -403,9 +405,11 @@ enum DemoSeed {
             isRead: false, isFlagged: false,
             action: nil,
             summaryBlurb: "The Weekly Byte — vertical AI agents as the new SaaS unit of distribution.",
-            replyBody: nil,
+            replyBody: "Hi Sam,\n\nThanks for this week's issue. I enjoyed the piece on vertical AI agents.\n\nBest,\nAlex",
             daysAgo: 2,
-            textMessage: "This week: vertical AI agents are the new unit of SaaS distribution."
+            textMessage: "This week: vertical AI agents are the new unit of SaaS distribution.",
+            replyText: "Great issue, Sam. I enjoyed the piece on AI agents.",
+            changeCommand: "Interesting, Sam, but I'm not convinced yet."
         ),
 
         // The earlier emails of two inbox threads, so their chats hold a conversation (the
@@ -499,10 +503,12 @@ enum DemoSeed {
             header.tagSortOrder = m.action?.sortOrder ?? 99
             header.summaryBlurb = m.summaryBlurb
             header.summaryTextMessage = m.textMessage
-            // As the live reply step leaves it (`AIService.processReply`): it runs only for the
-            // Inbox, and stores the empty-body sentinel ("ran, no reply needed") for a no-reply
-            // sender. Without the sentinel a tagged message with no reply reads as "still
-            // computing" (`MessageRowView.showShimmer`) and shimmers forever.
+            // As the live reply steps leave it. The inbox's (`AIService.processReply`) stores the
+            // empty-body sentinel ("ran, no reply needed") for a no-reply sender. The chat's also
+            // asks for a thread's newest email in any folder but Drafts and Sent, so each such
+            // email is seeded with its suggestion and opening it asks the AI nothing (#1734).
+            // Without the sentinel a tagged message with no reply reads as "still computing"
+            // (`MessageRowView.showShimmer`) and shimmers forever.
             if let reply = m.suggestion ?? (folder.role == .inbox && EmailFilter.isNoReply(m.fromAddress) ? .filtered : nil) {
                 _ = header.replaceSuggestion(with: reply, ifStill: nil)
             }
