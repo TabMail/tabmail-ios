@@ -939,6 +939,33 @@ struct AITextMessageCallerTests {
         }
     }
 
+    /// The bug this guards (ios#1670): a peer device's stored reply was written for the email's own
+    /// account, but a card whose From was changed to another account took it on Recompute.
+    /// THE SYSTEM PROPERTY: a Recompute signed as the email's own account may take the peer's reply;
+    /// one signed as another account asks the model for a reply written for that sender.
+    @Test("With a peer's reply stored, a recompute from the email's own account takes it; from another sender it asks the model",
+          arguments: [true, false])
+    func composeRecomputePeerReplyOnlyForOwnAccount(otherSender: Bool) async throws {
+        try await withAIEnabled {
+            let fixture = try Fixture()
+            let other = try FolderEpochTestFixture.makeAccount(id: "acc2", provider: .imap, pool: fixture.pool)
+            let backend = Backend()
+            defer { backend.close(); fixture.close() }
+
+            let suggestion = await ComposeView.recomputedReply(
+                for: fixture.header, account: otherSender ? other : fixture.account, kbText: "", compositionPrompt: "",
+                aiService: backend.peerService, dbPool: AppDatabase.dbPool)
+
+            if otherSender {
+                #expect(backend.prompts == ["system_prompt_compose"], "another sender's reply is asked of the model")
+                #expect(suggestion?.body == Self.replyBody, "the card gets the reply written for its sender, not the peer's")
+            } else {
+                #expect(backend.prompts.isEmpty, "control: the email's own account takes the peer's reply")
+                #expect(suggestion?.body == Self.peerReply)
+            }
+        }
+    }
+
     /// The bug this guards: a card's Recompute, then Discard while it waits, then a reopened card's
     /// Recompute that finishes first. The first card's late write landed last, and the AI
     /// Suggestion showed the superseded reply.
