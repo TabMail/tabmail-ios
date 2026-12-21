@@ -118,7 +118,7 @@ struct MessageDetailViewModelMoveTests {
         let vm = MessageDetailViewModel(
             messageId: draft.id, dbPool: pool, fetchBodyOverride: { _ in })
         vm._testSeedMessage(draft)
-        await vm.shownFolderRolesRead?.value
+        await vm.folderRolesRead?.value
 
         #expect(vm.folderMoveIsForbidden(draft))
         #expect(!vm.archiveMessage(draft))
@@ -134,7 +134,7 @@ struct MessageDetailViewModelMoveTests {
             isInInbox: false)
         // The email screen's controls read the roles of the rows it shows (ios#1817).
         vm.threadMessages = [inboxMessage, archiveMessage]
-        await vm.shownFolderRolesRead?.value
+        await vm.folderRolesRead?.value
         #expect(!vm.folderMoveIsForbidden(inboxMessage))
         #expect(!vm.folderMoveIsForbidden(archiveMessage))
 

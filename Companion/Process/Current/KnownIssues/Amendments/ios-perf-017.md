@@ -34,7 +34,7 @@ The production pool has 64 readers (`AppDatabase.makeConfiguration`), so a wait 
 is unlikely. The email screen and the card were fixed with ios#1817: they read stored values that
 their view model reads off the main thread.
 
-The open's route read stays. It decides the route once per open and gives the chat's header its
-first frame from the email it found (ADR-IOS-114 decision 9 and its 2026-12-05 amendment, decision
+The open's route read stays. It decides the route on each evaluation of the open view's body (a
+few per open; the counts above) and gives the chat's header its first frame from the email it found (ADR-IOS-114 decision 9 and its 2026-12-05 amendment, decision
 15). Moving it off the main thread would change what an open shows on its first frames, for about
 0.3 ms per open. Revisit only if a measured stall points at it.

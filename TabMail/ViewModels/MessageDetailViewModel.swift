@@ -28,8 +28,7 @@ final class MessageDetailViewModel {
                 dropOpenedFromThreadRows()
                 if oldValue != nil, message != nil { reloadThread() }
             }
-            refreshChatInboxCopy()
-            refreshShownFolderRoles()
+            refreshFolderRoles()
             #if DEBUG
             recordPublicationForTesting(.message)
             #endif
@@ -48,8 +47,7 @@ final class MessageDetailViewModel {
     var messageNotFound = false
     var threadMessages: [MessageHeader] = [] {
         didSet {
-            refreshChatInboxCopy()
-            refreshShownFolderRoles()
+            refreshFolderRoles()
             #if DEBUG
             recordPublicationForTesting(.threadMessages)
             #endif
@@ -59,7 +57,7 @@ final class MessageDetailViewModel {
     /// (`ThreadDetection.related`), from the same load: another folder's or account's copy, the
     /// opened email's included. Shown nowhere; the chat acts on them with the email it shows.
     private(set) var threadCopies: [MessageHeader] = [] {
-        didSet { refreshChatInboxCopy() }
+        didSet { refreshFolderRoles() }
     }
     /// The copies of the opened email the email screen's open has read (`noteOpenedCopies`).
     @ObservationIgnored private var notedOpenedCopyIds = Set<String>()
@@ -2803,28 +2801,36 @@ final class MessageDetailViewModel {
 
     /// Whether any row the chat loaded is in an Inbox: the chat offers Archive only then, since a
     /// whole-chat Archive takes only the Inbox copies. The chat view reads it on every body
-    /// evaluation, so it is stored, never read from the database there: a body that read it
-    /// waited on the main thread for a free reader (ios#1815). `refreshChatInboxCopy` reads the
-    /// roles of the rows' folders off the main thread whenever that set of folders changes; until
-    /// a read lands the value from the rows before stays, and a failed read offers no Archive.
-    private(set) var chatHasInboxCopy = false
-    /// The folders of `chatRows` the last read of `chatHasInboxCopy` was for: only a read for the
-    /// current folders sets it.
-    @ObservationIgnored private var chatInboxCopyFolderIds: Set<String>?
-    /// The last read of `chatHasInboxCopy`, so a test can wait for it.
-    @ObservationIgnored private(set) var chatInboxCopyRead: Task<Void, Never>?
+    /// evaluation, so it comes from the stored roles (`folderRoles`), never the database: a body
+    /// that read it waited on the main thread for a free reader (ios#1815). Until a read lands the
+    /// value from the rows before stays, and a failed read offers no Archive.
+    var chatHasInboxCopy: Bool {
+        folderRoles?.roles.values.contains(.inbox) ?? false
+    }
 
-    /// Reads `chatHasInboxCopy` again when the folders of `chatRows` changed: the same roles
-    /// fetch, on a reader, never on the main thread. Called by the setters of the rows.
-    private func refreshChatInboxCopy() {
+    /// The roles of the folders of every row the chat loaded (`chatRows`), and the folders that
+    /// read was for: a folder with no Folder row has no role. The views read these on every body
+    /// evaluation (`chatHasInboxCopy`, `folderMoveIsForbidden`), so `refreshFolderRoles` reads
+    /// them off the main thread whenever that set of folders changes (ios#1815, ios#1817). Until a
+    /// read lands the roles from the rows before stay; a failed read stores nil.
+    private(set) var folderRoles: (folderIds: Set<String>, roles: [String: FolderRole])?
+    /// The folders the last read of `folderRoles` was asked for: only a read for the current
+    /// folders sets it.
+    @ObservationIgnored private var folderRolesAskedFor: Set<String>?
+    /// The last read of `folderRoles`, so a test can wait for it.
+    @ObservationIgnored private(set) var folderRolesRead: Task<Void, Never>?
+
+    /// Reads `folderRoles` again when the folders of `chatRows` changed, on a reader, never on the
+    /// main thread. Called by the setters of the rows.
+    private func refreshFolderRoles() {
         let folderIds = Set(chatRows.map(\.folderId))
-        guard folderIds != chatInboxCopyFolderIds else { return }
-        chatInboxCopyFolderIds = folderIds
-        chatInboxCopyRead = Task { [weak self] in
+        guard folderIds != folderRolesAskedFor else { return }
+        folderRolesAskedFor = folderIds
+        folderRolesRead = Task { [weak self] in
             guard let self else { return }
             let roles = await self.lookupFolderRoles(folderIds)
-            guard self.chatInboxCopyFolderIds == folderIds else { return }
-            self.chatHasInboxCopy = roles?.values.contains(.inbox) ?? false
+            guard self.folderRolesAskedFor == folderIds else { return }
+            self.folderRoles = roles.map { (folderIds: folderIds, roles: $0) }
         }
     }
 
@@ -2997,37 +3003,11 @@ final class MessageDetailViewModel {
     /// Whether ordinary Archive/Move controls must be inert for this row: a draft's, or one whose
     /// folder role has not been read yet. Draft deletion is deliberately separate and remains
     /// available. The email screen asks on every body evaluation, so this reads the stored roles
-    /// (`shownFolderRoles`), never the database: a body that read them waited on the main thread
-    /// for a free reader (ios#1817).
+    /// (`folderRoles`), never the database: a body that read them waited on the main thread for a
+    /// free reader (ios#1817).
     func folderMoveIsForbidden(_ message: MessageHeader) -> Bool {
-        guard let read = shownFolderRoles, read.folderIds.contains(message.folderId) else { return true }
+        guard let read = folderRoles, read.folderIds.contains(message.folderId) else { return true }
         return read.roles[message.folderId] == .drafts
-    }
-
-    /// The roles of the folders of the rows the email screen shows (`message` and
-    /// `threadMessages`), and the folders that read was for: a folder with no Folder row has no
-    /// role. `refreshShownFolderRoles` reads them off the main thread whenever that set of folders
-    /// changes; until a read lands the roles from the rows before stay, and a failed read leaves
-    /// the controls inert.
-    private(set) var shownFolderRoles: (folderIds: Set<String>, roles: [String: FolderRole])?
-    /// The folders the last read of `shownFolderRoles` was asked for: only a read for the current
-    /// folders sets it.
-    @ObservationIgnored private var shownFolderIdsAskedFor: Set<String>?
-    /// The last read of `shownFolderRoles`, so a test can wait for it.
-    @ObservationIgnored private(set) var shownFolderRolesRead: Task<Void, Never>?
-
-    /// Reads `shownFolderRoles` again when the folders of the shown rows changed, on a reader,
-    /// never on the main thread. Called by the setters of the rows.
-    private func refreshShownFolderRoles() {
-        let folderIds = Set(([message].compactMap { $0 } + threadMessages).map(\.folderId))
-        guard folderIds != shownFolderIdsAskedFor else { return }
-        shownFolderIdsAskedFor = folderIds
-        shownFolderRolesRead = Task { [weak self] in
-            guard let self else { return }
-            let roles = await self.lookupFolderRoles(folderIds)
-            guard self.shownFolderIdsAskedFor == folderIds else { return }
-            self.shownFolderRoles = roles.map { (folderIds: folderIds, roles: $0) }
-        }
     }
 
     // MARK: - Thread Messages
@@ -3243,7 +3223,11 @@ final class MessageDetailViewModel {
         let hasBody = (try? await dbPool.read { db in try HTMLCachePair.isCached(db, headerId: threadMsg.id) }) ?? false
         if !hasBody {
             do {
-                try await fetchBodyWithRetry(for: threadMsg)
+                if let override = _fetchBodyOverride {
+                    try await override(threadMsg)
+                } else {
+                    try await fetchBodyWithRetry(for: threadMsg)
+                }
             } catch {
                 if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Failed to load thread message body: \(error)") }
             }

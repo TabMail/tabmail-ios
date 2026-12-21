@@ -59,9 +59,9 @@ struct MessageDetailViewModelBodyReadTests {
     }
 
     /// A stored row in `folderPath` (a folder that may have no Folder row), with a body when
-    /// `body` is given. Marked as cached, so expanding its card reads the store and fetches nothing
-    /// (the fetch is the provider's, unchanged here).
-    private func insertRow(_ env: Env, id: String, folderPath: String, body: String? = nil) throws -> MessageHeader {
+    /// `body` is given. Marked as cached unless `cached` is false, so expanding its card reads the
+    /// store and fetches nothing.
+    private func insertRow(_ env: Env, id: String, folderPath: String, body: String? = nil, cached: Bool = true) throws -> MessageHeader {
         var h = MessageHeader(
             messageId: id, subject: "Garden", from: "Ann", fromAddress: "ann@example.com",
             to: "me@example.com", date: Date().addingTimeInterval(-600), snippet: "Plans",
@@ -71,7 +71,9 @@ struct MessageDetailViewModelBodyReadTests {
         let row = h
         try env.pool.write { db in
             try row.insert(db)
-            try db.execute(sql: "UPDATE messageHeader SET htmlCachedAt = ? WHERE id = ?", arguments: [Date(), row.id])
+            if cached {
+                try db.execute(sql: "UPDATE messageHeader SET htmlCachedAt = ? WHERE id = ?", arguments: [Date(), row.id])
+            }
             if let body { try MessageBody(contentKey: ContentKey(rawValue: row.id), htmlContent: body).insert(db) }
         }
         return row
@@ -87,8 +89,10 @@ struct MessageDetailViewModelBodyReadTests {
         let vm = MessageDetailViewModel(messageId: inbox.id, dbPool: env.pool, fetchBodyOverride: { _ in })
         vm._testSeedMessage(inbox)
         vm.threadMessages = [draft, inbox, archived]
-        await vm.shownFolderRolesRead?.value
+        await vm.folderRolesRead?.value
 
+        let control = env.tape.during { _ = try? env.pool.read { db in try Folder.fetchCount(db) } }
+        #expect(!control.isEmpty, "control: the tape records a read made on the main thread")
         var verdicts: [String: Bool] = [:]
         let statements = env.tape.during {
             for _ in 0..<20 {
@@ -108,13 +112,13 @@ struct MessageDetailViewModelBodyReadTests {
         let vm = MessageDetailViewModel(messageId: inbox.id, dbPool: env.pool, fetchBodyOverride: { _ in })
         #expect(vm.folderMoveIsForbidden(inbox), "control: nothing read yet, so inert")
         vm._testSeedMessage(inbox)
-        await vm.shownFolderRolesRead?.value
+        await vm.folderRolesRead?.value
         #expect(!vm.folderMoveIsForbidden(inbox))
         #expect(vm.folderMoveIsForbidden(unlisted), "a folder the read did not cover stays inert")
 
         // The row joins the shown rows (a thread load, or a move into that folder): its folder is read.
         vm.threadMessages = [unlisted]
-        await vm.shownFolderRolesRead?.value
+        await vm.folderRolesRead?.value
         #expect(!vm.folderMoveIsForbidden(unlisted), "a folder with no Folder row has no role, so it is not a draft")
         #expect(!vm.folderMoveIsForbidden(inbox))
     }
@@ -133,5 +137,28 @@ struct MessageDetailViewModelBodyReadTests {
         // What the card reads on every body evaluation runs no statement.
         let statements = env.tape.during { for _ in 0..<20 { _ = vm.threadBodies[stored.id] } }
         #expect(statements.isEmpty)
+    }
+
+    @Test("A card whose body is not stored shows the body its fetch stored, and none when the fetch stored nothing")
+    func expandedCardShowsFetchedBody() async throws {
+        let env = try makeEnv()
+        defer { env.finish() }
+        let evicted = try insertRow(env, id: "1", folderPath: "INBOX", cached: false)
+        let unfetchable = try insertRow(env, id: "2", folderPath: "INBOX", cached: false)
+        let pool = env.pool
+        let fetched = Mutex<[String]>([])
+        let vm = MessageDetailViewModel(messageId: evicted.id, dbPool: pool, fetchBodyOverride: { row in
+            fetched.withLock { $0.append(row.id) }
+            // The provider's fetch stores the body; for the second row it finds none.
+            guard row.id == evicted.id else { return }
+            try await pool.write { db in
+                try MessageBody(contentKey: ContentKey(rawValue: row.id), htmlContent: "<p>Fetched plans</p>").insert(db)
+                try db.execute(sql: "UPDATE messageHeader SET htmlCachedAt = ? WHERE id = ?", arguments: [Date(), row.id])
+            }
+        })
+        for row in [evicted, unfetchable] { await vm.loadThreadMessageBody(row) }
+        #expect(fetched.withLock { $0 } == [evicted.id, unfetchable.id], "control: both cards fetched, as neither body was stored")
+        #expect(vm.threadBodies[evicted.id]?.htmlContent == "<p>Fetched plans</p>", "the card shows the body its fetch stored")
+        #expect(vm.threadBodies[unfetchable.id] == nil, "a fetch that stored nothing leaves the card with no body")
     }
 }
