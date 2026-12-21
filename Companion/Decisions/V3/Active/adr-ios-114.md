@@ -2094,8 +2094,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      `ChatReplyCompose.suggestionEnvelope`); Send there sends and the Sent bubble replaces the ghost,
      and the field's words stay (the card is not a send from the field); Close goes back with the
      ghost still there. An edit or a Recompute in the card that is stored on the row posts
-     `.messageDataDidChange`, so the ghost shows the stored change once the card closes (the
-     ghost leaves while its own card is open). How a thread reload
+     `.messageDataDidChange`, so the ghost shows the stored change once the card closes. While its
+     card is up, and after a send until the reply's own bubble takes its place, the tapped ghost is
+     held in its place (`ChatHeldGhost`) with nothing to tap: no button, no hint, and "AI
+     Suggestion" alone under it (#1529). How a thread reload
      is ordered against such a refresh (a reload that read its rows before the change and finishes
      after it puts the older row back, #992) is not decided here: it is superseded by "one display
      read at a time", fixed on its own (ADR-IOS-049's #992 amendment, `MessageDetailViewModel.inDisplayTurn`). The card saves to a draft of its own
@@ -3092,7 +3094,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      - compose opens without it from another account (`ComposeDraftGuards.suggestionToShow`), and a From
        change drops the shown suggestion and its bubble with no automatic rewrite
        (`ComposeDraftGuards.suggestionAfterFromChange`); the compose pill still writes for the new sender on
-       request.
+       request;
+     - compose's Recompute from another account asks the model, not a Device Sync peer's stored reply
+       (`ComposeView.recomputedReply` passes `askPeer` only for the email's own account, ios#1670;
+       `AITextMessageCallerTests.composeRecomputePeerReplyOnlyForOwnAccount`).
    Pinned by `ChatFieldComposeTests.replySignsAsTheAccountItSendsFrom`,
    `SuggestionSendingAccountTests`, `ComposeEditSenderAccountTests.storedSuggestionOnlyForItsOwnAccount`,
    `ComposeEditSenderAccountTests.pickReachesOnlyTheThreadsEmails`, `ChatReplyFieldTests.cardsOpenFromThePickedSender`,

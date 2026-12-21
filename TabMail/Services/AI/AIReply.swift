@@ -166,6 +166,8 @@ extension AIService {
     /// self-sent), nil on an error (retried).
     /// `askPeer`: ask a Device Sync peer for its reply before the model. A chat-view job passes false:
     /// a peer (Thunderbird) reply has no text message, which the chat needs (ADR-IOS-114).
+    /// Compose's Recompute passes false when its card sends from another account than the email's:
+    /// the peer's reply was written for the email's own account.
     /// Per-message dedup is handled by queue dedup (QueueStorage) and GRDB field checks.
     /// Runs in parallel with SA — does NOT depend on summary/action output.
     func processReply(

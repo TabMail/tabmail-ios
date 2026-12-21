@@ -199,8 +199,11 @@ struct EmailForwardToolOriginTests {
 /// is being reset (ADR-IOS-114, the one identity-checked body read).
 ///
 /// THE SYSTEM PROPERTY pinned here: a forward whose email is no longer provably the row at its
-/// address (a UIDVALIDITY reset is pending, so a resync can seat another email there) never sends
-/// that row's body to the model and never opens a forward card; it reports that the email changed.
+/// address (a UIDVALIDITY reset is pending, so a resync can seat another email there; or the
+/// folder's numbering moved on and the row has no Message-ID to prove it is still the email) never
+/// sends that row's body to the model and never opens a forward card; it reports that the email
+/// changed. Only a reset seats another email at an IMAP address, and these are the states the
+/// body read finds once one has begun, whenever it began after the tool read the email.
 /// The same request on an email that still holds sends the email's own primary body as a forward
 /// edit and opens the forward card with the model's draft.
 @Suite("A forward's body read refuses an email that is no longer itself")
@@ -217,14 +220,15 @@ struct EmailForwardToolBodyReadTests {
     nonisolated static let attachedSentinel = "ATTACHED-EML-SENTINEL"
     nonisolated static let draftBody = "Hi Pat,\n\nSam asks whether we are in for the offsite.\n\nAlex"
 
-    @Test("A pending reset refuses the forward with no model call and no card; an unchanged email sends its own body",
-          arguments: [true, false])
-    func resetRefusesTheForward(resetPending: Bool) async throws {
+    @Test("A pending reset, or numbering that moved on with no Message-ID, refuses the forward with no model call and no card; an unchanged email sends its own body",
+          arguments: EmailIdentityAtBodyRead.allCases)
+    func resetRefusesTheForward(state: EmailIdentityAtBodyRead) async throws {
+        let refused = state != .unchanged
         let db = try TestDatabase.make()
         try TestDatabase.insertAccount(db, provider: .imap)
         try TestDatabase.insertFolder(db)
         let inserted = try TestDatabase.insertMessageHeader(
-            db, messageId: "7", subject: "Offsite", rfc822MessageId: "<offsite@example.com>")
+            db, messageId: "7", subject: "Offsite", rfc822MessageId: state.rfc822MessageId("<offsite@example.com>"))
         let id = inserted.id, folderId = inserted.folderId
         try await db.write { db in
             try db.execute(sql: "UPDATE folder SET lastKnownUidValidity = 111 WHERE id = ?", arguments: [folderId])
@@ -237,11 +241,7 @@ struct EmailForwardToolBodyReadTests {
                                              to: ["user@example.com"], cc: []),
                 bodyHtml: "<p>\(Self.attachedSentinel)</p>")
             try MessageBody(contentKey: ContentKey(rawValue: id), htmlContent: html).insert(db)
-            if resetPending {
-                // The reset reaction's first step: the folder is marked, the old row still sits there.
-                try db.execute(sql: "UPDATE folder SET uidValidityResetPendingAt = ? WHERE id = ?",
-                               arguments: [Date(), folderId])
-            }
+            try state.apply(folderId: folderId, db: db)
         }
         let fetched = try await db.read { try MessageHeader.fetchOne($0, key: id) }
         let header = try #require(fetched)
@@ -272,7 +272,7 @@ struct EmailForwardToolBodyReadTests {
             if card == nil { try await Task.sleep(for: .milliseconds(10)) }
         }
         card?.onOutcome(.cancelled)
-        if card == nil, !resetPending {
+        if card == nil, !refused {
             // The control's card was not taken: end the tool, so the test fails here instead of
             // waiting for a card no host takes. The reset case is refused before any card.
             task.cancel()
@@ -287,7 +287,7 @@ struct EmailForwardToolBodyReadTests {
         }
         let output = try finished.get()
 
-        if resetPending {
+        if refused {
             #expect(calls.all.isEmpty, "the row's body never goes to the model")
             #expect(card == nil, "no forward card opens for an email that may no longer be itself")
             #expect(router.composeQueueDepth == 0, "nothing is queued either")
@@ -301,10 +301,37 @@ struct EmailForwardToolBodyReadTests {
             #expect(!sent.bodyText.contains(Self.attachedSentinel), "an attached email's text never goes as this email's body")
             let opened = try #require(card, "control: the forward card opens")
             #expect(opened.mode == .forward)
-            #expect(opened.replyTo?.id == header.id && opened.replyTo?.rfc822MessageId == "<offsite@example.com>")
+            #expect(opened.replyTo?.id == header.id && opened.replyTo?.rfc822MessageId == header.rfc822MessageId)
             #expect(opened.to == ["pat@example.com"])
             #expect(opened.subject == "Fwd: Offsite" && opened.body == Self.draftBody, "the card holds the model's draft")
             #expect(!output.contains("email changed"))
+        }
+    }
+}
+
+/// What the identity-checked body read of an agent compose tool (`ComposeEditContext.relatedBodyText`)
+/// finds at an IMAP email's address, for its email first stamped with numbering 111.
+enum EmailIdentityAtBodyRead: String, CaseIterable, Sendable {
+    /// Still the email: same numbering, nothing pending.
+    case unchanged
+    /// A reset's first step: the folder is marked and the old row still sits at the address.
+    case resetPending
+    /// The folder's numbering is now 222 and the row carries no Message-ID: nothing proves the row
+    /// is still the email it was.
+    case numberingMoved
+
+    /// The email's Message-ID: none when it moved, as nothing else may prove it is the same email.
+    func rfc822MessageId(_ id: String) -> String? { self == .numberingMoved ? nil : id }
+
+    func apply(folderId: String, db: Database) throws {
+        switch self {
+        case .unchanged:
+            break
+        case .resetPending:
+            try db.execute(sql: "UPDATE folder SET uidValidityResetPendingAt = ? WHERE id = ?",
+                           arguments: [Date(), folderId])
+        case .numberingMoved:
+            try db.execute(sql: "UPDATE folder SET lastKnownUidValidity = 222 WHERE id = ?", arguments: [folderId])
         }
     }
 }

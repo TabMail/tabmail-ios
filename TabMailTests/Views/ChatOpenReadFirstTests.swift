@@ -653,12 +653,22 @@ struct ChatOpenReadFirstTests {
         }
         try #require(started, "control: the push runs as an animated transition")
 
+        // A sample counts from the push's first frame: once the bar holds the opened screen's item,
+        // as `ChatHeaderPushTests` counts (ios#1812). The coordinator is up a moment before UIKit
+        // pushes the opened screen; a loaded run sampled there and found no chat at all, the screen
+        // still showing the list, before any frame of the push was drawn (ios#1763, ios#1771).
+        func barHoldsTheOpen() -> Bool { nav.navigationBar.topItem === nav.topViewController?.navigationItem }
         var frames: [Frame] = []
-        while nav.transitionCoordinator != nil, frames.count < 400 {
-            frames.append(frame())
+        var beforeTheBar = 0
+        while nav.transitionCoordinator != nil, frames.count + beforeTheBar < 400 {
+            if barHoldsTheOpen() {
+                frames.append(frame())
+            } else {
+                beforeTheBar += 1
+            }
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(frames.count >= 3, "control: the push was sampled while it ran (\(frames.count) samples)")
+        #expect(frames.count >= 3, "control: the push was sampled while it ran, with the opened screen's item in the bar (\(frames.count) samples, \(beforeTheBar) before the bar held it)")
         let spinner = frames.filter(\.spinner).count
         #expect(spinner == 0, "no frame of the push shows the spinner: \(spinner) of \(frames.count)")
         let withoutBubbles = frames.filter { $0.bubbles < 2 }.count
