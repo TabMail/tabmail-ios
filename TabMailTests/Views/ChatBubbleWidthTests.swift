@@ -98,7 +98,7 @@ struct ChatBubbleWidthTests {
                                     draftId: "d", instanceEpoch: "E1", textMessage: Self.shortWords)
         reply.attachmentChips = extras
         let sending = VStack { ChatUnsentReplyBubble(reply: reply, retry: {}, delete: {}, undo: {}) }
-        let sent = VStack { ChatBubbleView(item: Self.item(Self.shortWords), isGroup: false, extras: extras, isHighlighted: false, onOpen: {}) }
+        let sent = VStack { ChatBubbleView(item: Self.item(Self.shortWords), isGroup: false, extras: ChatMemberExtras(extras), isHighlighted: false, onOpen: {}) }
         func chipLabels(_ root: UIView) -> [String] {
             HostedAccessibility.labels(in: root).filter { $0.hasPrefix("Attachment ") || $0.hasSuffix("more attachments") }
         }
