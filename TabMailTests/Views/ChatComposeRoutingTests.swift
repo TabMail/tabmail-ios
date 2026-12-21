@@ -878,7 +878,9 @@ struct ChatComposeRoutingTests {
                 try await Self.waitUntil { screens.presented.isEmpty }
                 try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
 
-                // Retry, from the collapsed field, resumes the cut-off question.
+                // The card closed unsent leaves its words in the field; the user clears them, and the
+                // empty field offers Retry, which resumes the cut-off question.
+                #expect(Self.type("", in: screens.view), "control: the field takes the clear")
                 try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatRetry") }
                 #expect(HostedAccessibility.activate("chatRetry", in: screens.view),
                         "control: the field offers the cut-off turn: \(HostedAccessibility.identifiers(in: screens.view))")

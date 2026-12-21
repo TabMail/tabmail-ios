@@ -533,10 +533,13 @@ struct ChatNewThreadScreenTests {
             #expect(HostedAccessibility.activate("chatClose", in: screen.view), "control: the panel's close takes a tap")
             try await Self.waitUntil { !Self.panelOpen(screen) }
 
+            #expect(backend.chatTurns.count == 1, "control: the panel's question went out: \(backend.chatTurns.count)")
+
             // The agent asks for a new email: its card opens, and closes unsent.
             hold.signal()
-            try await Self.waitUntil { Self.topPresented(screen) != nil }
-            let card = try #require(Self.topPresented(screen), "control: the turn's own card opens")
+            try await Self.waitUntil { Self.topPresented(screen) != nil || backend.chatTurns.count > 1 }
+            let card = try #require(Self.topPresented(screen),
+                                    "control: the turn's own card opens; the turn's next request: \(backend.chatTurns.dropFirst().map { $0.suffix(600) })")
             card.presentingViewController?.dismiss(animated: false)
             try await Self.waitUntil { Self.topPresented(screen) == nil }
 
