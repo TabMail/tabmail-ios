@@ -999,7 +999,8 @@ struct ChatComposeRoutingTests {
                     // the accessibility tree (#1124), the queued email cannot.
                     let sent = try await Self.sendCard(in: screens)
                     #expect(sent?.accountId == Self.account, "the card sends from the account the model was told: \(String(describing: sent?.accountId))")
-                    #expect(sent?.inReplyTo == screens.email.rfc822MessageId, "it answers the screen's email")
+                    let parentId = ThreadUtils.outgoingInReplyTo(parentRfc822MessageId: screens.email.rfc822MessageId)
+                    #expect(parentId != nil && sent?.inReplyTo == parentId, "it answers the screen's email: \(String(describing: sent?.inReplyTo))")
                     #expect(sent?.body.contains("Friday works for us") == true, "it sends the model's draft")
                     #expect(router.composeQueueDepth == 0)
                 }
