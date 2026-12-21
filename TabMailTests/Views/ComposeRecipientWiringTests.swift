@@ -168,9 +168,20 @@ struct ComposeRecipientWiringTests {
         #expect(builderBody.contains("ComposeEditContext.make( recipients: recipients, account: resolvedAccount,"),
                 "the card's recipients and From account: \(builderBody)")
         let reader = try #require(text.range(of: "private func composeEditContextForRequest() async -> ComposeEditContext? {"))
-        let readerBody = String(text[reader.upperBound...].prefix(700))
+        // The reader's body ends where the next declaration's doc comment starts.
+        let readerEnd = try #require(text.range(of: "///", range: reader.upperBound..<text.endIndex))
+        let readerBody = String(text[reader.upperBound..<readerEnd.lowerBound])
+        // A draft whose email no longer resolves (`.blocked`) refuses: its else-arm returns nil
+        // and builds no context, so no new-message edit runs in its place (ios#1672).
+        let refusal = try #require(readerBody.range(of: "guard case .send = sendReplyTarget else {"))
+        let refusalEnd = try #require(readerBody.range(of: "}", range: refusal.upperBound..<readerBody.endIndex))
+        let refusalArm = String(readerBody[refusal.upperBound..<refusalEnd.lowerBound])
+        #expect(refusalArm.contains("return nil") && !refusalArm.contains("ComposeEditContext"),
+                "the unresolved draft's arm refuses and builds nothing: \(refusalArm)")
+        #expect(refusal.upperBound <= (readerBody.range(of: "ComposeEditContext.requestContext(")?.lowerBound ?? readerBody.startIndex),
+                "the refusal comes before any context is built")
         #expect(readerBody.contains("ComposeEditContext.relatedBodyText(of: reply, db: db)")
-                    && readerBody.contains("return buildComposeEditContext(related: reply, relatedBodyText: bodyText)"),
+                    && readerBody.contains("ComposeEditContext.requestContext( recipients: recipients, account: resolvedAccount,"),
                 "the body through the identity-checked read, into the card's context: \(readerBody)")
     }
 

@@ -1308,6 +1308,12 @@ struct ComposeView: View {
     /// While set, the fields and the attachment controls are disabled, and for #1684
     /// also the Edit pill.
     @State private var isHydratingPreparedDraft = false
+    /// True while any saved draft's open (`prefillDraftId`) has not finished `loadDraftOrPrepopulate`;
+    /// the open that needs it is the Undo Send reopen, which carries no caller email and hydrates no
+    /// prepared draft. Until the load binds the row, the email it replies to is unknown
+    /// (`persistedReplyTargetClaim`), so the Edit pill takes no request: one admitted now would run
+    /// as a new message's edit (ios#1661). The fields stay editable.
+    @State private var isLoadingSavedDraft = false
     /// Debug logging only: when this card's onAppear ran, for the bodyBranch log's timing.
     @State private var debugAppearedAt: ContinuousClock.Instant?
     /// PORT — sticky initial-read state from v2final ComposeDraftGuards.
@@ -1465,6 +1471,9 @@ struct ComposeView: View {
         }
         if prefillDraftId == nil, replyTo != nil {
             _isHydratingPreparedDraft = State(initialValue: true)
+        }
+        if prefillDraftId != nil {
+            _isLoadingSavedDraft = State(initialValue: true)
         }
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ComposeView] init: prefillDraftId=\(prefillDraftId ?? "nil") replyTo=\(replyTo?.stableId ?? "nil") isForward=\(isForward)")
@@ -1919,7 +1928,7 @@ struct ComposeView: View {
                             recipients.stored
                         },
                         composeAttachmentCarryGate: attachmentCarryGate,
-                        composeMutationAllowed: draftReadState != .error && !isHydratingPreparedDraft,
+                        composeMutationAllowed: draftReadState != .error && !isHydratingPreparedDraft && !isLoadingSavedDraft,
                         // Bubble showing → suggestion stays out of agent auto-save;
                         // only Use Suggestion or explicit Save adopts it as body text.
                         // Reply mode additionally persists edits to cachedReply.
@@ -2511,18 +2520,27 @@ struct ComposeView: View {
     /// the context names. Nil refuses the request: the draft's email no longer resolves, another
     /// email is seated at its address, or the read failed, so no other email's body is ever sent
     /// with this draft.
+    ///
+    /// Everything else the context names (recipients, From account, mode and the composition and
+    /// knowledge-base settings) is taken as the request starts, before the read can suspend
+    /// (`ComposeEditContext.requestContext`): a change made during the read reaches the next request.
     private func composeEditContextForRequest() async -> ComposeEditContext? {
         guard case .send = sendReplyTarget else {
             BackgroundSyncLogger.logDebug("[ComposeView] compose edit refused: the draft's email no longer resolves")
             return nil
         }
-        guard let reply = aiReplyEmail else { return buildComposeEditContext(related: nil, relatedBodyText: nil) }
-        let read = try? await dbPool.read { db in try ComposeEditContext.relatedBodyText(of: reply, db: db) }
-        guard case .some(let bodyText) = read else {
-            BackgroundSyncLogger.logDebug("[ComposeView] compose edit refused: the row is no longer \(reply.messageId)")
-            return nil
+        let reply = aiReplyEmail
+        let context = await ComposeEditContext.requestContext(
+            recipients: recipients, account: resolvedAccount,
+            mode: ComposeDraftGuards.editorMode(related: reply, isForward: isForward), related: reply,
+            compositionPrompt: PromptStore.shared.compositionMarkdown(), kbText: PromptStore.shared.kbText()
+        ) { reply in
+            try? await dbPool.read { db in try ComposeEditContext.relatedBodyText(of: reply, db: db) }
         }
-        return buildComposeEditContext(related: reply, relatedBodyText: bodyText)
+        if context == nil, let reply {
+            BackgroundSyncLogger.logDebug("[ComposeView] compose edit refused: the row is no longer \(reply.messageId)")
+        }
+        return context
     }
 
     /// Apply an inline edit result, or a resend's or rewind's restore, as one operation awaited by
@@ -2887,6 +2905,7 @@ struct ComposeView: View {
         }
         // Every exit below has bound the row or failed closed (`draftReadState`).
         defer { isHydratingPreparedDraft = false }
+        defer { isLoadingSavedDraft = false }
 
         // Try loading persisted draft
         BackgroundSyncLogger.logDebug("[ComposeView] loadDraftOrPrepopulate: draftId=\(draftId) prefillDraftId=\(prefillDraftId ?? "nil")")

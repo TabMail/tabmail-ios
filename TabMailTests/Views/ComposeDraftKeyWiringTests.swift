@@ -121,6 +121,29 @@ struct ComposeDraftKeyWiringTests {
         #expect(register.upperBound <= launch.lowerBound, "the load starts after the key is registered")
     }
 
+    /// ios#1661: a saved draft reopened with no caller email (Undo Send) learns the email it replies
+    /// to only when its load binds the row. Until then the Edit pill takes no request, so none is
+    /// sent as a new message's edit. The hosted card's pill cannot be driven from a unit test.
+    @Test("A saved draft's open takes no Edit request until its load has bound the row")
+    func savedDraftOpenRefusesEditsUntilLoaded() throws {
+        let text = try Self.source()
+        #expect(text.contains("if prefillDraftId != nil { _isLoadingSavedDraft = State(initialValue: true) }"),
+                "every saved draft's open starts with the gate on")
+        #expect(text.contains("composeMutationAllowed: draftReadState != .error && !isHydratingPreparedDraft && !isLoadingSavedDraft,"),
+                "the pill takes no request while the gate is on")
+        let load = try Self.body(after: "private func loadDraftOrPrepopulate() async {", in: text)
+        let firstRead = try #require(load.range(of: "let draftKey = draftId"))
+        let gateOff = try #require(load.range(of: "defer { isLoadingSavedDraft = false }"))
+        #expect(gateOff.upperBound <= firstRead.lowerBound, "every exit of the load ends the gate, its failures included")
+        let once = try #require(load.range(of: "guard !loadedDraft else { return }"))
+        #expect(once.upperBound <= gateOff.lowerBound, "a repeated appear's early return never ends the gate")
+        let keyGate = try #require(load.range(of: "if prefillDraftId == nil, let reply = replyTo { switch await resolveDraftKeyBeforeLoad(reply: reply) {"))
+        #expect(keyGate.upperBound <= gateOff.lowerBound, "a load that returns before binding the row leaves the gate on")
+        #expect(Self.count("isLoadingSavedDraft = false", in: text) == 2,
+                "its declared start value and the load's end: nothing else turns it off")
+        #expect(Self.count("isLoadingSavedDraft", in: text) == 4, "declared, set at open, read by the pill, cleared by the load")
+    }
+
     @Test("The resolver asks whether the compose closed only after the Outbox read returns, on both outcomes")
     func closedCheckFollowsTheRead() throws {
         let text = try Self.source()
