@@ -1069,6 +1069,12 @@ same AI result, kept as long as the email itself is shown.
    does (`AccountManager.insertOptimisticSentHeader`, tabmail-ios #1628).
    Accepted (P4): a Gmail copy whose read right after the send failed (tabmail-ios #1629) does not
    get the words, and its bubble shows the summary's text message.
+   *Amended 2026-12-21 (tabmail-ios #1632):* only the Sent copy holds the words, so a note to self
+   shown by its Inbox copy (the copy the thread's read kept, or the one the chat was opened on)
+   showed its own summary's text message. A bubble whose copy has no words takes them from another
+   copy of the same email (`ChatThread.Item.userWords`, by `copyKey`, from the copies the thread's
+   read left out, `MessageDetailViewModel.threadCopies`); the copy shown, the row the chat acts on
+   and the summary "Report a concern" sends are unchanged. Test: `ChatThreadTests.wordsFromAnotherCopy`.
    Tests: `ChatSendingBubbleTests.ownWordsKeepTheSummarysTodosAndReminder` (both copy shapes; a
    summary that lands before or after the copy arrives puts its to-dos and reminder on the copy, a
    failed one leaves the words, the chat shows the words on the copy throughout, and a copy a sync
