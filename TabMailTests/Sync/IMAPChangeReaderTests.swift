@@ -772,6 +772,30 @@ struct IMAPChangeReaderTests {
         }
     }
 
+    /// #983 with #989: a bookmarked folder whose server stops keeping modseqs
+    /// reads untracked through the re-read, and a refused confirming SEARCH there
+    /// still leaves its UID on the re-read list with the modseqs reported lost,
+    /// the bookmark untouched and nothing removed, in both session modes.
+    @Test("Recheck: on a bookmarked NOMODSEQ folder a refused confirming SEARCH keeps the UID on the re-read list and still reports the modseqs lost",
+          arguments: ["QRESYNC", "CONDSTORE"])
+    func refusedConfirmingAnswerOnNoModSeqFolder(_ mode: String) async throws {
+        let capabilities = mode == "QRESYNC" ? IMAPChangeCondstoreTests.qresync : IMAPChangeCondstoreTests.condstore
+        try await Self.withWorld(capabilities: capabilities, inbox: [1, 2, 3]) { w in
+            let cursor = try await Self.baseline(w)
+            w.server.setNoModSeq(true, for: Self.inboxPath)
+            w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
+            Self.answerConfirmingSearch(w, "refused NO")
+            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]]))
+            #expect(Self.confirmingSearchGotTheAnswer(w, "refused NO"), "\(mode) setup: the confirming SEARCH was refused")
+            var lost = false
+            if case .untracked(let observation) = changes.status { lost = observation.modSeqsLost }
+            #expect(lost, "\(mode): untracked with the modseqs reported lost, got \(changes.status)")
+            #expect(changes.rereadLater == ["3"], "\(mode): the uncertain message is read again next pass")
+            #expect(changes.removals.isEmpty, "\(mode): a refused answer removes nothing")
+            #expect(changes.cursor == nil, "\(mode): the bookmark is unchanged")
+        }
+    }
+
     /// The other side of #989's boundary: a confirming SEARCH that gets no answer
     /// in time is a failed request, not a refused answer. The folder's read fails
     /// with its bookmark kept and its failure time set, and nothing is removed.

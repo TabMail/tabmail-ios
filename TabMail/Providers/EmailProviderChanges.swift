@@ -226,6 +226,10 @@ struct UntrackedObservation: Sendable, Equatable {
     /// List this folder this pass whatever the counters say: the reader stopped
     /// a check it owes for want of budget (#755).
     var mustList = false
+    /// The folder holds a bookmark that counts on the server's modseqs, and the
+    /// server no longer reports them (IMAP NOMODSEQ, #983): the bookmark is
+    /// kept, but it no longer covers the folder's older mail.
+    var modSeqsLost = false
 }
 
 enum FolderChangeStatus: Sendable {

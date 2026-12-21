@@ -1355,7 +1355,7 @@ struct AITextMessageCallerTests {
         }
 
         let request = try #require(seen.withLock { $0 })
-        #expect(request.value(forHTTPHeaderField: "X-Client-Version") == "2.0.0")
+        #expect(request.value(forHTTPHeaderField: "X-Client-Version") == "2.0.1")
         #expect(request.value(forHTTPHeaderField: "X-Client-Version") == BackendClient.clientVersion)
         #expect(request.url?.path == "/completions/chat")
         let parsed = NSEResponseParser.parseSummary(try #require(response?.assistant))

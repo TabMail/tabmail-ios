@@ -64,6 +64,10 @@ struct FolderChangeState: Codable, Equatable, Sendable {
     /// *Superseded (#1062):* "While it is above zero the folder gets ONE self-heal
     /// pass at each full sync (`healFoldersAfterAnUnprovenMove`) [...] a pass
     /// clears it only when no retirement was added while the pass ran."
+    /// Its second writer (#983): an untracked read reporting the server's
+    /// modseqs lost (`UntrackedObservation.modSeqsLost`) owes a bookmarked
+    /// folder one check, at most once at a time and with no lapse marked
+    /// (`selfHealLapse` nil), so the catch-up lists it on the untracked schedule.
     var selfHealOwed: Int = 0
 
     /// The folder's catch-up lapse count right after the last owed mark (0 when
@@ -500,8 +504,9 @@ extension SyncEngine {
                 let left = outcome.folderBookmarkLeft[folderId]
                 if let left, left == nil || folder.changeCursor != left { continue }
                 var state = FolderChangeState(raw: folder.changeState)
-                // A folder still owed its self-heal pass after an unproven move
-                // stays untracked: the next full sync lists it and heals it again.
+                // A folder still owed its self-heal pass (after an unproven move,
+                // or a read that found the server's modseqs lost, #983) stays
+                // untracked: the next full sync lists it and heals it again.
                 // So does one whose count check is still owed (`listingDue`): a
                 // tracked folder gets no listing, so the check could never finish.
                 guard !state.tracking, !state.selfHealDue, !state.listingDue else { continue }
