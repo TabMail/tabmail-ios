@@ -71,4 +71,35 @@ struct IMAPRefusedChangeReReadTests {
             #expect(w.server.wrongMessageViolations().isEmpty)
         }
     }
+
+    @Test("A change on several emails warns once, with how many emails, held or not")
+    @MainActor
+    func refusedChangeOnSeveralEmailsWarnsOnce() async throws {
+        try await W.withWorld("refused-several", capabilities: Self.caps,
+                              archive: [], local: ["INBOX": [89]], tracked: ["INBOX"], inbox: [89]) { server in
+            for _ in 0..<SyncConfig.pendingOperationServerRefusalRetryLimit {
+                server.failNextCommand(containing: "UID STORE", message: "Server busy")
+            }
+        } _: { w in
+            let seeded = try w.seeded()
+            let otherId = MessageIdentity.headerId(accountId: w.accountId, folderPath: "INBOX", messageId: "89")
+            let other = try #require(try await w.pool.read { db in try MessageHeader.fetchOne(db, key: otherId) })
+            RefusedMailChangeStore.shared.removeAllForTesting()
+            // The store is the app's own: leave no warning for the live test host's inbox.
+            defer { RefusedMailChangeStore.shared.removeAllForTesting() }
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.markRead([seeded, other])
+            let members = try await w.pool.read { db in try PendingOperation.fetchAll(db).map(\.messageIds.count) }
+            #expect(members == [2], "setup: one change on both emails")
+            // One of the two is no longer held when the change is given up.
+            _ = try await w.pool.write { db in try MessageHeader.deleteOne(db, key: otherId) }
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+            try await w.drain()
+            let given = try await w.pool.read { db in try PendingOperation.fetchCount(db) }
+            #expect(given == 0, "setup: the queue gave the change up")
+            #expect(RefusedMailChangeStore.shared.accounts == [RefusedMailChanges(id: w.accountId, changes: [
+                RefusedMailChange(action: "mark as read", subject: "", emailCount: 2)])],
+                    "one line for the one change, counting both emails")
+        }
+    }
 }

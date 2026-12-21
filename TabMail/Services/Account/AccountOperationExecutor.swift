@@ -1234,7 +1234,7 @@ final class AccountOperationExecutor {
 
     /// The kinds whose retirement for a refused change puts their ids on the re-read
     /// lists: the read, flag and label changes of the app-update recheck
-    /// (`SyncEngine.retiredActionKindsReadAgain`) without the moves, which this unit leaves to
+    /// (`SyncEngine.retiredActionKindsReadAgain`) without the moves, which are left to
     /// `retireMoveWithoutResult` (put back on IMAP while the source's numbering holds).
     nonisolated static let readAgainWhenRetired = SyncEngine.retiredActionKindsReadAgain
         .subtracting(PendingOperationSnapshot.destructiveTypes)

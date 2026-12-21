@@ -45,6 +45,18 @@ struct RefusedMailChangeStoreTests {
         #expect(store.accounts.map(\.id) == ["a"], "an operation with no email warns nothing")
     }
 
+    @Test("Two changes of one account show both")
+    func twoChangesOneBanner() {
+        let store = RefusedMailChangeStore()
+        store.record(accountId: "a", action: "flag", subjects: ["Lunch plans"], emailCount: 1)
+        store.record(accountId: "a", action: "archive", subjects: ["Invoice"], emailCount: 1)
+        #expect(store.accounts.first?.bannerText(email: Self.email) == """
+            Mail changes couldn't be made in someone@example.com. The mail server refused them:
+            \u{2022} flag on \u{201C}Lunch plans\u{201D}
+            \u{2022} archive on \u{201C}Invoice\u{201D}
+            """)
+    }
+
     @Test("Several changes of one account make one banner with a line for each, naming its email")
     func severalChangesOneBanner() {
         let store = RefusedMailChangeStore()
