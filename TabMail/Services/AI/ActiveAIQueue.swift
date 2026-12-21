@@ -163,14 +163,16 @@ actor ActiveAIQueue {
     /// text message existed, or adopted from a Device Sync peer, has none (ADR-IOS-114 decision 4),
     /// so the chat asks for it again. Never for a no-reply sender, whose sentinel or peer reply
     /// stands: `processReply` filters such a sender, and the chat shows none for it, so asking
-    /// would retry forever. Never for an email confirmed to have no content (the local no-content
-    /// summary, `MessageHeader.noContentSummary`): it has no body text to reply to, so asking would
-    /// find none and retry forever, as `summaryDone` says. The ONE reply-done check, asked through
+    /// would retry forever. Never, for any reply job, for an email confirmed to have no content (the
+    /// local no-content summary, `MessageHeader.noContentSummary`): it has no body text to reply to,
+    /// so asking would find none and retry forever, as `summaryDone` says. The ONE reply-done check, asked through
     /// `jobDone` and directly by the chat requests (`enqueueChatSummaries`, `chatWalkCandidates`),
     /// which also leave out the user's own email (`chatReplyWanted`).
     nonisolated static func replyDone(_ message: MessageHeader, forChat: Bool) -> Bool {
-        if forChat && (EmailFilter.isNoReply(message.fromAddress)
-            || message.summaryBlurb == MessageHeader.noContentSummary) { return true }
+        // A confirmed-empty email is done for every reply job, not only the chat's: an ordinary
+        // job found no body, stored nothing and retried forever (#1735).
+        if message.summaryBlurb == MessageHeader.noContentSummary { return true }
+        if forChat && EmailFilter.isNoReply(message.fromAddress) { return true }
         guard let suggestion = message.suggestion else { return false }
         return !forChat || suggestion.textMessage != nil || suggestion.body.isEmpty
     }
@@ -579,6 +581,8 @@ actor ActiveAIQueue {
     /// The durable arbiter behind every direct-path redrive. Internal so the
     /// UID-rekey regression can prove that a guarded drop is rediscovered by
     /// the same production query, without launching an LLM in the test.
+    /// An email confirmed to have no content (the local no-content summary) never wants a reply,
+    /// as `replyDone` says: without that filter every drain would enqueue it again (#1735).
     nonisolated static func repopulationCandidates(
         db: Database
     ) throws -> [(headerId: String, accountId: String)] {
@@ -594,9 +598,9 @@ actor ActiveAIQueue {
             SELECT id, accountId FROM recentInbox
             WHERE bodyComplete = 1
               AND (summaryBlurb IS NULL OR summaryBlurb = ''
-                   OR actionTag IS NULL OR replyMissing)
+                   OR actionTag IS NULL OR (replyMissing AND summaryBlurb IS NOT ?))
             ORDER BY date DESC, id DESC
-        """, arguments: [SyncConfig.maxRecentEmails])
+        """, arguments: [SyncConfig.maxRecentEmails, MessageHeader.noContentSummary])
         return rows.map { ($0["id"] as String, $0["accountId"] as String) }
     }
 
