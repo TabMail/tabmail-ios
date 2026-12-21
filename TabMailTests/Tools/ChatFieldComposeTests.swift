@@ -25,7 +25,8 @@ import Testing
 ///     only the people chosen in Reply to; a new email to the people picked in the chat. The words
 ///     are a message to those people, so a recipient change in the answer changes nothing ("Thanks,
 ///     CC Priya" asks Sam to cc Priya). Each card saves to a draft of its own.
-@Suite("The closed field's words are the user's own message")
+// A new email's account check reads the app-wide demo mode, which other suites turn on; one test here does too.
+@Suite("The closed field's words are the user's own message", .serialized, .processGlobalState)
 @MainActor
 struct ChatFieldComposeTests {
 
@@ -553,6 +554,33 @@ struct ChatFieldComposeTests {
         #expect(written == .failed(EmailComposeTool.noSendingAccountReason))
         #expect(hold.queuedAtHold.isEmpty)
         #expect(fixture.router.composeQueueDepth == 0, "no card")
+    }
+
+    /// INVARIANT (#1660): in demo mode the sidebar lists only the demo account, so a new email bound
+    /// to a real account writes nothing, and one bound to the demo account is written.
+    @Test("In demo mode a new email is written only as the demo account", arguments: [false, true])
+    func newEmailInDemoIsWrittenOnlyAsTheDemoAccount(boundToDemo: Bool) async throws {
+        let fixture = try await fixture()
+        var demo = Account(emailAddress: "demo@example.com", displayName: "Demo", provider: .gmail)
+        demo.id = DemoSeed.demoAccountId
+        try await fixture.db.write { [demo] in try demo.insert($0) }
+        let prior = DemoModeStore.shared.isActive
+        DemoModeStore.shared.isActive = true
+        defer { DemoModeStore.shared.isActive = prior }
+        #expect(DemoModeStore.isDemoActive, "control: demo mode is on")
+        let asked = Asked()
+        let compose = compose(fixture, asked: asked, reply: .fails)
+        let invocation = ToolInvocation(
+            composeOrigin: ComposeOrigin(sessionKey: "new:chat", screen: .chat, fromAccountId: boundToDemo ? DemoSeed.demoAccountId : "acc1"),
+            fieldWritten: {})
+        let written = await compose.newEmail(Self.words, to: ["pat@example.com"], subject: "", invocation: invocation)
+        if boundToDemo {
+            #expect(asked.all.map(\.mode) == [.new], "the demo account's new email is written")
+        } else {
+            #expect(asked.all.isEmpty, "a real account's new email is not written in demo")
+            #expect(written == .failed(EmailComposeTool.noSendingAccountReason))
+        }
+        #expect(fixture.router.composeQueueDepth == 0)
     }
 
     @Test("A new email whose request fails, or answers with no email (AI off), opens nothing: no hold, no card", arguments: [false, true])

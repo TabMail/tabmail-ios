@@ -25,7 +25,8 @@ import Synchronization
 /// Per-test `AgentToolRouter` injected via `ToolContext` — same isolation
 /// pattern as `EmailReplyToolTests`. See that file's suite header for the
 /// cross-suite contention story this fixes.
-@Suite("EmailCompose blocking contract")
+// email_compose's sending account reads the app-wide demo mode, which other suites turn on.
+@Suite("EmailCompose blocking contract", .processGlobalState)
 @MainActor
 struct EmailComposeToolOutcomeTests {
 

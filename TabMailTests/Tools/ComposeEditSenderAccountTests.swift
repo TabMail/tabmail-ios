@@ -891,5 +891,10 @@ struct AssistantComposeCardAccountWiringTests {
         #expect(detail.contains("req.composeView(account: req.openingAccount, onOutcome: req.onOutcome)"))
         let detailActions = try Self.code("Views/Message/MessageDetailView+Actions.swift")
         #expect(detailActions.contains("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req"))
+        // The new email's chat checks its card the same way and opens it from that account (#1660).
+        let newThread = try Self.code("Views/Chat/ChatNewThreadView.swift")
+        #expect(newThread.contains("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } cardOpened = true"))
+        #expect(newThread.contains("let req = card.request let account = req.openingAccount guard req.mode == .compose else { return req.composeView(account: account, onOutcome: req.onOutcome) } return model.card(for: req, account: account, draftId: card.draftId)"))
+        #expect(newThread.components(separatedBy: "AgentToolRouter.shared.opening(").count - 1 == 1, "one check, where the card is taken")
     }
 }
