@@ -132,6 +132,7 @@ struct ChatComposeRoutingTests {
         final class Record: Sendable {
             let bodies = Mutex<[String]>([])
             let emailNumber = Mutex<Int?>(nil)
+            let newEmailAsks = Mutex(0)
         }
         private let record = Record()
 
@@ -145,7 +146,7 @@ struct ChatComposeRoutingTests {
         /// the test signals it, so the test can act while the agent works.
         init(asksForReply: Bool = true, asksForNewEmail: Bool = false,
              failsFirst: ChatReplyRecoveryTests.Failure? = nil, failures: Int = 1, firstFailure: Int = 1,
-             composedSubject: String = "", holdsChatTurns: DispatchSemaphore? = nil) {
+             composedSubject: String = "", newEmailAsks: Int = .max, holdsChatTurns: DispatchSemaphore? = nil) {
             http.register(path: "/completions/chat", method: "POST") { [record] request in
                 let body = String(decoding: request.body ?? Data(), as: UTF8.self)
                 let count = record.bodies.withLock { bodies in
@@ -165,6 +166,9 @@ struct ChatComposeRoutingTests {
                         response: "Done.", subject: composedSubject, body: Backend.composed.body,
                         textMessage: Backend.composed.textMessage ?? "", changeCommand: Backend.composed.changeCommand ?? "")]
                 } else if body.contains("conversation_state") || !asksForReply {
+                    final = ["assistant": "Done"]
+                } else if asksForNewEmail, record.newEmailAsks.withLock({ asked in asked += 1; return asked > newEmailAsks }) {
+                    // The question asked for a new email `newEmailAsks` times already; later ones are answered.
                     final = ["assistant": "Done"]
                 } else if asksForNewEmail {
                     let arguments: [String: Any] = ["to": [Backend.newEmailTo], "subject": "Lunch", "body": "Lunch on Friday?"]

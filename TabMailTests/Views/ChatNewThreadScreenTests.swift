@@ -708,6 +708,72 @@ struct ChatNewThreadScreenTests {
         try await Self.waitUntil { Self.panelOpen(screen) }
     }
 
+    @Test("In a new email's chat, after a panel turn whose own card kept its answer down, the next panel question that answers with the panel collapsed raises the chat")
+    func nextTurnEndsTheOwnCardsHold() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) { try await nextTurnEndsTheOwnCardsHoldBody() }
+        }
+    }
+
+    private func nextTurnEndsTheOwnCardsHoldBody() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let hold = DispatchSemaphore(value: 0)
+        defer { for _ in 0..<6 { hold.signal() } }
+        // The first question asks for `email_compose`; every later request is answered "Done".
+        let backend = ChatComposeRoutingTests.Backend(asksForNewEmail: true, newEmailAsks: 1, holdsChatTurns: hold)
+        ChatPillState.shared.aiService = backend.service
+        defer {
+            ChatPillState.shared.aiService = .shared
+            backend.http.close()
+            AgentToolRouter.shared.resetComposeQueueForTesting()
+        }
+        try await withComposeTool(on: fixture) {
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+            try await withScreen(model) { screen in
+                try await ThreadChatTests.openPanel(in: screen.view)
+                #expect(ThreadChatTests.type("Write to Sam about lunch", in: screen.view), "control: the panel takes words")
+                try await Self.settle()
+                #expect(HostedAccessibility.activate("chatSend", in: screen.view), "control: the panel's Send takes a tap")
+                try await Self.waitUntil { backend.chatTurns.count == 1 }
+                #expect(HostedAccessibility.activate("chatClose", in: screen.view), "control: the panel's close takes a tap")
+                try await Self.waitUntil { !Self.panelOpen(screen) }
+
+                // The turn's own card opens and closes unsent; the turn's answer stays down.
+                hold.signal()
+                try await Self.waitUntil { Self.topPresented(screen) != nil || backend.chatTurns.count > 1 }
+                let card = try #require(Self.topPresented(screen), "control: the turn's own card opens")
+                card.presentingViewController?.dismiss(animated: false)
+                try await Self.waitUntil { Self.topPresented(screen) == nil }
+                try await Self.waitUntil { backend.chatTurns.count == 2 }
+                hold.signal()
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                for _ in 0..<10 {
+                    if Self.panelOpen(screen) { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                #expect(!Self.panelOpen(screen), "control: the own card's answer stayed down")
+
+                // A new question in the panel; the panel collapses while the agent works.
+                try await ThreadChatTests.openPanel(in: screen.view)
+                #expect(ThreadChatTests.type("When is lunch?", in: screen.view), "control: the panel takes the next words")
+                try await Self.settle()
+                #expect(HostedAccessibility.activate("chatSend", in: screen.view), "control: the panel's Send takes the next tap")
+                try await Self.waitUntil { backend.chatTurns.count == 3 }
+                #expect(backend.chatTurns.count == 3, "control: the next question went out: \(backend.chatTurns.count)")
+                #expect(HostedAccessibility.activate("chatClose", in: screen.view), "control: the panel's close takes a tap")
+                try await Self.waitUntil { !Self.panelOpen(screen) }
+                #expect(ActiveAgentTracker.shared.anyWorking, "control: the next answer is still held")
+
+                hold.signal()
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                try await Self.waitUntil { Self.panelOpen(screen) }
+                #expect(Self.panelOpen(screen), "the next turn ended the own card's hold: its answer raises the chat")
+            }
+        }
+    }
+
     @Test("With someone picked, a Send whose compose edit fails opens no card and asks the agent nothing; the words stay in the field and a note says the email couldn't be written")
     func failedSendKeepsTheWords() async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
