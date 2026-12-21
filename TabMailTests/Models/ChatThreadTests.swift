@@ -54,10 +54,12 @@ struct ChatThreadTests {
         reply: [String]? = nil,
         unread: Set<String> = [],
         preferred: String? = nil,
+        copies: [MessageHeader] = [],
         gap: TimeInterval = 15 * 60
     ) -> ChatThread {
         ChatThread(
             members: members,
+            copies: copies,
             replyAddresses: { header in reply ?? [header.fromAddress] },
             ownAddresses: [me],
             draftFolderIds: ["acc1:Drafts"],
@@ -103,6 +105,36 @@ struct ChatThreadTests {
         #expect(Self.thread([bare, summarized]).items.map(\.id) == [summarized.id])
         #expect(Self.thread([summarized, bare]).items.map(\.id) == [summarized.id])
         #expect(Self.thread([bare, other]).items.map(\.id) == [bare.id])
+    }
+
+    @Test("A note to self shown by its Inbox copy shows the user's words its Sent copy holds, never the Inbox copy's AI text, and still acts on the Inbox copy")
+    func wordsFromAnotherCopy() throws {
+        let words = "Remember the dentist on Friday"
+        let aiText = "A reminder about the dentist"
+        var sent = Self.header("10", from: "Me", fromAddress: Self.me, minutesAgo: 5, folder: "Sent",
+                               rfc822: "<note@example.com>", text: "Dentist on Friday")
+        sent.userTextMessage = words
+        let inbox = Self.header("20", from: "Me", fromAddress: Self.me, minutesAgo: 5,
+                                rfc822: "<note@example.com>", text: aiText)
+
+        // The thread's read kept the Inbox copy and left the Sent copy out as a copy.
+        let kept = Self.thread([inbox], copies: [sent])
+        #expect(kept.items.map(\.id) == [inbox.id], "the chat shows, and acts on, the copy it kept")
+        let keptItem = try #require(kept.items.first)
+        #expect(keptItem.textMessage == words, "the bubble says what the user typed: \(keptItem.textMessage ?? "nil")")
+        #expect(keptItem.summaryTextMessage == aiText, "the copy's own summary is still what Report a concern sends")
+
+        // Opened on the Inbox copy, with the Sent copy beside it: the opened copy stays, with the words.
+        let opened = Self.thread([inbox, sent], preferred: inbox.id)
+        #expect(opened.items.map(\.id) == [inbox.id])
+        #expect(opened.items.first?.textMessage == words)
+
+        // Another email's words never reach it: a copy under another Message-ID lends nothing.
+        var otherSent = Self.header("30", from: "Me", fromAddress: Self.me, minutesAgo: 5, folder: "Sent",
+                                    rfc822: "<other@example.com>")
+        otherSent.userTextMessage = words
+        let apart = Self.thread([inbox], copies: [otherSent])
+        #expect(apart.items.first?.textMessage == aiText, "only a copy of the same email lends its words")
     }
 
     @Test("Without a Message-ID, two headers are two emails, whatever their ids")
@@ -292,6 +324,11 @@ struct ChatThreadTests {
         let text = try String(contentsOf: root.appendingPathComponent("TabMail/Views/Chat/ChatThreadView.swift"), encoding: .utf8)
         #expect(!text.contains("stableId"), "two emails with one UID and no Message-ID would be taken for one")
         #expect(text.contains("ChatThread.copyKey($0.header) == ChatThread.copyKey(opened)"), "the opened email is found by its copy key")
+        // The shown chat reads the copies the thread left out, for the user's own words (ios#1632).
+        let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(flat.contains("Self.thread( members: members, copies: viewModel.threadCopies, context: context, unreadAtOpen: unreadAtOpen, preferredId: viewModel.message?.id)"),
+                "the chat's bubbles take a note to self's words from its Sent copy")
+        #expect(flat.contains("return ChatThread( members: members, copies: copies,"))
     }
 
     // MARK: - 7. Replied only to

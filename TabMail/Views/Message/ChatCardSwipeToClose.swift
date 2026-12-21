@@ -6,7 +6,8 @@ import SwiftUI
 
 /// Whether a let-go sideways swipe on the chat's card of one email closes it (ADR-IOS-114
 /// decision 9): either way, once the user finished it past `cardSwipeCloseDistance` or faster than
-/// `swipeFlickVelocity`. A swipe the system cancelled never closes it.
+/// `swipeFlickVelocity` (a finger held still before it lifted has no speed, `ChatHorizontalPan.letGo`).
+/// A swipe the system cancelled never closes it.
 enum ChatCardSwipe {
     static func closes(travel: CGFloat, velocity: CGFloat, finished: Bool) -> Bool {
         guard finished else { return false }

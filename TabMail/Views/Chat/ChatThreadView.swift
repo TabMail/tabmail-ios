@@ -260,7 +260,9 @@ struct ChatThreadView: View {
     }
 
     private var thread: ChatThread {
-        Self.thread(members: members, context: context, unreadAtOpen: unreadAtOpen, preferredId: viewModel.message?.id)
+        Self.thread(
+            members: members, copies: viewModel.threadCopies, context: context, unreadAtOpen: unreadAtOpen,
+            preferredId: viewModel.message?.id)
     }
 
     /// Who the header shows (ADR-IOS-114 decision 15), from the chat's first frame, so it is in the
@@ -303,11 +305,13 @@ struct ChatThreadView: View {
 
     /// The chat of `members`, with `context` telling the user's own emails and folders apart.
     static func thread(
-        members: [MessageHeader], context: ChatThreadContext, unreadAtOpen: Set<String>, preferredId: String?
+        members: [MessageHeader], copies: [MessageHeader] = [], context: ChatThreadContext,
+        unreadAtOpen: Set<String>, preferredId: String?
     ) -> ChatThread {
         let accounts = context.accounts
         return ChatThread(
             members: members,
+            copies: copies,
             replyAddresses: { newest in
                 let reply = ChatThread.replyAllAudience(of: newest, accounts: accounts)
                 return reply.to + reply.cc

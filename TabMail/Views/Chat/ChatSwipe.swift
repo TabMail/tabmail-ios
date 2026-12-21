@@ -4,7 +4,7 @@
 
 import SwiftUI
 import UIKit
-// The touch callbacks the field's pan (`ChatFieldPan.Recognizer`) overrides.
+// The touch callbacks the chat's pans (`ChatRestingPan`) override.
 import UIKit.UIGestureRecognizerSubclass
 
 /// What the chat's swipes act on (ADR-IOS-114 decision 12).
@@ -434,6 +434,50 @@ final class ChatSwipeHold {
     }
 }
 
+/// UIKit's pan, noting when its finger last moved and when it lifted, on the touches' own clock:
+/// UIKit reports at the let-go the speed of the finger's last move however long it then held
+/// still, so the let-go reads how long it rested (`restedBeforeLift`, `ChatHorizontalPan.deliver`).
+/// Every chat pan that acts on its let-go speed is one: the swipes' (`ChatHorizontalPan.Recognizer`)
+/// and the reply field's (`ChatFieldPan.Recognizer`). The closer's pan only closes and reads no speed.
+class ChatRestingPan: UIPanGestureRecognizer {
+    private var lastMove: TimeInterval?
+    private var lift: TimeInterval?
+
+    /// How long the finger held still before it lifted; zero until it has lifted.
+    var restedBeforeLift: TimeInterval {
+        guard let lastMove, let lift else { return 0 }
+        return max(0, lift - lastMove)
+    }
+
+    /// The finger moved at `time`. A touch coming down is not a move: a pan only begins once
+    /// the finger moved, and a second finger landing during a hold leaves the hold a hold.
+    func moved(at time: TimeInterval) {
+        lastMove = time
+    }
+
+    /// The finger lifted at `time`.
+    func lifted(at time: TimeInterval) {
+        lift = time
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        moved(at: event.timestamp)
+        super.touchesMoved(touches, with: event)
+    }
+
+    // Before UIKit ends the pan, so its let-go reads the lift.
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        lifted(at: event.timestamp)
+        super.touchesEnded(touches, with: event)
+    }
+
+    override func reset() {
+        super.reset()
+        lastMove = nil
+        lift = nil
+    }
+}
+
 /// A horizontal pan that starts only when `shouldBegin` takes its first motion (`ChatSwipe.takesDrag`),
 /// so vertical scrolling stays the scroll view's, and the back swipes take only drags it declines.
 struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
@@ -443,7 +487,8 @@ struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
     /// screen's left edge.
     let shouldBegin: (CGFloat, Bool) -> Bool
     let changed: (CGFloat) -> Void
-    /// The drag's last velocity, and whether the user finished it (false when the system cancelled
+    /// The drag's last velocity (zero once the finger held still before it lifted,
+    /// `ChatHorizontalPan.letGo`), and whether the user finished it (false when the system cancelled
     /// or failed it).
     let ended: (CGFloat, Bool) -> Void
 
@@ -461,7 +506,7 @@ struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
         Coordinator(shouldBegin: shouldBegin)
     }
 
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+    func makeUIGestureRecognizer(context: Context) -> Recognizer {
         Self.makePan(delegate: context.coordinator)
     }
 
@@ -469,7 +514,7 @@ struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
     /// view's (`Coordinator.gestureRecognizerShouldBegin`). It takes a trackpad's two-finger swipe
     /// and a mouse's scroll wheel as well as a finger's drag, as the inbox's list swipes do: a
     /// UIKit pan takes no scrolls unless told to.
-    static func makePan(delegate: any UIGestureRecognizerDelegate) -> UIPanGestureRecognizer {
+    static func makePan(delegate: any UIGestureRecognizerDelegate) -> Recognizer {
         let pan = Recognizer()
         pan.delegate = delegate
         pan.allowedScrollTypesMask = .all
@@ -479,25 +524,25 @@ struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
     /// The swipe's pan. UIKit resets it once each drag, tap or scroll is over; it then forgets
     /// where its last touch came down (`Coordinator.gestureEnded`), so a later scroll, which has no
     /// touch, never reads an earlier touch's start at the screen's edge.
-    final class Recognizer: UIPanGestureRecognizer {
+    final class Recognizer: ChatRestingPan {
         override func reset() {
             super.reset()
             (delegate as? Coordinator)?.gestureEnded()
         }
     }
 
-    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+    func updateUIGestureRecognizer(_ recognizer: Recognizer, context: Context) {
         context.coordinator.shouldBegin = shouldBegin
     }
 
-    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+    func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
         Self.handle(recognizer, holding: holdId, changed: changed, ended: ended)
     }
 
     /// Every event of the swipe's pan: it holds the interaction freeze from the moment it begins
     /// until it has let go and settled (`ChatSwipeHold`), and hands the event on (`deliver`).
     @MainActor
-    static func handle(_ recognizer: UIPanGestureRecognizer, holding id: String, changed: (CGFloat) -> Void,
+    static func handle(_ recognizer: ChatRestingPan, holding id: String, changed: (CGFloat) -> Void,
                        ended: (CGFloat, Bool) -> Void) {
         if recognizer.state == .began { ChatSwipeHold.shared.begin(id) }
         deliver(recognizer, changed: changed, ended: ended)
@@ -506,7 +551,7 @@ struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
 
     /// The swipe's reading of a pan's event (`deliver(_:moved:ended:)`): its horizontal travel
     /// while it moves; its horizontal velocity, and whether the user finished it, once it ends.
-    static func deliver(_ recognizer: UIPanGestureRecognizer, changed: (CGFloat) -> Void,
+    static func deliver(_ recognizer: ChatRestingPan, changed: (CGFloat) -> Void,
                         ended: (CGFloat, Bool) -> Void) {
         deliver(recognizer, moved: { changed($0.travel.width) }, ended: { ended($0.velocity.width, $1) })
     }
@@ -518,6 +563,16 @@ struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
         var velocity: CGSize
     }
 
+    /// The let-go's sample once the finger held still `rested` seconds before it lifted: UIKit's
+    /// pan reports at its end the speed of the finger's last move however long it then held still,
+    /// so a drag held before the let-go would carry that old speed into a flick (a swipe opening or
+    /// closing, the card closing, the field's panel opening). Held still for
+    /// `ChatViewLayout.flickRest` or longer, it lets go at rest.
+    nonisolated static func letGo(_ drag: Sample, rested: TimeInterval) -> Sample {
+        guard rested >= ChatViewLayout.flickRest else { return drag }
+        return Sample(travel: drag.travel, velocity: .zero)
+    }
+
     /// The pan's reading now.
     static func sample(_ recognizer: UIPanGestureRecognizer) -> Sample {
         let travel = recognizer.translation(in: recognizer.view)
@@ -526,13 +581,14 @@ struct ChatHorizontalPan: UIGestureRecognizerRepresentable {
                       velocity: CGSize(width: velocity.x, height: velocity.y))
     }
 
-    /// Hands a pan's event on, for every pan the chat builds here (the swipes, the reply field's
-    /// drag up, `ChatFieldPan`): its sample while it moves; once it ends, its last sample and one
+    /// Hands a pan's event on, for every pan the chat builds here (the swipes, the card's swipe to
+    /// close, the reply field's drag up, `ChatFieldPan`): its sample while it moves; once it ends,
+    /// its last sample, at rest if the finger held still before it lifted (`letGo`), and one
     /// outcome, whether the user finished it (`finished`). What a pan does with them is its caller's.
-    static func deliver(_ recognizer: UIPanGestureRecognizer, moved: (Sample) -> Void,
+    static func deliver(_ recognizer: ChatRestingPan, moved: (Sample) -> Void,
                         ended: (Sample, Bool) -> Void) {
         if let finished = finished(recognizer.state) {
-            ended(sample(recognizer), finished)
+            ended(letGo(sample(recognizer), rested: recognizer.restedBeforeLift), finished)
         } else if recognizer.state == .began || recognizer.state == .changed {
             moved(sample(recognizer))
         }
@@ -672,57 +728,18 @@ struct ChatFieldPan: UIGestureRecognizerRepresentable {
 
     /// The swipes' delivery (`ChatHorizontalPan.deliver`), both axes, each sample the field's
     /// share of the drag (`Coordinator.share`); the let-go at rest when the finger held still
-    /// before it lifted (`ChatFieldDrag.letGo`).
+    /// before it lifted (`ChatHorizontalPan.letGo`).
     func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
         let coordinator = context.coordinator
         ChatHorizontalPan.deliver(recognizer, moved: { moved(coordinator.share($0)) },
                                   ended: {
             coordinator.letGo()
-            ended(coordinator.share(ChatFieldDrag.letGo($0, rested: recognizer.restedBeforeLift), atLetGo: true), $1)
+            ended(coordinator.share($0, atLetGo: true), $1)
         })
     }
 
-    /// UIKit's pan, noting when its finger last moved and when it lifted, on the touches' own
-    /// clock: UIKit reports at the let-go the speed of the finger's last move however long it then
-    /// held still, so the let-go reads how long it rested (`restedBeforeLift`).
-    final class Recognizer: UIPanGestureRecognizer {
-        private var lastMove: TimeInterval?
-        private var lift: TimeInterval?
-
-        /// How long the finger held still before it lifted; zero until it has lifted.
-        var restedBeforeLift: TimeInterval {
-            guard let lastMove, let lift else { return 0 }
-            return max(0, lift - lastMove)
-        }
-
-        /// The finger moved at `time`. A touch coming down is not a move: a pan only begins once
-        /// the finger moved, and a second finger landing during a hold leaves the hold a hold.
-        func moved(at time: TimeInterval) {
-            lastMove = time
-        }
-
-        /// The finger lifted at `time`.
-        func lifted(at time: TimeInterval) {
-            lift = time
-        }
-
-        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-            moved(at: event.timestamp)
-            super.touchesMoved(touches, with: event)
-        }
-
-        // Before UIKit ends the pan, so its let-go reads the lift.
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-            lifted(at: event.timestamp)
-            super.touchesEnded(touches, with: event)
-        }
-
-        override func reset() {
-            super.reset()
-            lastMove = nil
-            lift = nil
-        }
-
+    /// The field's pan (`ChatRestingPan`), which the chat can cut off.
+    final class Recognizer: ChatRestingPan {
         /// Cuts the drag in progress off while the finger is still down, as the system cancelling
         /// it; a pan with no drag in progress is left as it is.
         func cut() {

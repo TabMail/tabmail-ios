@@ -1084,6 +1084,13 @@ same AI result, kept as long as the email itself is shown.
    with no default, an upgrade from v117, the cache write-through, the restore),
    `FolderIsFollowedMigrationTests` (v118 pending on a released install),
    `HeaderCanonicalizeTests.userWordsCarryToTheSurvivor`, `ChatUndoSendRoutingTests` 1h.
+   *Amended 2026-12-21 (tabmail-ios #1632):* only the Sent copy holds the words, so a note to self
+   shown by its Inbox copy (the copy the thread's read kept, or the one the chat was opened on)
+   showed its own summary's text message. A bubble whose copy has no words takes them from another
+   copy of the same email (`ChatThread.Item.userWords`, by `copyKey`, from the copies the thread's
+   read left out, `MessageDetailViewModel.threadCopies`); the copy shown, the row the chat acts on
+   and the summary "Report a concern" sends are unchanged.
+   Tests: `ChatThreadTests.wordsFromAnotherCopy` and the wiring check in `ChatThreadTests.chatViewUsesCopyKey`.
    **Undo on the Sending bubble (tabmail-ios #986, 2026-11-21):** a reply sent from a compose the
    chat opened offers its Undo on its Sending bubble ("Sending · Undo", the seconds left under it)
    instead of the undo-send toast, which is not shown for it. Who offers a send's Undo
@@ -1415,6 +1422,13 @@ same AI result, kept as long as the email itself is shown.
    Only a drag the user finished acts: one the system cancels or fails (a call, a system
    gesture) closes the reveal and runs nothing, however far it went (`ChatHorizontalPan.finished`,
    `ChatSwipe.settle(finished:)`; review, 2026-11-05).
+   *Amended 2026-12-21 (ios#1235):* a finger held still `ChatViewLayout.flickRest` or longer before it
+   lifts lets go at rest, so the swipe settles by its distance alone: UIKit's pan reports at its end
+   the speed of the finger's last move however long it then held still, and a quick, short swipe
+   held before the lift still flicked open (measured in `ChatSwipeUITests`). One rule for every chat
+   pan, the swipes, the card's swipe to close and the field's drag up (`ChatRestingPan`,
+   `ChatHorizontalPan.letGo` in `ChatHorizontalPan.deliver`). Tests: `ChatSwipeTests.heldSwipeLetsGoAtRest`,
+   the `ChatSwipeUITests` quick, short drag pairs.
    *Amended 2026-11-16 (the user-interaction freeze rule):* from the moment a swipe's pan begins
    until it has let go and settled (`ChatViewLayout.swipeSettleHold`: the spring, then the rule's
    200ms cooldown), data that lands waits: the pan drives the app's one freeze, `PreviewFreezeGate`,
