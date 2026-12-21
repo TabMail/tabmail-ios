@@ -821,7 +821,16 @@ extension IMAPProvider {
             let found: ExtendedSearchResult<UID> = try await withTimeout(seconds: requestTimeout) {
                 try await server.extendedSearch(identifierSet: missingSet, criteria: [.all])
             }
-            let confirmed = Self.confirmMissing(missing, present: try found.listed(within: missingSet))
+            // An answer that does not list its matches, or names a UID it was not
+            // asked about, proves nothing about these UIDs: they are read again
+            // next pass, and the folder's read goes on (#989).
+            let present: MessageIdentifierSet<UID>
+            do {
+                present = try found.listed(within: missingSet)
+            } catch is ExtendedSearchUnlisted {
+                return (fetched.records, removals, unreadable + missing.map(String.init))
+            }
+            let confirmed = Self.confirmMissing(missing, present: present)
             unreadable += confirmed.unreadable
             removals += confirmed.removals
         }
