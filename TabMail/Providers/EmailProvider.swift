@@ -221,11 +221,25 @@ struct AttachmentInfo: Sendable, Codable {
     }
 }
 
-/// Inline image data resolved from CID (Content-ID) references.
+/// A downloaded inline image, shown where the body references its Content-ID.
+/// A provider passes every inline image it downloaded here and lists every one it
+/// did not (past the cap, a failed download, no Content-ID); the render lists a
+/// downloaded one the body does not show (`BodyRenderer.render`, `file`).
 struct InlineImage: Sendable {
     let contentId: String   // e.g. "image001.png@01D12345" (without angle brackets)
     let contentType: String // e.g. "image/png"
     let data: Data
+    /// The image as a file, listed when the body does not show it. nil for a
+    /// draft read (the draft copy carries the image itself) and for a part that
+    /// is not an image.
+    let file: AttachmentInfo?
+
+    init(contentId: String, contentType: String, data: Data, file: AttachmentInfo? = nil) {
+        self.contentId = contentId
+        self.contentType = contentType
+        self.data = data
+        self.file = file
+    }
 }
 
 struct FullMessageInfo: Sendable {

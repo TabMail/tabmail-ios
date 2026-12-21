@@ -3525,9 +3525,10 @@ struct ComposeView: View {
             }
 
             // Forward: carry original attachments over. Users expect Forward to include
-            // the original attachments (not just .eml — PDFs, images, anything). Inline
-            // CID images aren't in `attachmentsJSON` (they're tracked separately in
-            // InlineImage by the provider), so no extra filtering is needed here.
+            // the original attachments (not just .eml — PDFs, images, anything). An
+            // inline image the body shows is not in `attachmentsJSON`; one it does not
+            // show is listed there (#831), so a forward carries it as a file, as the
+            // recipient of the original saw it.
             // FILTER OUT nested attachments (parentEmlSection != nil): those live
             // inside a `.eml` that we're ALSO carrying, so re-attaching them would
             // duplicate (recipient gets the PDF standalone AND inside the .eml).
