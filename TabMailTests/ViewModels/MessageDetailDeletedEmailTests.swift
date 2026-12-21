@@ -48,6 +48,10 @@ struct MessageDetailDeletedEmailTests {
 
     /// A unique opened email per test: the shared `AccountManager` overlay is keyed by id.
     private func openedEmail(messageId: String? = nil, rfc822MessageId: String? = nil, folderPath: String = "INBOX") -> MessageHeader {
+        openedRow(messageId: messageId, rfc822MessageId: rfc822MessageId, folderPath: folderPath).toMessageHeader()
+    }
+
+    private func openedRow(messageId: String? = nil, rfc822MessageId: String? = nil, folderPath: String = "INBOX") -> StagedInboxRow {
         let messageId = messageId ?? "opened-\(UUID().uuidString)"
         return StagedInboxRow(
             accountId: "acc1", folderPath: folderPath, messageId: messageId,
@@ -56,7 +60,7 @@ struct MessageDetailDeletedEmailTests {
             senderAddress: "sender@example.com", to: "me@example.com", snippet: "snip",
             date: Date(), isRead: true, isFlagged: false, hasAttachments: false,
             isReplied: false, isForwarded: false, actionTag: nil, summaryBlurb: "opened summary"
-        ).toMessageHeader()
+        )
     }
 
     private func insert(_ header: MessageHeader, into pool: DatabasePool) throws {
@@ -383,6 +387,78 @@ struct MessageDetailDeletedEmailTests {
             #expect(!notFound, "a failed read is not a deleted email")
             #expect(shownId == opened.id, "the opened email stays on screen")
         }
+    }
+
+    @MainActor
+    @Test("a notification-tap email only staged, not yet written by the merge, is fetched by the poll, not taken for a copy")
+    func pollTickFetchesAStagedOpenedEmail() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        let staged = openedRow()
+        let opened = staged.toMessageHeader()
+        let previousStaged = NSEDataBridge.latestStagedRows.withLock { rows -> [StagedInboxRow] in
+            let was = rows; rows = [staged]; return was
+        }
+        defer { NSEDataBridge.latestStagedRows.withLock { $0 = previousStaged } }
+        let fetches = Fetches()
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            fetches.record(msg.id)
+            // The fetch stores the body; the merge writes the row meanwhile.
+            try await storeBody(under: msg.id, in: pool)
+            try insert(opened, into: pool)
+        })
+        defer { vm.cancelBodyPollForTesting() }
+        vm._testSeedMessage(opened)
+
+        vm.startBodyPoll()
+        try await waitUntil(seconds: 8) { vm.messageBody != nil || vm.messageNotFound }
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+
+        #expect(fetches.ids.first == opened.id, "the poll fetched the opened email: \(fetches.ids)")
+        expectShown(vm, opened)
+    }
+
+    @MainActor
+    @Test("a move that reaches the view while the poll's tick resolves a missing row decides nothing on that tick, and the poll follows the move")
+    func pollTickYieldsToAMoveLandingMidResolve() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer { cleanUp(pool, dir, previous) }
+        let opened = openedEmail()
+        try insert(opened, into: pool)
+        let moved = openedEmail(messageId: "moved-\(UUID().uuidString)", rfc822MessageId: opened.rfc822MessageId)
+        let fetches = Fetches()
+        let vm = MessageDetailViewModel(messageId: opened.id, dbPool: pool, fetchBodyOverride: { msg in
+            fetches.record(msg.id)
+            try await storeBody(under: msg.id, in: pool)
+        })
+        defer { vm.cancelBodyPollForTesting() }
+        vm._testSeedMessage(opened)
+        // The move re-keys the row before the poll's tick; its new address reaches the view
+        // while the tick's resolve is between its read and its decision.
+        try await deleteHeader(opened.id, in: pool)
+        try insert(moved, into: pool)
+        let record = HeaderRekeyRecord(oldHeaderId: opened.id, newHeaderId: moved.id, newProviderMessageId: moved.messageId)
+        let posted = Fetches()
+        vm._displayReadHook = { [weak vm] point in
+            guard point == .pollTickResolve, posted.ids.isEmpty, let vm else { return }
+            posted.record("move")
+            vm.applyPointerMoves(MailPointerMoves([.row(record)]))
+        }
+
+        vm.startBodyPoll()
+        // Sampled every 20 ms: a header blanked for a tick (2 s) is seen.
+        var sawNoHeader = false
+        try await waitUntil(seconds: 10) {
+            if vm.message == nil { sawNoHeader = true }
+            return vm.messageNotFound || (vm.message?.id == moved.id && vm.messageBody != nil)
+        }
+        try await waitUntil(seconds: 3) { vm.displayTurnIsIdleForTesting }
+
+        #expect(posted.ids == ["move"], "the move landed mid-resolve")
+        #expect(!sawNoHeader, "the followed email's header is never blanked")
+        #expect(!vm.messageNotFound, "a moved email is not gone")
+        #expect(vm.message?.id == moved.id, "the poll followed the move")
+        #expect(fetches.ids == [moved.id], "only the moved row is fetched: \(fetches.ids)")
     }
 
     // MARK: - The resolve's own read fails

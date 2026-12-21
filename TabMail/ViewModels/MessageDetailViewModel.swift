@@ -176,6 +176,8 @@ final class MessageDetailViewModel {
     /// Where a display reader has read the database and not yet published (#992).
     enum DisplayReadPoint {
         case threadScan, pollReread, markReadResolve
+        /// The body poll's resolve when the opened row is missing before its tick's fetch (#1020).
+        case pollTickResolve
         /// `loadBody`'s first header resolve, its resolve after `syncOriginalFolder`,
         /// and its post-fetch header re-read.
         case openResolve, openResolveAfterSync, openReread
@@ -563,6 +565,18 @@ final class MessageDetailViewModel {
     private func refuseOpen() {
         openRefused = true
         showGone()
+    }
+
+    /// What the body poll's tick decided about an opened row missing before its fetch (#1020).
+    private enum MissingRowAtTick {
+        /// A failed read, or the view moved on while it read: decide nothing this tick.
+        case undecided
+        /// Shown gone or refused: the poll ends.
+        case ended
+        /// A copy elsewhere was admitted: the next tick's header recovery opens it.
+        case copyToRecover
+        /// The resolve found a row under the opened id itself (staged): fetch as before.
+        case sameRow
     }
 
     /// Show the opened email as gone, the app's "Message Not Found" state (tabmail-ios #1020):
@@ -1713,8 +1727,8 @@ final class MessageDetailViewModel {
                 //
                 // Read the flag FRESH rather than trusting `msg`: the body queues can mark
                 // this row WHILE the poll is running, and `self.message` is only re-read
-                // when it is nil. A nil read (row re-keyed out from under us) falls through
-                // exactly as before. `dbPool.pool` honors a `_dbPoolOverride` test pool.
+                // when it is nil. A missing row is decided just below (#1020); a failed read
+                // falls through to the fetch as before. `dbPool.pool` honors a `_dbPoolOverride` test pool.
                 //
                 // Ends the poll (`return`, not `continue`): nothing is fetching this body
                 // in the background — the flag is what removed it from both queues — so
@@ -1737,27 +1751,39 @@ final class MessageDetailViewModel {
                 // witness refuses: refuse the open (#1507). An admitted copy: publish no header,
                 // and the next tick's header recovery opens it. A failed read decides nothing.
                 if !latestReadFailed, latestForQuarantine == nil {
-                    let ended = await self.inDisplayTurn { () -> Bool? in
+                    let outcome = await self.inDisplayTurn { () -> MissingRowAtTick in
                         let copy: MessageHeader?
                         do {
-                            copy = try await self.readUntilSettled { try await self.resolveMessageThrowing(compositeId: self.messageId) }
+                            copy = try await self.readUntilSettled { () async throws -> MessageHeader? in
+                                let found = try await self.resolveMessageThrowing(compositeId: self.messageId)
+                                #if DEBUG
+                                await self._displayReadHook?(.pollTickResolve)
+                                #endif
+                                return found
+                            }
                         } catch {
-                            return nil
+                            return .undecided
                         }
-                        guard !self.isRefetchingBody, !self.openRefused, self.messageBody == nil, self.resolvedId == rid else { return nil }
+                        guard !self.isRefetchingBody, !self.openRefused, self.messageBody == nil, self.resolvedId == rid else { return .undecided }
                         guard let copy else {
                             self.showGone()
-                            return true
+                            return .ended
                         }
+                        // A row staged under this same id (a notification tap whose merge has not
+                        // written it yet) is the opened email itself: fetch it as before.
+                        if copy.id == rid { return .sameRow }
                         guard self.rereadAdmits(copy) else {
                             self.refuseOpen()
-                            return true
+                            return .ended
                         }
                         self.message = nil
-                        return false
+                        return .copyToRecover
                     }
-                    if ended == true { return }
-                    continue
+                    switch outcome {
+                    case .ended: return
+                    case .undecided, .copyToRecover: continue
+                    case .sameRow: break
+                    }
                 }
                 if let latestForQuarantine, latestForQuarantine.isBodyQuarantined {
                     guard !self.isRefetchingBody else { continue }
