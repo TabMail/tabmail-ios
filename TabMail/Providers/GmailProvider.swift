@@ -2484,12 +2484,12 @@ actor GmailProvider: EmailProvider {
                 let data = try await fetchAttachment(messageId: messageId, attachmentId: attachmentId)
                 images.append(InlineImage(contentId: contentId, contentType: item.mimeType, data: data, file: item.file))
             } catch {
-                // `contentId` is the sender's `Content-ID` header value —
+                // `item.contentId` is the sender's `Content-ID` header value —
                 // the same sender-authored MIME-header class as `filename`, and
                 // NOT in the brief this fix came from; found by the source scan
                 // in `RenderPathLogSinkTests`, which is the point of having it.
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[Gmail] Failed to fetch inline image \(DebugModeManager.escapedForLogLine(contentId)), listing it as a file: \(DebugModeManager.escapedForLogLine(String(describing: error)))")
+                    BackgroundSyncLogger.logDebug("[Gmail] Failed to fetch inline image \(DebugModeManager.escapedForLogLine(item.contentId ?? "")), listing it as a file: \(DebugModeManager.escapedForLogLine(String(describing: error)))")
                 }
                 if let file = item.file { unshowable.append(file) }
             }
