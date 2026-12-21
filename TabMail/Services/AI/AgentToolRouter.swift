@@ -355,7 +355,7 @@ final class AgentToolRouter {
         /// The account the card opens from, set only by `AgentToolRouter.opening(_:accounts:)` as its
         /// screen takes the card, from the accounts it checked: the card never looks it up again, so an
         /// account removed or turned off after the check cannot leave it with none.
-        private(set) var openingAccount: Account?
+        fileprivate(set) var openingAccount: Account?
 
         /// Fires once when the user's compose session reaches a terminal state
         /// (send / cancel / persist-failure). Invoked on MainActor from
