@@ -152,7 +152,9 @@ struct ChatBubbleView: View {
 /// (the newest outgoing place, under the last email). A dashed accent outline on a faded accent
 /// fill, dark-blue text (`Palette.chatSuggestion*`), and "AI Suggestion · Tap to use" under it, so it reads plainly as not sent. A tap
 /// on the bubble or its caption opens the compose card with the suggestion written out; nothing is sent from here.
-/// Under the caption, the other reply that came with it, when there is one (`alternative`).
+/// Under the caption, the other reply that came with it, when there is one (`alternative`). Held in its
+/// place while its card is up, and after a send until the reply's own bubble shows (`ChatHeldGhost`),
+/// it has nothing to tap (`onTap` nil): no button, no hint, and its caption is "AI Suggestion" alone.
 struct ChatSuggestionBubble: View {
     /// The suggestion's text version (`MessageHeader.replyTextMessage`).
     let text: String
@@ -160,7 +162,11 @@ struct ChatSuggestionBubble: View {
     var pulses = false
     /// The "or reply:" link under the caption, with its own tap; nil, none.
     var alternative: ChatAlternativeLink? = nil
-    let onTap: () -> Void
+    /// Opens the suggestion's card; nil while it is held (`ChatHeldGhost`).
+    let onTap: (() -> Void)?
+
+    /// The line under the bubble: "Tap to use" only when there is a tap.
+    var caption: String { onTap == nil ? ChatSuggestionConfig.label : ChatSuggestionConfig.statusLine }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: ChatSuggestionConfig.alternativeGap) {
@@ -174,45 +180,60 @@ struct ChatSuggestionBubble: View {
         .padding(.horizontal)
     }
 
-    private var ghost: some View {
-        // One button, bubble and caption, so the caption's "Tap to use" is a tap target too.
-        Button(action: onTap) {
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(text)
-                    .font(.body)
-                    .foregroundStyle(Palette.chatSuggestionText)
-                    .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(
-                        RoundedRectangle(cornerRadius: ChatViewLayout.bubbleCornerRadius)
-                            .fill(Palette.chatSuggestionFill)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: ChatViewLayout.bubbleCornerRadius)
-                            .stroke(Palette.chatSuggestionStroke, style: StrokeStyle(
-                                lineWidth: ChatViewLayout.suggestionStrokeWidth, dash: ChatViewLayout.suggestionDash))
-                    )
-                    .overlay {
-                        if pulses {
-                            TutorialPulseRing(shape: RoundedRectangle(cornerRadius: ChatViewLayout.bubbleCornerRadius))
-                        }
-                    }
-                Text(ChatSuggestionConfig.statusLine)
-                    .font(.caption2)
-                    .foregroundStyle(Theme.textSecondary)
+    @ViewBuilder private var ghost: some View {
+        if let onTap {
+            // One button, bubble and caption, so the caption's "Tap to use" is a tap target too.
+            Button(action: onTap) {
+                look
+                    .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityText)
+            .accessibilityHint("Opens the email, ready to review and send")
+            .accessibilityAddTraits(.isButton)
+            // The combined element ignores the Button inside it, so its activation is its own:
+            // without this, VoiceOver's double tap opened nothing.
+            .accessibilityAction { onTap() }
+            .accessibilityIdentifier(Self.bubbleId)
+        } else {
+            // Held behind its open card: the same look, with nothing to tap.
+            look
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityText)
+                .accessibilityIdentifier(Self.bubbleId)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(ChatSuggestionConfig.label): \(text)")
-        .accessibilityHint("Opens the email, ready to review and send")
-        .accessibilityAddTraits(.isButton)
-        // The combined element ignores the Button inside it, so its activation is its own:
-        // without this, VoiceOver's double tap opened nothing.
-        .accessibilityAction { onTap() }
-        .accessibilityIdentifier(Self.bubbleId)
+    }
+
+    private var accessibilityText: String { "\(ChatSuggestionConfig.label): \(text)" }
+
+    /// The bubble and its caption.
+    private var look: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Text(text)
+                .font(.body)
+                .foregroundStyle(Palette.chatSuggestionText)
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: ChatViewLayout.bubbleCornerRadius)
+                        .fill(Palette.chatSuggestionFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: ChatViewLayout.bubbleCornerRadius)
+                        .stroke(Palette.chatSuggestionStroke, style: StrokeStyle(
+                            lineWidth: ChatViewLayout.suggestionStrokeWidth, dash: ChatViewLayout.suggestionDash))
+                )
+                .overlay {
+                    if pulses {
+                        TutorialPulseRing(shape: RoundedRectangle(cornerRadius: ChatViewLayout.bubbleCornerRadius))
+                    }
+                }
+            Text(caption)
+                .font(.caption2)
+                .foregroundStyle(Theme.textSecondary)
+        }
     }
 
     /// The ghost, as tests find it.
@@ -458,6 +479,11 @@ struct ChatUnsentReplyBubble: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(Self.bubbleId)
+                // The email's attachments from the Send on, as its own bubble shows them, with
+                // nothing to tap until that bubble takes over (#1704).
+                if let chips = reply.attachmentChips {
+                    AttachmentChipLabels(extras: chips, alignment: .trailing)
+                }
                 ChatUndoSendStatus(reply: reply, secondsLeft: secondsLeft, undo: undo)
             }
         }

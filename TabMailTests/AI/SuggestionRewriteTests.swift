@@ -1034,8 +1034,7 @@ struct FieldReplyCardWordsTests {
         let task = Task { @MainActor in await compose.reply(sent, invocation: invocation) }
         let request = try #require(await routes.waitForCard(fixture.router), "control: the reply card opened")
         #expect(request.draftId != nil, "control: the card opens on a draft of its own")
-        // The chat that opens the card reads it too, so after the field's own card its closing
-        // answer opens nothing.
+        // The chat that opens the card reads it too, to hold the field's bubble in place.
         #expect(request.isFieldsOwnReply, "the request carries that it is the field's own reply")
         let composing = store.fill(for: key).composing
         #expect(composing, "the field's own reply card owns the send: \(store.fill(for: key))")

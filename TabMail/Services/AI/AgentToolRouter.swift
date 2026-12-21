@@ -347,7 +347,7 @@ final class AgentToolRouter {
         let fieldReply: ChatFieldReply?
         /// The card is the reply the chat view's closed field wrote (`ChatFieldCompose.reply`): the
         /// field's words (`AgentToolRouter.enqueueComposeAndAwaitOutcome`) and the chat that opens
-        /// the card (its held bubble, its closing answer opening nothing) both read it.
+        /// the card (its held bubble) both read it.
         let isFieldsOwnReply: Bool
         /// The draft the card saves to; nil, the reply's usual one. The field's reply opens on a draft
         /// of its own (`Draft.separateReplyKey`), as the ghost's card does.
