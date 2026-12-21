@@ -9,6 +9,10 @@ it now reads:
 
 - Key patterns that MUST be replicated: persistent processing queue, event-driven enqueue, drain loop with watchdog timer, per-message semaphores, global LLM concurrency limit, caching, first-compute-wins, three-call action voting.
 - **Cache lifetime on iOS (ADR-IOS-114, a recorded exception to TB's TTL):** no TTL. An AI cache entry lives while an email of its own account (the key's account) carries its Message-ID, in any folder; with none, `SyncEngine.runPurgeOrphanedAICache` deletes it after `SyncConfig.aiCacheOrphanGraceDays` (30 days) untouched; deleting or moving a header touches the entry under its old key (v120 triggers), so the grace counts from the email's last movement.
+
+Added on 2026-12-21:
+
+- **Saved reasoning is always sent back to the model.** Every assistant turn sent as chat history carries the reasoning saved with it (`ChatTurn.thinkingContent`, attached as `thinking` in `ChatStore.turnsToMessages`). The app never drops, trims or withholds it from a turn it sends: it is critical to the model's performance in a longer chat. If it needs any change before it reaches the model, the backend makes it. The Thunderbird add-on follows the same rule (its ADR-036).
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## AI Processing Rules
 
