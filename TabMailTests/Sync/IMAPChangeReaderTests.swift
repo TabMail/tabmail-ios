@@ -714,15 +714,28 @@ struct IMAPChangeReaderTests {
     /// reports a match without listing it (SwiftMail refuses it), one that names
     /// UIDs outside the request (the app refuses it), or an OK with no answer.
     static func answerConfirmingSearch(_ w: World, _ answer: String) {
-        if answer == "no result" {
+        switch answer {
+        case "no result":
             w.server.answerNextUIDSearchWithNoResult(in: inboxPath)
-        } else {
+        case "refused NO":
+            w.server.failNextCommand(containing: "UID SEARCH")
+        case "refused BADCHARSET":
+            w.server.failNextCommand(containing: "UID SEARCH", message: "[BADCHARSET (UTF-8)] charset not supported")
+        default:
             w.server.answerNextUIDSearch(in: inboxPath, esearchData: answer)
         }
     }
 
+    /// Whether the read's one UID SEARCH, the confirming one, got the answer
+    /// under test.
+    static func confirmingSearchGotTheAnswer(_ w: World, _ answer: String) -> Bool {
+        let searches = w.server.recordedCommands().filter { $0.uppercased().contains("UID SEARCH") }.count
+        if answer.hasPrefix("refused") { return searches == 1 }
+        return searches == 1 && w.server.compactUIDSearchAnswersServed() == 1
+    }
+
     @Test("Recheck: a refused confirming SEARCH answer leaves its UIDs on the re-read list, and the tracked folder's other changes still come in",
-          arguments: ["COUNT 1", "ALL 1:50000000", "no result"])
+          arguments: ["COUNT 1", "ALL 1:50000000", "no result", "refused NO", "refused BADCHARSET"])
     func refusedConfirmingAnswerKeepsTheTrackedRead(_ answer: String) async throws {
         try await Self.withWorld(inbox: [1, 2, 3]) { w in
             let cursor = try await Self.baseline(w)
@@ -730,7 +743,7 @@ struct IMAPChangeReaderTests {
             w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
             Self.answerConfirmingSearch(w, answer)
             let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]]))
-            #expect(w.server.compactUIDSearchAnswersServed() == 1, "setup: the confirming SEARCH got the answer under test")
+            #expect(Self.confirmingSearchGotTheAnswer(w, answer), "setup: the confirming SEARCH got the answer under test")
             #expect(Self.isTracked(changes.status), "the folder's read stands: \(changes.status)")
             #expect(changes.records.first { $0.messageId == "1" }?.isRead == true, "the flag changed elsewhere comes in")
             #expect(changes.rereadLater == ["3"], "the uncertain message is read again next pass")
@@ -738,20 +751,48 @@ struct IMAPChangeReaderTests {
         }
     }
 
-    @Test("Recheck: on an untracked folder a refused confirming SEARCH answer leaves its UIDs on the re-read list; the folder is untracked, not failed",
-          arguments: ["COUNT 1", "ALL 1:50000000", "no result"])
+    @Test("Recheck: on an untracked folder a refused confirming SEARCH answer leaves its UIDs on the re-read list; the folder is untracked, not failed, and the rest of the re-read stands",
+          arguments: ["COUNT 1", "ALL 1:50000000", "no result", "refused NO", "refused BADCHARSET"])
     func refusedConfirmingAnswerOnUntrackedFolder(_ answer: String) async throws {
         try await Self.withWorld(inbox: [1, 2, 3]) { w in
             w.server.setNoModSeq(true, for: Self.inboxPath)
+            // On the same re-read list: 1 reads normally, 2 is marked deleted
+            // elsewhere, and 3 does not come back from the FETCH.
+            w.server.setFlags(["\\Deleted"], in: Self.inboxPath, uid: 2)
             w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
             Self.answerConfirmingSearch(w, answer)
-            let changes = try await Self.inbox(w, Self.read(w, recheck: [w.inboxId: ["3"]]))
-            #expect(w.server.compactUIDSearchAnswersServed() == 1, "setup: the confirming SEARCH got the answer under test")
+            let changes = try await Self.inbox(w, Self.read(w, recheck: [w.inboxId: ["1", "2", "3"]]))
+            #expect(changes.records.contains { $0.messageId == "1" }, "the message the FETCH read comes in")
+            #expect(changes.removals == ["2"], "the message marked deleted is removed: \(changes.removals)")
+            #expect(Self.confirmingSearchGotTheAnswer(w, answer), "setup: the confirming SEARCH got the answer under test")
             var isUntracked = false
             if case .untracked = changes.status { isUntracked = true }
             #expect(isUntracked, "untracked, not failed: \(changes.status)")
             #expect(changes.rereadLater == ["3"], "the uncertain message is read again next pass")
-            #expect(changes.removals.isEmpty, "a refused answer removes nothing")
+        }
+    }
+
+    /// The other side of #989's boundary: a confirming SEARCH that gets no answer
+    /// in time is a failed request, not a refused answer. The folder's read fails
+    /// with its bookmark kept and its failure time set, and nothing is removed.
+    @Test("Recheck: a confirming SEARCH that times out fails the folder's read, keeps its bookmark and removes nothing")
+    func confirmingSearchTimeoutFailsTheRead() async throws {
+        try await Self.withWorld(inbox: [1, 2, 3]) { w in
+            let cursor = try await Self.baseline(w)
+            w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
+            w.server.stallNextCommand(containing: "UID SEARCH", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+            let start = Date()
+            let changes = try await Self.inbox(w, Self.read(
+                w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]],
+                context: ChangeContext(deadline: start.addingTimeInterval(60), clock: { start }, onProgress: { _ in })))
+            var failed = false
+            if case .failed = changes.status { failed = true }
+            #expect(failed, "a timed-out SEARCH fails the read: \(changes.status)")
+            let kept = try #require(IMAPChangeCursor.decode(changes.cursor))
+            let stored = try #require(IMAPChangeCursor.decode(cursor))
+            #expect(kept.failingSince == start, "the failure time is set")
+            #expect(kept.uidNext == stored.uidNext && kept.highestModSeq == stored.highestModSeq, "the bookmark is kept")
+            #expect(changes.removals.isEmpty && changes.records.isEmpty, "nothing of the failed read applies")
         }
     }
 
