@@ -305,6 +305,158 @@ struct ExchangeOutboxSentMessageIdTests {
         #expect(sentRows == 0, "a refused send leaves no Sent row")
     }
 
+    // MARK: - The Sent row while Graph files its copy (#548)
+
+    /// What a send through `sendWithSentListing` leaves for its checks.
+    struct SentContext {
+        let pool: DatabasePool
+        let accountId: String
+        let provider: ExchangeProvider
+        /// The claim's Message-ID, which the Sent row is keyed by.
+        let rfc822: String
+        /// The Sent placeholder's message id (`sent-<outbox id>`).
+        let placeholderId: String
+        var sentFolderId: String { "\(accountId):SentItems" }
+        /// When the send started and when its post-send Sent sync had ended.
+        let sendStarted: Date
+        let syncEnded: Date
+
+        func sentRows() async throws -> [MessageHeader] {
+            try await pool.read { db in
+                try MessageHeader.filter(Column("folderId") == sentFolderId).fetchAll(db)
+            }
+        }
+    }
+
+    /// Sends one message without files through the real Outbox for an Outlook
+    /// account whose Sent listing answers with `listed` (the messages Graph lists
+    /// in Sent Items), waits for the post-send Sent sync to end, then runs `then`
+    /// with the provider still registered. The send names no Sent copy, as
+    /// Graph's never does, so the Sent row is the placeholder. The placeholder's
+    /// shield entry is ended before returning, so no later test sees it.
+    private static func sendWithSentListing(
+        listed: @escaping @Sendable (_ rfc822: String) -> [[String: Any]],
+        then: (SentContext) async throws -> Void
+    ) async throws {
+        let accountId = "outlook-sent-placeholder-\(UUID().uuidString)"
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        _ = try FolderEpochTestFixture.makeAccount(id: accountId, provider: .outlook, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "SentItems", role: .sent, pool: pool)
+
+        let rfc822 = "<outbox-claim-\(UUID().uuidString)@example.com>"
+        var claimed = OutboxMessage(
+            accountId: accountId,
+            draft: DraftMessage(to: ["recipient@example.com"], subject: "Outbox send", body: "Body"))
+        claimed.status = OutboxStatus.sending.rawValue
+        claimed.sentMessageId = rfc822
+        let toInsert = claimed
+        try await pool.write { db in try toInsert.insert(db) }
+        let placeholderId = AccountManager.sentPlaceholderMessageId(outboxId: claimed.id)
+
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/sendMail", method: "POST", response: .status(202))
+        http.register(path: sentListingPath, method: "GET") { _ in
+            let body = (try? JSONSerialization.data(withJSONObject: ["value": listed(rfc822)])) ?? Data()
+            return .json(raw: String(decoding: body, as: UTF8.self))
+        }
+        let provider = ExchangeProvider(userEmail: "\(accountId)@example.com", accessToken: { _ in "token" }, session: http.session)
+
+        let sendStarted = Date()
+        try await TestProviderRegistry.withRegisteredProvider(accountId: accountId, provider: provider) {
+            await AccountManager.shared.sendClaimedOutboxMessageForTesting(claimed, messageId: rfc822)
+            // The post-send Sent sync must end before `http.close()` (see
+            // `outboxSendAsksGraphForTheRowsId`).
+            let queue = try #require(await AccountManager.shared.workQueues[accountId])
+            #expect(await postSendSentSyncEnded(http: http, queue: queue),
+                    "the post-send Sent sync reached the fake and finished")
+            let context = SentContext(
+                pool: pool, accountId: accountId, provider: provider, rfc822: rfc822,
+                placeholderId: placeholderId, sendStarted: sendStarted, syncEnded: Date())
+            do {
+                try await then(context)
+            } catch {
+                await AccountManager.shared.recordRecentlyCompleted(messageIds: [placeholderId], ttl: 0)
+                throw error
+            }
+            await AccountManager.shared.recordRecentlyCompleted(messageIds: [placeholderId], ttl: 0)
+        }
+    }
+
+    /// Graph's Sent Items copy of the send: its own id, the Message-ID the send
+    /// asked for.
+    private static func graphSentCopy(id: String, rfc822: String) -> [String: Any] {
+        [
+            "id": id,
+            "subject": "Outbox send",
+            "from": ["emailAddress": ["name": "Owner", "address": "owner@example.com"]],
+            "toRecipients": [["emailAddress": ["name": "Recipient", "address": "recipient@example.com"]]],
+            "ccRecipients": [], "bccRecipients": [], "replyTo": [],
+            "receivedDateTime": Date().iso8601String(),
+            "sentDateTime": Date().iso8601String(),
+            "isRead": true,
+            "flag": ["flagStatus": "notFlagged"],
+            "hasAttachments": false,
+            "internetMessageId": rfc822,
+            "conversationId": "conversation-\(id)",
+            "categories": [],
+            "bodyPreview": "Body",
+            "parentFolderId": "SentItems",
+        ]
+    }
+
+    @Test("A just-sent Outlook message keeps its Sent row through a post-send listing that does not list Graph's copy yet")
+    func sentRowSurvivesTheListingBeforeGraphFilesItsCopy() async throws {
+        try await Self.sendWithSentListing(listed: { _ in [] }) { sent in
+            let rows = try await sent.sentRows()
+            #expect(rows.map(\.messageId) == [sent.placeholderId],
+                    "the Sent row stays until Graph lists its copy; it vanished until a later sync (#548)")
+            #expect(rows.first?.rfc822MessageId == EmailFilter.normalizeMessageId(sent.rfc822),
+                    "the row is still keyed by the Message-ID Graph's copy will carry")
+        }
+    }
+
+    @Test("The Sent row's shield lasts the configured two minutes from the send's finish")
+    func sentRowShieldLastsTwoMinutes() async throws {
+        #expect(SyncConfig.sentPlaceholderProtectionSeconds == 120, "two minutes (owner 2026-12-21)")
+        try await Self.sendWithSentListing(listed: { _ in [] }) { sent in
+            let entry = await AccountManager.shared.recentlyCompleted[sent.placeholderId]
+            let expiry = try #require(entry, "the finished send shields its Sent placeholder")
+            let window = SyncConfig.sentPlaceholderProtectionSeconds
+            #expect(expiry >= sent.sendStarted.addingTimeInterval(window),
+                    "the shield is counted from the send's finish, not from before it")
+            #expect(expiry <= sent.syncEnded.addingTimeInterval(window),
+                    "the shield ends two minutes after the send finished")
+        }
+    }
+
+    @Test("Once the shield ends, a listing still without Graph's copy removes the Sent row, as before")
+    func sentRowGoesOnceTheShieldEnds() async throws {
+        try await Self.sendWithSentListing(listed: { _ in [] }) { sent in
+            let before = try await sent.sentRows().map(\.messageId)
+            #expect(before == [sent.placeholderId], "precondition: the row survived the post-send listing")
+            await AccountManager.shared.recordRecentlyCompleted(messageIds: [sent.placeholderId], ttl: 0)
+            let folder = try #require(try await sent.pool.read { db in try Folder.fetchOne(db, key: sent.sentFolderId) })
+            _ = try await AccountManager.shared.syncEngine.syncFolderMessages(folder: folder, provider: sent.provider)
+            let after = try await sent.sentRows()
+            #expect(after.isEmpty, "a copy Graph never lists does not keep its placeholder for good")
+        }
+    }
+
+    @Test("A post-send listing that lists Graph's copy swaps the Sent row for it, shield or not")
+    func listedCopyReplacesTheSentRow() async throws {
+        let copyId = "graph-sent-copy-1"
+        try await Self.sendWithSentListing(listed: { rfc822 in [Self.graphSentCopy(id: copyId, rfc822: rfc822)] }) { sent in
+            let shield = await AccountManager.shared.recentlyCompleted[sent.placeholderId]
+            #expect(shield != nil, "precondition: the shield is on")
+            let rows = try await sent.sentRows()
+            #expect(rows.map(\.messageId) == [copyId],
+                    "one Sent row, Graph's copy, with no placeholder left beside it")
+            #expect(rows.first?.rfc822MessageId == EmailFilter.normalizeMessageId(sent.rfc822))
+        }
+    }
+
     private static let sentListingPath = "/mailFolders/SentItems/messages"
 
     private static let settleAttempts = 500
