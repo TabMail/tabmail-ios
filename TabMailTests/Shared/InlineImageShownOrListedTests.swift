@@ -514,7 +514,8 @@ struct InlineImageCountsAsAttachmentTests {
             folderId: "\(accountId):INBOX", accountId: accountId, folderPath: "INBOX", isInInbox: true)
         header.observedUidValidity = 101
         header.headerComplete = true
-        try pool.write { db in try header.insert(db) }
+        let row = header
+        try await pool.write { db in try row.insert(db) }
 
         // The body shows the image when it references it (no file listed: the
         // control), and lists it otherwise.
