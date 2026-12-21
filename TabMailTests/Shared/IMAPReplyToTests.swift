@@ -47,12 +47,20 @@ struct IMAPReplyToTests {
         Shape(testDescription: "From, as a server repeats it", envelope: from, stored: nil, replyTo: ["form@example.com"]),
         Shape(testDescription: "From in another case, with no name", envelope: #"((NIL NIL "Form" "EXAMPLE.com"))"#,
               stored: nil, replyTo: ["form@example.com"]),
+        Shape(testDescription: "From's address under another name", envelope: #"(("Support Desk" NIL "form" "example.com"))"#,
+              stored: nil, replyTo: ["form@example.com"]),
+        Shape(testDescription: "From's name with another address", envelope: #"(("Web Form" NIL "form" "example.org"))"#,
+              stored: #""Web Form" <form@example.org>"#, replyTo: ["form@example.org"]),
+        Shape(testDescription: "From's address with a tag", envelope: #"((NIL NIL "form+case42" "example.com"))"#,
+              stored: "form+case42@example.com", replyTo: ["form+case42@example.com"]),
         Shape(testDescription: "none", envelope: "NIL", stored: nil, replyTo: ["form@example.com"]),
         Shape(testDescription: "no usable address", envelope: #"((NIL NIL "x\"" "company.com."))"#,
               stored: nil, replyTo: ["form@example.com"]),
     ]
 
-    private func startServer(replyTo: String) throws -> FakeIMAPServer {
+    private func startServer(
+        replyTo: String, to: String = #"((NIL NIL "me" "example.com") (NIL NIL "colleague" "example.com"))"#
+    ) throws -> FakeIMAPServer {
         let date = Self.rfc5322DateFormatter.string(from: Date())
         let parsed = FakeIMAPServer.makeMessage(uid: 101, rfc822Text: """
         From: Web Form <form@example.com>\r
@@ -65,7 +73,6 @@ struct IMAPReplyToTests {
         SYNTHETIC BODY\r
 
         """)
-        let to = #"((NIL NIL "me" "example.com") (NIL NIL "colleague" "example.com"))"#
         let message = FakeIMAPServer.Message(
             uid: parsed.uid, raw: parsed.raw, subject: parsed.subject, from: parsed.from,
             to: parsed.to, date: parsed.date, internalDate: parsed.internalDate,
@@ -131,6 +138,24 @@ struct IMAPReplyToTests {
             #expect(reply.recipients.map(\.name) == ["Web Form"], "the reply keeps the sender's name")
         }
         let everyone = shape.replyTo + ["colleague@example.com"]
+        #expect(buildReplyAllRecipients(for: header, allAccounts: [me]).to == everyone)
+        #expect(ChatReplyCompose.suggestionEnvelope(for: header, accounts: [me]).to == everyone)
+    }
+
+    /// A list that sets Reply-To to itself is also in To: the reply goes to the list once, and Reply All
+    /// adds the others, not the member who wrote it, who is on the list.
+    @Test("A mailing-list email whose Reply-To is the list is answered to the list, by Reply and Reply All")
+    func mailingList() async throws {
+        let list = #"(("Example List" NIL "list" "example.org"))"#
+        let server = try startServer(
+            replyTo: list,
+            to: #"(("Example List" NIL "list" "example.org") (NIL NIL "colleague" "example.com"))"#)
+        defer { server.stop() }
+        let header = row(try await appHeader(server))
+        let me = Account(emailAddress: "me@example.com", displayName: "Me", provider: .imap)
+
+        #expect(RecipientEntry.reply(to: header).addresses == ["list@example.org"])
+        let everyone = ["list@example.org", "colleague@example.com"]
         #expect(buildReplyAllRecipients(for: header, allAccounts: [me]).to == everyone)
         #expect(ChatReplyCompose.suggestionEnvelope(for: header, accounts: [me]).to == everyone)
     }
