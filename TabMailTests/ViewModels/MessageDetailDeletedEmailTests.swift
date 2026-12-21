@@ -143,7 +143,7 @@ struct MessageDetailDeletedEmailTests {
     func gmailCopy(copyDeleted: Bool) async throws {
         let (pool, dir, previous) = try makePool()
         defer { cleanUp(pool, dir, previous) }
-        try pool.writeWithoutTransaction { db in
+        try await pool.writeWithoutTransaction { db in
             try Folder(name: "All Mail", path: "Archive", role: .archive, accountId: "acc1").insert(db)
         }
         // The same Gmail email under two labels: an Inbox row and an All Mail row.
