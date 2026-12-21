@@ -239,7 +239,30 @@ struct ChangeApplyIMAPTests {
             let folder = try Self.folder(w, w.inboxId)
             #expect(folder.changeCursor == "c")
             #expect(!FolderChangeState(raw: folder.changeState).tracking)
+            #expect(FolderChangeState(raw: folder.changeState).selfHealOwed == 0, "an untracked pass with modseqs kept owes nothing")
             #expect(try w.row("4", in: w.inboxId) != nil)
+        }
+    }
+
+    /// #983: an untracked pass that reports the server's modseqs lost owes a
+    /// bookmarked folder one catch-up check (its bookmark no longer covers its
+    /// older mail), with no lapse marked; a folder holding no bookmark owes
+    /// nothing (nothing counts it as covered).
+    @Test("Untracked with the modseqs lost: a bookmarked folder is owed one check, no lapse marked; a folder with no bookmark owes nothing",
+          arguments: [true, false])
+    func untrackedModSeqsLostOwesACheck(_ bookmarked: Bool) async throws {
+        try await Base.withWorld { w in
+            var state = FolderChangeState(raw: nil)
+            state.tracking = bookmarked
+            try Self.setEpoch(w, w.inboxId, Self.storedEpoch, cursor: bookmarked ? "c" : nil, state: state.encoded)
+            let catchUpBefore = try Self.folder(w, w.inboxId).catchUpState
+            var observation = UntrackedObservation(messageCount: 1, uidNext: 5, highestModSeq: nil, uidValidity: Self.storedEpoch)
+            observation.modSeqsLost = true
+            _ = try Self.apply(w, FolderChanges(folderId: w.inboxId, status: .untracked(observation)))
+            let folder = try Self.folder(w, w.inboxId)
+            #expect(folder.changeCursor == (bookmarked ? "c" : nil), "the bookmark is kept as it was")
+            #expect(FolderChangeState(raw: folder.changeState).selfHealOwed == (bookmarked ? 1 : 0))
+            #expect(folder.catchUpState == catchUpBefore, "no lapse is marked: the check rides the untracked schedule")
         }
     }
 

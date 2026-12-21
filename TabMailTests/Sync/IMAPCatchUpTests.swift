@@ -991,7 +991,9 @@ struct IMAPCatchUpTests {
     /// check, once, and its catch-up then applies the older flag change and
     /// expunge another client made meanwhile. The debt is settled by that
     /// listing, owed again while the server still answers NOMODSEQ, and no
-    /// longer once modseqs return. On the wire, not by setting state by hand.
+    /// longer once modseqs return. The reads and the catch-up run on the wire;
+    /// only the catch-up's clock (its last listing's time) and the stored
+    /// counters are set by hand.
     @Test("NOMODSEQ on a tracked folder: the bookmark stays, the folder is owed a check that applies older changes, and the debt ends once modseqs return",
           arguments: ["qresync", "condstore"])
     func noModSeqArmsTheCatchUp(_ mode: String) async throws {
@@ -1032,21 +1034,44 @@ struct IMAPCatchUpTests {
                 state.lastCompletedAt = Date().addingTimeInterval(-2 * SyncConfig.catchUpFullCheckIntervalSeconds)
                 try Self.setState(state, world)
             }
+            func listings() -> Int { Self.fetchCount(world.server) }
+            func lapses() throws -> Int { try Self.state(world)?.lapseCount ?? 0 }
+            // Counters that do not move: only the daily check can list the folder.
+            func countersStill() async throws {
+                let stamp = try #require(try Self.state(world)?.completionStamp)
+                try await world.pool.write { db in
+                    try db.execute(sql: "UPDATE folder SET lastKnownHighestModSeq = ? WHERE id = ?", arguments: [stamp, folderId])
+                }
+            }
             _ = try await readAndApply()
             let started = try await cursor()
             #expect(started != nil, "precondition: the folder is tracked")
             #expect(try await owed() == 0, "precondition: nothing owed")
+            // The new bookmark's own check runs now, so no listing below comes from it.
+            let completedBefore = try Self.state(world)?.lastCompletedAt
+            await Self.pass(world)
+            #expect(try Self.state(world)?.lastCompletedAt != completedBefore, "precondition: the bookmark's check completed")
+            #expect(try Self.state(world)?.lapsedSinceLastListing == false, "precondition: no lapse left to list")
 
             // The server stops keeping modseqs; another client reads 2 and expunges 3.
             world.server.setNoModSeq(true, for: Self.path)
             world.server.setMessages([1, 2, 4, 5].map(Self.message), in: Self.path)
             world.server.setFlags(["\\Seen"], in: Self.path, uid: 2)
+            let lapsesBefore = try lapses()
             let lost = try await readAndApply()
             #expect(isUntracked(lost), "untracked this pass, got \(lost.status)")
             #expect(try await cursor() == started, "the bookmark is kept, so no arrival is lost")
             #expect(try await owed() == 1, "the folder is owed a catch-up check")
+            #expect(try lapses() == lapsesBefore, "no lapse is marked")
             _ = try await readAndApply()
             #expect(try await owed() == 1, "owed once, however many passes answer NOMODSEQ")
+
+            // Before its daily check is due, with counters still, the owed folder is not listed.
+            try await countersStill()
+            let fetchesBefore = listings()
+            await Self.pass(world)
+            #expect(listings() == fetchesBefore, "no listing before the untracked schedule calls for one")
+            #expect(try Self.rows(world)["2"]?.isRead != true, "precondition: the older change is not yet applied")
 
             try dayPasses()
             await Self.pass(world)
@@ -1054,8 +1079,14 @@ struct IMAPCatchUpTests {
             #expect(rows["2"]?.isRead == true, "the older flag change is applied")
             #expect(rows["3"] == nil, "the older expunge is applied")
             #expect(try await owed() == 0, "the clean listing settles the debt")
+            let lapsesAgain = try lapses()
             _ = try await readAndApply()
             #expect(try await owed() == 1, "still NOMODSEQ: owed again, for the next daily check")
+            #expect(try lapses() == lapsesAgain, "owed again with no lapse marked")
+            try await countersStill()
+            let fetchesAgain = listings()
+            await Self.pass(world)
+            #expect(listings() == fetchesAgain, "owed again: still no listing before the daily check")
 
             // Modseqs return: the debt is settled by the next listing and not owed again.
             world.server.setNoModSeq(false, for: Self.path)
