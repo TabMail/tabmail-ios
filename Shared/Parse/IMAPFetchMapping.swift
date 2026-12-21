@@ -306,6 +306,14 @@ enum IMAPFetchMapping {
     ///   Content-ID, past the cap, bytes that do not decode). The body can never
     ///   show one, so the caller lists it as a file.
     /// A signed body's signature is neither.
+    ///
+    /// `downloaded` bytes are decoded with `decodedData()` (base64 or
+    /// quoted-printable) before the renderer re-encodes them as a `data:` URI;
+    /// the Content-ID loses its angle brackets and whitespace. Every part at every
+    /// depth, not `message.cids`: SwiftMail's `cids` holds only the message's own
+    /// parts, but `renderBodyWithEmbeddedHeaders` puts the HTML of each carried
+    /// `message/rfc822` into the same rendered body, and its `cid:` references
+    /// name images that live under that part.
     static func inlineImageParts(
         message: Message, maxInlineImages: Int
     ) -> (downloaded: [(part: MessagePart, contentId: String, data: Data)], unshowable: [MessagePart]) {
@@ -328,19 +336,6 @@ enum IMAPFetchMapping {
 
     static func isImage(_ part: MessagePart) -> Bool {
         part.contentType.lowercased().hasPrefix("image/")
-    }
-
-    /// The downloaded half of `inlineImageParts`: the first `maxInlineImages`
-    /// parts with a Content-ID, decoded with `decodedData()` to handle
-    /// base64/quoted-printable transfer encoding before the renderer re-encodes
-    /// as a `data:` URI. Strips angle brackets + whitespace from the Content-ID.
-    ///
-    /// Every part at every depth, not `message.cids`: SwiftMail's `cids` holds
-    /// only the message's own parts, but `renderBodyWithEmbeddedHeaders` puts the
-    /// HTML of each carried `message/rfc822` into the same rendered body, and its
-    /// `cid:` references name images that live under that part.
-    static func extractInlineImages(message: Message, maxInlineImages: Int) -> [InlineImageRef] {
-        inlineImageParts(message: message, maxInlineImages: maxInlineImages).downloaded.map(inlineImageRef)
     }
 
     /// A downloaded inline part for the render; an image carries its file, so the

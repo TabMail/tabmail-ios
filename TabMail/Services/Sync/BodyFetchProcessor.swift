@@ -323,6 +323,8 @@ enum BodyFetchProcessor {
         let item: Item
         let renderedBody: MessageBody
         let plainText: String?
+        /// The stored body lists a file: one of the provider's, or an inline image
+        /// the render listed because the body does not show it (#831).
         let hasAttachments: Bool
         /// True when the message carries a `text/calendar` (invite) part whose ICS
         /// bytes this render had to fetch on demand but couldn't get this attempt
@@ -410,7 +412,7 @@ enum BodyFetchProcessor {
                 item: item,
                 renderedBody: renderedBody,
                 plainText: plainText,
-                hasAttachments: !fullMessage.attachments.isEmpty,
+                hasAttachments: renderedBody.attachmentsJSON != nil,
                 hasUnresolvedICS: hasUnresolvedICS,
                 fetchedRfc822MessageId: fullMessage.header.rfc822MessageId
             ))
@@ -994,7 +996,7 @@ enum BodyFetchProcessor {
             item: item,
             renderedBody: renderedBody,
             plainText: plainText,
-            hasAttachments: !fullMessage.attachments.isEmpty,
+            hasAttachments: renderedBody.attachmentsJSON != nil,
             hasUnresolvedICS: hasUnresolvedICS,
             fetchedRfc822MessageId: fullMessage.header.rfc822MessageId
         ))

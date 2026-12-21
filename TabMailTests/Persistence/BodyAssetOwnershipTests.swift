@@ -159,7 +159,7 @@ struct BodyAssetOwnershipTests {
         let dir = try Self.setupTest()
         defer { Self.teardown(dir) }
 
-        // `IMAPFetchMapping.extractInlineImages` passes `part.contentType` through
+        // `IMAPFetchMapping.inlineImageRef` passes `part.contentType` through
         // unfiltered, so a `cid:`-referenced part really can carry any of these.
         let cases = [
             "text/html", "application/javascript", "text/plain", "application/pdf", "",
