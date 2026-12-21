@@ -16,7 +16,7 @@ Display and grouping only.
 
 Threading; forward split; `ThreadUtils.assignComputedThreadId`; `ThreadUtils.hasForwardPrefix`;
 `sentAsForward`; `OutboxMessage.isForward`; `ThreadUtils.findAdoptableThreadId`; nearest ancestor;
-reverse probe; lateral probe; `messageReference`; `ThreadDetection.excludeAcrossForwards`;
+reverse probe; lateral probe; `messageReference`; `ThreadDetection.excludeAcrossForwards`; `ThreadDetection.idsAcrossForwards`; forward side; #1668;
 `computedThreadId`; `ThreadGroupBuilder`; staged row; `InboxListComposer.adoptThreadId`;
 notification tap; `seedFromStagedPublish`; Outlook `conversationId`; `GraphParse.parseMessage`;
 `Fwd:`; `Fw:`; localized forward prefix; rewritten subject; first sync; older mail; UIDVALIDITY
@@ -43,7 +43,8 @@ failing that, a stored email that names it (the reverse and lateral probes, unch
    the forward, with no stored ancestor or copy of its own, joins the forward's thread through the
    forward's References (or In-Reply-To, which Thunderbird writes on a forward); a forward stored
    after a reply to it joins that reply's thread, which is the source's when the reply was stored
-   before the forward. Either way the two show together, as before #1555. This is common, not rare:
+   before the forward. Either way the two show together, as before #1555. Such a shared thread is
+   then the forward's side of the split, as in case 8 (#1668). This is common, not rare:
    an account's first sync, and every load of older mail, stores newest first, so on a newly added
    account most forwards whose source is also stored show with it.
 4. **Outlook accounts: a forward stands alone.** The Microsoft Graph sync reads no In-Reply-To or
@@ -89,10 +90,11 @@ failing that, a stored email that names it (the reverse and lateral probes, unch
    the merge stores it with the forward, and then moves (ADR-IOS-055: the reconcile corrects a staged
    guess). A staged reply to a staged forward does the same: a staged forward adopts no thread.
 8. **Forwards stored before #1555** keep the thread they were given, their source's (no migration).
-   Seen from an email of the same conversation that sits in another thread (a reply stored before
-   its parent on IMAP and kept apart, see IOS-THREAD-001), such a forward still reads as a forward in
-   another thread, so its whole thread, the source included, is left out of that email's
-   conversation view.
+   That shared thread is the forward's side of the split (`ThreadDetection.idsAcrossForwards`,
+   #1668). Seen from an email of the same conversation that sits in another thread (a reply stored
+   before its parent on IMAP and kept apart, see IOS-THREAD-001), its whole thread, the source
+   included, is left out of that email's conversation view; seen from the shared thread, the
+   conversation's emails in other threads are left out.
 9. **A forward the related-emails search does not return** (in Trash or Junk, which the search
    leaves out, or past its 100-email cap, `SyncConfig.threadQueryLimit`) leaves nothing out, so the
    replies to it show in the source's conversation view.
