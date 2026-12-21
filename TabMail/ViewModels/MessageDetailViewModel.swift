@@ -562,6 +562,15 @@ final class MessageDetailViewModel {
     /// members and copies, summaries) run for the replacement's thread.
     private func refuseOpen() {
         openRefused = true
+        showGone()
+    }
+
+    /// Show the opened email as gone, the app's "Message Not Found" state (tabmail-ios #1020):
+    /// a re-read found no row for it (deleted on the server, or moved before the move's new
+    /// address reached this view). Clears the header, body and thread and ends the body poll.
+    /// Unlike `refuseOpen` it sets no latch: a move posted later opens the email again at its
+    /// new address (`applyPointerMoves`), and Retry or pull-to-refresh reads it again.
+    private func showGone() {
         threadLoadGeneration += 1
         bodyPollTask?.cancel()
         message = nil
@@ -1092,8 +1101,14 @@ final class MessageDetailViewModel {
         }
         pendingRefreshIds = moves.following(headers: pendingRefreshIds)
         if let opened {
-            Task { @MainActor [weak self] in
-                await self?.applyRefresh(for: opened.newHeaderId)
+            if messageNotFound && !openRefused {
+                // The opened email was shown gone because it moved before this mapping
+                // arrived (#1020): open it again at its new address, as Retry does.
+                Task { @MainActor [weak self] in await self?.retryLoad() }
+            } else {
+                Task { @MainActor [weak self] in
+                    await self?.applyRefresh(for: opened.newHeaderId)
+                }
             }
         }
         loadThreadMessagesAsync()
@@ -1749,14 +1764,17 @@ final class MessageDetailViewModel {
                     // Reads and writes in one display turn (#992), so a refresh that
                     // read newer data publishes after this, never before it.
                     let published = await self.inDisplayTurn { () -> Bool in
-                        let (freshBody, freshHeader) = await self.readUntilSettled { () -> (MessageBody?, MessageHeader?) in
-                            let body = try? await self.dbPool.pool.read({ db in try MessageBody.fetchOne(db, key: rid) })
-                            let header = try? await self.dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
+                        let reread = try? await self.readUntilSettled { () async throws -> (MessageBody?, MessageHeader?) in
+                            let body = try await self.dbPool.pool.read({ db in try MessageBody.fetchOne(db, key: rid) })
+                            let header = try await self.dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
                             #if DEBUG
                             await self._displayReadHook?(.pollReread)
                             #endif
                             return (body, header)
                         }
+                        // A failed read keeps what is on screen and the poll goes on (#1020).
+                        guard let reread else { return false }
+                        let (freshBody, freshHeader) = reread
                         guard !self.isRefetchingBody, !self.openRefused, let freshBody else { return false }
                         if let freshHeader, !self.rereadAdmits(freshHeader) {
                             self.refuseOpen()
@@ -1770,7 +1788,9 @@ final class MessageDetailViewModel {
                             self.applyOverlay(to: &refreshed)
                             self.message = refreshed
                         } else {
-                            self.message = nil
+                            // The email has no row any more: show it gone, not an empty screen (#1020).
+                            self.showGone()
+                            return true
                         }
                         self.loadThreadMessagesAsync()
                         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Body fetched via poll for \(rid.prefix(40))") }
@@ -2273,12 +2293,18 @@ final class MessageDetailViewModel {
         // Read and published in one display turn (#992).
         await inDisplayTurn {
             let postFetchId = resolvedId
-            let postFetchHeader = await readUntilSettled { () -> MessageHeader? in
-                let header = try? await dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: postFetchId) })
-                #if DEBUG
-                await _displayReadHook?(.openReread)
-                #endif
-                return header
+            let postFetchHeader: MessageHeader?
+            do {
+                postFetchHeader = try await readUntilSettled { () async throws -> MessageHeader? in
+                    let header = try await dbPool.pool.read({ db in try MessageHeader.fetchOne(db, key: postFetchId) })
+                    #if DEBUG
+                    await _displayReadHook?(.openReread)
+                    #endif
+                    return header
+                }
+            } catch {
+                // A failed read keeps what is on screen (#1020).
+                return
             }
             guard !openRefused else { return }
             if let postFetchHeader, !rereadAdmits(postFetchHeader) {
@@ -2289,11 +2315,18 @@ final class MessageDetailViewModel {
                 applyOverlay(to: &refreshed)
                 message = refreshed
             } else {
-                message = nil
+                // The email has no row any more: show it gone, not an empty screen (#1020).
+                showGone()
+                return
             }
-            messageBody = try? await dbPool.pool.read { db in try MessageBody.fetchOne(db, key: postFetchId) }
+            do {
+                messageBody = try await dbPool.pool.read { db in try MessageBody.fetchOne(db, key: postFetchId) }
+            } catch {
+                // A failed read keeps the body on screen (#1020).
+            }
         }
-        guard !openRefused else { return }
+        // Shown gone (#1020) or refused: nothing to poll for.
+        guard !openRefused, !messageNotFound else { return }
         // No thread read here: the open read the thread at once (above), and the body fetch writes no
         // other email and none of the thread's keys (ios#1757). New replies come in through sync's
         // merge refresh (`refreshAfterMergeCommit`).
@@ -2362,17 +2395,27 @@ final class MessageDetailViewModel {
 
         // Refetch message (with fallback), read and published in one display turn (#992)
         let resolved: MessageHeader? = await inDisplayTurn {
-            let read = await readUntilSettled { () -> MessageHeader? in
-                var msg = try? await dbPool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
-                if msg == nil {
-                    msg = await resolveMessageAsync(compositeId: messageId)
+            let read: MessageHeader?
+            do {
+                read = try await readUntilSettled { () async throws -> MessageHeader? in
+                    var msg = try await dbPool.read({ db in try MessageHeader.fetchOne(db, key: rid) })
+                    if msg == nil {
+                        msg = await resolveMessageAsync(compositeId: messageId)
+                    }
+                    #if DEBUG
+                    await _displayReadHook?(.refetchResolve)
+                    #endif
+                    return msg
                 }
-                #if DEBUG
-                await _displayReadHook?(.refetchResolve)
-                #endif
-                return msg
+            } catch {
+                // A failed read keeps what is on screen (#1020).
+                return nil
             }
-            guard var msg = read else { return nil }
+            guard var msg = read else {
+                // The email has no row any more: show it gone, not the email it was (#1020).
+                showGone()
+                return nil
+            }
             guard rereadAdmits(msg) else {
                 refuseOpen()
                 return nil
@@ -2383,8 +2426,8 @@ final class MessageDetailViewModel {
         }
         guard !openRefused else { return }
         guard let msg = resolved else {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Refetch] Message not found after resolve") }
-            messageNotFound = true
+            // Shown gone in the turn above, or the read failed and the screen stays as it was.
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Refetch] No message after resolve (gone=\(messageNotFound))") }
             return
         }
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Refetch] Resolved message: id=\(msg.id.prefix(40)) folderPath=\(msg.folderPath) messageId=\(msg.messageId.prefix(30))") }
