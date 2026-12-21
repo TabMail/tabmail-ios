@@ -2967,9 +2967,11 @@ final class MessageDetailViewModel {
     }
 
     /// The roles of the folders `folderIds` name, in one read on a reader, off the main thread: a
-    /// folder with no Folder row has none. Nil when the read fails.
+    /// folder with no Folder row has none. Nil when the read fails. GRDB's own read, never the
+    /// prioritized one, which first waits for a pending staging merge (seconds on a notification
+    /// tap, see `loadBody`): the merge writes no Folder row, and the controls would wait greyed.
     private func lookupFolderRoles(_ folderIds: Set<String>) async -> [String: FolderRole]? {
-        try? await dbPool.read { db in
+        try? await dbPool.pool.read { db in
             Dictionary(try Folder.fetchAll(db, keys: Array(folderIds)).map { ($0.id, $0.role) }) { first, _ in first }
         }
     }

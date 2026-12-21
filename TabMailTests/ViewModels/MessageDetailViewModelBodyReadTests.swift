@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import Observation
 import Synchronization
 import Testing
 @testable import TabMail
@@ -129,9 +130,13 @@ struct MessageDetailViewModelBodyReadTests {
         defer { env.finish() }
         let stored = try insertRow(env, id: "1", folderPath: "INBOX", body: "<p>Stored plans</p>")
         let missing = try insertRow(env, id: "2", folderPath: "INBOX")
-        let vm = MessageDetailViewModel(messageId: stored.id, dbPool: env.pool, fetchBodyOverride: { _ in })
+        let fetched = Mutex<[String]>([])
+        let vm = MessageDetailViewModel(messageId: stored.id, dbPool: env.pool, fetchBodyOverride: { row in
+            fetched.withLock { $0.append(row.id) }
+        })
         #expect(vm.threadBodies.isEmpty, "control: no card expanded yet")
         for row in [stored, missing] { await vm.loadThreadMessageBody(row) }
+        #expect(fetched.withLock { $0 }.isEmpty, "a card whose body is cached fetches nothing")
         #expect(vm.threadBodies[stored.id]?.htmlContent == "<p>Stored plans</p>")
         #expect(vm.threadBodies[missing.id] == nil)
         // What the card reads on every body evaluation runs no statement.
@@ -160,5 +165,53 @@ struct MessageDetailViewModelBodyReadTests {
         #expect(fetched.withLock { $0 } == [evicted.id, unfetchable.id], "control: both cards fetched, as neither body was stored")
         #expect(vm.threadBodies[evicted.id]?.htmlContent == "<p>Fetched plans</p>", "the card shows the body its fetch stored")
         #expect(vm.threadBodies[unfetchable.id] == nil, "a fetch that stored nothing leaves the card with no body")
+    }
+
+    @Test("The screen redraws when the roles read lands, and not before")
+    func rolesReadRedraws() async throws {
+        let env = try makeEnv()
+        defer { env.finish() }
+        let inbox = try insertRow(env, id: "1", folderPath: "INBOX")
+        let vm = MessageDetailViewModel(messageId: inbox.id, dbPool: env.pool, fetchBodyOverride: { _ in })
+        let changed = Mutex(false)
+        withObservationTracking {
+            _ = vm.folderMoveIsForbidden(inbox)
+            _ = vm.chatHasInboxCopy
+        } onChange: { changed.withLock { $0 = true } }
+        #expect(!changed.withLock { $0 }, "control: nothing changed before the rows are shown")
+        vm._testSeedMessage(inbox)
+        await vm.folderRolesRead?.value
+        #expect(changed.withLock { $0 }, "a body that asked before the read is drawn again when it lands")
+        #expect(!vm.folderMoveIsForbidden(inbox) && vm.chatHasInboxCopy)
+    }
+
+    private static func source(_ path: String) throws -> String {
+        var root = URL(fileURLWithPath: #filePath)
+        while !FileManager.default.fileExists(atPath: root.appendingPathComponent("project.yml").path) {
+            let parent = root.deletingLastPathComponent()
+            guard parent != root else { throw CocoaError(.fileNoSuchFile) }
+            root = parent
+        }
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    @Test("A thread card shows, lists the attachments of and loads the body its expansion stored; the roles are read without waiting for a staging merge")
+    func wiring() throws {
+        let card = try Self.source("TabMail/Views/Message/MessageCardView.swift")
+        #expect(card.contains("if let body = viewModel.threadBodies[message.id] {"), "the card shows the kept body")
+        #expect(card.contains("if let body = viewModel.threadBodies[message.id], !body.attachments.isEmpty {"),
+                "the card lists the kept body's attachments")
+        #expect(card.contains("if !isFocused && viewModel.threadBodies[message.id] == nil && !loadingBody {"),
+                "expanding a card with no kept body loads it")
+        #expect(!card.contains("bodyFor("), "no card reads the store while it draws")
+        let model = try Self.source("TabMail/ViewModels/MessageDetailViewModel.swift")
+        guard let start = model.range(of: "private func lookupFolderRoles("),
+              let end = model.range(of: "\n    }\n", range: start.upperBound..<model.endIndex) else {
+            Issue.record("control: lookupFolderRoles is found")
+            return
+        }
+        let reader = String(model[start.lowerBound..<end.upperBound])
+        #expect(reader.contains("try? await dbPool.pool.read { db in"),
+                "GRDB's own read: never the prioritized read that waits for a pending staging merge")
     }
 }
