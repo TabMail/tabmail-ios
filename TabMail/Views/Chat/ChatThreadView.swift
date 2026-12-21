@@ -153,7 +153,8 @@ struct ChatThreadView: View {
     @Namespace private var sentMorph
     @State private var agentCompose: AgentToolRouter.ComposeRequest?
     /// A compose card opened for the field's last request, so the agent's closing words open
-    /// no sheet.
+    /// no sheet. Cleared by the next field Send and by every new turn (`onTurnStart`), never by a
+    /// resume of the card's own turn (ios#1253).
     @State private var fieldComposeOpened = false
     /// The chat's sends as bubbles (`ChatSendBubbles`): its replies in the outbox, read from the
     /// database, each kept, "Sent", from its filing until the chat shows its email.
@@ -1552,6 +1553,8 @@ struct ChatThreadView: View {
                 isInputFocused: $chatInputFocused,
                 isWorking: $chatWorking,
                 onAgentReply: { _ in agentAnswered() },
+                // A card the field asked for keeps only its own turn's answer down (ios#1253).
+                onTurnStart: { fieldComposeOpened = false },
                 replyField: ChatReplyField(
                     alternativeTap: alternativeTap,
                     dictationChanged: { fieldDictating = $0 },

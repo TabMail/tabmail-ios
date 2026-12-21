@@ -1896,6 +1896,16 @@ struct ChatReplyFieldTests {
                 "a new email's bound account is looked up as the card is taken, before anything is set")
         #expect(open.hasSuffix(" agentCompose = req }"))
         #expect(Self.count("private func agentAnswered() { guard !fieldComposeOpened else { return }", in: chat) == 1)
+        // The card keeps down only its own turn's answer: every new turn clears it (ios#1253), in
+        // the thread's chat and in a new email's.
+        let chatCode = try Self.code("TabMail/Views/Chat/ChatThreadView.swift")
+        #expect(Self.count("onAgentReply: { _ in agentAnswered() }, onTurnStart: { fieldComposeOpened = false },", in: chatCode) == 1)
+        let newEmailChat = try Self.code("TabMail/Views/Chat/ChatNewThreadView.swift")
+        #expect(Self.count("onAgentReply: { _ in agentAnswered() }, onTurnStart: { cardOpened = false },", in: newEmailChat) == 1)
+        let pill = try Self.code("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
+        #expect(Self.count("onTurnStart?()", in: pill) == 1, "one new-turn point: the send, never a resume")
+        let resume = try Self.body(of: "private func resumeAgentChat() {", in: pill)
+        #expect(!resume.contains("onTurnStart"), "a resume continues its turn: the card it opened still keeps its answer down")
         #expect(Self.count("fieldComposeOpened = true", in: chat) == 0)
         #expect(Self.count("if replyTo != nil { replyTarget = .replyAll }", in: chat) == 1, "a sent reply clears it")
         #expect(Self.count("sender: shown, accounts: navigationStore.accounts) { target, picked in replyTarget = target", in: chat) == 1,

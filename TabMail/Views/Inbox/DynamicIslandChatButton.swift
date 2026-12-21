@@ -60,6 +60,9 @@ struct DynamicIslandChat: View {
     /// scripted edit, which put back text no answer stands behind.
     var onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?, PrivacyEncodedText?) async -> Void)?
     var onAgentReply: ((String) -> Void)?
+    /// A new turn starts from a message (`sendAgentChat`: the panel's Send, Re-send, Rewind, Retry),
+    /// never a resume of a turn cut off in transit: the host's per-turn state starts over (ios#1253).
+    var onTurnStart: (() -> Void)?
     /// The chat view's reply field (`ChatReplyField`): collapsed, this pill is [mic] [field] [Send]
     /// on the thread's newest email instead of the Chat capsule.
     let replyField: ChatReplyField?
@@ -367,6 +370,7 @@ struct DynamicIslandChat: View {
         isWorking: Binding<Bool> = .constant(false),
         onDraftUpdate: ((String?, String?, RecipientDelta?, RecipientDelta?, RecipientDelta?, String?, String?, PrivacyEncodedText?) async -> Void)? = nil,
         onAgentReply: ((String) -> Void)? = nil,
+        onTurnStart: (() -> Void)? = nil,
         replyField: ChatReplyField? = nil,
         onFieldSend: ((String) -> Void)? = nil,
         onFieldWritten: (@MainActor @Sendable () async -> Void)? = nil,
@@ -399,6 +403,7 @@ struct DynamicIslandChat: View {
         self._isWorking = isWorking
         self.onDraftUpdate = onDraftUpdate
         self.onAgentReply = onAgentReply
+        self.onTurnStart = onTurnStart
         self.replyField = replyField
         self.onFieldSend = onFieldSend
         self.onFieldWritten = onFieldWritten
@@ -2872,6 +2877,7 @@ struct DynamicIslandChat: View {
         // A turn in the panel starts unmarked (ios#1746): only its own answer, if it comes with the
         // panel closed, marks it.
         turnEndStartsNothing = false
+        onTurnStart?()
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
