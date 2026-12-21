@@ -78,7 +78,7 @@ struct BYOKRejectedKeyAndRateLimitTests {
 
     /// Runs `body` as an AI queue job does: the only requests held (`AIRequestLimits.queueJob`).
     private func asQueueJob<T>(_ body: () async throws -> T) async rethrows -> T {
-        try await AIRequestLimits.$queueJob.withValue(true, operation: body)
+        try await AIRequestLimits.$queueJob.withValue(true) { try await body() }
     }
 
     // MARK: - A rejected key
@@ -469,7 +469,7 @@ struct BYOKRejectedKeyAndRateLimitTests {
 
     @Test("under a lasting rate limit a backlog larger than the slots sends no more than the slots in one window")
     func aBacklogUnderALastingRateLimitWaitsPerWindow() async throws {
-        try await asQueueJob {
+        await asQueueJob {
             let http = FakeHTTP.Scenario()
             defer { http.close() }
             let arrivals = Arrivals()
