@@ -706,18 +706,29 @@ struct IMAPChangeReaderTests {
         }
     }
 
-    /// #989: the confirming SEARCH of the re-read list is optional; an answer the
-    /// app refuses (matches reported but not listed, or UIDs it was not asked
-    /// about) proves nothing about those UIDs. They wait on the re-read list, and
+    /// #989: the confirming SEARCH of the re-read list is optional; an answer
+    /// refused (matches reported but not listed, UIDs it was not asked about, or
+    /// no answer at all) proves nothing about those UIDs. They wait on the re-read list, and
     /// the rest of the folder's read stands: here a flag changed elsewhere.
+    /// The answer under test for the re-read's confirming SEARCH: an ESEARCH that
+    /// reports a match without listing it (SwiftMail refuses it), one that names
+    /// UIDs outside the request (the app refuses it), or an OK with no answer.
+    static func answerConfirmingSearch(_ w: World, _ answer: String) {
+        if answer == "no result" {
+            w.server.answerNextUIDSearchWithNoResult(in: inboxPath)
+        } else {
+            w.server.answerNextUIDSearch(in: inboxPath, esearchData: answer)
+        }
+    }
+
     @Test("Recheck: a refused confirming SEARCH answer leaves its UIDs on the re-read list, and the tracked folder's other changes still come in",
-          arguments: ["COUNT 1", "ALL 1:50000000"])
+          arguments: ["COUNT 1", "ALL 1:50000000", "no result"])
     func refusedConfirmingAnswerKeepsTheTrackedRead(_ answer: String) async throws {
         try await Self.withWorld(inbox: [1, 2, 3]) { w in
             let cursor = try await Self.baseline(w)
             w.server.setFlags(["\\Seen"], in: Self.inboxPath, uid: 1)
             w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
-            w.server.answerNextUIDSearch(in: Self.inboxPath, esearchData: answer)
+            Self.answerConfirmingSearch(w, answer)
             let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]]))
             #expect(w.server.compactUIDSearchAnswersServed() == 1, "setup: the confirming SEARCH got the answer under test")
             #expect(Self.isTracked(changes.status), "the folder's read stands: \(changes.status)")
@@ -728,12 +739,12 @@ struct IMAPChangeReaderTests {
     }
 
     @Test("Recheck: on an untracked folder a refused confirming SEARCH answer leaves its UIDs on the re-read list; the folder is untracked, not failed",
-          arguments: ["COUNT 1", "ALL 1:50000000"])
+          arguments: ["COUNT 1", "ALL 1:50000000", "no result"])
     func refusedConfirmingAnswerOnUntrackedFolder(_ answer: String) async throws {
         try await Self.withWorld(inbox: [1, 2, 3]) { w in
             w.server.setNoModSeq(true, for: Self.inboxPath)
             w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
-            w.server.answerNextUIDSearch(in: Self.inboxPath, esearchData: answer)
+            Self.answerConfirmingSearch(w, answer)
             let changes = try await Self.inbox(w, Self.read(w, recheck: [w.inboxId: ["3"]]))
             #expect(w.server.compactUIDSearchAnswersServed() == 1, "setup: the confirming SEARCH got the answer under test")
             var isUntracked = false
