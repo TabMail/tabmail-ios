@@ -56,7 +56,7 @@ enum ThreadDetection {
     /// `messages` is that thread. `linkedIds` are the ids the reference search reached: `msg` and every email,
     /// copies included, linked to it through the five signals above, before the native
     /// `threadId` members and the rows of its `computedThreadId` are added, less the emails across
-    /// a forward (`threadsAcrossForwards`).
+    /// a forward (`idsAcrossForwards`).
     /// The links are direction-agnostic, so the search reaches this same set from any of its ids: a
     /// lookup started at one of them, with the same `threadId`, reaches the same linked emails (the
     /// rows its `computedThreadId` adds can differ, when a linked email sits in another local
@@ -200,9 +200,8 @@ enum ThreadDetection {
         // A forward's thread and its source's stay apart (ADR-IOS-043, forward split): the emails
         // across a forward leave the shown emails, their copies and the reached ids alike, so the
         // chat neither shows nor acts on them, and its walk looks their threads up on their own.
-        let acrossForwards = threadsAcrossForwards(collected, of: msg)
-        let kept = collected.filter { !acrossForwards.contains($0.computedThreadId) }
-        let leftOut = Set(collected.filter { acrossForwards.contains($0.computedThreadId) }.map(\.id))
+        let leftOut = idsAcrossForwards(collected, of: msg)
+        let kept = collected.filter { !leftOut.contains($0.id) }
 
         // Deduplicate cross-folder copies, sort by date. The whole thread, however long: the chat
         // shows every email of it, all the way back (ADR-IOS-114).
@@ -212,41 +211,41 @@ enum ThreadDetection {
         return (deduped.sorted { $0.date > $1.date }, copies.sorted { $0.date > $1.date }, linkedIds.subtracting(leftOut))
     }
 
-    /// The `computedThreadId`s of `results` across a forward from `msg`, which `related` leaves out.
+    /// The ids of `results` across a forward from `msg`, which `related` leaves out.
     ///
     /// A forward shares References with the thread it came from (and on Gmail its
-    /// thread id), so the search above reaches across it both ways. Its own thread
-    /// (`ThreadUtils.assignComputedThreadId`: the forward, its copies and replies)
-    /// is told apart by `computedThreadId`:
-    /// - a forward in another thread than `msg`'s: that thread is left out;
-    /// - a forward in `msg`'s thread (`msg` is it, or is a reply to it): the
-    ///   threads of the emails it forwards are left out.
-    /// A forward stored before the split shares its source's thread and shows with
-    /// it; seen from another thread of the conversation it is a forward elsewhere and
-    /// its whole thread is left out (IOS-THREAD-002). An email not stored yet (opened
-    /// from its notification before the merge) has no thread, so nothing is left out.
-    static func threadsAcrossForwards(_ results: [MessageHeader], of msg: MessageHeader) -> Set<String> {
-        let own = msg.computedThreadId
-        guard !own.isEmpty else { return [] }
-        let all = [msg] + results
-        var threadByMessageId: [String: String] = [:]
-        for header in all {
-            if let rfc = header.rfc822MessageId, !rfc.isEmpty, threadByMessageId[rfc] == nil {
-                threadByMessageId[rfc] = header.computedThreadId
-            }
+    /// thread id), so the search above reaches across it both ways. The rows it found
+    /// are split into the sides of each forward: a forward's side is its own thread
+    /// (`computedThreadId`, `ThreadUtils.assignComputedThreadId`: the forward, its copies and
+    /// replies), its other copies (its Message-ID), and every email that names it in
+    /// In-Reply-To or References, whatever thread that email was stored under. An email's
+    /// place is the set of sides it is on, and `msg` keeps exactly the emails whose place is
+    /// its own. So the boundary holds the same from either side even when the emails of one
+    /// side carry several thread ids (a reply stored before its parent, #1668), and a forward
+    /// of a forward, on its source forward's side and on its own, stands apart from both.
+    /// A forward stored before the split shares its source's thread, so that thread is its
+    /// side: seen from it, the conversation's emails in other threads are left out, and seen
+    /// from them, that whole thread is (IOS-THREAD-002). An email with no thread (not stored
+    /// yet) always stays, and one opened with no thread leaves nothing out.
+    static func idsAcrossForwards(_ results: [MessageHeader], of msg: MessageHeader) -> Set<String> {
+        guard !msg.computedThreadId.isEmpty else { return [] }
+        let forwards = ([msg] + results).filter {
+            ThreadUtils.hasForwardPrefix($0.subject) && !$0.computedThreadId.isEmpty
         }
-        var excluded = Set<String>()
-        for forward in all where ThreadUtils.hasForwardPrefix(forward.subject) && !forward.computedThreadId.isEmpty {
-            if forward.computedThreadId != own {
-                excluded.insert(forward.computedThreadId)
-            } else {
-                let sources = (forward.inReplyTo.map { [$0] } ?? []) + forward.references
-                for source in sources {
-                    if let thread = threadByMessageId[source], !thread.isEmpty, thread != own { excluded.insert(thread) }
-                }
+        guard !forwards.isEmpty else { return [] }
+        func place(_ header: MessageHeader) -> Set<String> {
+            let named = Set((header.inReplyTo.map { [$0] } ?? []) + header.references)
+            var sides = Set<String>()
+            for forward in forwards {
+                let rfc = forward.rfc822MessageId ?? ""
+                let onSide = header.computedThreadId == forward.computedThreadId
+                    || (!rfc.isEmpty && (header.rfc822MessageId == rfc || named.contains(rfc)))
+                if onSide { sides.insert(rfc.isEmpty ? forward.id : rfc) }
             }
+            return sides
         }
-        return excluded
+        let own = place(msg)
+        return Set(results.filter { !$0.computedThreadId.isEmpty && place($0) != own }.map(\.id))
     }
 
     /// Filter out copies of the same email that exist in different folders.
