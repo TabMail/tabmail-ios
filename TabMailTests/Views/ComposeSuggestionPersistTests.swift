@@ -863,9 +863,9 @@ struct ComposeSuggestionPersistTests {
         #expect(reader.contains("ComposeEditContext.relatedBodyText(of: reply, db: db)"), "the identity-checked body read")
         // ios#1661: every setting the request sends is taken as it starts, as an argument of the one
         // call, before the body read can suspend; nothing after that read reads a setting again.
-        let call = try #require(reader.range(of: "let context = await ComposeEditContext.requestContext("))
+        let contextCall = try #require(reader.range(of: "let context = await ComposeEditContext.requestContext("))
         let bodyRead = try #require(reader.range(of: ") { reply in\n"))
-        let arguments = reader[call.upperBound..<bodyRead.lowerBound]
+        let arguments = reader[contextCall.upperBound..<bodyRead.lowerBound]
         for setting in ["recipients: recipients,", "account: resolvedAccount,", "PromptStore.shared.compositionMarkdown()",
                         "PromptStore.shared.kbText()", "isForward: isForward"] {
             #expect(arguments.contains(setting), "taken as the request starts: \(setting)")
@@ -874,7 +874,7 @@ struct ComposeSuggestionPersistTests {
         for setting in ["PromptStore", "resolvedAccount", "recipients", "isForward", "buildComposeEditContext"] {
             #expect(!afterCall.contains(setting), "read again after the body read: \(setting)")
         }
-        #expect(!reader[..<call.lowerBound].contains("await"), "nothing suspends before the settings are taken")
+        #expect(!reader[..<contextCall.lowerBound].contains("await"), "nothing suspends before the settings are taken")
         let source = try #require(Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift"))
         let send = try functionBody("private func sendComposeEdit(", before: "private func finishAutoSave(", in: source)
         let capture = try #require(send.range(of: "let contextSource = composeEditContext\n"))
