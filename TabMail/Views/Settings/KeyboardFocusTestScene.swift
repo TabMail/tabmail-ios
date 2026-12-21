@@ -249,7 +249,7 @@ struct KeyboardFocusTestScene: View {
             try ChatTurn(id: "\(forkSessionId)-agent", timestamp: now - 59_000, role: "assistant", content: answer,
                          userMessage: nil, type: "normal", chars: answer.count, renderedContent: nil,
                          sessionId: forkSessionId, remindersSnapshot: nil, emailContextJSON: nil,
-                         thinkingContent: nil).insert(db)
+                         thinkingContent: nil, privacyValues: ChatTurn.storedValues(.empty)).insert(db)
         }
     }
 }

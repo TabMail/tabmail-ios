@@ -61,7 +61,7 @@ struct PromptWriterInterruptionTests {
         ["user", "assistant", "user", "assistant", "user", "assistant"].map { role in
             ChatTurn(id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000, role: role, content: "text",
                      userMessage: role == "user" ? "text" : nil, type: "normal", chars: 4, renderedContent: nil, sessionId: nil,
-                     remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil)
+                     remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: role == "user" ? nil : "[]")
         }
     }
 

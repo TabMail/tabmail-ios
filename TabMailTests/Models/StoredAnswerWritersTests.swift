@@ -59,12 +59,12 @@ struct StoredAnswerWritersTests {
         #expect(shown == "Your code is 482913.")
     }
 
-    @Test("A chat answer to a request that hid nothing is stored and shown as it came, with no entries")
+    @Test("A chat answer to a request that hid nothing is stored and shown as it came, with an empty entry list")
     func plainChatAnswerTurn() async throws {
         let response = ChatResponse(text: "Nothing hidden.", thinking: nil)
         let (turn, shown) = await DynamicIslandChat.answerTurn(response, replyText: response.text, sessionId: "s1")
         #expect(turn.content == "Nothing hidden.")
-        #expect(turn.privacyValues == nil)
+        #expect(turn.privacyValues == "[]", "nil would drop the answer from every later request")
         #expect(shown == "Nothing hidden.")
     }
 
@@ -82,6 +82,91 @@ struct StoredAnswerWritersTests {
         guard messages.count == 2 else { Issue.record("expected 2 messages, got \(messages.count)"); return }
         #expect(messages[0].contentValues == nil)
         #expect(messages[1].contentValues == PrivacyValues([Self.code]))
+    }
+
+    /// An answer with `values` as its stored entries.
+    private static func answer(_ values: String?, thinking: String? = nil, type: String = "normal") -> ChatTurn {
+        ChatTurn(
+            id: "a", timestamp: 2, role: "assistant", content: "Your code is 482913.", userMessage: nil,
+            type: type, chars: 20, renderedContent: nil, sessionId: "s1", remindersSnapshot: nil,
+            emailContextJSON: nil, thinkingContent: thinking, privacyValues: values)
+    }
+
+    private static let question = ChatTurn(
+        id: "q", timestamp: 1, role: "user", content: "chat_converse", userMessage: "What was my code?",
+        type: "normal", chars: 17, renderedContent: nil, sessionId: "s1", remindersSnapshot: nil,
+        emailContextJSON: nil, thinkingContent: nil)
+
+    @Test("An answer stored before entries were kept is not resent, nor its reasoning; the user's words are")
+    func answerWithoutEntriesIsNotResent() async {
+        let messages = await ChatStore.shared.turnsToMessages([Self.question, Self.answer(nil, thinking: "The code is 482913")])
+        #expect(messages.map(\.role) == ["user"])
+    }
+
+    @Test("An answer stored with an empty entry list is resent, with its reasoning")
+    func answerWithEmptyEntriesIsResent() async throws {
+        let messages = await ChatStore.shared.turnsToMessages([Self.question, Self.answer("[]", thinking: "I looked it up")])
+        #expect(messages.map(\.role) == ["user", "assistant"])
+        let sent = try #require(messages.last)
+        #expect(sent.content == "Your code is 482913.")
+        #expect(sent.vars["thinking"] == .string("I looked it up"))
+        #expect(sent.contentValues == .empty)
+    }
+
+    @Test("The KB refine leaves out an answer stored before entries were kept, also after its snapshot was queued; one with an empty list goes")
+    func refineLeavesOutAnswersWithoutEntries() throws {
+        for (values, isSent) in [(nil, false), ("[]", true)] as [(String?, Bool)] {
+            let turns = [Self.question, Self.answer(values)]
+            let row = try PendingAIRefinement.make(
+                KBRefineSnapshot(sessionId: "s1", enqueuedAt: 0, turns: turns.map(KBRefineSnapshot.Turn.from)), now: 0)
+            for (form, input) in [("live", turns), ("queued", try row.decodeKBRefine().toChatTurns())] {
+                let text = KBRefinementService.buildChatHistory(from: input).text
+                #expect(text.contains("[USER]: What was my code?"), "\(form)")
+                #expect(text.contains("482913") == isSent, "\(form), entries \(values ?? "nil")")
+            }
+        }
+    }
+
+    @Test("A turn moved to another session keeps whether it has an entry list")
+    func movedTurnKeepsTheEntryList() {
+        let turn = Self.answer("[]").inSession("s2")
+        #expect(turn.privacyValues == "[]")
+        #expect(Self.answer(nil).inSession("s2").privacyValues == nil)
+    }
+
+    /// Every place in the app that builds a chat turn, read from the source: an answer stored without
+    /// `ChatTurn.storedValues` would be nil when nothing was hidden, and would vanish from every later request.
+    @Test("Every writer of an assistant turn stores its entry list, and every copy of a turn passes it on")
+    func everyAnswerWriterStoresItsEntryList() throws {
+        let app = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("TabMail")
+        let walk = try #require(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
+        let call = try NSRegularExpression(pattern: #"(?<![A-Za-z.])Chat(?:History)?Turn\("#)
+        var writers = 0, copies = 0
+        for case let url as URL in walk where url.pathExtension == "swift" {
+            let source = try String(contentsOf: url, encoding: .utf8)
+            for match in call.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
+                guard let open = Range(match.range, in: source) else { continue }
+                var depth = 1
+                let arguments = source[open.upperBound...].prefix { character in
+                    if character == "(" { depth += 1 } else if character == ")" { depth -= 1 }
+                    return depth > 0
+                }
+                if arguments.contains(#"role: "user""#) { continue }
+                if arguments.contains(#"role: "assistant""#) {
+                    writers += 1
+                    #expect(arguments.contains("privacyValues: ChatTurn.storedValues("), "\(url.lastPathComponent): \(arguments)")
+                } else {
+                    copies += 1
+                    #expect(arguments.contains("privacyValues: "), "\(url.lastPathComponent): \(arguments)")
+                }
+            }
+        }
+        // The chat's answer, the inline edit's answer and the focus test scene; the session move, the history copy
+        // and the queued refine. A new one is counted here once it is checked.
+        #expect(writers == 3)
+        #expect(copies == 3)
     }
 
     @Test("After the chat's filter context renews, an earlier answer's value hidden only on a cue stays hidden in what the chat resends",

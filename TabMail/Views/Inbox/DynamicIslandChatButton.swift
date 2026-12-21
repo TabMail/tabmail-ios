@@ -2255,7 +2255,7 @@ struct DynamicIslandChat: View {
                     remindersSnapshot: nil,
                     emailContextJSON: nil,
                     thinkingContent: nil,
-                    privacyValues: result.stored?.values.json
+                    privacyValues: ChatTurn.storedValues(result.stored?.values ?? .empty)
                 )
                 await session.appendTurn(assistantTurn, admission: admission)
                 sessionTurns.append(assistantTurn)
@@ -3136,7 +3136,7 @@ struct DynamicIslandChat: View {
             remindersSnapshot: nil,
             emailContextJSON: nil,
             thinkingContent: response?.thinking,
-            privacyValues: values.json
+            privacyValues: ChatTurn.storedValues(values)
         )
         return (turn, PrivacyStoredText.decode(rendered, values: values))
     }
