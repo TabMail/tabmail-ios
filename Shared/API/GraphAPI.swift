@@ -370,8 +370,11 @@ enum GraphAPI {
         }
         let (rawHtml, rawText) = GraphParse.extractBody(from: json)
         let listed = try await attachmentList(http: http, encodedMessageId: encodedId)
-        let attachments = GraphParse.extractAttachmentRefs(from: listed)
         let inlineImages = await fetchInlineImages(http: http, messageId: id, listed: listed, html: rawHtml)
+        // A fetched inline image is the render's to show or list (#550), as in
+        // `ExchangeProvider.readMessage`; every other attachment is listed here.
+        let toRender = Set(inlineImages.compactMap { $0.file?.section })
+        let attachments = GraphParse.extractAttachmentRefs(from: listed).filter { !toRender.contains($0.section) }
         let ingredients = RawBodyIngredients(
             rawHTML: rawHtml, rawText: rawText,
             attachments: attachments, inlineImages: inlineImages,
@@ -438,7 +441,8 @@ enum GraphAPI {
     /// The listed inline images (`isInline`, `image/*`), each fetched once by id
     /// when the HTML body has a `cid:` reference (case-insensitive), until
     /// `BodyRenderer.maxInlineImages` are resolved (the main app's
-    /// `ExchangeProvider.readMessage` applies the same rule). The list cannot
+    /// `ExchangeProvider.readMessage` applies the same rule). Each carries its
+    /// listing as `file`, so the render lists one the body does not show. The list cannot
     /// carry a content id, so which image a `cid:` names is known only after its
     /// GET. An image that fails to fetch, or comes back without bytes or a
     /// content id, is left out, so a `cid:` naming it stays unresolved and the
@@ -456,7 +460,9 @@ enum GraphAPI {
             do {
                 let attachment = try await attachment(http: http, messageId: messageId, attachmentId: id)
                 if let image = GraphParse.extractInlineImageRefs(from: [attachment]).first {
-                    images.append(image)
+                    images.append(InlineImageRef(
+                        contentId: image.contentId, contentType: image.contentType, data: image.data,
+                        file: GraphParse.extractAttachmentRefs(from: [entry]).first))
                 }
             } catch {
                 // Debug-gated with `#if DEBUG`: `Shared/` also builds into the

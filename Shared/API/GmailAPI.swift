@@ -219,7 +219,7 @@ enum GmailAPI {
         // `hasUnresolvedCIDs = false` so `MessageBody` persists and the main
         // app doesn't re-fetch the body on first open. Capped at the shared
         // `BodyRenderer.maxInlineImages`.
-        let inlineImages = await fetchInlineImagesIfAny(http: http, messageId: id, json: json)
+        let inline = await fetchInlineImagesIfAny(http: http, messageId: id, json: json)
 
         // Body parts. `extractHTML`/`extractTextPlain` read only inline `body.data`;
         // Gmail returns LARGE parts as `body.attachmentId` instead. Fetch those —
@@ -245,8 +245,8 @@ enum GmailAPI {
         let ingredients = RawBodyIngredients(
             rawHTML: rawHTML,
             rawText: rawText,
-            attachments: GmailParse.extractAttachmentRefs(from: json),
-            inlineImages: inlineImages,
+            attachments: Self.listing(GmailParse.extractAttachmentRefs(from: json), adding: inline.unshowable),
+            inlineImages: inline.images,
             icsData: nil
         )
         // Bind the inline-image writer once per render — same factory that
@@ -293,20 +293,24 @@ enum GmailAPI {
         http: AuthedHTTP,
         messageId: String,
         json: [String: Any]
-    ) async -> [InlineImageRef] {
-        let meta = GmailParse.extractInlineImageRefs(from: json).prefix(BodyRenderer.maxInlineImages)
-        guard !meta.isEmpty else { return [] }
+    ) async -> (images: [InlineImageRef], unshowable: [AttachmentRef]) {
+        let meta = GmailParse.extractInlineImageRefs(from: json)
+        // An image the body can never show (no Content-ID, past the cap, a failed
+        // download) is listed, so every inline image is shown or listed (#831).
+        var unshowable = GmailParse.extractUnnamedImageFiles(from: json)
+            + meta.dropFirst(BodyRenderer.maxInlineImages).compactMap(\.file)
         var out: [InlineImageRef] = []
-        for item in meta {
+        for item in meta.prefix(BodyRenderer.maxInlineImages) {
             if let b64 = item.inlineBase64URL, let data = GmailParse.decodeBase64URLToData(b64) {
-                out.append(InlineImageRef(contentId: item.contentId, contentType: item.contentType, data: data))
+                out.append(InlineImageRef(contentId: item.contentId, contentType: item.contentType, data: data, file: item.file))
                 continue
             }
             guard let attId = item.attachmentId else { continue }
             do {
                 let bytes = try await attachment(http: http, messageId: messageId, attachmentId: attId)
-                out.append(InlineImageRef(contentId: item.contentId, contentType: item.contentType, data: bytes))
+                out.append(InlineImageRef(contentId: item.contentId, contentType: item.contentType, data: bytes, file: item.file))
             } catch {
+                if let file = item.file { unshowable.append(file) }
                 // `item.contentId` is the sender's raw `Content-ID` header value.
                 // `GmailParse.extractInlineImageRefs` only trims at the ENDS
                 // (whitespace/newlines, then `<>`, then whitespace/newlines again),
@@ -335,6 +339,16 @@ enum GmailAPI {
                 print("[GmailAPI] Inline image fetch failed for \(item.contentId): \(error)")
                 #endif
             }
+        }
+        return (out, unshowable)
+    }
+
+    /// `listed` plus each file of `adding` whose attachment id it does not list
+    /// already (a named inline image is in both).
+    static func listing(_ listed: [AttachmentRef], adding: [AttachmentRef]) -> [AttachmentRef] {
+        var out = listed
+        for file in adding where !out.contains(where: { $0.section == file.section }) {
+            out.append(file)
         }
         return out
     }

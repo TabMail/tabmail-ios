@@ -521,7 +521,9 @@ extension AccountManager {
             return
         }
 
-        let needsReply = current.suggestion == nil
+        // The one reply-done check: a confirmed-empty email wants no reply, so opening it does
+        // not ask for one and report a failure (#1735).
+        let needsReply = !ActiveAIQueue.replyDone(current, forChat: false)
         guard needsSummary || needsAction || needsReply else { return } // already fully processed
 
         let aiDisabled = AIService.isAIOff

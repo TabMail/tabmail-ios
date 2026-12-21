@@ -430,12 +430,14 @@ actor GmailProvider: EmailProvider {
         let fileEmlNested = await extractNestedFromFileUploadedEmls(messageId: id, parts: parts)
         attachments.append(contentsOf: fileEmlNested)
 
-        // Fetch CID inline images (only if HTML body references cid:)
-        let inlineImages: [InlineImage]
-        if let html = htmlBody, html.range(of: "cid:", options: .caseInsensitive) != nil {
-            inlineImages = await fetchInlineImages(messageId: id, from: parts)
-        } else {
-            inlineImages = []
+        // Inline images: downloaded only if the HTML body references cid:; one
+        // that can never be shown is listed here (a named one is listed already).
+        let inline = await fetchInlineImages(
+            messageId: id, from: attachmentRoots,
+            htmlHasCidRefs: htmlBody?.range(of: "cid:", options: .caseInsensitive) != nil)
+        let inlineImages = inline.images
+        for file in inline.unshowable where !attachments.contains(where: { $0.section == file.section }) {
+            attachments.append(file)
         }
 
         return FullMessageInfo(header: header, htmlBody: htmlBody, textBody: textBody, attachments: attachments, inlineImages: inlineImages)
@@ -2395,55 +2397,104 @@ actor GmailProvider: EmailProvider {
         return attachments
     }
 
-    /// Recursively extract inline image metadata (parts with Content-ID) from Gmail MIME parts.
-    private func extractInlineImageMeta(from parts: [GmailPart]) -> [(contentId: String, mimeType: String, attachmentId: String?, inlineData: String?)] {
-        var results: [(contentId: String, mimeType: String, attachmentId: String?, inlineData: String?)] = []
-        for part in parts {
-            if let headers = part.headers,
-               let cidHeader = headers.first(where: { $0.name.lowercased() == "content-id" }),
-               let mimeType = part.mimeType, mimeType.lowercased().hasPrefix("image/") {
+    /// One inline image part of a Gmail message: an image with a Content-ID, or
+    /// an image with no filename (which `extractAttachments` does not list).
+    private struct InlineImagePart {
+        let contentId: String?
+        let mimeType: String
+        let attachmentId: String?
+        let inlineData: String?
+        /// The image as a file: its filename, else its Content-ID (as SwiftMail
+        /// names such a part on IMAP), else "image". nil when Gmail returned its
+        /// bytes in the message itself, with no attachment id to fetch it by later.
+        let file: AttachmentInfo?
+    }
+
+    /// Every inline image part, at any depth, with `parentEmlSection` and the
+    /// signed-body skip as `extractAttachments` applies them.
+    private func inlineImageParts(from parts: [GmailPart], parentEmlSection: String? = nil,
+                                  inSignedBody: Bool = false) -> [InlineImagePart] {
+        var results: [InlineImagePart] = []
+        for (index, part) in parts.enumerated() where !(inSignedBody && index == GmailParse.signatureIndex) {
+            if let mimeType = part.mimeType, mimeType.lowercased().hasPrefix("image/") {
                 // Strip angle brackets + whitespace: "< image001@host >" → "image001@host"
-                let contentId = cidHeader.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                let contentId = part.headers?.first(where: { $0.name.lowercased() == "content-id" })?.value
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                     .trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !contentId.isEmpty {
-                    results.append((contentId: contentId, mimeType: mimeType,
-                                    attachmentId: part.body?.attachmentId, inlineData: part.body?.data))
+                let cid = (contentId?.isEmpty == false) ? contentId : nil
+                let filename = (part.filename?.isEmpty == false) ? part.filename : nil
+                if cid != nil || filename == nil {
+                    let file = part.body?.attachmentId.map { attachmentId in
+                        AttachmentInfo(
+                            filename: filename ?? cid ?? "image", contentType: mimeType,
+                            section: attachmentId, size: part.body?.size ?? 0, encoding: nil,
+                            parentEmlSection: parentEmlSection)
+                    }
+                    results.append(InlineImagePart(
+                        contentId: cid, mimeType: mimeType, attachmentId: part.body?.attachmentId,
+                        inlineData: part.body?.data, file: file))
                 }
             }
             if let nested = part.parts {
-                results.append(contentsOf: extractInlineImageMeta(from: nested))
+                // The same parent rule as `extractAttachments`.
+                let childParent: String?
+                if let mt = part.mimeType, mt.lowercased().hasPrefix("message/rfc822"),
+                   let attId = part.body?.attachmentId, part.filename?.isEmpty == false {
+                    childParent = attId
+                } else {
+                    childParent = parentEmlSection
+                }
+                results.append(contentsOf: inlineImageParts(
+                    from: nested, parentEmlSection: childParent, inSignedBody: GmailParse.isSignedBody(part.mimeType)))
             }
         }
         return results
     }
 
-    /// Fetch inline image data for CID resolution.
-    private func fetchInlineImages(messageId: String, from parts: [GmailPart]) async -> [InlineImage] {
-        let meta = extractInlineImageMeta(from: parts).prefix(SyncConfig.maxInlineImages)
+    /// The inline images of a message, so each is shown or listed, never neither
+    /// (#831): when the HTML has a `cid:` reference, the first
+    /// `SyncConfig.maxInlineImages` with a Content-ID are downloaded for the render,
+    /// which shows each where the body references it and lists it otherwise. Every
+    /// other inline image (no Content-ID, past the cap, a failed download, or no
+    /// `cid:` in the body) can never be shown, so it comes back in `unshowable`
+    /// for the caller to list. One with no attachment id cannot be listed (its
+    /// bytes came in the message, and nothing fetches them again).
+    private func fetchInlineImages(
+        messageId: String, from roots: [GmailPart], htmlHasCidRefs: Bool
+    ) async -> (images: [InlineImage], unshowable: [AttachmentInfo]) {
+        let parts = inlineImageParts(from: roots)
         var images: [InlineImage] = []
-        for item in meta {
+        var unshowable: [AttachmentInfo] = []
+        var tried = 0
+        for item in parts {
+            guard htmlHasCidRefs, let contentId = item.contentId, tried < SyncConfig.maxInlineImages else {
+                if let file = item.file { unshowable.append(file) }
+                continue
+            }
+            tried += 1
             // Try inline body data first (small images)
             if let inlineData = item.inlineData, let decoded = decodeBase64URLToData(inlineData) {
-                images.append(InlineImage(contentId: item.contentId, contentType: item.mimeType, data: decoded))
+                images.append(InlineImage(contentId: contentId, contentType: item.mimeType, data: decoded, file: item.file))
                 continue
             }
             // Fetch via attachments API
             guard let attachmentId = item.attachmentId else { continue }
             do {
                 let data = try await fetchAttachment(messageId: messageId, attachmentId: attachmentId)
-                images.append(InlineImage(contentId: item.contentId, contentType: item.mimeType, data: data))
+                images.append(InlineImage(contentId: contentId, contentType: item.mimeType, data: data, file: item.file))
             } catch {
                 // `item.contentId` is the sender's `Content-ID` header value —
                 // the same sender-authored MIME-header class as `filename`, and
                 // NOT in the brief this fix came from; found by the source scan
                 // in `RenderPathLogSinkTests`, which is the point of having it.
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[Gmail] Failed to fetch inline image \(DebugModeManager.escapedForLogLine(item.contentId)): \(DebugModeManager.escapedForLogLine(String(describing: error)))")
+                    BackgroundSyncLogger.logDebug("[Gmail] Failed to fetch inline image \(DebugModeManager.escapedForLogLine(item.contentId ?? "")), listing it as a file: \(DebugModeManager.escapedForLogLine(String(describing: error)))")
                 }
+                if let file = item.file { unshowable.append(file) }
             }
         }
-        return images
+        return (images, unshowable)
     }
 
     /// Fetches body content stored as an attachment (for large messages)

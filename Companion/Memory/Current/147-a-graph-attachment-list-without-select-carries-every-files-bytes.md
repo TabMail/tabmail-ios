@@ -104,13 +104,13 @@ Graph Explorer, which holds no Contacts permission).
   is referenced": the list does not carry the content id, so an image is matched to a `cid:` only after
   its GET. So an unreferenced inline image is fetched too, and an image that does not resolve (no
   content id, failed GET) does not count toward the cap.
-- **No image is lost in the main app.** An inline image is resolved inline only when its GET returns
-  bytes and a content id. One whose GET fails or returns no bytes or no content id, and one not
-  fetched (no `cid:` in the body, or past the cap), is listed as a file. Exception, #550: an inline
-  image whose content id the body does not reference is fetched and then neither shown nor listed (the
-  code before #434 did the same). In the extension every listed attachment, inline images included, is
-  an attachment ref, and a failed inline GET leaves its `cid:` unresolved, so the main app reads the
-  body again.
+- **No image is lost, in either reader (#550, 2026-12-21).** An inline image whose GET returns bytes
+  and a content id goes to the render with its listing (`InlineImageRef.file`); the shared step in
+  `BodyRenderer.render` shows it where the body references it and lists it otherwise
+  (`BodyRenderer.showsInlineImage`), and it counts toward the cap either way. One whose GET fails or
+  returns no bytes or no content id, and one not fetched (no `cid:` in the body, or past the cap), is
+  listed as a file. A failed inline GET also leaves its `cid:` unresolved, so the main app reads the
+  body again. The same shown-or-listed rule holds on IMAP and Gmail (#831).
 - **An attached email: envelope at read, files on open.** A read expands it with the cast `$select`
   (`ExchangeProvider.attachedEmailEnvelopeExpand`): envelope and body, no files, no bytes. They become
   the `tm-eml-section` marker in the stored body exactly as on IMAP and Gmail, so the preview sheet,
