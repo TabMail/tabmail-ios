@@ -34,8 +34,9 @@ settings:
     # The backend protocol (prompt/tool/response-format version) the app AND the
     # Notification Service Extension send as X-Client-Version. Project-level so the
     # two targets cannot drift: 2.0.0 is the first version that receives the summary
-    # and precache reply as JSON with their text messages.
-    TABMAIL_PROTOCOL_VERSION: "2.0.0"
+    # and precache reply as JSON with their text messages; 2.0.1 serves the calendar
+    # edit text that names the exact UTC until form (backend #192).
+    TABMAIL_PROTOCOL_VERSION: "2.0.1"
 
 packages:
   SwiftMail:

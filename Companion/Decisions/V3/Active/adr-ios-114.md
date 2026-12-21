@@ -14,6 +14,10 @@ same AI result, kept as long as the email itself is shown.
    app and the Notification Service Extension), now `2.0.0`. The app sends it as `X-Client-Version`
    (`BackendClient.clientVersion`). The extension now sends it too (`BackendNSEClient.protocolVersion`,
    its own Info.plist `TabMailProtocolVersion`): before this it sent no version at all.
+   **Amended 2026-12-21 (backend #192):** the protocol version is 2.0.1 now. The backend's
+   `calendar_event_edit-v2.0.1.json` (the 1.11.2 text, its `until` also naming the exact UTC date-time
+   `CalendarRecurrenceFormat.untilDay` shows near a clock change, to be passed back unchanged) is the only
+   prompt or tool file above 2.0.0, so the raise offers iOS nothing else; JSON answers continue from 2.0.0 on.
 2. **JSON only.** At 2.0.0 the backend returns the summary as `{todos, summary, reminder{due_date,
    due_time, content}, text_message}` and the precomputed reply as `{subject, body, text_message}`.
    `AIResponseParser.parseSummaryResponse` / `parseReplyResponse` read that object and nothing else;
