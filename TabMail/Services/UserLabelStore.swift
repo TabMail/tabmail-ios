@@ -58,8 +58,11 @@ enum UserLabelStore {
         // Conversation History, etc. that Gmail assigns Label_N IDs. Checked on the name
         // (not the ID) because user-created labels also have Label_N IDs but always have
         // proper display names. Only the fallback UserLabel rows (created during sync with
-        // name = raw label ID) have "Label_N" as the name.
-        if isGmailInternalLabelId(lower) { return true }
+        // name = raw label ID) have "Label_N" as the name, so the shape hides a name only
+        // where it IS the raw id: no id given (a bare keyword), or the id itself. A
+        // display name Gmail reports under a different id is the user's own, whatever its
+        // shape (#809).
+        if isGmailInternalLabelId(lower), id == nil || id?.lowercased() == lower { return true }
         // Check ID too if provided
         if let id = id {
             let lowerId = id.lowercased()
