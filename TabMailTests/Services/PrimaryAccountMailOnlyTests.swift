@@ -26,17 +26,19 @@ struct PrimaryAccountMailOnlyTests {
         try pool.read { db in try String.fetchAll(db, sql: "SELECT id FROM account WHERE isPrimary = 1 ORDER BY id") }
     }
 
-    @Test("Removing the primary elects the oldest mail account, passing over an older calendar-only one")
+    @Test("Removing the primary elects the oldest mail account, passing over an older calendar-only one and a newer mail one")
     func removalElectsAMailAccount() throws {
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
         try pool.write { db in
             try Self.account("calendar", calendarOnly: true, minutesAgo: 40).insert(db)
             try Self.account("first-mail", primary: true, minutesAgo: 30).insert(db)
+            // Inserted before the older one, so only the creation time picks "second-mail".
+            try Self.account("third-mail", minutesAgo: 10).insert(db)
             try Self.account("second-mail", minutesAgo: 20).insert(db)
         }
         try pool.write { db in try AccountManager.removeAccountRowsTxn(db, accountId: "first-mail", wasPrimary: true) }
-        #expect(try Self.primaries(pool) == ["second-mail"], "the mail account, not the older calendar-only one")
+        #expect(try Self.primaries(pool) == ["second-mail"], "the oldest mail account, not the older calendar-only one or the newer mail one")
         let start = try pool.read { db in try Account.primary(in: db) }
         #expect(start?.id == "second-mail", "a new email starts from it")
     }
