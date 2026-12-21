@@ -448,6 +448,16 @@ enum SyncConfig {
     /// pushed message ("boot_logs 2", 2026-07-09).
     static let pushMergeStaleProtectionTTLSeconds: TimeInterval = 120
 
+    /// How long a finished send's Sent placeholder (`sent-<outbox id>`, the row
+    /// written when the send named no copy) stays on the recently-completed
+    /// shield after the Outbox row that protected it is deleted
+    /// (`AccountManager.finalizeOutboxMessage`). Outlook files its Sent Items copy
+    /// only after it accepts the send, so the post-send listing can run before the
+    /// copy is listed; without this the listing's stale check removed the row
+    /// until a later sync listed the copy (#548). A listing that lists the copy
+    /// still swaps the row for it by Message-ID. Two minutes (owner 2026-12-21).
+    static let sentPlaceholderProtectionSeconds: TimeInterval = 120
+
     // MARK: - Large Inbox Management
     // Matches TB's SETTINGS.inboxManagement. Inboxes larger than maxRecentEmails
     // are treated as "large" — only recent messages are AI-processed AUTOMATICALLY
