@@ -520,6 +520,8 @@ struct ChatComposeRoutingTests {
         let router = AgentToolRouter.shared
         // A compose on screen holds the agent's request in the queue (ADR-IOS-030).
         router.composePresentationDidBegin()
+        // After an earlier Send in the same test the field's input is back only at the next redraw.
+        try await waitUntil { type("Tell them Friday works", in: screens.view) }
         #expect(type("Tell them Friday works", in: screens.view), "control: the field takes words")
         try await Task.sleep(for: .milliseconds(300))
         #expect(HostedAccessibility.activate("chatSend", in: screens.view),
@@ -905,7 +907,9 @@ struct ChatComposeRoutingTests {
                 try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
 
                 // The card closed unsent leaves its words in the field; the user clears them, and the
-                // empty field offers Retry, which resumes the cut-off question.
+                // empty field offers Retry, which resumes the cut-off question. The field shows only its
+                // hint while the email is written, so its input is back a redraw after the work ends.
+                try await Self.waitUntil { Self.type("", in: screens.view) }
                 #expect(Self.type("", in: screens.view), "control: the field takes the clear")
                 try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatRetry") }
                 #expect(HostedAccessibility.activate("chatRetry", in: screens.view),
