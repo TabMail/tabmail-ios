@@ -1084,6 +1084,13 @@ same AI result, kept as long as the email itself is shown.
    with no default, an upgrade from v117, the cache write-through, the restore),
    `FolderIsFollowedMigrationTests` (v118 pending on a released install),
    `HeaderCanonicalizeTests.userWordsCarryToTheSurvivor`, `ChatUndoSendRoutingTests` 1h.
+   *Amended 2026-12-21 (tabmail-ios #1632):* only the Sent copy holds the words, so a note to self
+   shown by its Inbox copy (the copy the thread's read kept, or the one the chat was opened on)
+   showed its own summary's text message. A bubble whose copy has no words takes them from another
+   copy of the same email (`ChatThread.Item.userWords`, by `copyKey`, from the copies the thread's
+   read left out, `MessageDetailViewModel.threadCopies`); the copy shown, the row the chat acts on
+   and the summary "Report a concern" sends are unchanged.
+   Tests: `ChatThreadTests.wordsFromAnotherCopy` and the wiring check in `ChatThreadTests.chatViewUsesCopyKey`.
    **Undo on the Sending bubble (tabmail-ios #986, 2026-11-21):** a reply sent from a compose the
    chat opened offers its Undo on its Sending bubble ("Sending · Undo", the seconds left under it)
    instead of the undo-send toast, which is not shown for it. Who offers a send's Undo
