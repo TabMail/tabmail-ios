@@ -386,6 +386,29 @@ struct HeldFlagChangeDuringMoveTests {
         await uninstall(fixture)
     }
 
+    @Test("an ordinary read queued later on the same email replaces a held unread")
+    @MainActor
+    func aLaterQueuedReadReplacesAHeldUnread() async throws {
+        let fixture = try await install()
+        let manager = AccountManager.shared
+        let moved = try await movedToArchive(fixture)
+        let forward = try await moveOperation(fixture, inFlight: true)
+
+        await manager.markRead([moved])
+        await manager.markUnread([moved])
+        try await fixture.pool.write { db in _ = try PendingOperation.deleteOne(db, key: forward.id) }
+        try await putBackInInbox(fixture, id: moved.id)
+        let back = try await fixture.pool.read { db in try #require(try MessageHeader.fetchOne(db, key: moved.id)) }
+        await manager.markRead([back])
+        #expect(await manager.heldFlagChangesForTesting()[moved.id] == nil, "an older held unread outlived a newer read")
+
+        await manager.releaseMoveFollowers(of: forward)
+        await manager.awaitWriteQueueDrain()
+        let ops = try await flagOperations(fixture)
+        #expect(ops.map(\.type) == [.markRead], "the older held unread was sent after the newer read")
+        await uninstall(fixture)
+    }
+
     @Test("an Undo that cancels a queued move sends the held read at the source")
     @MainActor
     func undoOfAQueuedMoveSendsTheReadAtTheSource() async throws {

@@ -320,7 +320,7 @@ struct ProviderNativeActionAdmissionTests {
         await AccountManager.shared.markRead([moved])
 
         #expect(try operations(f.pool).isEmpty, "a read went to the unproven address")
-        #expect(try stored(moved, in: f.pool)?.isRead == true, "the read was dropped")
+        #expect(try stored(moved, in: f.pool)?.isRead == true, "the read is not shown as set while it is held")
         #expect(await AccountManager.shared.heldFlagChangesForTesting()[moved.id]?.read == true)
         await AccountManager.shared.clearHeldFlagChangesForTesting()
     }
