@@ -204,8 +204,12 @@ struct IMAPRetiredMovePutBackTests {
             let cacheKey = try #require(MessageAICache.cacheKey(
                 accountId: accountId, folderPath: "INBOX", rfc822MessageId: seeded.rfc822MessageId))
             try await w.pool.write { db in
+                // Each folder's true unread count (INBOX: the seeded email;
+                // Archive: UID 50), so the move's inline adjustment and its
+                // async recount (`UnreadCountManager`) agree whichever lands
+                // first (#1987).
                 try db.execute(sql: "UPDATE folder SET unreadCount = 1 WHERE id = ?", arguments: ["\(accountId):INBOX"])
-                try db.execute(sql: "UPDATE folder SET unreadCount = 0 WHERE id = ?", arguments: ["\(accountId):Archive"])
+                try db.execute(sql: "UPDATE folder SET unreadCount = 1 WHERE id = ?", arguments: ["\(accountId):Archive"])
                 var cache = MessageAICache(key: cacheKey, rfc822MessageId: seeded.rfc822MessageId ?? "")
                 cache.summaryBlurb = "cached summary"
                 try cache.insert(db)
@@ -222,7 +226,7 @@ struct IMAPRetiredMovePutBackTests {
             let movedInboxUnread = try w.folder("INBOX").unreadCount
             let movedArchiveUnread = try w.folder("Archive").unreadCount
             #expect(movedInboxUnread == 0, "setup: the optimistic move took the unread count out of INBOX")
-            #expect(movedArchiveUnread == 1, "setup: the optimistic move carried the unread count to Archive")
+            #expect(movedArchiveUnread == 2, "setup: the optimistic move carried the unread count to Archive")
             await AccountManager.shared.registerProviderForTesting(accountId: accountId, provider: w.provider)
             try await w.drain()
             #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the move never ran")
