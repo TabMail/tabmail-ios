@@ -846,6 +846,56 @@ struct ChatComposeRoutingTests {
         }
     }
 
+    @Test("A panel question cut off in transit, then a field reply's card, then Retry with the panel collapsed: the resumed answer raises the sheet")
+    func resumedAnswerRisesAfterAFieldCard() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let hold = DispatchSemaphore(value: 0)
+        // Never leave the parked answer waiting, whatever the test does.
+        defer { for _ in 0..<4 { hold.signal() } }
+        // The first request (the panel's question) is cut off; the field's compose is answered at
+        // once; the resumed question waits for the test.
+        let backend = Backend(asksForReply: false, failsFirst: .connectionLost, holdsChatTurns: hold)
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "cut-card-retry") { screens in
+                let router = AgentToolRouter.shared
+                try await ThreadChatTests.openPanel(in: screens.view)
+                #expect(ThreadChatTests.type("When is the meeting?", in: screens.view), "control: the panel takes words")
+                try await Task.sleep(for: .milliseconds(300))
+                #expect(HostedAccessibility.activate("chatSend", in: screens.view),
+                        "control: the panel's Send takes a tap: \(HostedAccessibility.identifiers(in: screens.view))")
+                try await Self.waitUntil { backend.bodies.count == 1 && !ActiveAgentTracker.shared.anyWorking }
+                #expect(backend.chatTurns.count == 1, "control: the question went out once and was cut off")
+                #expect(HostedAccessibility.activate("chatClose", in: screens.view), "control: the panel's close takes a tap")
+                try await Self.waitUntil { !HostedAccessibility.identifiers(in: screens.view).contains("chatClose") }
+
+                // A reply from the closed field; its card opens and closes.
+                try await Self.toggle(["alex@example.com", "sam@example.com"], in: screens)
+                _ = try await Self.askHeld(in: screens, backend: backend)
+                router.composePresentationDidEnd()
+                let card = try await Self.openedCard(in: screens)
+                #expect(Self.addresses(card["to"]) == ["david@example.com"], "control: the field's reply card opened: \(card)")
+                screens.controller.dismiss(animated: false)
+                try await Self.waitUntil { screens.presented.isEmpty }
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+
+                // Retry, from the collapsed field, resumes the cut-off question.
+                try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatRetry") }
+                #expect(HostedAccessibility.activate("chatRetry", in: screens.view),
+                        "control: the field offers the cut-off turn: \(HostedAccessibility.identifiers(in: screens.view))")
+                try await Self.waitUntil { backend.chatTurns.count == 2 }
+                #expect(backend.chatTurns.count == 2, "control: the question was asked again")
+                #expect(!HostedAccessibility.identifiers(in: screens.view).contains("chatClose"),
+                        "control: the panel stays collapsed while the agent works")
+
+                hold.signal()
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                try await Self.waitUntil { HostedAccessibility.identifiers(in: screens.view).contains("chatClose") }
+                #expect(HostedAccessibility.identifiers(in: screens.view).contains("chatClose"),
+                        "the resumed answer raises the sheet: the field's card before it held nothing down: \(HostedAccessibility.identifiers(in: screens.view))")
+            }
+        }
+    }
+
     @Test("A field Send whose compose fails opens nothing and asks the agent nothing; the words stay in the field")
     func failedFieldComposeKeepsTheWords() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")

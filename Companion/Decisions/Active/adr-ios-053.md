@@ -6,11 +6,13 @@
 > (`ComposeRequest.fromAccountId`); every other reply or forward still goes from its email's own account. Detail:
 > ADR-IOS-114 decision 25.
 >
-> **Amendment 5, 2026-12-21 (ios#1253): a field card keeps down only its own turn's answer.** The flag behind
-> "its closing answer still opens no sheet" (`ChatThreadView.fieldComposeOpened`, and `ChatNewThreadView.cardOpened`
-> in a new email's chat) is cleared by every new turn the pill starts from a message (`DynamicIslandChat.onTurnStart`:
-> the panel's Send, Re-send, Rewind, Retry), as well as by the next field Send, and never by a resume of a turn cut
-> off in transit. A later answer that arrives with the panel collapsed raises the sheet as any answer does.
+> **Amendment 5, 2026-12-21 (ios#1253): only a panel turn's own card keeps its answer down.** The thread's chat
+> holds no answer down: only the panel talks to the agent, so no answer follows the field's own reply card, and every
+> answer that arrives with the panel collapsed raises the sheet (amendment 3's `fieldComposeOpened` is gone). In a new
+> email's chat, a card a panel turn opens (`email_compose`) keeps that turn's answer down (`ChatNewThreadView.cardOpened`).
+> The flag is cleared by every new turn the pill starts from a message (`DynamicIslandChat.onTurnStart`: the panel's
+> Send, Re-send, Rewind, a failed send's Retry) and by the next field Send, never by a resume of a turn cut off in
+> transit, which continues the turn whose card opened.
 >
 > **Current routing note:** **Amendment 3, 2026-11-22: one presenter builds every agent card, and the reply tool decides the field's draft and own reply.** Amendments 1 and 2 stand; where they name per-host card builders (`ChatReplyCompose.make(agent:)`, `composeViewForAgentRequest`, `ChatAgentCard`), this note wins. Every host opens a request it took through the one presenter, `AgentToolRouter.ComposeRequest.composeView(account:openedOn:onOutcome:)`: the chat view and the email screen pass the request's bound From account (`fromAccountId`), the inbox its primary account; the chat view also passes the screen it records for the card (`openedOn`, ADR-IOS-114 decision 10). A reply narrowed in the reply field gets its draft of its own from `EmailReplyTool`, which stamps `Draft.separateReplyKey` as `ComposeRequest.draftId`. Whether a card is the field's own reply (`ChatFieldReply.isOwnReply`: the email the field showed, any copy, in any account, whoever it goes to) is decided once, by `EmailReplyTool`, onto `ComposeRequest.isFieldsOwnReply`. The field's words (ADR-IOS-117, `.composeOpened`) and `ChatThreadView`'s `fieldComposeOpened` both read it, so the field's reply to another account's copy keeps that copy's own recipients and its closing answer still opens no sheet. A sheet Re-send of the last turn carries the turn's field send (its email and Reply to choice) but owns none of the field's words (`sendAgentChat(ownsFieldWords: false)`; a failed re-send's Retry keeps that through `FailedSend.ownsFieldWords`): the turn was answered, so its own send is complete, and words open in the field by then belong to a newer send. Amendment 1's "Not covered" gap is closed: the reply tool builds the model's context from the narrowed draft (`start`). Tests: `FieldReplyCardWordsTests`, `SuggestionRewriteRouteTests.refusedCardIsNotReportedOpened`, `ChatReplyFieldTests.presenterOpensANewEmailFromTheAccountGiven` and `.recipientsWiring`, `ChatReplyFieldRuntimeTests.sheetResendsSendWithNoField`.
 >
