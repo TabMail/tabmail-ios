@@ -339,8 +339,8 @@ struct OutboxMessage: Codable, FetchableRecord, PersistableRecord, Identifiable,
     /// without their data, through the sent bubble's own filter (`ChatExtras.make`), so the bubble
     /// that takes over shows the same chips. A calendar invite sent as an alternative part is not an
     /// attachment and is left out. Nil with none, or when the folder cannot be listed: the bubble
-    /// then shows no chips, as before. Read once per bubble fetch, off the main thread
-    /// (`ChatUnsentReply.fetch`, `ChatNewEmailSend.fetch`).
+    /// then shows no chips, as before. Read once per bubble fetch (`ChatUnsentReply.fetch`,
+    /// `ChatNewEmailSend.fetch`), inside the database read or write that fetches the row.
     nonisolated func attachmentChips() -> ChatExtras? {
         guard let dir = attachmentsDir,
               let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])
