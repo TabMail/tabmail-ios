@@ -62,7 +62,10 @@ struct ChatNewThreadView: View {
     /// The compose card the agent wrote from the field's words (`email_compose`), taken by this
     /// chat's pill for this chat's own session only.
     @State private var agentCompose: AgentCard?
-    /// A card opened for the field's latest Send: the agent's closing words then open nothing.
+    /// A panel turn's compose card opened (its `email_compose`): that turn's closing words then open
+    /// nothing. The field's own card leaves it as it is: the field's Send asks the agent nothing, so
+    /// no answer follows that card. Cleared by the next field Send and by every new turn
+    /// (`onTurnStart`), never by a resume of the card's own turn (ios#1253).
     @State private var cardOpened = false
     /// The user's own message the field's Send put up at the bottom of the chat (`ChatFieldMessage`):
     /// from Send until its card is taken or the send ends.
@@ -320,6 +323,8 @@ struct ChatNewThreadView: View {
                 isInputFocused: $chatInputFocused,
                 isWorking: $chatWorking,
                 onAgentReply: { _ in agentAnswered() },
+                // A card keeps only its own turn's answer down (ios#1253).
+                onTurnStart: { cardOpened = false },
                 replyField: ChatReplyField(
                     drag: fieldDrag,
                     // The drag's VoiceOver equivalent, as in a thread's chat; not over the panel.
@@ -444,11 +449,13 @@ struct ChatNewThreadView: View {
     /// gone the request ends and nothing opens.
     private func openAgentCompose(_ req: AgentToolRouter.ComposeRequest) {
         guard AgentToolRouter.shared.canOpen(req, accounts: accounts) else { return }
-        cardOpened = true
-        // The field's own card: its Send's message is held in its place while the card is up.
+        // The field's own card: its Send's message is held in its place while the card is up. Any
+        // other card is a panel turn's, whose closing answer then opens nothing.
         if let message = fieldMessage {
             heldMessage = ChatHeldGhost(text: message.text, isMessage: true, showsBubble: true)
             fieldMessage = nil
+        } else {
+            cardOpened = true
         }
         agentCompose = AgentCard(request: req)
     }
@@ -591,8 +598,8 @@ struct ChatNewThreadView: View {
         showsAddRecipient || showsCamera || showsPhotoPicker || showsFilePicker || agentCompose != nil
     }
 
-    /// The agent answered the field's Send with something to say: the chat rises with the request
-    /// and the answer. After a compose card the email was the point, so nothing opens.
+    /// The agent answered with the panel collapsed: the chat rises with the request and the
+    /// answer. After the turn's own compose card the email was the point, so nothing opens.
     private func agentAnswered() {
         guard !cardOpened else { return }
         withAnimation { chatExpanded = true }

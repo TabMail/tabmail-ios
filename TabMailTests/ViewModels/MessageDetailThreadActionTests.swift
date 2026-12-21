@@ -308,6 +308,44 @@ struct MessageDetailThreadActionTests {
         #expect(try await folders(pool, ids) == before)
     }
 
+    /// The bug this guards (ios#1669): the sync writer re-keyed only a hidden copy of the chat's
+    /// email (another folder's copy, `threadCopies`) between the screen's load and the gesture. The
+    /// re-key listener followed the opened email and the thread rows but not the copies, so a
+    /// whole-chat Archive looked the copy up by its gone id and left it out without saying so.
+    /// THE SYSTEM PROPERTY: after a re-key of a hidden copy alone, a whole-chat action over the
+    /// chat's rows reaches that copy at its new address.
+    @Test("A whole-chat Archive after a re-key of only a hidden copy moves the copy at its new address")
+    @MainActor
+    func archiveChatReachesARekeyedHiddenCopy() async throws {
+        let (pool, dir, previous) = try makeEnv()
+        defer { teardown(previous: previous, pool: pool, dir: dir) }
+        clearOverlay()
+        UndoService.shared.dismissAll()
+
+        let opened = try insertHeader(pool, messageId: "copyopen", folderPath: Self.projectsPath)
+        let oldCopy = try insertHeader(pool, messageId: "copyold")
+        let vm = openChat(pool, focused: opened, others: [])
+        vm._testSeedThreadCopies([oldCopy])
+        // The sync writer repairs the Inbox copy's address: its row now lives at a new id.
+        var repaired = oldCopy
+        repaired.messageId = "copynew"
+        repaired.id = MessageIdentity.headerId(accountId: "acc1", folderPath: Self.inboxPath, messageId: "copynew")
+        let newCopy = repaired
+        try await pool.write { db in
+            _ = try MessageHeader.deleteOne(db, key: oldCopy.id)
+            try newCopy.insert(db)
+        }
+        #expect(newCopy.id != oldCopy.id, "fixture: the re-key changes the row's id")
+
+        vm.applyPointerMoves(MailPointerMoves([.row(HeaderRekeyRecord(
+            oldHeaderId: oldCopy.id, newHeaderId: newCopy.id, newProviderMessageId: newCopy.messageId))]))
+
+        #expect(vm.threadCopies.map(\.id) == [newCopy.id], "the hidden copy follows its re-key")
+        #expect(vm.archiveChat(vm.chatRows) == [newCopy.id], "the whole-chat Archive moves the re-keyed copy")
+        try await settle(pool, ids: [newCopy.id], in: Self.archivePath)
+        #expect(try await rows(pool, [newCopy.id]).first?.folderPath == Self.archivePath)
+    }
+
     /// Undo moves a command's members back to ONE source under ONE epoch (`AccountManager.undoMove`
     /// refuses a mixed command), so one folder's emails seen under different epochs must undo as
     /// one command each. On IMAP an email whose epoch is not known yet is not moved (an unknown

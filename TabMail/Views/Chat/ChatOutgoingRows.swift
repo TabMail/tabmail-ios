@@ -38,13 +38,13 @@ struct ChatOutgoingRows<Last: View>: View {
             }
         }
         // The ghost tapped open, or the user's own message the field sent, stays while its card is
-        // up, in the ghost's look or the message's.
+        // up, in the ghost's look or the message's, with nothing to tap.
         if let held = heldGhost {
             Group {
                 if held.isMessage {
                     ChatFieldMessageBubble(text: held.text, pulses: false)
                 } else {
-                    ChatSuggestionBubble(text: held.text) {}
+                    ChatSuggestionBubble(text: held.text, onTap: nil)
                 }
             }
             .matchedGeometryEffect(id: ChatOutgoing.heldGhostMorphId, in: morph)
