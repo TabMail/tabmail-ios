@@ -62,7 +62,7 @@ extension Account {
     }
 
     /// The account a new email starts from when nothing else chose one: the active primary
-    /// account, or else the oldest active account. The mailbox list's compose button and every
+    /// mail account, or else the oldest active mail account. The mailbox list's compose button and every
     /// other start of a new email (the email screen's compose button, a contact, a `mailto:` link)
     /// read it, so they all start from the same account.
     static func primary(in db: Database) throws -> Account? {
