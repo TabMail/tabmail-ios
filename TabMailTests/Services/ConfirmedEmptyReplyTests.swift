@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -89,11 +90,68 @@ struct ConfirmedEmptyReplyTests {
         #expect(now.map(\.plans) == was.map(\.plans), "[\(regime.rawValue)] the plan changed")
     }
 
-    @Test("Opening a confirmed-empty email asks for no reply: the direct path asks the one reply-done check")
-    func directPathAsksTheReplyDoneCheck() throws {
-        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("TabMail/Services/Account/AccountManagerAI.swift"), encoding: .utf8)
-        #expect(source.components(separatedBy: "let needsReply = !ActiveAIQueue.replyDone(current, forChat: false)").count == 2)
+    @Test("Opening a confirmed-empty email asks for no reply and reports no failure; an ordinary email with no body does",
+          .processGlobalState, arguments: [true, false])
+    func openingAConfirmedEmptyEmailReportsNoFailure(_ confirmedEmpty: Bool) async throws {
+        try await AITestSetting.with(aiOff: false) {
+            try await Self.withSession {
+                let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+                defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+                _ = try FolderEpochTestFixture.makeAccount(id: "acc1", provider: .imap, pool: pool)
+                try FolderEpochTestFixture.insertFolder(accountId: "acc1", path: "INBOX", role: .inbox, pool: pool)
+                // Summary and action done, no reply stored, and no text (as the body fetch leaves a
+                // confirmed-empty email). The control has an ordinary summary instead.
+                var header = MessageHeader(
+                    messageId: "1", subject: "Plans", from: "Sender", fromAddress: "sender@example.com",
+                    to: "acc1@example.com", date: Date(), snippet: "", folderId: "acc1:INBOX",
+                    accountId: "acc1", folderPath: "INBOX", isInInbox: true)
+                header.summaryBlurb = confirmedEmpty ? MessageHeader.noContentSummary : "A summary."
+                header.setActionTag(confirmedEmpty ? .delete : .reply)
+                let row = header
+                try await pool.write { db in
+                    try row.insert(db)
+                    try MessageBody(contentKey: ContentKey(rawValue: row.id), htmlContent: nil).insert(db)
+                }
+
+                let failures = FailureLog()
+                let rowId = row.id
+                let observer = NotificationCenter.default.addObserver(
+                    forName: .aiDidFailForMessage, object: nil, queue: nil) { note in
+                    if let id = note.object as? String, id == rowId { failures.ids.withLock { $0.append(id) } }
+                }
+                defer { NotificationCenter.default.removeObserver(observer) }
+
+                // Neither case reaches a model: the direct path reports an empty body before any request.
+                await AccountManager.shared.processOpenedMessage(row)
+
+                let reported = failures.ids.withLock { $0 }
+                #expect(reported.isEmpty == confirmedEmpty,
+                        confirmedEmpty ? "a confirmed-empty email is done: no reply asked, no failure shown"
+                                       : "control: an ordinary email with no body still asks for its reply and fails")
+            }
+        }
+    }
+
+    /// The failure notifications seen for the row; the observer runs on the posting thread.
+    private final class FailureLog: Sendable {
+        let ids = Mutex<[String]>([])
+    }
+
+    /// Installs a signed-in session for `body` and restores the previous one after
+    /// (as `AppleSignInRevokeTests.withSession`): the direct path does nothing without one.
+    private static func withSession<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        let previous = TabMailSessionStore.shared.loadActiveSession()?.data
+        defer {
+            _ = TabMailAuthService.completeSession(mode: .deactivate, notify: false)
+            if let previous { _ = try? TabMailSessionStore.shared.installNewSession(previous) }
+        }
+        _ = TabMailAuthService.completeSession(mode: .deactivate, notify: false)
+        let expires = Int(Date().addingTimeInterval(3600).timeIntervalSince1970)
+        let user: [String: Any] = ["id": "test-user", "email": "user@example.com"]
+        let json: [String: Any] = [
+            "access_token": "test-access", "refresh_token": "test-refresh", "expires_at": expires, "user": user,
+        ]
+        _ = try TabMailSessionStore.shared.installNewSession(try JSONSerialization.data(withJSONObject: json))
+        return try await body()
     }
 }
