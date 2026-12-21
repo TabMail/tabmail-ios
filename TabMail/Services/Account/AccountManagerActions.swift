@@ -972,40 +972,51 @@ extension AccountManager {
         messages.filter(\.isInInbox).map { NotifiedEmail(accountId: $0.accountId, messageId: $0.messageId) }
     }
 
-    func markRead(_ messages: [MessageHeader]) async {
+    /// `holdingDuringMove`: a member waiting for its IMAP move's new address is shown read and its
+    /// read held until the move proves that address (#939, `waitingForMoveAddress`). False when
+    /// the held read itself is being sent: a member still refused then is not held again.
+    func markRead(_ messages: [MessageHeader], holdingDuringMove: Bool = true) async {
         await ensureDurable(messages)
 
         let affectedFolderIds: Set<String>
+        var held: [String] = []
         do {
-            affectedFolderIds = try await dbPool.write { db in
+            (affectedFolderIds, held) = try await dbPool.write { db in
                 let grouped = Dictionary(grouping: messages) { "\($0.accountId)|\($0.folderPath)" }
                 var folderIds: Set<String> = []
+                var held: [String] = []
                 for (_, msgs) in grouped {
                     let accountId = msgs[0].accountId
                     let folderPath = msgs[0].folderPath
-                    guard let admission = try Self.admittedOrdinaryActionTargets(
-                        msgs, accountId: accountId, folderPath: folderPath, db: db) else { continue }
-                    let admitted = admission.messages
-                    let msgIds = admitted.map(\.id)
-                    let folderId = admitted[0].folderId
+                    let admission = try Self.admittedOrdinaryActionTargets(
+                        msgs, accountId: accountId, folderPath: folderPath, db: db)
+                    let waiting = holdingDuringMove
+                        ? Self.waitingForMoveAddress(msgs, admitted: admission?.messages ?? []) : []
+                    let changed = (admission?.messages ?? []) + waiting
+                    guard !changed.isEmpty else { continue }
+                    let msgIds = changed.map(\.id)
+                    let folderId = changed[0].folderId
                     folderIds.insert(folderId)
                     let newlyRead = try Self.countCurrentlyUnread(msgIds: msgIds, db: db)
                     try MessageHeader.filter(msgIds.contains(Column("id"))).updateAll(db, Column("isRead").set(to: true))
                     if newlyRead > 0 {
                         try db.execute(sql: "UPDATE folder SET unreadCount = MAX(0, unreadCount - ?) WHERE id = ?", arguments: [newlyRead, folderId])
                     }
+                    held += waiting.map(\.id)
+                    guard let admission else { continue }
                     var markReadOp = PendingOperation(
                         type: .markRead, messageIds: admission.providerIds,
                         accountId: accountId, folderPath: folderPath,
                         observedUidValidity: admission.observedUidValidity)
                     try markReadOp.insert(db)
                 }
-                return folderIds
+                return (folderIds, held)
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Queue] ERROR: markRead write failed: \(error)")
             affectedFolderIds = []
         }
+        holdUntilMoveAddressed(held, read: true)
         // Clear delivered notifications for messages the user just read
         NSEDataBridge.clearNotifications(Self.notifiedInboxEmails(messages))
         // Post immediately from actor for responsive sidebar badges, then async recount for accuracy
@@ -1021,23 +1032,29 @@ extension AccountManager {
         Task { await drainPendingQueue() }
     }
 
-    func markUnread(_ messages: [MessageHeader]) async {
+    /// `holdingDuringMove`: as `markRead`'s (#939).
+    func markUnread(_ messages: [MessageHeader], holdingDuringMove: Bool = true) async {
         await ensureDurable(messages)
 
         let affectedFolderIds: Set<String>
+        var held: [String] = []
         do {
-            affectedFolderIds = try await dbPool.write { db in
+            (affectedFolderIds, held) = try await dbPool.write { db in
                 let grouped = Dictionary(grouping: messages) { "\($0.accountId)|\($0.folderPath)" }
                 var folderIds: Set<String> = []
+                var held: [String] = []
                 for (_, msgs) in grouped {
                     let accountId = msgs[0].accountId
                     let folderPath = msgs[0].folderPath
-                    guard let admission = try Self.admittedOrdinaryActionTargets(
-                        msgs, accountId: accountId, folderPath: folderPath, db: db) else { continue }
-                    let admitted = admission.messages
-                    let msgIds = admitted.map(\.id)
+                    let admission = try Self.admittedOrdinaryActionTargets(
+                        msgs, accountId: accountId, folderPath: folderPath, db: db)
+                    let waiting = holdingDuringMove
+                        ? Self.waitingForMoveAddress(msgs, admitted: admission?.messages ?? []) : []
+                    let changed = (admission?.messages ?? []) + waiting
+                    guard !changed.isEmpty else { continue }
+                    let msgIds = changed.map(\.id)
                     // Count unread BEFORE marking unread — fresh DB read to compute delta
-                    let folderId = admitted[0].folderId
+                    let folderId = changed[0].folderId
                     folderIds.insert(folderId)
                     let alreadyUnread = try Self.countCurrentlyUnread(msgIds: msgIds, db: db)
                     let newlyUnread = msgIds.count - alreadyUnread
@@ -1045,18 +1062,21 @@ extension AccountManager {
                     if newlyUnread > 0 {
                         try db.execute(sql: "UPDATE folder SET unreadCount = unreadCount + ? WHERE id = ?", arguments: [newlyUnread, folderId])
                     }
+                    held += waiting.map(\.id)
+                    guard let admission else { continue }
                     var markUnreadOp = PendingOperation(
                         type: .markUnread, messageIds: admission.providerIds,
                         accountId: accountId, folderPath: folderPath,
                         observedUidValidity: admission.observedUidValidity)
                     try markUnreadOp.insert(db)
                 }
-                return folderIds
+                return (folderIds, held)
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Queue] ERROR: markUnread write failed: \(error)")
             affectedFolderIds = []
         }
+        holdUntilMoveAddressed(held, read: false)
         // Post immediately from actor for responsive sidebar badges, then async recount for accuracy
         Task { @MainActor in
             NotificationCenter.default.post(name: .unreadCountsDidChange, object: nil)
@@ -1710,6 +1730,8 @@ extension AccountManager {
             outcome.set(.retainedForRetry, ids: movable.map(\.id))
         }
         registerDeferredMoveSuccessors(deferredSuccessors)
+        // A held read or flag on a row this move put back where it came from (#939).
+        await resendHeldFlagChanges(ofHeaderIds: movable.map(\.id))
         BackgroundSyncLogger.logInbox(
             "[RoleActionTrace] manager.move phase=recorded destination=\(destinationPath) "
                 + "outcome=\(outcome.diagnosticSummary) "
@@ -1733,20 +1755,27 @@ extension AccountManager {
         return outcome
     }
 
-    func markFlagged(_ messages: [MessageHeader], flagged: Bool) async {
+    /// `holdingDuringMove`: as `markRead`'s (#939).
+    func markFlagged(_ messages: [MessageHeader], flagged: Bool, holdingDuringMove: Bool = true) async {
         await ensureDurable(messages)
 
         let grouped = Dictionary(grouping: messages) { "\($0.accountId)|\($0.folderPath)" }
+        var held: [String] = []
         do {
-            try await dbPool.write { db in
+            held = try await dbPool.write { db in
+                var held: [String] = []
                 for (_, msgs) in grouped {
                     let accountId = msgs[0].accountId
                     let folderPath = msgs[0].folderPath
-                    guard let admission = try Self.admittedOrdinaryActionTargets(
-                        msgs, accountId: accountId, folderPath: folderPath, db: db) else { continue }
-                    for msg in admission.messages {
+                    let admission = try Self.admittedOrdinaryActionTargets(
+                        msgs, accountId: accountId, folderPath: folderPath, db: db)
+                    let waiting = holdingDuringMove
+                        ? Self.waitingForMoveAddress(msgs, admitted: admission?.messages ?? []) : []
+                    for msg in (admission?.messages ?? []) + waiting {
                         try db.execute(sql: "UPDATE messageHeader SET isFlagged = ? WHERE id = ?", arguments: [flagged, msg.id])
                     }
+                    held += waiting.map(\.id)
+                    guard let admission else { continue }
                     let opType: OperationType = flagged ? .markFlagged : .markUnflagged
                     var flagOp = PendingOperation(
                         type: opType, messageIds: admission.providerIds,
@@ -1754,10 +1783,12 @@ extension AccountManager {
                         observedUidValidity: admission.observedUidValidity)
                     try flagOp.insert(db)
                 }
+                return held
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Queue] ERROR: markFlagged write failed: \(error)")
         }
+        holdUntilMoveAddressed(held, flagged: flagged)
         Task { @MainActor in NotificationCenter.default.post(name: .inboxDataDidChange, object: nil) }
         Task { await drainPendingQueue() }
     }
@@ -2539,6 +2570,8 @@ extension AccountManager {
             return []
         }
         registerDeferredMoveSuccessors(result.deferredSuccessors)
+        // A held read or flag on a row this Undo put back where it came from (#939).
+        await resendHeldFlagChanges(ofHeaderIds: result.restoredOriginalHeaderIds)
         // `opId` and `createdAt` are what CORRELATE this inverse with the drain
         // lines it later produces: `queueLog` prints `id.prefix(8)` next to the
         // claimed row's `queuePosition`, so without the id an undo cannot be

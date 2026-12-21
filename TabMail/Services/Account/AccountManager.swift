@@ -484,6 +484,21 @@ actor AccountManager {
     /// Old source-address header id -> latest successor.
     var deferredMoveSuccessors: [String: DeferredMoveSuccessor] = [:]
 
+    /// A read or flag the user set on an email an IMAP move has put in its new folder before the
+    /// server proved its address there (#939). The row is already shown as the user set it; the
+    /// change is sent once the move's COPYUID proves the new address
+    /// (`sendHeldFlagChanges(after:result:)`). Held in memory, like `deferredMoveSuccessors`: if
+    /// the process dies, or the server names no new address, the change is not sent and the
+    /// folder shows the server's state at its next listing.
+    struct HeldFlagChange: Sendable, Equatable {
+        var read: Bool?
+        var flagged: Bool?
+    }
+
+    /// The moved row's header id (its id until the move re-keys it) -> the latest read and flag
+    /// the user set on it.
+    var heldFlagChanges: [String: HeldFlagChange] = [:]
+
     /// One execution/settlement owner for this manager's queue lifetime.
     let operationExecutor = AccountOperationExecutor()
 
