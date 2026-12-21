@@ -21,7 +21,7 @@ import UIKit
 /// representable's recognizer outside the hosted view tree.
 extension ChatThreadViewLifecycleTests {
     /// A pan whose event the test sets.
-    final class FreezePan: UIPanGestureRecognizer {
+    final class FreezePan: ChatRestingPan {
         var event: UIGestureRecognizer.State = .possible
         override var state: UIGestureRecognizer.State {
             get { event }

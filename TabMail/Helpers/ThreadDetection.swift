@@ -52,11 +52,8 @@ enum ThreadDetection {
     /// post-index row filter so the existing indexes still drive each lookup. The one exception:
     /// the rows of the opened email's own `computedThreadId` in its own folder stay, so an email
     /// opened from Trash or Spam shows what the list grouped with it there.
-    static func findRelatedMessages(for msg: MessageHeader, in dbPool: DatabasePool) throws -> [MessageHeader] {
-        try related(to: msg, in: dbPool).messages
-    }
-
-    /// `findRelatedMessages`, and the ids its reference search reached: `msg` and every email,
+    ///
+    /// `messages` is that thread. `linkedIds` are the ids the reference search reached: `msg` and every email,
     /// copies included, linked to it through the five signals above, before the native
     /// `threadId` members and the rows of its `computedThreadId` are added, less the emails across
     /// a forward (`threadsAcrossForwards`).
@@ -215,7 +212,7 @@ enum ThreadDetection {
         return (deduped.sorted { $0.date > $1.date }, copies.sorted { $0.date > $1.date }, linkedIds.subtracting(leftOut))
     }
 
-    /// The related emails on `msg`'s side of every forward among them.
+    /// The `computedThreadId`s of `results` across a forward from `msg`, which `related` leaves out.
     ///
     /// A forward shares References with the thread it came from (and on Gmail its
     /// thread id), so the search above reaches across it both ways. Its own thread
@@ -228,13 +225,6 @@ enum ThreadDetection {
     /// it; seen from another thread of the conversation it is a forward elsewhere and
     /// its whole thread is left out (IOS-THREAD-002). An email not stored yet (opened
     /// from its notification before the merge) has no thread, so nothing is left out.
-    static func excludeAcrossForwards(_ results: [MessageHeader], of msg: MessageHeader) -> [MessageHeader] {
-        let excluded = threadsAcrossForwards(results, of: msg)
-        guard !excluded.isEmpty else { return results }
-        return results.filter { !excluded.contains($0.computedThreadId) }
-    }
-
-    /// The `computedThreadId`s `excludeAcrossForwards` leaves out of `results`.
     static func threadsAcrossForwards(_ results: [MessageHeader], of msg: MessageHeader) -> Set<String> {
         let own = msg.computedThreadId
         guard !own.isEmpty else { return [] }

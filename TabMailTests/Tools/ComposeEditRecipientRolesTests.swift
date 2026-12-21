@@ -5,6 +5,7 @@
 import Testing
 import Foundation
 import GRDB
+import Synchronization
 @testable import TabMail
 
 /// Invariant: when the assistant's compose, forward or reply tool asks the AI to write the
@@ -445,17 +446,41 @@ struct ComposeEditRecipientRolesTests {
         }
     }
 
-    /// The tool's answer when it opens no compose card, and the edit contexts it built meanwhile.
+    /// The tool's answer when it should open no compose card, the edit contexts it built meanwhile,
+    /// and whether it opened a card after all. Bounded: a tool that wrongly queues a card waits for
+    /// that card's outcome, so the card is taken (as the inbox's pill would), dismissed, and reported,
+    /// and a tool that never ends fails the test after five seconds instead of hanging the run.
     private func runWithoutCard(
-        isForward: Bool, ctx: ToolContext, arguments: [String: JSONValue]
-    ) async throws -> (answer: String, asked: [ComposeEditContext]) {
+        isForward: Bool, ctx: ToolContext, router: AgentToolRouter, arguments: [String: JSONValue]
+    ) async throws -> (answer: String, asked: [ComposeEditContext], openedCard: Bool) {
         let box = ContextBox()
         let composeEdit: EmailReplyTool.ComposeEdit = { edit, _, _, _ in
             await box.append(edit)
             return InlineEditResult(response: nil, subject: "Subject", body: "Body", toDelta: nil, ccDelta: nil, bccDelta: nil, textMessage: nil, changeCommand: nil, raw: "")
         }
-        let answer = try await Self.runSourceTool(isForward: isForward, ctx: ctx, composeEdit: composeEdit, arguments: arguments)
-        return (answer, await box.contexts)
+        let ended = Mutex<Result<String, any Error>?>(nil)
+        let run = Task { @MainActor in
+            do {
+                let answer = try await Self.runSourceTool(isForward: isForward, ctx: ctx, composeEdit: composeEdit, arguments: arguments)
+                ended.withLock { $0 = .success(answer) }
+            } catch {
+                ended.withLock { $0 = .failure(error) }
+            }
+        }
+        var openedCard = false
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            if let card = router.takeCompose(for: ComposeTestOrigin.inboxHost) {
+                openedCard = true
+                card.onOutcome(.cancelled)
+            }
+            if let finished = ended.withLock({ $0 }) {
+                return (try finished.get(), await box.contexts, openedCard)
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        run.cancel()
+        throw BoundedWait.DeadlineExpired()
     }
 
     @Test("email_reply and email_forward: the edit request carries the email's own body with its own header")
@@ -519,11 +544,10 @@ struct ComposeEditRecipientRolesTests {
 
             var arguments: [String: JSONValue] = ["unique_id": .int(29), "request": .string("Say Friday works")]
             if isForward { arguments["to"] = .array([.string(Self.primary)]) }
-            let (answer, asked) = try await runWithoutCard(isForward: isForward, ctx: ctx, arguments: arguments)
+            let (answer, asked, openedCard) = try await runWithoutCard(isForward: isForward, ctx: ctx, router: router, arguments: arguments)
             #expect(answer.contains("no longer exists"), "forward \(isForward): \(answer)")
             #expect(asked.isEmpty, "forward \(isForward): the AI was asked about an email that is gone")
-            let noCard = router.takeCompose(for: ComposeTestOrigin.inboxHost) == nil
-            #expect(noCard, "forward \(isForward): a compose card opened for an email that is gone")
+            #expect(!openedCard, "forward \(isForward): a compose card opened for an email that is gone")
         }
     }
 
@@ -685,13 +709,12 @@ struct ComposeEditRecipientRolesTests {
 
                 var arguments: [String: JSONValue] = ["unique_id": .int(26), "request": .string("Say Friday works")]
                 if isForward { arguments["to"] = .array([.string(Self.primary)]) }
-                let (answer, asked) = try await runWithoutCard(isForward: isForward, ctx: ctx, arguments: arguments)
+                let (answer, asked, openedCard) = try await runWithoutCard(isForward: isForward, ctx: ctx, router: router, arguments: arguments)
                 #expect(answer.contains("not found"), "\(label): \(answer)")
                 #expect(asked.isEmpty, "\(label): the AI was asked about an email the mode may not touch")
                 let forbiddenReads = statements.reads(of: "messageBody")
                 #expect(forbiddenReads == 0, "\(label): the body of an email the mode may not touch was read")
-                let noCard = router.takeCompose(for: ComposeTestOrigin.inboxHost) == nil
-                #expect(noCard, "\(label): a compose card opened across the boundary")
+                #expect(!openedCard, "\(label): a compose card opened across the boundary")
 
                 // Control: an email of the current mode, asked the same way, has its body, read once.
                 let contexts = try await sourceEmailContexts(isForward: isForward, ctx: ctx, router: router, numericId: 27)

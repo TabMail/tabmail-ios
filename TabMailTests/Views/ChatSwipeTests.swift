@@ -220,8 +220,8 @@ struct ChatSwipeTests {
         }
     }
 
-    /// A pan whose event the test sets: UIKit's own recognizer type, as the swipe receives it.
-    private final class DeliveredPan: UIPanGestureRecognizer {
+    /// A pan whose event the test sets: the chat's own recognizer type, as the swipe receives it.
+    private final class DeliveredPan: ChatRestingPan {
         var event: UIGestureRecognizer.State = .possible
         var travel: CGFloat = 0
         var speed: CGFloat = 0
@@ -278,6 +278,70 @@ struct ChatSwipeTests {
         #expect(settled.count == 3, "one settle per let-go")
     }
 
+    // ios#1235: UIKit's pan reports at its end the speed of the finger's last move, however long
+    // the finger then held still, so a quick, short swipe held before the lift still flicked open
+    // (measured in `ChatSwipeUITests`).
+    @Test("A swipe held still before the lift lets go at rest: it settles by its distance; lifted with its move it still flicks")
+    func heldSwipeLetsGoAtRest() {
+        let flick = -(ChatViewLayout.swipeFlickVelocity * 2)
+        let short = -Self.reveal / 4
+        /// The settle of a short drag at `flick` speed whose finger lifted `rested` seconds after its
+        /// last move; and the card's close for the same let-go (`ChatCardSwipe.closes`).
+        func letGo(rested: TimeInterval, travel: CGFloat = short, speed: CGFloat = flick) -> (ChatSwipe.Settle?, Bool?) {
+            let pan = DeliveredPan()
+            var drag = ChatSwipeDrag()
+            var settle: ChatSwipe.Settle?
+            var closes: Bool?
+            pan.event = .changed
+            pan.travel = travel
+            pan.moved(at: 10)
+            ChatHorizontalPan.deliver(pan, changed: {
+                drag.moved($0, sign: -1, revealWidth: Self.reveal, width: Self.width, allowsFull: true)
+            }, ended: { _, _ in })
+            pan.lifted(at: 10 + rested)
+            pan.event = .ended
+            pan.speed = speed
+            ChatHorizontalPan.deliver(pan, changed: { _ in }, ended: { velocity, finished in
+                settle = drag.letGo(velocity: velocity, finished: finished, sign: -1, revealWidth: Self.reveal,
+                                    width: Self.width, allowsFull: true)
+                closes = ChatCardSwipe.closes(travel: travel, velocity: velocity, finished: finished)
+            })
+            return (settle, closes)
+        }
+        #expect(abs(short) < ChatViewLayout.cardSwipeCloseDistance, "control: too short to close the card by distance")
+        let lifted = letGo(rested: 0)
+        #expect(lifted.0 == .open && lifted.1 == true, "lifted with its move, the short drag is a flick: it opens, and the card closes")
+        let soon = letGo(rested: ChatViewLayout.flickRest.nextDown)
+        #expect(soon.0 == .open, "lifted just short of the rest, still a flick")
+        let held = letGo(rested: 0.5)
+        #expect(held.0 == .closed, "held still half a second, it settles by its distance: closed")
+        #expect(held.1 == false, "and the card stays")
+        let heldFar = letGo(rested: 0.5, travel: -Self.reveal * 0.75)
+        #expect(heldFar.0 == .open, "held past half the buttons, it still opens by its distance")
+        // Shutting an open reveal: a quick drag back held still does not flick it shut.
+        let pan = DeliveredPan()
+        var drag = ChatSwipeDrag()
+        var settles: [ChatSwipe.Settle] = []
+        for rested in [0.0, 0.5] {
+            drag.offset = -Self.reveal
+            pan.reset()
+            pan.event = .changed
+            pan.travel = Self.reveal / 4
+            pan.moved(at: 20)
+            ChatHorizontalPan.deliver(pan, changed: {
+                drag.moved($0, sign: -1, revealWidth: Self.reveal, width: Self.width, allowsFull: true)
+            }, ended: { _, _ in })
+            pan.lifted(at: 20 + rested)
+            pan.event = .ended
+            pan.speed = -flick
+            ChatHorizontalPan.deliver(pan, changed: { _ in }, ended: {
+                settles.append(drag.letGo(velocity: $0, finished: $1, sign: -1, revealWidth: Self.reveal,
+                                          width: Self.width, allowsFull: true))
+            })
+        }
+        #expect(settles == [.closed, .open], "a quick drag back flicks it shut when lifted at once, and leaves it open when held")
+    }
+
     // MARK: - 6. Wiring
 
     private static func source(_ path: String) throws -> String {
@@ -306,7 +370,7 @@ struct ChatSwipeTests {
                 "the pan holds the freeze under its reveal's id, the one the reveal releases when its view leaves")
         #expect(text.contains("startsAtScreenEdge: atEdge) }, changed: changed, ended: ended))"),
                 "the reveal hands the pan its drag")
-        #expect(text.contains("func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) { Self.handle(recognizer, holding: holdId, changed: changed, ended: ended) }"),
+        #expect(text.contains("func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) { Self.handle(recognizer, holding: holdId, changed: changed, ended: ended) }"),
                 "every recognizer event goes through `handle` (the freeze, ChatSwipeFreezeTests) and `deliver`")
         #expect(text.contains(".onDisappear { ChatSwipeHold.shared.releaseNow(id) open.left(id) }"),
                 "a reveal torn down mid-drag lets go of the id it held")
@@ -559,7 +623,7 @@ struct ChatSwipeTests {
         #expect(asked.isEmpty, "a drag that is not sideways never reaches the chat's own check")
 
         let text = try Self.source("TabMail/Views/Chat/ChatSwipe.swift")
-        #expect(text.contains("func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer { Self.makePan(delegate: context.coordinator) }"))
+        #expect(text.contains("func makeUIGestureRecognizer(context: Context) -> Recognizer { Self.makePan(delegate: context.coordinator) }"))
     }
 
     /// A pan whose speed the test sets, as UIKit reports it to the delegate before the pan starts.
