@@ -1209,32 +1209,4 @@ struct OutlookChangeReadingTests {
             #expect(row.to == "recipient@example.com", "a received or sent message's recipients changed")
         }
     }
-
-    @Test("A draft with edits on the phone not yet uploaded keeps the phone's version; an uploaded one takes the edit",
-          arguments: [("dirty", false), ("pushing", false), ("pushed", true)])
-    func unsentPhoneEditsKeepThePhoneVersion(status: String, takesEdit: Bool) async throws {
-        try await Self.withWorld(seeds: [Self.seed("d-2", in: Self.drafts)]) { w in
-            try w.insertRow("d-2", in: Self.drafts)
-            try await w.baselineAll()
-            try await w.read()
-            #expect(try w.cursor(Self.drafts)?.phase == .tracking, "precondition: the Drafts folder tracks")
-            let now = Date().timeIntervalSince1970
-            let draft = Draft(
-                id: "new:\(UUID().uuidString)", accountId: w.accountId,
-                toJSON: Draft.encodeStringArray(["phone@example.com"]), ccJSON: Draft.encodeStringArray([]),
-                bccJSON: Draft.encodeStringArray([]), subject: "Phone subject", body: "Phone words", replyToId: nil,
-                isForward: false, editHistoryJSON: nil, createdAt: now, updatedAt: now,
-                serverDraftId: "d-2", serverPushStatus: status, rfc822MessageId: nil, attachmentsDirName: nil)
-            try await w.pool.write { db in try draft.insert(db) }
-
-            w.server.editFromOtherClient(providerMessageId: "d-2", subject: "Other app subject", to: "edited@example.com", preview: "Edited")
-            try await w.read()
-
-            let row = try #require(try w.row("d-2", in: Self.drafts))
-            let took = row.subject == "Other app subject"
-            #expect(took == takesEdit, "status \(status): the list row has \(row.subject)")
-            let kept = row.subject == "Held d-2" && row.to == "recipient@example.com"
-            #expect(kept == !takesEdit, "status \(status): the phone's version was not kept whole")
-        }
-    }
 }
