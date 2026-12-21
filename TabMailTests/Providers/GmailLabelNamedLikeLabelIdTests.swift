@@ -22,8 +22,8 @@ struct GmailLabelNamedLikeLabelIdTests {
     private static let accountId = "label-shaped-name-gmail"
 
     /// `Label_77` is a user label the user named `Label_5`; `Label_8` is one
-    /// whose name happens to equal its own id (the shape test fixtures that
-    /// serve `name = id` produce). `Label_3` is Gmail's auto-created `Notes`.
+    /// whose name equals its own id, which is what a placeholder row looks like,
+    /// so it stays hidden. `Label_3` is Gmail's auto-created `Notes`.
     private static let labelsJSON = #"""
     { "labels": [
       { "id": "INBOX", "name": "INBOX", "type": "system" },
@@ -55,8 +55,8 @@ struct GmailLabelNamedLikeLabelIdTests {
 
         let folders = try await provider.fetchFolders()
         let customFolders = Set(folders.filter { $0.role == .custom }.map(\.path))
-        #expect(customFolders == ["Label_77", "Label_8", "Label_100"],
-                "every user label the user named is a folder; Notes and tm_reply are not")
+        #expect(customFolders == ["Label_77", "Label_100"],
+                "every user label the user named is a folder; Notes, tm_reply and a name equal to its id are not")
         #expect(folders.first { $0.path == "Label_77" }?.name == "Label_5")
 
         _ = try await pool.write { db in
@@ -65,7 +65,8 @@ struct GmailLabelNamedLikeLabelIdTests {
         let storedFolderPaths = try await pool.read { db in
             try Set(Folder.filter(Column("accountId") == Self.accountId).fetchAll(db).map(\.path))
         }
-        #expect(storedFolderPaths.isSuperset(of: ["Label_77", "Label_8", "Label_100"]))
+        #expect(storedFolderPaths.isSuperset(of: ["Label_77", "Label_100"]))
+        #expect(!storedFolderPaths.contains("Label_8"))
 
         let labelNames = try await pool.read { db in
             try UserLabelStore.allLabels(accountId: Self.accountId, in: db).map(\.name)
@@ -78,6 +79,42 @@ struct GmailLabelNamedLikeLabelIdTests {
         let found = try await provider.findLabelByName("label_5")
         #expect(found?.id == "Label_77")
         #expect(found?.name == "Label_5")
+    }
+
+    /// A stored placeholder row (sync names a label it does not know yet after its
+    /// own id) stays hidden at every read that shows labels, while a row whose real
+    /// name has the same shape is shown. Two-sided: both rows are on one message.
+    @Test("A stored placeholder row stays hidden at every label read; a real Label_N name is shown")
+    func storedPlaceholderStaysHidden() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        let account = try FolderEpochTestFixture.makeAccount(id: Self.accountId, provider: .gmail, pool: pool)
+        _ = try await pool.write { db in
+            try SyncEngine.applyFolderList(
+                [FolderInfo(name: "INBOX", path: "INBOX", role: .inbox, unreadCount: 0, totalCount: 1)], account: account, db: db)
+        }
+        try FolderEpochTestFixture.insertHeaders(accountId: Self.accountId, path: "INBOX", uids: [1], pool: pool)
+        let messageId = try await pool.write { db -> String in
+            try UserLabel(accountId: Self.accountId, providerLabelId: "Label_77", name: "Label_5", isSystem: false).insert(db)
+            try UserLabel(accountId: Self.accountId, providerLabelId: "Label_46", name: "Label_46", isSystem: false).insert(db)
+            let header = try MessageHeader.filter(Column("accountId") == Self.accountId).fetchOne(db)
+            let id = try #require(header?.id)
+            try MessageUserLabel(messageId: id, userLabelId: "\(Self.accountId):Label_77").insert(db)
+            try MessageUserLabel(messageId: id, userLabelId: "\(Self.accountId):Label_46").insert(db)
+            return id
+        }
+
+        let (all, loaded, onMessage) = try await pool.read { db in
+            (try UserLabelStore.allLabels(accountId: Self.accountId, in: db).map(\.name),
+             try UserLabelStore.loadLabels(for: [messageId], in: db)[messageId]?.map(\.name) ?? [],
+             try UserLabelStore.labelsForMessage(messageId, in: db).map(\.name))
+        }
+        #expect(all == ["Label_5"])
+        #expect(loaded == ["Label_5"])
+        #expect(onMessage == ["Label_5"])
     }
 
     /// The name hides a label only where it IS the raw id: a stored label row
