@@ -174,10 +174,8 @@ struct MessageDetailViewModelBodyReadTests {
         let inbox = try insertRow(env, id: "1", folderPath: "INBOX")
         let vm = MessageDetailViewModel(messageId: inbox.id, dbPool: env.pool, fetchBodyOverride: { _ in })
         let changed = Mutex(false)
-        withObservationTracking {
-            _ = vm.folderMoveIsForbidden(inbox)
-            _ = vm.chatHasInboxCopy
-        } onChange: { changed.withLock { $0 = true } }
+        // The controls alone: the chat's own answer is observed apart (`chatRedrawsOnlyWhenItsAnswerChanges`).
+        withObservationTracking { _ = vm.folderMoveIsForbidden(inbox) } onChange: { changed.withLock { $0 = true } }
         #expect(!changed.withLock { $0 }, "control: nothing changed before the rows are shown")
         vm._testSeedMessage(inbox)
         await vm.folderRolesRead?.value
@@ -199,15 +197,24 @@ struct MessageDetailViewModelBodyReadTests {
 
         let redrawn = Mutex(false)
         withObservationTracking { _ = vm.chatHasInboxCopy } onChange: { redrawn.withLock { $0 = true } }
+        let controlsRedrawn = Mutex(false)
+        withObservationTracking { _ = vm.folderMoveIsForbidden(archived) } onChange: { controlsRedrawn.withLock { $0 = true } }
         vm.threadMessages = [archived]
         await vm.folderRolesRead?.value
         #expect(vm.folderRoles?.folderIds.contains(archived.folderId) == true, "control: a new roles read landed")
+        #expect(controlsRedrawn.withLock { $0 }, "the email screen's controls are drawn again when the read lands")
         #expect(!redrawn.withLock { $0 }, "a roles read that leaves the answer as it was does not redraw the chat")
 
         vm.threadMessages = [archived, drafted]
         await vm.folderRolesRead?.value
         #expect(vm.folderRoles?.folderIds.contains(drafted.folderId) == true, "control: a second roles read landed")
         #expect(!redrawn.withLock { $0 }, "nor does the next one")
+
+        vm._testSeedMessage(archived)
+        vm.threadMessages = []
+        await vm.folderRolesRead?.value
+        #expect(!vm.chatHasInboxCopy, "control: no Inbox email is left")
+        #expect(redrawn.withLock { $0 }, "a read that changes the answer redraws the chat")
     }
 
     private static func source(_ path: String) throws -> String {
