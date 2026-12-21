@@ -671,19 +671,22 @@ actor SyncEngine {
     /// Only fetches new headers and enqueues to body/AI/embedding queues.
     /// Does NOT start backfill, bulk index, embedding rebuild, or full sync fallback.
     /// Designed to complete well within iOS's ~30s background budget.
-    /// Returns (changed, reason) where reason describes what happened for diagnostics,
-    /// or nil when another pass of the account was running: the account's
-    /// follow-up flag is set and nothing was read (`oneSyncAtATimeOrFollowUp`).
+    /// Returns (changed, reason, failure) where reason describes what happened for
+    /// diagnostics, or nil when another pass of the account was running: the
+    /// account's follow-up flag is set and nothing was read (`oneSyncAtATimeOrFollowUp`).
+    /// `failure` is the error a failed read ended with: the pass catches it and
+    /// returns, so its callers report the account as failed instead of treating
+    /// the call's return as a read (#918).
     /// - Parameter deadline: the caller's own deadline for this call (its timeout),
     ///   or nil when it sets none. The pass reads only what it can apply before it
     ///   (ADR-IOS-104 decision 2, amended). It never waits for its turn, so the
     ///   caller's time limit counts from when the pass takes the turn.
     @discardableResult
-    func backgroundDeltaSync(account: Account, inboxOnly: Bool = false, deadline: Date? = nil) async throws -> (changed: Bool, reason: String)? {
+    func backgroundDeltaSync(account: Account, inboxOnly: Bool = false, deadline: Date? = nil) async throws -> (changed: Bool, reason: String, failure: (any Error)?)? {
         guard let queue = workQueues[account.id] else {
             BackgroundSyncLogger.logDebug("[Sync:bg] No provider for \(account.emailAddress) — skipping")
             BackgroundSyncLogger.log("bgDelta: \(account.emailAddress) noProvider")
-            return (false, "noProvider")
+            return (false, "noProvider", nil)
         }
         let provider = queue.provider
 
@@ -699,10 +702,10 @@ actor SyncEngine {
 
     private func backgroundDeltaPass(
         accountId: String, queue: ProviderWorkQueue, provider: any EmailProvider, inboxOnly: Bool, deadline: Date?
-    ) async throws -> (changed: Bool, reason: String) {
+    ) async throws -> (changed: Bool, reason: String, failure: (any Error)?) {
         guard let account = try await accountAtTurnStart(accountId) else {
             BackgroundSyncLogger.logDebug("[Sync:bg] Account \(accountId.prefix(8)) was removed before its turn — skipping")
-            return (false, "noAccount")
+            return (false, "noAccount", nil)
         }
 
         // Pool creates connections on demand via checkout — no explicit connect needed.
@@ -731,7 +734,7 @@ actor SyncEngine {
             }
             if result.outOfTime {
                 BackgroundSyncLogger.log("bgDelta: \(account.emailAddress) noTime")
-                return (false, "noTime")
+                return (false, "noTime", nil)
             }
             if result.succeeded {
                 try await dbPool.write { db in
@@ -740,11 +743,11 @@ actor SyncEngine {
                 }
                 BackgroundSyncLogger.logDebug("[Sync:bg] Delta sync completed for \(account.emailAddress) (changes: \(result.hadChanges))")
                 await Self.checkpointWALThrottled()
-                return (result.hadChanges, result.hadChanges ? "deltaChanges" : "deltaNoChanges")
+                return (result.hadChanges, result.hadChanges ? "deltaChanges" : "deltaNoChanges", nil)
             } else {
                 BackgroundSyncLogger.logDebug("[Sync:bg] Delta not ready for \(account.emailAddress) (no cursor or expired) — will full-sync on foreground")
                 BackgroundSyncLogger.log("bgDelta: \(account.emailAddress) noCursor")
-                return (false, "noCursor")
+                return (false, "noCursor", nil)
             }
         } catch {
             // The failed attempt may have written the bookmark already (a refusal
@@ -763,7 +766,7 @@ actor SyncEngine {
                             .updateAll(db, Column("lastSyncedAt").set(to: Date()))
                     }
                     BackgroundSyncLogger.logDebug("[Sync:bg] Delta sync completed for \(account.emailAddress) after retry (changes: \(retry.hadChanges))")
-                    return (retry.hadChanges, retry.hadChanges ? "deltaChanges(retry)" : "deltaNoChanges(retry)")
+                    return (retry.hadChanges, retry.hadChanges ? "deltaChanges(retry)" : "deltaNoChanges(retry)", nil)
                 }
             }
             BackgroundSyncLogger.logDebug("[Sync:bg] Delta sync failed for \(account.emailAddress): \(error) — will full-sync on foreground")
@@ -772,7 +775,7 @@ actor SyncEngine {
                 BackgroundSyncLogger.logError("\(error)", source: "deltaSync:\(account.emailAddress)")
             }
             let errorDesc = String(describing: error).prefix(100)
-            return (false, "error(\(errorDesc))")
+            return (false, "error(\(errorDesc))", error)
         }
     }
 
