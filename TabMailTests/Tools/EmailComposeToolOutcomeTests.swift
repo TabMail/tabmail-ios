@@ -243,7 +243,10 @@ struct EmailComposeToolOutcomeTests {
             _ = try? await task.value
             return
         }
-        #expect(req.origin == ComposeTestOrigin.inbox)
+        // The asking chat's origin, with the account the tool writes from (the database's one account).
+        let expected = ComposeOrigin(
+            sessionKey: ComposeTestOrigin.inbox.sessionKey, screen: ComposeTestOrigin.inbox.screen, fromAccountId: "acc1")
+        #expect(req.origin == expected)
         req.onOutcome(.cancelled)
         _ = try await task.value
     }
