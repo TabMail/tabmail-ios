@@ -3221,8 +3221,10 @@ final class MessageDetailViewModel {
     /// Load body for a thread message on demand (when user expands a bubble), fetching it first
     /// when it is not stored, then keep it for the card (`threadBodies`). A body that cannot be read
     /// is not kept, so the card shows none.
+    /// Its reads use GRDB's own pool, never the prioritized read that first waits for a pending
+    /// staging merge (seconds on a notification tap, see `loadBody`): a stored body shows at once.
     func loadThreadMessageBody(_ threadMsg: MessageHeader) async {
-        let hasBody = (try? await dbPool.read { db in try HTMLCachePair.isCached(db, headerId: threadMsg.id) }) ?? false
+        let hasBody = (try? await dbPool.pool.read { db in try HTMLCachePair.isCached(db, headerId: threadMsg.id) }) ?? false
         if !hasBody {
             do {
                 if let override = _fetchBodyOverride {
@@ -3234,7 +3236,7 @@ final class MessageDetailViewModel {
                 if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Failed to load thread message body: \(error)") }
             }
         }
-        if let body = try? await dbPool.read({ db in try MessageBody.fetchOne(db, key: threadMsg.id) }) {
+        if let body = try? await dbPool.pool.read({ db in try MessageBody.fetchOne(db, key: threadMsg.id) }) {
             threadBodies[threadMsg.id] = body
         }
     }

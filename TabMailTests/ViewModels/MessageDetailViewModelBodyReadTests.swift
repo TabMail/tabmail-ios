@@ -213,5 +213,14 @@ struct MessageDetailViewModelBodyReadTests {
         let reader = String(model[start.lowerBound..<end.upperBound])
         #expect(reader.contains("try? await dbPool.pool.read { db in"),
                 "GRDB's own read: never the prioritized read that waits for a pending staging merge")
+        guard let cardStart = model.range(of: "func loadThreadMessageBody("),
+              let cardEnd = model.range(of: "\n    }\n", range: cardStart.upperBound..<model.endIndex) else {
+            Issue.record("control: loadThreadMessageBody is found")
+            return
+        }
+        let cardLoad = String(model[cardStart.lowerBound..<cardEnd.upperBound])
+        #expect(cardLoad.components(separatedBy: "await dbPool.pool.read").count == 3,
+                "the card's stored body is read without waiting for a staging merge, both reads")
+        #expect(!cardLoad.contains("await dbPool.read"), "no prioritized read in the card's load")
     }
 }
