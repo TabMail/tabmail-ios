@@ -747,6 +747,17 @@ struct SignOutHandshakeTests {
         }
     }
 
+    @Test("Scheduling a deletion logs out at the sign-in project the session came from")
+    func schedulingDeletionUsesTheSessionsProject() async throws {
+        let setting = DevServersTests.devServers(true)
+        defer { setting.restore() }
+        try await withHarness { journal, _, _ in
+            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: testUserId)
+            let urls = journal.logoutRequests().map { $0.url?.absoluteString }
+            #expect(urls == [TabMailAuthProject.development.baseURL + "/auth/v1/logout?scope=local"])
+        }
+    }
+
     @Test("Scheduling a deletion never ends the session of somebody who signed in since")
     func schedulingDeletionLeavesAnotherSubjectAlone() async throws {
         try await withHarness { journal, _, _ in
