@@ -1264,8 +1264,8 @@ struct AITextMessageCallerTests {
     }
 
     /// THE SYSTEM PROPERTY (main's `recomputeDoesNotStoreOnAReplacementSeatedDuringTheModelCall`):
-    /// another email seated at the address while the model writes keeps its own suggestion, and the
-    /// card, whose stored suggestion is the email's own, shows nothing it could not store. The
+    /// another email seated at the address while the model writes keeps its own suggestion; the
+    /// card still shows the answer the user asked for, which was written for the email it holds (#1719). The
     /// original and the replacement hold the SAME stored suggestion, so the whole-value compare alone
     /// would let the write through: only the identity check keeps the answer off the replacement.
     @Test("A different email seated at the address while the model runs keeps its own suggestion",
@@ -1302,7 +1302,7 @@ struct AITextMessageCallerTests {
 
             // Non-vacuity: the model was asked, about the email compose opened for.
             #expect(backend.messages.count == 1)
-            #expect(suggestion == nil, "the card showed an answer it could not store")
+            #expect(suggestion?.body == Self.replyBody, "the card dropped the answer the user asked for")
             let fetched = try fixture.row()
             let row = try #require(fetched)
             #expect(row.rfc822MessageId == "different@example.com")

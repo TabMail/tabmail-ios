@@ -1,9 +1,8 @@
 ## ADR-IOS-117: A Chat's Unsent Words Are Kept on This iPhone, Keyed by the Thread's Chat
 
-**Status:** Active (2026-11-18, iOS #979). Built on the chat-view train (ADR-IOS-114). The owner chose A
-on the board question cv-unsent-words: unsent words are kept like Messages keeps them, also after the app
-was closed. The coordinator ruled the storage (2026-11-18): a local on-device store keyed by the thread's
-chat key, not a mail draft.
+**Status:** Active (2026-11-18, iOS #979). Built on the chat-view train (ADR-IOS-114). Unsent
+words are kept like Messages keeps them, also after the app was closed. The coordinator ruled the storage
+(2026-11-18): a local on-device store keyed by the thread's chat key, not a mail draft.
 
 **Context:** The words typed in a pill's field lived only in the view's own state (`@State fieldFill`,
 `ChatFieldFill`). Close kept them because the view stayed alive; Back tore the screen down and the words

@@ -910,7 +910,7 @@ struct ComposeSuggestionPersistTests {
         let helper = try functionBody(
             "nonisolated static func storedSuggestionAtOpen(for reply: MessageHeader, db: Database) throws -> ReplyResult? {",
             before: "private func prepopulate() {", in: source)
-        let guardLine = try #require(helper.range(of: "guard try AIWriteTarget.stillHolds(reply, db: db) else { return nil }\n"))
+        let guardLine = try #require(helper.range(of: "guard try AIWriteTarget.stillHolds(reply, db: db) else { return reply.suggestionAsShown }\n"))
         let fetch = try #require(helper.range(of: "return try MessageHeader.fetchOne(db, key: reply.id)?.suggestion"))
         #expect(guardLine.lowerBound < fetch.lowerBound, "the identity check guards the stored-suggestion read, before the value")
     }
@@ -1150,52 +1150,59 @@ struct ComposeSuggestionPersistTests {
         #expect(cleared == nil)
     }
 
-    @Test("A different email seated at the reply's address never supplies the suggestion", arguments: epochProviders)
+    /// The held header's own suggestion, never the stored one of the email now at the address (#1718).
+    private func expectHeldOwn(_ shown: ReplyResult?, _ comment: Comment) {
+        #expect(shown?.body == Self.earlier, comment)
+        #expect(shown?.body != Self.replacementsOwn, "another email's suggestion was shown")
+    }
+
+    @Test("A different email seated at the reply's address never supplies the suggestion; the held email's own is shown", arguments: epochProviders)
     func openingSuggestionRefusesAnotherEmailAtTheAddress(provider: AccountProvider) throws {
         let db = try epochFixture(provider, folderEpoch: 111)
         let held = header(rfc822: "<x@example.com>", epoch: 111)
         try seat(replacement(rfc822: "<y@example.com>", epoch: nil), in: db)
         let shown = try storedSuggestionAtOpen(for: held, in: db)
-        #expect(shown == nil)
+        expectHeldOwn(shown, "the email the card is for shows its own suggestion")
     }
 
-    @Test("A Message-ID-less replacement seated under the new numbering never supplies the suggestion", arguments: epochProviders)
+    @Test("A Message-ID-less replacement seated under the new numbering never supplies the suggestion; the held email's own is shown", arguments: epochProviders)
     func openingSuggestionRefusesAMessageIDLessReplacement(provider: AccountProvider) throws {
         let db = try epochFixture(provider, folderEpoch: 222)
         let held = header(rfc822: nil, epoch: 111)
         try seat(replacement(rfc822: nil, epoch: 222), in: db)
         let shown = try storedSuggestionAtOpen(for: held, in: db)
-        #expect(shown == nil)
+        expectHeldOwn(shown, "the email the card is for shows its own suggestion")
     }
 
     /// The opened email has neither a Message-ID nor a numbering, so nothing can prove the row at its
-    /// address is still it: the stored row is never read for the suggestion, whatever sits there.
-    @Test("With nothing to prove the opened email, the stored row never supplies the suggestion", arguments: epochProviders)
+    /// address is still it: the stored row is never read for the suggestion, whatever sits there, and
+    /// the held header's own is shown.
+    @Test("With nothing to prove the opened email, the stored row never supplies the suggestion; the held email's own is shown", arguments: epochProviders)
     func openingSuggestionWithNothingToProveReadsNothing(provider: AccountProvider) throws {
         let db = try epochFixture(provider, folderEpoch: 222)
         let held = header(rfc822: nil, epoch: nil)
         try seat(replacement(rfc822: "<y@example.com>", epoch: 222), in: db)
         let shown = try storedSuggestionAtOpen(for: held, in: db)
-        #expect(shown == nil)
+        expectHeldOwn(shown, "the email the card is for shows its own suggestion")
     }
 
-    @Test("With the row gone nothing stored is read, and the suggestion the caller gave is shown", arguments: epochProviders)
+    @Test("With the row gone the held email's own suggestion is shown, and a suggestion the caller gave wins", arguments: epochProviders)
     func openingSuggestionShowsTheGivenOneWhenTheRowIsGone(provider: AccountProvider) throws {
         let db = try epochFixture(provider, folderEpoch: 111)
         let held = header(rfc822: "<x@example.com>", epoch: 111)
         let stored = try storedSuggestionAtOpen(for: held, in: db)
-        #expect(stored == nil)
-        let given = ReplyResult(body: Self.earlier, textMessage: "Earlier text", changeCommand: "Earlier command")
+        #expect(stored?.body == Self.earlier, "with the row gone the card showed nothing")
+        let given = ReplyResult(body: "given by the caller", textMessage: "Given text", changeCommand: "Given command")
         let shown = ComposeDraftGuards.suggestionToShow(
             given: given, isReply: true, onlyToChosen: false, sendingAccountId: nil, replyAccountId: nil, freshSuggestion: { stored })
         #expect(shown == given)
     }
 
-    /// The chat view's rule for a renumbered email (a difference from main, listed in the merge's PR):
-    /// a card that holds the OLD address shows nothing stored, since nothing proves the row there is
-    /// its email; a draft that resolves the email at its NEW address (`Draft.resolveReplyQuote`) holds
-    /// that row, and its card shows the whole stored suggestion.
-    @Test("After a renumbering, the old address shows nothing stored and the email at its new address shows its whole suggestion",
+    /// A renumbered email: a card that holds the OLD address reads nothing stored, since nothing
+    /// proves the row there is its email, and shows the held header's own suggestion (#1718); a draft
+    /// that resolves the email at its NEW address (`Draft.resolveReplyQuote`) holds that row, and its
+    /// card shows the whole stored suggestion.
+    @Test("After a renumbering, the old address shows the held email's own suggestion and the email at its new address shows its whole stored one",
           arguments: epochProviders)
     func openingSuggestionAfterARenumberingTakesOnlyTheNewAddress(provider: AccountProvider) throws {
         let db = try epochFixture(provider, folderEpoch: 222)
@@ -1209,7 +1216,8 @@ struct ComposeSuggestionPersistTests {
         #expect(movedRow.id != held.id, "setup: the email moved to another address")
 
         let atOldAddress = try storedSuggestionAtOpen(for: held, in: db)
-        #expect(atOldAddress == nil, "a card holding the old address shows nothing stored")
+        #expect(atOldAddress?.body == Self.earlier, "a card holding the old address shows the held email's own suggestion")
+        #expect(atOldAddress != Self.storedWhole, "a card holding the old address read the stored row")
         let resolved = try row(db, movedRow.id)
         let atNewAddress = try storedSuggestionAtOpen(for: resolved, in: db)
         #expect(atNewAddress == Self.storedWhole, "the draft resolved to the new address shows the whole stored value")

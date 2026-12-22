@@ -137,7 +137,7 @@ actor KBRefinementService {
     /// Build [USER]/[AGENT] chat history text from session turns.
     /// Matches TB's format in `_kbUpdateImpl`.
     /// The turns as the refine's chat history: a user's words fresh, each answer an encoded part with its own entries,
-    /// so only an answer's region vouches for its ids.
+    /// so only an answer's region vouches for its ids. An answer stored before entries were kept is left out.
     static func buildChatHistory(from turns: [ChatTurn]) -> PrivacyRequestText {
         var parts: [PrivacyRequestText] = []
 
@@ -148,7 +148,7 @@ actor KBRefinementService {
                     parts.append(.fresh("[USER]: \(userMessage)"))
                 }
             case "assistant":
-                if !turn.content.isEmpty {
+                if turn.isSentToModel, !turn.content.isEmpty {
                     parts.append(.encoded(PrivacyEncodedText(text: "[AGENT]: \(turn.content)", values: PrivacyValues(json: turn.privacyValues))))
                 }
             default:

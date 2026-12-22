@@ -2720,7 +2720,8 @@ struct ComposeView: View {
 
     /// What `recomputeReply` does, without the view: ask for a new reply to `reply` and store
     /// it with its text message and change command. Returns the reply for the suggestion, or nil
-    /// when there is none. Internal for testability.
+    /// when there is none or the card closed meanwhile. A reply whose store was refused is still
+    /// returned, so the card shows the user's Recompute (#1719). Internal for testability.
     ///
     /// The email's identity is checked with the read, before the AI is asked: a row now holding
     /// another email is never sent. A recompute from another sender than the email's own account
@@ -2781,9 +2782,9 @@ struct ComposeView: View {
                 // reset reuses the address), so the result is stored only while that row
                 // is still the email being replied to, and only over the suggestion this
                 // recompute started from: a newer one (a later recompute that finished first)
-                // wins. A recompute its card cancelled stores nothing. For the email's own account
-                // only a stored result is shown, so the card never shows a suggestion the chat
-                // does not hold; another sender's stays in this card alone.
+                // wins. A recompute its card cancelled stores and shows nothing. A refused store
+                // still shows the answer in this card, as an answer for another sender does: the
+                // user asked for it (#1719); it is simply not kept for the chat or a reopen.
                 guard account.id == reply.accountId else { return result }
                 var outcome = AIWriteOutcome.dropped
                 if !Task.isCancelled {
@@ -2791,7 +2792,7 @@ struct ComposeView: View {
                         answered.stored, values: answered.values, replacing: read.1, replyTo: reply, db: dbPool)
                 }
                 BackgroundSyncLogger.logDebug("[Compose] Recomputed reply for \(reply.messageId), stored: \(outcome == .written)")
-                return outcome == .written ? result : nil
+                return Task.isCancelled ? nil : result
             }
             BackgroundSyncLogger.logDebug("[Compose] Recompute returned nil/empty for \(reply.messageId)")
         } catch {
@@ -3476,10 +3477,12 @@ struct ComposeView: View {
 
     /// The AI Suggestion a reply card shows at open when the caller gave none (`prepopulate`'s
     /// `freshSuggestion`): the row's own, read only while the row is still the email replied to.
-    /// Another email seated at its address (a UIDVALIDITY reset) never lends the card its
-    /// suggestion. Internal for testability.
+    /// When nothing proves it is (the row is gone, another email sits at its address after a
+    /// UIDVALIDITY reset, or the email has nothing to prove it by), the suggestion the held header
+    /// carries, which is the email's own as the caller captured it (#1718). Another email seated at
+    /// its address never lends the card its suggestion. Internal for testability.
     nonisolated static func storedSuggestionAtOpen(for reply: MessageHeader, db: Database) throws -> ReplyResult? {
-        guard try AIWriteTarget.stillHolds(reply, db: db) else { return nil }
+        guard try AIWriteTarget.stillHolds(reply, db: db) else { return reply.suggestionAsShown }
         // Shown decoded; the card passes it back as the `expected` of its stores.
         return try MessageHeader.fetchOne(db, key: reply.id)?.suggestionAsShown
     }

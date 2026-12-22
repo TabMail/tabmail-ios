@@ -147,7 +147,7 @@ struct PromptWriterIntegrationTests {
             func turn(_ role: String) -> ChatTurn {
                 ChatTurn(id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000, role: role,
                          content: "text", userMessage: role == "user" ? "text" : nil, type: "normal", chars: 4,
-                         renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil)
+                         renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: role == "user" ? nil : "[]")
             }
             await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
             #expect(persisted(.kb).contains("\(tag) refined fact"))

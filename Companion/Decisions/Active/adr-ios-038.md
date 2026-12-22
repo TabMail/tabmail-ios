@@ -74,6 +74,10 @@ Added after the line beginning "short-circuit logic ever changes.":
    has a tag and the filtered sentinel, which is not cached (`AccountManager.storeSuggestion`); any
    other folder has the chat summary only, and a draft nothing (`ActiveAIQueue.chatSummaryAllowed`).
    Pinned per email by `DemoSeedLiveParityTests`.
+   *Amended 2026-12-21 (#1734):* a thread's newest email from someone else has a full suggestion in
+   any folder but Drafts and Sent, since the chat asks for one there (`ActiveAIQueue.chatReplyWanted`).
+   The two such emails (HR in Archive, the Weekly Byte in Newsletters) are seeded with theirs, so
+   opening either asks the AI nothing.
 
 Added after the line beginning "switch refuses it too.":
 
