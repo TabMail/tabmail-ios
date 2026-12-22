@@ -290,16 +290,19 @@ final class PrivacyToolLoop: Sendable {
     }
 
     /// The chain's answer with its real values back, as `BackendClient.restored` restores a single request's, when the
-    /// chain was flagged; an unflagged answer is read as today.
+    /// chain was flagged; an unflagged answer is read as today. The reasoning, which the chat stores and sends back, also
+    /// comes in its stored form, whole whether or not it resolves.
     func restored(_ response: CompletionsResponse) throws -> CompletionsResponse {
         guard flagged else { return response }
         let carried = carried
-        return try BackendClient.restored(
+        var restored = try BackendClient.restored(
             response,
             answer: { [reader, engine = scope.engine] in
                 try PrivacyExchange.resolve(answer: $0, reader: reader, engine: engine, carried: carried)
             },
             text: { [engine = scope.engine] in try engine.restore.resolve(text: $0, carried: carried) })
+        restored.privacyEncoded?.thinking = try response.thinking.map { try scope.engine.restore.encode(text: $0, carried: carried) }
+        return restored
     }
 
     /// A text the UI shows from the stream (a status label, an error line) restored, or nil when it holds an
