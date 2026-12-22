@@ -293,7 +293,18 @@ extension SyncEngine {
             id: folder.id, path: folder.path, role: folder.role, cursor: folder.changeCursor,
             isSynced: isSynced, heldSince: folder.oldestSyncedDate,
             addressEpoch: knownUidValidity(folder.lastKnownUidValidity),
-            olderMailComplete: folder.backfillComplete, olderMailCursor: folder.backfillUidCursor)
+            olderMailComplete: folder.backfillComplete, olderMailCursor: folder.backfillUidCursor,
+            listedFrom: listedFrom(folder))
+    }
+
+    /// `ChangeFolder.listedFrom`: the window floor the folder's listings recorded in
+    /// its epoch. With none, a tracked folder was empty when it was listed (tracking
+    /// starts only after a finished window listing), so it is held whole; a folder
+    /// not tracked may never have been listed, and nothing is claimed for it.
+    private nonisolated static func listedFrom(_ folder: Folder) -> Int? {
+        guard !folder.backfillComplete, let epoch = knownUidValidity(folder.lastKnownUidValidity) else { return nil }
+        return CatchUpWindowFloor.read(folder.catchUpState, epoch: epoch)
+            ?? (FolderChangeState(raw: folder.changeState).tracking ? 1 : nil)
     }
 
     /// The distinct ids one pass reads again: the folders' lists taken in turn,

@@ -601,6 +601,8 @@ struct CompletionsResponse: Decodable, Sendable {
 struct PrivacyEncodedAnswer: Sendable {
     let assistant: PrivacyEncodedText?
     let refinedKB: PrivacyEncodedText?
+    /// A tool loop's reasoning, set by `PrivacyToolLoop.restored` even when its shown form was dropped as unresolved.
+    var thinking: PrivacyEncodedText? = nil
 }
 
 // MARK: - BYOK wire types

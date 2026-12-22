@@ -29,8 +29,9 @@ import SwiftMail
 //     UIDNEXT too (a moved-in row re-keyed there); one it does not hold is ignored;
 //   - other changed FLAGS below the bookmark's UIDNEXT become partial records (the
 //     whole flag and keyword set); a changed message the folder does not hold,
-//     inside the range the older-mail walk has downloaded (`heldRangeStart`,
-//     never the lowest row held now), is fetched in full (an un-deleted one);
+//     inside the range the window listings or the older-mail walk have reached
+//     (`heldRangeStart`, never the lowest row held now), is fetched in full (an
+//     un-deleted one);
 //   - UIDs at or above the bookmark's UIDNEXT are arrivals, fetched in full on
 //     the same selection; more than `SyncConfig.imapChangeArrivalsLimit` refuses
 //     with `.tooFarBehind`; a `\Deleted` arrival is not inserted;
@@ -370,19 +371,23 @@ extension IMAPProvider {
         return FolderChanges(folderId: folder.id, status: .failed(error), cursor: cursor.encoded)
     }
 
-    /// The lowest UID of the range the device holds the folder in, from the
-    /// older-mail walk's progress (`ChangeFolder.olderMailComplete`,
-    /// `olderMailCursor`): every UID once the walk has completed; above its
-    /// position while it runs (it walks down from UIDNEXT); nil before it starts.
+    /// The lowest UID of the range the device holds the folder in: every UID once
+    /// the older-mail walk has completed (`ChangeFolder.olderMailComplete`);
+    /// otherwise the lower of the walk's position (`olderMailCursor`: it walks down
+    /// from UIDNEXT, so it holds what is above) and the listed window
+    /// (`listedFrom`), which the device holds before the walk starts, and while the
+    /// walk is held inside it (#984); nil with neither.
     /// A UID below this is the walk's to download, not the change reader's.
     /// Never the lowest row the folder holds now: a message removed through
     /// `\Deleted` elsewhere moves that row, and once un-deleted it would fall
     /// outside the range for good while the bookmark moves past it.
     nonisolated static func heldRangeStart(_ folder: ChangeFolder) -> Int? {
-        heldRangeStart(olderMailComplete: folder.olderMailComplete, olderMailCursor: folder.olderMailCursor)
+        let walked = heldRangeStart(olderMailComplete: folder.olderMailComplete, olderMailCursor: folder.olderMailCursor)
+        return [walked, folder.listedFrom].compactMap { $0 }.min()
     }
 
-    /// The same rule from the walk's two values (the catch-up's lower bound, #1062).
+    /// The walk's part alone (the catch-up's lower bound, which adds its own floor
+    /// rule, #1062).
     nonisolated static func heldRangeStart(olderMailComplete: Bool, olderMailCursor: Int?) -> Int? {
         if olderMailComplete { return 1 }
         return olderMailCursor.map { $0 + 1 }
@@ -550,8 +555,8 @@ extension IMAPProvider {
     /// UID sits, held at lookup or not (IOS-IMAP-001 D3); a changed message at or above the
     /// bookmark's UIDNEXT is an arrival, fetched in full; a held one gets a
     /// partial record (its whole flag and keyword set); a changed message the
-    /// folder does not hold, inside the range the older-mail walk has downloaded
-    /// (`heldRangeStart`), is fetched in full. Arrivals are also asked for by
+    /// folder does not hold, inside the range the window listings or the older-mail
+    /// walk have reached (`heldRangeStart`), is fetched in full. Arrivals are also asked for by
     /// UID from the bookmark's UIDNEXT to the served one. More than
     /// `SyncConfig.imapChangeArrivalsLimit` to fetch refuses with `.tooFarBehind`.
     func readChangedAndArrivals(

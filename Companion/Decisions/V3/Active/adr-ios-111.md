@@ -786,7 +786,8 @@ QRESYNC, folder by folder, on a dedicated change connection (`IMAPProviderChange
    the folder's older-mail download progress, carried in `ChangeFolder.olderMailComplete` /
    `olderMailCursor` (`Folder.backfillComplete` / `backfillUidCursor`), never from the rows the folder
    holds now (`IMAPProvider.heldRangeStart`): every UID once the walk completed, above its position
-   while it runs, none before it starts (a UID below is the walk's to download). The lowest held row
+   while it runs, none before it starts (a UID below is the walk's to download; *amended 2026-12-22 (#984),
+   below:* the listed window counts too). The lowest held row
    had been used before; when that row was removed through `\Deleted` elsewhere and later un-deleted,
    the UID fell below the new lowest row and never came back. Before every pass the change session
    sends a NOOP (some servers answer STATUS from a cached view); the session counts as open only after
@@ -1905,3 +1906,32 @@ was approved for this. Not covered here: a session with no change mode at all (#
   `IMAPChangeCondstoreTests` T10.
 
 Keywords: NOMODSEQ, HIGHESTMODSEQ missing, modSeqsLost, selfHealOwed, untracked schedule, daily check, #983, #1264.
+
+### Amendment 2026-12-22 (#984): the held range starts at the listed window, before the walk gets there
+
+**Context.** The held range of a changed-not-held UID (IMAP item 3) came from the older-mail walk alone. Before
+the walk starts, or while it is held at its start (Wi-Fi only, Low Power Mode, low battery, a storage limit, an
+earlier folder still walking), there was none, so a recent message marked `\Deleted` elsewhere and then
+un-deleted was dropped while the bookmark moved past it: nothing but the walk brought it back. On CONDSTORE the
+read could also skip it earlier: with no range it asked for changes only from the lowest held row up.
+
+**Decision.** `ChangeFolder.listedFrom` carries the lowest UID the folder's window listings named in its epoch
+(`CatchUpWindowFloor`, already stored), and `IMAPProvider.heldRangeStart(_:)` is the lower of it and the walk's
+start; a completed walk still holds everything. With no floor, a folder that is tracked was empty when it was
+listed and is held whole (1); a folder that is not tracked has none, because it may never have been listed (the
+other folders of #1110), and its older mail stays the walk's. Both change modes share the rule. The catch-up's
+own load floor is unchanged.
+
+**Cost.** No request on a pass that finds no such message; otherwise it joins the arrivals' one header FETCH,
+inside the read's budget and `imapChangeArrivalsLimit`. No query, column or marker added.
+
+- **Rejected:** fetching every changed message the folder does not hold (marking a large folder read elsewhere
+  passes the arrivals limit and drops the bookmark each time); refusing the bookmark (a listing and a
+  whole-folder check for one message).
+- **Accepted:** in a folder that was empty when first listed, a later listing by the folder view records a floor
+  from its newest messages; a message below that floor, restored before the walk, waits for the walk.
+- **Tests:** `IMAPRestoredMessageTests` (both modes), `IMAPChangeReaderTests.heldRangeStartComesFromTheWalk`,
+  `changedBelowTheWalkIsIgnored`.
+
+Keywords: restored message, un-deleted, undelete, held range, heldRangeStart, listedFrom, window floor,
+CatchUpWindowFloor, walk not started, walk held, changed not held, empty folder, #984, #1110.

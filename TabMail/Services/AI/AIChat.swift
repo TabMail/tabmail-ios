@@ -8,13 +8,22 @@ import GRDB
 /// Result from `sendChatMessage` — carries both assistant text and optional thinking.
 struct ChatResponse: Sendable {
     let text: String
-    let thinking: String?
+    /// The answer's reasoning in its stored form: never shown, kept to be sent back whole with later requests.
+    let thinking: PrivacyEncodedText?
     /// The answer's stored form, cleaned as `text` is: each hidden value its token, with the entries for them.
     /// Nil when the request hid nothing; `text` is then stored as it is.
     var stored: PrivacyEncodedText? = nil
 }
 
 extension AIService {
+    /// `response` as the chat takes it: `text` its cleaned answer, the answer and the reasoning in their stored forms.
+    static func chatResponse(_ response: CompletionsResponse, text: String) -> ChatResponse {
+        ChatResponse(
+            text: text,
+            thinking: response.privacyEncoded?.thinking ?? response.thinking.map { PrivacyEncodedText(text: $0, values: .empty) },
+            stored: storedChatAnswer(response))
+    }
+
     /// The stored form of a chat answer, cleaned as the shown text is (`normalizeUnicode` + trim).
     static func storedChatAnswer(_ response: CompletionsResponse) -> PrivacyEncodedText? {
         response.privacyEncoded?.assistant.map {
@@ -170,7 +179,7 @@ extension AIService {
             return nil
         }
         BackgroundSyncLogger.logDebug("[AIChatDebug] sendChatMessage raw response (\(cleaned.count) chars)")
-        return ChatResponse(text: cleaned, thinking: response.thinking, stored: Self.storedChatAnswer(response))
+        return Self.chatResponse(response, text: cleaned)
     }
 
     /// Resume an agent-chat turn that was cut off in transit (the caller caught a
@@ -258,7 +267,7 @@ extension AIService {
             BackgroundSyncLogger.logDebug("[AIService] resumeChatMessage: empty response after normalization")
             return nil
         }
-        return ChatResponse(text: cleaned, thinking: response.thinking, stored: Self.storedChatAnswer(response))
+        return Self.chatResponse(response, text: cleaned)
     }
 
     /// Get the user's display name for chat system prompt.

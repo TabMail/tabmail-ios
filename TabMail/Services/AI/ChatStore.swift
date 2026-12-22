@@ -24,7 +24,9 @@ struct ChatTurn: Codable, FetchableRecord, PersistableRecord, Sendable {
     let sessionId: String?       // v11: groups turns into sessions for pill swipe navigation (nil for legacy)
     let remindersSnapshot: String? // v20: JSON array of reminders shown when session started (first turn only)
     let emailContextJSON: String?  // v22: JSON with email context for message-detail sessions (first turn only)
-    let thinkingContent: String?   // v29: extended thinking / reasoning content from the LLM
+    /// v29: the reasoning the LLM wrote with the answer, in its stored form (its tokens' entries in `privacyValues`);
+    /// always sent back whole with the answer. One stored before that holds real values and goes as new text.
+    let thinkingContent: String?
     /// The turn's hidden-value entries: the entries for the hidden-value tokens its stored AI texts hold, a JSON
     /// `[{kind, id, value}]` (`PrivacyValues`, v121). An answer always stores them, `[]` when it holds none
     /// (`storedValues`); nil on an assistant turn means it was stored before entries were kept (`isSentToModel`).
@@ -481,16 +483,17 @@ actor ChatStore {
                 // Skip session_break and other structural turns
                 if turn.type == "session_break" { return nil }
                 guard turn.isSentToModel else { return nil }
+                let values = PrivacyValues(json: turn.privacyValues)
                 var vars: [String: JSONValue] = [:]
                 if let thinking = turn.thinkingContent {
-                    vars["thinking"] = .string(thinking)
+                    vars["thinking"] = .encoded(PrivacyEncodedText(text: thinking, values: values))
                 }
-                // The stored answer resent with its tokens carried.
+                // The stored answer and its reasoning, resent with their tokens carried.
                 return CompletionsMessage(
                     role: "assistant",
                     content: turn.content,
                     vars: vars,
-                    contentValues: PrivacyValues(json: turn.privacyValues)
+                    contentValues: values
                 )
             default:
                 return nil
