@@ -705,6 +705,7 @@ enum AccountReauthAlert {
             // Built from the account's own host and ports, never from server text.
             return securityError.description
         }
+        if case CalDAVError.unencryptedServer = error { return error.localizedDescription }
         if SyncEngine.isConnectionError(error) { return nil }
         // `updatePassword` reports a refused password as this typed case: the
         // mail probe's own sign-in reporter, or a refused calendar sign-in.

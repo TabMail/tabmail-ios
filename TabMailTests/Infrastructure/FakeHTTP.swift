@@ -135,6 +135,12 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
             CannedResponse(statusCode: statusCode, headers: headers, body: body)
         }
 
+        /// A redirect to `location`, reported to the URL loading system as one, so the session's or the task's
+        /// delegate decides whether it is followed. A followed redirect arrives here as a request of its own.
+        static func redirect(to location: String, statusCode: Int = 302) -> CannedResponse {
+            CannedResponse(statusCode: statusCode, headers: ["Location": location], body: Data())
+        }
+
         /// Fail the request at the URL-loading boundary without fabricating an
         /// HTTP response. This pins provider behavior for real transport errors.
         static func transportError(_ code: URLError.Code) -> CannedResponse {
@@ -501,6 +507,12 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
             httpVersion: "HTTP/1.1",
             headerFields: canned.headers
         )!
+        if (300...399).contains(canned.statusCode), let location = canned.headers["Location"],
+           let target = URL(string: location, relativeTo: url)?.absoluteURL {
+            var next = request
+            next.url = target
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: http)
+        }
         client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: canned.body)
         client?.urlProtocolDidFinishLoading(self)

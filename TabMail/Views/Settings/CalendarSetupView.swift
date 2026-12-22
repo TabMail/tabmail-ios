@@ -211,12 +211,8 @@ struct CalendarSetupView: View {
         errorMessage = nil
         Task {
             do {
-                var url = serverURL
-                if !url.hasPrefix("http://") && !url.hasPrefix("https://") {
-                    url = "https://\(url)"
-                }
                 _ = try await manager.addCalDAVAccount(
-                    serverURL: url,
+                    serverURL: CalDAVDiscovery.serverAddress(typed: serverURL),
                     username: username,
                     password: password,
                     displayName: displayName.isEmpty ? nil : displayName
@@ -224,6 +220,8 @@ struct CalendarSetupView: View {
                 dismiss()
             } catch CalDAVError.authFailed {
                 errorMessage = "Authentication failed. Check your credentials."
+            } catch CalDAVError.unencryptedServer {
+                errorMessage = "This calendar server uses an unencrypted connection, http://. TabMail connects only to https:// addresses."
             } catch CalDAVError.discoveryFailed(let msg) {
                 errorMessage = "Could not discover CalDAV service: \(msg)"
             } catch {

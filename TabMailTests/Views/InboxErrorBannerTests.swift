@@ -81,6 +81,7 @@ struct InboxErrorBannerTests {
             ReauthenticationError.accountChanged,
             ReauthenticationError.signInMethodMismatch,
             CalDAVError.authFailed,
+            CalDAVError.unencryptedServer,
             CalDAVError.discoveryFailed(m),
         ]
         for reason in loginReasons {
@@ -108,7 +109,8 @@ struct InboxErrorBannerTests {
     func reauthAlertIsAlwaysAFixedLine() {
         let allowed: Set<String> = [AccountReauthAlert.passwordLine, AccountReauthAlert.setupLine,
                                     AccountReauthAlert.oauthLine, AccountReauthAlert.tlsLine(host: Self.host),
-                                    AccountReauthAlert.accountChangedLine]
+                                    AccountReauthAlert.accountChangedLine,
+                                    CalDAVError.unencryptedServer.localizedDescription]
         for error in Self.everyError {
             // The one line that is not fixed: the no-encryption sentence. The app
             // builds it only from the account's own host and ports, never from

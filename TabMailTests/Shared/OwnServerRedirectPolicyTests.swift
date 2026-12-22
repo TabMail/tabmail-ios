@@ -107,7 +107,7 @@ struct OwnServerRedirectPolicyTests {
         case sessionDelegate, perRequestDelegate, perRequestBytes
         var testDescription: String { rawValue }
 
-        func send(_ request: URLRequest, policy: OwnServerRedirectPolicy) async throws -> (Data, URLResponse) {
+        func send(_ request: URLRequest, policy: any URLSessionTaskDelegate) async throws -> (Data, URLResponse) {
             switch self {
             case .sessionDelegate:
                 let session = URLSession(configuration: .ephemeral, delegate: policy, delegateQueue: nil)
@@ -248,6 +248,22 @@ struct OwnServerRedirectPolicyTests {
         #expect(status == 302)
         #expect(String(decoding: data, as: UTF8.self) == "moved")
         #expect(ownCount == 1)
+    }
+
+    @Test("With the https-only policy, a redirect to an http address comes back as the answer, and its target receives nothing",
+          arguments: Route.allCases, Wire.ownServerCases)
+    func redirectToHTTPIsNotFollowed(route: Route, wire: Wire) async throws {
+        let pair = try await Self.pair(status: wire.status)
+        defer { pair.stop() }
+
+        let (data, response) = try await route.send(wire.request(to: pair.firstURL), policy: EncryptedRedirectPolicy.shared)
+
+        let answer = try #require(response as? HTTPURLResponse)
+        let secondCount = pair.second.requestCount
+        #expect(answer.statusCode == wire.status)
+        #expect(EncryptedRedirectPolicy.refusedRedirect(answer))
+        #expect(String(decoding: data, as: UTF8.self) == "moved")
+        #expect(secondCount == 0, "the http address received the request")
     }
 
     @Test("A redirect from any other host is followed as before", arguments: Route.allCases)
@@ -433,6 +449,19 @@ struct OwnServerRedirectPolicyTests {
         #expect(ownAfterOther == .refused)
         #expect(other == .followed(URL(string: next)))
         #expect(otherAfterOwn == .followed(URL(string: next)))
+    }
+
+    @Test("The https-only policy keeps the own-server rule for a redirect to an https address")
+    @MainActor
+    func encryptedPolicyKeepsTheOwnServerRule() async throws {
+        let policy = EncryptedRedirectPolicy.shared
+        let next = "https://example.com/next"
+        let own = try await Self.decision(policy, start: "https://example.com/start",
+                                          answeredBy: "https://api.tabmail.ai/start", target: next)
+        let other = try await Self.decision(policy, start: "https://example.com/start",
+                                            answeredBy: "https://example.com/start", target: next)
+        #expect(own == .refused)
+        #expect(other == .followed(URL(string: next)))
     }
 
     @Test("The device sync connection passes the decision to the policy")
