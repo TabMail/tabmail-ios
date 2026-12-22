@@ -405,7 +405,8 @@ same AI result, kept as long as the email itself is shown.
      already took the body.
    - *Amended 2026-12-22 (ios#2049): a sent file stays on the bubble.* The Sent row a send writes
      stores the chips of the user's own files in its insert's transaction (`OutboxMessage.attachmentChips`,
-     the list the Sending bubble shows; the one value that does not describe a stored body), and a
+     the list the Sending bubble shows; the one value that does not describe a stored body), a copy a
+     sync stored before the send's own write takes them when it holds no value yet, and a
      placeholder whose body is left behind because the server's copy lists attachments still gives the
      copy its value (`BodyCarry.keepingBody`). Before, the file left the chat at the send and came back
      only when a later pass fetched the copy's body. These chips name no part of the server's copy

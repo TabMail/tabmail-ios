@@ -14,11 +14,10 @@ import GRDB
 /// Add to Calendar reads the calendar file from the body, fetching the body again when it was
 /// cleaned up (`ChatInvite.calendarText`).
 ///
-/// The column holds NULL until a body write computes it (every body cached before v119), except on
-/// the Sent row of a send with attachments, which starts with the user's own files
-/// (`isFromOwnFiles`): the chat
+/// The column holds NULL until a body write computes it (every body cached before v119): the chat
 /// then reads the cached body's attachment list and calendar file as before
-/// (`ChatThreadContext.load`). A computed value with nothing to show is `{}`, so the chat never
+/// (`ChatThreadContext.load`). The Sent row of a send with attachments is the exception: it starts
+/// with the user's own files (`isFromOwnFiles`). A computed value with nothing to show is `{}`, so the chat never
 /// reads the body for it.
 ///
 /// The column is not part of the `MessageHeader` record, as `htmlCachedAt` is not
@@ -127,7 +126,7 @@ struct ChatExtras: Codable, Equatable, Sendable {
     }
 
     /// The stored value of one header, as it is (NULL when not computed), for a re-key to carry
-    /// (`MessageHeaderRekey.apply`).
+    /// (`MessageHeaderRekey.apply`) and for a send to see whether a copy's body fetch wrote it.
     static func storedValue(_ db: Database, headerId: String) throws -> String? {
         try String.fetchOne(
             db, sql: "SELECT chatExtrasJSON FROM messageHeader WHERE id = ?", arguments: [headerId])

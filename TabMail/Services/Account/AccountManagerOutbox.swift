@@ -1062,6 +1062,11 @@ extension AccountManager {
                         into: &stored, from: sentMessageId, accountId: msg.accountId, folderPath: sentFolder.path, db: db)
                     // Only the fields the restore set, by the row's key.
                     _ = try stored.updateChanges(db, from: original)
+                    // And the sent files' chips, unless its body fetch already wrote its own: that
+                    // write comes before `bodyComplete`, so the value itself is what tells.
+                    if let ownFileChips, try ChatExtras.storedValue(db, headerId: stored.id) == nil {
+                        try ChatExtras.write(db, headerId: stored.id, extras: ownFileChips)
+                    }
                     return (stored.id, nil)
                 }
 
