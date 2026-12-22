@@ -329,17 +329,60 @@ extension SyncEngine {
     /// (one whole-folder check of older mail, ADR-IOS-107) and the full sync made
     /// due. A refused FOLDER bookmark is handled in that folder's transaction
     /// (`applyFolderChanges`) and touches no other folder.
+    ///
+    /// In the same transaction, every stored row of the account that carries a
+    /// user label goes on its folder's re-read list (#891). The changes in the
+    /// gap reach no read: the listing writes no labels on a row it already holds
+    /// and the catch-up carries none, so a label removed on the server in the gap
+    /// would stay on the phone. The re-read's record carries the message's whole
+    /// label set and the merge replaces the stored one; a queued label change of
+    /// the user's own keeps its row listed until it drains (the apply's shield).
+    /// Every id is kept, whatever `SyncConfig.changeRecheckLimit`, as the release
+    /// boundary keeps its retired ids: the set is written once, and each pass
+    /// reads at most `SyncConfig.changeRereadBudgetPerPass`, so a long list
+    /// drains over passes. While a folder's stored list is over the limit, a
+    /// pass's own additions there are cut to the catch-up, as at the release
+    /// boundary (`applyFolderChanges`). A label added in the gap to a row that
+    /// had none is not found this way (IOS-LABEL-005).
     nonisolated static func applyChangeRefusal(accountId: String, db: Database) throws {
         try lapseDeltaCursor(accountId: accountId, newCursor: nil, db: db)
+        var labelled: [String: [String]] = [:]
+        for row in try Row.fetchAll(db, sql: labelledRowsSQL, arguments: [accountId]) {
+            let folderId: String = row["folderId"]
+            let messageId: String = row["messageId"]
+            // A local placeholder (`sent-…`, `draft-…`) names nothing on the
+            // server; the server's copy replaces it with its own labels.
+            guard !isSyntheticPlaceholderId(messageId) else { continue }
+            labelled[folderId, default: []].append(messageId)
+        }
         let folders = try Folder.filter(Column("accountId") == accountId).fetchAll(db)
         for folder in folders {
             var state = FolderChangeState(raw: folder.changeState)
-            guard state.tracking else { continue }
+            let before = state
             state.tracking = false
+            var listed = Set(state.recheck)
+            for id in labelled[folder.id] ?? [] where listed.insert(id).inserted {
+                state.recheck.append(id)
+            }
+            guard state != before else { continue }
             try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?", arguments: [state.encoded, folder.id])
         }
         try db.execute(sql: "UPDATE account SET lastFullSyncAt = NULL WHERE id = ?", arguments: [accountId])
     }
+
+    /// The account's stored rows that carry a user label, by folder: its label
+    /// rows (a small table), their messages through
+    /// `idx_messageUserLabel_userLabelId`, each row by primary key. Bounded by the
+    /// account's labelled rows, never a `messageHeader` scan; `CROSS JOIN` keeps
+    /// that order. New query approved 2026-12-21 (#891). A row with several
+    /// labels comes back once per label.
+    nonisolated static let labelledRowsSQL = """
+        SELECT mh.folderId, mh.messageId
+        FROM userLabel ul
+        CROSS JOIN messageUserLabel mul ON mul.userLabelId = ul.id
+        CROSS JOIN messageHeader mh ON mh.id = mul.messageId
+        WHERE ul.accountId = ?
+        """
 
     /// The one generic apply of a read: a pass's (`readAndApplyChanges`) and an
     /// other-folder run's slice (`readOtherFolders`, #1110).
