@@ -271,7 +271,7 @@ final class FakeCalDAVPrincipal: Sendable {
             .replacingOccurrences(of: "\n", with: "&#10;")
     }
 
-    private static func multistatus(path: String, prop: String, status: String = "200 OK") -> FakeHTTP.CannedResponse {
+    static func multistatus(path: String, prop: String, status: String = "200 OK") -> FakeHTTP.CannedResponse {
         let xml = """
         <?xml version="1.0" encoding="utf-8"?>
         <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
@@ -594,8 +594,8 @@ struct CalDAVOrganizerTests {
         #expect(run.principal.addressSetLookups == 1, "the address set was read \(run.principal.addressSetLookups) times")
     }
 
-    @Test("T2: a lookup answered 'come back later' writes nothing and leaves the edit queued",
-          arguments: [408, 409, 423, 425, 429])
+    @Test("T2: a lookup answered 'come back later', or with a redirect, writes nothing and leaves the edit queued",
+          arguments: [302, 408, 409, 423, 425, 429])
     func lookupComeBackLaterKeepsTheEditQueued(_ code: Int) async throws {
         let seed = F.series()
         let run = Self.setUp([F.path: seed], refuses: false, addressSetAnswer: .status(code))
@@ -667,6 +667,80 @@ struct CalDAVOrganizerTests {
         #expect(run.principal.addressSetLookups == 0)
         // Both the `.well-known` try and the direct one were answered 404.
         #expect(run.propfinds == 2, "\(run.http.servedCallSequence())")
+    }
+
+    @Test("T5b: a principal at an http address gets no request, and the write goes ahead with no organizer")
+    func httpPrincipalMeansNone() async throws {
+        let run = Self.setUp([F.path: F.series()], refuses: false, principalAnswer: FakeCalDAVPrincipal.multistatus(
+            path: "/", prop: "<d:current-user-principal><d:href>http://caldav.example.com/principals/user/</d:href></d:current-user-principal>"))
+        defer { run.http.close() }
+        let rows = try await Self.edit(run, F.addGuest, account: "org711-http-principal")
+        #expect(rows.isEmpty, Self.landed(rows))
+        let after = try Self.stored(run)
+        #expect(!after.contains("ORGANIZER"), Comment(rawValue: after))
+        #expect(F.masterOwn(after, "ATTENDEE").compactMap(VEventOracle.address) == [F.guest])
+        #expect(run.http.recordedCalls().allSatisfy { $0.url.hasPrefix("https://") }, "\(run.http.servedCallSequence())")
+    }
+
+    // MARK: A write answered with a redirect to an http address
+
+    /// Answers the first PUT to `path` with a redirect to an http address, and stores every other one.
+    private static func redirectingFirstPut(
+        to path: String
+    ) -> @Sendable (FakeCalDAVStore, FakeHTTP.Request) -> FakeHTTP.CannedResponse {
+        let redirected = LostFirstResponse()
+        return { store, request in
+            request.url.path == path && redirected.take(path)
+                ? .redirect(to: "http://192.0.2.10/login", statusCode: 307)
+                : store.handlePUT(request)
+        }
+    }
+
+    @Test("A change whose write is redirected to an http address stays queued, and lands once the server answers",
+          arguments: [1, 2])
+    func redirectedWriteIsRetried(_ drains: Int) async throws {
+        let seed = F.series()
+        let run = Self.setUp([F.path: seed], put: Self.redirectingFirstPut(to: F.path))
+        defer { run.http.close() }
+        let rows = try await Self.edit(run, F.addGuest, account: "https-redirect-\(drains)", drains: drains)
+        let after = try Self.stored(run)
+        if drains == 1 {
+            #expect(rows.map(\.status) == [PendingStatus.queued.rawValue], Self.landed(rows))
+            #expect(after == seed, Comment(rawValue: after))
+        } else {
+            #expect(rows.isEmpty, Self.landed(rows))
+            #expect(F.masterOwn(after, "ATTENDEE").compactMap(VEventOracle.address) == [F.guest])
+        }
+        #expect(run.http.recordedCalls().allSatisfy { $0.url.hasPrefix("https://") }, "\(run.http.servedCallSequence())")
+    }
+
+    @Test("A split whose second write is redirected to an http address is finished by the next drain")
+    func redirectedCapIsFinished() async throws {
+        let seed = F.series()
+        let run = Self.setUp([F.path: seed], put: Self.redirectingFirstPut(to: F.path))
+        defer { run.http.close() }
+        let rows = try await Self.edit(run, F.scoped(F.addGuest, "this_and_following"), account: "https-redirect-split", drains: 2)
+        #expect(rows.isEmpty, Self.landed(rows))
+        _ = try Self.stored(run, F.newPartPath)
+        let capped = try Self.stored(run)
+        #expect(F.masterOwn(capped, "RRULE").contains { $0.contains("UNTIL=") }, "the series was not capped: \(capped)")
+        #expect(run.http.recordedCalls().allSatisfy { $0.url.hasPrefix("https://") }, "\(run.http.servedCallSequence())")
+    }
+
+    @Test("A change queued for a calendar saved with an http address fails with the https sentence, and nothing is sent")
+    func queuedChangeOnAnHTTPCalendarIsFinal() async throws {
+        let run = Self.setUp([F.path: F.series()])
+        defer { run.http.close() }
+        let address = try #require(URL(string: "http://caldav.example.com/cal/"))
+        let provider = CalDAVProvider(
+            client: CalDAVClient(username: "user@example.com", password: "fixture", session: run.http.session),
+            calendarHomeURL: address, serverBaseURL: address)
+        let rows = try await drainCalendarOperation(
+            type: .edit, accountId: "https-saved-http", eventId: F.path, calendarId: F.calendarId,
+            arguments: F.addGuest, provider: provider)
+        #expect(rows.map(\.status) == [PendingStatus.failed.rawValue], Self.landed(rows))
+        #expect(rows.first?.failureReason == CalDAVError.unencryptedServer.localizedDescription)
+        #expect(run.http.recordedCalls().isEmpty, "\(run.http.servedCallSequence())")
     }
 
     @Test("T6: a split whose capped series alone needs the address looks it up before its first PUT")

@@ -1326,12 +1326,15 @@ extension AccountManager {
     /// wedge, and the wedge corollary sits in the same non-recoverable set as a
     /// dropped intention — it never recovers via sync.
     static func isCalendarUnsupportedError(_ error: Error) -> Bool {
+        // The server is not on https, and nothing is sent to it: a retry of this change never can be.
+        if case CalDAVError.unencryptedServer = error { return true }
         // Every case is a final refusal: `notSupported`, and a series not in this calendar (#729).
-        error is CalendarProviderError
+        return error is CalendarProviderError
     }
 
     private func unsupportedReason(_ error: Error) -> String {
         if let refused = error as? CalendarProviderError { return refused.reason }
+        if case CalDAVError.unencryptedServer = error { return error.localizedDescription }
         return "operation not supported on this calendar provider"
     }
 

@@ -14,6 +14,14 @@ enum CalDAVDiscovery {
         let calendarHomeURL: URL
     }
 
+    /// The server address to use for what the user typed: https:// is added when they left it out, and an http://
+    /// address is refused.
+    static func serverAddress(typed: String) throws -> String {
+        let lowercased = typed.lowercased()
+        if lowercased.hasPrefix("http://") { throw CalDAVError.unencryptedServer }
+        return lowercased.hasPrefix("https://") ? typed : "https://\(typed)"
+    }
+
     static func discover(serverURL: URL, client: CalDAVClient) async throws -> DiscoveryResult {
         let isICloud = serverURL.host?.contains("icloud.com") == true
 
@@ -35,6 +43,8 @@ enum CalDAVDiscovery {
 
         // Step 2: Get calendar-home-set from principal
         let calendarHomeURL = try await discoverCalendarHome(principalURL: principalURL, client: client)
+        // Refused here, so setup fails: nothing is requested there until the calendars are read.
+        guard EncryptedRedirectPolicy.isEncrypted(calendarHomeURL) else { throw CalDAVError.unencryptedServer }
 
         BackgroundSyncLogger.logDebug("[CalDAVDiscovery] principal=\(LoggableURL.address(principalURL)), home=\(LoggableURL.address(calendarHomeURL))")
         return DiscoveryResult(principalURL: principalURL, calendarHomeURL: calendarHomeURL)

@@ -42,8 +42,8 @@ struct WebReadTool: AgentTool, Sendable {
 
         guard let url = URL(string: urlString),
               let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            return #"{"error": "Only http:// and https:// URLs are supported"}"#
+              scheme == "https" else {
+            return #"{"error": "Only https:// URLs are supported"}"#
         }
 
         BackgroundSyncLogger.logDebug("[WebReadTool] Starting fetch for \(LoggableURL.origin(urlString))")
@@ -55,7 +55,7 @@ struct WebReadTool: AgentTool, Sendable {
         do {
             var request = URLRequest(url: url, timeoutInterval: Config.timeoutSeconds)
             request.setValue(Config.userAgent, forHTTPHeaderField: "User-Agent")
-            let (bytes, streamed) = try await session.bytes(for: request)
+            let (bytes, streamed) = try await session.bytes(for: request, delegate: EncryptedRedirectPolicy.shared)
             defer { bytes.task.cancel() }
             response = streamed
             if (streamed as? HTTPURLResponse)?.statusCode == 200 {
@@ -76,6 +76,11 @@ struct WebReadTool: AgentTool, Sendable {
 
         guard let httpResponse = response as? HTTPURLResponse else {
             return #"{"error": "Invalid response"}"#
+        }
+
+        if EncryptedRedirectPolicy.refusedRedirect(httpResponse) {
+            BackgroundSyncLogger.logDebug("[WebReadTool] Redirect to an address that is not https, not followed")
+            return #"{"error": "The page redirects to an http:// address, and only https:// URLs are supported"}"#
         }
 
         guard httpResponse.statusCode == 200 else {
