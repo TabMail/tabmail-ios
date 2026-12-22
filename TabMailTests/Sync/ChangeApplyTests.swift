@@ -628,10 +628,10 @@ struct ChangeApplyTests {
     }
 
     /// The chat's chips and invite (`ChatExtras`) travel with the body they describe (`BodyCarry`),
-    /// also when a cleanup took the body before the copy arrived; a placeholder whose body is
-    /// dropped (the copy lists attachments, `carriesPlaceholderBody`) leaves no value either, so
-    /// the copy's own fetch computes it.
-    @Test("A Drafts insert that replaces the placeholder carries its chat extras with its body, and drops them with it",
+    /// also when a cleanup took the body before the copy arrived. A placeholder whose body is
+    /// dropped (the copy lists attachments, `carriesPlaceholderBody`) still gives the copy its
+    /// value, which the chat shows until the copy's own fetch computes one (#2049).
+    @Test("A Drafts insert that replaces the placeholder carries its chat extras, with its body or without it",
           arguments: [(false, false), (true, false), (false, true)])
     func draftsPlaceholderCarriesChatExtras(bodyTakenFirst: Bool, copyListsAttachments: Bool) async throws {
         try await Self.withWorld { w in
@@ -655,13 +655,11 @@ struct ChangeApplyTests {
             guard rows.count == 1 else { Issue.record("expected one Drafts row, got \(rows.count)"); return }
             #expect(rows[0].id != oldId, "precondition: the copy replaced the placeholder")
             if copyListsAttachments {
-                let newId = rows[0].id
-                let value = try await w.pool.read { db in try ChatExtras.storedValue(db, headerId: newId) }
-                #expect(value == nil, "the dropped body's value is not carried: \(value ?? "nil")")
-            } else {
-                let after = try await ChatExtrasTests.extrasAfterCleanup(w.pool, rows[0])
-                ChatExtrasTests.expectFixtureExtras(after, "the copy, after a cleanup")
+                let bodyCarried = try ChatExtrasTests.bodyExists(w.pool, rows[0].id)
+                #expect(!bodyCarried, "precondition: the placeholder's body is not carried")
             }
+            let after = try await ChatExtrasTests.extrasAfterCleanup(w.pool, rows[0])
+            ChatExtrasTests.expectFixtureExtras(after, "the copy, after a cleanup")
         }
     }
 

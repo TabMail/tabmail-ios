@@ -878,7 +878,8 @@ enum AttachmentQuickLook {
 }
 
 /// The chat bubble's attachment chips with nothing to tap: what the bubble of an email still
-/// sending shows (`ChatUnsentReplyBubble`, #1704), in the look and layout of `AttachmentListView`'s
+/// sending shows (`ChatUnsentReplyBubble`, #1704), and a just-sent email's until its copy's body is
+/// fetched (`ChatMemberExtras.ownFiles`, #2049), in the look and layout of `AttachmentListView`'s
 /// chips, so they look the same as the chips the sent email's own bubble shows once it has them.
 struct AttachmentChipLabels: View {
     let extras: ChatExtras

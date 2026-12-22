@@ -1664,6 +1664,11 @@ struct OptimisticSentProductionProbeTests {
         }
     }
 
+    /// What the chat shows under a Sent row's bubble.
+    private func chatExtras(_ pool: DatabasePool, of header: MessageHeader) async -> ChatMemberExtras? {
+        await ChatThreadContext.load(members: [header], pool: PrioritizedDatabase(pool: pool)).extras[header.id]
+    }
+
     /// The provider's copy, as its header listing reads it: its own id, and a
     /// Message-ID of its own instead of the one the send wrote.
     private static let providerRfc822 = "provider-own-id@mail.example.com"
@@ -1936,6 +1941,56 @@ struct OptimisticSentProductionProbeTests {
         #expect(outbox == nil, "the send still finalizes")
     }
 
+    /// #2049: Gmail names its Sent copy, and a sync can store that copy before the send writes its
+    /// own row. The chat shows the sent file then too; a value the copy's body fetch already wrote
+    /// (it is written before `bodyComplete`) stays, since its chips open their files.
+    @Test("a sent file shows on the copy a sync stored first, and never replaces the chips its body fetch wrote",
+          arguments: [false, true])
+    func syncFirstCopyShowsTheSentFile(fetched: Bool) async throws {
+        let accountId = "sentcopy-first-file-\(fetched)"
+        let fixture = try makePool(accountId: accountId)
+        defer { restore(fixture) }
+        let rowId = "\(accountId):Sent:gm-first"
+        try await fixture.pool.write { db in
+            var synced = MessageHeader(
+                messageId: "gm-first", subject: "Production probe", from: "Sender",
+                fromAddress: "\(accountId)@example.com", to: "recipient@example.com",
+                date: Date(), snippet: "from the sync", folderId: "\(accountId):Sent",
+                accountId: accountId, folderPath: "Sent", isInInbox: false)
+            synced.rfc822MessageId = Self.providerRfc822
+            synced.headerComplete = true
+            synced.hasAttachments = true
+            try synced.insert(db)
+            if fetched {
+                try ChatExtras.write(db, headerId: rowId, extras: ChatExtras.make(attachments: [AttachmentInfo(
+                    filename: "report.txt", contentType: "text/plain", section: "2", size: 6, encoding: "base64")], icsText: nil))
+            }
+        }
+        let messageId = "<\(accountId)@example.com>"
+        let claimed = try seedClaimedSend(
+            pool: fixture.pool, accountId: accountId, outboxId: "outbox-\(accountId)", messageId: messageId,
+            attachments: [DraftAttachment(filename: "report.txt", mimeType: "text/plain", data: Data("report".utf8))])
+        defer { removeAttachments(of: claimed) }
+        let provider = MockEmailProvider()
+        await provider.setSendResult(SentCopyIdentity(providerMessageId: "gm-first", threadId: nil))
+        await provider.setFetchMessageHeadersResult([Self.listedCopy(
+            accountId: accountId, id: "gm-first", threadId: nil, providerDate: Self.providerOrderDate())])
+
+        await send(claimed, messageId: messageId, accountId: accountId, provider: provider)
+
+        let state = try await sentRows(fixture.pool, accountId: accountId)
+        #expect(state.headers.map(\.id) == [rowId], "one row: the sync's")
+        guard state.headers.count == 1 else { return }
+        #expect(state.headers[0].snippet == "from the sync", "precondition: the sync's row was kept")
+        #expect(state.headers[0].bodyComplete == false, "its body is still to fetch")
+        #expect(state.bodyIds.isEmpty, "no local body is written over the sync's row")
+        let shown = await chatExtras(fixture.pool, of: state.headers[0])
+        #expect(shown?.attachmentNames == ["report.txt"], "the chat shows the sent file")
+        #expect((shown?.ownFiles != nil) == !fetched, "with nothing to tap only until the copy's body is fetched")
+        let sections = shown?.attachments.map(\.section) ?? []
+        #expect(!fetched || sections == ["2"], "the fetched chip still opens its file: \(sections)")
+    }
+
     @Test("a send with attachments writes its local body only when the provider's Sent copy was not read",
           arguments: [true, false])
     func attachmentsLeaveAReadCopysBodyToFetch(named: Bool) async throws {
@@ -1962,6 +2017,10 @@ struct OptimisticSentProductionProbeTests {
         #expect(state.headers.map(\.id) == [rowId])
         guard state.headers.count == 1 else { return }
         #expect(state.headers[0].headerComplete)
+        // The chat shows the sent file at once, from the user's own copy of it (#2049).
+        let shown = await chatExtras(fixture.pool, of: state.headers[0])
+        #expect(shown?.attachmentNames == ["report.txt"], "the chat keeps the file the Sending bubble showed")
+        #expect(shown?.ownFiles != nil, "with nothing to tap: the server's copy has not been read")
         if named {
             // The local copy lists no attachments, and a body fetch keeps a stored
             // body: the provider's copy is fetched under its real id instead.
@@ -2012,6 +2071,9 @@ struct OptimisticSentProductionProbeTests {
         #expect(sent.bodyIds == [placeholderId], "precondition: with its local body")
         guard sent.headers.count == 1 else { return }
         let placeholder = sent.headers[0]
+        let names = attached ? ["report.txt"] : []
+        let shownAtSend = await chatExtras(fixture.pool, of: placeholder)
+        #expect((shownAtSend?.attachmentNames ?? []) == names, "the chat shows the sent file under the placeholder")
         let rfc822 = try #require(placeholder.rfc822MessageId)
 
         // The server's copy, as the listing reads it: same Message-ID, its own
@@ -2040,6 +2102,10 @@ struct OptimisticSentProductionProbeTests {
                 "precondition: the listing leg under test ran")
         guard synced.headers.count == 1 else { return }
         #expect(synced.headers[0].hasAttachments == attached, "the list shows the copy's paperclip")
+        // The copy has no body yet; the chat still shows the file (#2049).
+        let shownOnCopy = await chatExtras(fixture.pool, of: synced.headers[0])
+        #expect((shownOnCopy?.attachmentNames ?? []) == names, "the chat keeps the sent file on the server's copy")
+        #expect((shownOnCopy?.ownFiles != nil) == attached, "with nothing to tap until the copy's body is fetched")
 
         // The body fetch the body queues run for a row whose body is not complete.
         let fetcher = MockEmailProvider()
@@ -2062,7 +2128,11 @@ struct OptimisticSentProductionProbeTests {
         }
         let body = try #require(stored, "the copy has a body")
         let filenames = body.attachments.map(\.filename)
-        #expect(filenames == (attached ? ["report.txt"] : []))
+        #expect(filenames == names)
+        let shownOnceFetched = await chatExtras(fixture.pool, of: synced.headers[0])
+        #expect((shownOnceFetched?.attachments.map(\.section) ?? []) == (attached ? ["2"] : []),
+                "the fetched body's own chips take over: a tap opens the file from the server's copy")
+        #expect(shownOnceFetched?.ownFiles == nil)
         // With attachments the server's body is shown; without, the body the
         // send composed stays.
         let html = body.htmlContent ?? ""

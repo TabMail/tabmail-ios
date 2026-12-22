@@ -983,6 +983,28 @@ struct ChatThreadView: View {
             guard !Task.isCancelled else { return }
             context.wrappedValue = loaded
             reads.wrappedValue += 1
+            await followSentFiles(of: emails, shown: loaded, context: context)
+        }
+    }
+
+    /// A file just sent shows chips with nothing to tap until its copy's body is fetched
+    /// (`ChatMemberExtras.ownFiles`). The body fetch tells no screen, so while such chips show, the
+    /// chat follows those emails' bodies in the database and reads its context again as one lands.
+    /// Only the context: the emails' rows on screen stay as they are. Runs inside the context
+    /// read's work, so a member change or the chat leaving the screen ends it.
+    private static func followSentFiles(
+        of emails: [MessageHeader], shown: ChatThreadContext, context: Binding<ChatThreadContext>
+    ) async {
+        let sent = emails.map(\.id).filter { shown.extras[$0]?.ownFiles != nil }
+        guard !sent.isEmpty else { return }
+        do {
+            for try await states in ChatSummaryState.changes(ids: sent) where states.contains(where: \.bodyComplete) {
+                let loaded = await ChatThreadContext.load(members: emails, pool: AppDatabase.dbPool)
+                guard !Task.isCancelled else { return }
+                context.wrappedValue = loaded
+            }
+        } catch {
+            BackgroundSyncLogger.logDebug("[Chat] sent file observation ended: \(error)")
         }
     }
 

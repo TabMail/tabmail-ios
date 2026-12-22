@@ -748,7 +748,7 @@ extension SyncEngine {
             let oldId = optimistic.id
             carriedUserLabelIds = try userLabelIdsToCarry(from: oldId, db: db)
             // A placeholder's local body is dropped with it, not carried, when
-            // the copy lists attachments (`carriesPlaceholderBody`).
+            // the copy lists attachments (`carriesPlaceholderBody`); its chips are carried.
             let carriesBody = carriesPlaceholderBody(
                 from: optimistic, to: &header, copyListsAttachments: info.hasAttachments)
             // The body and the chat's value for it travel together (`BodyCarry`).
@@ -756,7 +756,7 @@ extension SyncEngine {
             if carried.body != nil {
                 try MessageBody.deleteOne(db, key: ContentKey(rawValue: oldId))
             }
-            if carriesBody { deferredCarry = carried }
+            deferredCarry = carried.keepingBody(carriesBody)
             result.removedIds.append(oldId)
             if let rekey = placeholderReplacement(of: optimistic, by: header) {
                 result.headerRekeys.append(rekey)

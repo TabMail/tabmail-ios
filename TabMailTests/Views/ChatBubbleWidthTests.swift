@@ -151,6 +151,28 @@ struct ChatBubbleWidthTests {
         }
     }
 
+    /// #2049: a sent email whose server copy has not been read shows the user's own files as the
+    /// Sending bubble did, with nothing to tap: no section names a part to download yet.
+    @Test("A just-sent email's bubble shows the user's own files as chips, none of them a button")
+    func justSentBubbleShowsItsOwnFiles() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        let files = ["Agenda.pdf", "Map.png", "Menu.txt"].enumerated().map { index, name in
+            AttachmentInfo(filename: name, contentType: "application/octet-stream",
+                           section: "\(ChatExtras.ownFileSectionPrefix)\(index)", size: 10, encoding: nil)
+        }
+        let extras = ChatMemberExtras(ChatExtras.make(attachments: files, icsText: nil))
+        let view = VStack { ChatBubbleView(item: Self.item(Self.shortWords), isGroup: false, extras: extras, isHighlighted: false, onOpen: {}) }
+        try await Self.withHosted(view) { root in
+            let isChip = { (label: String) in label.hasPrefix("Attachment ") || label.hasSuffix("more attachments") }
+            let chips = HostedAccessibility.labels(in: root).filter(isChip)
+            #expect(chips == ["Attachment Agenda.pdf", "Attachment Map.png", "1 more attachments"], "the chips show: \(chips)")
+            let buttons = HostedAccessibility.elements(under: root)
+                .filter { $0.accessibilityTraits.contains(.button) }
+                .compactMap { $0.accessibilityLabel }
+            #expect(!buttons.contains(where: isChip), "no chip is a button: \(buttons)")
+        }
+    }
+
     /// The spinners drawn under `view`.
     private static func spinners(in view: UIView) -> Int {
         (view is UIActivityIndicatorView && !view.isHidden && view.alpha > 0 ? 1 : 0)

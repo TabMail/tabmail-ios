@@ -27,6 +27,7 @@ import Testing
 ///     the change apply's, the listing's placeholder and the pre-sync reclaim's carries are pinned
 ///     beside their own fixtures (`ChangeApplyTests`, `PlaceholderCopyRekeyTests`,
 ///     `RFC822IdentityMergeGuardTests`).
+///     A placeholder whose body is left behind still gives its value (#2049).
 ///  5. A whole-record write of a header copy read before the value was stored never clears it.
 ///  6. Add to Calendar reads the calendar file from the cached body, and fetches the body again
 ///     only when a cleanup took it.
@@ -642,6 +643,7 @@ struct ChatExtrasTests {
             try db.execute(sql: "DELETE FROM messageBody")
         }
         let value = try #require(try Self.storedValue(pool, old.id))
+        let droppedValue = try #require(try Self.storedValue(pool, dropped.id))
         let migrated = Self.header("2")
         let droppedMigrated = Self.header("4")
         #expect(migrated.id != old.id)
@@ -649,12 +651,13 @@ struct ChatExtrasTests {
         try await pool.write { db in
             let inserted = try MessageHeaderRekey.apply(from: old, to: migrated, db: db)
             #expect(inserted, "setup: the re-key inserted the new header")
-            // A placeholder whose body is dropped, not carried: the next body fetch computes it.
+            // A placeholder whose body is dropped, not carried: the value goes on without it, until the
+            // next body fetch computes the copy's own.
             _ = try MessageHeaderRekey.apply(from: dropped, to: droppedMigrated, carryingBody: false, db: db)
         }
 
         #expect(try Self.storedValue(pool, migrated.id) == value)
-        #expect(try Self.storedValue(pool, droppedMigrated.id) == nil, "not carried with a dropped body")
+        #expect(try Self.storedValue(pool, droppedMigrated.id) == droppedValue, "carried without the dropped body")
         let context = await ChatThreadContext.load(members: [migrated], pool: PrioritizedDatabase(pool: pool))
         Self.expectFixtureExtras(context.extras[migrated.id], "after the re-key")
     }

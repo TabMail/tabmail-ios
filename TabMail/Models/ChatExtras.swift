@@ -16,7 +16,8 @@ import GRDB
 ///
 /// The column holds NULL until a body write computes it (every body cached before v119): the chat
 /// then reads the cached body's attachment list and calendar file as before
-/// (`ChatThreadContext.load`). A computed value with nothing to show is `{}`, so the chat never
+/// (`ChatThreadContext.load`). The Sent row of a send with attachments is the exception: it starts
+/// with the user's own files (`isFromOwnFiles`). A computed value with nothing to show is `{}`, so the chat never
 /// reads the body for it.
 ///
 /// The column is not part of the `MessageHeader` record, as `htmlCachedAt` is not
@@ -57,6 +58,14 @@ struct ChatExtras: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case chips = "a", moreAttachments = "m", invite = "i"
     }
+
+    /// The section of a chip made from the user's own files (`OutboxMessage.attachmentChips`): no part
+    /// of the server's copy is known yet, so there is nothing for a tap to fetch.
+    static let ownFileSectionPrefix = "outbox-"
+
+    /// The chips come from the user's own files: shown with nothing to tap until the body fetch of
+    /// the server's copy writes its own value.
+    var isFromOwnFiles: Bool { (chips ?? []).contains { $0.section.hasPrefix(Self.ownFileSectionPrefix) } }
 
     /// The column; the statements below spell it out for the query registry.
     static let columnName = "chatExtrasJSON"
@@ -104,7 +113,9 @@ struct ChatExtras: Codable, Equatable, Sendable {
     /// notification extension's merge (`NSEDataBridge`). The value always describes the STORED
     /// body, so a writer calls it only when its own body write lands (a replace, or an insert that
     /// changed a row); an insert a kept body ignores writes nothing, and a carry moves body and
-    /// value together (`BodyCarry`). One update of one column by primary key,
+    /// value together (`BodyCarry`). The one other writer is the Sent row of a send with attachments,
+    /// which holds the chips of the user's own files (`isFromOwnFiles`) until its copy's body is
+    /// fetched. One update of one column by primary key,
     /// skipped when the row already holds the value (a re-merge of a kept row writes nothing); no
     /// index or trigger reads the column.
     static func write(_ db: Database, headerId: String, extras: ChatExtras) throws {
@@ -115,7 +126,7 @@ struct ChatExtras: Codable, Equatable, Sendable {
     }
 
     /// The stored value of one header, as it is (NULL when not computed), for a re-key to carry
-    /// (`MessageHeaderRekey.apply`).
+    /// (`MessageHeaderRekey.apply`) and for a send to see whether a copy's body fetch wrote it.
     static func storedValue(_ db: Database, headerId: String) throws -> String? {
         try String.fetchOne(
             db, sql: "SELECT chatExtrasJSON FROM messageHeader WHERE id = ?", arguments: [headerId])

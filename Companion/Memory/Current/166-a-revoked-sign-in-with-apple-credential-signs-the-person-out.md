@@ -3,7 +3,7 @@
 **Status:** Current (2026-11-28). Applies to every change to `AppleCredentialRevokedCheck`, its two triggers in
 `TabMailApp`'s ready Group, `AppleIDSignIn.appleUserID(accessToken:)`, or `TabMailAuthService.signOut()`.
 Related: memory 164 (Sign in with Apple), memory 124 (the ordinary sign-out), memory 165 (a sign-out reaches
-`RootView`), memory 042 (the startup budget), ADR-IOS-089 (Device Sync state on account change).
+`RootView`), memory 042 (the startup budget), ADR-IOS-089 (superseded: an account change resets nothing).
 
 ## What the app does
 
