@@ -222,7 +222,9 @@ struct IMAPRetiredMovePutBackTests {
             let movedInboxUnread = try w.folder("INBOX").unreadCount
             let movedArchiveUnread = try w.folder("Archive").unreadCount
             #expect(movedInboxUnread == 0, "setup: the optimistic move took the unread count out of INBOX")
-            #expect(movedArchiveUnread == 1, "setup: the optimistic move carried the unread count to Archive")
+            // The stored 0 plus this email, or 2 once the move's own recount
+            // has counted the rows (Archive also holds unread uid 50).
+            #expect(movedArchiveUnread >= 1, "setup: the optimistic move carried the unread count to Archive")
             await AccountManager.shared.registerProviderForTesting(accountId: accountId, provider: w.provider)
             try await w.drain()
             #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the move never ran")
