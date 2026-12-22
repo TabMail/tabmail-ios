@@ -1810,6 +1810,11 @@ routed content the sign-out removes; the failed-age-check sign-out still arms th
 `AccountDeletionConfirmation` names the server's date when it has one and none otherwise, shows the error line,
 and its Done runs the caller's action. The sheet's presentation is checked on a device.
 
+A session that ended (the sign-in service refused the refresh, or the dashboard finds no session; our own server's
+"not logged in" only makes the app ask the sign-in service) signs out at once and shows one "Signed Out" alert: `AccountDeletionConfirmationWiringTests`
+(source check on `RootView` and `AccountDashboardView`). Which refresh answers end a session, 400 with an
+`error_code` only: `TabMailSessionResponseValidationTests.refusalClassification`.
+
 ## A second reply or forward while the first is in the Outbox (#1684)
 
 `SecondReplyWhileQueuedTests` (serialized: it swaps the shared database) runs the compose path against a

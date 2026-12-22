@@ -2253,7 +2253,7 @@ extension BackendClient {
 enum BackendError: Error, LocalizedError {
     case requestFailed(statusCode: Int)
     case unauthorized
-    case accountGone  // Server confirmed user is not logged in (account deleted/token revoked)
+    case accountGone  // `/whoami` answered that the access token is not signed in (refused or expired)
     case forbidden    // 403 — dev access denied or feature disabled; exponential backoff active
     /// The SSE stream reached a clean end-of-stream but the `final` event body
     /// was incomplete — i.e. the response was cut in transit (flush/close race,

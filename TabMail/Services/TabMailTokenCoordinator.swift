@@ -19,8 +19,8 @@ actor TabMailTokenCoordinator {
 
     enum RefreshResult: Sendable {
         case success(String)       // valid access token
-        case permanentFailure      // 400/401/403 — refresh token revoked, re-auth needed
-        case transientFailure      // network error, 5xx — retry later
+        case permanentFailure      // the sign-in service refused the session (400 with an error_code): sign in again
+        case transientFailure      // any other failure — the session is kept, retry later
         case noSession             // no session in Keychain
     }
 
@@ -111,7 +111,8 @@ actor TabMailTokenCoordinator {
     }
 
     /// Force-refresh the token regardless of expiry.
-    /// Used after `updateUserMetadata()` to ensure the JWT carries updated `user_metadata` claims.
+    /// Used after `updateUserMetadata()` to ensure the JWT carries updated `user_metadata` claims, and when our
+    /// server refused the access token: the answer says whether the session itself has ended.
     func forceRefresh() async -> RefreshResult {
         guard var record = sessionStore.loadActiveSession(),
               let session = try? JSONDecoder().decode(TabMailSession.self, from: record.data) else {
@@ -130,8 +131,8 @@ actor TabMailTokenCoordinator {
 
         // Deduplicate if a refresh is already in-flight — same-generation only.
         // This path has NO expiry check, so without the ownership tag it joins
-        // another user's refresh unconditionally. Its sole production caller
-        // (`ConsentGateView`) runs immediately after sign-in, i.e. exactly in
+        // another user's refresh unconditionally. Its caller
+        // `ConsentGateView` runs immediately after sign-in, i.e. exactly in
         // the sign-out/sign-in window where the subject can have just changed.
         if let existing = inFlightRefresh,
            Self.canJoinInFlightRefresh(
@@ -141,7 +142,7 @@ actor TabMailTokenCoordinator {
             return await existing.value
         }
 
-        BackgroundSyncLogger.logDebug("[TabMailToken] Force-refreshing token to pick up updated user_metadata")
+        BackgroundSyncLogger.logDebug("[TabMailToken] Force-refreshing token")
 
         let generation = record.generation!
         let task = Task<RefreshResult, Never> {

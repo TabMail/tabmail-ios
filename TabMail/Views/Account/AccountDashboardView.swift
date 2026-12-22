@@ -456,21 +456,18 @@ struct AccountDashboardView: View {
                 BackgroundSyncLogger.logDebug("[Dashboard] fetchAccountInfo CANCELLED (URLError.cancelled)")
             }
             return
-        } catch BackendError.accountGone {
-            BackgroundSyncLogger.logDebug("[Dashboard] Account no longer exists — showing account gone alert")
-            NotificationCenter.default.post(name: .tabMailAccountGone, object: nil)
-            return
-        } catch BackendError.unauthorized {
-            // Token refresh may have permanently failed (account deleted)
-            let tokenState = await TabMailTokenCoordinator.shared.validToken()
+        } catch BackendError.accountGone, BackendError.unauthorized {
+            // Our server refused the access token, or there was none to send. Only the sign-in service can end
+            // the session, so ask it.
+            let tokenState = await TabMailTokenCoordinator.shared.forceRefresh()
             if case .permanentFailure = tokenState {
-                BackgroundSyncLogger.logDebug("[Dashboard] Auth permanently failed — showing account gone alert")
-                NotificationCenter.default.post(name: .tabMailAccountGone, object: nil)
+                BackgroundSyncLogger.logDebug("[Dashboard] Session refused — signing out")
+                NotificationCenter.default.post(name: .tabMailSessionEnded, object: nil)
                 return
             }
             if case .noSession = tokenState {
-                BackgroundSyncLogger.logDebug("[Dashboard] No session — showing account gone alert")
-                NotificationCenter.default.post(name: .tabMailAccountGone, object: nil)
+                BackgroundSyncLogger.logDebug("[Dashboard] No session — signing out")
+                NotificationCenter.default.post(name: .tabMailSessionEnded, object: nil)
                 return
             }
             BackgroundSyncLogger.logDebug("[Dashboard] fetchAccountInfo unauthorized (transient)")

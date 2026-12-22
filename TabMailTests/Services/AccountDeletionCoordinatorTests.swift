@@ -1041,13 +1041,42 @@ struct AccountDeletionConfirmationWiringTests {
         let sheet = try #require(text.range(of: ".sheet(item: $deletionReceipt)"))
         #expect(rootBody.upperBound < receiver.lowerBound && rootBody.upperBound < sheet.lowerBound,
                 "on the root's body, not in routedContent")
-        #expect(text.contains("Sign in again to use AI features and push notifications.\") } .sheet(item: $deletionReceipt)"),
+        #expect(text.contains("Your email accounts and messages remain on this device.\") } .sheet(item: $deletionReceipt)"),
                 "straight after the Signed Out alert")
         // The failed-age-check sign-out still shows neither notice.
         #expect(text.contains(
             "private func signOutAfterFailedAgeCheck() async { suppressNextSignedOutAlert = true " +
             "PendingAccountAdd.shared.clear() if !(await TabMailAuthService.signOut()) { " +
             "suppressNextSignedOutAlert = false } }"))
+    }
+
+    @Test("A session that ended signs out at once and shows only the Signed Out alert")
+    func sessionEndedShowsOneAlert() throws {
+        let root = try Self.source("TabMail/Views/RootView.swift")
+        let dashboard = try Self.source("TabMail/Views/Account/AccountDashboardView.swift")
+        let post = "NotificationCenter.default.post(name: .tabMailSessionEnded, object: nil)"
+        // Our server's answer never ends the session by itself: the sign-in service is asked, and only its refusal
+        // (or, in the dashboard, having no session) does.
+        #expect(root.contains(
+            "let tokenState = await TabMailTokenCoordinator.shared.forceRefresh() if case .permanentFailure = tokenState {"))
+        #expect(dashboard.contains(
+            "let tokenState = await TabMailTokenCoordinator.shared.forceRefresh() if case .permanentFailure = tokenState {"))
+        #expect(Self.count("catch BackendError.accountGone, BackendError.unauthorized {", in: root) == 1)
+        #expect(Self.count("catch BackendError.accountGone, BackendError.unauthorized {", in: dashboard) == 1)
+        #expect(Self.count("BackendError.accountGone", in: root) == 1)
+        #expect(Self.count("BackendError.accountGone", in: dashboard) == 1)
+        #expect(Self.count(post, in: root) == 1)
+        #expect(Self.count(post, in: dashboard) == 2)
+        let receiver = try #require(root.range(of: "publisher(for: .tabMailSessionEnded)"))
+        let next = try #require(root.range(of: ".alert(", range: receiver.upperBound..<root.endIndex))
+        let body = String(root[receiver.upperBound..<next.lowerBound])
+        #expect(body.contains("TabMailAuthService.completeSession(mode: .deactivate) }"))
+        #expect(!body.contains("Alert = true"), "the sign-out itself shows the alert")
+        #expect(root.contains(
+            ".alert(\"Signed Out\", isPresented: $showSignedOutAlert) { Button(\"OK\") {} } message: { " +
+            "Text(\"You've been signed out. Sign in again to keep using TabMail's AI features. " +
+            "Your email accounts and messages remain on this device.\") }"))
+        #expect(!root.contains("Account No Longer Available") && !root.contains("account no longer exists."))
     }
 
     @Test("The confirmation names the server's date when there is one, and Done runs the caller's action")
