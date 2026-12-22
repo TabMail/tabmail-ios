@@ -26,7 +26,10 @@ struct ChatBubbleView: View {
                         nameLine
                     }
                     bubble
-                    if let attachments = extras?.attachments, !attachments.isEmpty {
+                    if let ownFiles = extras?.ownFiles {
+                        // Just sent: the chips the Sending bubble showed, until the copy's body is fetched.
+                        AttachmentChipLabels(extras: ownFiles, alignment: item.isOwn ? .trailing : .leading)
+                    } else if let attachments = extras?.attachments, !attachments.isEmpty {
                         // Each chip opens its own file by the attachment list's tap; "+N" and an
                         // attached email's chip open the card (ios#1733).
                         AttachmentListView(

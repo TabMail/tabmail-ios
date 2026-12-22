@@ -27,6 +27,7 @@ import Testing
 ///     the change apply's, the listing's placeholder and the pre-sync reclaim's carries are pinned
 ///     beside their own fixtures (`ChangeApplyTests`, `PlaceholderCopyRekeyTests`,
 ///     `RFC822IdentityMergeGuardTests`).
+///     A placeholder whose body is left behind still gives its value (#2049).
 ///  5. A whole-record write of a header copy read before the value was stored never clears it.
 ///  6. Add to Calendar reads the calendar file from the cached body, and fetches the body again
 ///     only when a cleanup took it.

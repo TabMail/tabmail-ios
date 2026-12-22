@@ -2011,7 +2011,7 @@ extension SyncEngine {
                     migrated.providerDate = match.providerOrderDate
                 }
                 // A placeholder's local body is not carried when the copy lists
-                // attachments; the copy takes the listing's attachment flag.
+                // attachments (its chips are); the copy takes the listing's attachment flag.
                 let carriesBody = Self.carriesPlaceholderBody(
                     from: staleMsg, to: &migrated, copyListsAttachments: match.hasAttachments)
                 // SHARED WITH THE DRAIN. `MessageHeaderRekey.apply` is this
@@ -2394,7 +2394,7 @@ extension SyncEngine {
                     header.observedUidValidity = nil
                     // Capture body for migration — defer insert until after header (FK constraint).
                     // A placeholder's local body is dropped with it, not carried, when
-                    // the copy lists attachments (`carriesPlaceholderBody`).
+                    // the copy lists attachments (`carriesPlaceholderBody`); its chips are carried.
                     // The body and the chat's value for it travel together (`BodyCarry`).
                     var deferredCarry: BodyCarry?
                     let carriesBody = Self.carriesPlaceholderBody(
@@ -2403,7 +2403,7 @@ extension SyncEngine {
                     if carried.body != nil {
                         try MessageBody.deleteOne(db, key: ContentKey(rawValue: oldId))
                     }
-                    if carriesBody { deferredCarry = carried }
+                    deferredCarry = carried.keepingBody(carriesBody)
                     // MessageAICache uses composite key, not headerId — unlikely for drafts
                     // but clean up if present. Shared-helper keys so any drift between
                     // writers (NSE, sync, device-sync peer) surfaces at compile time.

@@ -357,7 +357,7 @@ struct OutboxMessage: Codable, FetchableRecord, PersistableRecord, Identifiable,
             let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             return AttachmentInfo(
                 filename: DraftAttachmentStorage.afterIndexPrefix(fileURL.lastPathComponent),
-                contentType: metaLines[0], section: "outbox-\(index)", size: size, encoding: nil)
+                contentType: metaLines[0], section: "\(ChatExtras.ownFileSectionPrefix)\(index)", size: size, encoding: nil)
         }
         let extras = ChatExtras.make(attachments: attachments, icsText: nil)
         return extras.chips == nil ? nil : extras

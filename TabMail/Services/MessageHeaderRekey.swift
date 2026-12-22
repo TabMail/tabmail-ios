@@ -578,7 +578,8 @@ enum MessageHeaderRekey {
     ///
     /// - Parameter carryingBody: `false` drops the old row's body instead of
     ///   moving it to `migrated` (a sent or saved email's placeholder whose
-    ///   server copy lists attachments, `SyncEngine.carriesPlaceholderBody`).
+    ///   server copy lists attachments, `SyncEngine.carriesPlaceholderBody`);
+    ///   the chat's value moves all the same (`BodyCarry.keepingBody`).
     ///   Every other caller carries it.
     /// - Returns: `true` when `migrated` was inserted. `false` when a row
     ///   already occupies the new id — in which case the old row is still gone,
@@ -606,9 +607,7 @@ enum MessageHeaderRekey {
         // instead of throwing UNIQUE.
         guard try MessageHeader.fetchOne(db, key: newId) == nil else { return false }
         try migrated.insert(db)
-        if carryingBody {
-            try carried.write(db, to: newId)
-        }
+        try carried.keepingBody(carryingBody).write(db, to: newId)
         for label in carriedLabels {
             var carried = label
             carried.messageId = newId
@@ -1169,8 +1168,8 @@ enum MessageHeaderRekey {
 /// A header's cached body and the chat's value for it (`ChatExtras`), carried together across the
 /// header's drop and re-insert under another id. Every site that carries a body that way uses it
 /// (`MessageHeaderRekey.apply`, the sync's placeholder and reclaim carries, the duplicate merge),
-/// so the value always describes the stored body and never stays behind with the dropped row, even
-/// when a cleanup already took the body (ADR-IOS-114 decision 9).
+/// so the value never stays behind with the dropped row, even when a cleanup already took the body
+/// (ADR-IOS-114 decision 9).
 struct BodyCarry {
     var body: MessageBody?
     /// The stored value as it is: NULL when it was never computed.
@@ -1181,6 +1180,13 @@ struct BodyCarry {
         BodyCarry(
             body: try MessageBody.fetchOne(db, key: ContentKey(rawValue: headerId)),
             chatExtras: try ChatExtras.storedValue(db, headerId: headerId))
+    }
+
+    /// `false` leaves the body behind: a placeholder's, when the server's copy lists attachments
+    /// (`SyncEngine.carriesPlaceholderBody`). The value goes on, so the chat keeps the sent email's
+    /// chips until the copy's own body is fetched, whose write replaces it.
+    func keepingBody(_ keeps: Bool) -> BodyCarry {
+        keeps ? self : BodyCarry(body: nil, chatExtras: chatExtras)
     }
 
     /// Stores them under `headerId`, whose header is already inserted: the body keyed to it, then

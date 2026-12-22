@@ -243,9 +243,10 @@ struct PlaceholderCopyRekeyTests {
     }
 
     /// The chat's chips and invite (`ChatExtras`) travel with the placeholder's body to the
-    /// copy (`BodyCarry`), also when a cleanup took the body before the listing; a copy that lists
-    /// attachments drops the placeholder's body (`carriesPlaceholderBody`) and its value with it.
-    @Test("The server's copy takes the placeholder's chat extras with its body, and drops them with it",
+    /// copy (`BodyCarry`), also when a cleanup took the body before the listing. A copy that lists
+    /// attachments drops the placeholder's body (`carriesPlaceholderBody`) and still takes the value:
+    /// the chat shows it until the copy's own body is fetched (#2049).
+    @Test("The server's copy takes the placeholder's chat extras, with its body or without it",
           arguments: [(false, false), (true, false), (false, true)])
     func copyTakesThePlaceholdersChatExtras(bodyTakenFirst: Bool, copyListsAttachments: Bool) async throws {
         let f = try Fixture.make(provider: .imap, role: .sent, path: "Sent")
@@ -270,9 +271,8 @@ struct PlaceholderCopyRekeyTests {
         let stored = try f.storedIds()
         #expect(stored == [copyId], "precondition: the copy replaced the placeholder")
         if copyListsAttachments {
-            let value = try await f.pool.read { db in try ChatExtras.storedValue(db, headerId: copyId) }
-            #expect(value == nil, "the dropped body's value is not carried: \(value ?? "nil")")
-            return
+            let bodyCarried = try ChatExtrasTests.bodyExists(f.pool, copyId)
+            #expect(!bodyCarried, "precondition: the placeholder's body is not carried")
         }
         let storedCopy = try await f.pool.read { try MessageHeader.fetchOne($0, key: copyId) }
         let copy = try #require(storedCopy)

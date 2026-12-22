@@ -1029,6 +1029,8 @@ extension AccountManager {
             SentCopyLink.record(
                 accountId: msg.accountId, sentMessageId: sentMessageId, copyMessageId: sentCopy.rfc822MessageId)
         }
+        // The chips of the user's own files, which the chat shows until the copy's body is fetched.
+        let ownFileChips = msg.attachmentChips()
         do {
             // Write transaction returns the copy's header id, and the FTS data
             // for post-transaction indexing when this write stored the row.
@@ -1111,6 +1113,9 @@ extension AccountManager {
                 try ThreadUtils.assignComputedThreadId(
                     to: &header, nativeThreadId: sentCopy?.identity.threadId, sentAsForward: msg.isForward, db: db)
                 try header.insert(db)
+                if let ownFileChips {
+                    try ChatExtras.write(db, headerId: headerId, extras: ownFileChips)
+                }
                 try ThreadUtils.insertMessageReferences(for: header, db: db)
 
                 // Also create MessageBody so the message is viewable immediately.

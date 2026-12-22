@@ -1,6 +1,12 @@
 ## ADR-IOS-089: Device Sync State Belongs to One TabMail Account; a Different Account Starts From Defaults
 
-**Status:** Active (2026-10-05)
+**Status:** Superseded (2026-10-31, #363). The text below is history; the code no longer does it.
+
+**What holds now:** an account change resets nothing. Signing in as a different account, or signing out,
+keeps the prompts, the knowledge base, the templates, their history and the settings on the device.
+Only the Device Sync group changes: a session end disconnects Device Sync
+(`TabMailAuthService.completeSession`), and the next connect joins the group of the account that is
+signed in. `ownerUserIdKey`, `claimLocalState`, `resetForNewAccount` and `removeAllForNewAccount` are gone.
 
 **Context:** Device Sync (root ADR-021) syncs prompts, the KB, reply templates, disabled reminders
 and the action-compaction thresholds through a per-account relay. iOS sign-out cleared none of

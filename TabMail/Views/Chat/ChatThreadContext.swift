@@ -12,6 +12,9 @@ struct ChatMemberExtras {
     /// How many attachments more, shown as "+N".
     let moreAttachments: Int
     let invite: ChatInvite?
+    /// Set while the chips come from the user's own files (`ChatExtras.isFromOwnFiles`): shown with
+    /// nothing to tap (`AttachmentChipLabels`).
+    let ownFiles: ChatExtras?
 
     var attachmentNames: [String] { attachments.map(\.filename) }
 
@@ -19,6 +22,7 @@ struct ChatMemberExtras {
         attachments = (extras.chips ?? []).map(\.attachment)
         moreAttachments = extras.moreAttachments ?? 0
         invite = extras.invite
+        ownFiles = extras.isFromOwnFiles ? extras : nil
     }
 }
 

@@ -401,8 +401,15 @@ same AI result, kept as long as the email itself is shown.
      apply's placeholder replacement (`insertChangeRecord`), the listing's placeholder replacement and
      its pre-sync inbox reclaim (`runSyncMessages`), and the duplicate merge, which gives the survivor
      the value of the body it keeps (`canonicalizeLocalRows`). The value travels even when a cleanup
-     already took the body. A placeholder whose body is dropped, not carried, carries no value: its
-     next fetch computes it.
+     already took the body.
+   - *Amended 2026-12-22 (ios#2049): a sent file stays on the bubble.* The Sent row a send writes
+     stores the chips of the user's own files in its insert's transaction (`OutboxMessage.attachmentChips`,
+     the list the Sending bubble shows; the one value that does not describe a stored body), and a
+     placeholder whose body is left behind because the server's copy lists attachments still gives the
+     copy its value (`BodyCarry.keepingBody`). Before, the file left the chat at the send and came back
+     only when a later pass fetched the copy's body. These chips name no part of the server's copy
+     (`ChatExtras.isFromOwnFiles`), so they show with nothing to tap, as on the Sending bubble, until
+     the body fetch writes its own value over them. No migration and no new query.
    - *Outside the record:* the column is not in the `MessageHeader` record, as `htmlCachedAt` is not
      (ADR-IOS-119), so a whole-record `save`/`update` of a copy read before the body arrived never
      writes it back to NULL. No header trigger reads it (each is column-scoped).
