@@ -2016,14 +2016,19 @@ struct IMAPChangeReaderTests {
         }
     }
 
-    @Test("The held range starts where the older-mail walk is, never at the lowest row held now")
+    @Test("The held range starts at the lower of the older-mail walk and the listed window, never at the lowest row held now")
     func heldRangeStartComesFromTheWalk() {
-        func folder(_ complete: Bool, _ walkCursor: Int?) -> ChangeFolder {
-            ChangeFolder(id: "f", path: "INBOX", role: .inbox, olderMailComplete: complete, olderMailCursor: walkCursor)
+        func folder(_ complete: Bool, _ walkCursor: Int?, listedFrom: Int? = nil) -> ChangeFolder {
+            ChangeFolder(id: "f", path: "INBOX", role: .inbox, olderMailComplete: complete, olderMailCursor: walkCursor,
+                         listedFrom: listedFrom)
         }
         #expect(IMAPProvider.heldRangeStart(folder(true, nil)) == 1, "a completed walk: every UID")
         #expect(IMAPProvider.heldRangeStart(folder(false, 40)) == 41, "a walk in progress: above its position")
-        #expect(IMAPProvider.heldRangeStart(folder(false, nil)) == nil, "no walk yet: none")
+        #expect(IMAPProvider.heldRangeStart(folder(false, nil)) == nil, "no walk and no listing yet: none")
+        #expect(IMAPProvider.heldRangeStart(folder(false, nil, listedFrom: 20)) == 20, "no walk yet: from the listed window")
+        #expect(IMAPProvider.heldRangeStart(folder(false, 40, listedFrom: 20)) == 20, "a walk still inside the listed window")
+        #expect(IMAPProvider.heldRangeStart(folder(false, 10, listedFrom: 20)) == 11, "a walk past the listed window")
+        #expect(IMAPProvider.heldRangeStart(folder(true, nil, listedFrom: 20)) == 1, "a completed walk: every UID")
     }
 
     @Test("Arrivals: a compact SEARCH answer of billions of UIDs is walked only up to one past the limit, never expanded")
