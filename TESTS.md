@@ -862,7 +862,8 @@ in `unique_ids` is dropped, not truncated.
 `sendCompletionsWithToolsDirect`) against a fake backend whose first round asks for a client tool and
 keeps the assistant turn in `conversation_state.harmony_messages` with its `thinking` and
 `thinkingSignature`, as the backend does for an Anthropic model that thought before the call. The next
-request carries that assistant turn with the same signature and thinking, plus the tool's result. A
+request carries that assistant turn with the same signature and thinking, plus the tool's result, also
+when the request holds a hidden value, whose token in the signed thinking goes back as it came. A
 message with no signature is encoded with no `thinkingSignature` key, so other providers' requests are
 unchanged.
 

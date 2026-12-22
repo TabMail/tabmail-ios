@@ -120,6 +120,35 @@ struct ThinkingSignatureToolRoundTests {
         #expect(toolResults[0]["tool_call_id"] as? String == "call-1", "the round still carries the tool's result")
     }
 
+    @Test("a request with a hidden value sends signed thinking and its signature back exactly as they came")
+    func flaggedChainKeepsSignedThinking() async throws {
+        typealias Loop = PrivacyToolLoopTests
+        let tool = SignatureRoundTool()
+        await tool.register()
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let answered = SignatureRoundAnswered()
+        http.register(path: "/completions/chat", method: "POST") { request in
+            guard answered.next() == 1 else { return Self.answer }
+            let call: [String: Any] = ["id": "call-1", "function": ["name": tool.name, "arguments": "{}"]]
+            let signed: [String: Any] = ["role": "assistant", "content": "", "thinkingSignature": "c2ln+/==",
+                                         "thinking": "Use \(Loop.firstPlaceholder(request.body)), not 771234.", "tool_calls": [call]]
+            return Loop.stream(["tool_calls": [call], "conversation_state": ["harmony_messages": [signed], "current_round": 1]])
+        }
+        let client = BackendClient(llmSession: http.session, isAIOff: { false })
+        _ = try await client.sendCompletionsWithToolsDirect(Loop.chatRequest(Loop.codeText), privacy: try Loop.sessionLoop())
+        let calls = http.recordedCalls()
+        #expect(calls.count == 2)
+        guard calls.count == 2 else { return }
+        let first = Loop.firstPlaceholder(calls[0].body)
+        #expect(first.hasPrefix("[CODE_"), "control: the chain is flagged")
+        let state = try #require(try Loop.object(calls[1].body)["conversation_state"] as? [String: Any])
+        let messages = try #require(state["harmony_messages"] as? [[String: Any]])
+        let turn = try #require(messages.first { $0["role"] as? String == "assistant" })
+        #expect(turn["thinking"] as? String == "Use \(first), not 771234.")
+        #expect(turn["thinkingSignature"] as? String == "c2ln+/==")
+    }
+
     @Test("a message with no thinking signature is sent with no thinkingSignature key, as before")
     func noSignatureEncodesNoKey() throws {
         let message = HarmonyMessage(role: "assistant", content: "Hi", thinking: "thought", tool_calls: nil, tool_call_id: nil)
