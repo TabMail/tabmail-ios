@@ -265,6 +265,38 @@ struct StoredAnswerWritersTests {
         #expect(!String(decoding: try JSONEncoder().encode(sent.messages[1]), as: UTF8.self).contains(value))
     }
 
+    enum ChatCall: String, CaseIterable, Sendable {
+        case send, resume
+    }
+
+    /// The two calls the chat makes, through to the answer they return: neither hands on the reasoning's real values.
+    @Test("A sent and a resumed chat message both return the reasoning in its stored form",
+          .processGlobalState, arguments: ChatCall.allCases)
+    func chatCallsReturnTheReasoningInItsStoredForm(call: ChatCall) async throws {
+        typealias Loop = PrivacyToolLoopTests
+        #expect(await MainActor.run { !DemoModeStore.shared.isActive })
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST") { request in
+            let typed = (try? Loop.messages(request.body))?.last?["user_message"] as? String ?? ""
+            return Loop.stream(["assistant": "Done.", "thinking": "It says \(Loop.placeholders(in: typed).first ?? "")."])
+        }
+        let service = AIService(backendClient: Loop.client(http))
+        let answered = try await AITestSetting.with(aiOff: false) { () async throws -> ChatResponse? in
+            switch call {
+            case .send:
+                return try await service.sendChatMessage(
+                    userText: Loop.codeText, history: [], privacy: .session(try PrivacySessionContext.bundled()))
+            case .resume:
+                return try await service.resumeChatMessage(
+                    request: Loop.chatRequest(Loop.codeText), privacy: try Loop.sessionLoop())
+            }
+        }
+        let reasoning = try #require(answered?.thinking)
+        #expect(!reasoning.text.contains(Loop.code), "the token, not the value: \(reasoning.text)")
+        #expect(PrivacyStoredText.decode(reasoning.text, values: reasoning.values) == "It says \(Loop.code).")
+    }
+
     @Test("Reasoning that cannot be shown is stored and sent back whole", .processGlobalState)
     func unresolvedReasoningIsKept() async throws {
         typealias Loop = PrivacyToolLoopTests
