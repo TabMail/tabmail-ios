@@ -38,6 +38,15 @@ match never removes them. Still by identifier only: the UIDVALIDITY purge clear 
 extension's inbox removals are merged (`NSEDataBridge.mergeInboxRemovals`), and the app's replacement of the
 extension's banner when it posts an important email's banner (#1997).
 
+**A reminder notification names its email by account and provider id (#2085).** `Reminder.email` (a
+`NotifiedEmail`, set by `ReminderBuilder` from the inbox row) is what `ProactiveNotifyService.nudgeRequest` and
+`dueContent` put in `userInfo` and in the nudge's identifier. `Reminder.messageId` is the row's own key
+(`MessageHeader.id`), for screens inside the app only: in a notification it matches nothing, so the tap falls back to
+the inbox, the action buttons queue an operation no server accepts, and the clear by identifier misses the nudge. A
+nudge shares its email banner's identifier, so it replaces the app's own banner for that email. Due and overdue
+reminders carry the same pair for the tap, have no action buttons, and are not cleared with the email. Tests:
+`ReminderNotificationTargetTests`.
+
 **The observer starts empty.** `InboxNotificationObserver` no longer seeds its rowid map with a whole-inbox
 read inside the launch write (the removed `seed(_:)`, `SELECT rowid, accountId, messageId FROM messageHeader
 WHERE isInInbox = 1`, which held the writer for one index entry plus one table row per inbox message on

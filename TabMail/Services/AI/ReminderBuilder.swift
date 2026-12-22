@@ -32,6 +32,9 @@ struct Reminder: Sendable {
     /// none for a KB reminder. `content` stays the stored form (its hash and the disabled list key on it); a screen
     /// or an action reads `shownContent`, and a request sends it encoded (`remindersTree`). TB: `reminderValues`.
     let values: PrivacyValues
+    /// The email a message reminder is about, as a notification names it: the row's account and PROVIDER message id
+    /// (`messageId` above is the row's own key, `MessageHeader.id`). Nil for a KB reminder.
+    var email: NotifiedEmail? = nil
 
     /// `content` as a person reads it, or as an action matches it: decoded from the reminder's own entries.
     var shownContent: String { PrivacyStoredText.decode(content, values: values) }
@@ -188,7 +191,8 @@ enum ReminderBuilder {
                 subject: r.subject,
                 from: r.from,
                 instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil,
-                values: r.values
+                values: r.values,
+                email: r.email
             )
         }
 
@@ -209,7 +213,7 @@ enum ReminderBuilder {
                     subject: r.subject, from: r.from,
                     instruction: r.instruction, scheduleDays: r.scheduleDays,
                     scheduleDate: r.scheduleDate, scheduleTime: r.scheduleTime,
-                    timezone: r.timezone, rawLine: r.rawLine, values: r.values
+                    timezone: r.timezone, rawLine: r.rawLine, values: r.values, email: r.email
                 )
             }
         }
@@ -441,6 +445,7 @@ enum ReminderBuilder {
         let subject: String?
         let from: String?
         let values: PrivacyValues
+        let email: NotifiedEmail
     }
 
     /// Collect message reminders from GRDB inbox (messages with non-nil reminderContent).
@@ -480,7 +485,8 @@ enum ReminderBuilder {
                     rfc822MessageId: msg.rfc822MessageId,
                     subject: msg.subject,
                     from: msg.from,
-                    values: msg.storedPrivacyValues
+                    values: msg.storedPrivacyValues,
+                    email: NotifiedEmail(accountId: msg.accountId, messageId: msg.messageId)
                 ))
             }
 
