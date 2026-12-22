@@ -115,7 +115,7 @@ Search the keywords in every row and read each matched rule in full.
 | resilience, main thread, connection loss, idempotency, `Mutex`, isolation | [Resilience](Companion/Rules/Active/resilience.md) |
 | sync, new sync mechanism, backfill, catch-up, folder reads, work queue, priority tier, `headerFetch`, `bodyFetch`, account turn, chunk, slice | [Every sync mechanism rides the existing pipe](Companion/Rules/Active/sync-work-rides-the-existing-pipe.md) |
 | Outbox, SMTP, send, `sentAt`, retry, discard, double-send | [Outbox reliability](Companion/Rules/Active/outbox-reliability.md) |
-| AI, summary, action, reply, Thunderbird parity, LLM queue | [AI processing](Companion/Rules/Active/ai-processing.md) |
+| AI, summary, action, reply, chat history, saved reasoning (`thinking`), Thunderbird parity, LLM queue | [AI processing](Companion/Rules/Active/ai-processing.md) |
 | SwiftUI, `@Observable`, array mutation, `ForEach`, pagination | [SwiftUI mutation safety](Companion/Rules/Active/swiftui-mutation-safety.md) |
 | swipe, tap, animation, interaction freeze, deferred updates, snippets | [User interaction freeze](Companion/Rules/Active/user-interaction-freeze.md) |
 | keyboard, text input, tap outside, scroll dismissal | [Keyboard dismissal](Companion/Rules/Active/keyboard-dismiss.md) |
