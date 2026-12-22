@@ -176,7 +176,7 @@ extension AccountManager {
             if result.deduped {
                 BackgroundSyncLogger.logDebug("[Outbox] Deduped duplicate send for draftId=\(draftId) → existing outbox id=\(result.outboxId)")
             } else {
-                BackgroundSyncLogger.logDebug("[Outbox] Queued send to \(draft.to.joined(separator: ", ")) (id: \(result.outboxId))")
+                BackgroundSyncLogger.logDebug("[Outbox] Queued send to \(draft.to.count) recipient(s) (id: \(result.outboxId))")
             }
         }
 
@@ -447,7 +447,7 @@ extension AccountManager {
                     .fetchAll(db)
             }
             for m in stuckMessages {
-                BackgroundSyncLogger.logDebug("[Outbox] Stuck message: id=\(m.id) status=\(m.status) retryCount=\(m.retryCount) sentAt=\(String(describing: m.sentAt)) appendedToSent=\(m.appendedToSent) error=\(m.errorMessage ?? "nil") to=\(m.to)")
+                BackgroundSyncLogger.logDebug("[Outbox] Stuck message: id=\(m.id) status=\(m.status) retryCount=\(m.retryCount) sentAt=\(String(describing: m.sentAt)) appendedToSent=\(m.appendedToSent) error=\(m.errorMessage ?? "nil") toLen=\(m.to.count)")
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] ERROR: Failed to check outbox state: \(error)")
@@ -680,7 +680,7 @@ extension AccountManager {
         }
         let provider = queue.provider
 
-        BackgroundSyncLogger.logDebug("[Outbox] Sending message \(current.id) to \(current.to.joined(separator: ", "))")
+        BackgroundSyncLogger.logDebug("[Outbox] Sending message \(current.id) to \(current.to.count) recipient(s)")
 
         do {
             let draft: DraftMessage

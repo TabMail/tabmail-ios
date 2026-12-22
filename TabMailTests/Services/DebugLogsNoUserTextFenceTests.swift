@@ -50,7 +50,15 @@ struct DebugLogsNoUserTextFenceTests {
         "TabMail/Services/TabMailAuthService.swift",
         "TabMail/Services/ActionPatchApplier.swift",
         "TabMail/Services/Account/AccountManagerAI.swift",
+        "TabMail/Services/Account/AccountManagerOutbox.swift",
+        "TabMail/Services/ICSCalendarImporter.swift",
+        "TabMail/Services/StuckMessageDiagnostics.swift",
+        "TabMail/Services/Sync/BodyFetchProcessor.swift",
+        "TabMail/Services/Sync/SyncEngineFullSync.swift",
+        sharedHTTPClient,
     ]
+    /// Compiled into the app and the notification service, so outside the app's own folder.
+    static let sharedHTTPClient = "Shared/HTTP/HTTPClient.swift"
 
     /// Every log sink a line can reach.
     static let callPattern = try! NSRegularExpression(
@@ -127,6 +135,14 @@ struct DebugLogsNoUserTextFenceTests {
          "the backend's error reply to a purchase check: server text, no mail or chat"),
         ("TabMail/Providers/GmailProvider.swift", "saveDraft REQUEST:",
          "`draft.threadId` here is Gmail's own thread id, never a subject-built one"),
+        ("TabMail/Services/StuckMessageDiagnostics.swift", "(showing \\(rows.count)",
+         "`title` is the sample's own label, a literal at each call"),
+        ("TabMail/Services/StuckMessageDiagnostics.swift", "c.minD.prefix(10)",
+         "a folder path and dates"),
+        ("TabMail/Services/StuckMessageDiagnostics.swift", "c.path.prefix(30)",
+         "a folder path"),
+        ("TabMail/Services/Sync/SyncEngineFullSync.swift", "stale-check: local=",
+         "up to five message ids from each side"),
     ]
 
     struct Finding: CustomStringConvertible {
@@ -468,7 +484,9 @@ struct DebugLogsNoUserTextFenceTests {
 
     @Test("No log call in the AI, search, provider or view code interpolates user or model text")
     func noLogCallCarriesText() throws {
-        let files = try DiagnosticPrintGateTests.appTargetSources().filter { Self.inScope($0.relativePath) }
+        var files = try DiagnosticPrintGateTests.appTargetSources().filter { Self.inScope($0.relativePath) }
+        let shared = DiagnosticPrintGateTests.repositoryRoot().appendingPathComponent(Self.sharedHTTPClient)
+        files.append(.init(relativePath: Self.sharedHTTPClient, source: try String(contentsOf: shared, encoding: .utf8)))
         // Non-vacuous: the scope resolved and its log calls were read.
         #expect(files.count > 100, "only \(files.count) files in scope; the paths moved")
         let callCount = files.reduce(0) { $0 + Self.calls(in: $1.source).count }

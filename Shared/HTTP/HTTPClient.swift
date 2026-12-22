@@ -137,13 +137,13 @@ func performHTTPRequest(
         return HTTPRequestResult(data: data, statusCode: statusCode)
     }
 
-    if let logLabel, let errorBodyText = String(data: data, encoding: .utf8) {
-        // Debug-gated with `#if DEBUG` rather than `DebugModeManager` because
-        // `Shared/` also compiles into the NSE, where that type does not exist.
-        #if DEBUG
-        print("[\(logLabel)] HTTP \(statusCode) \(method) \(LoggableURL.address(url)): \(errorBodyText.prefix(500))")
-        #endif
+    // Debug-gated with `#if DEBUG` rather than `DebugModeManager` because
+    // `Shared/` also compiles into the NSE, where that type does not exist.
+    #if DEBUG
+    if let logLabel {
+        print("[\(logLabel)] HTTP \(statusCode) \(method) \(LoggableURL.address(url)): errorBodyBytes=\(data.count)")
     }
+    #endif
 
     return HTTPRequestResult(
         data: nil, statusCode: statusCode, errorBody: data.isEmpty ? nil : data,
