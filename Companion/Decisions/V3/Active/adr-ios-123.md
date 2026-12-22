@@ -129,6 +129,11 @@ devices and apps, and the "tag alphabet" above now means that id alphabet.
   (`ChatTurn.storedValues`), so NULL there means the answer was stored before entries were kept. Such an answer is still
   shown and searchable, and is left out of the chat's resent history and the knowledge base refine, its saved reasoning
   with it (`ChatTurn.isSentToModel`). Every other column keeps NULL for none.
+  *Saved chat reasoning (2026-12-21):* `ChatTurn.thinkingContent` is stored the same way, its tokens' entries joined into
+  the turn's `privacyValues`, and all of it is sent back with its answer, tokens carried. Reasoning that does not resolve
+  is kept and sent too; only its shown form is dropped. Reasoning stored before this holds real values and is still
+  sent, filtered as new text. A provider's signature is never stored: signed reasoning travels only in a turn's
+  `conversation_state`, which goes back as it came.
 
 Trade-off: anyone holding the key and a guessed value can compute its id, so the key is kept like a credential and never
 logged; the per-account key keeps two accounts' ids unrelated.

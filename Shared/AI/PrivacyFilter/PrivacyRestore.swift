@@ -69,6 +69,12 @@ struct PrivacyRestore {
         return try fill(trimmed, carried: carried)
     }
 
+    /// The stored form alone of a text that is kept whether or not it resolves (a chat's reasoning): each carried
+    /// placeholder as written with its entry, and any other token left as the text it is, which a later request hides.
+    func encode(text: String, carried: Carried) throws -> PrivacyEncodedText {
+        try fill(trimCutToken(text, carried: carried.placeholders), carried: carried).encoded
+    }
+
     /// One string a caller's JSON reader decoded from the answer. `answer` is the raw answer as received: the check
     /// reads it and the decoded string, so an escape that decodes into a placeholder-shaped run is caught too. No
     /// trim: a cut JSON answer fails its reader as it does today.

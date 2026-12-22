@@ -111,7 +111,7 @@ struct StoredAnswerWritersTests {
         #expect(messages.map(\.role) == ["user", "assistant"])
         let sent = try #require(messages.last)
         #expect(sent.content == "Your code is 482913.")
-        #expect(sent.vars["thinking"] == .string("I looked it up"))
+        #expect(sent.vars["thinking"] == .encoded(PrivacyEncodedText(text: "I looked it up", values: .empty)))
         #expect(sent.contentValues == .empty)
     }
 
@@ -223,6 +223,100 @@ struct StoredAnswerWritersTests {
         #expect(!sent.contains(Loop.code), "the earlier answer's code stays hidden after the renewal: \(sent)")
         let token = try #require(Loop.placeholders(in: stored.text).first, "control: the stored answer holds a token")
         #expect(sent.contains(token), "it goes as the token it was stored with: \(sent)")
+    }
+
+    /// A code hidden only because a tool's output cued it, and a card number hidden wherever it stands. The tool output
+    /// is not part of the chat's history, so a later request sees the value only in the reasoning.
+    @Test("A chat opened again sends an earlier answer's reasoning whole, with the value it names hidden",
+          .processGlobalState, arguments: [
+            (PrivacyToolLoopTests.codeText, PrivacyToolLoopTests.code),
+            ("Card number: 4111 1111 1111 1111, expires soon.", "4111 1111 1111 1111"),
+          ])
+    func resentReasoningKeepsItsValueHidden(toolOutput: String, value: String) async throws {
+        typealias Loop = PrivacyToolLoopTests
+        let tool = await LoopTool { _, _ in toolOutput }.register()
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let rounds = Rounds()
+        http.register(path: "/completions/chat", method: "POST") { request in
+            let p = Loop.firstPlaceholder(request.body)
+            return rounds.next() == 1 ? Loop.toolRound([("call-1", tool.name, "{}")])
+                : Loop.stream(["assistant": "I checked it.", "thinking": "First \(p) came up. Then I compared \(p) again."])
+        }
+        let answered = try await Loop.client(http).sendCompletionsWithToolsDirect(
+            Loop.chatRequest("Read my last email"), privacy: try Loop.sessionLoop())
+        #expect(answered.thinking == "First \(value) came up. Then I compared \(value) again.", "control: the model named the value")
+
+        let (turn, shown) = await DynamicIslandChat.answerTurn(
+            AIService.chatResponse(answered, text: "I checked it."), replyText: "I checked it.", sessionId: "s1")
+        #expect(shown == "I checked it.")
+        let stored = try #require(turn.thinkingContent)
+        #expect(!stored.contains(value), "stored with its token: \(stored)")
+        #expect(PrivacyStoredText.decode(stored, values: PrivacyValues(json: turn.privacyValues)) == answered.thinking)
+
+        // The chat opened again: a new session context, which never saw the email.
+        let history = await ChatStore.shared.turnsToMessages([turn])
+        let sent = try Loop.sessionLoop().first(Loop.chatRequest("Thanks", history: history))
+        guard sent.messages.count == 3 else { Issue.record("expected 3 messages, got \(sent.messages.count)"); return }
+        let reasoning = try #require(Loop.string(sent.messages[1].vars["thinking"]))
+        #expect(reasoning == stored, "all of it goes, each value as the token it was stored with")
+        #expect(!String(decoding: try JSONEncoder().encode(sent), as: UTF8.self).contains(value))
+    }
+
+    @Test("Reasoning that cannot be shown is stored and sent back whole", .processGlobalState)
+    func unresolvedReasoningIsKept() async throws {
+        typealias Loop = PrivacyToolLoopTests
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST") { request in
+            Loop.stream(["assistant": "Done.", "thinking": "Not \(Loop.firstPlaceholder(request.body)) but [CODE_zz9zzq4r7t]."])
+        }
+        let answered = try await Loop.client(http).sendCompletionsWithToolsDirect(
+            Loop.chatRequest(Loop.codeText), privacy: try Loop.sessionLoop())
+        #expect(answered.thinking == nil, "control: a token this chain never sent leaves nothing to show")
+        let (turn, _) = await DynamicIslandChat.answerTurn(
+            AIService.chatResponse(answered, text: "Done."), replyText: "Done.", sessionId: "s1")
+        let stored = try #require(turn.thinkingContent)
+        #expect(stored.hasPrefix("Not [CODE_") && stored.hasSuffix(" but [CODE_zz9zzq4r7t]."))
+        #expect(PrivacyValues(json: turn.privacyValues).entries.map(\.value) == [Loop.code])
+        let history = await ChatStore.shared.turnsToMessages([turn])
+        let sent = try Loop.sessionLoop().first(Loop.chatRequest("Thanks", history: history))
+        guard sent.messages.count == 3 else { Issue.record("expected 3 messages, got \(sent.messages.count)"); return }
+        let reasoning = try #require(Loop.string(sent.messages[1].vars["thinking"]))
+        #expect(reasoning.hasPrefix("Not [CODE_") && reasoning.contains(" but ") && !reasoning.contains(Loop.code))
+    }
+
+    @Test("Reasoning from a request that hid nothing is stored as it came; an answer with none stores none")
+    func plainReasoningIsStoredAsItCame() async {
+        let plain = CompletionsResponse(assistant: "Hi", token_usage: nil, error: nil, thinking: "A greeting.")
+        let (turn, _) = await DynamicIslandChat.answerTurn(AIService.chatResponse(plain, text: "Hi"), replyText: "Hi", sessionId: "s1")
+        #expect(turn.thinkingContent == "A greeting.")
+        #expect(turn.privacyValues == "[]")
+        let none = CompletionsResponse(assistant: "Hi", token_usage: nil, error: nil)
+        let (bare, _) = await DynamicIslandChat.answerTurn(AIService.chatResponse(none, text: "Hi"), replyText: "Hi", sessionId: "s1")
+        #expect(bare.thinkingContent == nil)
+    }
+
+    @Test("A turn holding both an answer's and its reasoning's tokens keeps one list with the entries of both")
+    func turnKeepsTheEntriesOfBothTexts() async {
+        let response = ChatResponse(
+            text: "Your code is 482913.",
+            thinking: PrivacyEncodedText(text: "From [LINK_w9e3t46p1z].", values: PrivacyValues([Self.link])),
+            stored: PrivacyEncodedText(text: "Your code is [CODE_k3m9q2x7wd].", values: PrivacyValues([Self.code])))
+        let (turn, shown) = await DynamicIslandChat.answerTurn(response, replyText: response.text, sessionId: "s1")
+        #expect(shown == "Your code is 482913.")
+        #expect(turn.thinkingContent == "From [LINK_w9e3t46p1z].")
+        #expect(PrivacyValues(json: turn.privacyValues) == PrivacyValues([Self.code, Self.link]))
+    }
+
+    @Test("Reasoning stored with its real values, before it was kept encoded, is still sent, filtered as new text")
+    func olderReasoningIsSentFiltered() async throws {
+        typealias Loop = PrivacyToolLoopTests
+        let history = await ChatStore.shared.turnsToMessages([Self.answer("[]", thinking: "It says: \(Loop.codeText) Good.")])
+        let sent = try Loop.sessionLoop().first(Loop.chatRequest("Thanks", history: history))
+        guard sent.messages.count == 3 else { Issue.record("expected 3 messages, got \(sent.messages.count)"); return }
+        let reasoning = try #require(Loop.string(sent.messages[1].vars["thinking"]))
+        #expect(reasoning.hasPrefix("It says: Your verification code is [CODE_") && reasoning.hasSuffix(" Good."))
     }
 
     @Test("A chat reloaded from storage shows each answer decoded with its own entries, as it showed live; a user turn as typed")
