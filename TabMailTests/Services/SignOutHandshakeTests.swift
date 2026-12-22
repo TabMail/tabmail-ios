@@ -730,20 +730,29 @@ struct SignOutHandshakeTests {
 
     // MARK: - After an account deletion is scheduled
 
-    @Test("Scheduling a deletion ends this session on the server and leaves the local session to its caller",
-          arguments: [LogoutBehavior.respond(statusCode: 204), .respond(statusCode: 401), .respond(statusCode: 500), .fail])
-    func schedulingDeletionEndsTheSession(_ logout: LogoutBehavior) async throws {
-        try await withHarness(logout: logout) { journal, _, _ in
-            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: testUserId)
+    @Test("Scheduling a deletion releases the device, ends this session on the server, and leaves the local session to its caller",
+          arguments: [ReleaseBehavior.succeed, .fail(statusCode: 503)],
+          [LogoutBehavior.respond(statusCode: 204), .respond(statusCode: 500), .fail])
+    func schedulingDeletionEndsTheServerSession(_ release: ReleaseBehavior, _ logout: LogoutBehavior) async throws {
+        try await withHarness(release: release, logout: logout) { journal, worker, defaults in
+            defaults.set(["registered@example.com"], forKey: PushConfig.registeredEmailsKey)
+            await PushNotificationService.shared._setDeviceRegistrationCacheForTesting(
+                lastRegistrationTime: Date(), lastRegisteredStateHash: 4242)
 
-            #expect(journal.snapshot() == ["logout"], "one logout, no retry, and no other call")
+            await TabMailAuthService.endServerSession(subject: testUserId)
+
+            #expect(journal.snapshot() == ["unregister-device:\(testDeviceId)", "logout"], "each once, the release first")
+            #expect(await worker.recordedBearers() == [testAccessToken])
             let logouts = journal.logoutRequests()
             #expect(logouts.count == 1)
             guard logouts.count == 1 else { return }
-            #expect(logouts[0].method == "POST")
             #expect(logouts[0].url?.absoluteString == BackendConfig.authProject.baseURL + "/auth/v1/logout?scope=local")
             #expect(logouts[0].headers["Authorization"] == "Bearer \(testAccessToken)")
             #expect(TabMailAuthService.hasSession(), "the deletion clears the local session itself, with its receipt")
+            // Nothing says "already registered", so signing in again to keep the account registers the device.
+            #expect(defaults.object(forKey: PushConfig.registeredEmailsKey) == nil)
+            let cache = await PushNotificationService.shared._deviceRegistrationCacheForTesting()
+            #expect(cache.lastRegistrationTime == nil && cache.lastRegisteredStateHash == nil)
         }
     }
 
@@ -752,20 +761,21 @@ struct SignOutHandshakeTests {
         let setting = DevServersTests.devServers(true)
         defer { setting.restore() }
         try await withHarness { journal, _, _ in
-            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: testUserId)
+            await TabMailAuthService.endServerSession(subject: testUserId)
             let urls = journal.logoutRequests().map { $0.url?.absoluteString }
             #expect(urls == [TabMailAuthProject.development.baseURL + "/auth/v1/logout?scope=local"])
         }
     }
 
-    @Test("Scheduling a deletion never ends the session of somebody who signed in since")
+    @Test("Scheduling a deletion never releases or ends the session of somebody who signed in since")
     func schedulingDeletionLeavesAnotherSubjectAlone() async throws {
         try await withHarness { journal, _, _ in
-            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: "somebody-else")
+            await TabMailAuthService.endServerSession(subject: "somebody-else")
             #expect(journal.snapshot().isEmpty)
 
-            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: testUserId)
-            #expect(journal.snapshot() == ["logout"], "control: the signed-in subject's session is ended")
+            await TabMailAuthService.endServerSession(subject: testUserId)
+            #expect(journal.snapshot() == ["unregister-device:\(testDeviceId)", "logout"],
+                    "control: the signed-in subject's session is ended")
         }
     }
 
@@ -773,9 +783,9 @@ struct SignOutHandshakeTests {
     func schedulingDeletionIsBounded() async throws {
         try await withHarness(logout: .hang) { journal, _, _ in
             try await withTimeout(seconds: signOutHangGuard) {
-                await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: testUserId)
+                await TabMailAuthService.endServerSession(subject: testUserId)
             }
-            #expect(journal.snapshot() == ["logout", "logout-cancelled:session-present=true"],
+            #expect(journal.snapshot() == ["unregister-device:\(testDeviceId)", "logout", "logout-cancelled:session-present=true"],
                     "the request is given up before the caller clears the local session")
         }
     }

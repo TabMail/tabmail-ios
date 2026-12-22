@@ -336,10 +336,11 @@ private extension AccountDeletionView {
         // 1. Cancel all in-flight AI tasks (prevents stale JWTs from hitting backend)
         await AccountManager.shared.cancelAllAIProcessing()
 
-        // 2. End the session on the server, which scheduling a deletion does not do.
-        // Best-effort and bounded: the deletion stands however it goes.
+        // 2. Release this device's push registration and end the session on the server,
+        // which scheduling a deletion does not do. Best-effort and bounded: the deletion
+        // stands however it goes.
         if let subject {
-            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: subject)
+            await TabMailAuthService.endServerSession(subject: subject)
         }
 
         // 3. Deactivate the local session (which also disconnects Device Sync). This is

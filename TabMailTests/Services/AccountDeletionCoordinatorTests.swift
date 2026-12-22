@@ -1003,10 +1003,10 @@ struct AccountDeletionConfirmationWiringTests {
         let schedules = try #require(text.range(of: "try await AccountDeletionSubscriptionCoordinator.execute("))
         #expect(subject.upperBound < schedules.lowerBound)
         #expect(text.contains(
-            "if let subject { await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: subject) } " +
+            "if let subject { await TabMailAuthService.endServerSession(subject: subject) } " +
             "// 3. Deactivate the local session"))
-        #expect(Self.count("endAuthSessionAfterSchedulingDeletion(", in: text) == 1)
-        let ends = try #require(text.range(of: "endAuthSessionAfterSchedulingDeletion("))
+        #expect(Self.count("endServerSession(", in: text) == 1)
+        let ends = try #require(text.range(of: "endServerSession("))
         let cleanup = try #require(text.range(of: "private func scopedTabMailCleanup("))
         let clears = try #require(text.range(of: "guard AccountDeletionReceipt.signOut("))
         #expect(cleanup.upperBound < ends.lowerBound && ends.upperBound < clears.lowerBound)
