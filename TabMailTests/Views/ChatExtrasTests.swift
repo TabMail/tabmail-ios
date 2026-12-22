@@ -643,6 +643,7 @@ struct ChatExtrasTests {
             try db.execute(sql: "DELETE FROM messageBody")
         }
         let value = try #require(try Self.storedValue(pool, old.id))
+        let droppedValue = try #require(try Self.storedValue(pool, dropped.id))
         let migrated = Self.header("2")
         let droppedMigrated = Self.header("4")
         #expect(migrated.id != old.id)
@@ -650,12 +651,13 @@ struct ChatExtrasTests {
         try await pool.write { db in
             let inserted = try MessageHeaderRekey.apply(from: old, to: migrated, db: db)
             #expect(inserted, "setup: the re-key inserted the new header")
-            // A placeholder whose body is dropped, not carried: the next body fetch computes it.
+            // A placeholder whose body is dropped, not carried: the value goes on without it, until the
+            // next body fetch computes the copy's own.
             _ = try MessageHeaderRekey.apply(from: dropped, to: droppedMigrated, carryingBody: false, db: db)
         }
 
         #expect(try Self.storedValue(pool, migrated.id) == value)
-        #expect(try Self.storedValue(pool, droppedMigrated.id) == nil, "not carried with a dropped body")
+        #expect(try Self.storedValue(pool, droppedMigrated.id) == droppedValue, "carried without the dropped body")
         let context = await ChatThreadContext.load(members: [migrated], pool: PrioritizedDatabase(pool: pool))
         Self.expectFixtureExtras(context.extras[migrated.id], "after the re-key")
     }
