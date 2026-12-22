@@ -1057,10 +1057,15 @@ struct AccountDeletionConfirmationWiringTests {
         let post = "NotificationCenter.default.post(name: .tabMailSessionEnded, object: nil)"
         // Our server's answer never ends the session by itself: the sign-in service is asked, and only its refusal
         // (or, in the dashboard, having no session) does.
+        // Each post is tied to its condition: any other result keeps the session.
         #expect(root.contains(
-            "let tokenState = await TabMailTokenCoordinator.shared.forceRefresh() if case .permanentFailure = tokenState {"))
+            "let tokenState = await TabMailTokenCoordinator.shared.forceRefresh() if case .permanentFailure = tokenState { " +
+            "BackgroundSyncLogger.logDebug(\"[RootView] Session refused — signing out\") \(post) return }"))
         #expect(dashboard.contains(
-            "let tokenState = await TabMailTokenCoordinator.shared.forceRefresh() if case .permanentFailure = tokenState {"))
+            "let tokenState = await TabMailTokenCoordinator.shared.forceRefresh() if case .permanentFailure = tokenState { " +
+            "BackgroundSyncLogger.logDebug(\"[Dashboard] Session refused — signing out\") \(post) return } " +
+            "if case .noSession = tokenState { " +
+            "BackgroundSyncLogger.logDebug(\"[Dashboard] No session — signing out\") \(post) return }"))
         #expect(Self.count("catch BackendError.accountGone, BackendError.unauthorized {", in: root) == 1)
         #expect(Self.count("catch BackendError.accountGone, BackendError.unauthorized {", in: dashboard) == 1)
         #expect(Self.count("BackendError.accountGone", in: root) == 1)
