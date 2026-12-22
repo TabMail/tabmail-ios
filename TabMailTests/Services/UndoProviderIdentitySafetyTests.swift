@@ -1260,6 +1260,7 @@ struct UndoProviderIdentitySafetyTests {
     func refusedMoveUndoRaisesTheNotice(source: UndoInvocationSource) async throws {
         let restoreLogging = try enableNoticeDiagnostics()
         defer { restoreLogging() }
+        _ = try await activeHostWindow()
         let fixture = try install(provider: .imap)
         UndoService.shared.dismissUndoFailure()
         defer {
@@ -1297,6 +1298,7 @@ struct UndoProviderIdentitySafetyTests {
     func refusedMoveUndoRaisesTheNoticeForEveryReason(reason: MoveUndoRefusal) async throws {
         let restoreLogging = try enableNoticeDiagnostics()
         defer { restoreLogging() }
+        _ = try await activeHostWindow()
         let fixture = try install(provider: .gmail, accountId: "undo-refusal-\(reason.rawValue)")
         UndoService.shared.dismissUndoFailure()
         defer {
@@ -1377,19 +1379,31 @@ struct UndoProviderIdentitySafetyTests {
         let sceneActive = await eventually { scene.activationState == .foregroundActive }
         try #require(sceneActive, "precondition: the test host's scene is active")
         let window = try #require(scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)
-        // An earlier test's notice may still be closing: its alert leaves the
-        // window a moment after the notice ends.
-        await clearNoticesAndSettle(after: "an earlier test, before a hosted case")
+        UndoService.shared.dismissUndoFailure()
+        PendingSendService.shared.dismiss()
         // The host window is shared with every other hosted suite, and its live RootView also answers
-        // the shared singletons those suites drive (an ended trial's feedback sheet, another alert). A
-        // presentation left up there blocks the notice from presenting ("already presenting"), so each
-        // case starts with nothing presented on it. What was left is printed to name the leaking test.
-        if let leftover = window.rootViewController?.presentedViewController {
-            print("[UndoNoticeTest] presentation left on the host window by an earlier test: "
-                + Self.presentationChain(from: leftover))
-            window.rootViewController?.dismiss(animated: false)
+        // what those suites do: the database notice opens by itself a few seconds after a suite adds an
+        // account. A presentation left up there blocks the notice, so each case starts with nothing
+        // presented. Closing one can bring up another: an alert asked for while a cover is up waits
+        // for the cover to close, and then shows although its notice was cleared in the meantime. So
+        // this dismisses until the window stays clear. What was left is printed to name it.
+        var lastSeen: ContinuousClock.Instant?
+        var printed: UIViewController?
+        let clear = await eventually(within: 10) {
+            guard let leftover = window.rootViewController?.presentedViewController else {
+                return lastSeen.map { ContinuousClock.now - $0 > .seconds(1) } ?? true
+            }
+            if printed !== leftover {
+                printed = leftover
+                print("[UndoNoticeTest] presentation left on the host window by an earlier test: "
+                    + Self.presentationChain(from: leftover))
+            }
+            lastSeen = .now
+            if !leftover.isBeingDismissed, !leftover.isBeingPresented {
+                window.rootViewController?.dismiss(animated: false)
+            }
+            return false
         }
-        let clear = await eventually { window.rootViewController?.presentedViewController == nil }
         try #require(clear, "precondition: nothing is presented on the host window before a hosted case")
         return window
     }
@@ -1555,6 +1569,34 @@ struct UndoProviderIdentitySafetyTests {
         let shown = await eventually { presentedUndoFailureAlert(in: window) != nil }
         #expect(shown, "the leftover must not keep the user from seeing the Couldn't undo alert")
         #expect(presentedUndoFailureAlert(in: window)?.message == send.text)
+    }
+
+    @Test("An alert that waited behind a closing cover, with no notice behind it, does not stay on the host window")
+    @MainActor
+    func alertQueuedBehindACoverIsCleared() async throws {
+        let root = try #require(try await activeHostWindow().rootViewController)
+        // What an earlier suite can leave (#1587): the database notice was up when a refused move
+        // Undo's notice was set and cleared. SwiftUI closes the cover for the alert, and the alert
+        // shows once the cover is gone, with no notice left to take it down.
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        root.present(cover, animated: false)
+        try #require(await eventually { root.presentedViewController === cover && !cover.isBeingPresented },
+                     "control: the cover is up")
+        let alert = UIAlertController(
+            title: "Couldn't undo", message: UndoService.moveUndoRefusedMessage, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .cancel))
+        var alertShown = false
+        root.dismiss(animated: true) {
+            root.present(alert, animated: false)
+            alertShown = true
+        }
+        #expect(UndoFailureNotice.current == nil, "control: no notice is behind the alert")
+
+        let window = try await activeHostWindow()
+
+        #expect(alertShown, "control: the alert showed once the cover was gone")
+        #expect(window.rootViewController?.presentedViewController == nil, "nothing is left on the host window")
     }
 
     @Test("A refused Send Undo shows the Couldn't undo alert, and OK ends that notice and keeps the Send")
