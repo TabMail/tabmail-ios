@@ -51,6 +51,37 @@ struct ChatReplyToChoice: Equatable {
     }
 }
 
+/// The "Reply to" sheet of a chat that may not know yet who a reply goes to: a spinner until it does
+/// (`ChatThreadView.knowsReplyAudience`), then `content`, which takes its people as it is first
+/// built. Once shown, `content` stays, with what the user picked in it, whatever a later read says.
+struct ChatReplyToLoader<Content: View>: View {
+    let isReady: Bool
+    @ViewBuilder let content: () -> Content
+
+    @State private var wasReady = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if isReady || wasReady {
+            content().onAppear { wasReady = true }
+        } else {
+            NavigationStack {
+                ProgressView()
+                    .accessibilityIdentifier(ChatReplyToSheet.loadingId)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { dismiss() }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
+
 /// Who the chat's email goes to, from the bottom when the chat header's names are tapped; a new
 /// email's chat opens it from Add recipient, starting with the people already picked (none at
 /// first), with a Recent section of the people the user recently sent email to. It has no title:
@@ -87,6 +118,8 @@ struct ChatReplyToSheet: View {
     /// A row of the list, and a Recent row, as tests find them.
     static let personId = "chatReplyToPerson"
     static let recentId = "chatRecentPerson"
+    /// The spinner before the chat knows who a reply goes to (`ChatReplyToLoader`), as tests find it.
+    static let loadingId = "chatReplyToLoading"
     /// A contact result's spacing, inside its button: the row inset the inset grouped list shows on iPhone (seen on the
     /// simulator; Apple documents no default), so the result lines up with the field above it while the whole row is the
     /// button and its keyboard-keeping box.

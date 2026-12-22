@@ -123,6 +123,8 @@ struct ChatThreadContext {
     var accounts: [Account] = []
     var draftFolderIds: Set<String> = []
     var sentFolderIds: Set<String> = []
+    /// The accounts whose folders are in the two sets above: those of the emails this was read for.
+    var accountIdsWithFolders: Set<String> = []
     /// The thread's user labels, as the collapsed inbox row shows them.
     var labels: [UserLabel] = []
     var extras: [String: ChatMemberExtras] = [:]
@@ -160,6 +162,7 @@ struct ChatThreadContext {
                     .fetchAll(db)
                 context.draftFolderIds = Set(folders.filter { $0.role == .drafts }.map(\.id))
                 context.sentFolderIds = Set(folders.filter { $0.role == .sent }.map(\.id))
+                context.accountIdsWithFolders = accountIds.intersection(context.accounts.map(\.id))
                 let labelsById = try UserLabelStore.loadLabels(for: ids, in: db)
                 context.labels = UserLabel.union(ids.map { labelsById[$0] ?? [] })
                 // Every member's chips and invite, from its header (`ChatExtras`), which no

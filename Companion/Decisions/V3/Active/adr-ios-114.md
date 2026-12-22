@@ -1210,7 +1210,7 @@ same AI result, kept as long as the email itself is shown.
    not only a new email's (decision 24), shows the paperclip at the end of its text, inside the
    field, so the row's mic, text and Send keep their places (`ChatReplyField.paperclip`,
    `ChatPaperclipButton`): Photos, Camera or Files. It shows once the chat knows to whom the reply
-   goes: the thread has loaded, and the newest email's account is among the accounts loaded, so a
+   goes: the thread has loaded, and every email's account and its folders are read, so a
    pick never opens a card for the wrong people. A pick opens the reply's compose card with it
    attached, through the presenter the ghost's tap uses
    (`ChatReadyReply(attaching:to:onlyTo:shown:accounts:)`), read as the pick lands
@@ -1929,11 +1929,15 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    the app holds (`NavigationStore.accounts`, read only until the context has its own, so a sidebar
    refresh does not redraw the chat); once the context is read, `ChatThread.replyPeople`. A message
    the chat finds gone shows nobody in the header beside its Not Found; no email found shows an
-   empty header. The names open "Reply to" only once the thread's emails, its context and the
-   newest email's account are in (`ChatThreadView.knowsReplyAudience`, the same test the reply
+   empty header. "Reply to" lists its people only once the thread's emails and its context are in,
+   with every email's account and folders in it (`ChatThreadView.knowsReplyAudience`, the same test the reply
    field's paperclip uses): before that the sheet, built from `ChatThread.replyPeople`,
    could list nobody, or the user beside the other person, while the header showed only the other
-   person; a tap then opens nothing. *Superseded:* the item's content was
+   person; a tap then opens the sheet at once on a spinner with Cancel (`ChatReplyToLoader`,
+   2026-12-22, #1813), which turns into the list in place and, once shown, stays whatever a later
+   read says. Until then such a tap was dropped. A press that waited and opened the sheet later by
+   itself was tried first and rejected: it had to notice everything else the user could open
+   meanwhile. *Superseded:* the item's content was
    `if viewModel.message != nil { ChatHeaderView(thread:) }`, empty on the first build; content the
    item gained later reached the bar only as the push ended (phone log: the email and context in by
    49-94 ms, the header at 510-539 ms, with the bubbles shown mid-push), and until the context it
@@ -1942,7 +1946,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    Accepted limits; nothing is stored or sent. The first lasts until the context is read (about
    50-95 ms after the open on the phone, or to the end of the push if the bar holds in-place
    updates until then). The second lasts until the thread's emails are in, and the window in which
-   a tap on the names opens nothing until the thread's emails and its context are in (after a
+   a tap on the names shows only the spinner until the thread's emails and its context are in (after a
    failed context read, until a later read succeeds): the thread's read starts only once the opened email's body is
    in, which may mean a server fetch, so on a slow network that can be seconds after the push:
    - `NavigationStore.accounts` leaves out calendar-only and inactive accounts, and in demo mode
@@ -1955,8 +1959,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      thread before the push would avoid it.
    Tests: `ChatHeaderPushTests` (the header on every sampled frame of an animated push, one-to-one
    and group, never the user, red on the earlier code; and, hosted, a tap on the names while the
-   thread's read is held opening nothing, then Reply to listing the other person, never the user,
-   once it is in), `ChatHeaderFirstFramePeopleTests`
+   thread's read or its context is held opening the spinner, then the same sheet listing the other
+   person, never the user, and nothing coming back once cancelled), `ChatHeaderFirstFramePeopleTests`
    (first-frame people for a one-email thread, the context changing nobody, no email found showing
    nobody, Reply to waiting for each of the three, the route handing over the email),
    `ChatReplyFieldTests.recipientsWiring` (the one principal header, Not Found dropping the opened
