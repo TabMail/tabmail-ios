@@ -12,6 +12,11 @@ enum TabMailSessionRefresh {
         let persisted: Bool
     }
 
+    private struct Refusal: Decodable {
+        let errorCode: String
+        enum CodingKeys: String, CodingKey { case errorCode = "error_code" }
+    }
+
     /// `project` is the sign-in project the caller captured at the start of its operation (the app's
     /// "Use Dev Servers" choice, or the extension's mirror of it). A change of that setting signs out first
     /// (`DevServersSwitch`), so the project it names is the one that issued the session.
@@ -41,7 +46,11 @@ enum TabMailSessionRefresh {
             request.httpBody = try JSONSerialization.data(withJSONObject: ["refresh_token": captured.refreshToken])
             let (responseData, response) = try await transport(request)
             guard let http = response as? HTTPURLResponse else { throw CredentialRefreshError.unavailable }
-            if [400, 401, 403].contains(http.statusCode) { throw CredentialRefreshError.rejected }
+            // The sign-in service refuses a session with a 400 that carries an `error_code`. Any other failed
+            // answer (a proxy page, a refused public key, a rate limit) says nothing about the session: keep it.
+            if http.statusCode == 400, (try? JSONDecoder().decode(Refusal.self, from: responseData)) != nil {
+                throw CredentialRefreshError.rejected
+            }
             guard http.statusCode == 200 else { throw CredentialRefreshError.unavailable }
             let refreshed = try JSONDecoder().decode(TabMailSession.self, from: responseData)
             guard !refreshed.accessToken.isEmpty, !refreshed.refreshToken.isEmpty,

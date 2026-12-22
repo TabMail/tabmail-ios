@@ -162,9 +162,9 @@ final class TabMailAuthService {
     /// holds. Its callers are the dashboard's Sign Out button,
     /// `RootView.signOutAfterFailedAgeCheck`, and `AppleCredentialRevokedCheck`
     /// (Apple reported the Sign in with Apple credential revoked).
-    /// RootView's "account no longer available" path does NOT reach `signOut()`:
+    /// RootView's `.tabMailSessionEnded` receiver does NOT reach `signOut()`:
     /// it calls `completeSession(mode: .deactivate)` directly, because it acts on
-    /// a subject the server has already invalidated. The account-deletion flow
+    /// a session the sign-in service has already ended. The account-deletion flow
     /// does not come here either, but it runs the same handshake
     /// (`endServerSession`) before it clears the local session with its own
     /// receipt. `AppDataWiper.wipeAll` has its own reset variant.

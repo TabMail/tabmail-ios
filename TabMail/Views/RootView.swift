@@ -41,7 +41,6 @@ struct RootView: View {
     @State private var pendingDeletionDate: String?
     @State private var pendingDeletionRequestId: String?
     /// iCloud setup prompt state (Feature 2 — post-Apple sign-in)
-    @State private var showAccountGoneAlert = false
     @State private var showSignedOutAlert = false
     @State private var showSubscriptionLapsedAlert = false
     /// True while checking /whoami for prior consent — show splash instead of consent gate
@@ -683,16 +682,13 @@ struct RootView: View {
                     BackgroundSyncLogger.logDebug("[RootView] User already consented (web/TB) — skipping consent gate")
                     withAnimation { hasCompletedConsentGate = true }
                 }
-            } catch BackendError.accountGone {
-                BackgroundSyncLogger.logDebug("[RootView] Account no longer exists — showing account gone alert")
-                NotificationCenter.default.post(name: .tabMailAccountGone, object: nil)
-                return
-            } catch BackendError.unauthorized {
-                // Check if auth permanently failed (account deleted/token revoked)
-                let tokenState = await TabMailTokenCoordinator.shared.validToken()
+            } catch BackendError.accountGone, BackendError.unauthorized {
+                // Our server refused the access token, or there was none to send. Only the sign-in service can
+                // end the session, so ask it.
+                let tokenState = await TabMailTokenCoordinator.shared.forceRefresh()
                 if case .permanentFailure = tokenState {
-                    BackgroundSyncLogger.logDebug("[RootView] Auth permanently failed — showing account gone alert")
-                    NotificationCenter.default.post(name: .tabMailAccountGone, object: nil)
+                    BackgroundSyncLogger.logDebug("[RootView] Session refused — signing out")
+                    NotificationCenter.default.post(name: .tabMailSessionEnded, object: nil)
                     return
                 }
                 BackgroundSyncLogger.logDebug("[RootView] /whoami unauthorized (transient) — showing consent gate")
@@ -758,7 +754,7 @@ struct RootView: View {
         .alert("Signed Out", isPresented: $showSignedOutAlert) {
             Button("OK") {}
         } message: {
-            Text("You have been signed out of TabMail. Your email accounts and messages remain on this device. Sign in again to use AI features and push notifications.")
+            Text("You've been signed out. Sign in again to keep using TabMail's AI features. Your email accounts and messages remain on this device.")
         }
         .sheet(item: $deletionReceipt) { receipt in
             ScrollView {
@@ -772,22 +768,13 @@ struct RootView: View {
             }
             .background(Palette.previewPaneBg)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .tabMailAccountGone).receive(on: DispatchQueue.main)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .tabMailSessionEnded).receive(on: DispatchQueue.main)) { _ in
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[RootView] received .tabMailAccountGone")
+                BackgroundSyncLogger.logDebug("[RootView] received .tabMailSessionEnded")
             }
-            showAccountGoneAlert = true
-        }
-        .alert("Account No Longer Available", isPresented: $showAccountGoneAlert) {
-            Button("OK") {
-                if !TabMailAuthService.completeSession(mode: .deactivate) {
-                    // Keep the account-gone state visible and retryable. Never
-                    // claim sign-out while the authoritative pointer remains.
-                    DispatchQueue.main.async { showAccountGoneAlert = true }
-                }
-            }
-        } message: {
-            Text("Your TabMail account no longer exists. You have been signed out. Your email accounts and messages remain on this device.")
+            // Its `.tabMailDidSignOut` shows the "Signed Out" alert. If the local sign-out fails, nothing
+            // claims it happened: the app stays signed in and the next check posts this again.
+            TabMailAuthService.completeSession(mode: .deactivate)
         }
         .alert("Subscription Ended", isPresented: $showSubscriptionLapsedAlert) {
             Button("Choose a Plan") {
@@ -1226,9 +1213,8 @@ extension Notification.Name {
     /// the focused header — phase-1 rows are header-only with nil AI fields and
     /// would wipe the staged summary/tag; see `refreshAfterMergeCommit`).
     static let nseMergeDidCommit = Notification.Name("nseMergeDidCommit")
-    /// Posted when the server confirms the user's account no longer exists (deleted or token permanently revoked).
-    /// RootView shows an explanatory alert and then signs out.
-    static let tabMailAccountGone = Notification.Name("tabMailAccountGone")
+    /// Posted when the session can no longer be used: the sign-in service refused it, or there is none. RootView signs out, which shows the "Signed Out" alert.
+    static let tabMailSessionEnded = Notification.Name("tabMailSessionEnded")
     /// Posted by `MessageDetailViewModel.loadBody()` when a notification-tap
     /// open's resolve ladder (`resolveProviderTap`) exhausts without finding
     /// the message — the NSE never staged it AND sync hasn't landed it yet.
