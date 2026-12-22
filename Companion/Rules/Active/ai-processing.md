@@ -12,7 +12,7 @@ it now reads:
 
 Added on 2026-12-21:
 
-- **Saved reasoning is always sent back to the model.** Every assistant turn sent as chat history carries the reasoning saved with it (`ChatTurn.thinkingContent`, attached as `thinking` in `ChatStore.turnsToMessages`). The app never drops, trims or withholds it from a turn it sends: it is critical to the model's performance in a longer chat. If it needs any change before it reaches the model, the backend makes it. The Thunderbird add-on follows the same rule (its ADR-036).
+- **Saved reasoning is always sent back to the model.** Every assistant turn sent as chat history carries the reasoning saved with it (`ChatTurn.thinkingContent`, attached as `thinking` in `ChatStore.turnsToMessages`). The app never drops, trims or withholds it from a turn it sends: it is critical to the model's performance in a longer chat. The app changes it in one way only: private values in it are hidden before it is sent, as they are in a stored answer, and all of it is then sent. Any other change it needs before it reaches the model, the backend makes. The Thunderbird add-on follows the same rule (its ADR-036).
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## AI Processing Rules
 
