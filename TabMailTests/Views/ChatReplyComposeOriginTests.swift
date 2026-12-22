@@ -136,8 +136,8 @@ struct ChatReplyComposeOriginTests {
         let chat = Chat(pool: pool, controller: controller, email: email, other: other, translator: translator, asked: asked)
         try await Self.waitUntil { Self.namesButton(in: chat.view) != nil }
         #expect(Self.namesButton(in: chat.view) != nil, "control: the chat shows its header: \(HostedAccessibility.labels(in: chat.view).prefix(12))")
-        // The names show before the chat knows who a reply goes to, and until then a press on them
-        // opens nothing (`ChatThreadView.knowsReplyAudience`). The paperclip shows only once it knows.
+        // The names show before the chat knows who a reply goes to, and until then Reply to
+        // shows a spinner (`ChatThreadView.knowsReplyAudience`). The paperclip shows only once it knows.
         try await Self.waitUntil { Self.knowsReplyPeople(in: chat.view) }
         #expect(Self.knowsReplyPeople(in: chat.view), "control: the chat knows who gets its reply: \(HostedAccessibility.labels(in: chat.view).prefix(16))")
         do {

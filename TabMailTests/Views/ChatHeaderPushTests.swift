@@ -14,8 +14,9 @@ import UIKit
 /// THE SYSTEM PROPERTY pinned here: a chat opened from a list (`MessageOpenView`, pushed onto a
 /// navigation stack as an inbox row's tap pushes it) has its header, who the chat is with, in the
 /// navigation bar on every frame of the push, never only once the push ends, and that header never
-/// names the user. One-to-one and group. And a tap on the names before the thread's emails are read
-/// opens nothing, so Reply to never lists nobody or the user (`replyToWaitsForTheThread`).
+/// names the user. One-to-one and group. And a tap on the names before the chat knows who a reply
+/// goes to opens Reply to at once, on a spinner, so it never lists nobody or the user, and it never
+/// opens by itself later (`replyToWaitsForTheThread`).
 ///
 /// The phone showed the header appearing at the end of the push, about half a second after the
 /// open, while its bubbles were there from the start.
@@ -215,20 +216,53 @@ struct ChatHeaderPushTests {
             .map { $0.accessibilityLabel ?? "" }
     }
 
-    @Test("A tap on the names before the thread's emails are read opens nothing; once they are, Reply to lists who the reply goes to, never the user")
-    func replyToWaitsForTheThread() async throws {
-        try await HostedAccessibility.withAutomation { try await replyToWaitsForTheThreadBody() }
+    /// Keeps every read of `pool` waiting until `release()`, at most `seconds`, so a failed test never hangs.
+    private final class ReadBlock: @unchecked Sendable {
+        private let entered = DispatchSemaphore(value: 0)
+        private let released = DispatchSemaphore(value: 0)
+
+        func hold(_ pool: DatabasePool, seconds: TimeInterval = 5) async {
+            DispatchQueue.global().async { [self] in
+                try? pool.barrierWriteWithoutTransaction { _ in
+                    entered.signal()
+                    _ = released.wait(timeout: .now() + seconds)
+                }
+            }
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().async { [self] in
+                    _ = entered.wait(timeout: .now() + seconds)
+                    continuation.resume()
+                }
+            }
+        }
+
+        func release() { released.signal() }
     }
 
-    private func replyToWaitsForTheThreadBody() async throws {
+    /// Which read comes last, and whether the user closes Reply to while it waits.
+    enum Wait: CaseIterable {
+        case threadLast
+        case contextLast
+        case cancelled
+    }
+
+    @Test("A tap on the names before the chat knows who the reply goes to opens Reply to on a spinner, then the same sheet lists them, never the user; closed meanwhile, it does not come back by itself", arguments: Wait.allCases)
+    func replyToWaitsForTheThread(wait: Wait) async throws {
+        try await HostedAccessibility.withAutomation { try await replyToWaitsForTheThreadBody(wait) }
+    }
+
+    private func replyToWaitsForTheThreadBody(_ wait: Wait) async throws {
+        let contextLast = wait == .contextLast
         let saved = ChatSummaryQueueTests.SavedChatViewState()
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         let gate = Gate()
+        let reads = ReadBlock()
         // The landed chat may show its one-time AI summaries notice over Reply to: tips off.
         let savedTips = OnboardingTipGate.onboardingComplete
         OnboardingTipGate.onboardingComplete = false
         defer {
             gate.open()
+            reads.release()
             OnboardingTipGate.onboardingComplete = savedTips
             saved.restore()
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
@@ -241,15 +275,15 @@ struct ChatHeaderPushTests {
         }
         let accounts = try await pool.read { db in try Account.fetchAll(db) }
 
-        // The thread read before it shows (`ChatThreadOpened`), its thread scan held.
+        // The thread read before it shows (`ChatThreadOpened`), its thread scan held unless the context comes last.
         let viewModel = MessageDetailViewModel(messageId: header.id)
         viewModel._displayReadHook = { point in
-            if point == .threadScan, !gate.reached { await gate.hold() }
+            if point == .threadScan, !contextLast, !gate.reached { await gate.hold() }
         }
         let load = Task { await viewModel.loadBody() }
         defer { load.cancel() }
-        let held = await Self.waitUntil { viewModel.message != nil && gate.reached }
-        try #require(held, "control: the email is resolved and the thread's read is held")
+        let held = await Self.waitUntil { viewModel.message != nil && (contextLast ? viewModel.hasLoadedThread : gate.reached) }
+        try #require(held, "control: the email is resolved, and the thread's emails are read or their read is held")
         let opened = try #require(viewModel.message)
         let context = await ChatThreadContext.load(members: [opened], pool: AppDatabase.dbPool)
         #expect(context.isLoaded, "control: the thread's context is read")
@@ -265,8 +299,9 @@ struct ChatHeaderPushTests {
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
         let root = NavigationStack {
-            ChatThreadView(opened: ChatThreadOpened(viewModel: viewModel, context: context, header: chatHeader))
+            ChatThreadView(opened: ChatThreadOpened(viewModel: viewModel, context: contextLast ? ChatThreadContext() : context, header: chatHeader))
         }.environment(store)
+        if contextLast { await reads.hold(pool) }
         window.rootViewController = UIHostingController(rootView: root)
         window.makeKeyAndVisible()
         defer {
@@ -275,28 +310,83 @@ struct ChatHeaderPushTests {
             window.rootViewController = nil
         }
         try await Task.sleep(for: .milliseconds(300))
-        #expect(!viewModel.hasLoadedThread, "control: the thread's emails are not read yet")
+        #expect(viewModel.hasLoadedThread == contextLast, "control: the thread's emails are not read yet, unless the context comes last")
 
-        // The names' tap while the thread's emails are still being read: nothing opens.
+        // The names' tap while the thread's emails, or its context, are still being read: a spinner.
         chatHeader.asksReplyTo = true
         let taken = await Self.waitUntil { !chatHeader.asksReplyTo }
         #expect(taken, "control: the chat took the tap")
         try await Task.sleep(for: .milliseconds(600))
-        let earlySheet = Self.topPresented(window)
-        #expect(earlySheet == nil, "before the thread's emails are read, the names open nothing: \(String(describing: earlySheet))")
+        let early = try #require(Self.topPresented(window), "the names open Reply to at the tap")
+        #expect(HostedAccessibility.identifiers(in: early.view).contains(ChatReplyToSheet.loadingId), "it shows a spinner until the chat knows who the reply goes to")
+        let earlyPeople = Self.replyToPeople(window)
+        #expect(earlyPeople.isEmpty, "and lists nobody yet: \(earlyPeople)")
+        if wait == .cancelled {
+            let cancel = try #require(HostedAccessibility.elements(under: early.view).first { $0.accessibilityLabel == "Cancel" }, "the spinner has Cancel")
+            #expect(cancel.accessibilityActivate(), "control: Cancel takes a tap")
+            let closed = await Self.waitUntil { Self.topPresented(window) == nil }
+            try #require(closed, "Cancel closes it")
+        }
 
-        // The thread's emails come in; the same tap now opens Reply to.
+        // The last of what the chat needs comes in, and the open sheet lists the people.
         gate.open()
+        reads.release()
         let loaded = await Self.waitUntil { viewModel.hasLoadedThread }
         try #require(loaded, "control: the thread's emails are read")
-        chatHeader.asksReplyTo = true
+        if wait == .cancelled {
+            try await Task.sleep(for: .milliseconds(1_000))
+            let late = Self.topPresented(window)
+            #expect(late == nil, "closed, Reply to never comes back by itself: \(String(describing: late))")
+            chatHeader.asksReplyTo = true
+        }
         let listed = await Self.waitUntil { !Self.replyToPeople(window).isEmpty }
         let people = Self.replyToPeople(window)
-        #expect(listed, "once the thread's emails are read, the names open Reply to with its people: \(people)")
+        #expect(listed, "once the chat knows who the reply goes to, Reply to lists them: \(people)")
+        if wait != .cancelled { #expect(Self.topPresented(window) === early, "in the sheet the tap opened") }
         let listsAlex = people.contains { $0.contains("Alex") }
         #expect(listsAlex, "Reply to lists who the reply goes to: \(people)")
         let listsUser = people.contains { $0.contains(Self.account) }
         #expect(!listsUser, "Reply to never lists the user: \(people)")
+    }
+
+    /// Whether the chat knows who a reply goes to, as a later read can also take it back.
+    @MainActor @Observable
+    final class Known {
+        var isReady = false
+    }
+
+    struct LoaderHost: View {
+        let known: Known
+
+        var body: some View {
+            ChatReplyToLoader(isReady: known.isReady) { Text("People").accessibilityIdentifier("people") }
+        }
+    }
+
+    @Test("Once Reply to shows its people it keeps them, with what the user picked, when a later read of the chat fails")
+    func replyToKeepsItsPeople() async throws {
+        try await HostedAccessibility.withAutomation {
+            let known = Known()
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            let controller = UIHostingController(rootView: LoaderHost(known: known))
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            let ids = { HostedAccessibility.identifiers(in: controller.view) }
+            let waits = await Self.waitUntil { ids().contains(ChatReplyToSheet.loadingId) }
+            #expect(waits, "control: a spinner until the people are known: \(ids())")
+            known.isReady = true
+            let shows = await Self.waitUntil { ids().contains("people") }
+            #expect(shows, "control: then the people: \(ids())")
+            try await Task.sleep(for: .milliseconds(200))
+            known.isReady = false
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(ids().contains("people") && !ids().contains(ChatReplyToSheet.loadingId), "the people stay: \(ids())")
+        }
     }
 }
 
