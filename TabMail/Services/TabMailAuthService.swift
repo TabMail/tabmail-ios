@@ -161,12 +161,14 @@ final class TabMailAuthService {
     /// Scope: this is the ordinary sign-out, for a subject the server still
     /// holds. Its callers are the dashboard's Sign Out button,
     /// `RootView.signOutAfterFailedAgeCheck`, and `AppleCredentialRevokedCheck`
-    /// (Apple reported the Sign in with Apple credential revoked). The
-    /// account-deletion flow and RootView's "account no longer available" path
-    /// do NOT reach `signOut()` — they call `completeSession(mode: .deactivate)`
-    /// directly and are deliberately outside this handshake, because they act on
-    /// a subject the server has already invalidated. `AppDataWiper.wipeAll` has
-    /// its own reset variant and does not come here either.
+    /// (Apple reported the Sign in with Apple credential revoked).
+    /// RootView's "account no longer available" path does NOT reach `signOut()`:
+    /// it calls `completeSession(mode: .deactivate)` directly, because it acts on
+    /// a subject the server has already invalidated. The account-deletion flow
+    /// does not come here either: a scheduled deletion leaves the account and its
+    /// session valid on the server, so it calls
+    /// `endAuthSessionAfterSchedulingDeletion` and then clears the local session
+    /// with its own receipt. `AppDataWiper.wipeAll` has its own reset variant.
     @discardableResult
     static func signOut() async -> Bool {
         // The subject about to be destroyed is exactly the one allowed to
@@ -189,20 +191,43 @@ final class TabMailAuthService {
             flush.cancel()
         }
         if let subject {
-            let transport = signOutLogoutTransport
-            let handshake = Task {
-                await releasePushRegistrationAndEndAuthSession(subject: subject, project: project, transport: transport)
-            }
-            _ = try? await withTimeout(seconds: PushConfig.signOutHandshakeTimeoutSeconds) {
-                await handshake.value
-            }
-            // Cancel-first, as above: the handshake resolves its bearer through
-            // the coordinator, which can refresh and write to the Keychain, and
-            // its logout request must not still be in flight when the local
-            // session is destroyed.
-            handshake.cancel()
+            await runHandshake(subject: subject, project: project, releasesPushRegistration: true)
         }
         return completeSession(mode: .deactivate)
+    }
+
+    /// Ends this install's auth session server-side once an account deletion is
+    /// scheduled: the logout leg of `signOut()`'s handshake alone, under the same
+    /// bound and the same subject check. The account stays valid until the
+    /// deletion date, so without this the session would outlive the sign-out.
+    /// Signing in again to keep the account starts a new session.
+    ///
+    /// Best-effort: every failure is tolerated, and the caller clears the local
+    /// session next either way. `subject` is the one signed in when the deletion
+    /// began.
+    static func endAuthSessionAfterSchedulingDeletion(subject: String) async {
+        await runHandshake(subject: subject, project: BackendConfig.authProject, releasesPushRegistration: false)
+    }
+
+    /// Runs the handshake inside its one bounded window and cancels what is left
+    /// of it, so the caller can clear the local session next.
+    private static func runHandshake(
+        subject: String, project: TabMailAuthProject, releasesPushRegistration: Bool
+    ) async {
+        let transport = signOutLogoutTransport
+        let handshake = Task {
+            await releasePushRegistrationAndEndAuthSession(
+                subject: subject, project: project,
+                releasesPushRegistration: releasesPushRegistration, transport: transport)
+        }
+        _ = try? await withTimeout(seconds: PushConfig.signOutHandshakeTimeoutSeconds) {
+            await handshake.value
+        }
+        // Cancel before the local session is cleared: the handshake resolves its
+        // bearer through the coordinator, which can refresh and write to the
+        // Keychain, and its logout request must not still be in flight when the
+        // local session is destroyed.
+        handshake.cancel()
     }
 
     /// The sign-out release handshake: release this device's worker registration,
@@ -227,12 +252,16 @@ final class TabMailAuthService {
     ///   outright rather than releasing the new user's device row and ending the
     ///   new user's session. `signOut()` clears the local session either way.
     ///
+    /// - Parameter releasesPushRegistration: false runs the logout leg alone
+    ///   (`endAuthSessionAfterSchedulingDeletion`).
+    ///
     /// Every outcome — including a 401 from a subject the server has already
     /// invalidated — is tolerated silently: this never throws, and the caller
     /// bounds its duration and cancels it.
     private static func releasePushRegistrationAndEndAuthSession(
         subject: String,
         project: TabMailAuthProject,
+        releasesPushRegistration: Bool,
         transport: TabMailTokenCoordinator.DataForRequest
     ) async {
         guard case .success(let accessToken) = await TabMailTokenCoordinator.shared.validToken() else {
@@ -243,15 +272,17 @@ final class TabMailAuthService {
             AuthDiagnostics.log("Sign-out handshake skipped: the session slot changed owner before the handshake could act")
             return
         }
-        do {
-            try await PushCleanupIdentity.$pinnedAuthToken.withValue(accessToken) {
-                try await PushNotificationService.shared.unregisterDeviceForSignOut()
+        if releasesPushRegistration {
+            do {
+                try await PushCleanupIdentity.$pinnedAuthToken.withValue(accessToken) {
+                    try await PushNotificationService.shared.unregisterDeviceForSignOut()
+                }
+            } catch {
+                // `\(error)` and not `localizedDescription`: the worker's failures
+                // are `PushError.workerRequestFailed(statusCode:errorCode:)`, whose
+                // localized description drops both values.
+                AuthDiagnostics.log("Sign-out handshake: device release failed (\(error))")
             }
-        } catch {
-            // `\(error)` and not `localizedDescription`: the worker's failures
-            // are `PushError.workerRequestFailed(statusCode:errorCode:)`, whose
-            // localized description drops both values.
-            AuthDiagnostics.log("Sign-out handshake: device release failed (\(error))")
         }
         guard !Task.isCancelled else { return }
         do {

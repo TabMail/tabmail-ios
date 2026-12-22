@@ -727,4 +727,45 @@ struct SignOutHandshakeTests {
                     "the in-memory registration cache must be cleared on the failure path too")
         }
     }
+
+    // MARK: - After an account deletion is scheduled
+
+    @Test("Scheduling a deletion ends this session on the server and leaves the local session to its caller",
+          arguments: [LogoutBehavior.respond(statusCode: 204), .respond(statusCode: 401), .respond(statusCode: 500), .fail])
+    func schedulingDeletionEndsTheSession(_ logout: LogoutBehavior) async throws {
+        try await withHarness(logout: logout) { journal, _, _ in
+            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: testUserId)
+
+            #expect(journal.snapshot() == ["logout"], "one logout, no retry, and no other call")
+            let logouts = journal.logoutRequests()
+            #expect(logouts.count == 1)
+            guard logouts.count == 1 else { return }
+            #expect(logouts[0].method == "POST")
+            #expect(logouts[0].url?.absoluteString == BackendConfig.authProject.baseURL + "/auth/v1/logout?scope=local")
+            #expect(logouts[0].headers["Authorization"] == "Bearer \(testAccessToken)")
+            #expect(TabMailAuthService.hasSession(), "the deletion clears the local session itself, with its receipt")
+        }
+    }
+
+    @Test("Scheduling a deletion never ends the session of somebody who signed in since")
+    func schedulingDeletionLeavesAnotherSubjectAlone() async throws {
+        try await withHarness { journal, _, _ in
+            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: "somebody-else")
+            #expect(journal.snapshot().isEmpty)
+
+            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: testUserId)
+            #expect(journal.snapshot() == ["logout"], "control: the signed-in subject's session is ended")
+        }
+    }
+
+    @Test("A server that never answers does not hold up the sign-out after a deletion is scheduled")
+    func schedulingDeletionIsBounded() async throws {
+        try await withHarness(logout: .hang) { journal, _, _ in
+            try await withTimeout(seconds: signOutHangGuard) {
+                await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: testUserId)
+            }
+            #expect(journal.snapshot() == ["logout", "logout-cancelled:session-present=true"],
+                    "the request is given up before the caller clears the local session")
+        }
+    }
 }

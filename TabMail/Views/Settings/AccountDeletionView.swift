@@ -221,6 +221,7 @@ private extension AccountDeletionView {
         }
         // Read at the start: the session is cleared once the deletion is scheduled.
         let appleAccount = AppleIDSignIn.isAppleAccount(accessToken: TabMailAuthService.getSession()?.accessToken)
+        let subject = TabMailAuthService.getSession()?.userId
         let authorize: AppleIDSignIn.CodeAuthorization = { request in
             AppleIDSignIn.authorizationCode(of: try await authorizationController.performRequest(request))
         }
@@ -276,6 +277,7 @@ private extension AccountDeletionView {
             // A successful sign-out removes this screen; RootView then shows the
             // confirmation from the receipt.
             let localSignOutCompleted = await scopedTabMailCleanup(
+                subject: subject,
                 receipt: AccountDeletionReceipt.Receipt(
                     scheduledDateText: scheduledDateText,
                     showsAppleManualStop: showsAppleManualStop
@@ -330,11 +332,17 @@ private extension AccountDeletionView {
     }
 
     /// Clears TabMail session and stops AI processing while preserving all local data.
-    private func scopedTabMailCleanup(receipt: AccountDeletionReceipt.Receipt) async -> Bool {
+    private func scopedTabMailCleanup(subject: String?, receipt: AccountDeletionReceipt.Receipt) async -> Bool {
         // 1. Cancel all in-flight AI tasks (prevents stale JWTs from hitting backend)
         await AccountManager.shared.cancelAllAIProcessing()
 
-        // 2. Deactivate the local session (which also disconnects Device Sync). This is
+        // 2. End the session on the server, which scheduling a deletion does not do.
+        // Best-effort and bounded: the deletion stands however it goes.
+        if let subject {
+            await TabMailAuthService.endAuthSessionAfterSchedulingDeletion(subject: subject)
+        }
+
+        // 3. Deactivate the local session (which also disconnects Device Sync). This is
         // the only operation that may emit sign-out success; a Keychain failure leaves
         // the signed-in state. The receipt is handed with no suspension before the
         // sign-out, so RootView finds it when the sign-out notification arrives.
