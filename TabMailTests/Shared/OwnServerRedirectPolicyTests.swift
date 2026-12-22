@@ -451,6 +451,21 @@ struct OwnServerRedirectPolicyTests {
         #expect(otherAfterOwn == .followed(URL(string: next)))
     }
 
+    @Test("Only a redirect answer that leads to an address that is not https counts as refused", arguments: [
+        (302, "http://example.com/next", true),
+        (302, "https://example.com/next", false),
+        (302, "/next", false),
+        (302, nil, false),
+        (200, "http://example.com/next", false),
+    ] as [(Int, String?, Bool)])
+    func refusedRedirect(_ status: Int, _ location: String?, _ expected: Bool) throws {
+        let start = try #require(URL(string: "https://example.com/start"))
+        let answer = try #require(HTTPURLResponse(
+            url: start, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: location.map { ["Location": $0] } ?? [:]))
+        #expect(EncryptedRedirectPolicy.refusedRedirect(answer) == expected)
+    }
+
     @Test("The https-only policy keeps the own-server rule for a redirect to an https address")
     @MainActor
     func encryptedPolicyKeepsTheOwnServerRule() async throws {

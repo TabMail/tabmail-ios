@@ -594,8 +594,8 @@ struct CalDAVOrganizerTests {
         #expect(run.principal.addressSetLookups == 1, "the address set was read \(run.principal.addressSetLookups) times")
     }
 
-    @Test("T2: a lookup answered 'come back later' writes nothing and leaves the edit queued",
-          arguments: [408, 409, 423, 425, 429])
+    @Test("T2: a lookup answered 'come back later', or with a redirect, writes nothing and leaves the edit queued",
+          arguments: [302, 408, 409, 423, 425, 429])
     func lookupComeBackLaterKeepsTheEditQueued(_ code: Int) async throws {
         let seed = F.series()
         let run = Self.setUp([F.path: seed], refuses: false, addressSetAnswer: .status(code))

@@ -165,6 +165,16 @@ struct CalDAVHTTPSOnlyTests {
 
     // MARK: - What the user reads
 
+    @Test("Only the https refusal has the https sentence; every other calendar error keeps its own text")
+    func otherErrorsKeepTheirText() {
+        let others: [CalDAVError] = [.authFailed, .notFound, .preconditionFailed, .httpError(503, nil),
+                                     .discoveryFailed("no principal"), .parseError("not XML"), .noWritableCalendar]
+        for error in others {
+            #expect(error.errorDescription == nil, "\(error)")
+            #expect(error.localizedDescription != CalDAVError.unencryptedServer.localizedDescription, "\(error)")
+        }
+    }
+
     @Test("The password alert says why a calendar that is not on https can't be updated")
     func passwordAlertNamesTheCause() {
         #expect(AccountReauthAlert.passwordUpdateLine(for: CalDAVError.unencryptedServer, host: "")
