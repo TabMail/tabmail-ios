@@ -33,7 +33,9 @@ struct Reminder: Sendable {
     /// or an action reads `shownContent`, and a request sends it encoded (`remindersTree`). TB: `reminderValues`.
     let values: PrivacyValues
     /// The email a message reminder is about, as a notification names it: the row's account and PROVIDER message id
-    /// (`messageId` above is the row's own key, `MessageHeader.id`). Nil for a KB reminder.
+    /// (`messageId` above is the row's own key, `MessageHeader.id`). Nil for a KB reminder, and for an email whose
+    /// move into the inbox has not landed yet: its id is still the old folder's, which on IMAP can be another inbox
+    /// email's UID.
     var email: NotifiedEmail? = nil
 
     /// `content` as a person reads it, or as an action matches it: decoded from the reminder's own entries.
@@ -445,7 +447,7 @@ enum ReminderBuilder {
         let subject: String?
         let from: String?
         let values: PrivacyValues
-        let email: NotifiedEmail
+        let email: NotifiedEmail?
     }
 
     /// Collect message reminders from GRDB inbox (messages with non-nil reminderContent).
@@ -475,6 +477,9 @@ enum ReminderBuilder {
                     continue
                 }
 
+                // Only a folder-native row's id is an address in the inbox (ADR-IOS-061, `Reminder.email`).
+                let isNative = msg.id == MessageIdentity.headerId(
+                    accountId: msg.accountId, folderPath: msg.folderPath, messageId: msg.messageId)
                 reminders.append(MessageReminderRaw(
                     content: content.trimmingCharacters(in: .whitespaces),
                     dueDate: msg.reminderDate,
@@ -486,7 +491,7 @@ enum ReminderBuilder {
                     subject: msg.subject,
                     from: msg.from,
                     values: msg.storedPrivacyValues,
-                    email: NotifiedEmail(accountId: msg.accountId, messageId: msg.messageId)
+                    email: isNative ? NotifiedEmail(accountId: msg.accountId, messageId: msg.messageId) : nil
                 ))
             }
 

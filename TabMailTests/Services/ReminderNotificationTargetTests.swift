@@ -55,8 +55,10 @@ struct ReminderNotificationTargetTests {
         return String(format: "%04d-%02d-%02d", parts.year ?? 2000, parts.month ?? 1, parts.day ?? 1)
     }
 
-    /// One account with an unread reply reminder in its inbox, and the reminder built from it.
-    private func makeFixture(_ mailbox: Mailbox) async throws -> Fixture {
+    /// One account with an unread reply reminder in its inbox, and the reminder built from it. With `movedIn`, the
+    /// email's move from Archive to the inbox has not landed: the row keeps Archive's key and id and has no epoch, as
+    /// `AccountManager.optimisticMoveToFolder` leaves it, and another inbox email holds the same id.
+    private func makeFixture(_ mailbox: Mailbox, movedIn: Bool = false) async throws -> Fixture {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reminder-target-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var config = Configuration()
@@ -86,14 +88,24 @@ struct ReminderNotificationTargetTests {
             var header = MessageHeader(
                 messageId: mailbox.messageId, subject: "Budget", from: "Sender", fromAddress: "sender@example.com",
                 to: "me@example.com", date: Date(), snippet: "", folderId: inbox.id, accountId: accountId,
-                folderPath: "INBOX", isInInbox: true)
+                folderPath: movedIn ? FolderRole.archive.rawValue : "INBOX", isInInbox: true)
+            header.folderPath = "INBOX"
             header.headerComplete = true
             header.rfc822MessageId = "<" + accountId + "@example.com>"
-            header.observedUidValidity = mailbox.epoch
+            header.observedUidValidity = movedIn ? nil : mailbox.epoch
             header.actionTag = .reply
             header.reminderContent = "Reply about the budget"
             header.reminderDate = Self.tomorrow()
             try header.insert(db)
+            if movedIn {
+                var other = MessageHeader(
+                    messageId: mailbox.messageId, subject: "Another email", from: "Other", fromAddress: "other@example.com",
+                    to: "me@example.com", date: Date(), snippet: "", folderId: inbox.id, accountId: accountId,
+                    folderPath: "INBOX", isInInbox: true)
+                other.headerComplete = true
+                other.observedUidValidity = mailbox.epoch
+                try other.insert(db)
+            }
             return header
         }
         let suite = "reminder-target-" + UUID().uuidString
@@ -188,6 +200,34 @@ struct ReminderNotificationTargetTests {
         }
         #expect(identifiers(cleared.withLock { $0 }) == [request.identifier])
         withExtendedLifetime(observer) {}
+    }
+
+    /// An IMAP UID counts within one folder, so until the move lands the row's UID may be another inbox email's. The
+    /// notification then names no email: a tap goes to the inbox and no button changes the other email.
+    @Test("While an email's move into the inbox is pending, its reminder never acts on the inbox email with the same UID")
+    func pendingMoveIntoTheInboxNamesNoEmail() async throws {
+        let mailbox = Mailbox(provider: .imap, messageId: "4711", epoch: 90)
+        let fixture = try await makeFixture(mailbox, movedIn: true)
+        defer { fixture.finish() }
+        let accountId = fixture.header.accountId
+        let otherId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "4711")
+        try #require(fixture.header.id != otherId, "control: the moved row keeps Archive's key")
+        let control = await MessageDetailViewModel.resolveProviderTap("4711", accountId: accountId, waitSeconds: 0.05, pollMs: 10)
+        #expect(control == otherId, "control: in the inbox, the UID is the other email's")
+
+        let request = ProactiveNotifyService.nudgeRequest(for: fixture.reminder, header: fixture.header)
+        #expect(request.identifier == "nudge_\(fixture.reminder.hash)")
+        #expect(try await emailOpened(byTapOn: request.content) == nil)
+        let due = ProactiveNotifyService.dueContent(for: fixture.reminder, fallbackLabel: "Upcoming")
+        #expect(try await emailOpened(byTapOn: due) == nil)
+        for actionId in ["MARK_READ", "ARCHIVE", "DELETE"] {
+            try await respond(actionId, to: request.content)
+        }
+        let (other, ops) = try await fixture.pool.read { db in
+            (try MessageHeader.fetchOne(db, key: otherId), try PendingOperation.fetchAll(db))
+        }
+        #expect(other?.isRead == false && other?.isInInbox == true && other?.folderPath == "INBOX")
+        #expect(ops.isEmpty)
     }
 
     @Test("A reminder with no email names none, and its tap goes to the inbox")
