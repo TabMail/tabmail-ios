@@ -19,7 +19,7 @@ import GRDB
 @MainActor
 struct IMAPReplyToTests {
 
-    private static let messageID = "<reply-to@example.com>"
+    fileprivate static let messageID = "<reply-to@example.com>"
     nonisolated private static let from = #"(("Web Form" NIL "form" "example.com"))"#
 
     private static let rfc5322DateFormatter: DateFormatter = {
@@ -229,8 +229,9 @@ struct IMAPReplyToTests {
     }
 }
 
-/// Every way a synced IMAP email reaches its stored row keeps the Reply-To: a folder listing (a new row, and
-/// one stored earlier without it), the backfill walk, and loading older mail.
+/// The ways an IMAP email reaches its stored row keep the Reply-To: a folder listing (a new row, and one
+/// stored earlier without it), the backfill walk, loading older mail, and a push. The change read's insert
+/// is shared by every provider (`GmailDeltaApplyInvariantTests.insertCarriesEveryField`).
 ///
 /// `.serialized, .processGlobalState`: replaces `AppDatabase.shared` and binds a listening socket.
 @Suite("Synced IMAP emails store their Reply-To", .serialized, .processGlobalState)
@@ -314,6 +315,49 @@ struct IMAPReplyToSyncTests {
             let row = try #require(await world.row(), "the older-mail load stored the email")
             #expect(row.replyTo == Self.stored)
         }
+    }
+
+    /// Which of the extension's two writers stages the pushed email: its header first, or the finished row.
+    enum StagedBy: Sendable, CaseIterable { case header, finishedRow }
+
+    @Test("A pushed email keeps it from the extension's read to the stored row", arguments: StagedBy.allCases)
+    func pushed(_ stagedBy: StagedBy) async throws {
+        let server = try IMAPReplyToTests.startServer(replyTo: #"((NIL NIL "visitor" "example.net"))"#)
+        defer { server.stop() }
+        let message = try #require(await NSEIMAPConnection.fetchFromPlainTextTestServer(
+            accountId: "acc1", host: "127.0.0.1", port: server.port, username: server.username,
+            password: server.password, rfc822MessageId: IMAPReplyToTests.messageID)).metadata
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let path = dir.appendingPathComponent("nse_staging.sqlite").path
+        #expect(AppDatabase.createNSEStagingDB(atPath: path))
+        let staging = try #require(NSEStagingDB.open(path: path))
+        defer { TestDatabaseTeardown.closeThenUnlinkNow(queue: staging, directory: dir) }
+        switch stagedBy {
+            case .header:
+                NSEStagingDB.stageHeader(
+                    db: staging, accountId: "acc1", accountEmail: "me@example.com", provider: "imap",
+                    message: message, historyId: nil)
+            case .finishedRow:
+                #expect(NSEStagingDB.persistProcessedMessage(
+                    db: staging, accountId: "acc1", accountEmail: "me@example.com", provider: "imap",
+                    message: message, summaryBlurb: nil, summaryTodos: nil, actionTag: nil,
+                    reminderDate: nil, reminderTime: nil, reminderContent: nil,
+                    historyId: nil, aiCompleted: false, notified: true))
+        }
+        let stagedRow = try OutlookChangeReadingTests.stagedMessage(staging, id: "acc1:\(message.messageId)")
+        let staged = try #require(stagedRow, "the extension staged the email")
+
+        let main = try TestDatabase.make()
+        try TestDatabase.insertAccount(main)
+        try TestDatabase.insertFolder(main)
+        let inserted = try OutlookChangeReadingTests.mergeStaged(staged, into: main)
+        #expect(inserted, "precondition: the merge stored the email")
+        let merged = try await main.read { try MessageHeader.fetchOne($0) }
+        let row = try #require(merged)
+        #expect(row.replyTo == Self.stored)
+        #expect(RecipientEntry.reply(to: row).addresses == [Self.stored])
     }
 
     @Test("An email taken back into its folder takes it from the server's copy")
