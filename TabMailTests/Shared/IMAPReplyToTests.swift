@@ -236,9 +236,9 @@ struct IMAPReplyToTests {
 @Suite("Synced IMAP emails store their Reply-To", .serialized, .processGlobalState)
 @MainActor
 struct IMAPReplyToSyncTests {
-    private static let accountId = "imap-reply-to-sync"
-    private static let epoch = 4_242
-    private static let stored = "visitor@example.net"
+    nonisolated private static let accountId = "imap-reply-to-sync"
+    nonisolated private static let epoch = 4_242
+    nonisolated private static let stored = "visitor@example.net"
 
     private struct World {
         let pool: DatabasePool
