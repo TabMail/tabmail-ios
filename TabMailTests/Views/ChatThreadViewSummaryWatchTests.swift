@@ -428,6 +428,49 @@ extension ChatThreadViewLifecycleTests {
         }
     }
 
+    /// #2049: the body fetch of a sent copy posts nothing, and the row already has its summary, so
+    /// nothing else tells the open chat that its file can be opened now.
+    @Test("In an open chat, a just-sent file's chip opens the file once the sent copy's body is fetched")
+    func aSentFileCanBeOpenedOnceItsBodyLands() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
+        try await HostedAccessibility.withAutomation {
+            try await withWatchDatabase { pool, _ in
+                let first = try Self.insertWatchRow(0, hasBody: true, summarized: true, pool: pool)
+                let sent = try Self.insertWatchRow(1, hasBody: false, summarized: true, pool: pool)
+                try await ChatSummaryExecutionTests.index(sent, body: nil)
+                func photo(section: String) -> ChatExtras {
+                    ChatExtras.make(attachments: [AttachmentInfo(
+                        filename: "Photo.png", contentType: "image/png", section: section, size: 10, encoding: nil)], icsText: nil)
+                }
+                let ownFile = photo(section: "\(ChatExtras.ownFileSectionPrefix)0")
+                let serverFile = photo(section: "2")
+                try await pool.write { try ChatExtras.write($0, headerId: sent.id, extras: ownFile) }
+
+                let model = ReopenModel(opened: await ChatThreadOpened.read(messageId: first.id))
+                let window = try Self.showWindow(ReopenHost(model: model))
+                defer { Self.closeWindow(window) }
+                @MainActor func chips() -> [Bool] {
+                    guard let view = window.rootViewController?.view else { return [] }
+                    return HostedAccessibility.elements(under: view)
+                        .filter { $0.accessibilityLabel == "Attachment Photo.png" }
+                        .map { $0.accessibilityTraits.contains(.button) }
+                }
+                try await Self.pollWatch { !chips().isEmpty }
+                try await Task.sleep(for: .seconds(1))
+                let before = chips()
+                #expect(before == [false], "control: the sent file shows, with nothing to tap: \(before)")
+
+                try await pool.write { try ChatExtras.write($0, headerId: sent.id, extras: serverFile) }
+                await Self.landBody(of: sent)
+                let landed = try await pool.read { try MessageHeader.fetchOne($0, key: sent.id)?.bodyComplete }
+                #expect(landed == true, "control: the body landed")
+                try await Self.pollWatch { chips() == [true] }
+                let after = chips()
+                #expect(after == [true], "the chip opens its file: \(after)")
+            }
+        }
+    }
+
     private static func chatSummaryQueued(_ header: MessageHeader, queue: ActiveAIQueue) async -> Bool {
         await queue.queuedJobsForTesting.contains { $0.headerId == header.id && $0.forChat }
     }

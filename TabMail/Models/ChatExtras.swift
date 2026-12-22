@@ -14,7 +14,9 @@ import GRDB
 /// Add to Calendar reads the calendar file from the body, fetching the body again when it was
 /// cleaned up (`ChatInvite.calendarText`).
 ///
-/// The column holds NULL until a body write computes it (every body cached before v119): the chat
+/// The column holds NULL until a body write computes it (every body cached before v119), except on
+/// the Sent row of a send with attachments, which starts with the user's own files
+/// (`isFromOwnFiles`): the chat
 /// then reads the cached body's attachment list and calendar file as before
 /// (`ChatThreadContext.load`). A computed value with nothing to show is `{}`, so the chat never
 /// reads the body for it.

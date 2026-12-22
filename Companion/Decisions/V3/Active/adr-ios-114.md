@@ -392,7 +392,8 @@ same AI result, kept as long as the email itself is shown.
    - *Writers:* the body writers only, in the body's own write: the body fetch
      (`BodyFetchProcessor.process`, also on a confirmed-empty body) and the notification extension's
      merge (`persistRenderedBodyFromStaging`); one UPDATE by primary key, skipped when the row already
-     holds the value. Compose, outbox and drafts write nothing. The evictors are unchanged: they delete
+     holds the value. Compose, outbox and drafts write nothing, except the Sent row of a send with
+     attachments (the 2026-12-22 amendment below). The evictors are unchanged: they delete
      only `messageBody`, and the column lives as long as the header.
    - *Carries:* every site that carries a body across a header's drop and re-insert under another id
      carries the value with it through ONE helper, `BodyCarry` (beside `MessageHeaderRekey`): a
@@ -409,7 +410,10 @@ same AI result, kept as long as the email itself is shown.
      copy its value (`BodyCarry.keepingBody`). Before, the file left the chat at the send and came back
      only when a later pass fetched the copy's body. These chips name no part of the server's copy
      (`ChatExtras.isFromOwnFiles`), so they show with nothing to tap, as on the Sending bubble, until
-     the body fetch writes its own value over them. No migration and no new query.
+     the body fetch writes its own value over them. The body fetch posts nothing, so while such chips
+     show, the open chat follows those emails' bodies (`ChatThreadView.followSentFiles`, on
+     `ChatSummaryState`'s observation) and reads its context again as one lands. No migration and no
+     new query.
    - *Outside the record:* the column is not in the `MessageHeader` record, as `htmlCachedAt` is not
      (ADR-IOS-119), so a whole-record `save`/`update` of a copy read before the body arrived never
      writes it back to NULL. No header trigger reads it (each is column-scoped).
