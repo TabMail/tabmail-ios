@@ -70,7 +70,7 @@ struct ChangeFolder: Sendable, Equatable {
     /// How far the folder's older-mail download has come, as the device stores
     /// it (`Folder.backfillComplete`, `Folder.backfillUidCursor`): the range of
     /// ids the device holds the folder in, whatever rows it holds now. A reader
-    /// with numeric ids takes the start of the held range from this, never from
+    /// with numeric ids takes the start of the held range from this and `listedFrom`, never from
     /// the rows: a removal moves the lowest row, and a message restored on the
     /// server later must still come back. A reader with dated records (Outlook)
     /// reads it when `heldSince` is nil: a completed walk then holds the whole
@@ -80,10 +80,17 @@ struct ChangeFolder: Sendable, Equatable {
     /// above this one has been downloaded. Nil = the walk has not started (or
     /// has completed, `olderMailComplete`).
     var olderMailCursor: Int?
+    /// The lowest id the folder's window listings reached, in the generation of
+    /// `addressEpoch` (`CatchUpWindowFloor`): the device holds the folder from here
+    /// up before the older-mail walk gets there. 1 when a finished listing named no
+    /// message (the folder was empty then, so all its mail came later). Nil when the
+    /// folder was never listed (one outside the synced set), when the provider's ids
+    /// carry no generation, or once `olderMailComplete` makes it moot (#984).
+    var listedFrom: Int?
 
     init(id: String, path: String, role: FolderRole,
          cursor: String? = nil, isSynced: Bool = false, heldSince: Date? = nil, addressEpoch: Int? = nil,
-         olderMailComplete: Bool = false, olderMailCursor: Int? = nil) {
+         olderMailComplete: Bool = false, olderMailCursor: Int? = nil, listedFrom: Int? = nil) {
         self.id = id
         self.path = path
         self.role = role
@@ -93,6 +100,7 @@ struct ChangeFolder: Sendable, Equatable {
         self.addressEpoch = addressEpoch
         self.olderMailComplete = olderMailComplete
         self.olderMailCursor = olderMailCursor
+        self.listedFrom = listedFrom
     }
 }
 
