@@ -100,6 +100,7 @@ struct ChatThreadContextTests {
         #expect(context.isLoaded)
         #expect(context.draftFolderIds == ["acc1:Drafts"])
         #expect(context.sentFolderIds == ["acc1:Sent"])
+        #expect(context.accountIdsWithFolders == ["acc1"], "the accounts whose folders it holds: its emails'")
         #expect(context.ownAddresses == ["acc1@example.com"])
         #expect(context.labels.map(\.name) == ["alpha", "Zed"], "the union, one each, by name")
 

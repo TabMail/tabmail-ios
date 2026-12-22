@@ -1918,7 +1918,7 @@ struct ChatReplyFieldTests {
         #expect(Self.count("private func openReplyTo() { guard TutorialCoordinator.shared.admits(.other) else { return } showsReplyTo = true }", in: chat) == 1)
         #expect(Self.count("[knowsReplyAudience] in ChatReplyToLoader(isReady: knowsReplyAudience) {", in: chat) == 1,
                 "the names open who the reply goes to at once, and it is listed only once it is known (ios#1741, ios#1813)")
-        #expect(Self.count("private var knowsReplyAudience: Bool { Self.knowsReplyAudience( hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded, newestAccountRead: context.accounts.contains(where: { $0.id == thread.newest?.accountId })) }", in: chat) == 1)
+        #expect(Self.count("private var knowsReplyAudience: Bool { Self.knowsReplyAudience( hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded, accountsRead: context.accountIdsWithFolders.isSuperset(of: members.map(\\.accountId))) }", in: chat) == 1)
         #expect(Self.count("opened: viewModel.messageNotFound ? nil : openedHeader", in: chat) == 1,
                 "a message the chat found gone shows nobody in the header, whatever the open's read found")
         #expect(Self.count("knownAccounts: context.isLoaded ? context.accounts : navigationStore.accounts", in: chat) == 1,

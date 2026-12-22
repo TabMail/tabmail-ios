@@ -294,13 +294,14 @@ struct ChatThreadView: View {
             knownAccounts: context.isLoaded ? context.accounts : navigationStore.accounts)
     }
 
-    /// Who the reply goes to is known: the thread's emails are in and its context read, with the
-    /// newest email's own account among the accounts read (`isLoaded` alone is also set when the
-    /// context read failed). Until then the reply's people could list nobody, or the user beside
-    /// the other person: "Reply to" (`ChatReplyToSheet`, from `ChatThread.replyPeople`) shows a
+    /// Who the reply goes to is known: the thread's emails are in and its context read, with every
+    /// email's account and its folders in it (`isLoaded` alone is also set when the context read
+    /// failed, or before the context is read again for emails that just came in). Until then the
+    /// reply's people could list nobody, the user beside the other person, or only the people of a
+    /// draft in another account: "Reply to" (`ChatReplyToSheet`, from `ChatThread.replyPeople`) shows a
     /// spinner, while the header already shows who the chat is with, and the paperclip waits.
-    static func knowsReplyAudience(hasLoadedThread: Bool, contextLoaded: Bool, newestAccountRead: Bool) -> Bool {
-        hasLoadedThread && contextLoaded && newestAccountRead
+    static func knowsReplyAudience(hasLoadedThread: Bool, contextLoaded: Bool, accountsRead: Bool) -> Bool {
+        hasLoadedThread && contextLoaded && accountsRead
     }
 
     /// The chat of `members`, with `context` telling the user's own emails and folders apart.
@@ -1019,11 +1020,11 @@ struct ChatThreadView: View {
         }
     }
 
-    /// `knowsReplyAudience(hasLoadedThread:contextLoaded:newestAccountRead:)` for this chat now.
+    /// `knowsReplyAudience(hasLoadedThread:contextLoaded:accountsRead:)` for this chat now.
     private var knowsReplyAudience: Bool {
         Self.knowsReplyAudience(
             hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded,
-            newestAccountRead: context.accounts.contains(where: { $0.id == thread.newest?.accountId }))
+            accountsRead: context.accountIdsWithFolders.isSuperset(of: members.map(\.accountId)))
     }
 
     /// The header's names: who the reply goes to. The tutorial's mail actions are off. The sheet
@@ -1535,11 +1536,8 @@ struct ChatThreadView: View {
         let isOwn = thread.items.last?.isOwn ?? false
         let isNoReply = !isOwn && EmailFilter.isNoReply(newest.fromAddress)
         // The paperclip's card goes to the reply's people, so the paperclip shows only once the chat
-        // can tell the user's own addresses from theirs: the thread loaded and the email's own
-        // account read (`isLoaded` alone is also set when the context read failed).
-        let knowsAudience = Self.knowsReplyAudience(
-            hasLoadedThread: viewModel.hasLoadedThread, contextLoaded: context.isLoaded,
-            newestAccountRead: context.accounts.contains(where: { $0.id == newest.accountId }))
+        // can tell the user's own addresses from theirs.
+        let knowsAudience = knowsReplyAudience
         let move = tutorialMove(thread)
         // In the tutorial the field opens the panel only at the step that asks for it.
         let opensPanel = !chatExpanded && (!TutorialCoordinator.shared.isRunning || move == .dragUp)

@@ -64,6 +64,25 @@ struct ChatHeaderPushTests {
         return header
     }
 
+    /// The user's unsent reply to Alex alone, newer than `header`, in Drafts of their second account.
+    private static func insertOtherAccountsDraft(answering header: MessageHeader, pool: DatabasePool) throws {
+        let other = "acc-chat-head-2"
+        _ = try FolderEpochTestFixture.makeAccount(id: other, provider: .gmail, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: other, path: "Drafts", role: .drafts, pool: pool)
+        var draft = MessageHeader(
+            messageId: "draft1", subject: "Re: Lunch", from: "Robin Lee", fromAddress: "\(other)@example.com",
+            to: "alex@example.com", date: Date().addingTimeInterval(-60), snippet: "Yes",
+            folderId: MessageIdentity.folderId(accountId: other, folderPath: "Drafts"),
+            accountId: other, folderPath: "Drafts", isInInbox: false)
+        draft.rfc822MessageId = "<draft-1@example.com>"
+        draft.inReplyTo = header.rfc822MessageId
+        draft.headerComplete = true
+        draft.bodyComplete = true
+        draft.isRead = true
+        let toInsert = draft
+        try pool.write { db in try toInsert.insert(db) }
+    }
+
     /// The navigation controller SwiftUI's stack runs on, found from the window's views (the stack
     /// adds it once it first lays out).
     private static func navigationController(in view: UIView) -> UINavigationController? {
@@ -242,6 +261,9 @@ struct ChatHeaderPushTests {
     /// Which read comes last, and whether the user closes Reply to while it waits.
     enum Wait: CaseIterable {
         case threadLast
+        /// The thread's emails come last, the newest a draft to Alex alone in the user's second
+        /// account, whose folders the chat has not read yet.
+        case threadLastWithOtherAccountsDraft
         case contextLast
         case cancelled
     }
@@ -268,7 +290,9 @@ struct ChatHeaderPushTests {
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
         saved.setChatView(on: true)
-        let header = try Self.insertEmail(group: false, pool: pool)
+        let otherAccountsDraft = wait == .threadLastWithOtherAccountsDraft
+        let header = try Self.insertEmail(group: otherAccountsDraft, pool: pool)
+        if otherAccountsDraft { try Self.insertOtherAccountsDraft(answering: header, pool: pool) }
         // The body is on the device, so the open goes on to the thread's read with no server.
         try await pool.write { db in
             try MessageBody(contentKey: ContentKey(rawValue: header.id), htmlContent: "<p>Noon?</p>").insert(db)
@@ -333,6 +357,10 @@ struct ChatHeaderPushTests {
         reads.release()
         let loaded = await Self.waitUntil { viewModel.hasLoadedThread }
         try #require(loaded, "control: the thread's emails are read")
+        if otherAccountsDraft {
+            let members = ChatThreadView.members(of: viewModel)
+            #expect(members.count == 2, "control: the second account's draft is in the thread: \(members.map(\.id))")
+        }
         if wait == .cancelled {
             try await Task.sleep(for: .milliseconds(1_000))
             let late = Self.topPresented(window)
@@ -345,6 +373,10 @@ struct ChatHeaderPushTests {
         if wait != .cancelled { #expect(Self.topPresented(window) === early, "in the sheet the tap opened") }
         let listsAlex = people.contains { $0.contains("Alex") }
         #expect(listsAlex, "Reply to lists who the reply goes to: \(people)")
+        if otherAccountsDraft {
+            let listsBlair = people.contains { $0.contains("Blair") }
+            #expect(listsBlair, "everyone on the newest email, never only the draft's people: \(people)")
+        }
         let listsUser = people.contains { $0.contains(Self.account) }
         #expect(!listsUser, "Reply to never lists the user: \(people)")
     }
@@ -359,7 +391,12 @@ struct ChatHeaderPushTests {
         let known: Known
 
         var body: some View {
-            ChatReplyToLoader(isReady: known.isReady) { Text("People").accessibilityIdentifier("people") }
+            ChatReplyToLoader(isReady: known.isReady) {
+                ChatReplyToSheet(
+                    replyPeople: [ChatThread.Person(address: "alex@example.com", name: "Alex Example"),
+                                  ChatThread.Person(address: "blair@example.com", name: "Blair Example")],
+                    target: .replyAll, searchContacts: { _ in [] }) { _, _ in }
+            }
         }
     }
 
@@ -380,12 +417,21 @@ struct ChatHeaderPushTests {
             let waits = await Self.waitUntil { ids().contains(ChatReplyToSheet.loadingId) }
             #expect(waits, "control: a spinner until the people are known: \(ids())")
             known.isReady = true
-            let shows = await Self.waitUntil { ids().contains("people") }
+            let blair = {
+                HostedAccessibility.elements(under: controller.view).first {
+                    HostedAccessibility.identifier(of: $0) == ChatReplyToSheet.personId && ($0.accessibilityLabel ?? "").contains("Blair")
+                }
+            }
+            let shows = await Self.waitUntil { blair() != nil }
             #expect(shows, "control: then the people: \(ids())")
-            try await Task.sleep(for: .milliseconds(200))
+            #expect(blair()?.accessibilityTraits.contains(.selected) == true, "control: everyone is ticked at first")
+            #expect(blair()?.accessibilityActivate() == true, "control: Blair takes a tap")
+            let unticked = await Self.waitUntil { blair()?.accessibilityTraits.contains(.selected) == false }
+            #expect(unticked, "control: the tap unticks Blair")
             known.isReady = false
             try await Task.sleep(for: .milliseconds(400))
-            #expect(ids().contains("people") && !ids().contains(ChatReplyToSheet.loadingId), "the people stay: \(ids())")
+            #expect(!ids().contains(ChatReplyToSheet.loadingId), "the people stay: \(ids())")
+            #expect(blair()?.accessibilityTraits.contains(.selected) == false, "with what the user picked: Blair stays unticked")
         }
     }
 }
@@ -445,19 +491,19 @@ struct ChatHeaderFirstFramePeopleTests {
         #expect(!found.isEmpty, "control: an email found fills the header on the first frame")
     }
 
-    @Test("The names open Reply to only once the thread's emails, its context and the email's account are in")
+    @Test("Reply to lists its people only once the thread's emails, its context and every email's account are in")
     func replyToWaitsForTheAudience() {
         for thread in [false, true] {
             for context in [false, true] {
                 for account in [false, true] where !(thread && context && account) {
                     let opens = ChatThreadView.knowsReplyAudience(
-                        hasLoadedThread: thread, contextLoaded: context, newestAccountRead: account)
-                    #expect(!opens, "before the audience is known nothing opens (emails \(thread), context \(context), account \(account))")
+                        hasLoadedThread: thread, contextLoaded: context, accountsRead: account)
+                    #expect(!opens, "before the audience is known nobody is listed (emails \(thread), context \(context), account \(account))")
                 }
             }
         }
-        let known = ChatThreadView.knowsReplyAudience(hasLoadedThread: true, contextLoaded: true, newestAccountRead: true)
-        #expect(known, "control: with all three in, the names open Reply to")
+        let known = ChatThreadView.knowsReplyAudience(hasLoadedThread: true, contextLoaded: true, accountsRead: true)
+        #expect(known, "control: with all three in, Reply to lists them")
     }
 
     @Test("The open's route read hands the chat the email it found")

@@ -1210,7 +1210,7 @@ same AI result, kept as long as the email itself is shown.
    not only a new email's (decision 24), shows the paperclip at the end of its text, inside the
    field, so the row's mic, text and Send keep their places (`ChatReplyField.paperclip`,
    `ChatPaperclipButton`): Photos, Camera or Files. It shows once the chat knows to whom the reply
-   goes: the thread has loaded, and the newest email's account is among the accounts loaded, so a
+   goes: the thread has loaded, and every email's account and its folders are read, so a
    pick never opens a card for the wrong people. A pick opens the reply's compose card with it
    attached, through the presenter the ghost's tap uses
    (`ChatReadyReply(attaching:to:onlyTo:shown:accounts:)`), read as the pick lands
@@ -1929,8 +1929,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    the app holds (`NavigationStore.accounts`, read only until the context has its own, so a sidebar
    refresh does not redraw the chat); once the context is read, `ChatThread.replyPeople`. A message
    the chat finds gone shows nobody in the header beside its Not Found; no email found shows an
-   empty header. "Reply to" lists its people only once the thread's emails, its context and the
-   newest email's account are in (`ChatThreadView.knowsReplyAudience`, the same test the reply
+   empty header. "Reply to" lists its people only once the thread's emails and its context are in,
+   with every email's account and folders in it (`ChatThreadView.knowsReplyAudience`, the same test the reply
    field's paperclip uses): before that the sheet, built from `ChatThread.replyPeople`,
    could list nobody, or the user beside the other person, while the header showed only the other
    person; a tap then opens the sheet at once on a spinner with Cancel (`ChatReplyToLoader`,
