@@ -976,7 +976,7 @@ struct AccountDeletionConfirmationWiringTests {
         #expect(Self.count("TabMailAuthService.signOut(", in: text) == 0, "no sign-out without the receipt")
         let date = try #require(text.range(of: "scheduledDateText = deletionDate.flatMap(Date.fromISO8601)"))
         let cleanup = try #require(text.range(of:
-            "let localSignOutCompleted = await scopedTabMailCleanup( " +
+            "let localSignOutCompleted = await scopedTabMailCleanup( subject: subject, " +
             "receipt: AccountDeletionReceipt.Receipt( scheduledDateText: scheduledDateText, " +
             "showsAppleManualStop: showsAppleManualStop ) )"))
         #expect(date.upperBound < cleanup.lowerBound, "the receipt carries the server's date")
@@ -992,6 +992,24 @@ struct AccountDeletionConfirmationWiringTests {
             "if deletionComplete { AccountDeletionConfirmation( scheduledDateText: scheduledDateText, " +
             "showsAppleManualStop: showsAppleManualStop, errorMessage: errorMessage ) { dismiss() } }"),
             "a failed sign-out still shows the confirmation on the screen")
+    }
+
+    /// The subject is read before anything suspends, and the server session ends only once the
+    /// deletion is scheduled (`scopedTabMailCleanup`) and before the local session is cleared.
+    @Test("The deletion ends the server session of the person who began it, then signs out")
+    func deletionScreenEndsTheServerSessionFirst() throws {
+        let text = try Self.source("TabMail/Views/Settings/AccountDeletionView.swift")
+        let subject = try #require(text.range(of: "let subject = TabMailAuthService.getSession()?.userId"))
+        let schedules = try #require(text.range(of: "try await AccountDeletionSubscriptionCoordinator.execute("))
+        #expect(subject.upperBound < schedules.lowerBound)
+        #expect(text.contains(
+            "if let subject { await TabMailAuthService.endServerSession(subject: subject) } " +
+            "// 3. Deactivate the local session"))
+        #expect(Self.count("endServerSession(", in: text) == 1)
+        let ends = try #require(text.range(of: "endServerSession("))
+        let cleanup = try #require(text.range(of: "private func scopedTabMailCleanup("))
+        let clears = try #require(text.range(of: "guard AccountDeletionReceipt.signOut("))
+        #expect(cleanup.upperBound < ends.lowerBound && ends.upperBound < clears.lowerBound)
     }
 
     @Test("The root shows the confirmation in place of the Signed Out alert after a deletion")
