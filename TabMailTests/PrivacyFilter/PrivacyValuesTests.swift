@@ -131,6 +131,16 @@ struct PrivacyValuesTests {
         }
     }
 
+    /// A text kept whether or not it resolves (a chat's reasoning): a carried token is folded and has its entry, a token
+    /// never carried stays as written with none, and a carried token cut at the very end goes, as in an answer.
+    @Test func aTextKeptUnresolvedHasItsStoredForm() throws {
+        let carried = try Self.carried(["482193": Self.code])
+        let restore = try PrivacyRestoreTests.restore()
+        let kept = try restore.encode(text: "Not [CODE_H318HM4Q7Z] but [CODE_zz9zzq4r7t]. So [CODE_h318h", carried: carried)
+        #expect(kept.text == "Not [CODE_h318hm4q7z] but [CODE_zz9zzq4r7t]. So ")
+        #expect(kept.values.entries == [PrivacyValue(kind: "CODE", id: "h318hm4q7z", value: "482193")])
+    }
+
     /// A JSON answer through the exchange: both forms re-encoded for the caller's parser, every string's tokens stored
     /// in the encoded tree, every entry of every string beside it, and keys untouched.
     @Test func aJSONAnswerResolvesBothTreesForTheCallersParser() throws {
