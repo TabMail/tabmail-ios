@@ -54,7 +54,7 @@ struct ChatStoreTurnsToMessagesTests {
         #expect(messages.isEmpty)
     }
 
-    @Test("Assistant turn with thinking encodes thinking in JSON")
+    @Test("Assistant turn with thinking encodes thinking in JSON", .processGlobalState)
     func assistantTurnWithThinking() async throws {
         let turn = ChatTurn(
             id: "t1", timestamp: 1000, role: "assistant",
@@ -71,9 +71,10 @@ struct ChatStoreTurnsToMessagesTests {
         let message = try #require(messages.first)
         #expect(message.contentValues != nil)
         #expect(throws: EncodingError.self) { try JSONEncoder().encode(message) }
-        var sent = message
-        sent.contentValues = nil
-        let data = try JSONEncoder().encode(sent)
+        typealias Loop = PrivacyToolLoopTests
+        let request = try Loop.sessionLoop().first(Loop.chatRequest("Thanks", history: [message]))
+        guard request.messages.count == 3 else { Issue.record("expected 3 messages, got \(request.messages.count)"); return }
+        let data = try JSONEncoder().encode(request.messages[1])
         let dict = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         #expect(dict["thinking"] as? String == "I reasoned about this")
         #expect(dict["role"] as? String == "assistant")

@@ -3118,10 +3118,11 @@ struct DynamicIslandChat: View {
     /// Returns true if the error indicates the user needs an active subscription (402 or 403).
     /// A chat answer as the chat stores and shows it. The turn holds the stored form (each hidden value its
     /// token) with its entries, rendered with its email pills; the text shown now is that rendering decoded. An answer
-    /// to a request that hid nothing is stored and shown as it came.
+    /// to a request that hid nothing is stored and shown as it came. The reasoning is stored the same way, its entries
+    /// joining the answer's in the turn's one list.
     static func answerTurn(_ response: ChatResponse?, replyText: String, sessionId: String?) async -> (turn: ChatTurn, shown: String) {
         let stored = response?.stored?.text ?? replyText
-        let values = response?.stored?.values ?? .empty
+        let values = (response?.stored?.values ?? .empty).merging(response?.thinking?.values ?? .empty)
         let rendered = await ChatIdTranslator.shared.processResponseForDisplay(stored)
         let turn = ChatTurn(
             id: ChatTurn.generateId(),
@@ -3135,7 +3136,7 @@ struct DynamicIslandChat: View {
             sessionId: sessionId,
             remindersSnapshot: nil,
             emailContextJSON: nil,
-            thinkingContent: response?.thinking,
+            thinkingContent: response?.thinking?.text,
             privacyValues: ChatTurn.storedValues(values)
         )
         return (turn, PrivacyStoredText.decode(rendered, values: values))
