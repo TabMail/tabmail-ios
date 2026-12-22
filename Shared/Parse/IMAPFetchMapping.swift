@@ -63,13 +63,14 @@ enum IMAPFetchMapping {
     /// The Reply-To a header row stores, or nil when replies go to the sender. A server repeats From as the
     /// envelope's Reply-To when the email has none (RFC 3501 7.4.2), so one naming exactly From's addresses is
     /// none: the reply then keeps the sender's name. Addresses alone are compared, in any letter case; one that
-    /// differs in any other way is kept, with every other address beside it.
+    /// differs in any other way is kept, with every other address beside it. One naming no address a reply can
+    /// be sent to is none too: some servers complete a Reply-To that has no domain with a placeholder host.
     static func replyToField(from info: MessageInfo) -> String? {
         func addresses(_ entries: [AddressListEntry]) -> Set<String> {
             Set(entries.flatMap(\.mailboxes).map { $0.address.lowercased() })
         }
         let replyTo = addresses(info.replyToAddresses)
-        guard !replyTo.isEmpty, replyTo != addresses(info.fromAddresses) else { return nil }
+        guard replyTo.contains(where: isValidEmailAddress), replyTo != addresses(info.fromAddresses) else { return nil }
         return addressField(info.replyToAddresses)
     }
 

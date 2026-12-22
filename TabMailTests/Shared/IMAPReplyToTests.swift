@@ -4,6 +4,7 @@
 
 import Testing
 import Foundation
+import GRDB
 @testable import TabMail
 
 /// A reply to an email read over IMAP goes to the addresses its Reply-To names (#2062). Both IMAP
@@ -29,12 +30,17 @@ struct IMAPReplyToTests {
         return formatter
     }()
 
-    /// The envelope's Reply-To field, what is stored for it, and who a reply goes to.
+    nonisolated private static let twoSenders = #"(("Web Form" NIL "form" "example.com") ("Ann" NIL "ann" "example.net"))"#
+
+    /// The envelope's Reply-To field, what is stored for it, and who a reply goes to. `rejected` is the
+    /// text beside those addresses that compose shows as an entry it cannot send to.
     struct Shape: Sendable, CustomTestStringConvertible {
         let testDescription: String
+        var from = IMAPReplyToTests.from
         let envelope: String
         let stored: String?
         let replyTo: [String]
+        var rejected: [String] = []
     }
 
     nonisolated static let shapes: [Shape] = [
@@ -56,18 +62,33 @@ struct IMAPReplyToTests {
         Shape(testDescription: "none", envelope: "NIL", stored: nil, replyTo: ["form@example.com"]),
         Shape(testDescription: "no usable address", envelope: #"((NIL NIL "x\"" "company.com."))"#,
               stored: nil, replyTo: ["form@example.com"]),
+        Shape(testDescription: "no domain, completed by the server", envelope: #"((NIL NIL "noreply" "MISSING_DOMAIN"))"#,
+              stored: nil, replyTo: ["form@example.com"]),
+        Shape(testDescription: "a one-word host", envelope: #"((NIL NIL "root" "mailhost"))"#,
+              stored: nil, replyTo: ["form@example.com"]),
+        Shape(testDescription: "a one-word host and a usable address",
+              envelope: #"((NIL NIL "root" "mailhost") (NIL NIL "desk" "example.org"))"#,
+              stored: "root@mailhost, desk@example.org", replyTo: ["desk@example.org"], rejected: ["root@mailhost"]),
+        Shape(testDescription: "one of two senders", from: twoSenders, envelope: #"((NIL NIL "ann" "example.net"))"#,
+              stored: "ann@example.net", replyTo: ["ann@example.net"]),
+        Shape(testDescription: "both senders, as a server repeats them", from: twoSenders, envelope: twoSenders,
+              stored: nil, replyTo: ["form@example.com"]),
+        Shape(testDescription: "a group",
+              envelope: #"((NIL NIL "Team" NIL) (NIL NIL "ann" "example.net") (NIL NIL "desk" "example.org") (NIL NIL NIL NIL))"#,
+              stored: "ann@example.net, desk@example.org", replyTo: ["ann@example.net", "desk@example.org"]),
     ]
 
-    private func startServer(
-        replyTo: String, to: String = #"((NIL NIL "me" "example.com") (NIL NIL "colleague" "example.com"))"#
+    fileprivate static func startServer(
+        from: String = from, replyTo: String, sent: Date = Date(), uidValidity: Int? = nil,
+        to: String = #"((NIL NIL "me" "example.com") (NIL NIL "colleague" "example.com"))"#
     ) throws -> FakeIMAPServer {
-        let date = Self.rfc5322DateFormatter.string(from: Date())
+        let date = rfc5322DateFormatter.string(from: sent)
         let parsed = FakeIMAPServer.makeMessage(uid: 101, rfc822Text: """
         From: Web Form <form@example.com>\r
         To: me@example.com, colleague@example.com\r
         Subject: New enquiry\r
         Date: \(date)\r
-        Message-ID: \(Self.messageID)\r
+        Message-ID: \(messageID)\r
         Content-Type: text/plain; charset=utf-8\r
         \r
         SYNTHETIC BODY\r
@@ -79,17 +100,22 @@ struct IMAPReplyToTests {
             messageID: parsed.messageID, contentType: parsed.contentType, charset: parsed.charset,
             body: parsed.body, headerData: parsed.headerData, customBodystructure: nil,
             partBodies: ["1": parsed.body],
-            customEnvelope: "(\"\(date)\" \"New enquiry\" \(Self.from) \(Self.from) \(replyTo) \(to) NIL NIL NIL \"\(Self.messageID)\")")
+            customEnvelope: "(\"\(date)\" \"New enquiry\" \(from) \(from) \(replyTo) \(to) NIL NIL NIL \"\(messageID)\")")
         let server = FakeIMAPServer(messages: [message])
+        if let uidValidity { server.setUidValidity(uidValidity, for: "INBOX") }
         try server.start()
         return server
     }
 
-    /// The email as the app's IMAP writer reads it.
-    private func appHeader(_ server: FakeIMAPServer) async throws -> MessageHeaderInfo {
-        let provider = IMAPProvider(
+    fileprivate static func provider(for server: FakeIMAPServer) -> IMAPProvider {
+        IMAPProvider(
             host: "127.0.0.1", port: server.port, username: server.username, password: server.password,
             smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+    }
+
+    /// The email as the app's IMAP writer reads it.
+    private func appHeader(_ server: FakeIMAPServer) async throws -> MessageHeaderInfo {
+        let provider = Self.provider(for: server)
         do {
             try await provider.connect()
             let info = try await provider.fetchMessage(id: "101", folder: "INBOX")
@@ -113,7 +139,7 @@ struct IMAPReplyToTests {
 
     @Test("Both writers store the same Reply-To, and none when it only repeats From", arguments: shapes)
     func bothWriters(_ shape: Shape) async throws {
-        let server = try startServer(replyTo: shape.envelope)
+        let server = try Self.startServer(from: shape.from, replyTo: shape.envelope)
         defer { server.stop() }
         let app = try await appHeader(server)
         let pushed = try #require(await NSEIMAPConnection.fetchFromPlainTextTestServer(
@@ -126,18 +152,18 @@ struct IMAPReplyToTests {
 
     @Test("Reply, Reply All and the chat field answer the Reply-To, or the sender when there is none", arguments: shapes)
     func replies(_ shape: Shape) async throws {
-        let server = try startServer(replyTo: shape.envelope)
+        let server = try Self.startServer(from: shape.from, replyTo: shape.envelope)
         defer { server.stop() }
         let header = row(try await appHeader(server))
         let me = Account(emailAddress: "me@example.com", displayName: "Me", provider: .imap)
 
         let reply = RecipientEntry.reply(to: header)
         #expect(reply.addresses == shape.replyTo)
-        #expect(reply.leftovers.isEmpty)
+        #expect(reply.leftovers == shape.rejected)
         if shape.stored == nil {
             #expect(reply.recipients.map(\.name) == ["Web Form"], "the reply keeps the sender's name")
         }
-        let everyone = shape.replyTo + ["colleague@example.com"]
+        let everyone = shape.replyTo + shape.rejected + ["colleague@example.com"]
         #expect(buildReplyAllRecipients(for: header, allAccounts: [me]).to == everyone)
         #expect(ChatReplyCompose.suggestionEnvelope(for: header, accounts: [me]).to == everyone)
     }
@@ -147,7 +173,7 @@ struct IMAPReplyToTests {
     @Test("A mailing-list email whose Reply-To is the list is answered to the list, by Reply and Reply All")
     func mailingList() async throws {
         let list = #"(("Example List" NIL "list" "example.org"))"#
-        let server = try startServer(
+        let server = try Self.startServer(
             replyTo: list,
             to: #"(("Example List" NIL "list" "example.org") (NIL NIL "colleague" "example.com"))"#)
         defer { server.stop() }
@@ -163,7 +189,7 @@ struct IMAPReplyToTests {
     @Test("The agent's reply tool opens its card to the Reply-To addresses")
     func agentReplyTool() async throws {
         let shape = try #require(Self.shapes.first { $0.replyTo.count == 2 })
-        let server = try startServer(replyTo: shape.envelope)
+        let server = try Self.startServer(from: shape.from, replyTo: shape.envelope)
         defer { server.stop() }
         let info = try await appHeader(server)
 
@@ -200,5 +226,111 @@ struct IMAPReplyToTests {
         #expect(!to.contains("form@example.com"))
         request.onOutcome(.cancelled)
         _ = try await task.value
+    }
+}
+
+/// Every way a synced IMAP email reaches its stored row keeps the Reply-To: a folder listing (a new row, and
+/// one stored earlier without it), the backfill walk, and loading older mail.
+///
+/// `.serialized, .processGlobalState`: replaces `AppDatabase.shared` and binds a listening socket.
+@Suite("Synced IMAP emails store their Reply-To", .serialized, .processGlobalState)
+@MainActor
+struct IMAPReplyToSyncTests {
+    private static let accountId = "imap-reply-to-sync"
+    private static let epoch = 4_242
+    private static let stored = "visitor@example.net"
+
+    private struct World {
+        let pool: DatabasePool
+        let account: Account
+        let folder: Folder
+        let provider: IMAPProvider
+        let engine: SyncEngine
+
+        func row() async throws -> MessageHeader? {
+            try await pool.read { try MessageHeader.filter(Column("accountId") == IMAPReplyToSyncTests.accountId).fetchOne($0) }
+        }
+    }
+
+    /// An account whose Inbox holds one email, not stored yet, on the server.
+    private func withWorld(_ body: (World) async throws -> Void) async throws {
+        let server = try IMAPReplyToTests.startServer(
+            replyTo: #"((NIL NIL "visitor" "example.net"))"#,
+            sent: Date().addingTimeInterval(-3 * 86_400), uidValidity: Self.epoch)
+        defer { server.stop() }
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+        let account = try FolderEpochTestFixture.makeAccount(id: Self.accountId, provider: .imap, pool: pool)
+        var inbox = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: Self.accountId)
+        inbox.backfillComplete = false
+        inbox.backfillUidCursor = 101
+        inbox.lastKnownUidValidity = Self.epoch
+        let folder = inbox
+        try await pool.write { try folder.insert($0) }
+        let provider = IMAPReplyToTests.provider(for: server)
+        try await provider.connect()
+        let engine = SyncEngine()
+        await engine.register(
+            accountId: Self.accountId, provider: provider,
+            workQueue: ProviderWorkQueue(provider: provider, maxConcurrency: SyncConfig.imapMaxConnectionCeiling))
+        do {
+            try await body(World(pool: pool, account: account, folder: folder, provider: provider, engine: engine))
+        } catch {
+            try? await provider.disconnect()
+            throw error
+        }
+        try? await provider.disconnect()
+    }
+
+    @Test("A listing stores it for a new email, and fills it in for one stored without it")
+    func listing() async throws {
+        try await withWorld { world in
+            _ = await world.engine.listFolder(world.folder, provider: world.provider, limit: 50)
+            let added = try #require(await world.row(), "the listing stored the email")
+            #expect(added.replyTo == Self.stored)
+
+            try await world.pool.write { try $0.execute(sql: "UPDATE messageHeader SET replyTo = NULL") }
+            let folder = try #require(await world.pool.read { try Folder.fetchOne($0, key: world.folder.id) })
+            _ = await world.engine.listFolder(folder, provider: world.provider, limit: 50)
+            let listedAgain = try #require(await world.row())
+            #expect(listedAgain.id == added.id)
+            #expect(listedAgain.replyTo == Self.stored)
+        }
+    }
+
+    @Test("The backfill walk stores it")
+    func backfill() async throws {
+        try await withWorld { world in
+            _ = await world.engine.runBackfillWalk(account: world.account, deadline: BackfillPageWalkFixture.deadline())
+            let row = try #require(await world.row(), "the walk stored the email")
+            #expect(row.replyTo == Self.stored)
+        }
+    }
+
+    @Test("Loading older mail stores it")
+    func olderMail() async throws {
+        try await withWorld { world in
+            _ = try await world.engine.fetchOlderMessages(folders: [world.folder])
+            let row = try #require(await world.row(), "the older-mail load stored the email")
+            #expect(row.replyTo == Self.stored)
+        }
+    }
+
+    @Test("An email taken back into its folder takes it from the server's copy")
+    func takenBack() throws {
+        let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db)
+        try TestDatabase.insertFolder(db)
+        var row = try TestDatabase.insertMessageHeader(db)
+        var server = row
+        server.replyTo = Self.stored
+        let listed = server
+        let stored = try db.write { db in
+            try SyncEngine.reclaimRow(
+                &row, as: listed, folderId: row.folderId, folderPath: row.folderPath, isInInbox: true,
+                observedUidValidity: nil, rfc822MessageId: nil, db: db)
+            return try MessageHeader.fetchOne(db, key: row.id)
+        }
+        #expect(stored?.replyTo == Self.stored)
     }
 }
