@@ -286,10 +286,9 @@ enum NSEIMAPConnection {
         // PromptVariables.summaryVariables path doesn't see nil.
         let snippet = ""
 
-        // Recipient strings: the same `IMAPFetchMapping.addressField` the
-        // main-app `IMAPProvider.mapMessageInfo` writes, so sync's UPDATE branch
-        // doesn't produce a write delta against the NSE row. The main-app IMAP
-        // builder leaves replyTo nil, so keep that parity until it wires replyTo up.
+        // Recipient strings and Reply-To: the same `IMAPFetchMapping` helpers the
+        // main-app `IMAPProvider.mapMessageInfo` writes with, so sync's UPDATE branch
+        // doesn't produce a write delta against the NSE row.
         let to = IMAPFetchMapping.addressField(info.toAddresses)
         let cc = IMAPFetchMapping.addressField(info.ccAddresses)
         let bcc = IMAPFetchMapping.addressField(info.bccAddresses)
@@ -303,7 +302,7 @@ enum NSEIMAPConnection {
             to: to,
             cc: cc,
             bcc: bcc,
-            replyTo: nil,
+            replyTo: IMAPFetchMapping.replyToField(from: info),
             inReplyTo: IMAPFetchMapping.inReplyTo(from: info),
             references: IMAPFetchMapping.references(from: info),
             subject: subject,

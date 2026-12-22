@@ -279,7 +279,7 @@ struct RecipientEntry: Equatable, Sendable {
     }
 
     /// Who a reply goes to: every mailbox the message's Reply-To names (Gmail
-    /// keeps the raw header, which can name several), or its sender, under the
+    /// and IMAP rows can name several), or its sender, under the
     /// sender's name, when it has no Reply-To. A sender with no name is listed
     /// under its address (`IMAPFetchMapping.sender`), which is not a name: Send
     /// carries the name (#1031), and it would write `"bob@example.com"

@@ -8156,7 +8156,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             to: IMAPFetchMapping.addressField(info.toAddresses),
             cc: IMAPFetchMapping.addressField(info.ccAddresses),
             bcc: IMAPFetchMapping.addressField(info.bccAddresses),
-            replyTo: nil,
+            replyTo: IMAPFetchMapping.replyToField(from: info),
             date: date,
             snippet: "",
             isRead: info.flags.contains(.seen),
