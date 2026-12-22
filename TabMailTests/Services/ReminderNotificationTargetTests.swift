@@ -179,9 +179,11 @@ struct ReminderNotificationTargetTests {
         let observer = InboxNotificationObserver(clear: { emails in cleared.withLock { $0 += emails } })
         fixture.pool.add(transactionObserver: observer)
         let id = fixture.header.id
+        // Touched while in the inbox, so the observer knows the row; then, in a later write, it leaves.
         try await fixture.pool.write { db in
-            // Touched while in the inbox, so the observer knows the row; then it leaves.
             try db.execute(sql: "UPDATE messageHeader SET isRead = 1 WHERE id = ?", arguments: [id])
+        }
+        try await fixture.pool.write { db in
             try db.execute(sql: "UPDATE messageHeader SET isInInbox = 0 WHERE id = ?", arguments: [id])
         }
         #expect(identifiers(cleared.withLock { $0 }) == [request.identifier])
