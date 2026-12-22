@@ -456,7 +456,15 @@ struct IMAPRetiredMovePutBackTests {
             await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
             let refuser = HeaderCommitRefuser()
             w.pool.add(transactionObserver: refuser, extent: .databaseLifetime)
-            await AccountManager.shared.drainPendingQueue()
+            // The move starts a drain of its own, and a drain asked for while one runs returns at once.
+            // So the commit is refused until the retirement is held and no drain runs.
+            for _ in 0..<300 {
+                let quiet = await AccountManager.shared.pendingQueueIsQuiescentForTesting()
+                let held = await AccountManager.shared.hasPendingOperationSettlement
+                if quiet && held { break }
+                if quiet { await AccountManager.shared.drainPendingQueue() }
+                try await Task.sleep(for: .milliseconds(10))
+            }
             w.pool.remove(transactionObserver: refuser)
 
             #expect(await AccountManager.shared.hasPendingOperationSettlement,
