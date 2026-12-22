@@ -82,10 +82,11 @@ struct ChangeFolder: Sendable, Equatable {
     var olderMailCursor: Int?
     /// The lowest id the folder's window listings reached, in the generation of
     /// `addressEpoch` (`CatchUpWindowFloor`): the device holds the folder from here
-    /// up before the older-mail walk gets there. 1 when a finished listing named no
-    /// message (the folder was empty then, so all its mail came later). Nil when the
-    /// folder was never listed (one outside the synced set), when the provider's ids
-    /// carry no generation, or once `olderMailComplete` makes it moot (#984).
+    /// up before the older-mail walk gets there. 1 while the folder is tracked and no
+    /// listing named a message (it was empty when listed, so all its mail came later).
+    /// Nil when it is not tracked and has no such id (one outside the synced set is
+    /// never listed), when the provider's ids carry no generation, or once
+    /// `olderMailComplete` makes it moot (#984).
     var listedFrom: Int?
 
     init(id: String, path: String, role: FolderRole,

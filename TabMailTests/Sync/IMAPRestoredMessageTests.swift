@@ -142,13 +142,12 @@ struct IMAPRestoredMessageTests {
     // MARK: - What the engine tells the reader
 
     static func listedFrom(
-        catchUpState: String?, tracking: Bool, epoch: Int? = E.epoch, walkComplete: Bool = false
+        catchUpState: String?, tracking: Bool, epoch: Int? = E.epoch
     ) -> Int? {
         var folder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: "a")
         folder.lastKnownUidValidity = epoch
         folder.catchUpState = catchUpState
         folder.changeState = FolderChangeState(tracking: tracking).encoded
-        folder.backfillComplete = walkComplete
         return SyncEngine.changeFolder(folder, isSynced: true).listedFrom
     }
 
