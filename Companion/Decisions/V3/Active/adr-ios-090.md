@@ -32,3 +32,4 @@ step across three clients bought little, and its fetch delayed every read by up 
   and Voice suites pin it, and the iOS code has no robots path left.
 - Amendment (2026-12-12): `WebReadTool` now takes its `URLSession` (`init(session:)`, the shared ephemeral session by
   default), which its streamed, capped read needs (ADR-IOS-123); the iOS tests stub pages through it.
+- Amendment (2026-12-22): `web_read` takes only https:// addresses and follows no redirect to http:// (ADR-IOS-125).

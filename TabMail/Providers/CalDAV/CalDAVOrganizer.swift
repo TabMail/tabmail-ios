@@ -81,8 +81,8 @@ extension CalDAVProvider {
     ///
     /// The principal is found the way the account was set up (`CalDAVDiscovery.discover`). A
     /// definite answer means none is advertised: a 404, 403 or other refusal, a principal or a
-    /// property the server does not have, an answer that can't be read. Those return empty, and
-    /// the write goes ahead without an organizer. A lookup 404 must never surface as
+    /// property the server does not have, an answer that can't be read or names an address that is
+    /// not https. Those return empty, and the write goes ahead without an organizer. A lookup 404 must never surface as
     /// `CalDAVError.notFound`, which the calendar queue reads as "the event is gone" and retires.
     /// Everything else is rethrown: a 401 (the write would be refused too, and the queue's auth
     /// arm handles it), and an answer that says nothing yet (a transport error, a 5xx, a 408, 409,
@@ -102,7 +102,7 @@ extension CalDAVProvider {
     private static func isDefiniteNoAddress(_ error: Error) -> Bool {
         switch error {
         case CalDAVError.notFound, CalDAVError.preconditionFailed,
-             CalDAVError.discoveryFailed, CalDAVError.parseError:
+             CalDAVError.discoveryFailed, CalDAVError.parseError, CalDAVError.unencryptedServer:
             return true
         case CalDAVError.httpError(let code, _):
             return (400...499).contains(code) && !CalendarHTTPStatus.isComeBackLater(code)

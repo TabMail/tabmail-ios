@@ -11,7 +11,8 @@ import Foundation
 /// address that answered, wherever the request started; an answer with no address is not followed either.
 ///
 /// Redirects answered by every other host keep URLSession's default handling: Gmail and Microsoft Graph,
-/// a CalDAV server (iCloud sends its clients on to another host), and the pages the AI web tool reads.
+/// a CalDAV server (iCloud sends its clients on to another host), and the pages the AI web tool reads. The last
+/// two are followed only to an https address (`EncryptedRedirectPolicy`).
 ///
 /// `sharedEphemeralSession` holds it for all of its requests; the AI requests (`BackendClient`) and the
 /// calls on `URLSession.shared` pass it with each request.

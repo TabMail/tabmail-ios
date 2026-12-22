@@ -68,42 +68,90 @@ struct WebReadToolArgumentTests {
     func ftpScheme() async throws {
         let tool = WebReadTool()
         let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("ftp://example.com/file.txt")])
-        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
+        #expect(PrivacyToolHarness.error(result) == "Only https:// URLs are supported")
     }
 
     @Test("file:// scheme returns error")
     func fileScheme() async throws {
         let tool = WebReadTool()
         let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("file:///etc/passwd")])
-        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
+        #expect(PrivacyToolHarness.error(result) == "Only https:// URLs are supported")
     }
 
     @Test("mailto: scheme returns error")
     func mailtoScheme() async throws {
         let tool = WebReadTool()
         let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("mailto:user@example.com")])
-        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
+        #expect(PrivacyToolHarness.error(result) == "Only https:// URLs are supported")
     }
 
     @Test("URL without scheme returns error")
     func noScheme() async throws {
         let tool = WebReadTool()
         let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("example.com/page")])
-        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
+        #expect(PrivacyToolHarness.error(result) == "Only https:// URLs are supported")
     }
 
     @Test("javascript: scheme returns error")
     func javascriptScheme() async throws {
         let tool = WebReadTool()
         let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("javascript:alert(1)")])
-        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
+        #expect(PrivacyToolHarness.error(result) == "Only https:// URLs are supported")
     }
 
     @Test("data: scheme returns error")
     func dataScheme() async throws {
         let tool = WebReadTool()
         let result = try await PrivacyToolHarness.output(of: tool, arguments: ["url": .string("data:text/html,<h1>hello</h1>")])
-        #expect(PrivacyToolHarness.error(result) == "Only http:// and https:// URLs are supported")
+        #expect(PrivacyToolHarness.error(result) == "Only https:// URLs are supported")
+    }
+}
+
+@Suite("web_read reads pages over https only")
+struct WebReadToolHTTPSOnlyTests {
+
+    private static func read(_ url: String, over http: FakeHTTP.Scenario) async throws -> String {
+        try await PrivacyToolHarness.output(of: WebReadTool(session: http.session), arguments: ["url": .string(url)])
+    }
+
+    @Test("An http address is refused and nothing is requested",
+          arguments: ["http://example.com/page", "HTTP://example.com/page", "http://192.0.2.10/page"])
+    func httpAddressIsRefused(_ url: String) async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/page", response: .bytes(Data("page text".utf8), contentType: "text/plain"))
+
+        let result = try await Self.read(url, over: http)
+
+        #expect(PrivacyToolHarness.error(result) == "Only https:// URLs are supported")
+        #expect(http.recordedCalls().isEmpty)
+    }
+
+    @Test("A redirect to an http address is not followed, and the answer says why")
+    func redirectToHTTPIsNotFollowed() async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/start", response: .redirect(to: "http://example.com/page"))
+        http.register(path: "/page", response: .bytes(Data("page text".utf8), contentType: "text/plain"))
+
+        let result = try await Self.read("https://example.com/start", over: http)
+
+        #expect(PrivacyToolHarness.error(result)
+                == "The page redirects to an http:// address, and only https:// URLs are supported")
+        #expect(http.recordedCalls().map(\.url) == ["https://example.com/start"])
+    }
+
+    @Test("A redirect to an https address is followed", arguments: ["https://www.example.com/page", "/page"])
+    func redirectToHTTPSIsFollowed(_ location: String) async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/start", response: .redirect(to: location))
+        http.register(path: "/page", response: .bytes(Data("page text".utf8), contentType: "text/plain"))
+
+        let result = try await Self.read("https://example.com/start", over: http)
+
+        #expect(result.contains("page text"))
+        #expect(http.recordedCalls().count == 2)
     }
 }
 

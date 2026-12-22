@@ -136,6 +136,10 @@ struct ChatReplyComposeOriginTests {
         let chat = Chat(pool: pool, controller: controller, email: email, other: other, translator: translator, asked: asked)
         try await Self.waitUntil { Self.namesButton(in: chat.view) != nil }
         #expect(Self.namesButton(in: chat.view) != nil, "control: the chat shows its header: \(HostedAccessibility.labels(in: chat.view).prefix(12))")
+        // The names show before the chat knows who a reply goes to, and until then a press on them
+        // opens nothing (`ChatThreadView.knowsReplyAudience`). The paperclip shows only once it knows.
+        try await Self.waitUntil { Self.knowsReplyPeople(in: chat.view) }
+        #expect(Self.knowsReplyPeople(in: chat.view), "control: the chat knows who gets its reply: \(HostedAccessibility.labels(in: chat.view).prefix(16))")
         do {
             try await body(chat)
         } catch {
@@ -148,6 +152,11 @@ struct ChatReplyComposeOriginTests {
     /// The header's names, which open Reply to.
     private static func namesButton(in view: UIView) -> NSObject? {
         HostedAccessibility.elements(under: view).first { $0.accessibilityHint == "Changes who gets your reply" }
+    }
+
+    /// The reply field shows its paperclip.
+    private static func knowsReplyPeople(in view: UIView) -> Bool {
+        HostedAccessibility.labels(in: view).contains("Attach")
     }
 
     /// Picks who gets the reply in the Reply to sheet, as the user does: unticks `untick`, then Done.
