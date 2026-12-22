@@ -161,12 +161,13 @@ final class TabMailAuthService {
     /// Scope: this is the ordinary sign-out, for a subject the server still
     /// holds. Its callers are the dashboard's Sign Out button,
     /// `RootView.signOutAfterFailedAgeCheck`, and `AppleCredentialRevokedCheck`
-    /// (Apple reported the Sign in with Apple credential revoked). The
-    /// account-deletion flow and RootView's "account no longer available" path
-    /// do NOT reach `signOut()` — they call `completeSession(mode: .deactivate)`
-    /// directly and are deliberately outside this handshake, because they act on
-    /// a subject the server has already invalidated. `AppDataWiper.wipeAll` has
-    /// its own reset variant and does not come here either.
+    /// (Apple reported the Sign in with Apple credential revoked).
+    /// RootView's "account no longer available" path does NOT reach `signOut()`:
+    /// it calls `completeSession(mode: .deactivate)` directly, because it acts on
+    /// a subject the server has already invalidated. The account-deletion flow
+    /// does not come here either, but it runs the same handshake
+    /// (`endServerSession`) before it clears the local session with its own
+    /// receipt. `AppDataWiper.wipeAll` has its own reset variant.
     @discardableResult
     static func signOut() async -> Bool {
         // The subject about to be destroyed is exactly the one allowed to
@@ -189,20 +190,35 @@ final class TabMailAuthService {
             flush.cancel()
         }
         if let subject {
-            let transport = signOutLogoutTransport
-            let handshake = Task {
-                await releasePushRegistrationAndEndAuthSession(subject: subject, project: project, transport: transport)
-            }
-            _ = try? await withTimeout(seconds: PushConfig.signOutHandshakeTimeoutSeconds) {
-                await handshake.value
-            }
-            // Cancel-first, as above: the handshake resolves its bearer through
-            // the coordinator, which can refresh and write to the Keychain, and
-            // its logout request must not still be in flight when the local
-            // session is destroyed.
-            handshake.cancel()
+            await endServerSession(subject: subject, project: project)
         }
         return completeSession(mode: .deactivate)
+    }
+
+    /// The server side of a sign-out: runs the release handshake inside its one
+    /// bounded window and cancels what is left of it. The caller clears the local
+    /// session next, however this went.
+    ///
+    /// `signOut()` runs it, and so does the account-deletion flow once a deletion
+    /// is scheduled: the account and its session stay valid on the server until
+    /// the deletion date. Signing in again to keep the account starts a new
+    /// session and registers this device again
+    /// (`restorePushRegistrationAfterSignIn`).
+    ///
+    /// `subject` is the one signed in when the sign-out or the deletion began.
+    static func endServerSession(subject: String, project: TabMailAuthProject = BackendConfig.authProject) async {
+        let transport = signOutLogoutTransport
+        let handshake = Task {
+            await releasePushRegistrationAndEndAuthSession(subject: subject, project: project, transport: transport)
+        }
+        _ = try? await withTimeout(seconds: PushConfig.signOutHandshakeTimeoutSeconds) {
+            await handshake.value
+        }
+        // Cancel before the local session is cleared: the handshake resolves its
+        // bearer through the coordinator, which can refresh and write to the
+        // Keychain, and its logout request must not still be in flight when the
+        // local session is destroyed.
+        handshake.cancel()
     }
 
     /// The sign-out release handshake: release this device's worker registration,

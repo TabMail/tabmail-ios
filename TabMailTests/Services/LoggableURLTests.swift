@@ -60,7 +60,7 @@ struct URLDebugLogTests {
 
     /// Port 1 on the loopback address refuses at once, so the fetch takes its
     /// failure path without leaving the machine.
-    private static let link = "http://127.0.0.1:1/reset/Qz7k?id=Qz7k#Qz7k"
+    private static let link = "https://127.0.0.1:1/reset/Qz7k?id=Qz7k#Qz7k"
     private static let marker = "Qz7k"
 
     private func withDebugLog<T>(_ body: () async throws -> T) async rethrows -> T {
@@ -83,7 +83,7 @@ struct URLDebugLogTests {
             #expect(result.contains("Failed to fetch URL"))
             return AppLogStore.read()
         }
-        #expect(log.contains("[WebReadTool] Starting fetch for http://127.0.0.1:1/…?…#…"))
+        #expect(log.contains("[WebReadTool] Starting fetch for https://127.0.0.1:1/…?…#…"))
         #expect(log.contains("[WebReadTool] Fetch failed: NSURLErrorDomain code="))
         #expect(!log.contains(Self.marker))
     }

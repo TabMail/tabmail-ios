@@ -166,7 +166,7 @@ struct EmailBannerOpenClearWiringTests {
         let database = try Self.source("TabMail/Services/AppDatabase.swift")
         #expect(Self.count("InboxNotificationObserver(clear: NSEDataBridge.clearNotifications)", in: database) == 1)
         let actions = try Self.source("TabMail/Services/Account/AccountManagerActions.swift")
-        let markRead = try Self.body(of: actions, from: "func markRead(_ messages: [MessageHeader]) async {", to: " func ")
+        let markRead = try Self.body(of: actions, from: "func markRead(", to: " func ")
         #expect(Self.count("NSEDataBridge.clearNotifications(Self.notifiedInboxEmails(messages))", in: markRead) == 1)
     }
 

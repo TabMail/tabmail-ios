@@ -2242,7 +2242,7 @@ actor CalDAVProvider: CalendarProvider {
     ///
     /// 🚨 **R13-U1 — ORIGIN CONTAINMENT. The returned URL's origin is checked, not
     /// assumed.** `CalDAVClient.setAuthHeader` attaches `Authorization: Basic …`
-    /// UNCONDITIONALLY, with no host check and no `URLSession` delegate, so whatever
+    /// UNCONDITIONALLY, with no host check (only an address that is not https is refused), so whatever
     /// origin this function returns is an origin the account's password is sent to.
     /// Two shapes reach here from a string this actor did not mint:
     ///   * an absolute `http(s)://…` — returned VERBATIM by the branch below; and

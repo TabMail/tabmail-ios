@@ -36,6 +36,10 @@ read as the sender's address, or split off as a recipient.
   naming several mailboxes is listed under the first, so `Doe, John <john@example.com>` is `John`.
   Rows stored earlier change on the next full sync, which refreshes from/to/cc/bcc/replyTo.
 - Gmail's stored To/Cc/Bcc/Reply-To stay the raw header text and are read back by the same parser.
+- IMAP rows store the envelope's Reply-To since #2062, in the app and the notification extension
+  (`IMAPFetchMapping.replyToField`). It is none when it names exactly From's addresses (a server repeats
+  From when the email has no Reply-To, RFC 3501 7.4.2) or no address that can be sent to. Rows stored
+  earlier hold none until a listing reads their headers again; there is no repair pass.
 - Whether the Gmail API hands header values decoded is not documented (memory 053); the parser
   reads the value Gmail returns.
 - **Thunderbird parity note** (ADR-IOS-008 makes Thunderbird the reference; TB ADR-033 has

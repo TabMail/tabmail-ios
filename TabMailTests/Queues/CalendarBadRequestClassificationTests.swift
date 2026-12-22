@@ -339,6 +339,8 @@ struct CalendarBadRequestClassificationTests {
             ("CalDAV not found", CalDAVError.notFound, true),
             ("CalDAV opaque 403 policy refusal", CalDAVError.httpError(403, nil), true),
             ("CalDAV 503 (server could not answer)", CalDAVError.httpError(503, nil), false),
+            ("CalDAV server not on https", CalDAVError.unencryptedServer, true),
+            ("CalDAV redirect that was not followed", CalDAVError.httpError(302, nil), false),
             // 412 on an update means our ETag was stale — re-read and retry is
             // exactly the remedy, so terminalizing it would discard a live edit.
             ("CalDAV stale-ETag precondition", CalDAVError.preconditionFailed, false),
@@ -391,7 +393,7 @@ struct CalendarBadRequestClassificationTests {
         // MIS-030: anchor the roster's own cardinality, so a future edit that
         // silently empties or truncates it cannot make every assertion below
         // pass over nothing.
-        #expect(roster.count == 38,"the roster lost or gained entries — re-derive it from the call graph")
+        #expect(roster.count == 40, "the roster lost or gained entries — re-derive it from the call graph")
         for (label, error, terminal) in roster {
             #expect(
                 claimedByATerminalArm(error) == terminal,

@@ -121,8 +121,12 @@ actor CalDAVClient {
         }
     }
 
+    /// The one place a request leaves, so the https check here covers every address: typed, saved, or taken from a
+    /// server's answer. Every request carries the password. A redirect to an address that is not https is not followed:
+    /// its 3xx is the answer (`httpError`), which may be temporary, so a queued change is retried.
     private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
+        guard EncryptedRedirectPolicy.isEncrypted(request.url) else { throw CalDAVError.unencryptedServer }
+        let (data, response) = try await session.data(for: request, delegate: EncryptedRedirectPolicy.shared)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw CalDAVError.httpError(0, nil)
         }
