@@ -131,7 +131,8 @@ devices and apps, and the "tag alphabet" above now means that id alphabet.
   with it (`ChatTurn.isSentToModel`). Every other column keeps NULL for none.
   *Saved chat reasoning (2026-12-21):* `ChatTurn.thinkingContent` is stored the same way, its tokens' entries joined into
   the turn's `privacyValues`, and all of it is sent back with its answer, tokens carried. Reasoning that does not resolve
-  is kept and sent too; only its shown form is dropped. Reasoning stored before this holds real values and is still
+  is kept and sent too; only its shown form is dropped. A carried token cut off at the very end is removed, as in an
+  answer. Reasoning stored before this holds real values and is still
   sent, filtered as new text. A provider's signature is never stored: signed reasoning travels only in a turn's
   `conversation_state`, which goes back as it came.
 

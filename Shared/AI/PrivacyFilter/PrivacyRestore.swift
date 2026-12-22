@@ -71,6 +71,7 @@ struct PrivacyRestore {
 
     /// The stored form alone of a text that is kept whether or not it resolves (a chat's reasoning): each carried
     /// placeholder as written with its entry, and any other token left as the text it is, which a later request hides.
+    /// Only a carried token cut off at the very end is removed, as in an answer.
     func encode(text: String, carried: Carried) throws -> PrivacyEncodedText {
         try fill(trimCutToken(text, carried: carried.placeholders), carried: carried).encoded
     }
