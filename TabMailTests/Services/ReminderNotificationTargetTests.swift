@@ -230,6 +230,28 @@ struct ReminderNotificationTargetTests {
         #expect(ops.isEmpty)
     }
 
+    /// `Reminder.content` is the stored form: it can hold tokens, which only the reminder's own entries decode.
+    @Test("Both notifications show the reminder's text decoded, with its due day and a sound")
+    func notificationsShowTheReadableText() {
+        let reminder = Reminder(
+            type: "reminder", content: "Use [CODE_k3m9q2x7wd]", dueDate: Self.tomorrow(), dueTime: "15:00",
+            source: "message", hash: "text-hash", enabled: true, action: "reply", messageId: nil, uniqueId: nil,
+            subject: "Door code", from: "Sender", instruction: nil, scheduleDays: nil, scheduleDate: nil,
+            scheduleTime: nil, timezone: nil, rawLine: nil,
+            values: PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")]))
+
+        let due = ProactiveNotifyService.dueContent(for: reminder, fallbackLabel: "Upcoming")
+        #expect(due.title == "Reminder")
+        #expect(due.body == "Tomorrow at 15:00: Use 482913")
+        #expect(due.sound != nil)
+
+        let nudge = ProactiveNotifyService.nudgeRequest(for: reminder, header: nil).content
+        #expect(nudge.title == "New email - Sender")
+        #expect(nudge.subtitle == "Door code")
+        #expect(nudge.body == "Tomorrow at 15:00 \u{2014} Use 482913")
+        #expect(nudge.sound != nil)
+    }
+
     @Test("A reminder with no email names none, and its tap goes to the inbox")
     func knowledgeBaseReminderNamesNoEmail() async throws {
         let reminder = Reminder(
