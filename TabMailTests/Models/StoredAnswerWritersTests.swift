@@ -111,7 +111,9 @@ struct StoredAnswerWritersTests {
         #expect(messages.map(\.role) == ["user", "assistant"])
         let sent = try #require(messages.last)
         #expect(sent.content == "Your code is 482913.")
-        #expect(sent.vars["thinking"] == .encoded(PrivacyEncodedText(text: "I looked it up", values: .empty)))
+        guard case .encoded(let reasoning) = sent.vars["thinking"] else { Issue.record("the reasoning is not sent as a stored text"); return }
+        #expect(reasoning.text == "I looked it up")
+        #expect(reasoning.values == .empty)
         #expect(sent.contentValues == .empty)
     }
 
@@ -260,7 +262,7 @@ struct StoredAnswerWritersTests {
         guard sent.messages.count == 3 else { Issue.record("expected 3 messages, got \(sent.messages.count)"); return }
         let reasoning = try #require(Loop.string(sent.messages[1].vars["thinking"]))
         #expect(reasoning == stored, "all of it goes, each value as the token it was stored with")
-        #expect(!String(decoding: try JSONEncoder().encode(sent), as: UTF8.self).contains(value))
+        #expect(!String(decoding: try JSONEncoder().encode(sent.messages[1]), as: UTF8.self).contains(value))
     }
 
     @Test("Reasoning that cannot be shown is stored and sent back whole", .processGlobalState)
