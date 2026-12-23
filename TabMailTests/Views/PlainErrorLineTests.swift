@@ -37,6 +37,7 @@ struct PlainErrorLineTests {
         (SMTPError.messageTooLarge(messageSizeOctets: 30_000_000, maximumMessageSizeOctets: 20_000_000), "too large"),
         (SMTPError.authenticationFailed("535 \(technical)"), "refused the sign-in"),
         (ProviderError.authenticationFailed, "refused the sign-in"),
+        (AuthError.refreshFailed(underlying: "server_error \(technical)"), "couldn't sign in to your mail account"),
         (SMTPError.tlsFailed(technical), "encrypted connection"),
         (ProviderError.networkError(underlying: NSError(domain: technical, code: 400)), "couldn't be sent. Retry"),
         (NSError(domain: technical, code: 7), "couldn't be sent. Retry"),
@@ -48,6 +49,16 @@ struct PlainErrorLineTests {
         let line = AccountManager.failedSendLine(failure.error)
         #expect(line.contains(failure.says), "\(line)")
         #expect(Self.isPlain(line), "\(line)")
+    }
+
+    /// The app wraps every refresh error the same way, an outage of the sign-in service included.
+    @Test("A sign-in that could not be renewed is not called a refusal", arguments: [
+        "tokenExchangeFailed(\"server_error\")", "The request timed out.", "<html>Sign in to this network</html>",
+    ])
+    func failedRefreshClaimsNoRefusal(_ cause: String) {
+        let line = AccountManager.failedSendLine(AuthError.refreshFailed(underlying: cause))
+        #expect(!line.contains("refused"), "\(line)")
+        #expect(line.contains("Settings"), "\(line)")
     }
 
     /// A refusal as SwiftMail reports one: the reply's lines, codes included.

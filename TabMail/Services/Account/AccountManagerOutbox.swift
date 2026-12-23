@@ -880,6 +880,9 @@ extension AccountManager {
             return "The message is too large for your mail server. Move it to Drafts to make it smaller."
         case SMTPError.authenticationFailed:
             return Self.sendSignInRefusedLine
+        case AuthError.refreshFailed:
+            // A refused grant and an outage of the sign-in service both arrive as this: claim no refusal.
+            return "TabMail couldn't sign in to your mail account. Check the account in Settings, then retry."
         case let refusal as SMTPSendError where refusal.response != nil:
             guard let reason = refusal.response.flatMap(serverReason) else {
                 return "Your mail server didn't accept the message. Check the addresses, then retry or move it to Drafts."
