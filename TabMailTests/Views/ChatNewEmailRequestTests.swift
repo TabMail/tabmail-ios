@@ -31,9 +31,9 @@ struct ChatNewEmailRequestTests {
     private final class QueueRecorder {
         var calls: [String] = []
         /// Whether the queue takes the push.
-        var answer = true
+        var answer = AccountManager.DraftQueueing.queued
 
-        func queue(_ draftId: String, _ accountId: String) -> Bool {
+        func queue(_ draftId: String, _ accountId: String) -> AccountManager.DraftQueueing {
             calls.append("\(draftId)|\(accountId)")
             return answer
         }
@@ -223,7 +223,7 @@ struct ChatNewEmailRequestTests {
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
         let account = try FolderEpochTestFixture.makeAccount(id: Self.accountId, provider: .imap, pool: pool)
         let recorder = QueueRecorder()
-        recorder.answer = false
+        recorder.answer = .refused
         let model = ChatNewThreadModel(account: account, request: Self.link, queueDraftSave: { recorder.queue($0, $1) })
         model.words = "Edited words"
         let refused = await model.saveIfNeeded()
@@ -231,7 +231,7 @@ struct ChatNewEmailRequestTests {
         let committedRow = try await pool.read { db in try Draft.fetchOne(db, key: draftId) }
         #expect(refused == .refused(ChatNewDraftSave.notQueuedMessage))
         #expect(committedRow?.body == "Edited words", "control: the edit is saved on the device, its push refused")
-        recorder.answer = true
+        recorder.answer = .queued
         let linkBody = try #require(Self.link.body)
         let back = emptied ? "" : linkBody
         model.words = back

@@ -856,3 +856,18 @@ anyway (its parent no longer resolves), and it still opens from Drafts. The
 parent-key formula moved from `ComposeView` to `ComposeDraftKey.parentKey(of:)`. While another email's
 row sits at the per-email key, each Reply on the new email takes another key of its own; its earlier
 draft reopens from Drafts.
+
+### Save needs a Drafts folder (#1201, 2026-12-23)
+
+An account can have no folder with the Drafts role: its folder list is not loaded yet, the server has
+none, or Drafts was set to None in Folder Roles. The Drafts admission then used the name "Drafts", so
+the draft's entry pointed at a folder the account does not have, and Save closed as if it had worked.
+
+**Decision.** `AccountManager.admitDraftToDrafts` makes up no folder: it throws `NoDraftsFolder` before
+it writes anything. `queueDraftSave` says why it queued nothing (`DraftQueueing`), and compose, a new
+email's chat and the save after an AI edit show `ComposeDraftGuards.noDraftsFolderMessage`; the email
+stays open and its local row stays. Undo Send reopens the compose as after any failed return, and Move
+to Drafts leaves the email in the Outbox. The folder is read as before, in the same write. Trade-off: a
+save in the moments before a new account's folder list arrives is refused, not queued under a guess. A
+queued draft delete and the re-queue after an app update keep the name "Drafts": they save nothing new
+that the user is waiting to see.

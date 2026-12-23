@@ -195,7 +195,7 @@ struct UploadedDraftSingleEntryTests {
         let draftId = "draft-\(UUID().uuidString)"
         let cursor = ComposeGenerationCursor(newEpoch: UUID().uuidString, initialExpectedPredecessor: nil)
         try await write(fixture, draftId: draftId, body: "First version of the plan.", cursor: cursor)
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId) == .queued)
         #expect(try await push(fixture, draftId: draftId, mock: mock) == .completed)
 
         let serverHeaderId = MessageIdentity.headerId(
@@ -352,7 +352,7 @@ struct UploadedDraftSingleEntryTests {
 
         try await write(fixture, draftId: uploaded.draftId, body: edited, cursor: uploaded.cursor)
         #expect(await AccountManager.shared.queueDraftSave(
-            draftId: uploaded.draftId, accountId: fixture.accountId))
+            draftId: uploaded.draftId, accountId: fixture.accountId) == .queued)
         let oldKey = ContentKey(rawValue: uploaded.serverHeaderId)
         let newKey = ContentKey(rawValue: MessageIdentity.headerId(
             accountId: fixture.accountId, folderPath: Self.draftsPath, messageId: kind.replacementServerId))
@@ -405,7 +405,7 @@ struct UploadedDraftSingleEntryTests {
         defer { NotificationCenter.default.removeObserver(token) }
 
         try await write(fixture, draftId: draftId, body: "First version of the plan.", cursor: cursor)
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId) == .queued)
         let admitted = try await allDraftsEntries(fixture).map(\.0)
         try #require(admitted.count == 1, "precondition: the save admitted one entry, got \(admitted.map(\.id))")
         let placeholder = admitted[0]
@@ -429,7 +429,7 @@ struct UploadedDraftSingleEntryTests {
         let first = try #require(storedFirst, "precondition: the upload moved the entry to the server's copy")
 
         try await write(fixture, draftId: draftId, body: "Edited before the replacement upload.", cursor: cursor)
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId) == .queued)
         let storedBeforeReplacement = try await fixture.pool.read { try MessageHeader.fetchOne($0, key: firstId) }
         let beforeReplacement = try #require(storedBeforeReplacement, "precondition: the save kept the copy's entry")
         await mock.setSaveDraftResult(.created(Kind.imap.replacement))
@@ -506,7 +506,7 @@ struct UploadedDraftSingleEntryTests {
         let newEpoch = Self.imapEpoch + 1
         try await write(fixture, draftId: uploaded.draftId, body: edited, cursor: uploaded.cursor)
         #expect(await AccountManager.shared.queueDraftSave(
-            draftId: uploaded.draftId, accountId: fixture.accountId))
+            draftId: uploaded.draftId, accountId: fixture.accountId) == .queued)
         await mock.setSaveDraftResult(.created(.imap(
             folder: Self.draftsPath, uidValidity: newEpoch, uid: 4343)))
         #expect(try await push(fixture, draftId: uploaded.draftId, mock: mock) == .completed)
@@ -549,7 +549,7 @@ struct UploadedDraftSingleEntryTests {
         let edited = "Edited after the reset."
         try await write(fixture, draftId: uploaded.draftId, body: edited, cursor: uploaded.cursor)
         #expect(await AccountManager.shared.queueDraftSave(
-            draftId: uploaded.draftId, accountId: fixture.accountId))
+            draftId: uploaded.draftId, accountId: fixture.accountId) == .queued)
 
         let entries = try await allDraftsEntries(fixture)
         let other = try #require(entries.first { $0.0.id == uploaded.serverHeaderId })
@@ -592,7 +592,7 @@ struct UploadedDraftSingleEntryTests {
         let cursor = ComposeGenerationCursor(
             newEpoch: observed ?? UUID().uuidString, initialExpectedPredecessor: observed)
         try await write(fixture, draftId: draftId, body: edited, cursor: cursor)
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId) == .queued)
 
         let entries = try await allDraftsEntries(fixture)
         #expect(entries.map(\.0.id) == [header.id], "Drafts shows \(entries.map(\.0.id))")
@@ -614,7 +614,7 @@ struct UploadedDraftSingleEntryTests {
             newEpoch: observed ?? UUID().uuidString, initialExpectedPredecessor: observed)
         try await write(fixture, draftId: uploaded.draftId, body: edited, cursor: composeCursor)
         #expect(await AccountManager.shared.queueDraftSave(
-            draftId: uploaded.draftId, accountId: fixture.accountId))
+            draftId: uploaded.draftId, accountId: fixture.accountId) == .queued)
 
         try await expectOneEntryAndUpload(
             fixture, draftId: uploaded.draftId, serverHeaderId: uploaded.serverHeaderId,
