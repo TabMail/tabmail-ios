@@ -2156,6 +2156,9 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      (`ComposeSuggestionPersistTests.useSuggestionFillsTheBody`,
      `cardShowsTheTappedSuggestionNotTheRowsLaterReply`,
      `cardSaveWritesItsOwnDraftAndLeavesTheSavedOneAlone`).
+     **Fixed 2026-12-22 (tabmail-ios#1124):** compose changes one method of its scroll view and no
+     longer its class (`CaretAwareScroll.install`), so the box, Dismiss and Use Suggestion can be
+     read and pressed; the UI test above checks them on every open and taps Use Suggestion.
      The owner ruling that the bubble must never animate in while the compose card slides in is
      still unmet after the revert; it remains open.
    Tests: `ChatSuggestionBubbleTests` (the ghost, its tap opening the card, the in-place rewrite,
