@@ -6,7 +6,7 @@ import Foundation
 import UIKit
 
 /// What the user picked before a compose card opened: the chat's paperclip on a reply
-/// (ADR-IOS-114 decision 10). The card adds it once its draft has loaded, through the same steps
+/// (ADR-IOS-114 decision 10). The card adds it as it opens, through the same steps
 /// as its own Photos, Camera and Files buttons, so a photo still loading holds Send, a photo or file
 /// that cannot be read is reported, and Close counts it as something written.
 enum ComposeAttachmentPick {

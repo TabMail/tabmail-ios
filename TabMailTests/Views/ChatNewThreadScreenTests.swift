@@ -777,6 +777,55 @@ struct ChatNewThreadScreenTests {
         }
     }
 
+    /// #1520: the email greets the people it was asked for, so they stay until its card is up.
+    @Test("While the field's email is being written the header changes nobody; once that ends it opens the sheet again")
+    func headerIsHeldWhileTheEmailIsWritten() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) { try await headerIsHeldWhileTheEmailIsWrittenBody() }
+        }
+    }
+
+    private func headerIsHeldWhileTheEmailIsWrittenBody() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let backend = ChatSuggestionBubbleTests.HeldComposeText()
+        ChatPillState.shared.aiService = backend.service
+        defer {
+            backend.release.signal()
+            ChatPillState.shared.aiService = .shared
+            backend.http.close()
+            AgentToolRouter.shared.resetComposeQueueForTesting()
+        }
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        model.setPeople([ChatThread.Person(address: "maria@example.com", name: "Maria")])
+        let words = "Lunch on Friday?"
+        try await withScreen(model) { screen in
+            #expect(ThreadChatTests.type(words, in: screen.view), "control: the field takes words")
+            try await Self.waitUntil { model.words == words }
+            try await Self.settle()
+            #expect(HostedAccessibility.activate("chatSend", in: screen.view), "control: Send takes a tap")
+            let writing = { HostedAccessibility.identifiers(in: screen.view).contains(ChatFieldMessageBubble.writingId) }
+            try await Self.waitUntil { writing() }
+            #expect(writing(), "control: the email is being written")
+            _ = Self.names(in: screen.view)?.accessibilityActivate()
+            try await Self.settle()
+            #expect(Self.topPresented(screen) == nil, "the header opens nothing meanwhile: \(Self.presentedLabels(screen))")
+            #expect(writing(), "control: still being written")
+
+            // Written: its card opens; closed unsent, the header takes a tap again.
+            backend.release.signal()
+            try await Self.waitUntil { Self.topPresented(screen) != nil }
+            let card = try #require(Self.topPresented(screen), "the card opens")
+            card.presentingViewController?.dismiss(animated: false)
+            try await Self.waitUntil { Self.topPresented(screen) == nil && !ActiveAgentTracker.shared.anyWorking }
+            try await Self.settle()
+            _ = Self.names(in: screen.view)?.accessibilityActivate()
+            try await Self.waitUntil { Self.sheetIsUp(screen) }
+            #expect(Self.sheetIsUp(screen), "the sheet opens again: \(Self.presentedLabels(screen))")
+        }
+    }
+
     @Test("With someone picked, a Send whose compose edit fails opens no card and asks the agent nothing; the words stay in the field and a note says the email couldn't be written")
     func failedSendKeepsTheWords() async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")

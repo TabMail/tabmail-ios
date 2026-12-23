@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import TabMail
 
 /// ios#1902: a sent email is signed as the account it is sent from. An email's AI Suggestion is
@@ -93,13 +95,73 @@ struct SuggestionSendingAccountTests {
             given: given, isReply: true, onlyToChosen: false, sendingAccountId: Self.work, replyAccountId: Self.home,
             freshSuggestion: { Self.stored }) == given,
                 "a writer's words for the card's own account still show")
+        #expect(ComposeDraftGuards.suggestionToShow(
+            given: given, isReply: true, onlyToChosen: false, sendingAccountId: nil, replyAccountId: Self.home,
+            freshSuggestion: { Self.stored }) == nil,
+                "Home is gone: the suggestion signed as Home is not offered to the account the user will pick")
 
         let text = try Self.source("TabMail/Views/Compose/ComposeView.swift")
         #expect(Self.count("onlyToChosen: onlyToChosen, sendingAccountId: selectedAccount?.id, replyAccountId: replyTo?.accountId, freshSuggestion: {", in: text) == 1,
                 "the card opens with its From set first, then decides")
-        let from = try #require(text.range(of: "selectedAccount = resolvedAccount ?? navigationStore.accounts.first"))
+        let from = try #require(text.range(of: "selectedAccount = ComposeDraftGuards.openingAccount( resolved: resolvedAccount, replyAccountId: replyTo?.accountId, accounts: navigationStore.accounts)"))
         let decision = try #require(text.range(of: "sendingAccountId: selectedAccount?.id, replyAccountId: replyTo?.accountId"))
         #expect(from.upperBound < decision.lowerBound, "From is set before the suggestion is decided")
+    }
+
+    /// #1622: a reply never opens on another account than its email's; only a new email takes the first.
+    @Test("A card given no account opens on its email's own account, a new email on the first; with the email's account gone, on none")
+    func openingAccount() {
+        var home = Account(emailAddress: "home@example.com", displayName: "Home", provider: .imap)
+        home.id = Self.home
+        var work = Account(emailAddress: "work@example.com", displayName: "Work", provider: .imap)
+        work.id = Self.work
+        func opens(_ resolved: Account?, reply: String?, _ accounts: [Account]) -> String? {
+            ComposeDraftGuards.openingAccount(resolved: resolved, replyAccountId: reply, accounts: accounts)?.id
+        }
+        #expect(opens(nil, reply: Self.home, [work]) == nil, "the email's account is gone: never Work")
+        #expect(opens(nil, reply: Self.home, [work, home]) == Self.home, "the email's account, not the first")
+        #expect(opens(work, reply: Self.home, [home, work]) == Self.work, "the account given wins")
+        #expect(opens(nil, reply: nil, [work, home]) == Self.work, "a new email: the first")
+        #expect(opens(nil, reply: nil, []) == nil)
+    }
+
+    /// #1904: the answer is signed as the account it was asked from. No test can drive the compose
+    /// card's SwiftUI controls here (`ghostCardRecompute`), so the wiring is pinned.
+    @Test("From cannot change while the AI edits or recomputes")
+    func fromIsHeldWhileTheAIWrites() throws {
+        let url = FixedDateFormatFenceTests.repositoryRoot().appendingPathComponent("TabMail/Views/Compose/ComposeView.swift")
+        let code = String(FixedDateFormatFenceTests.codeOnly(try String(contentsOf: url, encoding: .utf8), keepStrings: true))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(Self.count("fromPickerButton .disabled(aiWorking || isRecomputing)", in: code) == 1)
+        #expect(Self.count("fromPickerButton", in: code) == 2, "declared once, shown once")
+    }
+
+    /// #1904: a From that takes no tap says so by its look.
+    @Test("From is drawn fainter while it takes no tap", arguments: [UIUserInterfaceStyle.light, .dark])
+    func heldFromLooksInactive(_ style: UIUserInterfaceStyle) throws {
+        var home = Account(emailAddress: "home@example.com", displayName: "Home", provider: .imap)
+        home.id = Self.home
+        let free = try Self.strongestInk(of: home, held: false, style)
+        let held = try Self.strongestInk(of: home, held: true, style)
+        #expect(free > 0.8, "control: the address is drawn in full strength, \(free)")
+        #expect(held > 0.05, "control: the address is still drawn, \(held)")
+        #expect(held < free * 0.7, "held \(held), free \(free)")
+    }
+
+    /// How far the strongest pixel of a drawn From is from its background, 0 to 1.
+    private static func strongestInk(of account: Account, held: Bool, _ style: UIUserInterfaceStyle) throws -> CGFloat {
+        let picker = AccountFromPicker(accounts: [account], selection: .constant(account)) { Text(account.emailAddress) }
+            .disabled(held)
+            .environment(\.colorScheme, style == .dark ? .dark : .light)
+        let image = try #require(ImageRenderer(content: picker.padding(8).background(style == .dark ? Color.black : .white)).cgImage)
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height)
+        let context = try #require(CGContext(
+            data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        context.flush()
+        let strongest = try #require(style == .dark ? pixels.max() : pixels.min().map { 255 - $0 })
+        return CGFloat(strongest) / 255
     }
 
     // MARK: - 3. A compose card's From change

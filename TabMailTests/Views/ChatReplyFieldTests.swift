@@ -2121,11 +2121,11 @@ extension ChatReplyFieldTests {
 
     /// Compose's From row moved to the shared picker; the picker's own pick is pinned by the
     /// sheet's hosted test (`ChatRecentPeopleHostedTests.hostedFromPicksTheSender`).
-    @Test("Compose's From row lists compose's accounts in the shared picker and sets compose's own selection, shown only with more than one account")
+    @Test("Compose's From row lists compose's accounts in the shared picker and sets compose's own selection, shown only with more than one account or when the user must pick one")
     func composeFromUsesTheSharedPicker() throws {
         let compose = try Self.source("TabMail/Views/Compose/ComposeView.swift")
         #expect(compose.contains("AccountFromPicker(accounts: navigationStore.accounts, selection: $selectedAccount) {"))
-        #expect(compose.contains("if navigationStore.accounts.count > 1 { HStack(spacing: 4) { Text(\"From:\")"))
+        #expect(compose.contains("if navigationStore.accounts.count > 1 || asksForFrom { HStack(spacing: 4) { Text(\"From:\")"))
         #expect(!compose.contains("showFromPicker"), "compose keeps no popover of its own")
     }
 

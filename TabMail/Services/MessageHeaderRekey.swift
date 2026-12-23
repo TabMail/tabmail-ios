@@ -145,6 +145,11 @@ struct HeaderRekeyRecord: Sendable, Equatable {
     /// the committed row, but optimistic action/dismissal state must not treat
     /// that weaker correlation as mutation authority.
     let carriesProviderAuthority: Bool
+    /// Whether a send's link to its original follows this re-key: the ones the outbox and draft
+    /// rows follow in the same write (a move the server proved, and the listing's re-key by the
+    /// provider's own id), never one matched by Message-ID. An open compose's send follows only
+    /// these (`ComposeDraftGuards.sendOriginal`).
+    let sendsFollow: Bool
     /// The email's stable id before and after this re-key, taken from the two
     /// rows the producer holds. Its saved and open chat follow it
     /// (`ChatStore.followRekeyedEmails`, `ChatPillState.followRekeyedEmails`).
@@ -157,6 +162,7 @@ struct HeaderRekeyRecord: Sendable, Equatable {
         newProviderMessageId: String,
         newObservedUidValidity: Int? = nil,
         carriesProviderAuthority: Bool = true,
+        sendsFollow: Bool? = nil,
         stableIds: StableIds? = nil
     ) {
         self.oldHeaderId = oldHeaderId
@@ -164,6 +170,7 @@ struct HeaderRekeyRecord: Sendable, Equatable {
         self.newProviderMessageId = newProviderMessageId
         self.newObservedUidValidity = newObservedUidValidity
         self.carriesProviderAuthority = carriesProviderAuthority
+        self.sendsFollow = sendsFollow ?? carriesProviderAuthority
         self.stableIds = stableIds
     }
 }
