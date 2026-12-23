@@ -1160,7 +1160,7 @@ struct DynamicIslandChat: View {
                     resumeAgentChat()
                 } else if let failed = session.takeFailedSendForRetry() {
                     // The failed send leaves the chat, then is sent again (matches TB retry).
-                    sendAgentChat(failed.text)
+                    sendAgentChat(failed.text, replacing: failed.turn)
                 }
             } label: {
                 Image(systemName: "arrow.clockwise.circle.fill")
@@ -2777,8 +2777,10 @@ struct DynamicIslandChat: View {
 
     /// A send to the agent, from the open panel (the chat view's closed field writes the email
     /// instead, `composeFromField`). `script`: a guided-tutorial prompt, answered by
-    /// `TutorialChatScript` on the device instead of the AI.
-    func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil) {
+    /// `TutorialChatScript` on the device instead of the AI. `replacing`: the failed send this one
+    /// retries, already taken out of the chat. Only a chat's first turn holds its email and its
+    /// reminders, so the new turn takes them over.
+    func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil, replacing failed: ChatTurn? = nil) {
         // If on the "new session" page in multi-session mode, start a fresh session
         if hasSessionHistory, activeSessionIndex < loadedSessions.count,
            loadedSessions[activeSessionIndex].id == "__new__" {
@@ -2845,7 +2847,7 @@ struct DynamicIslandChat: View {
         // Snapshot reminders on first message for this session — freezes them for this session page.
         // After this, the session page shows the snapshot; Buffer 1 is free for the __new__ page.
         // Also encode for persistence so past sessions show their reminders after restart.
-        var remindersSnapshotJSON: String?
+        var remindersSnapshotJSON = failed?.remindersSnapshot
         if isInboxChat, let sid = currentSessionId,
            sessionReminderSnapshots[sid] == nil {
             sessionReminderSnapshots[sid] = activeReminders
@@ -2864,7 +2866,7 @@ struct DynamicIslandChat: View {
 
         // Snapshot email context on first message for message-detail sessions.
         // Persists which email was being discussed so past sessions show context.
-        var emailContextJSON: String?
+        var emailContextJSON = failed?.emailContextJSON
         if let msg = message, let sid = currentSessionId,
            sessionEmailContexts[sid] == nil {
             let ctx = EmailContextSnapshot(messageHeaderId: msg.id, subject: msg.subject, from: msg.from)
@@ -3090,7 +3092,7 @@ struct DynamicIslandChat: View {
                 } else {
                     // Connection/server error — enable retry
                     BackgroundSyncLogger.logChatError("Chat error: \(error.localizedDescription)", userMessage: text)
-                    lastFailedSend = .init(text: text)
+                    lastFailedSend = .init(text: text, turn: userTurn)
                     chatMessages.append(ChatMessage(
                         role: .agent,
                         content: "Couldn't connect. (\(error.localizedDescription))",
