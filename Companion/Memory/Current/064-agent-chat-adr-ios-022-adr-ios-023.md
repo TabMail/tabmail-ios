@@ -13,6 +13,14 @@ Added after the line beginning "- **Factory reset**: `DELETE FROM chatTurn` incl
 
 - **Per-thread chat (2026-11-16)**: an email's chat is stored and read per thread, not per email; see [Topic 152](152-an-emails-tabmail-chat-is-its-threads.md) and ADR-IOS-114 decision 14.
 
+**Amendment 2026-12-22, chat links (`ChatIdTranslator`, #941, #1894, #1900, #969, #1881).** A link in a chat opens its own email or does nothing.
+- **Load:** a failed read of `chatIdMapping` leaves the translator unloaded. A new link then gets number 0 (`Config.unresolvableNumericId`), which opens nothing, and no row is written; the next use reads again. Never number from 1 while the stored numbers are unknown.
+- **Load before a turn is saved** (`loadBeforeSavingTurn`): saving can evict the oldest turns, and their references are subtracted from counts the load must have taken first.
+- **A folder gone from the server** (`SyncEngine.removeVanishedFolders`): its links go first, then its folder row, in two writes; `purgeVanishedFolders` drops the links made meanwhile. Never delete the folder row first: a stop between the two would leave links that a new folder at the same path, which numbers its mail afresh, points at another email.
+- **Greyed out:** `isRetiredPill` is true for a number with no mapping too, not only for a retired one.
+- **Tool output:** an ID field counts only at the start of a line or after a tab; the same words inside a line are an email's own text.
+- **Resuming an email's chat** never moves its old links onto an email found only by Message-ID.
+
 Added to "**KB Refinement**":
 
 - **The turns stay apart (2026-12-23)**: the backend and the model tell the turns apart by the `[USER]:` / `[AGENT]:` in front of each. Inside a turn's text such a mark is sent with round brackets (`chatTurn`, on the finished text); the stored and the shown chat keep theirs. TB has the same rule (`CHAT_MARK` in `knowledgebase.js`), and both apps' tests share one table of spellings.

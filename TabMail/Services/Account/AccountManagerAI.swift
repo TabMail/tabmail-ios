@@ -494,7 +494,8 @@ extension AccountManager {
                     msg.summaryBlurb = MessageHeader.noContentSummary
                     // A local summary has no text message; an earlier one goes with its summary.
                     msg.summaryTextMessage = nil
-                    msg.setActionTag(.delete)
+                    // Delete only fills an empty tag, as an AI answer does.
+                    if msg.actionTag == nil { msg.setActionTag(.delete) }
                     try msg.save(db)
                 }
             }) ?? .dropped
@@ -675,7 +676,9 @@ extension AccountManager {
                                 msg.summaryTextMessage = summary.textMessage
 
                                 var cacheActionTag: ActionTag?
-                                if let action, !hasExistingAction {
+                                // An AI answer only fills an empty tag: one set during the model
+                                // call (the user's, a notification's) stays, here and in the cache.
+                                if let action, !hasExistingAction, msg.actionTag == nil {
                                     let effectiveAction = (action == .reply && msg.isReplied) ? ActionTag.none : action
                                     msg.setActionTag(effectiveAction)
                                     cacheActionTag = action
@@ -776,6 +779,11 @@ extension AccountManager {
                                 try? await dbPool.write { db in
                                     var effective = action
                                     let outcome = try AccountManager.aiGuardedHeaderWrite(db, target: target) { msg, db in
+                                        // Only an empty tag is filled, as in the combined write above.
+                                        if let kept = msg.actionTag {
+                                            effective = kept
+                                            return
+                                        }
                                         let resolved = (action == .reply && msg.isReplied) ? ActionTag.none : action
                                         effective = resolved
                                         msg.setActionTag(resolved)
@@ -870,10 +878,12 @@ extension AccountManager {
 
     /// Apply a manual tag override from the user (long-press context menu).
     /// Matches TB addon's "Tag as Reply/None/Archive/Delete" flow:
-    /// 1. Update GRDB state (optimistic UI)
-    /// 2. Write tag to IMAP/Gmail
-    /// 3. Update persistent AI cache
-    /// 4. Fire-and-forget: auto-update user_action.md via LLM patch
+    /// 1. Update GRDB state (optimistic UI) and the persistent AI cache, in one transaction
+    /// 2. Fire-and-forget: auto-update user_action.md via LLM patch
+    ///
+    /// An empty tag means "not tagged yet", and only an empty tag is ever filled by an AI or a
+    /// notification's answer. The user's choice is never empty (every menu offers Reply, None,
+    /// Archive and Delete, and None is a stored value), so it stays without any marker.
     func applyManualTag(_ message: MessageHeader, tag: ActionTag?) async {
         // Block self-sent tagging (matches TB's isInternalSender check)
         guard let account = try? await dbPool.read({ db in try Account.fetchOne(db, key: message.accountId) }) else {
@@ -918,6 +928,15 @@ extension AccountManager {
         do {
             allowed = try await dbPool.write { db -> Bool in
                 guard !FolderResetGeneration.refuses(folderId: folderId) else { return false }
+                // The cache holds the choice from the same moment the row does: a move into the
+                // Inbox, an Undo and a rebuilt row all take the tag from it.
+                try MessageAICache.writeThrough(
+                    accountId: accountId,
+                    folderPath: folderPath,
+                    rfc822MessageId: rfc822MessageId,
+                    actionTag: tag,
+                    db: db
+                )
                 guard var msg = try MessageHeader.fetchOne(db, key: message.id) else { return true }
                 msg.setActionTag(tag)
                 try msg.save(db)
@@ -935,36 +954,26 @@ extension AccountManager {
 
         Task { @MainActor in NotificationCenter.default.post(name: .inboxDataDidChange, object: nil) }
 
-        // Steps 3-4 run asynchronously
+        // Step 2 runs asynchronously
         Task {
-            // Step 3: Update persistent AI cache
-            try? await dbPool.write { db in
-                try MessageAICache.writeThrough(
-                    accountId: accountId,
-                    folderPath: folderPath,
-                    rfc822MessageId: rfc822MessageId,
-                    actionTag: tag,
-                    db: db
-                )
-            }
             BackgroundSyncLogger.logDebug("[ManualTag] Applied \(tag?.displayName ?? "remove") to \(messageId)")
 
-            // Step 4: Enqueue auto-update user_action.md for durable retry via BackfillAIQueue.
+            // Step 2: Enqueue auto-update user_action.md for durable retry via BackfillAIQueue.
             // Previously a fire-and-forget LLM call — now persisted to GRDB first so it
             // survives app kill / suspend / network drop. The queue drains on BGProcessing
             // and foreground. `currentUserActionMd` is read live at drain time.
             // A demo sample's re-tag is dropped inside `enqueueActionRefine`
             // (ADR-IOS-038): it must never teach the real action prompt.
             if tag != nil, originalAction != userManualTag {
-                BackgroundSyncLogger.logDebug("[ManualTag] Step 4: enqueuing actionRefine original=\(originalAction) userTag=\(userManualTag)")
+                BackgroundSyncLogger.logDebug("[ManualTag] Step 2: enqueuing actionRefine original=\(originalAction) userTag=\(userManualTag)")
                 let snapshot = ActionRefineSnapshot(
                     tagged: message, space: account.provider.contentKeySpace,
                     originalAction: originalAction, userManualTag: userManualTag
                 )
                 await BackfillAIQueue.shared.enqueueActionRefine(snapshot)
-                BackgroundSyncLogger.logDebug("[ManualTag] Step 4: actionRefine enqueued")
+                BackgroundSyncLogger.logDebug("[ManualTag] Step 2: actionRefine enqueued")
             } else {
-                BackgroundSyncLogger.logDebug("[ManualTag] Step 4: skipped actionRefine — tag=\(tag?.rawValue ?? "nil") original=\(originalAction) userTag=\(userManualTag)")
+                BackgroundSyncLogger.logDebug("[ManualTag] Step 2: skipped actionRefine — tag=\(tag?.rawValue ?? "nil") original=\(originalAction) userTag=\(userManualTag)")
             }
         }
     }

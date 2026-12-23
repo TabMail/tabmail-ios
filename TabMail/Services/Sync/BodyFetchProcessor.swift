@@ -667,8 +667,8 @@ enum BodyFetchProcessor {
                                     emptyFetchCount = emptyFetchCount + 1,
                                     summaryBlurb = ?,
                                     summaryTextMessage = NULL,
-                                    actionTag = ?,
-                                    tagSortOrder = ?,
+                                    actionTag = COALESCE(actionTag, ?),
+                                    tagSortOrder = CASE WHEN actionTag IS NULL THEN ? ELSE tagSortOrder END,
                                     embeddingComplete = 1
                                 WHERE id = ?
                             """,

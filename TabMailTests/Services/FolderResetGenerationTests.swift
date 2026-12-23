@@ -520,7 +520,7 @@ struct FolderResetGenerationTests {
     A tag intent stamped before the folder's reset never tags the email re-seated at its id; \
     stamped after it, the replacement is tagged
     The same holds when the tag's own write fails once before it runs: no cache or teaching \
-    work is attributed to the replacement
+    work is attributed to the replacement, and a tag the row did not get is not cached either
     """, arguments: [true, false], [false, true])
     func queuedTagAcrossAResetNeverTagsTheReplacement(stampedBeforeReset: Bool, tagWriteFails: Bool) async throws {
         let failure = tagWriteFails ? OneShotWriteFailure() : nil
@@ -544,7 +544,8 @@ struct FolderResetGenerationTests {
         }
         for _ in 0..<200 {
             let effects = try await sideEffects()
-            if effects.cache > 0 && effects.refine > 0 { break }
+            // The cache entry is written with the row, before the teaching step's own task.
+            if effects.refine > 0 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         let after = try #require(try await row(env))
@@ -554,11 +555,10 @@ struct FolderResetGenerationTests {
             #expect(effects.cache == 0 && effects.refine == 0,
                     "a tag taken before the reset was cached or taught for the replacement: \(effects)")
         } else {
-            if !tagWriteFails {
-                #expect(after.actionTag == .reply, "control: a tag taken after the reset was refused")
-            }
-            #expect(effects.cache > 0 && effects.refine > 0,
-                    "control: the cache or teaching step never ran, so the refused arm's zero proves nothing: \(effects)")
+            #expect(after.actionTag == (tagWriteFails ? nil : .reply), "control: a tag taken after the reset was refused")
+            #expect(effects.cache == (tagWriteFails ? 0 : 1), "the row and the cache take the tag together or not at all")
+            #expect(effects.refine > 0,
+                    "control: the teaching step never ran, so the refused arm's zero proves nothing: \(effects)")
         }
         await finish(env)
     }

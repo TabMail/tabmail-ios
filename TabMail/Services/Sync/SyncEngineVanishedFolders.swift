@@ -9,7 +9,8 @@ import GRDB
 struct FolderListApplied: Sendable {
     /// The paths whose fetch the full sync may skip (MODSEQ-unchanged).
     var skippable: Set<String>
-    /// The folders the list no longer holds, whose rows it deleted.
+    /// The folders the list no longer holds. The caller removes their rows
+    /// (`removeVanishedFolders`) and, after its pass's reads, their mail.
     var vanished: [VanishedFolder]
 }
 
@@ -23,8 +24,40 @@ struct VanishedFolder: Sendable, Equatable {
 
 extension SyncEngine {
 
+    /// Removes the rows of folders a complete folder list dropped, the chat's links into them
+    /// first. A folder made again at the same path numbers its mail afresh, and an old link
+    /// would then open another email (#941). A stop between the two steps leaves a folder row
+    /// with no links, which the next complete list removes; the other order would leave links
+    /// nothing drops. Both callers run it straight after `applyFolderList`'s write; with no
+    /// folder dropped it does nothing.
+    func removeVanishedFolders(_ folders: [VanishedFolder], accountId: String) async throws {
+        guard !folders.isEmpty else { return }
+        await dropChatLinks(into: folders, accountId: accountId)
+        try await dbPool.write { db in try Self.deleteFolderRows(folders, accountId: accountId, db: db) }
+    }
+
+    private func dropChatLinks(into folders: [VanishedFolder], accountId: String) async {
+        for folder in folders {
+            await ChatIdTranslator.shared.purgeMappingsForFolder(accountId: accountId, folderPath: folder.path)
+        }
+    }
+
+    /// Deletes the folder rows. Their headers stay (`messageHeader` has no foreign key to
+    /// `folder`) until `purgeVanishedFolders`.
+    nonisolated static func deleteFolderRows(_ folders: [VanishedFolder], accountId: String, db: Database) throws {
+        for folder in folders {
+            try Folder.deleteOne(db, key: folder.id)
+            // A re-created path numbers its mail afresh, so a different email can
+            // take either end of an address link into or out of this folder, the
+            // same reason a UIDVALIDITY reset forgets them (#1139, #1513). A
+            // rolled-back write leaves them forgotten, which only drops a
+            // short-lived bridge.
+            MessageHeaderRekey.forgetAddressHandoffs(accountId: accountId, folderPath: folder.path)
+        }
+    }
+
     /// Purges the mail of folders a complete folder list dropped (#1067). Their
-    /// folder rows are already deleted (`applyFolderList`), and `messageHeader`
+    /// folder rows are already deleted (`removeVanishedFolders`), and `messageHeader`
     /// has no foreign key to `folder`, so without this their rows would stay:
     /// out of every folder view, but still found by search.
     ///
@@ -81,5 +114,8 @@ extension SyncEngine {
                 BackgroundSyncLogger.logDebug("[VanishedFolder] \(folder.role) folder: purge failed, its rows stay: \(error)")
             }
         }
+        // Again, now that the mail is gone: until here a search could still find it, and a
+        // chat could make a new link to it.
+        await dropChatLinks(into: folders, accountId: accountId)
     }
 }
