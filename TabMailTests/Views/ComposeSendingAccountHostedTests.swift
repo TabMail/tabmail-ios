@@ -65,6 +65,93 @@ struct ComposeSendingAccountHostedTests {
         }
     }
 
+    /// #1622: with the email's account gone, the card opened on the first account left and sent from it.
+    @Test("A reply or forward of an email whose account is gone opens on no account, says so and lets the user choose, also with one account left",
+          arguments: [false, true], [1, 2])
+    func goneAccountIsNeverReplaced(isForward: Bool, accountsLeft: Int) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await goneAccountIsNeverReplacedBody(isForward: isForward, accountsLeft: accountsLeft) }
+    }
+
+    private func goneAccountIsNeverReplacedBody(isForward: Bool, accountsLeft: Int) async throws {
+        try await withInstalledPool { pool in
+            let left = (0..<accountsLeft).map { index in
+                var row = Account(emailAddress: "left\(index)@example.com", displayName: "Left", provider: .gmail)
+                row.id = "acc-send-left\(index)"
+                return row
+            }
+            try await pool.write { db in for row in left { try row.insert(db) } }
+            let navigationStore = NavigationStore()
+            navigationStore.accounts = left
+            let compose = ComposeView(replyTo: try Self.homeEmail(), isForward: isForward)
+            let window = try Self.host(compose.environment(navigationStore))
+            defer { Self.takeDown(window) }
+            let alert = { window.rootViewController?.presentedViewController as? UIAlertController }
+            _ = await Self.waitUntil { alert() != nil }
+            #expect(alert()?.message?.contains("Choose the account to send from") == true,
+                    "the card says so: \(String(describing: alert()?.message))")
+            alert()?.dismiss(animated: false)
+            let shows = { (text: String) in HostedAccessibility.labels(in: window).contains { $0.contains(text) } }
+            _ = await Self.waitUntil { shows("Choose an account") }
+            #expect(shows("Choose an account"), "From asks: \(HostedAccessibility.labels(in: window).prefix(16))")
+            #expect(!left.contains { shows($0.emailAddress) }, "and names no account left")
+        }
+    }
+
+    /// #1240: the card's draft key is new, so there is no draft to read; a read that failed lost the pick.
+    @Test("A card opened with a photo keeps it when the draft table cannot be read")
+    func pickSurvivesAnUnreadableDraft() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await pickSurvivesAnUnreadableDraftBody() }
+    }
+
+    private func pickSurvivesAnUnreadableDraftBody() async throws {
+        try await withInstalledPool { pool in
+            var home = Account(emailAddress: Self.home.email, displayName: "Home", provider: .gmail)
+            home.id = Self.home.id
+            let row = home
+            try await pool.write { db in
+                try row.insert(db)
+                try db.execute(sql: "ALTER TABLE draft RENAME TO draftUnreadable")
+            }
+            await #expect(throws: (any Error).self, "control: a draft read fails") {
+                _ = try await pool.read { try Draft.fetchOne($0, key: "any") }
+            }
+            let navigationStore = NavigationStore()
+            navigationStore.accounts = [home]
+            let email = try Self.homeEmail()
+            let photo = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
+                UIColor.red.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+            }
+            let compose = ComposeView(
+                replyTo: email, attachmentPick: .camera(photo),
+                prefillDraftId: Draft.separateReplyKey(replyTo: "\(email.accountId):\(email.stableId)"))
+            let window = try Self.host(compose.environment(navigationStore))
+            defer { Self.takeDown(window) }
+            let shows = { HostedAccessibility.labels(in: window).contains { $0.contains("photo_1.jpg") } }
+            _ = await Self.waitUntil { shows() }
+            #expect(shows(), "the photo is attached: \(HostedAccessibility.labels(in: window).prefix(30))")
+            #expect(window.rootViewController?.presentedViewController == nil, "and nothing failed")
+        }
+    }
+
+    /// An email of Home's, built in a scratch database: the compose reads only its value.
+    private static func homeEmail() throws -> MessageHeader {
+        let scratch = try TestDatabase.make()
+        try TestDatabase.insertAccount(scratch, id: home.id, email: home.email)
+        try TestDatabase.insertFolder(scratch, accountId: home.id)
+        return try TestDatabase.insertMessageHeader(
+            scratch, messageId: "send-home", subject: "Offsite", from: "sam@example.com", fromAddress: "sam@example.com",
+            to: home.email, folderId: "\(home.id):INBOX", accountId: home.id)
+    }
+
+    private static func takeDown(_ window: UIWindow) {
+        window.rootViewController?.dismiss(animated: false)
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
     private func withInstalledPool(_ body: (DatabasePool) async throws -> Void) async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("compose-sending-account-\(UUID().uuidString)")

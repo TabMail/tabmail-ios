@@ -1092,6 +1092,23 @@ enum ComposeDraftGuards {
         return email
     }
 
+    /// The email a send names as its original, after the re-keys posted while the card is open that
+    /// a send's link follows (`HeaderRekeyRecord.sendsFollow`): the ones a queued send and a saved
+    /// draft follow in the database. Past any other re-key it stays where it is, so the send marks no
+    /// email that only a Message-ID match names (#1577).
+    static func sendOriginal(_ email: MessageHeader, rekeys: [HeaderRekeyRecord]) -> MessageHeader {
+        following(email, rekeys: rekeys.filter(\.sendsFollow))
+    }
+
+    /// The account a card opens on when it was given none and picked none. A new email: the first
+    /// account. A reply or forward (`replyAccountId`): only the account of the email it answers, never
+    /// another one; nil when that account is gone, and the user chooses (#1622).
+    static func openingAccount(resolved: Account?, replyAccountId: String?, accounts: [Account]) -> Account? {
+        if let resolved { return resolved }
+        guard let replyAccountId else { return accounts.first }
+        return accounts.first { $0.id == replyAccountId }
+    }
+
     /// ⚑ NO REFERENCE — INVENTED **shape**; the BEHAVIOUR is a PORT of
     /// `v2final:ComposeView.saveDraftAndDismiss`'s post-commit `switch saveResult`
     /// (F0d), which consumed `v2final:DraftStore.SaveResult.applied(previousDir:)`.
@@ -1229,6 +1246,9 @@ struct ComposeView: View {
     @State private var quotedAttribution: String?
     @State private var quotedHTML: String?
     @State private var selectedAccount: Account?
+    /// The replied email's account is gone, so nothing is in From until the user picks: the From row
+    /// shows even with one account left (#1622).
+    @State private var asksForFrom = false
     @State private var currentSignature = ""
     @State private var attachments: [DraftAttachment] = []
     @State private var photoPickerItems: [PhotosPickerItem] = []
@@ -1367,8 +1387,8 @@ struct ComposeView: View {
     /// (PendingSendService.undo) to restore attachments the user had when
     /// they tapped Send.
     var prefillAttachments: [DraftAttachment]?
-    /// Picked before the card opened (the chat's paperclip): added once the draft has loaded,
-    /// after the fields' starting state is recorded, so Close asks before losing it.
+    /// Picked before the card opened (the chat's paperclip), on a card with a draft key of its own:
+    /// added after the fields' starting state is recorded, so Close asks before losing it.
     var attachmentPick: ComposeAttachmentPick?
     /// When true, the initial-state snapshot is taken BEFORE prefill values
     /// are applied, so any prefilled content counts as "unsaved changes" in
@@ -1536,6 +1556,11 @@ struct ComposeView: View {
         "There's no account available to save this draft to. "
         + "Your text is still here — add an account, or copy it out before closing."
 
+    /// Shown as a reply or forward opens when the account of the email it answers is gone (#1622).
+    private static let replyAccountGoneMessage =
+        "The account that received this email is no longer in TabMail. "
+        + "Choose the account to send from."
+
     // MARK: - Recipient cap
     /// Total recipients across To + Cc + Bcc. Tokens only; pending input text
     /// is NOT counted (still unresolved).
@@ -1619,13 +1644,16 @@ struct ComposeView: View {
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            // From field (only when multiple accounts)
-                            if navigationStore.accounts.count > 1 {
+                            // From field (only when multiple accounts, or when the user must pick one)
+                            if navigationStore.accounts.count > 1 || asksForFrom {
                                 HStack(spacing: 4) {
                                     Text("From:")
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
+                                    // No From change while the AI writes: its answer is for the account
+                                    // it was asked from, and would land signed as that one (#1904).
                                     fromPickerButton
+                                        .disabled(aiWorking || isRecomputing)
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
@@ -1917,13 +1945,13 @@ struct ComposeView: View {
                         composeContext: buildComposeEditContext(related: aiReplyEmail, relatedBodyText: nil),
                         composeEditContext: { await composeEditContextForRequest() },
                         draftId: draftId,
-                        draftReplyToId: replyTo?.id,
+                        draftReplyToId: draftOriginal?.id,
                         draftIsReplyAll: isReplyAll,
                         // T5.8 — the reply target's ADDRESS travels with its PK, from
                         // the SAME header, so a Draft row first created by the agent's
                         // auto-save is stamped exactly like one created by Save/Send.
-                        draftReplyToProviderMessageId: replyTo?.messageId,
-                        draftReplyToUidValidity: replyTo?.observedUidValidity,
+                        draftReplyToProviderMessageId: draftOriginal?.messageId,
+                        draftReplyToUidValidity: draftOriginal?.observedUidValidity,
                         composeGenerationCursor: admissionCursor,
                         composeAgentSendFence: agentSendFence,
                         composeAttachments: $attachments,
@@ -2489,17 +2517,24 @@ struct ComposeView: View {
     ///
     /// The email's row as it is now: a re-key posted while the card is open (a provider move's
     /// finish, the sync's UID repair after a renumbering) moves the AI with the email to its new row
-    /// (`aiReplyEmailRekeys`), as every other holder of a shown email follows it. The Send keeps the
-    /// row it resolved; this is the same email, at its new address. Each read and write still checks
-    /// the row it names is that email (`AIWriteTarget.stillHolds`), so an email that took the old
+    /// (`aiReplyEmailRekeys`), as every other holder of a shown email follows it. The Send follows only
+    /// the re-keys a send's link follows (`ComposeDraftGuards.sendOriginal`); this is the same email.
+    /// Each read and write still checks the row it names is that email (`AIWriteTarget.stillHolds`), so an email that took the old
     /// number is never read or written.
     private var aiReplyEmail: MessageHeader? {
         guard case .send(let email?) = sendReplyTarget else { return nil }
         return ComposeDraftGuards.following(email, rekeys: aiReplyEmailRekeys)
     }
 
+    /// The email this compose was opened to reply to or forward, as its draft and its send store it:
+    /// at its row now, when a send's link follows the move (`ComposeDraftGuards.sendOriginal`).
+    private var draftOriginal: MessageHeader? {
+        replyTo.map { ComposeDraftGuards.sendOriginal($0, rekeys: aiReplyEmailRekeys) }
+    }
+
     /// A posted pointer move (`.mailPointersMoved`) that re-keys the AI email's row is kept, so
-    /// `aiReplyEmail` follows it. Moves of other rows are ignored.
+    /// `aiReplyEmail`, and the Send's original (`draftOriginal`), follow it. Moves of other rows are
+    /// ignored.
     private func followAIReplyEmail(_ notification: Notification) {
         guard let moves = MailPointerMoves.posted(in: notification), let email = aiReplyEmail,
               let record = moves.row(movedFrom: email.id) else { return }
@@ -2831,7 +2866,7 @@ struct ComposeView: View {
     private var fromPickerButton: some View {
         AccountFromPicker(accounts: navigationStore.accounts, selection: $selectedAccount) {
             HStack {
-                Text(selectedAccount?.emailAddress ?? "")
+                Text(selectedAccount?.emailAddress ?? (asksForFrom ? "Choose an account" : ""))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
@@ -2913,6 +2948,14 @@ struct ComposeView: View {
         // Every exit below has bound the row or failed closed (`draftReadState`).
         defer { isHydratingPreparedDraft = false }
         defer { isLoadingSavedDraft = false }
+
+        // A card opened with a pick has a draft key of its own (`Draft.separateReplyKey`), so no row
+        // can be there: nothing is read, and no failed read can lose the pick (#1240).
+        if attachmentPick != nil {
+            prepopulate()
+            addAttachmentPick()
+            return
+        }
 
         // Try loading persisted draft
         BackgroundSyncLogger.logDebug("[ComposeView] loadDraftOrPrepopulate: draftId=\(draftId) prefillDraftId=\(prefillDraftId ?? "nil")")
@@ -3155,7 +3198,6 @@ struct ComposeView: View {
 
             BackgroundSyncLogger.logDebug("[ComposeView] Loaded draft: id=\(draftId) subjectLen=\(subject.count)")
             snapshotInitialState()
-            addAttachmentPick()
             return
         }
 
@@ -3167,7 +3209,6 @@ struct ComposeView: View {
         }
         BackgroundSyncLogger.logDebug("[ComposeView] No draft found for draftId=\(draftId), falling back to prepopulate")
         prepopulate()
-        addAttachmentPick()
     }
 
     /// Record the fields as loaded or prefilled, for Close to compare against
@@ -3396,6 +3437,7 @@ struct ComposeView: View {
         let (capTo, capCc, capBcc) = recipients.stored
         let capSubject = subject
         let capBody = messageBody
+        let original = draftOriginal
 
         // The write itself, in compose's order (fail-closed read, staging, the save
         // through this compose's generation, cleanup after commit), is
@@ -3405,7 +3447,7 @@ struct ComposeView: View {
             fields: { _ in
                 ComposeDraftSave.Fields(
                     to: capTo, cc: capCc, bcc: capBcc,
-                    subject: capSubject, body: capBody, replyTo: replyTo,
+                    subject: capSubject, body: capBody, replyTo: original,
                     isForward: isForward, isReplyAll: isReplyAll)
             },
             admit: { draft in try await saveThroughGeneration(draft) })
@@ -3493,7 +3535,12 @@ struct ComposeView: View {
     private func prepopulate() {
         // Set initial From account
         if selectedAccount == nil {
-            selectedAccount = resolvedAccount ?? navigationStore.accounts.first
+            selectedAccount = ComposeDraftGuards.openingAccount(
+                resolved: resolvedAccount, replyAccountId: replyTo?.accountId, accounts: navigationStore.accounts)
+            if selectedAccount == nil, replyTo != nil {
+                asksForFrom = true
+                sendError = Self.replyAccountGoneMessage
+            }
         }
 
         // Apply prefill overrides (from agent tools)
@@ -3794,8 +3841,8 @@ struct ComposeView: View {
     }
 
     /// What was picked before the card opened (`attachmentPick`), added as the card's own
-    /// Photos, Camera or Files button adds it. Called once, after the draft loaded and the
-    /// fields' starting state was recorded.
+    /// Photos, Camera or Files button adds it. Called once, after the fields' starting state was
+    /// recorded, so Close asks before losing it.
     private func addAttachmentPick() {
         guard let attachmentPick else { return }
         if DebugModeManager.isLoggingEnabled() {
@@ -3933,7 +3980,7 @@ struct ComposeView: View {
             sendError = Self.unresolvedReplyTargetMessage
             return
         case .send(let header):
-            sendTarget = header
+            sendTarget = header.map { ComposeDraftGuards.sendOriginal($0, rekeys: aiReplyEmailRekeys) }
         }
         guard let account = resolvedAccount else {
             sendError = "No account available to send from."
@@ -4003,6 +4050,7 @@ struct ComposeView: View {
             attachments: settledAttachments,
             threadId: threadHeaders.threadId
         )
+        let original = draftOriginal
         let snapshot = AuthoredSendSnapshot(
             account: account,
             draftId: draftId,
@@ -4013,9 +4061,9 @@ struct ComposeView: View {
             subject: subject,
             authoredBody: messageBody,
             attachments: settledAttachments,
-            replyToHeaderId: replyTo?.id,
-            replyToProviderMessageId: replyTo?.messageId,
-            replyToUidValidity: replyTo?.observedUidValidity,
+            replyToHeaderId: original?.id,
+            replyToProviderMessageId: original?.messageId,
+            replyToUidValidity: original?.observedUidValidity,
             resolvedReplyTarget: sendTarget,
             isForward: isForward,
             isReplyAll: isReplyAll,

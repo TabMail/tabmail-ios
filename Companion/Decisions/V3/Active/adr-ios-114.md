@@ -1244,7 +1244,8 @@ same AI result, kept as long as the email itself is shown.
    written for everyone), on the user's turn and while the agent writes; every ready-reply card (the
    ghost's tap and the paperclip's) passes `ComposeView.offersStoredSuggestion` false, so it never
    reads the email's stored suggestion itself. Each card saves to a draft of its own (`Draft.separateReplyKey`), so it opens and
-   overwrites no other reply draft. The card adds the pick once its draft has loaded, after the
+   overwrites no other reply draft. That key is new with each card, so the card reads no draft (a
+   failed read lost the pick until 2026-12-23, #1240). It adds the pick as it opens, after the
    fields' starting state is recorded (`ComposeView.attachmentPick`, `addAttachmentPick`), through its
    own Photos, Camera and Files steps: a photo still loading holds Send (ADR-IOS-074), a photo or
    file that cannot be read is reported, and Close asks before losing the pick. The library's
@@ -3109,6 +3110,14 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      account list is the app's accounts as the sheet opens. With no pick, a new email the agent writes in a
      thread's chat is bound to the newest email's account, what From shows. Before ios#1890 it was the account
      of the email the chat opened on; the two differ only in a merged thread spanning accounts.
+   - *Held while the email is written (2026-12-23, #1520, #1904).* From the field's Send in a new email's
+     chat until its card opens or the send ends, the header opens no sheet, so neither the people nor From
+     change under the email being written. In a compose card, From takes no tap while the AI edits or
+     recomputes. The answer is for the people and the account it was asked with.
+   - *The email's account is gone (2026-12-23, #1622).* A reply or forward given no account opens only on
+     its email's own account (`ComposeDraftGuards.openingAccount`), never on the first of the others. With
+     that account removed the card says so and its From asks, also with one account left; Send and Save
+     refuse until the user picks. A new email with no account given still opens on the first.
    - *The draft.* A draft is pushed to the account its row is saved under (`ComposeDraftSave.Outcome.committed`
      names it), so a From change after the first save keeps the saved draft's account, as compose does.
      Reopening it shows the account it was saved under.

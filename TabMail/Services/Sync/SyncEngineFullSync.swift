@@ -1231,7 +1231,7 @@ extension SyncEngine {
                 oldHeaderId: oldId, newHeaderId: canonicalId,
                 newProviderMessageId: migrated.messageId,
                 newObservedUidValidity: migrated.observedUidValidity,
-                carriesProviderAuthority: false,
+                carriesProviderAuthority: false, sendsFollow: true,
                 stableIds: StableIds(from: survivor, to: migrated))
             survivor = migrated
             ftsRekey = (oldId: oldId, newId: canonicalId)

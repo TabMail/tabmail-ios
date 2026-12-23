@@ -172,6 +172,9 @@ struct ChatNewThreadView: View {
                 } else {
                     ChatHeaderView(people: model.people, emptyTitle: ChatReplyToSheet.addRecipientTitle,
                                    hint: ChatHeaderView.newEmailHint) { showsAddRecipient = true }
+                        // The email is being written to these people from this account: they change on
+                        // its card, never under it (#1520).
+                        .disabled(fieldMessage != nil)
                 }
             }
         }

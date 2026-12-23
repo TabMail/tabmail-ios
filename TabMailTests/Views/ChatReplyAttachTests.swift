@@ -227,14 +227,13 @@ struct ChatReplyAttachTests {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
-    @Test("Compose adds the pick once its draft has loaded, after recording the starting state, through its own buttons' steps")
+    @Test("Compose adds the pick as it opens, after recording the starting state, through its own buttons' steps")
     func composeAddsThePickAfterLoading() throws {
         let compose = try Self.source("TabMail/Views/Compose/ComposeView.swift")
-        // Both ways a load ends well record the starting state, then add the pick; a load that
-        // fails adds nothing (the card says the draft did not load).
-        #expect(Self.count("snapshotInitialState() addAttachmentPick() return }", in: compose) == 1, "a saved draft")
-        #expect(Self.count("prepopulate() addAttachmentPick() }", in: compose) == 1, "a new reply (prepopulate records the state last)")
-        #expect(Self.count("addAttachmentPick()", in: compose) == 3, "declared once, called on the two loads only")
+        // The card's draft key is its own, so it reads no draft: the fields fill, then the pick is added.
+        #expect(Self.count("if attachmentPick != nil { prepopulate() addAttachmentPick() return }", in: compose) == 1,
+                "prepopulate records the state last")
+        #expect(Self.count("addAttachmentPick()", in: compose) == 2, "declared once, called once")
         #expect(Self.count("snapshotInitialState() } /// Download and re-attach", in: compose) == 1,
                 "control: prepopulate ends by recording the starting state")
         #expect(Self.count("guard let attachmentPick else { return }", in: compose) == 1)
