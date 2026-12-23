@@ -17,6 +17,12 @@ A few rows can stay behind, out of every folder view but still found by search:
    between deleting the folder row and the purge;
 3. rows of folders that vanished before #1067, which no pass revisits.
 
+**Chat links (2026-12-22, #941).** The links chats hold into the folder are removed before its folder row, and again
+after the purge (`SyncEngine.removeVanishedFolders`, `purgeVanishedFolders`). One can stay when the database refuses
+the links' delete but accepts the folder's, or when a chat makes it during that same sync and the app is killed before
+the second removal, or a search that already held the email makes it just after. It opens another email only if the
+same path is created again and reuses that UID.
+
 ## Why accepted
 
 Fail closed: the purge never deletes a row a user action still names, and a failure deletes

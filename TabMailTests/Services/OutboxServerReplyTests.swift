@@ -1,0 +1,83 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import SwiftMail
+import Testing
+@testable import TabMail
+
+/// What the Outbox does with a message its mail server answered with a reply code (#2101).
+///
+/// THE SYSTEM PROPERTY: once the server has answered, its reply code alone decides. A message it did not take
+/// (5yz, or a 4yz "not now") ends Failed after three tries, where the user sees the reason and can retry: no
+/// message stays queued without end and without a word. Only 421 (the server closes the connection) is a
+/// connection problem, as an error without a reply can be. The words of the reply decide nothing.
+@Suite("Outbox: the server's reply code decides", .serialized, .processGlobalState)
+struct OutboxServerReplyTests {
+
+    private static let queued = OutboxStatus.queued.rawValue
+    private static let failed = OutboxStatus.failed.rawValue
+
+    private static func reply(
+        _ code: Int, _ words: String, _ phase: SMTPSendError.Phase = .rcptTo,
+        _ acceptance: SMTPSendError.Acceptance = .notAccepted
+    ) -> SMTPSendError {
+        SMTPSendError(phase: phase, acceptance: acceptance, reason: .reply(SMTPResponse(code: code, message: "\(code) \(words)")))
+    }
+
+    /// The row's status and strikes after each of three drains, every send of which ends with `error`.
+    private static func threeDrains(_ error: any Error) async throws -> (states: [String], row: OutboxMessage?) {
+        try await MailTransportEncryptionTests.drainSend(smtpPort: 1, drains: 3) { provider in
+            provider.setSMTPSessionFactoryForTesting { PlainErrorLineTests.RefusingSession(error: error) }
+        }
+    }
+
+    @Test("A message the server did not take ends Failed after three tries, whatever the words", arguments: [
+        reply(550, "5.7.1 Connection from this address is blocked", .mailFrom),
+        reply(554, "5.7.1 Refused, see the connection policy"),
+        reply(552, "5.3.4 Rejected after a timeout of the content check", .content, .rejectedPermanently),
+        reply(550, "5.1.1 No such user"),
+        reply(451, "4.7.1 Greylisted, try again later"),
+        reply(452, "4.2.2 Mailbox full, connection closed"),
+        reply(454, "4.7.0 Try again after a timeout", .content, .rejectedTransiently),
+    ])
+    func refusalEndsFailed(_ error: SMTPSendError) async throws {
+        let (states, row) = try await Self.threeDrains(error)
+        #expect(states == ["\(Self.queued) 1", "\(Self.queued) 2", "\(Self.failed) 3"], "\(states)")
+        let line = row?.errorMessage
+        #expect(line?.hasPrefix("Your mail server didn't accept the message. It said: ") == true, "\(String(describing: line))")
+    }
+
+    @Test("A server that closes the connection keeps the message queued with no strike", arguments: [
+        reply(421, "4.3.2 Service shutting down", .mailFrom),
+        reply(421, "4.7.0 Too busy", .content, .rejectedTransiently),
+    ])
+    func closingServerKeepsItQueued(_ error: SMTPSendError) async throws {
+        let (states, row) = try await Self.threeDrains(error)
+        #expect(states == ["\(Self.queued) 0", "\(Self.queued) 0", "\(Self.queued) 0"], "\(states)")
+        #expect(row?.sentAt == nil, "an unsent message was stamped sent")
+    }
+
+    @Test("Only 421 is a connection problem", arguments: [354, 400, 420, 421, 422, 451, 499, 500, 550])
+    func onlyTheClosingReply(_ code: Int) {
+        #expect(AccountManager.isTransientSendError(Self.reply(code, "connection timeout")) == (code == 421))
+    }
+
+    /// No reply: nothing changes. After the whole message went out, a lost connection sends it again, which
+    /// can deliver it twice: the Outbox rules take that over losing it.
+    @Test("Without a reply, a lost connection waits and another failure is a strike")
+    func noReplyIsJudgedAsBefore() {
+        let lost = SMTPSendError(phase: .content, acceptance: .ambiguous, reason: .connectionLost)
+        #expect(AccountManager.isTransientSendError(lost))
+        let other = SMTPSendError(phase: .data, acceptance: .notAccepted, reason: .transport("unreadable reply"))
+        #expect(!AccountManager.isTransientSendError(other))
+    }
+
+    /// A failed sign-in comes before the message, as its own error: the user has to act, so it is a strike.
+    @Test("A refused or postponed sign-in is a strike, as before", arguments: [
+        "535 5.7.8 Authentication credentials invalid", "454 4.7.0 Temporary authentication failure",
+    ])
+    func signInRefusalIsAStrike(_ words: String) {
+        #expect(!AccountManager.isTransientSendError(SMTPError.authenticationFailed(words)))
+    }
+}
