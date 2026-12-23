@@ -158,7 +158,7 @@ struct AIEditUploadHoldTests {
             instanceEpoch: try #require(draft?.instanceEpoch))
     }
 
-    /// The Drafts list shows `entry` (with its stored text), or neither is left.
+    /// The Drafts list shows `entry` (with its stored text) and search finds it, or nothing of it is left.
     private func expectListed(_ f: Fixture, _ entry: String, _ listed: Bool = true) async throws {
         let (header, body) = try await f.pool.read { db in
             (try MessageHeader.fetchOne(db, key: entry) != nil,
@@ -166,6 +166,14 @@ struct AIEditUploadHoldTests {
         }
         #expect(header == listed)
         #expect(body == listed)
+        // Search follows once the write is committed.
+        var found = listed
+        for _ in 0..<200 {
+            found = try await SearchIndex.shared.bodyText(contentKey: ContentKey(rawValue: entry)) != nil
+            if found == listed { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(found == listed, "search and the Drafts list agree")
     }
 
     /// The email has gone out: the end of every send.
@@ -500,7 +508,7 @@ struct AIEditUploadHoldTests {
     }
 
     /// The upload started before the email went out and ends after it.
-    @Test("An upload running while its email goes out brings no entry back")
+    @Test("An upload running while its email goes out does not bring the phone's own entry back")
     func runningUploadLeavesNoEntry() async throws {
         let f = try await makeFixture()
         let draftId = newDraftId()
@@ -519,10 +527,15 @@ struct AIEditUploadHoldTests {
         f.server.releaseHeldCommand(containing: "APPEND")
         await settle()
         #expect(try await queued(f, draftId).isEmpty)
+        try await expectListed(f, entry, false)
+        // The upload was under way, so the server has its copy (IOS-DRAFT-015): the list may show
+        // that one, under the number the server gave it.
+        #expect(f.server.messageIDs(in: "Drafts").count == 1)
         let listed = try await f.pool.read { db in
-            try MessageHeader.filter(Column("folderId") == "\(f.accountId):Drafts").fetchCount(db)
+            try MessageHeader.filter(Column("folderId") == "\(f.accountId):Drafts").fetchAll(db)
         }
-        #expect(listed == 0)
+        #expect(listed.count <= 1)
+        #expect(listed.allSatisfy { Int($0.messageId) != nil })
         await finish(f)
     }
 

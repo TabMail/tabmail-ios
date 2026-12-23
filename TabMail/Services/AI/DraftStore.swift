@@ -302,7 +302,12 @@ actor DraftStore {
                 accountId: current.accountId, draftsFolderPath: folderPath,
                 draftId: current.id, instanceEpoch: current.instanceEpoch)
             if try MessageHeader.deleteOne(db, key: entry) {
-                _ = try MessageBody.deleteOne(db, key: ContentKey(rawValue: entry))
+                let contentKey = ContentKey(rawValue: entry)
+                _ = try MessageBody.deleteOne(db, key: contentKey)
+                // Search is a database of its own, and a sync clears it only for entries it removes itself.
+                db.afterNextTransaction { _ in
+                    Task { await MessageContentStore.releaseUnowned([contentKey], stores: [.searchIndex]) }
+                }
             }
         }
         let sessionIds = ["compose:\(id)", "demo:compose:\(id)"]
