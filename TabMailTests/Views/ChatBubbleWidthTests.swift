@@ -50,6 +50,22 @@ struct ChatBubbleWidthTests {
         }
     }
 
+    @Test("Activating an email's bubble as VoiceOver's double tap does opens the email, once, as a tap does; glowing or not (#1572)",
+          arguments: [false, true])
+    func activatingTheBubbleOpensTheEmail(glows: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        var opens = 0
+        let view = VStack {
+            ChatBubbleView(item: Self.item(Self.shortWords), isGroup: false, extras: nil, isHighlighted: glows, onOpen: { opens += 1 })
+        }
+        try await Self.withHosted(view) { root in
+            let id = glows ? ChatBubbleView.highlightedBubbleId : ChatBubbleView.bubbleId
+            #expect(HostedAccessibility.identifiers(in: root).contains(id), "control: the bubble shows")
+            #expect(HostedAccessibility.activate(id, in: root), "the bubble takes the activation")
+            #expect(opens == 1, "and opens the email: \(opens)")
+        }
+    }
+
     @Test("The same words keep one bubble from the user's message through its Sending bubble to the sent email's: one width and one height, as each carries the Details pin; only the sent email's is a button",
           arguments: [pinWiderWords, shortWords, longWords])
     func sameBubbleThroughTheSend(words: String) async throws {

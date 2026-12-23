@@ -762,12 +762,16 @@ bridged `NSError` code on the thrown error never sees the HTTP status.
 subscription that is active, trialing, past due, cancelled but not yet ended, unpaid, incomplete,
 paused, or has no status counts as live, and `PlanPickerView.webManagedNote(for:)` then returns the
 one plain sentence that replaces the purchase options. An ended or never-completed web subscription,
-an Apple subscription, a signup trial (running or ended), no subscription, and an account not yet
-loaded all leave the plans on sale. A status the app does not know counts as live.
-`viewHidesEveryPurchaseOptionBehindTheGate` reads the view's source (a hosted `PlanPickerView`
-fetches its own account) and pins the two gates: the billing toggle, plan cards, footnotes and Apple
-disclosure sit in the `else` of the sentence, Restore Purchases sits inside its own gate, and Cancel /
-Manage Subscription sits outside both.
+an Apple subscription, a signup trial (running or ended) and no subscription all leave the plans on
+sale. A status the app does not know counts as live.
+`viewHidesEveryPurchaseOptionBehindTheGate` reads the view's source and pins the account check the app
+runs and the two gates: the billing toggle, plan cards, footnotes and Apple disclosure sit in the last
+`else`, after the sentence and the account check, Restore Purchases sits inside its own gate, and
+Cancel / Manage Subscription sits outside both. The divider and both buttons show only once the check has ended.
+`PlanPickerFirstLookTests` hosts the page with an account check the test holds, answers or fails: while
+it runs the page shows neither the plans nor the sentence, nor an Apple subscriber's Cancel / Manage button; an answer or a failure ends the wait at
+once; a check with no answer ends it at `AccountPlanConfig.planPickerCheckLimit`, at most 2 seconds;
+a later answer still brings the sentence.
 
 ## Draft placeholders and the Drafts sync window
 
@@ -1450,6 +1454,16 @@ rule-day and split-count suites of a later slice; nothing reads them yet.
   skipped, and across 1996-2004, where 2000 is listed).
 - Parked cases (fail on `main`, kept out of the run under their issue, `CalendarOracle.parked`):
   none in these families.
+
+## Undo gives back the read state an archive or delete changed
+
+Undo marks unread again exactly the emails the action itself marked read (#2079). Covered: swipe archive and delete with
+the setting on, off and an email already read, and an email the user marked unread meanwhile (`InboxMarkReadOnArchiveDeleteTests`);
+a thread across accounts, shown unread before any write (`InboxThreadAcrossAccountsTests`); a chat with read and unread
+emails, a whole-chat archive or delete and one open email's, whose rows on screen hold an older read state than the
+stored one, and one open email's when the read of the stored row fails (`MessageDetailThreadActionTests`); on IMAP, the archive still queued (swipe and Settings' "Archive old messages"),
+in flight, and an Undo that is refused or whose address now holds a different email (`HeldFlagChangeDuringMoveTests`); and
+the flag on the server after the archive had reached it (`FinishTheMoveLocallyTests`).
 
 ## Refused move Undo notice
 

@@ -134,6 +134,8 @@ struct BackgroundSyncLoggerTests {
             let log = AppLogStore.read(channel: .bodyRender)
             #expect(log.contains("DOUBLE-ESCAPE"))
             #expect(log.contains("h2"))
+            #expect(log.contains("htmlLen=19"))
+            #expect(!log.contains("Jerry"), "the email's own text reached the log")
         }
     }
 }

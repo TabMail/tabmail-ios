@@ -355,7 +355,7 @@ struct InboxThreadAcrossAccountsTests {
         expectOverlayReleased([onGmail.id, onOutlook.id], after: "Undo")
     }
 
-    @Test("archiving or deleting a thread of unread, tagged members on two accounts shows each one in its own folder, untagged, and read only when that setting is on, before its write runs; an Undo after the moves shows every member back in its own inbox with its tag, in one notice naming them all, before its writes run, and brings the tags back", arguments: RoleAction.allCases, [true, false])
+    @Test("archiving or deleting a thread of unread, tagged members on two accounts shows each one in its own folder, untagged, and read only when that setting is on, before its write runs; an Undo after the moves shows every member back in its own inbox with its tag and unread, in one notice naming them all, before its writes run, and brings the tags back", arguments: RoleAction.allCases, [true, false])
     func eachMemberShowsAtOnceBothWays(action: RoleAction, markRead: Bool) async throws {
         let fixture = try makeFixture()
         defer { finish(fixture) }
@@ -410,6 +410,7 @@ struct InboxThreadAcrossAccountsTests {
             #expect(back[member.id]?.folderPath == member.folderPath)
             #expect(back[member.id]?.isInInbox == true)
             #expect(back[member.id]?.actionTag == restoredTag, "\(member.messageId) shows its tag again")
+            #expect(back[member.id]?.isRead == (markRead ? false : nil), "\(member.messageId) shows unread again at once")
             let stored = try await folderId(of: member.id, in: fixture.pool)
             #expect(stored == fixture.destination(action, account: member.accountId).id,
                     "setup: \(member.messageId)'s Undo write has not run yet")
@@ -422,7 +423,7 @@ struct InboxThreadAcrossAccountsTests {
             let row = try await header(member.id, in: fixture.pool)
             #expect(row?.folderId == member.folderId)
             #expect(row?.actionTag == member.actionTag, "Undo brings back \(member.messageId)'s tag")
-            #expect(row?.isRead == markRead, "Undo leaves the read state as it is")
+            #expect(row?.isRead == false, "\(member.messageId) comes back unread, as it was")
         }
         expectOverlayReleased(memberIds, after: "Undo")
     }

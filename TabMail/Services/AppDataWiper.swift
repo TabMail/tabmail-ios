@@ -283,7 +283,7 @@ enum AppDataWiper {
         try db.execute(sql: "DELETE FROM chatHistory")
         try db.execute(sql: "DELETE FROM chatIdMapping")
         try db.execute(sql: "DELETE FROM outboxMessage")
-        try db.execute(sql: "DELETE FROM pendingCalendarOperation")
+        try PendingCalendarOperationQueries.deleteAllRows(db)
         try db.execute(sql: "DELETE FROM folder")
         try db.execute(sql: "DELETE FROM account")
     }

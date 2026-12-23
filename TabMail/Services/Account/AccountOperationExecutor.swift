@@ -493,7 +493,8 @@ final class AccountOperationExecutor {
     /// After a change it would attach this row's body, AI results and chats to
     /// whatever message now holds that UID (C3), so the row is kept as
     /// `deleteRetiringOperation` leaves it. Gmail and Outlook record no epoch
-    /// and recover through their date listings; they are never put back. If
+    /// and are never put back: they recover through their date listings, or through the
+    /// re-read lists in a folder read through changes (`settleProviderFailure`). If
     /// the server did run the move (a reply lost before the boundary), the
     /// source's next listing removes the row and the destination's inserts the
     /// real copy.
@@ -1232,12 +1233,15 @@ final class AccountOperationExecutor {
         }
     }
 
-    /// The kinds whose retirement for a refused change puts their ids on the re-read
-    /// lists: the read, flag and label changes of the app-update recheck
-    /// (`SyncEngine.retiredActionKindsReadAgain`) without the moves, which are left to
-    /// `retireMoveWithoutResult` (put back on IMAP while the source's numbering holds).
-    nonisolated static let readAgainWhenRetired = SyncEngine.retiredActionKindsReadAgain
-        .subtracting(PendingOperationSnapshot.destructiveTypes)
+    /// Whether a change retired at the retry limit puts its ids on the re-read lists: the
+    /// kinds of the app-update recheck (`SyncEngine.retiredActionKindsReadAgain`). On IMAP a
+    /// move is left out: `retireMoveWithoutResult` puts its rows back while the source's
+    /// numbering holds and drops the bookmarks of the folders it left possibly wrong.
+    nonisolated static func readsAgainWhenRetired(_ op: PendingOperation, db: Database) throws -> Bool {
+        guard SyncEngine.retiredActionKindsReadAgain.contains(op.type) else { return false }
+        guard PendingOperationSnapshot.destructiveTypes.contains(op.type) else { return true }
+        return try accountScopedIdAccountIds(db).contains(op.accountId)
+    }
 
     /// Tells the user, in an inbox banner, that the change was given up (owner ruling on
     /// ios#946): its emails' subjects, read by primary key after the retirement (a retired
@@ -1265,12 +1269,13 @@ final class AccountOperationExecutor {
                       live.status != PendingStatus.cancelled.rawValue else { return nil }
                 if live.retryCount >= SyncConfig.pendingOperationServerRefusalRetryLimit - 1 {
                     let retired = try Self.retireMoveWithoutResult(live, db: db)
-                    // A read, flag or label change the server refused for good left
-                    // its optimistic state on the stored row, which a folder read
-                    // through changes never reads again (the server copy did not
-                    // change): its ids go on the re-read lists, as at an app update's
-                    // retirement (ios#946). A move keeps the put-back above.
-                    if retired, Self.readAgainWhenRetired.contains(live.type) {
+                    // A read, flag or label change the server refused for good, and a
+                    // Gmail or Outlook move, left its optimistic state on the stored
+                    // row, which a folder read through changes never reads again (the
+                    // server copy did not change): its ids go on the re-read lists, a
+                    // move's in both its folders, as at an app update's retirement
+                    // (ios#946, ios#2019). An IMAP move keeps the put-back above.
+                    if retired, try Self.readsAgainWhenRetired(live, db: db) {
                         _ = try SyncEngine.recheckRetired(operationRows: [Row([
                             "accountId": live.accountId, "folderPath": live.folderPath,
                             "destinationPath": live.destinationPath, "type": live.type.rawValue,

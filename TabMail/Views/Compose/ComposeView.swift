@@ -4583,7 +4583,7 @@ struct TokenField: View {
 
 // MARK: - Smart UIScrollView auto-scroll override
 
-/// UIScrollView subclass that rewrites `scrollRectToVisible(_:animated:)` to be
+/// Rewrites `scrollRectToVisible(_:animated:)` of one scroll view to be
 /// caret-aware, keyboard-aware, and smoothly animated.
 ///
 /// **Problem:** When a UIKit `UITextView` (the backing view for SwiftUI `TextEditor`) has
@@ -4604,15 +4604,44 @@ struct TokenField: View {
 /// 5. Otherwise, pad the caret rect with comfortable breathing room and animate the
 ///    scroll with a `UIViewPropertyAnimator` for a smoother feel than the default.
 ///
-/// No stored properties are added because `object_setClass` cannot change instance
-/// size. State is held in `static` members.
-final class CaretAwareUIScrollView: UIScrollView {
+/// **Only that one method changes** (`install(on:)`): the scroll view gets a runtime subclass
+/// of the class it already has. SwiftUI's own scroll view class builds the accessibility tree
+/// of the rows inside it, so replacing that class took every row, the AI Suggestion box
+/// included, away from VoiceOver (ios#1124).
+@MainActor
+enum CaretAwareScroll {
     /// Current on-screen keyboard frame (in screen coordinates), or `.zero` if hidden.
     /// Exposed as `internal` so tests can simulate keyboard frames without
     /// posting real UIKit notifications.
     static var currentKeyboardFrame: CGRect = .zero
     private static var keyboardObservers: [NSObjectProtocol] = []
     private static var scrollAnimator: UIViewPropertyAnimator?
+
+    private static let selector = #selector(UIScrollView.scrollRectToVisible(_:animated:))
+    private static let implementation: IMP = {
+        let block: @convention(block) @MainActor (UIScrollView, CGRect, Bool) -> Void = { scrollView, rect, _ in
+            scroll(scrollView, toShow: rect)
+        }
+        return imp_implementationWithBlock(block)
+    }()
+
+    /// Makes `scrollView` scroll to the caret, and changes nothing else about it. The subclass is
+    /// made once for each class and adds no storage, as `object_setClass` requires. A scroll view
+    /// that already has it is left alone, also when a class was put on top of it since (KVO).
+    static func install(on scrollView: UIScrollView) {
+        guard let current = object_getClass(scrollView),
+              class_getMethodImplementation(current, selector) != implementation else { return }
+        let name = "TabMailCaretAware_" + NSStringFromClass(current)
+        if let made = objc_lookUpClass(name) {
+            object_setClass(scrollView, made)
+            return
+        }
+        guard let method = class_getInstanceMethod(current, selector),
+              let made = objc_allocateClassPair(current, name, 0) else { return }
+        class_addMethod(made, selector, implementation, method_getTypeEncoding(method))
+        objc_registerClassPair(made)
+        object_setClass(scrollView, made)
+    }
 
     private static func ensureKeyboardObservation() {
         guard keyboardObservers.isEmpty else { return }
@@ -4648,11 +4677,11 @@ final class CaretAwareUIScrollView: UIScrollView {
         )
     }
 
-    override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
-        Self.ensureKeyboardObservation()
+    private static func scroll(_ scrollView: UIScrollView, toShow rect: CGRect) {
+        ensureKeyboardObservation()
 
-        let visibleRect = visibleAreaAboveKeyboard()
-        let firstResponderTextView = Self.findFirstResponderTextView(in: self)
+        let visibleRect = visibleAreaAboveKeyboard(of: scrollView)
+        let firstResponderTextView = findFirstResponderTextView(in: scrollView)
 
         // If the incoming rect is taller than the visible area, it's the whole TextEditor
         // frame rather than a caret. Substitute the caret rect of the first-responder
@@ -4662,7 +4691,7 @@ final class CaretAwareUIScrollView: UIScrollView {
             let position = textView.selectedTextRange?.start ?? textView.beginningOfDocument
             let caretRect = textView.caretRect(for: position)
             if !caretRect.isNull && !caretRect.isInfinite {
-                focusRect = convert(caretRect, from: textView)
+                focusRect = scrollView.convert(caretRect, from: textView)
             } else {
                 focusRect = rect
             }
@@ -4682,34 +4711,34 @@ final class CaretAwareUIScrollView: UIScrollView {
 
         // Compute the target content offset manually so we can drive the animation
         // ourselves via a UIViewPropertyAnimator (smoother than UIKit's default curve).
-        let targetOffset = Self.contentOffsetThatShows(
+        let targetOffset = contentOffsetThatShows(
             target: paddedRect,
             within: visibleRect,
-            currentOffset: contentOffset,
-            contentSize: contentSize,
-            boundsHeight: bounds.height,
-            insets: adjustedContentInset
+            currentOffset: scrollView.contentOffset,
+            contentSize: scrollView.contentSize,
+            boundsHeight: scrollView.bounds.height,
+            insets: scrollView.adjustedContentInset
         )
 
-        Self.scrollAnimator?.stopAnimation(true)
-        let animator = UIViewPropertyAnimator(duration: 0.28, dampingRatio: 0.9) { [weak self] in
-            self?.contentOffset = targetOffset
+        scrollAnimator?.stopAnimation(true)
+        let animator = UIViewPropertyAnimator(duration: 0.28, dampingRatio: 0.9) { [weak scrollView] in
+            scrollView?.contentOffset = targetOffset
         }
         animator.startAnimation()
-        Self.scrollAnimator = animator
+        scrollAnimator = animator
     }
 
     /// Computes the scroll view's visible content area, subtracting any intersecting
     /// keyboard (tracked via `currentKeyboardFrame`). `internal` for testability.
-    func visibleAreaAboveKeyboard() -> CGRect {
-        var rect = bounds.inset(by: adjustedContentInset)
-        guard Self.currentKeyboardFrame != .zero, window != nil else {
+    static func visibleAreaAboveKeyboard(of scrollView: UIScrollView) -> CGRect {
+        var rect = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
+        guard currentKeyboardFrame != .zero, scrollView.window != nil else {
             return rect
         }
-        // Keyboard frame is in window/screen coordinates; convert into our own.
-        let keyboardInSelf = convert(Self.currentKeyboardFrame, from: nil)
-        if keyboardInSelf.minY > rect.minY && keyboardInSelf.minY < rect.maxY {
-            rect.size.height = keyboardInSelf.minY - rect.minY
+        // Keyboard frame is in window/screen coordinates; convert into the scroll view's.
+        let keyboard = scrollView.convert(currentKeyboardFrame, from: nil)
+        if keyboard.minY > rect.minY && keyboard.minY < rect.maxY {
+            rect.size.height = keyboard.minY - rect.minY
         }
         return rect
     }
@@ -4752,7 +4781,7 @@ final class CaretAwareUIScrollView: UIScrollView {
 }
 
 /// Invisible SwiftUI view that walks the UIKit view hierarchy to find the enclosing
-/// `UIScrollView` and swaps its class to `CaretAwareUIScrollView` at runtime.
+/// `UIScrollView` and makes it scroll to the caret (`CaretAwareScroll.install`).
 /// Use as a `.background` on the content of a SwiftUI `ScrollView`.
 private struct DisableAutoScrollToVisible: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
@@ -4765,9 +4794,7 @@ private struct DisableAutoScrollToVisible: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {
         DispatchQueue.main.async {
             guard let scrollView = uiView.enclosingUIScrollView() else { return }
-            if !scrollView.isKind(of: CaretAwareUIScrollView.self) {
-                object_setClass(scrollView, CaretAwareUIScrollView.self)
-            }
+            CaretAwareScroll.install(on: scrollView)
         }
     }
 }

@@ -1041,10 +1041,7 @@ struct ChatNewEmailRequestHostedTests {
             let hasBody = texts.contains { $0.contains("Are you free at noon?") }
             #expect(texts.contains("Lunch on Friday"), "the subject: \(texts)")
             #expect(hasBody, "the body: \(texts)")
-            // The From row is not read off the screen: compose's scroll view swaps its class a
-            // moment after it shows (`DisableAutoScrollToVisible`), and from then on the SwiftUI
-            // rows inside it (From, To:, Subject:) are missing from accessibility (tabmail-ios#1124),
-            // so a read finds the row or not depending on timing. Compose takes its From from the
+            // The From row is not read off the screen. Compose takes its From from the
             // account it is given (`ComposeView.prepopulate`); what is checked here is that the
             // cover gives it this one.
             let built = ChatNewEmailCoverView(cover: .make(

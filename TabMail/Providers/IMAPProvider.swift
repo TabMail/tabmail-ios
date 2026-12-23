@@ -45,9 +45,9 @@ struct UIDExistenceResult: Sendable {
 /// permanent: the server cannot speak the floor, so no retry will ever succeed.
 ///
 /// `CustomStringConvertible` alongside `LocalizedError` is deliberate and it is
-/// SwiftMail's own `SMTPError` convention: the send path stores
-/// `String(describing: error)` into `outboxMessage.errorMessage`, which
-/// `OutboxView` renders verbatim for a `.failed` row, while the account-connect
+/// SwiftMail's own `SMTPError` convention: the send path stores this
+/// `description` into `outboxMessage.errorMessage` (`AccountManager.failedSendLine`),
+/// which `OutboxView` renders verbatim for a `.failed` row, while the account-connect
 /// views render `error.userFacingDescription` (i.e. `localizedDescription`).
 /// Both must therefore be the same human sentence.
 enum IMAPTransportSecurityError: Error, Equatable, CustomStringConvertible, LocalizedError {
@@ -1218,10 +1218,10 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // response code, never by the server's prose (`leadingResponseCode`
             // reads only the leading bracketed atom).
             if Self.isTemporaryLoginRefusal(reason: reason) {
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(senderEmail) login refused for now: \(reason)") }
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(senderEmail) login refused for now: \(Self.leadingResponseCode(inRenderedReason: reason) ?? "no code")") }
                 throw ProviderTemporaryRefusal(underlying: IMAPError.loginFailed(reason))
             }
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(senderEmail) login refused (credentials): \(reason)") }
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(senderEmail) login refused (credentials): \(Self.leadingResponseCode(inRenderedReason: reason) ?? "no code")") }
             await signInOutcomeBox.withLock { $0 }?(.credentialsRefused)
             throw IMAPError.loginFailed(reason)
         }
@@ -5500,21 +5500,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// a fragile-contract pin that cannot be called is not a pin. Production
     /// callers: `move`'s atomic route and `isTemporaryLoginRefusal(reason:)`.
     static func leadingResponseCode(inRenderedReason reason: String) -> String? {
-        var body = Substring(reason)
-        if body.hasSuffix(")") {
-            let lowered = reason.lowercased()
-            if let wrapper = ["no(", "bad(", "ok("].first(
-                where: { lowered.hasPrefix($0) }
-            ) {
-                body = body.dropFirst(wrapper.count).dropLast()
-            }
-        }
-        guard body.hasPrefix("[") else { return nil }
-        let afterBracket = body.dropFirst()
-        let atom = afterBracket.prefix { $0 != "]" && $0 != " " }
-        guard !atom.isEmpty else { return nil }
-        guard afterBracket[atom.endIndex...].first == "]" else { return nil }
-        return atom.uppercased()
+        IMAPResponseText.leadingCode(inRenderedReason: reason)
     }
 
     /// The epoch comparison for every ADMITTED MUTATION in this file. `live` is
@@ -6538,7 +6524,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 try await smtpServer.submit(email)
             } catch {
                 if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
-                    BackgroundSyncLogger.logError("SMTP send failed: \(error)", source: "outbox:\(self.senderEmail)")
+                    BackgroundSyncLogger.logError("SMTP send failed: \(error.textFreeSummary)", source: "outbox:\(self.senderEmail)")
                 }
                 // Best-effort disconnect before rethrowing
                 try? await smtpServer.close()

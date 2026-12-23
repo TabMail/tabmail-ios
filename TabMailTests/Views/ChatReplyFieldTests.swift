@@ -1542,16 +1542,26 @@ struct ChatReplyFieldTests {
         // Inline above the field (its arrow points down at it), never a popover, never over the
         // open panel or the tutorial.
         #expect(Self.count(".popoverTip(", in: chat) == 0)
-        #expect(Self.count(".overlay(alignment: .top) { if !chatExpanded && !TutorialCoordinator.shared.isRunning { Color.clear .frame(height: 0) .overlay(alignment: .bottom) { ViewThatFits(in: .vertical) { TipView(ChatFieldDragTip(), arrowEdge: .bottom)", in: chat) == 1)
+        #expect(Self.count(".overlay(alignment: .top) { if !chatExpanded && !TutorialCoordinator.shared.isRunning { ChatFieldDragTipPlace(roomTop: headerBottom, roomBottom: pillTop) } } .padding(.horizontal, chatExpanded ? 0 : ChatViewLayout.fieldSideInset)", in: chat) == 1)
+        let place = try Self.source("TabMail/Views/Chat/ChatFieldDragTipPlace.swift")
+        #expect(Self.count(".popoverTip(", in: place) == 0)
         // On the whole stack, the one the side inset pads, so it sits above "Replying only to" and
         // the no-reply notice rather than over them: hung by its bottom from the stack's top edge.
         // Only while the whole card fits between the header and the stack: otherwise nothing, so
         // the tip waits for room and keeps its one showing.
-        // VoiceOver can still reach a waiting card (tabmail-ios#1255): hiding the choice while the
-        // stand-in shows did not take.
-        #expect(Self.count("TipView(ChatFieldDragTip(), arrowEdge: .bottom) .fixedSize(horizontal: false, vertical: true) // Debug UI tests only: where the whole card is (`ChatFieldDragMarker`). .modifier(ChatFieldDragMarker.TipCard(roomTop: headerBottom, roomBottom: pillTop)) Color.clear.frame(height: 0) // Debug UI tests only: the tip waits for room (`ChatFieldDragMarker`). .modifier(ChatFieldDragMarker.TipWait()) } // VoiceOver can still reach a card waiting for room (tabmail-ios#1255). .frame(height: tipRoom, alignment: .bottom) } } } .padding(.horizontal, chatExpanded ? 0 : ChatViewLayout.fieldSideInset)", in: chat) == 1)
-        let room = try Self.body(of: "private var tipRoom: CGFloat {", in: chat)
-        #expect(Self.count("let room = pillTop - headerBottom return room.isFinite ? max(0, room) : 0", in: room) == 1,
+        // A refused card leaves the view, so VoiceOver finds no tip nobody sees (#1255;
+        // `ChatSwipeUITests.testFieldDragTipWaitingForRoomKeepsItsOneShowing`).
+        #expect(Self.count("if ended || refused == space { Color.clear.frame(height: 0) } else { ViewThatFits(in: .vertical) { TipView(ChatFieldDragTip(), arrowEdge: .bottom) .fixedSize(horizontal: false, vertical: true)", in: place) == 1)
+        #expect(Self.count("Color.clear.frame(height: 0) .onAppear { refused = space } .id(space)", in: place) == 1)
+        #expect(Self.count(".frame(height: room, alignment: .bottom)", in: place) == 1)
+        // A refused card is offered again when any of what decides whether it fits changes.
+        #expect(Self.count("private var space: Space { Space(height: room, width: width, typeSize: typeSize) }", in: place) == 1)
+        #expect(Self.count(".onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }", in: place) == 1)
+        // An ended card leaves by this view's own state: `TipView` alone kept it up after a tap on the
+        // field (#2092; `ChatSwipeUITests.testFieldDragTipStaysGoneAfterATap`).
+        #expect(Self.count("for await status in ChatFieldDragTip().statusUpdates { if case .invalidated = status { withAnimation { ended = true } } }", in: place) == 1)
+        let room = try Self.body(of: "private var room: CGFloat {", in: place)
+        #expect(Self.count("let room = roomBottom - roomTop return room.isFinite ? max(0, room) : 0", in: room) == 1,
                 "the measured space between the header's bottom and the stack's top; none until measured")
         // A tap on the field focuses it, a drag starts, or the panel opens: each ends the tip for good.
         // The panel opening also cuts off a drag held on the field.
@@ -2002,8 +2012,8 @@ struct ChatReplyFieldTests {
         #expect(Self.count("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req", in: detailActions) == 1)
         #expect(Self.count("req.fromAccountId", in: detailActions) == 0, "the card's account is never looked up again (#1660)")
         #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin, privacy: resumable.privacy)", in: island) == 1)
-        #expect(Self.count("lastFailedSend = .init(text: text)", in: island) == 1)
-        #expect(Self.count("sendAgentChat(failed.text)", in: island) == 1)
+        #expect(Self.count("lastFailedSend = .init(text: text, turn: userTurn)", in: island) == 1)
+        #expect(Self.count("sendAgentChat(failed.text, replacing: failed.turn)", in: island) == 1)
         // Re-send of the last turn sends its words again from the panel.
         #expect(Self.count("chatMessages.append(ChatMessage(role: .user, content: text, timestamp: Date()))", in: island) == 1)
         #expect(Self.count("resendLastUserMessage(text: msg.content, afterIndex: index)", in: island) == 1)

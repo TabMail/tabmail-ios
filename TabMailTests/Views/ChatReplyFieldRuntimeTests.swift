@@ -380,8 +380,8 @@ struct ChatReplyFieldRuntimeTests {
     @Test("No send to the agent carries the reply field: its retry, re-send, rewind and resume name no field request or words")
     func agentSendsCarryNoField() throws {
         let island = try Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
-        #expect(island.contains("func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil) {"),
-                "a send takes its words and a tutorial script only")
+        #expect(island.contains("func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil, replacing failed: ChatTurn? = nil) {"),
+                "a send takes its words, a tutorial script and the failed turn it retries only")
         let send = try Self.function("func sendAgentChat(", in: island)
         let resume = try Self.function("private func resumeAgentChat(", in: island)
         for (name, body) in [("send", send), ("resume", resume)] {
@@ -390,7 +390,7 @@ struct ChatReplyFieldRuntimeTests {
             }
         }
         // Every call of the send, the tutorial's prompt, Retry, Re-send and Rewind included, passes
-        // words and at most a script.
+        // words and at most a script or the failed turn.
         let calls = island.components(separatedBy: "sendAgentChat(").dropFirst().map { $0.prefix(while: { $0 != ")" }) }
         #expect(calls.count == 6, "the declaration and five calls: \(calls)")
         #expect(calls.allSatisfy { !$0.contains("field") }, "no call passes a field: \(calls)")

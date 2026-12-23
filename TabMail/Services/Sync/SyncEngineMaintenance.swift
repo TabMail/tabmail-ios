@@ -749,7 +749,6 @@ extension SyncEngine {
             byAdding: .day, value: -SyncConfig.retiredCalendarOpRetentionDays, to: Date()
         ) ?? Date.distantPast
         let chunkSize = SyncConfig.pruneChunkSize
-        let terminal = PendingStatus.failed.rawValue
         // A failed row that still holds saved put-back files (#718, `CalendarPutBackFiles.held`) is
         // never reclaimed: the files are the only copy of what the user had attached, and only the
         // user's warned dismissal or account removal deletes them. A row whose directory holds
@@ -758,7 +757,7 @@ extension SyncEngine {
         let held: [String]
         do {
             held = candidates.isEmpty ? [] : try dbPool.read { db in
-                try PendingCalendarOperation.filter(keys: candidates).fetchAll(db)
+                try PendingCalendarOperationQueries.rows(db, ids: candidates)
                     .filter { !CalendarPutBackFiles.held($0).isEmpty }.map(\.id)
             }
         } catch {
@@ -768,28 +767,18 @@ extension SyncEngine {
             }
             return
         }
-        let spared = held.isEmpty ? "" : "AND id NOT IN (\(held.map { _ in "?" }.joined(separator: ",")))"
 
         var reclaimed = 0
         while true {
             do {
                 let batch = try dbPool.write { db -> Int in
-                    let ids = try String.fetchAll(
-                        db,
-                        sql: """
-                            SELECT id FROM pendingCalendarOperation
-                            WHERE status = ? AND createdAt < ? \(spared)
-                            LIMIT ?
-                            """,
-                        arguments: [terminal, cutoff] + StatementArguments(held) + [chunkSize])
+                    let ids = try PendingCalendarOperationQueries.expiredFailedIds(
+                        db, before: cutoff, sparing: held, limit: chunkSize)
                     guard !ids.isEmpty else { return 0 }
                     // Each batch deletes exactly the rows it just selected, so the
                     // loop is monotone and needs no offset cursor — unlike the AI
                     // cache purge, which RESCUES some rows and must skip past them.
-                    let placeholders = ids.map { _ in "?" }.joined(separator: ",")
-                    try db.execute(
-                        sql: "DELETE FROM pendingCalendarOperation WHERE id IN (\(placeholders))",
-                        arguments: StatementArguments(ids))
+                    try PendingCalendarOperationQueries.deleteRows(db, ids: ids)
                     return ids.count
                 }
                 if batch == 0 { break }

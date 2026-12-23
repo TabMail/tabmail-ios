@@ -118,6 +118,8 @@ struct ChatBubbleView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityHint("Opens the email")
+        // As the suggestion's bubble (`ChatSuggestionBubble`): the element ignores the Button inside it.
+        .accessibilityAction { onOpen() }
         .accessibilityIdentifier(isHighlighted ? Self.highlightedBubbleId : Self.bubbleId)
         .accessibilityAddTraits(.isButton)
         .accessibilityActions {
