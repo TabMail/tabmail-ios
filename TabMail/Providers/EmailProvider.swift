@@ -602,6 +602,11 @@ protocol EmailProvider: Sendable {
     /// `EmailProviderChanges.swift`); the engine then keeps its remaining change path.
     func fetchChanges(since cursor: ChangeCursor, request: ChangeRequest) async throws -> ChangeSet?
 
+    /// Most noted messages one pass may read again (scope `.rereads`, #917) per second
+    /// of read budget it has left, for a server that limits a mailbox's requests over a
+    /// longer window. Nil (the default): the pass's time is the only bound.
+    static var changeRereadsPerSecond: Double? { get }
+
     func fetchMessageHeaders(ids: [String]) async throws -> [MessageHeaderInfo]
 
     /// Batch fetch text bodies (HTML + text/plain) for FTS indexing.

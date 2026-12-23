@@ -40,11 +40,10 @@ import Foundation
 /// header, which only the apply's insert of a new row reads. A baseline reads
 /// none (it lists the folder as it is).
 ///
-/// **Re-read lists.** Every listed folder's list is read (`reread`): a synced
-/// folder's after its delta, also during its baseline; on a `.all` pass, a folder
-/// outside the synced set has its list read alone, with no delta and no bookmark
-/// or coverage change (`.notRun`). Each listed message is read by id and
-/// answered for that folder by its `parentFolderId`.
+/// **Re-read lists** (scope `.rereads`, #917). Read after the pass's own read, a
+/// group at a time: every listed folder's, synced or not, with no delta and no
+/// bookmark or coverage change (`.notRun`). Each listed message is read by id
+/// and answered for that folder by its `parentFolderId`.
 ///
 /// **Network.** Every baseline, the Inbox's and a state baseline, runs on any
 /// network, battery level and power mode, as the catch-up does: a scan always
@@ -53,7 +52,8 @@ import Foundation
 /// **Budget.** No request starts after `ChangeContext.deadline`, every request is
 /// given up after `SyncConfig.changeReadRequestTimeoutSeconds`, and one read
 /// sends at most `SyncConfig.graphChangeReadRequestsPerSecond` times its read
-/// budget, a `$batch` charged its width before it is sent.
+/// budget, a `$batch` charged its width before it is sent. A pass's re-read groups
+/// share one such allowance (`changeRereadsPerSecond`).
 ///
 /// **Other-folder runs** (scope `.otherFolders`, #1110): each slice reads the
 /// run's folders, every one a delta as above, with no folder list and no re-read
@@ -80,6 +80,8 @@ import Foundation
 /// One message whose header fetch cannot be used (a server error or a 4xx about
 /// that message) goes on the folder's re-read list and the page moves on.
 extension ExchangeProvider {
+
+    static var changeRereadsPerSecond: Double? { SyncConfig.graphChangeReadRequestsPerSecond }
 
     func fetchChanges(since cursor: ChangeCursor, request: ChangeRequest) async throws -> ChangeSet? {
         let context = request.context
@@ -118,12 +120,11 @@ extension ExchangeProvider {
                 ids, folder: folder, context: context, allowance: &allowance, changes: &changes)
             results[folder.id] = changes
         }
-        // A folder outside the synced set has no delta read, but its re-read
-        // list is read: each listed message by id, answered for this folder (a
-        // record where the server holds it, a removal where it does not). It
-        // changes no bookmark and no coverage (`.notRun`).
-        if request.scope == .all {
-            for folder in request.folders where !folder.isSynced && results[folder.id] == nil {
+        // Re-reads: each listed message by id, answered for its folder (a record
+        // where the server holds it, a removal where it does not). They change no
+        // bookmark and no coverage (`.notRun`).
+        if request.scope == .rereads {
+            for folder in request.folders {
                 guard let asked = request.recheck[folder.id], !asked.isEmpty else { continue }
                 var changes = FolderChanges(folderId: folder.id, status: .notRun)
                 var collected = CollectedChanges()
@@ -144,7 +145,8 @@ extension ExchangeProvider {
     /// The folders this read covers, in order: those already tracking before
     /// those in their baseline, the Inbox first in each, else in the request's
     /// order. Scope `.all` reads every folder the full sync syncs; `.inboxOnly`
-    /// reads the Inbox only; `.otherFolders` reads the run's folders (#1110) in
+    /// reads the Inbox only; `.rereads` reads no folder's changes;
+    /// `.otherFolders` reads the run's folders (#1110) in
     /// the request's order, which the engine sets (those read longest ago first),
     /// so a folder still in its baseline is never kept behind tracked ones run
     /// after run.
@@ -153,6 +155,7 @@ extension ExchangeProvider {
             switch request.scope {
             case .all, .otherFolders: return folder.isSynced
             case .inboxOnly: return folder.role == .inbox
+            case .rereads: return false
             }
         }
         if request.scope == .otherFolders { return eligible }
@@ -183,7 +186,7 @@ extension ExchangeProvider {
 
     // MARK: - One folder
 
-    /// One folder's delta and re-read list, and the ids whose last verb the
+    /// One folder's delta, and the ids whose last verb the
     /// caller reads after every folder's delta (#890).
     private func readFolder(
         _ folder: ChangeFolder, request: ChangeRequest, allowance: inout ChangeReadAllowance
@@ -329,14 +332,6 @@ extension ExchangeProvider {
             }
         }
 
-        // Messages kept back on an earlier pass, read again.
-        if !Self.isRefusal(ending) {
-            let alreadyAnswered = collected.answeredIds
-            let asked = (request.recheck[folder.id] ?? []).filter { !alreadyAnswered.contains($0) }
-            try await reread(asked, folder: folder, context: context, allowance: &allowance,
-                             collected: &collected, changes: &changes)
-        }
-
         var finished = Self.finish(
             changes, collected: collected, state: state, stored: stored, ending: ending, now: context.clock())
         // A run's baseline read that passed no page did not move the folder,
@@ -395,11 +390,6 @@ extension ExchangeProvider {
     /// clears it with the folder's coverage.
     private nonisolated static func refused(_ changes: FolderChanges, _ reason: ChangeRefusal) -> FolderChanges {
         FolderChanges(folderId: changes.folderId, status: .refused(reason), rereadLater: changes.rereadLater)
-    }
-
-    private nonisolated static func isRefusal(_ ending: FolderReadEnding) -> Bool {
-        if case .refused = ending { return true }
-        return false
     }
 
     /// Re-read messages a change was kept back for: in this folder = a full
@@ -846,14 +836,7 @@ struct CollectedChanges {
     }
 
     var records: [ChangeRecord] { order.compactMap { recordsById[$0] } }
-    var removals: [String] { order.filter { removed.contains($0) } }
-    /// Messages this read has answered for the re-read list: removed, or with a
-    /// record carrying every field the apply keeps back (read state, flag, user
-    /// labels). A message with only a partial record is still read again in full.
-    var answeredIds: Set<String> {
-        Set(recordsById.filter { $0.value.carriesKeptBackFields }.keys).union(removed)
-    }
-}
+    var removals: [String] { order.filter { removed.contains($0) } }}
 
 private enum FolderReadEnding {
     case baselineDone

@@ -649,14 +649,17 @@ struct IMAPChangeReaderTests {
         }
     }
 
-    @Test("Scope: a push pass answers the inbox's re-read list, on an unchanged bookmark too; a gone message is removed")
-    func inboxOnlyAnswersInboxRecheck() async throws {
+    @Test("Re-reads: the inbox's listed messages are read again whatever its bookmark, which stays; a gone one is removed, and no other folder is touched")
+    func rereadsAnswerTheInboxList() async throws {
         try await Self.withWorld(inbox: [1, 2, 3]) { w in
             let cursor = try await Self.baseline(w)
-            // Nothing changed since the bookmark: only the re-read list names 2 and 5.
-            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], scope: .inboxOnly,
+            let before = w.server.recordedCommands().count
+            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], scope: .rereads,
                                                             recheck: [w.inboxId: ["2", "5"]]))
-            #expect(Self.isTracked(changes.status), "\(changes.status)")
+            guard case .notRun = changes.status else { Issue.record("expected notRun, got \(changes.status)"); return }
+            #expect(changes.cursor == nil, "the bookmark is not moved")
+            #expect(!w.server.recordedCommands().dropFirst(before).contains { $0.contains(Self.archivePath) },
+                    "a folder with nothing to read again is not opened")
             #expect(changes.records.map(\.messageId) == ["2"], "the held message is read again")
             #expect(changes.removals == ["5"], "the gone one is removed")
         }
@@ -666,7 +669,7 @@ struct IMAPChangeReaderTests {
     func recheckOnUnsyncedFolder() async throws {
         try await Self.withWorld(inbox: [1], archive: [10, 11]) { w in
             w.server.setFlags(["\\Seen"], in: Self.archivePath, uid: 10)
-            let set = try await Self.read(w, recheck: [w.archiveId: ["10", "12"]])
+            let set = try await Self.read(w, scope: .rereads, recheck: [w.archiveId: ["10", "12"]])
             let archive = try #require(set.folders.first { $0.folderId == w.archiveId })
             #expect(archive.records.map(\.messageId) == ["10"])
             #expect(archive.records.first?.isRead == true)
@@ -684,7 +687,7 @@ struct IMAPChangeReaderTests {
             w.server.suppressFetchRecord(in: Self.archivePath, uids: [10])
             w.server.answerNextUIDSearch(in: Self.archivePath, all: "1:50000000")
             let start = ContinuousClock.now
-            let set = try await Self.read(w, recheck: [w.archiveId: ["10", "50000001"]])
+            let set = try await Self.read(w, scope: .rereads, recheck: [w.archiveId: ["10", "50000001"]])
             let elapsed = ContinuousClock.now - start
             #expect(w.server.compactUIDSearchAnswersServed() == 1, "setup: the confirming SEARCH got the compact answer")
             let archive = set.folders.first { $0.folderId == w.archiveId }
@@ -698,7 +701,7 @@ struct IMAPChangeReaderTests {
         try await Self.withWorld(inbox: [1], archive: [10, 11]) { w in
             w.server.suppressFetchRecord(in: Self.archivePath, uids: [10])
             w.server.answerNextUIDSearch(in: Self.archivePath, all: "10")
-            let set = try await Self.read(w, recheck: [w.archiveId: ["10", "50000001"]])
+            let set = try await Self.read(w, scope: .rereads, recheck: [w.archiveId: ["10", "50000001"]])
             #expect(w.server.compactUIDSearchAnswersServed() == 1, "setup: the confirming SEARCH got the answer under test")
             let archive = try #require(set.folders.first { $0.folderId == w.archiveId })
             #expect(archive.rereadLater == ["10"], "still on the server: read again, never removed")
@@ -734,72 +737,29 @@ struct IMAPChangeReaderTests {
         return searches == 1 && w.server.compactUIDSearchAnswersServed() == 1
     }
 
-    @Test("Recheck: a refused confirming SEARCH answer leaves its UIDs on the re-read list, and the tracked folder's other changes still come in",
+    @Test("Recheck: a refused confirming SEARCH answer leaves its UIDs on the re-read list; the rest of the re-read stands",
           arguments: ["COUNT 1", "ALL 1:50000000", "no result", "refused NO", "refused BADCHARSET"])
-    func refusedConfirmingAnswerKeepsTheTrackedRead(_ answer: String) async throws {
+    func refusedConfirmingAnswerKeepsTheRead(_ answer: String) async throws {
         try await Self.withWorld(inbox: [1, 2, 3]) { w in
-            let cursor = try await Self.baseline(w)
-            w.server.setFlags(["\\Seen"], in: Self.inboxPath, uid: 1)
-            w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
-            Self.answerConfirmingSearch(w, answer)
-            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]]))
-            #expect(Self.confirmingSearchGotTheAnswer(w, answer), "setup: the confirming SEARCH got the answer under test")
-            #expect(Self.isTracked(changes.status), "the folder's read stands: \(changes.status)")
-            #expect(changes.records.first { $0.messageId == "1" }?.isRead == true, "the flag changed elsewhere comes in")
-            #expect(changes.rereadLater == ["3"], "the uncertain message is read again next pass")
-            #expect(changes.removals.isEmpty, "a refused answer removes nothing")
-        }
-    }
-
-    @Test("Recheck: on an untracked folder a refused confirming SEARCH answer leaves its UIDs on the re-read list; the folder is untracked, not failed, and the rest of the re-read stands",
-          arguments: ["COUNT 1", "ALL 1:50000000", "no result", "refused NO", "refused BADCHARSET"])
-    func refusedConfirmingAnswerOnUntrackedFolder(_ answer: String) async throws {
-        try await Self.withWorld(inbox: [1, 2, 3]) { w in
-            w.server.setNoModSeq(true, for: Self.inboxPath)
             // On the same re-read list: 1 reads normally, 2 is marked deleted
             // elsewhere, and 3 does not come back from the FETCH.
             w.server.setFlags(["\\Deleted"], in: Self.inboxPath, uid: 2)
             w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
             Self.answerConfirmingSearch(w, answer)
-            let changes = try await Self.inbox(w, Self.read(w, recheck: [w.inboxId: ["1", "2", "3"]]))
-            #expect(changes.records.contains { $0.messageId == "1" }, "the message the FETCH read comes in")
-            #expect(changes.removals == ["2"], "the message marked deleted is removed: \(changes.removals)")
+            let changes = try await Self.inbox(w, Self.read(w, scope: .rereads, recheck: [w.inboxId: ["1", "2", "3"]]))
             #expect(Self.confirmingSearchGotTheAnswer(w, answer), "setup: the confirming SEARCH got the answer under test")
-            var isUntracked = false
-            if case .untracked = changes.status { isUntracked = true }
-            #expect(isUntracked, "untracked, not failed: \(changes.status)")
+            #expect(changes.records.map(\.messageId) == ["1"], "the message the FETCH read comes in")
+            #expect(changes.removals == ["2"], "the message marked deleted is removed: \(changes.removals)")
             #expect(changes.rereadLater == ["3"], "the uncertain message is read again next pass")
-        }
-    }
-
-    /// #983 with #989: a bookmarked folder whose server stops keeping modseqs
-    /// reads untracked through the re-read, and a refused confirming SEARCH there
-    /// still leaves its UID on the re-read list with the modseqs reported lost,
-    /// the bookmark untouched and nothing removed, in both session modes.
-    @Test("Recheck: on a bookmarked NOMODSEQ folder a refused confirming SEARCH keeps the UID on the re-read list and still reports the modseqs lost",
-          arguments: ["QRESYNC", "CONDSTORE"])
-    func refusedConfirmingAnswerOnNoModSeqFolder(_ mode: String) async throws {
-        let capabilities = mode == "QRESYNC" ? IMAPChangeCondstoreTests.qresync : IMAPChangeCondstoreTests.condstore
-        try await Self.withWorld(capabilities: capabilities, inbox: [1, 2, 3]) { w in
-            let cursor = try await Self.baseline(w)
-            w.server.setNoModSeq(true, for: Self.inboxPath)
-            w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
-            Self.answerConfirmingSearch(w, "refused NO")
-            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]]))
-            #expect(Self.confirmingSearchGotTheAnswer(w, "refused NO"), "\(mode) setup: the confirming SEARCH was refused")
-            var lost = false
-            if case .untracked(let observation) = changes.status { lost = observation.modSeqsLost }
-            #expect(lost, "\(mode): untracked with the modseqs reported lost, got \(changes.status)")
-            #expect(changes.rereadLater == ["3"], "\(mode): the uncertain message is read again next pass")
-            #expect(changes.removals.isEmpty, "\(mode): a refused answer removes nothing")
-            #expect(changes.cursor == nil, "\(mode): the bookmark is unchanged")
+            guard case .notRun = changes.status else { Issue.record("expected notRun, got \(changes.status)"); return }
         }
     }
 
     /// The other side of #989's boundary: a confirming SEARCH that gets no answer
-    /// in time is a failed request, not a refused answer. The folder's read fails
-    /// with its bookmark kept and its failure time set, and nothing is removed.
-    @Test("Recheck: a confirming SEARCH that times out fails the folder's read, keeps its bookmark and removes nothing")
+    /// in time is a failed request, not a refused answer. Nothing of it applies,
+    /// and the folder's bookmark and its failure time, which are about the
+    /// folder's own changes, stay as they were.
+    @Test("Recheck: a confirming SEARCH that times out fails the re-read, applies nothing and leaves the bookmark alone")
     func confirmingSearchTimeoutFailsTheRead() async throws {
         try await Self.withWorld(inbox: [1, 2, 3]) { w in
             let cursor = try await Self.baseline(w)
@@ -807,36 +767,23 @@ struct IMAPChangeReaderTests {
             w.server.stallNextCommand(containing: "UID SEARCH", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
             let start = Date()
             let changes = try await Self.inbox(w, Self.read(
-                w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]],
+                w, cursors: [w.inboxId: cursor], scope: .rereads, recheck: [w.inboxId: ["3"]],
                 context: ChangeContext(deadline: start.addingTimeInterval(60), clock: { start }, onProgress: { _ in })))
             var failed = false
             if case .failed = changes.status { failed = true }
             #expect(failed, "a timed-out SEARCH fails the read: \(changes.status)")
-            let kept = try #require(IMAPChangeCursor.decode(changes.cursor))
-            let stored = try #require(IMAPChangeCursor.decode(cursor))
-            #expect(kept.failingSince == start, "the failure time is set")
-            #expect(kept.uidNext == stored.uidNext && kept.highestModSeq == stored.highestModSeq, "the bookmark is kept")
+            #expect(changes.cursor == nil, "the bookmark is untouched, no failure time set")
             #expect(changes.removals.isEmpty && changes.records.isEmpty, "nothing of the failed read applies")
         }
     }
 
-    /// Sync timing promise (a new-mail signal is never left to the next poll):
-    /// a message that arrives in the same pass as a refused confirming SEARCH
-    /// comes in with that pass. The arrivals' own SEARCH, which comes first, is
-    /// answered with the new UID; the confirming one is refused.
-    @Test("Recheck: new mail in the same pass as a refused confirming SEARCH answer comes in with that pass")
-    func newMailComesInBesideARefusedConfirmingAnswer() async throws {
-        try await Self.withWorld(inbox: [1, 2, 3]) { w in
-            let cursor = try await Self.baseline(w)
-            w.server.setMessages([1, 2, 3, 4].map(Self.message), in: Self.inboxPath)
+    @Test("Recheck: re-reads leave the passes' folder order as it was")
+    func rereadsKeepTheReadOrder() async throws {
+        try await Self.withWorld(inbox: [1, 2, 3], archive: [1]) { w in
             w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
-            w.server.answerNextUIDSearch(in: Self.inboxPath, esearchData: "ALL 4")
-            w.server.answerNextUIDSearch(in: Self.inboxPath, esearchData: "COUNT 1")
-            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: ["3"]]))
-            #expect(Self.isTracked(changes.status), "the folder's read stands: \(changes.status)")
-            let arrival = changes.records.first { $0.messageId == "4" }
-            #expect(arrival?.header?.subject == "change fixture 4", "the new message comes in this pass")
-            #expect(changes.rereadLater == ["3"], "the uncertain message is read again next pass")
+            w.server.stallNextCommand(containing: "UID SEARCH", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+            _ = try await Self.read(w, scope: .rereads, recheck: [w.inboxId: ["3"], w.archiveId: ["1"]])
+            #expect(await w.provider.changeReadLast == nil && w.provider.changeReadFirst.isEmpty && w.provider.changeInboxTimeouts == 0)
         }
     }
 
@@ -1592,20 +1539,16 @@ struct IMAPChangeReaderTests {
 
     @Test("Budget spent after the QRESYNC SELECT: the folder is not run, keeps its old bookmark, and nothing applies")
     func budgetSpentAfterSelect() async throws {
-        enum Shape: CaseIterable { case arrivals, changedNotHeld, recheck }
+        enum Shape: CaseIterable { case arrivals, changedNotHeld }
         for shape in Shape.allCases {
             try await Self.withWorld(inbox: [1, 2, 3]) { w in
                 let cursor = try await Self.baseline(w)
-                var recheck: [String: [String]] = [:]
                 switch shape {
                 case .arrivals:
                     w.server.setMessages([1, 2, 3, 4].map(Self.message), in: Self.inboxPath)
                 case .changedNotHeld:
                     w.local.remove(w.inboxId, [2])
                     w.server.setFlags(["\\Seen"], in: Self.inboxPath, uid: 2)
-                case .recheck:
-                    w.server.setFlags(["\\Seen"], in: Self.inboxPath, uid: 1)
-                    recheck = [w.inboxId: ["3"]]
                 }
                 // Budget left until the QRESYNC SELECT has been sent, none after.
                 let server = w.server
@@ -1617,7 +1560,7 @@ struct IMAPChangeReaderTests {
                             ? start.addingTimeInterval(120) : start
                     },
                     onProgress: { _ in })
-                let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], recheck: recheck, context: context))
+                let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], context: context))
                 guard case .notRun = changes.status else { Issue.record("\(shape): expected notRun, got \(changes.status)"); return }
                 #expect(changes.cursor == nil, "\(shape): the old bookmark stays")
                 #expect(changes.records.isEmpty && changes.removals.isEmpty && changes.rereadLater.isEmpty, "\(shape): nothing applies")

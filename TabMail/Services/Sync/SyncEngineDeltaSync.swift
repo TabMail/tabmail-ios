@@ -44,7 +44,13 @@ extension SyncEngine {
         let outcome = try await readAndApplyChanges(
             account: account, provider: provider, request: request, deadline: deadline, pass: pass)
         await redriveArmedTurnovers(accountId: account.id, until: request.context.deadline)
-        return outcome ?? ChangePassOutcome()
+        guard var outcome else { return ChangePassOutcome() }
+        // A pass that needs its listings gets them first: they bring its new mail.
+        if !outcome.needsListing,
+           try await rereadNotedMessages(account: account, provider: provider, request: request, after: outcome) {
+            outcome.hadChanges = true
+        }
+        return outcome
     }
 
     /// Publish downloading phase for a specific account.

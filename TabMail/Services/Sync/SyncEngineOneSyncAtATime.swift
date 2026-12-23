@@ -240,6 +240,14 @@ extension SyncEngine {
         syncFollowUpWanted.contains(accountId)
     }
 
+    /// Whether anything but a catch-up slice waits for the account's turn: a
+    /// follow-up owed to new mail, a listing the user asked for, a Settings reset.
+    /// A pass's re-reads of noted messages (#917) stop for it.
+    func otherWorkWaitsForTurn(accountId: String) -> Bool {
+        syncFollowUpWanted.contains(accountId)
+            || (syncPassWaiters[accountId] ?? []).contains { !$0.isBackgroundChunk }
+    }
+
     /// Waits for the account's turn; false only when the test harness released
     /// a wait that overran `SyncConfig.syncTurnWaitTestBoundSeconds`. The waiter
     /// joins the back of the line, except a follow-up or the folder view's listing

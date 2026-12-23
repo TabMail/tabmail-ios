@@ -581,10 +581,11 @@ struct ChangeApplyTests {
         }
     }
 
-    @Test("Over the re-read limit, the extra ids are not kept and the folder's catch-up is armed")
-    func recheckOverflowArmsCatchUp() async throws {
+    /// #917: nothing else would read these messages' labels again.
+    @Test("Every declined change is kept on the re-read list, however many one pass declines, and no catch-up is armed")
+    func recheckKeepsEveryId() async throws {
         try await Self.withWorld { w in
-            let ids = (0...SyncConfig.changeRecheckLimit).map { "ov\($0)" }
+            let ids = (0..<1_000).map { "ov\($0)" }
             try w.insertOp(.archive, ids: ids, path: "INBOX")
             try await w.pool.write { db in
                 try db.execute(sql: "UPDATE folder SET catchUpState = '{}' WHERE id = ?", arguments: [w.archiveId])
@@ -594,12 +595,12 @@ struct ChangeApplyTests {
                 Self.tracked(request, records: [archiveId: ids.map { ChangeRecord(header: Self.info($0)) }])
             }])
             try await w.pass()
-            #expect(try w.state(w.archiveId).recheck.count == SyncConfig.changeRecheckLimit)
+            #expect(Set(try w.state(w.archiveId).recheck) == Set(ids), "no declined change is left out")
             let lapses = try await w.pool.read { db in
                 try Int.fetchOne(db, sql: "SELECT json_extract(catchUpState, '$.' || ?) FROM folder WHERE id = ?",
                                  arguments: [CatchUpLapse.countKey, w.archiveId])
             }
-            #expect(lapses == 1, "the folder's catch-up is armed")
+            #expect(lapses == nil, "nothing is left out, so no catch-up is armed")
         }
     }
 
@@ -740,40 +741,267 @@ struct ChangeApplyTests {
         }
     }
 
-    // MARK: - The re-read budget
+    // MARK: - The re-read step (#917)
 
-    @Test("One pass asks for at most the re-read budget, taking the folders' lists in turn; the ids not asked for stay listed")
-    func rereadBudgetPerPass() async throws {
-        try await Self.withWorld { w in
-            let budget = SyncConfig.changeRereadBudgetPerPass
-            let inboxIds = (0..<(budget + 10)).map { "rb-inbox-\($0)" }
-            let archiveIds = (0..<5).map { "rb-archive-\($0)" }
-            try await w.pool.write { db in
-                try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?",
-                               arguments: [FolderChangeState(recheck: inboxIds).encoded, w.inboxId])
-                try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?",
-                               arguments: [FolderChangeState(recheck: archiveIds).encoded, w.archiveId])
+    /// One request the scripted reader got: its scope and the ids it asks for.
+    struct Asked: Sendable {
+        let scope: ChangeScope
+        let recheck: [String: [String]]
+        var ids: [String] { recheck.values.flatMap { $0 } }
+    }
+
+    /// A reader that answers the pass's own read with `first`, and every group of
+    /// re-reads with a full record for each id asked for, in the folder listing it.
+    /// Returns what it was asked, in order.
+    static func answerRereads(
+        _ w: World, first: @escaping @Sendable (ChangeRequest) -> ChangeSet = { tracked($0) },
+        onGroup: @escaping @Sendable (Int, ChangeRequest) async throws -> ChangeSet? = { _, _ in nil }
+    ) async -> @Sendable () -> [Asked] {
+        let asked = AskedLog()
+        await w.mock.setChangeReader { _, request in
+            let groups = asked.append(Asked(scope: request.scope, recheck: request.recheck))
+            guard request.scope == .rereads else { return first(request) }
+            if let answer = try await onGroup(groups, request) { return answer }
+            return reread(request)
+        }
+        return { asked.all }
+    }
+
+    static func reread(_ request: ChangeRequest) -> ChangeSet {
+        ChangeSet(account: .unchanged, folderList: nil, folders: request.folders.map { folder in
+            FolderChanges(folderId: folder.id, status: .notRun,
+                          records: (request.recheck[folder.id] ?? []).map { ChangeRecord(header: info($0, isRead: true)) })
+        })
+    }
+
+    final class AskedLog: Sendable {
+        private let log = Mutex<[Asked]>([])
+        var all: [Asked] { log.withLock { $0 } }
+        /// Returns how many groups of re-reads were asked for before this one.
+        func append(_ asked: Asked) -> Int {
+            log.withLock { log in
+                defer { log.append(asked) }
+                return log.count { $0.scope == .rereads }
             }
-            let asked = Mutex<[String: [String]]>([:])
-            await w.script([{ _, request in
-                asked.withLock { $0 = request.recheck }
-                return Self.tracked(request)
-            }])
-            try await w.pass()
-            let request = asked.withLock { $0 }
-            #expect(Set(request.values.flatMap { $0 }).count == budget, "one pass asks for the budget, no more")
-            #expect(request[w.archiveId] == archiveIds, "a short list is not starved by a long one")
-            #expect(request[w.inboxId] == Array(inboxIds.prefix(budget - archiveIds.count)), "a list is asked for from its front")
-            #expect(try w.state(w.inboxId).recheck == inboxIds, "no id is dropped: the ids not asked for, and those not answered, stay")
-            #expect(try w.state(w.archiveId).recheck == archiveIds)
         }
     }
 
-    @Test("The re-read budget counts distinct ids and takes the lists position by position")
-    func rereadIdsWithinBudgetTakesListsInTurn() {
-        let chosen = SyncEngine.rereadIdsWithinBudget([["a1", "a2", "a3"], ["b1"], ["a1", "c2"]], budget: 3)
+    func list(_ w: World, _ ids: [String], in folderId: String) async throws {
+        try await w.pool.write { db in
+            try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?",
+                           arguments: [FolderChangeState(recheck: ids).encoded, folderId])
+        }
+    }
+
+    @Test("One pass reads every noted message again, a group at a time after its own read, each id asked for once")
+    func onePassReadsEveryNotedMessage() async throws {
+        try await Self.withWorld { w in
+            let group = SyncConfig.changeRereadGroupSize
+            let inboxIds = (0..<(group * 4 + 3)).map { String(format: "rb-inbox-%03d", $0) }
+            let archiveIds = (0..<5).map { "rb-archive-\($0)" }
+            try await list(w, inboxIds, in: w.inboxId)
+            try await list(w, archiveIds, in: w.archiveId)
+            let asked = await Self.answerRereads(w)
+
+            try await w.pass()
+
+            let requests = asked()
+            #expect(requests.first?.scope == .all && requests.first?.ids.isEmpty == true, "the pass's own read comes first and asks for no noted message")
+            let groups = requests.dropFirst()
+            #expect(groups.allSatisfy { $0.scope == .rereads && !$0.ids.isEmpty && $0.ids.count <= group })
+            #expect(groups.flatMap(\.ids).sorted() == (inboxIds + archiveIds).sorted(), "every noted message is asked for, once")
+            #expect(groups.first?.recheck[w.archiveId] == archiveIds, "a short list is not starved by a long one")
+            #expect(try w.state(w.inboxId).recheck.isEmpty && w.state(w.archiveId).recheck.isEmpty, "none is left")
+        }
+    }
+
+    @Test("One group counts distinct ids and takes the lists position by position")
+    func nextRereadsTakesListsInTurn() {
+        let chosen = SyncEngine.nextRereads([["a1", "a2", "a3"], ["b1"], ["a1", "c2"]], count: 3)
         #expect(chosen == ["a1", "b1", "a2"])
-        #expect(SyncEngine.rereadIdsWithinBudget([["a1"], ["a1"]], budget: 3) == ["a1"])
+        #expect(SyncEngine.nextRereads([["a1"], ["a1"]], count: 3) == ["a1"])
+    }
+
+    /// Sync timing promise: new mail never waits for older work of the same pass.
+    @Test("New mail and the bookmark are stored, and the inbox told to reload, before the first noted message is read")
+    func newMailLandsBeforeTheRereads() async throws {
+        try await Self.withWorld { w in
+            try await list(w, ["noted"], in: w.inboxId)
+            let inboxId = w.inboxId
+            let told = Mutex(false)
+            let observer = NotificationCenter.default.addObserver(forName: .inboxDataDidChange, object: nil, queue: nil) { _ in
+                told.withLock { $0 = true }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            let seen = Mutex<(row: Bool, cursor: String?, told: Bool)?>(nil)
+            let asked = await Self.answerRereads(w, first: { request in
+                Self.tracked(request, records: [inboxId: [ChangeRecord(header: Self.info("new-mail"))]])
+            }, onGroup: { _, _ in
+                let row = try w.row("new-mail", in: inboxId) != nil
+                let cursor = try w.account().lastHistoryId
+                seen.withLock { $0 = (row, cursor, told.withLock { $0 }) }
+                return nil
+            })
+            try await w.pass()
+            #expect(asked().count == 2, "precondition: the noted message was read")
+            let atFirstGroup = try #require(seen.withLock { $0 })
+            #expect(atFirstGroup.row, "the new mail is stored")
+            #expect(atFirstGroup.cursor == "200", "the bookmark is stored")
+            #expect(atFirstGroup.told, "the inbox reloads now, not at the end of the sync")
+        }
+    }
+
+    /// Sync timing promise: work waiting for the account's turn waits for one
+    /// group of re-reads at most.
+    @Test("The re-reads stop after the group during which new mail asked for a sync; the rest stays noted")
+    func rereadsYieldToWaitingWork() async throws {
+        try await Self.withWorld { w in
+            let ids = (0..<(SyncConfig.changeRereadGroupSize * 3)).map { String(format: "yield-%03d", $0) }
+            try await list(w, ids, in: w.inboxId)
+            let engine = SyncEngine()
+            let accountId = w.accountId
+            let asked = await Self.answerRereads(w, onGroup: { _, _ in
+                await engine.wantFollowUpForTesting(accountId: accountId)
+                return nil
+            })
+            _ = try await engine.performChangePass(account: try w.account(), provider: w.mock)
+            #expect(asked().count == 2, "the pass's own read and one group")
+            #expect(try w.state(w.inboxId).recheck == Array(ids.dropFirst(SyncConfig.changeRereadGroupSize)))
+        }
+    }
+
+    @Test("Work waiting in line for the account's turn stops the re-reads; a waiting catch-up slice does not")
+    func waitingWorkIsSeen() async throws {
+        try await Self.withWorld { w in
+            let engine = SyncEngine()
+            let accountId = w.accountId
+            let gate = AsyncStream<Void>.makeStream()
+            let holder = Task {
+                await engine.oneSyncAtATime(accountId: accountId) { for await _ in gate.stream { break } }
+            }
+            func waitUntilWaiting(_ count: Int) async -> Bool {
+                for _ in 0..<500 {
+                    if await engine.syncPassWaiterCountForTesting(accountId: accountId) == count { return true }
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                return false
+            }
+            while await !engine.syncPassRunning.contains(accountId) { await Task.yield() }
+            #expect(await !engine.otherWorkWaitsForTurn(accountId: accountId), "nothing waits")
+            let slice = Task { await engine.oneSyncAtATime(accountId: accountId, place: .backgroundChunk) {} }
+            #expect(await waitUntilWaiting(1), "precondition: the slice waits")
+            #expect(await !engine.otherWorkWaitsForTurn(accountId: accountId), "a catch-up slice waits for the whole pass")
+            let listing = Task { await engine.oneSyncAtATime(accountId: accountId, place: .aheadOfBackgroundChunks) {} }
+            #expect(await waitUntilWaiting(2), "precondition: the listing waits")
+            #expect(await engine.otherWorkWaitsForTurn(accountId: accountId), "a folder the user opened does not")
+            gate.continuation.yield()
+            await holder.value
+            await listing.value
+            await slice.value
+        }
+    }
+
+    @Test("The re-reads end with the pass's read budget; what is left stays noted")
+    func rereadsEndWithTheReadBudget() async throws {
+        try await Self.withWorld { w in
+            let ids = (0..<(SyncConfig.changeRereadGroupSize * 3)).map { String(format: "late-%03d", $0) }
+            try await list(w, ids, in: w.inboxId)
+            let start = Date()
+            let now = Mutex(start)
+            let engine = SyncEngine(changeReadClock: { now.withLock { $0 } })
+            let asked = await Self.answerRereads(w, onGroup: { groups, _ in
+                if groups == 1 { now.withLock { $0 = start.addingTimeInterval(SyncConfig.changeReadBudgetSeconds) } }
+                return nil
+            })
+            _ = try await engine.performChangePass(account: try w.account(), provider: w.mock)
+            #expect(asked().count == 3, "the pass's own read and the two groups that started in time")
+            #expect(try w.state(w.inboxId).recheck == Array(ids.dropFirst(SyncConfig.changeRereadGroupSize * 2)))
+        }
+    }
+
+    @Test("A push or background pass reads the Inbox's noted messages only")
+    func inboxOnlyPassReadsTheInboxList() async throws {
+        try await Self.withWorld { w in
+            try await list(w, ["in-1"], in: w.inboxId)
+            try await list(w, ["ar-1"], in: w.archiveId)
+            let asked = await Self.answerRereads(w)
+            _ = try await SyncEngine().performChangePass(account: try w.account(), provider: w.mock, inboxOnly: true)
+            #expect(asked().last?.recheck == [w.inboxId: ["in-1"]])
+            #expect(try w.state(w.archiveId).recheck == ["ar-1"], "the rest waits for a pass over every folder")
+        }
+    }
+
+    /// A push reads the Inbox's list only (#917). Whatever it, and an app opened
+    /// only for a moment, leave is read by the next foreground passes.
+    @Test("What a background pass left noted in the other folders is read by foreground passes, a group each when the app is only opened briefly")
+    func briefForegroundPassesReadWhatABackgroundPassLeft() async throws {
+        try await Self.withWorld { w in
+            let group = SyncConfig.changeRereadGroupSize
+            let ids = (0..<(group * 2 + 5)).map { String(format: "left-%03d", $0) }
+            try await list(w, ids, in: w.archiveId)
+            let start = Date()
+            let now = Mutex(start)
+            let asked = await Self.answerRereads(w, onGroup: { _, _ in
+                // The app is closed during the group: no later one starts in this pass.
+                now.withLock { $0 = $0.addingTimeInterval(SyncConfig.changeReadBudgetSeconds) }
+                return nil
+            })
+            let engine = SyncEngine(changeReadClock: { now.withLock { $0 } })
+            _ = try await engine.performChangePass(account: try w.account(), provider: w.mock, inboxOnly: true)
+            #expect(try w.state(w.archiveId).recheck == ids, "precondition: the background pass leaves the Archive's list")
+            #expect(asked().allSatisfy { $0.ids.isEmpty }, "precondition: it read none of it")
+
+            for opened in 1...3 {
+                _ = try await engine.performChangePass(account: try w.account(), provider: w.mock)
+                #expect(try w.state(w.archiveId).recheck == Array(ids.dropFirst(group * opened)), "opening \(opened) reads the next group")
+            }
+            #expect(asked().flatMap(\.ids).sorted() == ids, "every one is read, once")
+        }
+    }
+
+    @Test("A failed group ends the re-reads, never the pass: its new mail and bookmark stand and every id stays noted")
+    func failedRereadKeepsThePass() async throws {
+        try await Self.withWorld { w in
+            let ids = (0..<(SyncConfig.changeRereadGroupSize + 1)).map { String(format: "fail-%03d", $0) }
+            try await list(w, ids, in: w.inboxId)
+            let inboxId = w.inboxId
+            let asked = await Self.answerRereads(w, first: { request in
+                Self.tracked(request, records: [inboxId: [ChangeRecord(header: Self.info("new-mail"))]])
+            }, onGroup: { _, _ in throw URLError(.notConnectedToInternet) })
+            let outcome = try await w.outcome()
+            #expect(asked().count == 2, "no second group after a failed one")
+            #expect(outcome.succeeded && outcome.hadChanges)
+            #expect(try w.row("new-mail", in: w.inboxId) != nil)
+            #expect(try w.account().lastHistoryId == "200")
+            #expect(try w.state(w.inboxId).recheck == ids)
+        }
+    }
+
+    @Test("A cancelled re-read cancels the pass")
+    func cancelledRereadCancels() async throws {
+        try await Self.withWorld { w in
+            try await list(w, ["c-1"], in: w.inboxId)
+            _ = await Self.answerRereads(w, onGroup: { _, _ in throw CancellationError() })
+            await #expect(throws: CancellationError.self) { _ = try await w.outcome() }
+        }
+    }
+
+    @Test("A noted message the pass's own read answered in full is not read again; one with a partial record is")
+    func answeredIdsAreNotReadAgain() async throws {
+        try await Self.withWorld { w in
+            for id in ["full", "partial"] { try w.insertRow(id, in: w.inboxId, path: "INBOX") }
+            // The user's own action keeps both changes back, so both stay noted.
+            try w.insertOp(.markUnread, ids: ["full", "partial"], path: "INBOX")
+            try await list(w, ["full", "partial"], in: w.inboxId)
+            let inboxId = w.inboxId
+            let asked = await Self.answerRereads(w, first: { request in
+                var partial = ChangeRecord(messageId: "partial")
+                partial.isRead = true
+                return Self.tracked(request, records: [inboxId: [ChangeRecord(header: Self.info("full", isRead: true)), partial]])
+            })
+            try await w.pass()
+            #expect(asked().dropFirst().map(\.recheck) == [[w.inboxId: ["partial"]]])
+        }
     }
 
     @Test("A re-read id kept back again goes to the back of its list, behind the ids the pass did not read")
@@ -782,17 +1010,16 @@ struct ChangeApplyTests {
             try w.insertRow("rot-a", in: w.inboxId, path: "INBOX")
             try w.insertRow("rot-b", in: w.inboxId, path: "INBOX")
             try w.insertOp(.markRead, ids: ["rot-a"], path: "INBOX")
-            try await w.pool.write { db in
-                try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?",
-                               arguments: [FolderChangeState(recheck: ["rot-a", "rot-b", "rot-c"]).encoded, w.inboxId])
-            }
+            try await list(w, ["rot-a", "rot-b", "rot-c"], in: w.inboxId)
             let inboxId = w.inboxId
-            await w.script([{ _, request in
-                Self.tracked(request, records: [inboxId: [
-                    ChangeRecord(header: Self.info("rot-a", isRead: true)),
-                    ChangeRecord(header: Self.info("rot-b", isRead: true)),
-                ]])
-            }])
+            _ = await Self.answerRereads(w, onGroup: { _, request in
+                ChangeSet(account: .unchanged, folderList: nil, folders: [
+                    FolderChanges(folderId: inboxId, status: .notRun, records: [
+                        ChangeRecord(header: Self.info("rot-a", isRead: true)),
+                        ChangeRecord(header: Self.info("rot-b", isRead: true)),
+                    ]),
+                ])
+            })
             try await w.pass()
             #expect(try w.state(w.inboxId).recheck == ["rot-c", "rot-a"],
                     "rot-b applied and left; rot-a was kept back again and waits behind rot-c")
@@ -839,5 +1066,12 @@ struct ChangeApplyTests {
         let encoded = try #require(marked.encoded, "an untracked state owed a self-heal pass is stored")
         let readBack = FolderChangeState(raw: encoded)
         #expect(readBack.selfHealDue && !readBack.tracking)
+    }
+}
+
+extension SyncEngine {
+    /// A new-mail trigger that found the account busy (`oneSyncAtATimeOrFollowUp`).
+    fileprivate func wantFollowUpForTesting(accountId: String) {
+        syncFollowUpWanted.insert(accountId)
     }
 }

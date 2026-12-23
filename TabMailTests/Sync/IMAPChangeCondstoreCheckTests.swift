@@ -44,8 +44,8 @@ struct IMAPChangeCondstoreCheckTests {
     /// #989 through the removal check: its chunk SEARCH leaves out a held
     /// message, and the proof SEARCH that would confirm it gone is refused. The
     /// check still completes (the folder is tracked) and nothing is removed; the
-    /// message waits on the re-read list, and the next read removes it.
-    @Test("A refused proof SEARCH in the removal check leaves the candidate on the re-read list; the next read removes it")
+    /// message waits on the re-read list, and the next re-read removes it.
+    @Test("A refused proof SEARCH in the removal check leaves the candidate on the re-read list; the next re-read removes it")
     func refusedProofSearchRereadsTheCandidate() async throws {
         try await C.withWorld(inbox: [1, 2, 3, 4]) { w in
             let base = try await R.baseline(w)
@@ -61,7 +61,7 @@ struct IMAPChangeCondstoreCheckTests {
             #expect(first.rereadLater == ["1"], "the candidate waits on the re-read list: \(first.rereadLater)")
             let cursor = try #require(first.cursor)
 
-            let second = try await R.inbox(w, R.read(w, cursors: [w.inboxId: cursor], recheck: [w.inboxId: first.rereadLater]))
+            let second = try await R.inbox(w, R.read(w, cursors: [w.inboxId: cursor], scope: .rereads, recheck: [w.inboxId: first.rereadLater]))
             #expect(second.removals == ["1"], "the next read proves it gone and removes it: \(second.removals)")
             #expect(second.rereadLater.isEmpty)
         }

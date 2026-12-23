@@ -142,10 +142,10 @@ extension GmailDeltaApplyInvariantTests {
         }
     }
 
-    @Test("#891: every labelled row is kept on the list, past the limit on a pass's own additions")
+    @Test("#891: every labelled row is put on the list, however many there are")
     func refusalKeepsEveryLabelledRow() async throws {
         try await Self.withWorld(seeds: []) { w in
-            let count = SyncConfig.changeRecheckLimit + 1
+            let count = 250
             for index in 0..<count {
                 try w.label(try w.insertRow("p891-many-\(index)", in: w.label))
             }

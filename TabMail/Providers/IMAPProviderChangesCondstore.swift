@@ -56,7 +56,7 @@ extension IMAPProvider {
     /// One folder with a bookmark carrying its count, on a CONDSTORE session.
     func readCondstoreFolder(
         _ folder: ChangeFolder, cursor: IMAPChangeCursor, observation: FolderObservation,
-        recheckIds: [UInt32], server: IMAPServer, request: ChangeRequest
+        server: IMAPServer, request: ChangeRequest
     ) async throws -> FolderChanges {
         let context = request.context
         if let served = observation.uidValidity, served != Int(cursor.uidValidity) {
@@ -64,7 +64,7 @@ extension IMAPProvider {
         }
         // S-13: nothing changed only when every counter equals the bookmark's (an
         // expunge may leave HIGHESTMODSEQ as it was) and no check is pending.
-        if cursor.pendingCheck == nil, recheckIds.isEmpty, observation.uidValidity == Int(cursor.uidValidity),
+        if cursor.pendingCheck == nil, observation.uidValidity == Int(cursor.uidValidity),
            observation.messageCount == cursor.messageCount, observation.uidNext == Int(cursor.uidNext),
            let modseq = observation.highestModSeq, UInt64(modseq) == cursor.highestModSeq {
             return FolderChanges(
@@ -92,11 +92,10 @@ extension IMAPProvider {
         // must send in its place) also owes the folder a catch-up check, as on
         // QRESYNC (#983).
         guard let modseq = selection.highestModificationSequenceValue else {
-            return try await untracked(
-                folder, observation: observation, ids: recheckIds, server: server, request: request, modSeqsLost: true)
+            return try untracked(folder, observation: observation, modSeqsLost: true)
         }
         guard let m1 = selection.reportedMessageCount else {
-            return try await untracked(folder, observation: observation, ids: recheckIds, server: server, request: request)
+            return try untracked(folder, observation: observation)
         }
         let uidNext = selection.uidNext.value
         guard uidNext != 0 else { throw IMAPChangeReadIncomplete(folder: folder.path, missing: "UIDNEXT") }
@@ -104,7 +103,7 @@ extension IMAPProvider {
         // empty. Otherwise the SELECT contradicts the folder: untracked this
         // pass, the prior bookmark kept.
         if m1 == 0, await !searchReadsEmpty(server: server) {
-            return try await untracked(folder, observation: observation, ids: recheckIds, server: server, request: request)
+            return try untracked(folder, observation: observation)
         }
 
         // S-15: changed flags from the lowest held UID (or the held range) up.
@@ -189,13 +188,6 @@ extension IMAPProvider {
             changes.armCatchUpWithBookmark = !below.isEmpty
         }
 
-        if !recheckIds.isEmpty {
-            guard context.hasBudget() else { return FolderChanges(folderId: folder.id, status: .notRun) }
-            let answer = try await rereadIds(recheckIds, server: server, context: context)
-            changes.records += answer.records
-            changes.removals += answer.removals
-            changes.rereadLater += answer.unreadable
-        }
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[IMAPChanges] \(folder.path): CONDSTORE modseq \(cursor.highestModSeq)→\(modseq) uidNext \(cursor.uidNext)→\(uidNext) count \(m0)→\(m1) records=\(changes.records.count) removals=\(changes.removals.count)")
         }

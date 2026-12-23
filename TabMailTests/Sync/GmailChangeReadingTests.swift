@@ -110,8 +110,11 @@ struct GmailChangeReadingTests {
     @Test("Reader: a message asked to be re-read is read with no history change; a gone one is a removal everywhere")
     func readerRecheck() async throws {
         try await Pins.withWorld(seeds: [Pins.seed("rk-here", labels: ["INBOX", "STARRED"])]) { w in
-            let set = try await Self.read(w, cursor: w.server.currentHistoryId(),
+            let set = try await Self.read(w, cursor: nil, scope: .rereads,
                                           recheck: [w.inbox.id: ["rk-here", "rk-gone"]])
+            #expect(set.account == .unchanged && set.folderList == nil, "a re-read moves no bookmark and lists no folder")
+            #expect(set.folders.allSatisfy { if case .notRun = $0.status { return true } else { return false } })
+            #expect(w.server.messageGets().count == 2, "each message is asked for once")
             let inbox = try #require(Self.changes(set, w.inbox))
             #expect(inbox.records.map(\.messageId) == ["rk-here"])
             #expect(inbox.records.first?.isFlagged == true)
@@ -1035,10 +1038,11 @@ struct GmailChangeReadingTests {
 
     /// Full re-read lists on a slow server: reading every listed id would take
     /// half again the background deadline. The pass must still land new mail and
-    /// move the bookmark inside it, and drop no id it did not read.
+    /// move the bookmark inside it, read noted messages only with the time left,
+    /// and drop no id it did not read.
     @Test("with full re-read lists and a slow server, a background pass lands new mail and moves the bookmark inside its deadline; the ids it did not read stay listed")
     func fullRereadListsFitTheBackgroundDeadline() async throws {
-        let ids = (0..<SyncConfig.changeRecheckLimit).map { "slow-reread-\($0)" }
+        let ids = (0..<200).map { "slow-reread-\($0)" }
         try await Pins.withWorld(seeds: ids.map { Pins.seed($0, labels: ["INBOX"], date: Pins.daysAgo(30)) }) { w in
             let rounds = (Double(ids.count) / Double(GmailAPI.maxConcurrentRequests)).rounded(.up)
             let latency = SyncConfig.backgroundPerAccountTimeoutSeconds * 1.5 / rounds
@@ -1058,7 +1062,7 @@ struct GmailChangeReadingTests {
             let left = try await w.pool.read { db in
                 FolderChangeState(raw: try Folder.fetchOne(db, key: inboxId)?.changeState).recheck
             }
-            #expect(read.count == SyncConfig.changeRereadBudgetPerPass, "the pass re-read \(read.count) ids, not the budget")
+            #expect(!read.isEmpty, "the time left after the new mail reads noted messages")
             #expect(!left.isEmpty, "precondition: the pass did not read every listed id")
             #expect(Set(left) == Set(ids).subtracting(read),
                     "every id the pass did not read stays listed, and every id it read and applied leaves")
