@@ -33,27 +33,32 @@ enum ChatRecentPeople {
     /// The recent people from the newest `scanCount` emails of the Sent folders: the demo
     /// account's while demo is on, else every real account's (`demoActive`, read once by the
     /// caller as the sheet opens). A read that fails gives nobody: the sheet then shows no Recent
-    /// section. `pool` is the raw GRDB pool (`AppDatabase.rawPool`), as for the search's local pass:
+    /// section. The user's own addresses, every account's, come from the same read, so no person can
+    /// show before they are known. `pool` is the raw GRDB pool (`AppDatabase.rawPool`), as for the search's local pass:
     /// `PrioritizedDatabase`'s async read runs the notification staging merge first, which can hold
     /// the Recent section for seconds.
     static func load(
         pool: DatabasePool,
-        ownAddresses: Set<String>,
         demoActive: Bool,
         limit: Int = ChatViewConfig.recentPeopleCount,
         scanCount: Int = ChatViewConfig.recentPeopleScanCount
     ) async -> [ChatThread.Person] {
         do {
-            let sent = try await pool.read { db in
+            let (sent, ownAddresses) = try await pool.read { db in
                 let sentFolderIds = try Folder
                     .filter(Column("role") == FolderRole.sent.rawValue && Folder.demoScope(demoActive: demoActive))
                     .fetchAll(db)
                     .map(\.id)
                 // The reader takes no folders as every folder, so no Sent folder reads nothing.
-                guard !sentFolderIds.isEmpty else { return [MessageHeader]() }
+                guard !sentFolderIds.isEmpty else { return ([MessageHeader](), Set<String>()) }
                 // Each Sent folder's newest on its own (folderId, date) index, then the newest of
                 // those: no read sorts a whole Sent history.
-                return try SearchView.recentHeaders(db, folderIds: sentFolderIds, budget: scanCount)
+                let sent = try SearchView.recentHeaders(db, folderIds: sentFolderIds, budget: scanCount)
+                // Trimmed: an account can be stored with a pasted space or line break around its address.
+                let own = try Account.fetchAll(db).map {
+                    $0.emailAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                }
+                return (sent, Set(own))
             }
             return people(sentNewestFirst: sent, ownAddresses: ownAddresses, limit: limit)
         } catch {

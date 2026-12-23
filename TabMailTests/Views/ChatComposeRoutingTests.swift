@@ -240,6 +240,8 @@ struct ChatComposeRoutingTests {
         /// The split view is expanded, so an opened email shows beside the inbox
         /// (`InboxView.emailsOpenBeside`); the phone turning flips it.
         var inboxEmailsOpenBeside = false
+        /// The account page is pushed on the inbox's navigation (`InboxView.accountPushed`).
+        var inboxAccountPushed = false
         /// The email the pushed chat is opened on; nil: the root's email. The chat shows its
         /// thread's newest email either way, and binds a new email's From to the email it opened on.
         var chatOpenedOn: String?
@@ -270,7 +272,8 @@ struct ChatComposeRoutingTests {
 
         var body: some View {
             InboxView(title: "Inbox", folders: [folder], selection: .unified(.inbox),
-                      selectedMessageId: selected, pushedMessageId: pushed, emailsOpenBeside: route.inboxEmailsOpenBeside)
+                      selectedMessageId: selected, pushedMessageId: pushed, emailsOpenBeside: route.inboxEmailsOpenBeside,
+                      accountPushed: route.inboxAccountPushed)
         }
     }
 
@@ -1458,6 +1461,56 @@ struct ChatComposeRoutingTests {
         }
     }
 
+    @Test("The inbox takes nothing while a new email's chat or the account page is pushed on it, and opens the card when it shows again (#1187, #1332)",
+          arguments: ["new email", "account page"])
+    func inboxUnderItsOtherPushesTakesNothing(over page: String) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted screens")
+        let backend = Backend(asksForReply: false)
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "nav-other-push", chat: false) { screens in
+                let router = AgentToolRouter.shared
+                @MainActor func newEmailShows() -> Bool {
+                    HostedAccessibility.identifiers(in: screens.view).contains(ChatNewThreadView.backId)
+                }
+                if page == "new email" {
+                    let compose = HostedAccessibility.elements(under: screens.view).first { $0.accessibilityLabel == "Compose" }
+                    let button = try #require(compose, "control: the inbox has its compose button")
+                    #expect(button.accessibilityActivate(), "control: the compose button takes a tap")
+                    try await Self.waitUntil { newEmailShows() }
+                    #expect(newEmailShows(), "control: the new email's chat is pushed on the inbox")
+                } else {
+                    screens.route.inboxAccountPushed = true
+                }
+                router.enqueueCompose(AgentToolRouter.ComposeRequest(
+                    mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
+                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))
+                // A window for a take that must not happen: it can only miss a late take (and
+                // pass), never fail a correct inbox.
+                try await Task.sleep(for: .seconds(2))
+                let depth = router.composeQueueDepth
+                let holding = router.composeAwaitingAppear
+                let underThePage = Self.card(in: screens)
+                #expect(depth == 1, "the inbox under the \(page) takes nothing")
+                #expect(!holding, "and holds no take for a card that cannot show")
+                #expect(underThePage.isEmpty, "nothing opens: \(underThePage)")
+
+                // Back: the inbox shows again and opens its card.
+                if page == "new email" {
+                    #expect(newEmailShows(), "control: the new email's chat is still up")
+                    let back = HostedAccessibility.elements(under: screens.view)
+                        .first { HostedAccessibility.identifier(of: $0) == ChatNewThreadView.backId }
+                    let button = try #require(back, "control: the new email's chat has its Back")
+                    #expect(button.accessibilityActivate(), "control: Back takes a tap")
+                } else {
+                    screens.route.inboxAccountPushed = false
+                }
+                let card = try await Self.openedCard(in: screens)
+                #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "the inbox's card: \(card)")
+                #expect(router.composeQueueDepth == 0)
+            }
+        }
+    }
+
     @Test("In the expanded split view the inbox takes its card while an email is open beside it")
     func inboxBesideAnOpenEmailTakesItsCard() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted screens")
@@ -1469,6 +1522,7 @@ struct ChatComposeRoutingTests {
                 // detail column beside the inbox, which stays on screen.
                 screens.route.inboxSelected = screens.email.id
                 screens.route.inboxNavigationSaysPushed = true
+                screens.route.inboxAccountPushed = true
                 router.enqueueCompose(AgentToolRouter.ComposeRequest(
                     mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
                     subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))

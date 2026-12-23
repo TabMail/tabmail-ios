@@ -147,11 +147,11 @@ struct InboxReplyTagTests {
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
         // The list side: the request's binding reaches the app's one inbox (its default is for
         // previews and tests only, so a dropped argument would still compile).
-        #expect(navigation.contains("MailContentColumn(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular)"),
+        #expect(navigation.contains("MailContentColumn(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount)"),
                 "the navigation hands the request's binding to the content column")
-        #expect(navigation.contains("InboxColumnResolver(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside)"),
+        #expect(navigation.contains("InboxColumnResolver(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)"),
                 "the content column hands it to the inbox resolver")
-        #expect(navigation.contains("InboxView(title: title, folders: matchingFolders, selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside)"),
+        #expect(navigation.contains("InboxView(title: title, folders: matchingFolders, selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)"),
                 "the resolver hands it to the inbox")
         #expect(navigation.components(separatedBy: "InboxView(").count - 1 == 1, "the navigation's only inbox")
         #expect(navigation.contains("startsReply: messageId == replyStartId, replyStartEnded: { if replyStartId == messageId { replyStartId = nil } })"),
