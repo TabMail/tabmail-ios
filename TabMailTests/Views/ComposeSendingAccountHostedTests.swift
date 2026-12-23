@@ -88,11 +88,13 @@ struct ComposeSendingAccountHostedTests {
             defer { Self.takeDown(window) }
             let alert = { window.rootViewController?.presentedViewController as? UIAlertController }
             _ = await Self.waitUntil { alert() != nil }
-            #expect(alert()?.message?.contains("Choose the account to send from") == true,
-                    "the card says so: \(String(describing: alert()?.message))")
-            alert()?.dismiss(animated: false)
+            let notice = try #require(alert(), "the card says so")
+            #expect(notice.message?.contains("Choose the account to send from") == true, "\(String(describing: notice.message))")
+            // The card's rows are read only once the user has answered the alert.
+            try ChatAISummariesNoticeHostedTests.pressOK(on: notice)
             let shows = { (text: String) in HostedAccessibility.labels(in: window).contains { $0.contains(text) } }
-            _ = await Self.waitUntil { shows("Choose an account") }
+            _ = await Self.waitUntil { shows("To:") }
+            #expect(shows("To:"), "control: the card's rows can be read: \(HostedAccessibility.labels(in: window).prefix(16))")
             #expect(shows("Choose an account"), "From asks: \(HostedAccessibility.labels(in: window).prefix(16))")
             #expect(!left.contains { shows($0.emailAddress) }, "and names no account left")
         }
