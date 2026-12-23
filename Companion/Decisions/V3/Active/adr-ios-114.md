@@ -724,8 +724,8 @@ same AI result, kept as long as the email itself is shown.
    (`ChatReplyField.panelPlaceholder`, `PillDictationMode.placeholder(isChatPanel:)`). The agent
    request's field branches (`sendAgentChat(field:)`, and the recovery of a field request) remained
    only for the tutorial's scripted field ask until the tutorial moved that ask into the panel
-   (decision 13, amendment 2026-11-25); they are deleted: `sendAgentChat(_:script:)` takes no field,
-   a failed send holds only its text (`FailedSend`), a pending resume its request and origin
+   (decision 13, amendment 2026-11-25); they are deleted: `sendAgentChat(_:script:replacing:)` takes no field,
+   a failed send holds only its text and its turn (`FailedSend`), a pending resume its request and origin
    (`PendingResume`), `ChatMessage` has no `fieldSend`, and no path from the field reaches
    `sendAgentChat` (`ChatReplyFieldRuntimeTests.agentSendsCarryNoField`);
    the field-reply logic of ADR-IOS-053 amendment 3 in `EmailReplyTool` (the shown row's check,
@@ -926,10 +926,20 @@ same AI result, kept as long as the email itself is shown.
    log either (debug logging keeps it), following the rule that diagnostic logging is debug-gated.
    **Amended 2026-12-19:** debug logging no longer keeps the words either. `logChatError` adds
    only their length (`User message: len=N`), because debug logs carry names, ids, operations and
-   lengths, never user or model text, in the AI services and tools, search, the providers and the
-   views, the chat view's and the email render scripts' log lines included
+   lengths, never user or model text, in the AI services and tools, search, the providers, the
+   views, the view models, and the outbox, sync, calendar-import and HTTP files the fence names,
+   the chat view's and the email render scripts' log lines included
    (`DebugLogsNoUserTextFenceTests`). A resumed turn
    logs no user message at all.
+   **Amended 2026-12-22:** an error's text can quote the user's words (a refused recipient, or the
+   search in a failed request's URL), so a failed send, mail or calendar search, and assistant tool
+   log its kind and the server's code (`Error.textFreeSummary`), a refused calendar change its kind,
+   a failed Graph request its error code, a refused login the server's response code, and a mail
+   answer the app cannot read its length
+   (`IMAPResponseText.withoutServerText`, applied by both log writers). The notification extension's
+   system log, written in every build, gets an account address shortened (`NSELog.step`). The Outbox row
+   and the calendar row keep the whole text for the user. The short messages of our own backend and
+   sign-in service are still logged. A double-escaped stored body logs its length, not its first characters. Tests: `DebugLogsNoUserTextBehaviourTests`.
    **The Sending bubble is read from the outbox (rebuild, 2026-11-09):** every outbox row whose
    In-Reply-To is the Message-ID of an email in the chat, from any account, and whose own email is
    not one of the chat's emails yet, shows as
@@ -1719,7 +1729,7 @@ same AI result, kept as long as the email itself is shown.
    panel shows the step's card above its input (`TutorialCoachHost.chatPanel`, `ChatReplyField.tutorialPanelCard`)
    and the request "Save this as my template." in its input (`TutorialCoordinator.panelPrompt`,
    `ChatPrompt.saveReplyAsTemplate`); its Send goes to the scripted agent as the inbox chat's prompts
-   do (`sendTutorialPrompt`, `sendAgentChat(_:script:)`), sets `templateAsked`, and shows the real
+   do (`sendTutorialPrompt`, `sendAgentChat(_:script:replacing:)`), sets `templateAsked`, and shows the real
    Create card; the panel's card then explains templates. After Create the card says where templates
    live (TabMail Settings, Reply Templates) with See template and Next; Next closes the panel and the
    chat. The inbox chat's close ring is the inbox chat's only. Why: the chat view's field writes the

@@ -782,7 +782,8 @@ struct DeltaDetailFetchFailureTests {
             w.server.answerBatchItem(providerMessageId: "refused-1", status: 400,
                                      body: #"{"error":{"code":"SomeCode","message":"Some message"}}"#)
             try await w.read()
-            #expect(AppLogStore.read(channel: .debug).contains("SomeCode: Some message"))
+            let log = AppLogStore.read(channel: .debug)
+            #expect(log.contains("SomeCode") && !log.contains("Some message"))
         }
     }
 

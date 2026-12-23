@@ -168,6 +168,7 @@ enum AppLogStore {
     /// `message` may span multiple lines; only the first carries the tag, and
     /// `read(channel:)` attributes the rest to it.
     static func append(_ message: String, channel: AppLogChannel) {
+        let message = IMAPResponseText.withoutServerText(message)
         // SIZE bound, applied to EVERY channel — see `maxEntryScalars`.
         let bounded = String(String.UnicodeScalarView(message.unicodeScalars.prefix(maxEntryScalars)))
         let entry = "[\(Date().iso8601String())] [\(channel.tag)] \(bounded)\n"

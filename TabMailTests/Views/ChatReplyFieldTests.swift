@@ -2012,8 +2012,8 @@ struct ChatReplyFieldTests {
         #expect(Self.count("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req", in: detailActions) == 1)
         #expect(Self.count("req.fromAccountId", in: detailActions) == 0, "the card's account is never looked up again (#1660)")
         #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin, privacy: resumable.privacy)", in: island) == 1)
-        #expect(Self.count("lastFailedSend = .init(text: text)", in: island) == 1)
-        #expect(Self.count("sendAgentChat(failed.text)", in: island) == 1)
+        #expect(Self.count("lastFailedSend = .init(text: text, turn: userTurn)", in: island) == 1)
+        #expect(Self.count("sendAgentChat(failed.text, replacing: failed.turn)", in: island) == 1)
         // Re-send of the last turn sends its words again from the panel.
         #expect(Self.count("chatMessages.append(ChatMessage(role: .user, content: text, timestamp: Date()))", in: island) == 1)
         #expect(Self.count("resendLastUserMessage(text: msg.content, afterIndex: index)", in: island) == 1)
