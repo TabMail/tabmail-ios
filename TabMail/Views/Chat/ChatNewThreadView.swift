@@ -386,7 +386,8 @@ struct ChatNewThreadView: View {
     /// `ChatSuggestionConfig.writtenHold` to be read before the card opens
     /// (`ToolInvocation.fieldWritten`). Stop ends the hold early, and no card opens.
     private func fieldMessageWritten() async {
-        guard fieldMessage != nil else { return }
+        // A stopped send that finishes late: the message up now, if any, is a newer send's.
+        guard !Task.isCancelled, fieldMessage != nil else { return }
         fieldMessage?.written = true
         try? await Task.sleep(for: .seconds(ChatSuggestionConfig.writtenHold))
     }

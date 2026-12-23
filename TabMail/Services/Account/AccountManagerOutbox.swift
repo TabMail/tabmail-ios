@@ -130,6 +130,9 @@ extension AccountManager {
     /// unchanged; ADR-IOS-114 decision 10). Where the Send-time summary would run, it is kept as the
     /// user's words with the queue write (`SentEmailSummary.writeTextVersion`), apart from the
     /// summary, which is made all the same.
+    ///
+    /// `sentWordsKey`: the chat whose reply field asked for this email, while it keeps the words it
+    /// sent (`ChatFieldWords.keepsSentWords`); they are deleted with the queue write.
     @discardableResult
     nonisolated func queueSend(
         draft: DraftMessage,
@@ -145,6 +148,7 @@ extension AccountManager {
         instanceEpoch: String,
         holdsForUndo: Bool = true,
         textVersion: String? = nil,
+        sentWordsKey: String? = nil,
         summaryService: AIService = .shared
     ) async throws -> (outboxId: String, holdUntil: Date?) {
         let isDemo = account.id == DemoSeed.demoAccountId
@@ -170,7 +174,8 @@ extension AccountManager {
             draftId: draftId,
             instanceEpoch: instanceEpoch,
             holdsForUndo: holdsForUndo,
-            textVersion: writtenTextVersion
+            textVersion: writtenTextVersion,
+            sentWordsKey: sentWordsKey
         )
         if DebugModeManager.isLoggingEnabled() {
             if result.deduped {
@@ -281,7 +286,8 @@ extension AccountManager {
         draftId: String,
         instanceEpoch: String,
         holdsForUndo: Bool = true,
-        textVersion: String? = nil
+        textVersion: String? = nil,
+        sentWordsKey: String? = nil
     ) async throws -> (outboxId: String, deduped: Bool, holdUntil: Date?, changedOriginalHeaderId: String?) {
         guard !instanceEpoch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw OutboxAdmissionError.invalidInstanceEpoch
@@ -375,6 +381,9 @@ extension AccountManager {
                 let senderEmail = try Account.fetchOne(db, key: accountId)?.emailAddress
                 row.sentMessageId = AccountManager.generateMessageId(senderEmail: senderEmail ?? "user@tabmail.local")
                 let changedOriginalHeaderId = try Self.markOriginalAtQueue(&row, db: db)
+                // The reply field's words that asked for this email go as it is queued, so a restart
+                // never brings back words already sent, nor loses words that were not (ADR-IOS-117).
+                if let sentWordsKey { try ChatFieldWords.deleteKept(sentWordsKey, db: db) }
                 try row.insert(db)
                 // The text version already in hand goes in with the row as the user's words, so
                 // the chat's Sending bubble never reads "Summarizing" for it
