@@ -64,7 +64,9 @@ struct PlanPickerView: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
                 } else if isCheckingAccount {
+                    // Alone on the page, it also gives the page and its background their width.
                     ProgressView()
+                        .frame(maxWidth: .infinity)
                         .padding(.top, 40)
                 } else {
                     // Billing interval toggle
@@ -166,7 +168,9 @@ struct PlanPickerView: View {
                     }
                 }
 
-                Divider()
+                // Between the plans or the note and the buttons below; nothing to divide yet while the
+                // account is checked.
+                if !isCheckingAccount { Divider() }
 
                 // Cancel subscription — opens Apple's native management sheet
                 if storeKit.isAppleSubscriber || accountInfo?.subscriptionProvider == "apple" {

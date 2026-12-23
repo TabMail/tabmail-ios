@@ -133,7 +133,7 @@ struct WebSubscriptionGateTests {
         let count = { (needle: String) in text.components(separatedBy: needle).count - 1 }
 
         let purchaseGate = "if let webManagedNote = Self.webManagedNote(for: accountInfo) { Text(verbatim: webManagedNote)"
-        let checkingGate = "} else if isCheckingAccount { ProgressView()"
+        let checkingGate = "} else if isCheckingAccount { // Alone on the page, it also gives the page and its background their width. ProgressView() .frame(maxWidth: .infinity)"
         let purchaseBranch = #"} else { // Billing interval toggle Picker("Billing", selection: $billingInterval)"#
         let restoreGate = #"if Self.webManagedNote(for: accountInfo) == nil, !isCheckingAccount { // Restore purchases Button(isRestoring ? "Restoring..." : "Restore Purchases")"#
         let manage = #"if storeKit.isAppleSubscriber || accountInfo?.subscriptionProvider == "apple" {"#
@@ -146,6 +146,8 @@ struct WebSubscriptionGateTests {
         for needle in [purchaseGate, checkingGate, purchaseBranch, restoreGate, manage, restore] + purchaseOptions {
             #expect(count(needle) == 1, "\(needle)")
         }
+        #expect(count("if !isCheckingAccount { Divider() }") == 1, "no divider under the spinner, with nothing below it")
+        #expect(count("Divider()") == 1)
         #expect(count("webManagedNote(for: ") == 2, "the two gates are the only call sites in the view")
         // The hosted cases give the page their own check; the app gives none, so it runs this one.
         #expect(count("checkAccount: @escaping @MainActor () async throws -> AccountInfo = { try await BackendClient().fetchAccountInfo() }") == 1,
@@ -246,6 +248,14 @@ struct PlanPickerFirstLookTests {
         return seen
     }
 
+    /// The width of the page's scroll view, which its background fills.
+    private static func pageWidth(in view: UIView) throws -> CGFloat {
+        func find(_ view: UIView) -> UIScrollView? {
+            view as? UIScrollView ?? view.subviews.lazy.compactMap(find).first
+        }
+        return try #require(find(view), "control: the page scrolls").bounds.width
+    }
+
     private func withPicker(_ body: (HeldCheck, UIView) async throws -> Void) async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
         try await HostedAccessibility.withAutomation {
@@ -266,6 +276,18 @@ struct PlanPickerFirstLookTests {
             try #require(check.isWaiting, "control: the page asked for the account")
             #expect(Self.shows(in: controller.view) == .checking, "neither the plans nor the sentence while the check runs")
             try await body(check, controller.view)
+        }
+    }
+
+    @Test("The page is as wide as the window while the check runs, and after it")
+    func fillsTheWindow() async throws {
+        try await withPicker { check, view in
+            let window = try #require(view.window)
+            view.layoutIfNeeded()
+            #expect(try Self.pageWidth(in: view) == window.bounds.width, "the spinner alone does not shrink it")
+            check.end(.failure(URLError(.notConnectedToInternet)))
+            _ = try await Self.states(in: view, until: .plans)
+            #expect(try Self.pageWidth(in: view) == window.bounds.width)
         }
     }
 
