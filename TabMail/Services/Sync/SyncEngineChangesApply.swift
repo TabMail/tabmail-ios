@@ -531,6 +531,12 @@ extension SyncEngine {
             }
         }
         if record.isForwarded { existing.isForwarded = true }
+        // The server's order date, not the phone's save time the row had when
+        // its draft was uploaded: a partial listing's stale check compares it
+        // with server dates (#545). The shown `date` stays (`takeDraftEdit`).
+        if folder.role == .drafts, let listed = record.currentHeader ?? record.header {
+            existing.providerDate = listed.providerOrderDate
+        }
         let editTaken = folder.role == .drafts
             && record.currentHeader.map { takeDraftEdit($0, into: &existing) } == true
         try existing.update(db)
@@ -703,7 +709,8 @@ extension SyncEngine {
         if folder.role == .drafts || folder.role == .sent,
            let rfc822 = header.rfc822MessageId, !rfc822.isEmpty,
            let optimistic = try MessageHeader.fetchOne(
-            db, sql: optimisticDedupSQL, arguments: [folder.id, rfc822, header.messageId]) {
+            db, sql: optimisticDedupSQL, arguments: [folder.id, rfc822, header.messageId]),
+           isSyntheticPlaceholderId(optimistic.messageId) {
             let oldId = optimistic.id
             carriedUserLabelIds = try userLabelIdsToCarry(from: oldId, db: db)
             // A placeholder's local body is dropped with it, not carried, when

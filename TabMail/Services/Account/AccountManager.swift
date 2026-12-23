@@ -473,6 +473,9 @@ actor AccountManager {
         let predecessorDestinationPath: String
         let oldHeaderId: String
         var desiredDestinationPath: String
+        /// An Undo recorded it, and no later move sent the email elsewhere: if it
+        /// cannot run, the user is told that the Undo did not take (#521).
+        var isUndo = false
         /// The email this successor moves: the Message-ID of its row when the
         /// successor was recorded, nil when that row has no usable Message-ID.
         /// An Undo cancels a successor only for the same email; another email

@@ -57,6 +57,13 @@ arrival it sits inside the window and is stale-deleted on the next full sync.
    returned it.
 5. **IMAP and Graph are untouched.** Their receipt field IS their order key, so
    there is nothing to split; `providerDate` simply mirrors `date`.
+   *Amended (2026-12-23, tabmail-ios #545):* a Drafts row is the exception. Its `date` is the
+   last save on the phone, which the list shows and sorts by; its `providerDate` is the server's.
+   An uploaded draft's row keeps the server's order date when it is edited
+   (`AccountManager.admitDraftToDrafts`; only a placeholder follows the save), and the listing and
+   the change read write the server's order date on it. With the phone's clock there, a page of
+   newer drafts that did not reach the draft judged its row stale and deleted it. Tests:
+   `SentDraftsListedRowTests`, `DraftPlaceholderStaleWindowTests`.
 
 **Rationale:** The owner's requirement is that the inbox sorts by server
 arrival. The Thunderbird add-on already shows the same messages in arrival

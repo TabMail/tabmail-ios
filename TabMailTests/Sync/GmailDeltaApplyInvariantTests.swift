@@ -504,9 +504,9 @@ struct GmailDeltaApplyInvariantTests {
         }
     }
 
-    // MARK: - P9: one row per RFC Message-ID in Sent and Drafts (full pass)
+    // MARK: - P9: the server's copy replaces the app's own row in Sent and Drafts (full pass)
 
-    @Test("P9: after a full pass Sent and Drafts hold one row per RFC Message-ID")
+    @Test("P9: after a full pass the server's copy has replaced the app's own row in Sent and Drafts")
     func sentAndDraftsDedupByRfc822() async throws {
         let draftRfc = "p9-draft-rfc"
         let sentRfc = "p9-sent-rfc"
@@ -518,11 +518,11 @@ struct GmailDeltaApplyInvariantTests {
         ]) { w in
             // The app's own rows, written before the server ids were known,
             // older than anything the listing returns.
-            try w.insertRow("p9-draft-local", in: w.drafts, rfc822: Self.normalized(draftRfc), date: Self.daysAgo(30))
-            try w.insertRow("p9-sent-local", in: w.sent, rfc822: Self.normalized(sentRfc), date: Self.daysAgo(30))
+            try w.insertRow("draft-p9-local", in: w.drafts, rfc822: Self.normalized(draftRfc), date: Self.daysAgo(30))
+            try w.insertRow("sent-p9-local", in: w.sent, rfc822: Self.normalized(sentRfc), date: Self.daysAgo(30))
             // Both are protected from the stale sweep: the draft by a queued op,
             // the sent copy by its send still in the outbox.
-            try w.insertOp(.markRead, key: "p9-draft-local", folder: w.drafts)
+            try w.insertOp(.markRead, key: "draft-p9-local", folder: w.drafts)
             var outbox = OutboxMessage(accountId: w.accountId, draft: DraftMessage(to: ["recipient@example.com"], subject: "Subject", body: "Body"))
             outbox.status = OutboxStatus.sending.rawValue
             outbox.sentMessageId = "<\(Self.rfcValue(sentRfc))>"

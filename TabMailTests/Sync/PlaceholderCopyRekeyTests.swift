@@ -529,11 +529,11 @@ struct PlaceholderCopyRekeyTests {
         }
     }
 
-    /// The same leg also replaces a row that has a real id when the server
-    /// lists another copy with its Message-ID. That correlation is weak, so no
-    /// open view is re-pointed by it.
-    @Test("Outlook's change pass replacing a row with a real id posts nothing")
-    func changePassReplacingARealIdPostsNothing() async throws {
+    /// The same leg leaves a row that has a real id when the server lists another
+    /// copy with its Message-ID: they are two emails (#525), so the stored one
+    /// stays and no open view is re-pointed to the other.
+    @Test("Outlook's change pass storing a second email with a stored one's Message-ID keeps both and posts nothing")
+    func changePassStoringASecondRealCopyPostsNothing() async throws {
         try await OutlookChangeReadingTests.withWorld { w in
             let sent = OutlookChangeReadingTests.sent
             try await w.foregroundPass()
@@ -558,7 +558,7 @@ struct PlaceholderCopyRekeyTests {
             try await posted.observing { try await w.delta() }
 
             let stored = try w.rowIds(in: sent)
-            #expect(stored == ["srv-new"], "precondition: the change pass replaced the stored row")
+            #expect(stored == ["srv-old", "srv-new"])
             #expect(posted.all.isEmpty)
         }
     }

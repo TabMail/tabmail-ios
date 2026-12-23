@@ -615,8 +615,8 @@ struct ChangeApplyTests {
     @Test("A Drafts insert replaces the placeholder with the same rfc822 and carries its body")
     func draftsPlaceholderDedup() async throws {
         try await Self.withWorld { w in
-            try w.insertRow("local-draft", in: w.draftsId, path: "Drafts")
-            let oldId = MessageIdentity.headerId(accountId: w.accountId, folderPath: "Drafts", messageId: "local-draft")
+            try w.insertRow("draft-local", in: w.draftsId, path: "Drafts")
+            let oldId = MessageIdentity.headerId(accountId: w.accountId, folderPath: "Drafts", messageId: "draft-local")
             try await w.pool.write { db in
                 try db.execute(sql: "UPDATE messageHeader SET rfc822MessageId = ? WHERE id = ?", arguments: [Self.rfc("srv-draft"), oldId])
                 try MessageBody(contentKey: ContentKey(rawValue: oldId), htmlContent: "kept body").insert(db)
@@ -631,6 +631,32 @@ struct ChangeApplyTests {
             #expect(rows[0].messageId == "srv-draft")
             let body = try await w.pool.read { db in try MessageBody.fetchOne(db, key: ContentKey(rawValue: rows[0].id)) }
             #expect(body?.htmlContent == "kept body")
+        }
+    }
+
+    /// A draft uploaded from the phone keeps the phone's save time as its order date until the server
+    /// lists it. The change reader then writes the server's (#545), from the listed header alone: Gmail
+    /// and IMAP send no separate current header.
+    @Test("A listed change to an uploaded draft gives its row the server's order date and keeps the shown date")
+    func listedDraftChangeTakesTheServersOrderDate() async throws {
+        try await Self.withWorld { w in
+            try w.insertRow("srv-draft", in: w.draftsId, path: "Drafts")
+            let rowId = MessageIdentity.headerId(accountId: w.accountId, folderPath: "Drafts", messageId: "srv-draft")
+            let phoneDate = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - 3_600).rounded())
+            let serverDate = phoneDate.addingTimeInterval(-86_400)
+            try await w.pool.write { db in
+                _ = try MessageHeader.filter(key: rowId).updateAll(
+                    db, Column("providerDate").set(to: phoneDate), Column("date").set(to: phoneDate))
+            }
+            let draftsId = w.draftsId
+            await w.script([{ _, request in
+                Self.tracked(request, records: [draftsId: [ChangeRecord(header: Self.info("srv-draft", date: serverDate))]])
+            }])
+            try await w.pass()
+            let stored = try await w.pool.read { db in try MessageHeader.fetchOne(db, key: rowId) }
+            let row = try #require(stored)
+            #expect(row.providerDate == serverDate)
+            #expect(row.date == phoneDate, "the list still shows when the draft was saved")
         }
     }
 
