@@ -783,7 +783,9 @@ struct IMAPChangeReaderTests {
             w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
             w.server.stallNextCommand(containing: "UID SEARCH", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
             _ = try await Self.read(w, scope: .rereads, recheck: [w.inboxId: ["3"], w.archiveId: ["1"]])
-            #expect(await w.provider.changeReadLast == nil && w.provider.changeReadFirst.isEmpty && w.provider.changeInboxTimeouts == 0)
+            #expect(await w.provider.changeReadLast == nil)
+            #expect(await w.provider.changeReadFirst.isEmpty)
+            #expect(await w.provider.changeInboxTimeouts == 0)
         }
     }
 
