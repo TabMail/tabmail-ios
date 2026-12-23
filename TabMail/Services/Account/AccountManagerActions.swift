@@ -969,7 +969,7 @@ extension AccountManager {
     /// The emails among `messages` whose banners a read clears: inbox rows only. A banner names an inbox email, and an
     /// IMAP message id is a per-folder UID, so a row read in another folder could name another email's banner (#1453).
     static func notifiedInboxEmails(_ messages: [MessageHeader]) -> [NotifiedEmail] {
-        messages.filter(\.isInInbox).map { NotifiedEmail(accountId: $0.accountId, messageId: $0.messageId) }
+        messages.filter(\.isInInbox).compactMap(\.notifiedEmail)
     }
 
     /// `holdingDuringMove`: a member waiting for its IMAP move's new address is shown read and its

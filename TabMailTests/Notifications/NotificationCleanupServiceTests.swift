@@ -392,6 +392,31 @@ struct NotificationCleanupServiceTests {
         #expect(NotificationCleanupService.emailBannerIdentifiers(snaps, naming: []).isEmpty)
     }
 
+    /// After the server renumbered an inbox, the banners of the discarded numbering go and a new email's stays, even
+    /// one that reuses an old email's id (#1996).
+    @Test func emailBanners_observedUnderADiscardedEpoch_foundByEpoch() {
+        func filled(_ accountId: String, epoch: Int?) -> UNMutableNotificationContent {
+            let content = UNMutableNotificationContent()
+            content.userInfo = Self.pushUserInfo(provider: "imap_new_mail")
+            EmailNotificationBuilder.fill(
+                content,
+                signal: EmailNotificationBuilder.Signal(senderName: "Sender", subject: "Subject", actionTag: "reply"),
+                accountId: accountId, messageId: "42", observedUidValidity: epoch)
+            return content
+        }
+        let nudge = filled("acc1", epoch: 90)
+        nudge.userInfo["hash"] = "reminder-hash"
+        let snaps = [
+            snapshot("old-numbering", filled("acc1", epoch: 90)),
+            snapshot("new-email-same-id", filled("acc1", epoch: 91)),
+            snapshot("no-epoch", filled("acc1", epoch: nil)),
+            snapshot("other-account", filled("acc2", epoch: 90)),
+            snapshot("nudge", nudge),
+        ]
+        #expect(NotificationCleanupService.emailBannerIdentifiers(snaps, accountId: "acc1", observedUnder: 90)
+                == ["old-numbering"])
+    }
+
     @Test func futureDated_notRemoved() {
         // Defensive: clock skew → notification "in the future" must not sweep.
         let s = snap(id: "future", secondsAgo: -3600, level: .active, relativeTo: now)

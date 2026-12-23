@@ -34,9 +34,17 @@ both `InboxNotificationObserver` (once per commit, with every row that left the 
 names one of the emails (`accountId` and `messageId`, `DeliveredNotificationSnapshot.email`). A read names
 its inbox rows only (`AccountManager.notifiedInboxEmails`): an IMAP message id is a per-folder UID, so a row
 read in another folder could name an unrelated inbox email's banner. Reply nudges carry `hash`, so the content
-match never removes them. Still by identifier only: the UIDVALIDITY purge clear (#1996), the clear after the
-extension's inbox removals are merged (`NSEDataBridge.mergeInboxRemovals`), and the app's replacement of the
-extension's banner when it posts an important email's banner (#1997).
+match never removes them. The clear after the extension's
+inbox removals are merged (`NSEDataBridge.mergeInboxRemovals`) goes through `clearNotifications` too, and the app's
+reply notification removes the email's older banner by content (#1997), only after its own is posted and recorded
+(`AccountManager.postReplacingOlderBanner`), so a failure or a suspension on the way never leaves the email with none.
+
+**A renumbered inbox clears by epoch (#1996).** After a UIDVALIDITY reset of the inbox,
+`AccountManager.clearDeliveredNotificationsForPurgedInbox` removes the app's own banners by the purged ids, then every
+email banner of the account whose `userInfo` carries the discarded UIDVALIDITY
+(`removeEmailBanners(accountId:observedUnder:)`). Not by the purged ids: the new numbering reuses them, and the push of
+a new email can be what reveals the reset, so an id match could remove that new email's banner. A reset of another
+folder clears nothing: its ids can equal unrelated inbox emails'.
 
 **A reminder notification names its email by account and provider id (#2085).** `Reminder.email` (a
 `NotifiedEmail`, set by `ReminderBuilder` from the inbox row) is what `ProactiveNotifyService.nudgeRequest` and
@@ -47,6 +55,12 @@ nudge shares its email banner's identifier, so it replaces the app's own banner 
 reminders carry the same pair for the tap, have no action buttons, and are not cleared with the email. `Reminder.email` is nil while the email's move into the inbox is pending (a row that is
 not folder-native, ADR-IOS-061): its id is still the old folder's, which on IMAP can be another inbox email's UID, so
 such a reminder opens the inbox and its buttons do nothing. Tests: `ReminderNotificationTargetTests`.
+
+**The app's reply notification follows the same rule (#2086).** `AccountManager.replyRequest` names the email by
+`MessageHeader.notifiedEmail`, the one place that decides it (`ReminderBuilder` and `notifiedInboxEmails` use it too).
+While the move into the inbox is pending it names none: a tap only opens the app and the buttons do nothing. It carries
+no `provider`, so `NotificationDelegate.nseMessageDeepLink` also accepts an `accountId` with no reminder `hash`; before
+that, a tap on it opened the app but never the email.
 
 **The observer starts empty.** `InboxNotificationObserver` no longer seeds its rowid map with a whole-inbox
 read inside the launch write (the removed `seed(_:)`, `SELECT rowid, accountId, messageId FROM messageHeader

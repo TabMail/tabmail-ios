@@ -520,6 +520,20 @@ struct MessageHeader: Codable, Equatable, FetchableRecord, PersistableRecord, Id
     }
 }
 
+// MARK: - The email a notification names
+
+extension MessageHeader {
+    /// The pair a notification names this email by, nil while its move from another folder is pending. Such a row
+    /// already shows in its new folder but keeps the old folder's key and id (ADR-IOS-061), and an IMAP id counts
+    /// within one folder: in the new one it can be another email's.
+    var notifiedEmail: NotifiedEmail? {
+        guard id == MessageIdentity.headerId(accountId: accountId, folderPath: folderPath, messageId: messageId) else {
+            return nil
+        }
+        return NotifiedEmail(accountId: accountId, messageId: messageId)
+    }
+}
+
 // MARK: - Backfill-progress predicates
 
 extension MessageHeader {
