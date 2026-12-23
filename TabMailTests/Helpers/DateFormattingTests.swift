@@ -73,11 +73,11 @@ struct DateFormattingTests {
     @Test("Today returns time string")
     func todayReturnsTime() {
         let now = Date()
-        let result = now.formattedForInbox()
-        // Should be a time string like "2:30 PM" — not "Yesterday" or a day name
-        #expect(!result.contains("Yesterday"))
-        #expect(!result.contains("Monday"))
-        #expect(!result.isEmpty)
+        let result = now.formattedForInbox(now: now)
+        let time = DateFormatter()
+        time.dateStyle = .none
+        time.timeStyle = .short
+        #expect(result == time.string(from: now), "the time, not a date")
     }
 
     @Test("Yesterday returns 'Yesterday'")
