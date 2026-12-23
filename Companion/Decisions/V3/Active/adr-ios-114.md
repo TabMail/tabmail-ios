@@ -926,10 +926,20 @@ same AI result, kept as long as the email itself is shown.
    log either (debug logging keeps it), following the rule that diagnostic logging is debug-gated.
    **Amended 2026-12-19:** debug logging no longer keeps the words either. `logChatError` adds
    only their length (`User message: len=N`), because debug logs carry names, ids, operations and
-   lengths, never user or model text, in the AI services and tools, search, the providers and the
-   views, the chat view's and the email render scripts' log lines included
+   lengths, never user or model text, in the AI services and tools, search, the providers, the
+   views, the view models, and the outbox, sync, calendar-import and HTTP files the fence names,
+   the chat view's and the email render scripts' log lines included
    (`DebugLogsNoUserTextFenceTests`). A resumed turn
    logs no user message at all.
+   **Amended 2026-12-22:** an error's text can quote the user's words (a refused recipient, or the
+   search in a failed request's URL), so a failed send, mail or calendar search, and assistant tool
+   log its kind and the server's code (`Error.textFreeSummary`), a refused calendar change its kind,
+   a failed Graph request its error code, a refused login the server's response code, and a mail
+   answer the app cannot read its length
+   (`IMAPResponseText.withoutServerText`, applied by both log writers). The notification extension's
+   system log, written in every build, gets an account address shortened (`NSELog.step`). The Outbox row
+   and the calendar row keep the whole text for the user. The short messages of our own backend and
+   sign-in service are still logged. A double-escaped stored body logs its length, not its first characters. Tests: `DebugLogsNoUserTextBehaviourTests`.
    **The Sending bubble is read from the outbox (rebuild, 2026-11-09):** every outbox row whose
    In-Reply-To is the Message-ID of an email in the chat, from any account, and whose own email is
    not one of the chat's emails yet, shows as

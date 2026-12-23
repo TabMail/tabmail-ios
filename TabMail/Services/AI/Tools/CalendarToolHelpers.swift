@@ -249,7 +249,7 @@ enum CalendarToolHelpers {
                                     events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: calendar.accessRole))
                                 }
                             } catch {
-                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar '\(calendar.id)' acct=\(accountId): \(error)")
+                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar '\(calendar.id)' acct=\(accountId): \(error.textFreeSummary)")
                                 unread.append(Self.unreadCalendarLabel(calendar, accountEmail: accountEmail))
                             }
                         }

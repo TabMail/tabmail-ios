@@ -1120,10 +1120,10 @@ final class FakeIMAPServer: @unchecked Sendable {
     }
 
     /// Test seam: answer the next command containing `fragment` with one
-    /// untagged FETCH whose UID is not a number, and no tagged answer: the
+    /// untagged FETCH whose UID is `uid`, not a number, and no tagged answer: the
     /// client's response parser cannot decode it (`IMAPDecoderError`).
-    func answerNextCommandUndecodable(containing fragment: String) {
-        injectMalformedAnswer("* 1 FETCH (UID notanumber)\r\n", containing: fragment)
+    func answerNextCommandUndecodable(containing fragment: String, uid: String = "notanumber") {
+        injectMalformedAnswer("* 1 FETCH (UID \(uid))\r\n", containing: fragment)
     }
 
     private func injectMalformedAnswer(_ bytes: String, containing fragment: String) {

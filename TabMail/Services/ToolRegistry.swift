@@ -196,7 +196,7 @@ actor ToolRegistry {
             BackgroundSyncLogger.logDebug("[ToolRegistry] Tool '\(name)' declined by user")
             return ToolExecutionResult(output: declined.output, ok: false)
         } catch {
-            BackgroundSyncLogger.logDebug("[ToolRegistry] Tool '\(name)' failed: \(error)")
+            BackgroundSyncLogger.logDebug("[ToolRegistry] Tool '\(name)' failed: \(error.textFreeSummary)")
             return ToolExecutionResult(output: "Error executing \(name): \(error.localizedDescription)", ok: false)
         }
     }
