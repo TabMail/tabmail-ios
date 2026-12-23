@@ -1931,15 +1931,16 @@ actor AccountManager {
     /// Mark all providers as dirty. Called on session start (foreground return, BGAppRefresh,
     /// push wakeup, BGProcessingTask). IMAP providers will drain and reseed their connection pool
     /// on the next checkout. HTTP providers (Gmail/Exchange) are no-ops (ephemeral sessions).
-    func markAllProvidersDirty() async {
+    /// `reason` is for the log.
+    func markAllProvidersDirty(reason: String) async {
         let snapshot = providers
         for (_, provider) in snapshot {
             await provider.markDirty()
         }
         // DeviceSync WebSocket — same lifecycle as providers.
         // Force reconnect clears stale TCP, creates fresh session.
-        await MainActor.run { DeviceSyncService.shared.markDirty() }
-        BackgroundSyncLogger.log("[AccountManager] marked \(snapshot.count) providers + DeviceSync dirty")
+        await MainActor.run { DeviceSyncService.shared.markDirty(reason: reason) }
+        BackgroundSyncLogger.log("[AccountManager] marked \(snapshot.count) providers + DeviceSync dirty (\(reason))")
     }
 
     // MARK: - Token Access
