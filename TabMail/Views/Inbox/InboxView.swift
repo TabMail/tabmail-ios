@@ -220,6 +220,8 @@ struct InboxView: View {
     /// width, such as a Plus or Pro Max iPhone in landscape). `MailNavigationView` sets it from
     /// its own size class, read outside the split view's columns.
     let emailsOpenBeside: Bool
+    /// The account page a warning's link opens is pushed on this navigation.
+    let accountPushed: Bool
     @Environment(NavigationStore.self) private var navigationStore
     @Environment(\.hasTabMailSession) private var hasTabMailSession
     /// Hides the trial-ended row's Feedback button once an answer was sent.
@@ -254,13 +256,15 @@ struct InboxView: View {
             || labelMenuMessage != nil
             || showLabelFilterPicker
     }
-    /// The inbox is on screen as its navigation says: no email is pushed over it. Its pill takes
-    /// the inbox chat's compose cards only then (ADR-IOS-053 Phase 2). Read from the pushed-email
-    /// bindings, not the page's appearance callbacks, which fire a disappear right after the page
-    /// appears in the collapsed split view and none when an email is pushed (ADR-IOS-054). In the
-    /// expanded split view an opened email shows beside the inbox, so the inbox stays on screen.
+    /// The inbox is on screen as its navigation says: no email, new email's chat or account page is
+    /// pushed over it. Its pill takes the inbox chat's compose cards only then (ADR-IOS-053 Phase 2).
+    /// Read from the navigation's own state (the pushed-email bindings, `newEmail`, `accountPushed`),
+    /// not the page's appearance callbacks, which fire a disappear right after the page appears in the
+    /// collapsed split view and none when an email is pushed (ADR-IOS-054). In the expanded split view
+    /// each of them shows beside the inbox, so the inbox stays on screen.
     private var composeHostShown: Bool {
-        emailsOpenBeside || (selectedMessageId == nil && pushedMessageId == nil)
+        emailsOpenBeside
+            || (selectedMessageId == nil && pushedMessageId == nil && newEmail == nil && !accountPushed)
     }
     /// One of the inbox's own sheets, covers or alerts is up: its pill takes no compose card until
     /// it closes, so a card never opens under it.
@@ -272,7 +276,7 @@ struct InboxView: View {
     }
 
     init(title: String, folders: [Folder], selection: MailboxSelection, selectedMessageId: Binding<String?>, pushedMessageId: Binding<String?>,
-         replyStartId: Binding<String?> = .constant(nil), emailsOpenBeside: Bool = false) {
+         replyStartId: Binding<String?> = .constant(nil), emailsOpenBeside: Bool = false, accountPushed: Bool = false) {
         self.title = title
         self.folders = folders
         self.selection = selection
@@ -280,6 +284,7 @@ struct InboxView: View {
         self._pushedMessageId = pushedMessageId
         self._replyStartId = replyStartId
         self.emailsOpenBeside = emailsOpenBeside
+        self.accountPushed = accountPushed
         // StateObject(wrappedValue:) is @autoclosure @escaping — the holder
         // (and its inner InboxViewModel) is constructed EXACTLY ONCE per
         // InboxView lifetime, even if the parent re-renders many times.

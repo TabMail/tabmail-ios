@@ -526,7 +526,7 @@ final class AgentToolRouter {
             let isAllDay: Bool
             /// Human-readable change descriptions for edit confirmations (e.g., "title: Meeting → Standup").
             var changes: [String] = []
-            /// Attendee emails for display in confirmation card (invitations will be sent).
+            /// The guests, each named with the address (`cardGuest`), for display in confirmation card (invitations will be sent).
             var attendees: [String] = []
             /// IANA timezone identifier for display (e.g., "Asia/Tokyo"). Nil = device timezone.
             var timeZoneId: String?

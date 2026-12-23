@@ -4,8 +4,10 @@
 
 import Foundation
 import GRDB
+import SwiftUI
 import Synchronization
 import Testing
+import UIKit
 @testable import TabMail
 
 /// Pins the user-visible contract for editable account fields:
@@ -749,5 +751,52 @@ struct AccountDetailFieldPersistenceTests {
             persist: { laterInvocations.withLock { $0 += 1 } }
         ).value
         #expect(laterInvocations.withLock { $0 } == 0)
+    }
+
+    @Test("An address pasted with spaces and a line break around it is stored without them, and nothing stays unsaved (#1245)")
+    func pastedAddressIsTrimmed() async throws {
+        let environment = try makeEnvironment()
+        defer { finish(environment) }
+        let row = try await environment.pool.read { db in try Account.fetchOne(db, key: environment.accountId) }
+        let account = try #require(row, "control: the account is stored")
+        let persistence = AccountFieldPersistenceStore()
+        let store = NavigationStore(accountFieldPersistence: persistence)
+        store.accounts = [account]
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { AccountDetailView(account: account) }.environment(store))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func field(in view: UIView) -> UITextField? {
+            if let text = view as? UITextField, text.text == account.emailAddress { return text }
+            return view.subviews.lazy.compactMap { field(in: $0) }.first
+        }
+        for _ in 0..<50 where field(in: window) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let email = try #require(field(in: window), "control: the screen shows the account's address in a field")
+
+        email.text = " new@example.com \n"
+        email.sendActions(for: .editingChanged)
+        var stored = account.emailAddress
+        for _ in 0..<50 where stored == account.emailAddress {
+            try await Task.sleep(for: .milliseconds(100))
+            stored = try await environment.pool.read { db in
+                try Account.fetchOne(db, key: environment.accountId)?.emailAddress ?? ""
+            }
+        }
+        #expect(stored == "new@example.com")
+        #expect(store.accounts.map(\.emailAddress) == ["new@example.com"], "every screen has the same address")
+        // A refresh finds the stored value, so the edit is no longer held over it. The store learns of
+        // the commit a moment after the row is readable, so this waits for it.
+        let fresh = try await environment.pool.read { db in try Account.fetchAll(db) }
+        for _ in 0..<50 where persistence.hasOutstandingValues {
+            _ = persistence.applyingOverlay(to: fresh)
+            if persistence.hasOutstandingValues { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        #expect(!persistence.hasOutstandingValues)
     }
 }

@@ -34,6 +34,9 @@ actions read again" below. The "full sync restores the server's state" sentence 
 lists. `AccountOperationExecutor.settleProviderFailure` lists a read, flag or label change it retires at
 the retry limit through the same `SyncEngine.recheckRetired`, in the retiring transaction.
 
+**AMENDED 2026-12-22 (ios#2019):** it also lists a Gmail or Outlook move it retires at the retry limit, on the
+source's and the destination's list. An IMAP move is still left to `retireMoveWithoutResult`.
+
 ## Subsystem and search terms
 
 Action queue; `pendingOperation`; app upgrade; app version; release boundary; `appReleaseStamp`;

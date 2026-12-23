@@ -68,9 +68,7 @@ struct PlanPickerTrialBannerTests {
         #expect(banner(nil) == nil)
     }
 
-    /// A hosted `PlanPickerView` cannot be driven from a unit test: it fetches
-    /// its own account from the backend. So this reads the view's source and
-    /// pins the one place that turns the fetched account into the banner, the
+    /// This reads the view's source and pins the one place that turns the fetched account into the banner, the
     /// last hop the tests above do not reach.
     @Test("The plan picker shows the banner for the account it fetched")
     func viewShowsTheAccountsBanner() throws {

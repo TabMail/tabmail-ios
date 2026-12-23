@@ -1978,13 +1978,13 @@ struct ChatReplyFieldTests {
         let detail = try Self.source("TabMail/Views/Message/MessageDetailView.swift")
         #expect(Self.count("onAgentCompose: { req in guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req }, composeHostCovered: isAnyPresentation, composeHostShown: composeHostShown)", in: inbox) == 1,
                 "the inbox says from its navigation whether it shows, and passes its own sheets, covers and alert; a new email's bound account is looked up as the card is taken")
-        #expect(Self.count("private var composeHostShown: Bool { emailsOpenBeside || (selectedMessageId == nil && pushedMessageId == nil) }", in: inbox) == 1)
+        #expect(Self.count("private var composeHostShown: Bool { emailsOpenBeside || (selectedMessageId == nil && pushedMessageId == nil && newEmail == nil && !accountPushed) }", in: inbox) == 1)
         // Whether an opened email shows beside the inbox comes from the split view's own width, read
         // outside its columns, and reaches the inbox through the content column.
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
         #expect(Self.count("@Environment(\\.horizontalSizeClass) private var sizeClass", in: navigation) == 1, "the split view's horizontal width")
-        #expect(Self.count("emailsOpenBeside: sizeClass == .regular)", in: navigation) == 1, "the expanded split view opens an email beside the inbox")
-        #expect(Self.count("emailsOpenBeside: emailsOpenBeside)", in: navigation) == 2, "through the content column to the inbox")
+        #expect(Self.count("emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount)", in: navigation) == 1, "the expanded split view opens an email beside the inbox, and the account page's push reaches it")
+        #expect(Self.count("emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)", in: navigation) == 2, "through the content column to the inbox")
         #expect(Self.count("showSearch || labelMenuMessage != nil || showLabelFilterPicker || moveMessageId != nil || moveThreadGroup != nil || replyMessage != nil || draftOpen != nil || agentCompose != nil || newEmailCover != nil || viewModel.showCompose || showUndoAlert }", in: inbox) == 1,
                 "every sheet, cover and alert of the inbox holds a compose card")
         #expect(Self.count("newEmailCover != nil || replyMessage != nil || replyAllMessage != nil || forwardMessage != nil || agentCompose != nil || moveMessage != nil || labelMenuMessage != nil }", in: detail) == 1,
@@ -2018,8 +2018,8 @@ struct ChatReplyFieldTests {
         #expect(Self.count("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req", in: detailActions) == 1)
         #expect(Self.count("req.fromAccountId", in: detailActions) == 0, "the card's account is never looked up again (#1660)")
         #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin, privacy: resumable.privacy)", in: island) == 1)
-        #expect(Self.count("lastFailedSend = .init(text: text)", in: island) == 1)
-        #expect(Self.count("sendAgentChat(failed.text)", in: island) == 1)
+        #expect(Self.count("lastFailedSend = .init(text: text, turn: userTurn)", in: island) == 1)
+        #expect(Self.count("sendAgentChat(failed.text, replacing: failed.turn)", in: island) == 1)
         // Re-send of the last turn sends its words again from the panel.
         #expect(Self.count("chatMessages.append(ChatMessage(role: .user, content: text, timestamp: Date()))", in: island) == 1)
         #expect(Self.count("resendLastUserMessage(text: msg.content, afterIndex: index)", in: island) == 1)

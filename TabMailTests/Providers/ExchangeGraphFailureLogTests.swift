@@ -58,19 +58,19 @@ struct ExchangeGraphFailureLogTests {
         #expect(status == expected)
     }
 
-    @Test("With debug logging on, the debug channel names Graph's error and no channel holds the request")
+    @Test("With debug logging on, the debug channel names Graph's error code and no channel holds Graph's message or the request")
     func loggedWhileUnlocked() async {
         let result = await refusedReply(loggingEnabled: true)
 
         Self.expectRefusal(result.error)
         #expect(result.debug.contains("HTTP 400"))
-        #expect(result.debug.contains("SomeCode: Some message"))
-        for secret in [Self.token, Self.subject, Self.body, Self.recipient] {
+        #expect(result.debug.contains("SomeCode"))
+        for secret in ["Some message", Self.token, Self.subject, Self.body, Self.recipient] {
             #expect(!result.log.contains(secret), "the log must not hold \(secret)")
         }
         for channel in AppLogChannel.allCases where channel != .debug {
             #expect(!result.otherChannels[channel, default: ""].contains("SomeCode"),
-                    "Graph's message goes only to the debug channel, not \(channel)")
+                    "Graph's code goes only to the debug channel, not \(channel)")
         }
     }
 

@@ -768,7 +768,7 @@ extension ChatNewThreadTests {
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
         #expect(Self.count("composeFromAccountId: model.account?.id,", in: view) == 1)
         // From lists compose's accounts (active mail accounts, no calendar-only one), not every account row.
-        #expect(Self.count("[ownAddresses, fromAccounts = navigationStore.accounts] in", in: view) == 1)
+        #expect(Self.count("[fromAccounts = navigationStore.accounts] in", in: view) == 1)
         #expect(Self.count("sender: model.account, accounts: fromAccounts,", in: view) == 1)
         #expect(Self.count("model.setAccount(sender)", in: view) == 1, "Done's pick is the chat's account")
     }
