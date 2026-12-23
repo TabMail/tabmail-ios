@@ -1554,6 +1554,9 @@ struct ChatReplyFieldTests {
         #expect(Self.count("if ended || refused == space { Color.clear.frame(height: 0) } else { ViewThatFits(in: .vertical) { TipView(ChatFieldDragTip(), arrowEdge: .bottom) .fixedSize(horizontal: false, vertical: true)", in: place) == 1)
         #expect(Self.count("Color.clear.frame(height: 0) .onAppear { refused = space } .id(space)", in: place) == 1)
         #expect(Self.count(".frame(height: room, alignment: .bottom)", in: place) == 1)
+        // A refused card is offered again when any of what decides whether it fits changes.
+        #expect(Self.count("private var space: Space { Space(height: room, width: width, typeSize: typeSize) }", in: place) == 1)
+        #expect(Self.count(".onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }", in: place) == 1)
         // An ended card leaves by this view's own state: `TipView` alone kept it up after a tap on the
         // field (#2092; `ChatSwipeUITests.testFieldDragTipStaysGoneAfterATap`).
         #expect(Self.count("for await status in ChatFieldDragTip().statusUpdates { if case .invalidated = status { withAnimation { ended = true } } }", in: place) == 1)

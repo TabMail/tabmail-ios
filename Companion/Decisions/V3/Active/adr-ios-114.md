@@ -2687,8 +2687,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    landing of a fresh install:
    `testFieldDragTipWaitingForRoomKeepsItsOneShowing` (landscape at the largest text size the tip
    waits, shows no card and leaves none of its words to VoiceOver; relaunched upright on the same datastore it shows whole),
-   `testFieldDragTipStaysGoneAfterAShortDrag` and `testFieldDragTipStaysGoneAfterATap` (ended, it
-   stays gone in the chat opened again and after a relaunch on the same datastore), and
+   `testFieldDragTipWaitingForRoomShowsOnceTheDeviceTurnsUpright` (the same wait ends in the open chat once
+   the device turns upright), `testFieldDragTipStaysGoneAfterAShortDrag`, `testFieldDragTipStaysGoneAfterATap`
+   and `testFieldDragTipStaysGoneAfterItsCloseButton` (ended, it stays gone in the chat opened again and after
+   a relaunch on the same datastore), and
    `testFieldDragTipShownOnceStaysGoneAfterLeavingTheChat` (shown at most once: after its whole card
    has shown, leaving the chat without touching the field or the tip spends it).
 
