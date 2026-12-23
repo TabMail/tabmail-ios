@@ -477,9 +477,6 @@ enum ReminderBuilder {
                     continue
                 }
 
-                // Only a folder-native row's id is an address in the inbox (ADR-IOS-061, `Reminder.email`).
-                let isNative = msg.id == MessageIdentity.headerId(
-                    accountId: msg.accountId, folderPath: msg.folderPath, messageId: msg.messageId)
                 reminders.append(MessageReminderRaw(
                     content: content.trimmingCharacters(in: .whitespaces),
                     dueDate: msg.reminderDate,
@@ -491,7 +488,7 @@ enum ReminderBuilder {
                     subject: msg.subject,
                     from: msg.from,
                     values: msg.storedPrivacyValues,
-                    email: isNative ? NotifiedEmail(accountId: msg.accountId, messageId: msg.messageId) : nil
+                    email: msg.notifiedEmail
                 ))
             }
 

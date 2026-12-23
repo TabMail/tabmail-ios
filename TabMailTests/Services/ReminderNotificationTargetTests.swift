@@ -14,7 +14,7 @@ import UserNotifications
 /// inbox row, builds the reminder with the real `ReminderBuilder` and the notification with the code that posts it,
 /// and hands its `userInfo` to the real response handler, so an id in the wrong form anywhere on the way fails here.
 @MainActor
-@Suite("A reminder notification acts on its email", .serialized, .processGlobalState)
+@Suite("A reminder or reply notification acts on its email", .serialized, .processGlobalState)
 struct ReminderNotificationTargetTests {
 
     nonisolated struct Mailbox: Sendable, CustomTestStringConvertible {
@@ -228,6 +228,96 @@ struct ReminderNotificationTargetTests {
         }
         #expect(other?.isRead == false && other?.isInInbox == true && other?.folderPath == "INBOX")
         #expect(ops.isEmpty)
+    }
+
+    /// The app's own notification for a reply-tagged email (`AccountManager.replyRequest`).
+    @Test("A reply notification's tap opens the email, and its buttons change it", arguments: mailboxes)
+    func replyNotificationActsOnItsEmail(_ mailbox: Mailbox) async throws {
+        let fixture = try await makeFixture(mailbox)
+        defer { fixture.finish() }
+        let id = fixture.header.id
+        let request = try #require(AccountManager.replyRequest(for: fixture.header))
+        #expect(request.identifier == EmailNotificationBuilder.identifier(
+            accountId: fixture.header.accountId, messageId: mailbox.messageId))
+        #expect(EmailNotificationBuilder.observedUidValidity(from: request.content.userInfo) == mailbox.epoch)
+        #expect(try await emailOpened(byTapOn: request.content) == id)
+
+        try await respond("MARK_READ", to: request.content)
+        let read = try await fixture.pool.read { db in try MessageHeader.fetchOne(db, key: id) }
+        #expect(read?.isRead == true)
+        try await respond("ARCHIVE", to: request.content)
+        let accountId = fixture.header.accountId
+        let row = try await fixture.pool.read { db in
+            try MessageHeader.filter(Column("accountId") == accountId).fetchOne(db)
+        }
+        #expect(row?.folderPath == FolderRole.archive.rawValue)
+    }
+
+    /// The running app opens the email from `.proactiveNotificationTapped`; `emailOpened` covers the cold start, which
+    /// reads `PendingDeepLinkStore`.
+    @Test("A tap on a reply notification tells the running app which email to open", arguments: mailboxes)
+    func replyNotificationTapReachesTheRunningApp(_ mailbox: Mailbox) async throws {
+        let fixture = try await makeFixture(mailbox)
+        defer { fixture.finish() }
+        let request = try #require(AccountManager.replyRequest(for: fixture.header))
+        let posted = Mutex<[NotifiedEmail]>([])
+        let observer = NotificationCenter.default.addObserver(
+            forName: .proactiveNotificationTapped, object: nil, queue: nil
+        ) { note in
+            let email = NotifiedEmail(
+                accountId: note.userInfo?["accountId"] as? String ?? "",
+                messageId: note.userInfo?["messageId"] as? String ?? "")
+            posted.withLock { $0.append(email) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let finished = OneShotGate()
+        let delegate = NotificationDelegate(readiness: { true }, action: { _, _, _, _ in })
+        delegate.handleNotificationResponse(
+            actionId: UNNotificationDefaultActionIdentifier, userInfo: request.content.userInfo) { finished.open() }
+        try await withTimeout(seconds: 10) { await finished.wait() }
+        #expect(posted.withLock { $0 } == [NotifiedEmail(accountId: fixture.header.accountId, messageId: mailbox.messageId)])
+    }
+
+    @Test("While an email's move into the inbox is pending, its reply notification never acts on the inbox email with the same UID")
+    func replyNotificationOfAPendingMoveNamesNoEmail() async throws {
+        let mailbox = Mailbox(provider: .imap, messageId: "4711", epoch: 90)
+        let fixture = try await makeFixture(mailbox, movedIn: true)
+        defer { fixture.finish() }
+        let otherId = MessageIdentity.headerId(
+            accountId: fixture.header.accountId, folderPath: "INBOX", messageId: "4711")
+        try #require(fixture.header.id != otherId, "control: the moved row keeps Archive's key")
+
+        let request = try #require(AccountManager.replyRequest(for: fixture.header), "it is still shown")
+        #expect(request.content.title == "New email - Sender")
+        #expect(request.content.subtitle == "Budget")
+        #expect(request.content.body.contains("Reply about the budget"))
+        #expect(request.content.sound != nil)
+        #expect(request.identifier == "reply_\(fixture.header.id)")
+        #expect(try await emailOpened(byTapOn: request.content) == nil)
+        for actionId in ["MARK_READ", "ARCHIVE", "DELETE"] {
+            try await respond(actionId, to: request.content)
+        }
+        let (other, ops) = try await fixture.pool.read { db in
+            (try MessageHeader.fetchOne(db, key: otherId), try PendingOperation.fetchAll(db))
+        }
+        #expect(other?.isRead == false && other?.isInInbox == true && other?.folderPath == "INBOX")
+        #expect(ops.isEmpty)
+    }
+
+    @Test("Reading an email whose move into the inbox is pending clears no other email's notification")
+    func readDuringAPendingMoveNamesNoEmail() async throws {
+        let fixture = try await makeFixture(Mailbox(provider: .imap, messageId: "4711", epoch: 90), movedIn: true)
+        defer { fixture.finish() }
+        #expect(AccountManager.notifiedInboxEmails([fixture.header]).isEmpty)
+    }
+
+    @Test("An email not tagged Reply gets no reply notification")
+    func onlyAReplyTaggedEmailIsNotified() async throws {
+        let fixture = try await makeFixture(Self.mailboxes[0])
+        defer { fixture.finish() }
+        var header = fixture.header
+        header.actionTag = .archive
+        #expect(AccountManager.replyRequest(for: header) == nil)
     }
 
     /// `Reminder.content` is the stored form: it can hold tokens, which only the reminder's own entries decode.
