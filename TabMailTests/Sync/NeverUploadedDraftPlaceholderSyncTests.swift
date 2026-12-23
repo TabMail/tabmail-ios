@@ -153,7 +153,7 @@ struct NeverUploadedDraftPlaceholderSyncTests {
         try await f.pool.writeWithoutTransaction { db in try stored.insert(db) }
 
         let admitted = await AccountManager.shared.queueDraftSave(
-            draftId: stored.id, accountId: f.accountId)
+            draftId: stored.id, accountId: f.accountId) == .queued
         #expect(admitted, "the production Save path did not admit the save")
         await settle()
         let placeholderHeaderId = PendingOperation.draftPlaceholderHeaderPK(

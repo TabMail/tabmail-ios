@@ -731,31 +731,39 @@ enum ComposeDraftGuards {
     ///
     /// `AccountManager.queueDraftSave` mints the visible Drafts-folder
     /// `MessageHeader`, the `MessageBody` AND the durable `.saveDraft`
-    /// `PendingOperation` in ONE write transaction, so `false` (a thrown
-    /// transaction, or a missing draft / empty `instanceEpoch`) means the user's
+    /// `PendingOperation` in ONE write transaction, so any result but `.queued` (a thrown
+    /// transaction, a missing draft / empty `instanceEpoch`, or no Drafts folder) means the user's
     /// authored text committed to `Draft` but gained NO route back to it: drafts
     /// open header-led, and `DraftStore.loadAll()` has zero production callers, so a
     /// header-less row is unreachable by the user and is then evicted outright once
     /// `SyncEngineMaintenance` trims to `SyncConfig.maxComposeDraftSessions`.
     /// **Retained is not reachable** — the row surviving is not recovery.
     ///
-    /// So `dismiss` runs ONLY on `true`; on `false` `onAdmissionFailure` surfaces the
+    /// So `dismiss` runs ONLY on `.queued`; otherwise `onAdmissionFailure` surfaces the
     /// error and the compose is KEPT OPEN, which is the user's last chance to retry
     /// with the text still on screen (`../CLAUDE.md` § *Never Drop User Intention*
     /// point 1 — *"If persistence fails, the UI shows an error and does NOT
     /// dismiss."*).
     @MainActor
     static func runCheckedDurableSaveThenDismiss(
-        save: () async -> Bool,
+        save: () async -> AccountManager.DraftQueueing,
         dismiss: () -> Void,
-        onAdmissionFailure: () -> Void
+        onAdmissionFailure: (_ message: String) -> Void
     ) async {
-        if await save() {
-            dismiss()
-        } else {
-            onAdmissionFailure()
+        switch await save() {
+        case .queued: dismiss()
+        case .noDraftsFolder: onAdmissionFailure(noDraftsFolderMessage)
+        case .refused: onAdmissionFailure(draftNotQueuedMessage)
         }
     }
+
+    /// Save queued nothing because the account has no Drafts folder (#1201). Saving again does not
+    /// help until the user picks one, so it says where.
+    static let noDraftsFolderMessage =
+        "This account has no Drafts folder, so the draft can't be saved there. "
+        + "Choose one in the account's settings, under Folder Roles. Your message is still here."
+    static let draftNotQueuedMessage =
+        "This draft couldn't be saved to your Drafts folder. Your message is still here — tap Save to try again."
 
     /// ⚑ NO REFERENCE — INVENTED **shape**; the CONTRACT is the sibling
     /// `runCheckedDurableSaveThenDismiss`'s (directly above), applied to the one
@@ -771,7 +779,7 @@ enum ComposeDraftGuards {
     /// 🚨 WHAT IS ACTUALLY AT STAKE HERE IS VISIBILITY, NOT DISMISSAL.
     /// `AccountManager.queueDraftSave` mints the visible Drafts-folder
     /// `MessageHeader`, the `MessageBody` AND the durable `.saveDraft`
-    /// `PendingOperation` in ONE write transaction, so `false` means the user's
+    /// `PendingOperation` in ONE write transaction, so any other result means the user's
     /// authored text committed to `Draft` but gained NO route back to it — drafts
     /// open header-led, `DraftStore.loadAll()` has zero production callers, and
     /// `SyncEngineMaintenance` later trims the row outright once it exceeds
@@ -793,11 +801,13 @@ enum ComposeDraftGuards {
     /// `runCheckedDurableSaveThenDismiss` above — retry it.
     @MainActor
     static func runCheckedDurableAutoSave(
-        save: () async -> Bool,
-        onAdmissionFailure: () -> Void
+        save: () async -> AccountManager.DraftQueueing,
+        onAdmissionFailure: (AutoSaveExit) -> Void
     ) async {
-        if await save() == false {
-            onAdmissionFailure()
+        switch await save() {
+        case .queued: break
+        case .noDraftsFolder: onAdmissionFailure(.noDraftsFolder)
+        case .refused: onAdmissionFailure(.durableAdmissionRefused)
         }
     }
 
@@ -846,6 +856,8 @@ enum ComposeDraftGuards {
         case attachmentCarryIncomplete
         /// `AccountManager.queueDraftSave` refused the durable admission (R14-F3).
         case durableAdmissionRefused
+        /// The account has no Drafts folder, so nothing was queued (#1201).
+        case noDraftsFolder
     }
 
     /// Whether an `AutoSaveExit` must produce a user-visible warning.
@@ -874,7 +886,8 @@ enum ComposeDraftGuards {
              .noAccountForFirstSave,
              .firstSaveFailed,
              .attachmentCarryIncomplete,
-             .durableAdmissionRefused:
+             .durableAdmissionRefused,
+             .noDraftsFolder:
             return true
         }
     }
@@ -907,7 +920,8 @@ enum ComposeDraftGuards {
              .noAccountForFirstSave,
              .firstSaveFailed,
              .attachmentCarryIncomplete,
-             .durableAdmissionRefused:
+             .durableAdmissionRefused,
+             .noDraftsFolder:
             return false
         }
     }
@@ -3480,7 +3494,7 @@ struct ComposeView: View {
         // Drafts-folder MessageHeader's snippet so the row preview reflects the body.
         //
         // CONSUME THE VERDICT — never dismiss on failure. `queueDraftSave` returns
-        // `false` when the durable producer did not admit the save, which leaves the
+        // `.queued` only when the durable producer admitted the save; any other result leaves the
         // authored text committed to `Draft` but unreachable (see
         // `ComposeDraftGuards.runCheckedDurableSaveThenDismiss` for why retained is
         // not reachable here). Same disposition as this function's three sibling
@@ -3500,9 +3514,7 @@ struct ComposeView: View {
                 onAgentOutcome?(.savedDraft)
                 dismiss()
             },
-            onAdmissionFailure: {
-                sendError = "This draft couldn't be saved to your Drafts folder. Your message is still here — tap Save to try again."
-            })
+            onAdmissionFailure: { sendError = $0 })
     }
 
     private func discardDraftAndDismiss(_ scope: ComposeDraftGuards.DiscardScope) async {

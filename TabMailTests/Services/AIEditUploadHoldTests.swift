@@ -228,7 +228,7 @@ struct AIEditUploadHoldTests {
         await settle()
         // What `ComposeView.saveDraftAndDismiss` runs once its row is written (`saveReleasesFirst`).
         DraftSessionRegistry.shared.releaseUpload(draftId)
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: f.accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: f.accountId) == .queued)
         await settle()
         try await expectUploaded(f, draftId)
 
@@ -361,6 +361,27 @@ struct AIEditUploadHoldTests {
         await settle()
         #expect(try await queued(f, draftId).isEmpty)
         #expect(uploads(f) == 0)
+        await finish(f)
+    }
+
+    /// The folder lost its role after the edit, as when the user picks none under Folder Roles.
+    @Test("Discard works on an account with no Drafts folder")
+    func discardWithoutADraftsFolder() async throws {
+        let f = try await makeFixture()
+        let draftId = newDraftId()
+        DraftSessionRegistry.shared.register(draftId)
+        await aiEdit(draftId, body: "Edited by the AI")
+        let draft = try await f.pool.read { db in try Draft.fetchOne(db, key: draftId) }
+        let epoch = try #require(draft?.instanceEpoch)
+        try await f.pool.write { db in
+            try db.execute(
+                sql: "UPDATE folder SET role = ? WHERE accountId = ? AND path = 'Drafts'",
+                arguments: [FolderRole.custom.rawValue, f.accountId])
+        }
+        #expect(try await DraftStore.shared.deleteAsync(id: draftId, expectedInstanceEpoch: epoch))
+        #expect(try await f.pool.read { db in try Draft.fetchOne(db, key: draftId) } == nil)
+        DraftSessionRegistry.shared.unregister(draftId)
+        await settle()
         await finish(f)
     }
 
@@ -517,7 +538,7 @@ struct AIEditUploadHoldTests {
         try await f.pool.write { db in
             try db.execute(sql: "UPDATE draft SET instanceEpoch = ? WHERE id = ?", arguments: [newer, draftId])
         }
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: f.accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: f.accountId) == .queued)
         let entry = try await entry(f, draftId)
         try await expectListed(f, entry)
         try await completeSend(f, row)

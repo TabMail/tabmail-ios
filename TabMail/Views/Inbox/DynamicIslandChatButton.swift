@@ -2338,7 +2338,7 @@ struct DynamicIslandChat: View {
                             sessionKey, text: "Draft updated — tap to review")
                     case .autoSaveDidNotLand:
                         ActiveAgentTracker.shared.setPendingResponse(
-                            sessionKey, text: Self.autoSaveDidNotLandWarning)
+                            sessionKey, text: Self.autoSaveWarning(autoSaveExit))
                     case .none:
                         break
                     }
@@ -2396,6 +2396,11 @@ struct DynamicIslandChat: View {
     private static let autoSaveDidNotLandWarning =
         "This draft couldn't be saved to your Drafts folder. Your text is still here — tap Save to try again."
 
+    /// What a failed auto-save says: which folder is missing when that is why (#1201), else the line above.
+    static func autoSaveWarning(_ exit: ComposeDraftGuards.AutoSaveExit?) -> String {
+        exit == .noDraftsFolder ? ComposeDraftGuards.noDraftsFolderMessage : autoSaveDidNotLandWarning
+    }
+
     /// R15-FIX-1 — THE ONE PLACE `autoSaveDraft` DECIDES WHETHER THE USER HEARS
     /// ABOUT AN EXIT. Every early return in `autoSaveDraft` goes through here, so
     /// the roster in `ComposeDraftGuards.AutoSaveExit` is the LIVE decision rather
@@ -2416,7 +2421,7 @@ struct DynamicIslandChat: View {
         guard ComposeDraftGuards.autoSaveExitWarnsUser(exit) else { return }
         chatMessages.append(ChatMessage(
             role: .warning,
-            content: Self.autoSaveDidNotLandWarning,
+            content: Self.autoSaveWarning(exit),
             timestamp: Date()))
     }
 
@@ -2650,9 +2655,9 @@ struct DynamicIslandChat: View {
         //
         // 🚨 R14-F3 — CONSUME THE VERDICT. This was a bare
         // `await AccountManager.shared.queueDraftSave(…)`; the producer is
-        // `@discardableResult`, so `false` was silently thrown away here while the
+        // `@discardableResult`, so a refusal was silently thrown away here while the
         // ONLY other production caller (`ComposeView.saveDraftAndDismiss`) has
-        // consumed it since R5. `false` means the Drafts-folder `MessageHeader`,
+        // consumed it since R5. A refusal means the Drafts-folder `MessageHeader`,
         // the `MessageBody` and the durable `.saveDraft` `PendingOperation` were
         // NOT minted, so the text this function just committed to `Draft` has no
         // route back to it and `SyncEngineMaintenance` eventually trims it —
@@ -2671,9 +2676,9 @@ struct DynamicIslandChat: View {
                     await AccountManager.shared.queueDraftSave(
                         draftId: draftKey, accountId: savedAccountId)
                 },
-                onAdmissionFailure: {
-                    admissionExit = .durableAdmissionRefused
-                    finishAutoSave(.durableAdmissionRefused)
+                onAdmissionFailure: { exit in
+                    admissionExit = exit
+                    finishAutoSave(exit)
                 })
         }
         if DebugModeManager.isLoggingEnabled() {
