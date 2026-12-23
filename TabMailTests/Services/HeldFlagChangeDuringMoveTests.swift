@@ -565,7 +565,9 @@ struct HeldFlagChangeDuringMoveTests {
         let forward = try await fixture.pool.read { db in
             try #require(try PendingOperation.fetchAll(db).first { $0.type == .move })
         }
+        // As the drain does: the undo entry follows the email to its new address first.
         let result = try await finishMove(fixture, forward)
+        UndoService.shared.applyRekeys(MailPointerMoves(result.applied.map(MailPointerMove.row)))
         await manager.publishMoveFollowers(after: forward, result: result)
         await manager.awaitWriteQueueDrain()
         #expect(try await row(fixture, newHeaderId).isRead, "setup: the archive ended with the email read")
