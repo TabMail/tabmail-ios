@@ -695,13 +695,13 @@ actor ChatStore {
     /// (`MemoryIndex.followSessions`).
     ///
     /// A re-key no producer posts (the date-window RFC repair of a row with a
-    /// real id, a move's collision arm) is not followed here. For those the
-    /// chat's reopen heal (`DynamicIslandChatButton`) still re-points the pill
-    /// and the first turn's context when the session is found under the
-    /// email's stable id; it does not move a session. A row a move dropped
+    /// real id, a move's collision arm) is not followed here. For those a
+    /// reopened chat found under the email's stable id names the email it was
+    /// opened on in its next turn's context; its old links and its session stay
+    /// as they are (`DynamicIslandChatButton`, #969). A row a move dropped
     /// with no proven destination is not re-keyed at all: its pill is retired
-    /// (`ChatIdTranslator.retireMappings`), and the heal's re-point of a
-    /// retired pill is refused (`ChatIdTranslator.remapRealId`).
+    /// (`ChatIdTranslator.retireMappings`), and a re-point of a retired pill
+    /// is refused (`ChatIdTranslator.remapRealId`).
     static func followRekeyedEmails(_ records: [HeaderRekeyRecord], db: Database) throws {
         for record in records {
             guard let ids = record.stableIds else { continue }

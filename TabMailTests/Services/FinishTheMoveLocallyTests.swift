@@ -969,9 +969,9 @@ struct FinishTheMoveLocallyTests {
         defer { server.stop() }
         try await leaveOnlyTheSameIdNonCopy(f, server: server, provider: provider, target: target, oldId: oldId)
 
-        // Resume the moved message's own chat session, as the chat surface does:
-        // a missing primary key falls back to the session's Message-ID, then the
-        // old pill is remapped onto whatever that resolved to.
+        // Resume the moved message's own chat session: a missing primary key falls
+        // back to the session's Message-ID. The chat no longer re-points its old
+        // links on reopen (#969); a remap of the retired pill is refused as well.
         let sessionId = "msg:\(f.accountId):\(target)"
         let resolved = try await f.pool.read { db in
             try ChatStore.resolveMessageHeaderId(originalId: oldId, sessionId: sessionId, db: db)
