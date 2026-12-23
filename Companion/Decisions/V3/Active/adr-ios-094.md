@@ -61,6 +61,12 @@ itself, on both stacks.
 **Unchanged:** `keywordSearch`, the inbox search screen's typing path (`SearchView`), stays newest
 first and is not slowed: it never reads the date-sort pool.
 
+**Amendment (2026-12-22, #280): typing scores no match.** The typing path sorts by date, so the match
+score only broke ties between messages with the same millisecond, yet `bm25` was computed for every
+match at every key. `keywordSearch` now passes `scored: false` to `searchFTSOnly`: `rank` is 0 and
+equal dates go by rowid. The matches are the same, and so is their order apart from such ties. Every
+other search still scores.
+
 **Consequences:**
 - A date-sorted search finds the newest (oldest) match among up to 4,096 candidates per leg. A
   common word in more matches than that, without dates, can still miss the newest; the tool
