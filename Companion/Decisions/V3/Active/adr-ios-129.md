@@ -1,0 +1,34 @@
+## ADR-IOS-129: The Assistant Has Its Own Google Sign-In, and It Never Mixes With the Account's
+
+**Status:** Active (2026-12-23).
+
+**Context:** Google runs servers for assistants (Model Context Protocol) for Calendar and Gmail beside its normal APIs. They
+are meant for an OAuth client of their own kind. So a Gmail account can hold two sign-ins: its own (mail, calendar, identity)
+and the assistant's.
+
+**Decision:**
+1. **A second client, the same sign-in code.** `GoogleOAuthClient.app` and `.assistant` go through
+   `OAuthService.runGoogleAuth`. The assistant asks for the calendar and for reading and changing mail, never for sending,
+   so for nothing the mail sign-in doesn't have. The build's `GOOGLE_ASSISTANT_CLIENT_ID` may be empty; the assistant then
+   can't sign in and the rest of the app is not affected.
+2. **The same Google account, checked by its number** (`AccountManager.signInAssistant`). One account can have several
+   addresses, so the address is not compared. Another account, no number, no refresh token or no permission: nothing is kept,
+   and an earlier assistant sign-in stays.
+3. **Kept in `ProviderCredentialStore` under `assistant:<account id>`.** The difference stands in front because the store's
+   clean-up deletes every grant whose name begins with the account's own and isn't the active one. Removing an account
+   removes both.
+4. **Neither sign-in ever stands in for the other.** `GoogleAssistantConnection` is built with the assistant's token only, and
+   an assistant call that has none fails with `signInNeeded`. It doesn't fall back to the normal API.
+5. **A refusal of the assistant's sign-in is the assistant's alone.** It never marks the account "sign in again" and never
+   ends a waiting calendar change: `GoogleAssistantError` matches none of the predicates that do.
+6. **Never ended at Google.** Google ends a project's access to an account as a whole: ending the assistant's sign-in there
+   ended the account's own as well (measured). The app only forgets it on the device. A test reads the shipped sources for
+   the address.
+7. **The connection** (`GoogleAssistantConnection`) sends to two fixed addresses and knows eight tools; follows no redirect;
+   keeps no cache and no cookies; sends a call once, except after a 401, which comes before Google looks at the call. Errors
+   carry a kind and a number, never Google's text, which can quote an event or an email. A question from the server
+   (`input_required`) ends the call as `confirmationNeeded`; nothing was changed then.
+
+**Consequences:** Nothing in the app uses the connection yet, and no screen offers the sign-in. The first change that does
+brings the line that offers it and the settings text: TabMail deletes its sign-in on the device, Google goes on listing the
+access, and removing it at Google also ends TabMail's mail and calendar for that account.
