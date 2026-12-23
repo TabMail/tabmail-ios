@@ -106,4 +106,47 @@ struct IMAPRefusedChangeReReadTests {
                     "one line for the one change, counting both emails")
         }
     }
+
+    /// An IMAP number names an email only within its folder: the warning for one folder's email never
+    /// takes the subject of another folder's email with the same number.
+    @Test("A refused change on an email the device no longer holds never names another folder's email with the same number")
+    @MainActor
+    func refusedChangeNeverNamesAnotherFoldersEmail() async throws {
+        try await W.withWorld("refused-same-number", capabilities: Self.caps,
+                              archive: [88], local: ["Archive": [88]], tracked: []) { server in
+            for _ in 0..<(2 * SyncConfig.pendingOperationServerRefusalRetryLimit) {
+                server.failNextCommand(containing: "UID STORE", message: "Server busy")
+            }
+        } _: { w in
+            let inInbox = try w.seeded()
+            let archivedId = MessageIdentity.headerId(accountId: w.accountId, folderPath: "Archive", messageId: inInbox.messageId)
+            // Stamped with the folder's numbering, as a read stores it, so the gesture admits it.
+            try await w.pool.write { db in
+                try db.execute(sql: "UPDATE messageHeader SET observedUidValidity = ? WHERE id = ?", arguments: [W.epoch, archivedId])
+            }
+            let archived = try #require(try await w.pool.read { db in try MessageHeader.fetchOne(db, key: archivedId) })
+            RefusedMailChangeStore.shared.removeAllForTesting()
+            // The store is the app's own: leave no warning for the live test host's inbox.
+            defer { RefusedMailChangeStore.shared.removeAllForTesting() }
+            await AccountManager.shared.markRead([inInbox])
+            try await w.drain()
+            let first = RefusedMailChange(action: "mark as read", subject: "tracked move 88", emailCount: 1)
+            #expect(RefusedMailChangeStore.shared.accounts == [RefusedMailChanges(id: w.accountId, changes: [first])],
+                    "setup: the change in INBOX was given up and names its email")
+
+            await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
+            await AccountManager.shared.markRead([archived])
+            let queued = try await w.pool.read { db in try PendingOperation.fetchAll(db).map { "\($0.folderPath)/\($0.messageIds)" } }
+            #expect(queued == ["Archive/[\"88\"]"], "setup: a change on the email numbered 88 in Archive")
+            // Another client moved it meanwhile and a sync removed its row.
+            _ = try await w.pool.write { db in try MessageHeader.deleteOne(db, key: archivedId) }
+            await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
+            try await w.drain()
+            let given = try await w.pool.read { db in try PendingOperation.fetchCount(db) }
+            #expect(given == 0, "setup: the queue gave the change up")
+            #expect(RefusedMailChangeStore.shared.accounts == [RefusedMailChanges(id: w.accountId, changes: [
+                first, RefusedMailChange(action: "mark as read", subject: "", emailCount: 1)])],
+                    "the second line names no email")
+        }
+    }
 }

@@ -70,9 +70,9 @@ struct RefusedMoveReReadTests {
     static func expectWarned(accountId: String, subject: String, moves: Int) async {
         let warned = await RefusedMailChangeStore.shared.accounts
         #expect(warned.map(\.id) == [accountId], "one bar, for the account")
-        #expect(warned.first?.changes.first == RefusedMailChange(action: "move", subject: subject, emailCount: 1),
-                "the refused archive is named with its subject")
-        #expect(warned.first?.changes.count == moves, "one line for each move given up")
+        let line = RefusedMailChange(action: "move", subject: subject, emailCount: 1)
+        #expect(warned.first?.changes == Array(repeating: line, count: moves),
+                "one line for each move given up, each naming the email (ios#2089)")
     }
 
     @Test("Gmail: a refused archive shows the email in the Inbox again after the next pass; a newer delete the server takes stands",

@@ -34,6 +34,26 @@ struct RefusedMailChangeStoreTests {
                 == "A mail change couldn't be made: flag. The mail server refused the change.")
     }
 
+    /// The second of two waiting changes names a row the device never held (ios#2089).
+    @Test("A later change of an email already named names it too, until its account's banner is dismissed")
+    func laterChangeKeepsTheSubject() {
+        let store = RefusedMailChangeStore()
+        store.record(accountId: "a", action: "move", subjects: ["Lunch plans"], emailCount: 1, emailId: "m1")
+        store.record(accountId: "a", action: "flag", subjects: [], emailCount: 1, emailId: "m1")
+        store.record(accountId: "a", action: "flag", subjects: [], emailCount: 1, emailId: "m2")
+        store.record(accountId: "a", action: "flag", subjects: [], emailCount: 1)
+        store.record(accountId: "a", action: "flag", subjects: [], emailCount: 2, emailId: "m1")
+        store.record(accountId: "b", action: "flag", subjects: [], emailCount: 1, emailId: "m1")
+        #expect(store.accounts.map { $0.changes.map(\.line) } == [
+            ["move on \u{201C}Lunch plans\u{201D}", "flag on \u{201C}Lunch plans\u{201D}", "flag", "flag", "flag on 2 emails"],
+            ["flag"],
+        ], "only the same email of the same account takes the subject")
+        guard let first = store.accounts.first else { return }
+        store.dismiss(first)
+        store.record(accountId: "a", action: "flag", subjects: [], emailCount: 1, emailId: "m1")
+        #expect(store.accounts.last?.changes.map(\.line) == ["flag"], "Dismiss forgets the subjects")
+    }
+
     @Test("A change on several emails says how many, held or not")
     func severalEmailsOneChange() {
         let store = RefusedMailChangeStore()
