@@ -90,7 +90,7 @@ enum DemoSeed {
         try db.execute(sql: "DELETE FROM outboxMessage WHERE accountId = ?", arguments: [demoAccountId])
         try db.execute(sql: "DELETE FROM draft WHERE accountId = ?", arguments: [demoAccountId])
         try db.execute(sql: "DELETE FROM pendingOperation WHERE accountId = ?", arguments: [demoAccountId])
-        try db.execute(sql: "DELETE FROM pendingCalendarOperation WHERE accountId = ?", arguments: [demoAccountId])
+        try PendingCalendarOperationQueries.deleteRowsOfAccount(db, accountId: demoAccountId)
         // ChatIdTranslator persists numeric-ID mappings; demo header ids are
         // 'demo-account:{folder}:{msgId}' so the same index-friendly range
         // form applies. Prevents dangling demo mappings after exit.

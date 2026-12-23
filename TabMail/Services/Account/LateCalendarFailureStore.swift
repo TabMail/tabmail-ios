@@ -136,14 +136,8 @@ final class LateCalendarFailureStore {
         let queued: [PendingCalendarOperation]
         do {
             (rows, queued) = try await AppDatabase.dbPool.read { db in
-                let failed = try PendingCalendarOperation
-                    .filter(Column("status") == PendingStatus.failed.rawValue)
-                    .order(Column("createdAt").asc)
-                    .fetchAll(db)
-                let pending = try PendingCalendarOperation
-                    .filter([PendingStatus.queued.rawValue, PendingStatus.inFlight.rawValue].contains(Column("status")))
-                    .order(Column("createdAt").asc)
-                    .fetchAll(db)
+                let failed = try PendingCalendarOperationQueries.failedRows(db)
+                let pending = try PendingCalendarOperationQueries.waitingRows(db)
                 return (failed, pending)
             }
         } catch {
@@ -174,10 +168,7 @@ final class LateCalendarFailureStore {
     func dismiss(_ failure: LateCalendarFailure) async {
         do {
             try await AppDatabase.dbPool.write { db in
-                _ = try PendingCalendarOperation
-                    .filter(Column("id") == failure.id)
-                    .filter(Column("status") == PendingStatus.failed.rawValue)
-                    .deleteAll(db)
+                try PendingCalendarOperationQueries.deleteFailedRow(db, id: failure.id)
             }
         } catch {
             BackgroundSyncLogger.logError(
@@ -204,7 +195,7 @@ final class LateCalendarFailureStore {
     /// `heldFiles(accountId:)` read in `db`, so account removal counts them in its own transaction.
     nonisolated static func heldFiles(_ db: Database, accountId: String) throws -> [HeldFiles] {
         guard !CalendarPutBackFiles.heldOperationIds().isEmpty else { return [] }
-        let rows = try PendingCalendarOperation.filter(Column("accountId") == accountId).fetchAll(db)
+        let rows = try PendingCalendarOperationQueries.rowsOfAccount(db, accountId: accountId)
         return rows.compactMap { row in
             let files = CalendarPutBackFiles.held(row)
             return files.isEmpty ? nil : HeldFiles(opId: row.id, files: files)
