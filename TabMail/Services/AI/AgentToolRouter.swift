@@ -539,6 +539,9 @@ final class AgentToolRouter {
             /// accepting. Nil = no description argument provided (event keeps
             /// existing notes on edit; empty on create).
             var notes: String?
+            /// The repeating event the card is about (`CalendarSeriesQuestion.series`). Nil for one
+            /// that does not repeat.
+            var series: String?
         }
 
         struct TemplateDetail: Sendable {

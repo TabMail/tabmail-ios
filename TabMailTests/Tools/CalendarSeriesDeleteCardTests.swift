@@ -26,6 +26,8 @@ struct CalendarSeriesDeleteCardTests {
     /// Keeps each card and declines it, so nothing is queued and the card alone is tested.
     @MainActor
     private final class DecliningSink: AgentUISink {
+        // The user has answered: these tests are about what comes after.
+        func seriesQuestionAnswered(_ series: String) -> Bool { true }
         var confirmations: [AgentToolRouter.ActionConfirmation] = []
         func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
             confirmations.append(confirmation)
@@ -75,7 +77,7 @@ struct CalendarSeriesDeleteCardTests {
         let sink = DecliningSink()
         await #expect(throws: ToolDeclinedError.self) {
             _ = try await CalendarEventDeleteTool(context: ToolContext(db: pool, translator: MockChatIdTranslator())).execute(
-                arguments: arguments,
+                arguments: WhichOnesArguments.delete(arguments),
                 invocation: ToolInvocation(uiSink: sink, sessionKey: accountId))
         }
         let deleted = await mock.deletedEvents

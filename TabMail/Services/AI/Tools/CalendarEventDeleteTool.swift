@@ -145,8 +145,22 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
             ] as [String: Any])
         }
 
-        // A repeating event is deleted by the scope the assistant names (`delete_scope`), worked
-        // out here, before the card, so the card, the queued delete and the result say the same.
+        // Which occurrences the user means, for an event that has any (`CalendarWhichOnes`); from one
+        // date on is refused.
+        let whichOnes = CalendarWhichOnes(arguments)
+        let question = CalendarSeriesQuestion(event: resolvedEvent, eventId: eventId, accountId: resolvedAccountId)
+        let repeats = question != nil
+        if repeats, whichOnes == .fromADateOn {
+            return await CalendarSeriesRefusal.fromOneDateOn.refuse(
+                tool: name, eventId: compoundId, provider: provider, invocation: invocation)
+        }
+        if let question, whichOnes == .notSaid {
+            return await question.hold(tool: name, eventId: compoundId, invocation: invocation)
+        }
+        let arguments = whichOnes.scoping(arguments, key: "delete_scope", repeats: repeats)
+
+        // A repeating event is deleted by that scope (`delete_scope`), worked out here, before the
+        // card, so the card, the queued delete and the result say the same.
         let target: Target
         switch await Self.target(
             arguments, event: resolvedEvent, eventId: eventId, calendarId: lookupCalendarId,
@@ -159,6 +173,11 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
                 "error": "calendar_event_delete failed: \(refusal.reason) The event was NOT deleted.",
                 "event_id": compoundId,
             ] as [String: Any])
+        }
+
+        // Every occurrence, past ones too: only after the user answered the question in this chat.
+        if let question, target.scope == "all", await !question.isAnswered(invocation) {
+            return await question.hold(tool: name, eventId: compoundId, invocation: invocation)
         }
 
         let shownEvent = target.cardEvent
@@ -182,7 +201,8 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
                 endDate: confirmEnd,
                 isAllDay: confirmIsAllDay,
                 changes: seriesLines,
-                notes: confirmNotes
+                notes: confirmNotes,
+                series: question?.series
             )],
             via: invocation.uiSink
         )
@@ -235,11 +255,6 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
 
     static let scopes = ["this_only", "this_and_following", "all"]
 
-    /// What the assistant is told when a repeating event is to be deleted and no scope was named:
-    /// the Thunderbird add-on's `ASK_DELETE_SCOPE`.
-    static let askDeleteScope =
-        "This event repeats. Ask the user \"Just this one, this and following, or all of them?\" (unless their words already said which), then call calendar_event_delete again with delete_scope 'this_only', 'this_and_following' or 'all', and for 'this_only' or 'this_and_following' with recurrence_id (the occurrence's start_iso as calendar_event_read shows it)."
-
     /// What is deleted for `arguments`, `event` being what `eventId` names (read from `calendarId`).
     ///
     /// - An event that does not repeat: itself, whatever scope was given.
@@ -263,15 +278,12 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         guard seriesOf != nil || !(event.recurrence ?? []).isEmpty else {
             return .success(Target(eventId: eventId, cardEvent: event, lines: [], scope: nil, cut: nil))
         }
-        guard let scope = CalendarToolHelpers.stringArgOpt(arguments, "delete_scope")?.lowercased(), !scope.isEmpty else {
-            return .failure(Refusal(reason: askDeleteScope))
-        }
-        guard scopes.contains(scope) else {
-            return .failure(Refusal(reason: "delete_scope '\(scope)' is not one of 'this_only', 'this_and_following' or 'all'. \(askDeleteScope)"))
+        guard let scope = CalendarToolHelpers.stringArgOpt(arguments, "delete_scope"), scopes.contains(scope) else {
+            return .failure(Refusal(reason: CalendarSeriesQuestion.ask + "."))
         }
         let recurrenceId = CalendarToolHelpers.stringArgOpt(arguments, "recurrence_id").flatMap { $0.isEmpty ? nil : $0 }
         if scope != "all", seriesOf == nil, recurrenceId == nil {
-            return .failure(Refusal(reason: "delete_scope '\(scope)' needs recurrence_id: the occurrence's start_iso as calendar_event_read or calendar_read shows it, with the series' event_id, or the event_id listed for that occurrence."))
+            return .failure(Refusal(reason: "\(CalendarWhichOnes.needsOccurrence), with the series' event_id, or the event_id listed for that occurrence."))
         }
         do {
             switch scope {
@@ -329,7 +341,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
     /// What a delete of the whole series, or from one occurrence on, is told when the calendar holds
     /// only changed occurrences of it (`CalendarProviderError.seriesNotInThisCalendar`).
     static let seriesNotInThisCalendarReason =
-        "The series of this repeating event is not in this calendar, which holds only changed occurrences of it (an invitation to single occurrences of someone else's series), so it can't be deleted as a whole or from one occurrence on here. One of those occurrences can be deleted on its own: delete_scope 'this_only', with the event_id listed for it."
+        "The series of this repeating event is not in this calendar, which holds only changed occurrences of it (an invitation to single occurrences of someone else's series), so it can't be deleted as a whole or from one occurrence on here. One of those occurrences can be deleted on its own: which_ones 'one', with the event_id listed for it."
 
     // MARK: - Calendar (Queued)
 
@@ -375,7 +387,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         if !confirmedSync { waitLine = await CalendarToolHelpers.waitLine(accountId: op.accountId) }
         return [
             confirmedSync ? deleted : "Calendar event deletion queued successfully.",
-            target.scope.map { "delete_scope: \($0)" },
+            target.scope.map { "which_ones: \(CalendarWhichOnes.value(forScope: $0))" },
             "event_id: \(compoundId)",
             confirmedSync ? nil : "The event will be removed from the calendar shortly. Cancellation notices will be sent to attendees.",
             waitLine,

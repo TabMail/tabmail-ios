@@ -3,6 +3,9 @@
 **Status:** Active (2026-11-10). Replaces the one-row-per-resource CalDAV listing (`ICSParser.parse`
 on each `calendar-query` response), which showed a repeating event once, at its first date.
 
+**Superseded in part 2026-12-23 (ADR-IOS-128):** the assistant's edit tool refuses `this_and_following`, a `recurrence`
+and a new date for every occurrence. What is said below about them holds for an edit an earlier version queued.
+
 **Context:** Google (`singleEvents=true`) and Outlook (`calendarView`) list a repeating event as one
 row per occurrence in the range, each with its own instance id. A CalDAV `calendar-query` returns the
 whole `.ics` resource of any series with an occurrence in the range, and the listing read only its

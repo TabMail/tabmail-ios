@@ -36,6 +36,8 @@ enum CalDAVToolWire {
     /// also notes how many requests the server had served when each card was confirmed.
     @MainActor
     final class ConfirmingSink: AgentUISink {
+        // The user has answered: these tests are about what comes after.
+        func seriesQuestionAnswered(_ series: String) -> Bool { true }
         var confirmations: [AgentToolRouter.ActionConfirmation] = []
         var requestsAtConfirmation: [Int] = []
         private let http: FakeHTTP.Scenario?
@@ -182,7 +184,7 @@ struct CalDAVOccurrenceDeleteToolToWireTests {
         // 3. The user asks to delete it and confirms the card.
         let sink = ConfirmingSink()
         let output = try await CalendarEventDeleteTool(context: ToolContext(db: harness.pool, translator: translator)).execute(
-            arguments: ["event_id": .string(String(numericId)), "delete_scope": .string("this_only")],
+            arguments: ["event_id": .string(String(numericId)), "which_ones": .string("one")],
             invocation: ToolInvocation(uiSink: sink, sessionKey: "caldav-one-day-delete"))
         // A later drain must not send it either.
         await AccountManager.shared.drainCalendarQueue()
@@ -242,7 +244,7 @@ struct CalDAVOccurrenceDeleteToolToWireTests {
 
         let sink = ConfirmingSink(http: harness.http)
         let output = try await CalendarEventDeleteTool(context: ToolContext(db: harness.pool, translator: translator)).execute(
-            arguments: ["event_id": .string(String(seriesNumber)), "delete_scope": .string("all")],
+            arguments: ["event_id": .string(String(seriesNumber)), "which_ones": .string("every_one")],
             invocation: ToolInvocation(uiSink: sink, sessionKey: "caldav-series-delete-control"))
 
         #expect(H.deletes(harness.http).count == 1,
@@ -276,7 +278,7 @@ struct CalDAVOccurrenceDeleteToolToWireTests {
 
         let sink = ConfirmingSink()
         let output = try await CalendarEventDeleteTool(context: ToolContext(db: harness.pool, translator: translator)).execute(
-            arguments: ["event_id": .string(String(number)), "delete_scope": .string("this_only")],
+            arguments: ["event_id": .string(String(number)), "which_ones": .string("one")],
             invocation: ToolInvocation(uiSink: sink, sessionKey: "caldav-changed-only-occurrence-delete"))
         await AccountManager.shared.drainCalendarQueue()
 

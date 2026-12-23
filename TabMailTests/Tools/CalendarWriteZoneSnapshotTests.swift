@@ -80,6 +80,8 @@ private func cardInstant(_ card: AgentToolRouter.ActionConfirmation.CalendarEven
 /// Confirms every card and keeps what each showed.
 @MainActor
 private final class ConfirmingCards: AgentUISink {
+    // The user has answered: these tests are about what comes after.
+    func seriesQuestionAnswered(_ series: String) -> Bool { true }
     var cards: [AgentToolRouter.ActionConfirmation.CalendarEventDetail] = []
     nonisolated init() {}
     func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
@@ -175,10 +177,28 @@ private func runEdit(
     args["event_id"] = .string(String(numericId))
     let sink = ConfirmingCards()
     let out = try await CalendarEventEditTool(context: ToolContext(db: pool, translator: translator, deviceZone: deviceZone))
-        .execute(arguments: args, invocation: ToolInvocation(uiSink: sink, sessionKey: "zone-\(account)"))
+        .execute(arguments: WhichOnesArguments.edit(args), invocation: ToolInvocation(uiSink: sink, sessionKey: "zone-\(account)"))
     await AccountManager.shared.drainCalendarQueue()
     let queued = try await pool.read { try PendingCalendarOperation.fetchAll($0) }
     return Run(out: out, cards: await sink.cards, queued: queued)
+}
+
+/// Drains `arguments` as an earlier version's tool queued them for a change or a delete from one
+/// occurrence on, which the tools refuse now: the device's zone stamped on both the times and the
+/// `recurrence_id`, and for a delete the place the series ends before (`deleteCutKey`).
+private func runQueued(
+    _ type: CalendarOperationType, _ arguments: [String: JSONValue], eventId: String, calendarId: String, account: String,
+    pool: DatabasePool, deviceZone: TimeZone
+) async throws -> Run {
+    var args = arguments
+    if type == .delete { args[CalendarToolHelpers.deleteCutKey] = args["recurrence_id"] }
+    if args["timezone"] == nil { args = CalendarToolHelpers.stampingZone(args, deviceZone) }
+    args = CalendarToolHelpers.stampingRecurrenceIdZone(args, deviceZone)
+    let op = PendingCalendarOperation(operationType: type, accountId: account, eventId: eventId, calendarId: calendarId, arguments: args)
+    try await pool.write { db in try op.insert(db) }
+    await AccountManager.shared.drainCalendarQueue()
+    let queued = try await pool.read { try PendingCalendarOperation.fetchAll($0) }
+    return Run(out: "", cards: [], queued: queued)
 }
 
 private func summary(_ run: Run) -> String {
@@ -429,20 +449,19 @@ struct CalendarWriteZoneSnapshotTests {
         }
     }
 
-    @Test("Google: a change of an occurrence and the following ones starts its new part at the card's start")
+    @Test("Google: a change of an occurrence and the following ones that an earlier version queued starts its new part at the new time")
     func googleThisAndFollowing() async throws {
         let slot = try #require(utcAt("\(day(7))T09:00:00"))
         let zone = try confirmZone(at: slot)
         let rid = naive(slot, zone)
         try await withGoogle("zone-g-following") { calendar, pool in
-            let r = try await runEdit([
+            let r = try await runQueued(.edit, [
                 "edit_scope": .string("this_and_following"), "recurrence_id": .string(rid),
                 "start_iso": .string(naive(slot.addingTimeInterval(3_600), zone)),
                 "end_iso": .string(naive(slot.addingTimeInterval(5_400), zone)),
             ], eventId: GoogleSeries.id, calendarId: "primary", account: "zone-g-following", pool: pool, deviceZone: zone)
-            let card = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
             let successor = calendar.event(GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: rid))
-            #expect(instant(successor?["start"]) == (try cardInstant(card, "start")),
+            #expect(instant(successor?["start"]) == slot.addingTimeInterval(3_600),
                     "new part \(successor?["start"] ?? "none"); writes \(calendar.writes); \(summary(r))")
             #expect((calendar.event(GoogleSeries.id)?["recurrence"] as? [String])?.contains { $0.contains("UNTIL=") } == true,
                     "the earlier part was not capped: \(calendar.event(GoogleSeries.id)?["recurrence"] ?? "none")")
@@ -573,7 +592,7 @@ struct CalendarWriteZoneSnapshotTests {
         let fixture = try floatingSeries(first: day(0), start: "090000", end: "093000", rule: "FREQ=WEEKLY")
         let zone = try confirmZone(at: fixture.first)
         try await withCalDAV("zone-c-float-following", fixture: fixture) { harness, pool in
-            let r = try await runEdit([
+            let r = try await runQueued(.edit, [
                 "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(14))T09:00:00"),
                 "start_iso": .string("\(day(14))T10:00:00"), "end_iso": .string("\(day(14))T10:30:00"),
             ], eventId: OccurrenceWireFixture.seriesPath, calendarId: OccurrenceWireFixture.calendarId,
@@ -860,13 +879,12 @@ struct CalendarRecurrenceIdZoneTests {
         let (device, edit) = try deviceAndEditZones(at: slot)
         let rid = naive(slot, device)
         try await withGoogle("rid-g-following") { calendar, pool in
-            let r = try await runEdit([
+            let r = try await runQueued(.edit, [
                 "edit_scope": .string("this_and_following"), "recurrence_id": .string(rid),
                 "timezone": .string(edit.identifier),
                 "start_iso": .string(naive(slot.addingTimeInterval(3_600), edit)),
                 "end_iso": .string(naive(slot.addingTimeInterval(5_400), edit)),
             ], eventId: GoogleSeries.id, calendarId: "primary", account: "rid-g-following", pool: pool, deviceZone: device)
-            _ = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
             let successor = calendar.event(GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: rid))
             #expect(instant(successor?["start"]) == slot.addingTimeInterval(3_600),
                     "new part \(successor?["start"] ?? "none"); writes \(calendar.writes); \(summary(r))")
@@ -958,10 +976,10 @@ struct CalendarRecurrenceIdZoneTests {
                 let rid = String(line.dropFirst("start_iso: ".count).prefix(19))
                 let sink = ConfirmingCards()
                 let out = try await CalendarEventEditTool(context: ToolContext(db: pool, translator: translator, deviceZone: device))
-                    .execute(arguments: [
+                    .execute(arguments: WhichOnesArguments.edit([
                         "event_id": .string(numericId), "edit_scope": .string("this_only"), "recurrence_id": .string(rid),
                         "timezone": .string(edit.identifier), "title": .string("Standup \(zone.identifier)"),
-                    ], invocation: ToolInvocation(uiSink: sink, sessionKey: "rid-read-\(zone.identifier)"))
+                    ]), invocation: ToolInvocation(uiSink: sink, sessionKey: "rid-read-\(zone.identifier)"))
                 await AccountManager.shared.drainCalendarQueue()
                 let cards = await sink.cards
                 #expect(cards.count == 1 && cards.first?.startDate == slot,
@@ -1029,7 +1047,7 @@ struct CalendarRecurrenceIdZoneTests {
         }
     }
 
-    @Test("Google: a split moved to another date, named as printed with its new time in another zone, turns the days the card says, at the occurrence named")
+    @Test("Google: a split moved to another date, named as printed with its new time in another zone, turns the days, at the occurrence named")
     func googleSplitDayMoveAcrossZones() async throws {
         let slot = try #require(LateSeries.at(day(7)))
         let newStart = try #require(utcAt("\(day(8))T01:00:00"))
@@ -1037,20 +1055,16 @@ struct CalendarRecurrenceIdZoneTests {
         let rule = "RRULE:FREQ=WEEKLY;BYDAY=\(try weekday(day(0)));COUNT=10"
         let rid = naive(slot, device)
         try await withGoogle("rid-g-daymove", seed: LateSeries.calendar(rule: rule)) { calendar, pool in
-            let r = try await runEdit([
+            let r = try await runQueued(.edit, [
                 "edit_scope": .string("this_and_following"), "recurrence_id": .string(rid),
                 "timezone": .string(edit.identifier),
                 "start_iso": .string(naive(newStart, edit)), "end_iso": .string(naive(newStart.addingTimeInterval(1_800), edit)),
             ], eventId: LateSeries.id, calendarId: "primary", account: "rid-g-daymove", pool: pool, deviceZone: device)
-            let card = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
             let successor = calendar.event(GoogleCalendarProvider.deterministicSplitEventId(masterId: LateSeries.id, recurrenceId: rid))
             let written = try #require((successor?["recurrence"] as? [String])?.first { $0.hasPrefix("RRULE:") },
                                        "no new part: \(calendar.writes); \(summary(r))")
             #expect(written.contains("BYDAY=\(try weekday(day(8)))"), "the new part repeats \(written)")
             #expect(instant(successor?["start"]) == newStart, "new part \(successor?["start"] ?? "none")")
-            let shown = card.changes.filter { $0.hasPrefix("repeat → ") }.map { "RRULE:" + $0.dropFirst("repeat → ".count) }
-            #expect(shown.map(GoogleCalendarProvider.canonicalRRULE) == [GoogleCalendarProvider.canonicalRRULE(written)],
-                    "the card says \(shown), the calendar was written \(written)")
         }
     }
 
@@ -1247,15 +1261,14 @@ struct CalDAVFloatingOccurrenceMatchTests {
 // MARK: - A delete of a repeating event deletes exactly the occurrences its scope names (#695)
 //
 // INVARIANT (system property): `calendar_event_delete` on a repeating event removes exactly the
-// occurrences `delete_scope` names, at the occurrence the read tools printed, whatever zone the
-// device, the read and the delete's `timezone` are in, and wherever the drain runs: "this_only"
-// that occurrence alone; "this_and_following" that occurrence and every later one, the earlier
-// ones staying (the series ends just before the occurrence's place in the series, also for one
-// moved from it, and guests are told); "this_and_following" at the series' first occurrence, the
-// whole series. A repeating event with no scope is never deleted: the assistant is told to ask the
-// user, before any card. The queue drains in the host's zone, which is neither the device's nor
-// the delete's, and the series start late in the UTC day, so a cut read in the wrong zone lands
-// on another date.
+// occurrences `which_ones` means, at the occurrence the read tools printed, whatever zone the
+// device, the read and the delete's `timezone` are in, and wherever the drain runs: "one" that
+// occurrence alone; "every_one" the whole series. When it does not say, nothing is deleted: the
+// assistant is told to ask the user, before any card. From one date on is refused; a delete of that
+// kind an earlier version queued is finished by the queue, which ends the series just before the
+// place it names, the earlier ones staying. The queue drains in the host's zone, which is neither
+// the device's nor the delete's, and the series start late in the UTC day, so a cut read in the
+// wrong zone lands on another date.
 
 /// An event's stored recurrence range, as sorted JSON, to tell whether it changed.
 private func canonicalRange(_ event: [String: Any]?) -> String {
@@ -1283,7 +1296,7 @@ private func runDelete(
     args["event_id"] = .string(String(numericId))
     let sink = ConfirmingCards()
     let out = try await CalendarEventDeleteTool(context: ToolContext(db: pool, translator: translator, deviceZone: deviceZone))
-        .execute(arguments: args, invocation: ToolInvocation(uiSink: sink, sessionKey: "delete-\(account)"))
+        .execute(arguments: WhichOnesArguments.delete(args), invocation: ToolInvocation(uiSink: sink, sessionKey: "delete-\(account)"))
     await AccountManager.shared.drainCalendarQueue()
     let queued = try await pool.read { try PendingCalendarOperation.fetchAll($0) }
     return Run(out: out, cards: await sink.cards, queued: queued)
@@ -1327,7 +1340,7 @@ private func printedStart(eventId: String, account: String, pool: DatabasePool, 
     return String(line.dropFirst("start_iso: ".count).prefix(19))
 }
 
-@Suite("calendar_event_delete: a delete_scope deletes exactly the occurrences it names (#695)", .serialized, .processGlobalState)
+@Suite("calendar_event_delete: which_ones deletes exactly the occurrences it names (#695)", .serialized, .processGlobalState)
 struct CalendarScopedDeleteTests {
 
     @Test("Google: one occurrence read by its id in another zone, deleted with the recurrence_id printed, is the only one deleted")
@@ -1366,14 +1379,9 @@ struct CalendarScopedDeleteTests {
             let translator = ChatIdTranslator.createIsolated()
             let rid = try await printedStart(eventId: LateSeries.instanceId(day(7)), account: account, pool: pool,
                                              translator: translator, deviceZone: device, zone: read)
-            let r = try await runDelete([
+            let r = try await runQueued(.delete, [
                 "delete_scope": .string("this_and_following"), "recurrence_id": .string(rid), "timezone": .string(delete.identifier),
-            ], eventId: LateSeries.instanceId(day(7)), calendarId: "primary", account: account, pool: pool,
-               deviceZone: device, translator: translator)
-            let card = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
-            #expect(card.startDate == slot, "the card shows \(card.startDate), not the occurrence named")
-            #expect(card.changes == ["This and every later occurrence will be deleted; earlier ones stay.", "Repeats weekly"],
-                    "card \(card.changes)")
+            ], eventId: LateSeries.id, calendarId: "primary", account: account, pool: pool, deviceZone: device)
             let series = calendar.event(LateSeries.id)
             let until = try #require(untilInstant(series?["recurrence"] as? [String]),
                                      "the series was not ended: \(series ?? [:]); writes \(calendar.writes); \(summary(r))")
@@ -1382,53 +1390,10 @@ struct CalendarScopedDeleteTests {
             #expect(calendar.patchSendUpdates == ["all"], "guests: \(calendar.patchSendUpdates)")
             #expect(calendar.deleteSendUpdates.isEmpty, "an event was deleted: \(calendar.writes)")
             #expect(r.queued.isEmpty, "the delete did not complete: \(summary(r))")
-            #expect(r.out.contains("This and every later occurrence deleted successfully; earlier ones stay."), "\(r.out)")
         }
     }
 
-    @Test("Google: from the series' first occurrence on, named by that occurrence, is the whole series, deleted with every occurrence")
-    func googleFollowingFromTheFirstIsTheSeries() async throws {
-        let first = try #require(LateSeries.at(day(0)))
-        let (device, delete, _) = try deleteZones(at: first)
-        try await withGoogle("del-g-first", seed: LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")) { calendar, pool in
-            let r = try await runDelete([
-                "delete_scope": .string("this_and_following"), "recurrence_id": .string(naive(first, device)),
-                "timezone": .string(delete.identifier),
-            ], eventId: LateSeries.instanceId(day(0)), calendarId: "primary", account: "del-g-first", pool: pool, deviceZone: device)
-            let card = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
-            #expect(card.changes == [CalendarToolHelpers.seriesDeleteNote, "Repeats weekly"], "card \(card.changes)")
-            #expect(calendar.event(LateSeries.id) == nil, "the series is still there; writes \(calendar.writes); \(summary(r))")
-            #expect(calendar.deleteSendUpdates == ["all"], "guests: \(calendar.deleteSendUpdates)")
-            #expect(r.out.contains("every occurrence"), "\(r.out)")
-        }
-    }
-
-    @Test("Google: an occurrence moved to another day is cut at its place in the series, and the card shows both times")
-    func googleMovedOccurrenceIsCutAtItsPlace() async throws {
-        let slot = try #require(LateSeries.at(day(7)))
-        let first = try #require(LateSeries.at(day(0)))
-        let now = try #require(LateSeries.at(day(9)))
-        let (device, delete, _) = try deleteZones(at: slot)
-        var seed = LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")
-        let index = try #require(seed.firstIndex { $0["id"] as? String == LateSeries.instanceId(day(7)) })
-        seed[index]["start"] = ["dateTime": "\(day(9))T20:00:00Z", "timeZone": "UTC"]
-        seed[index]["end"] = ["dateTime": "\(day(9))T20:30:00Z", "timeZone": "UTC"]
-        try await withGoogle("del-g-moved", seed: seed) { calendar, pool in
-            let r = try await runDelete([
-                "delete_scope": .string("this_and_following"), "recurrence_id": .string(naive(now, device)),
-                "timezone": .string(delete.identifier),
-            ], eventId: LateSeries.id, calendarId: "primary", account: "del-g-moved", pool: pool, deviceZone: device)
-            let card = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
-            #expect(card.startDate == now, "the card shows \(card.startDate), not the occurrence where it is now")
-            #expect(card.changes.first == "This and every later occurrence will be deleted (from \(naive(now, device)), originally \(naive(slot, device))); earlier ones stay.",
-                    "card \(card.changes)")
-            let until = try #require(untilInstant(calendar.event(LateSeries.id)?["recurrence"] as? [String]),
-                                     "the series was not ended: writes \(calendar.writes); \(summary(r))")
-            #expect(until < slot && until >= first, "the series now ends at \(until), not just before the moved occurrence's place (\(slot))")
-        }
-    }
-
-    @Test("Google: a repeating event with no delete_scope is refused before the card, the assistant told to ask, nothing written")
+    @Test("Google: a repeating event with no which_ones is refused before the card, the assistant told to ask, nothing written")
     func googleNoScopeIsAsked() async throws {
         let slot = try #require(LateSeries.at(day(7)))
         let (device, _, _) = try deleteZones(at: slot)
@@ -1438,7 +1403,7 @@ struct CalendarScopedDeleteTests {
                 #expect(r.cards.isEmpty, "a card was shown for \(eventId): \(r.cards.map(\.changes))")
                 #expect(calendar.writes.isEmpty, "\(eventId): written \(calendar.writes)")
                 #expect(r.queued.isEmpty, "\(eventId): queued \(summary(r))")
-                #expect(r.out.contains("Just this one, this and following, or all of them?"), "\(eventId): \(r.out)")
+                #expect(r.out.contains("Just this one, or all of them, past ones too?"), "\(eventId): \(r.out)")
             }
         }
     }
@@ -1448,11 +1413,10 @@ struct CalendarScopedDeleteTests {
         let slot = GraphFixture.occurrenceStart
         let (device, delete) = try deviceAndEditZones(at: slot)
         try await withOutlook("del-x-following") { graph, pool in
-            let r = try await runDelete([
+            let r = try await runQueued(.delete, [
                 "delete_scope": .string("this_and_following"), "recurrence_id": .string(naive(slot, device)),
                 "timezone": .string(delete.identifier),
             ], eventId: "ser-1", calendarId: "primary", account: "del-x-following", pool: pool, deviceZone: device)
-            _ = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
             let rangeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
             let days = try #require(graph.rangeDays(of: "ser-1"), "the series was not ended: writes \(graph.writes); \(summary(r))")
             let named = EKEventStoreHelper.dayKey(slot, timeZone: rangeZone)
@@ -1474,11 +1438,10 @@ struct CalendarScopedDeleteTests {
         let days = try #require(graph.rangeDays(of: CrossZoneSeries.id))
         let account = "del-x-681-" + fixture.name.filter { $0.isLetter || $0.isNumber }
         try await withOutlook(account, graph: graph) { graph, pool in
-            let r = try await runDelete([
+            let r = try await runQueued(.delete, [
                 "delete_scope": .string("this_and_following"), "recurrence_id": .string(naive(fixture.split, device)),
                 "timezone": .string(device.identifier),
             ], eventId: CrossZoneSeries.id, calendarId: "primary", account: account, pool: pool, deviceZone: device)
-            _ = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
             #expect(r.queued.isEmpty, "the delete did not complete: \(summary(r))")
             let kept = graph.rangeDays(of: CrossZoneSeries.id) ?? []
             #expect(kept == days.filter { $0 < named },
@@ -1499,11 +1462,10 @@ struct CalendarScopedDeleteTests {
         let days = try #require(graph.rangeDays(of: CrossZoneSeries.id))
         let account = "del-x-681-ez-" + fixture.name.filter { $0.isLetter || $0.isNumber }
         try await withOutlook(account, graph: graph) { graph, pool in
-            let r = try await runDelete([
+            let r = try await runQueued(.delete, [
                 "delete_scope": .string("this_and_following"), "recurrence_id": .string(naive(fixture.split, device)),
                 "timezone": .string(device.identifier),
             ], eventId: CrossZoneSeries.id, calendarId: "primary", account: account, pool: pool, deviceZone: device)
-            _ = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
             #expect(r.queued.isEmpty, "the delete did not complete: \(summary(r))")
             let kept = graph.rangeDays(of: CrossZoneSeries.id) ?? []
             #expect(kept == days.filter { $0 < named },
@@ -1511,7 +1473,7 @@ struct CalendarScopedDeleteTests {
         }
     }
 
-    @Test("Outlook: an occurrence and every later one of a timed series in a zone TabMail does not recognize are not deleted: refused before the card, nothing queued or written, in a delete's words (#746, #718)")
+    @Test("Outlook: an occurrence and every later one of a timed series in a zone TabMail does not recognize are not deleted: a queued delete fails with nothing written, in a delete's words (#746, #718)")
     func outlookThisAndFollowingInAnUnrecognizedZoneIsRefused() async throws {
         let custom = "Customized Time Zone"
         #expect(CalendarTimeZoneResolver.zone(named: custom, in: .none) == nil, "non-vacuity: the zone is not recognized")
@@ -1521,21 +1483,18 @@ struct CalendarScopedDeleteTests {
         let range = canonicalRange(graph.event(CrossZoneSeries.id))
         let account = "del-x-746"
         try await withOutlook(account, graph: graph) { graph, pool in
-            let r = try await runDelete([
+            let r = try await runQueued(.delete, [
                 "delete_scope": .string("this_and_following"), "recurrence_id": .string(naive(fixture.split, device)),
                 "timezone": .string(device.identifier),
             ], eventId: CrossZoneSeries.id, calendarId: "primary", account: account, pool: pool, deviceZone: device)
-            // Refused before its card, as its write refuses it (#718): no card, nothing queued.
-            #expect(r.cards.isEmpty && r.queued.isEmpty, "\(r.cards.count) cards: \(summary(r))")
+            #expect(r.queued.count == 1 && r.queued.first?.status == PendingStatus.failed.rawValue, "\(summary(r))")
             #expect(graph.writes.isEmpty, "written: \(graph.writes)")
             #expect(canonicalRange(graph.event(CrossZoneSeries.id)) == range, "the series' range changed")
-            let answer = try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any]
-            #expect(answer?["error"] as? String == "calendar_event_delete failed: This event uses the time zone \"\(custom)\", which TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead. The event was NOT deleted.",
-                    "the user is told: \(r.out)")
+            #expect(r.queued.first?.failureReason?.contains("This event uses the time zone \"\(custom)\", which TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
         }
     }
 
-    @Test("Outlook: an occurrence and every later one of a series whose range names no zone and whose own zone TabMail does not recognize are not deleted: refused before the card, nothing queued or written, in a delete's words (#746, #718)")
+    @Test("Outlook: an occurrence and every later one of a series whose range names no zone and whose own zone TabMail does not recognize are not deleted: a queued delete fails with nothing written, in a delete's words (#746, #718)")
     func outlookThisAndFollowingInAnUnrecognizedEventZoneIsRefused() async throws {
         let custom = "Customized Time Zone"
         let fixture = CrossZoneSeries.pacificFromTokyo
@@ -1544,17 +1503,14 @@ struct CalendarScopedDeleteTests {
         let range = canonicalRange(graph.event(CrossZoneSeries.id))
         let account = "del-x-746-ez"
         try await withOutlook(account, graph: graph) { graph, pool in
-            let r = try await runDelete([
+            let r = try await runQueued(.delete, [
                 "delete_scope": .string("this_and_following"), "recurrence_id": .string(naive(fixture.split, device)),
                 "timezone": .string(device.identifier),
             ], eventId: CrossZoneSeries.id, calendarId: "primary", account: account, pool: pool, deviceZone: device)
-            // Refused before its card, as its write refuses it (#718): no card, nothing queued.
-            #expect(r.cards.isEmpty && r.queued.isEmpty, "\(r.cards.count) cards: \(summary(r))")
+            #expect(r.queued.count == 1 && r.queued.first?.status == PendingStatus.failed.rawValue, "\(summary(r))")
             #expect(graph.writes.isEmpty, "written: \(graph.writes)")
             #expect(canonicalRange(graph.event(CrossZoneSeries.id)) == range, "the series' range changed")
-            let answer = try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any]
-            #expect(answer?["error"] as? String == "calendar_event_delete failed: This event uses the time zone \"\(custom)\", which TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead. The event was NOT deleted.",
-                    "the user is told: \(r.out)")
+            #expect(r.queued.first?.failureReason?.contains("This event uses the time zone \"\(custom)\", which TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
         }
     }
 
@@ -1584,12 +1540,11 @@ struct CalendarScopedDeleteTests {
         let earlier = try fixture.occurrence(1)
         let (device, delete) = try deviceAndEditZones(at: slot)
         try await withCalDAV("del-c-following", fixture: fixture) { harness, pool in
-            let r = try await runDelete([
+            let r = try await runQueued(.delete, [
                 "delete_scope": .string("this_and_following"), "recurrence_id": .string(naive(slot, device)),
                 "timezone": .string(delete.identifier),
             ], eventId: OccurrenceWireFixture.seriesPath, calendarId: OccurrenceWireFixture.calendarId,
                account: "del-c-following", pool: pool, deviceZone: device)
-            _ = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
             let lines = CalDAVProvider.icsLines(harness.store.storedICS(path: OccurrenceWireFixture.seriesPath) ?? "")
             let until = try #require(untilInstant(lines.filter { $0.hasPrefix("RRULE:") }),
                                      "the series was not ended: \(lines.filter { $0.hasPrefix("RRULE") }); \(summary(r))")
@@ -1638,23 +1593,24 @@ struct CalendarScopedDeleteTests {
         let scope: String
         let namesOccurrence: Bool
         let says: String
+        let nothingDone: String
         var testDescription: String { "\(scope)\(namesOccurrence ? " with recurrence_id" : " without recurrence_id")" }
     }
 
     static let refusedScopes = [
-        RefusedScope(scope: "next_ones", namesOccurrence: true,
-                     says: "delete_scope 'next_ones' is not one of 'this_only', 'this_and_following' or 'all'."),
-        RefusedScope(scope: "this_only", namesOccurrence: false, says: "delete_scope 'this_only' needs recurrence_id"),
-        RefusedScope(scope: "this_and_following", namesOccurrence: false, says: "delete_scope 'this_and_following' needs recurrence_id"),
+        RefusedScope(scope: "next_ones", namesOccurrence: true, says: "Just this one, or all of them, past ones too?",
+                     nothingDone: "Nothing was changed yet."),
+        RefusedScope(scope: "one", namesOccurrence: false, says: CalendarWhichOnes.needsOccurrence,
+                     nothingDone: "The event was NOT deleted."),
     ]
 
-    @Test("Google: an unknown delete_scope, or a scope of occurrences on the series' id with no recurrence_id, is refused before the card, nothing written or queued",
+    @Test("Google: an unknown which_ones, or one occurrence on the series' id with no recurrence_id, is refused before the card, nothing written or queued",
           arguments: refusedScopes)
     func googleRefusedBeforeTheCard(_ refused: RefusedScope) async throws {
         let slot = try #require(LateSeries.at(day(7)))
         let (device, delete, _) = try deleteZones(at: slot)
         try await withGoogle("del-g-refused", seed: LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")) { calendar, pool in
-            var arguments: [String: JSONValue] = ["delete_scope": .string(refused.scope), "timezone": .string(delete.identifier)]
+            var arguments: [String: JSONValue] = ["which_ones": .string(refused.scope), "timezone": .string(delete.identifier)]
             if refused.namesOccurrence { arguments["recurrence_id"] = .string(naive(slot, device)) }
             let r = try await runDelete(arguments, eventId: LateSeries.id, calendarId: "primary", account: "del-g-refused",
                                         pool: pool, deviceZone: device)
@@ -1662,7 +1618,7 @@ struct CalendarScopedDeleteTests {
             #expect(calendar.writes.isEmpty, "written \(calendar.writes)")
             #expect(r.queued.isEmpty, "queued \(summary(r))")
             #expect(r.out.contains(refused.says), "\(r.out)")
-            #expect(r.out.contains("The event was NOT deleted."), "\(r.out)")
+            #expect(r.out.contains(refused.nothingDone), "\(r.out)")
         }
     }
 
@@ -1698,7 +1654,7 @@ struct CalendarScopedDeleteTests {
         }
     }
 
-    @Test("Google: an event that does not repeat, given any delete_scope, is deleted as it is: the scope is dropped")
+    @Test("Google: an event that does not repeat, given any which_ones, is deleted as it is: the scope is dropped")
     func googleNonRepeatingDropsTheScope() async throws {
         let at = try #require(LateSeries.at(day(7)))
         let (device, delete, _) = try deleteZones(at: at)
@@ -1719,7 +1675,7 @@ struct CalendarScopedDeleteTests {
                 #expect(calendar.deleteSendUpdates == ["all"], "\(scope): guests \(calendar.deleteSendUpdates)")
                 #expect(r.queued.isEmpty, "\(scope): the delete did not complete: \(summary(r))")
                 #expect(r.out.hasPrefix("Calendar event deleted successfully."), "\(scope): \(r.out)")
-                #expect(!r.out.contains("delete_scope"), "\(scope): \(r.out)")
+                #expect(!r.out.contains("which_ones"), "\(scope): \(r.out)")
             }
         }
     }

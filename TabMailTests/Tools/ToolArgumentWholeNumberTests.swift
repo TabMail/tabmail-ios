@@ -147,9 +147,9 @@ struct ToolArgumentWholeNumberTests {
         #expect(rule == "RRULE:FREQ=DAILY")
     }
 
-    @Test("calendar create and edit refuse a bad recurrence before the confirmation card",
+    @Test("calendar create refuses a bad recurrence before the confirmation card",
           arguments: ["interval", "count"], [JSONValue.double(1e300), .double(2.5), .int(0)])
-    func createAndEditRefuse(key: String, value: JSONValue) async throws {
+    func createRefuses(key: String, value: JSONValue) async throws {
         let ctx = try makeContext()
         let rec = recurrence(key, value)
         let reason = "recurrence.\(key) must be a whole number of 1 or more"
@@ -159,12 +159,6 @@ struct ToolArgumentWholeNumberTests {
         let created = try await CalendarEventCreateTool(context: ctx).execute(arguments: createArgs)
         #expect(created.contains(reason))
         #expect(created.contains("NOT created"))
-
-        var editArgs = rec
-        editArgs["event_id"] = .string("evt-1")
-        let edited = try await CalendarEventEditTool(context: ctx).execute(arguments: editArgs)
-        #expect(edited.contains(reason))
-        #expect(edited.contains("NOT changed"))
     }
 
     @Test("the confirmation text shows a whole double count and interval")

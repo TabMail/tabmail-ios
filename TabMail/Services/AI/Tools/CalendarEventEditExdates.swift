@@ -35,20 +35,11 @@ enum CalendarEventEditExdates {
         "only changed occurrences of this repeating event are on the server, not the event itself, so its dates can't be removed here. Nothing was deleted. The user can change it in their calendar app"
 
     /// The only arguments an `exdates_add` call may carry. Any other key, in the schema or not, is a
-    /// change this path would not make, so it is refused by name (fails closed). `edit_scope` is
-    /// allowed only when it is "all" (`isAllScope`).
+    /// change this path would not make, so it is refused by name (fails closed). The
+    /// dates name the occurrences, so `which_ones` changes nothing here.
     static let allowedKeys: Set<String> = [
-        "event_id", "calendar_id", "exdates_add", "timezone", "edit_scope",
+        "event_id", "calendar_id", "exdates_add", "timezone", CalendarWhichOnes.argument,
     ]
-
-    /// Whether `edit_scope` is absent, null or "all": the default, which changes nothing here.
-    private static func isAllScope(_ value: JSONValue?) -> Bool {
-        switch value {
-        case .none, .null?: return true
-        case .string(let scope)?: return scope.lowercased() == "all"
-        default: return false
-        }
-    }
 
     /// Whether the call asks to remove occurrences.
     static func isRequested(_ arguments: [String: JSONValue]) -> Bool {
@@ -75,8 +66,7 @@ enum CalendarEventEditExdates {
     /// non-empty list of dates (strings), and a `timezone` TabMail recognizes. With no `timezone`
     /// the dates are read in `deviceZone`, the zone the tool snapshotted at its start (#753).
     static func check(_ arguments: [String: JSONValue], compoundId: String, deviceZone: TimeZone) -> Checked {
-        var others = arguments.keys.filter { !allowedKeys.contains($0) }.sorted()
-        if !isAllScope(arguments["edit_scope"]) { others.append("edit_scope") }
+        let others = arguments.keys.filter { !allowedKeys.contains($0) }.sorted()
         // The other change goes FIRST: on Google and Outlook a change to the series (its times, its
         // rule, a split) brings back occurrences deleted before it, so the deletes come after it,
         // named by the occurrences' starts as they are then.
@@ -218,7 +208,8 @@ enum CalendarEventEditExdates {
                     endDate: entry.event.endDate ?? entry.event.startDate ?? Date(),
                     isAllDay: entry.event.isAllDay,
                     changes: [CalendarToolHelpers.occurrenceDeleteNote],
-                    notes: entry.event.description
+                    notes: entry.event.description,
+                    series: CompoundEventId.make(accountId: target.accountId, eventId: seriesId)
                 )
             },
             via: invocation.uiSink

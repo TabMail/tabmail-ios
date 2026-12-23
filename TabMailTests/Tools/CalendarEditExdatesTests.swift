@@ -87,6 +87,8 @@ private func answerLine(_ out: String, date: String) -> String? {
 /// when given, after the card is shown and before it is answered (another client's change in between).
 @MainActor
 private final class KeepingSink: AgentUISink {
+    // The user has answered: these tests are about what comes after.
+    func seriesQuestionAnswered(_ series: String) -> Bool { true }
     var confirmations: [AgentToolRouter.ActionConfirmation] = []
     private let confirm: Bool
     private let beforeConfirming: (@Sendable () -> Void)?
@@ -144,7 +146,7 @@ private func run(
     let out: String
     do {
         out = try await CalendarEventEditTool(context: ToolContext(db: try TestDatabase.make(), translator: MockChatIdTranslator()))
-            .execute(arguments: args, invocation: ToolInvocation(uiSink: sink, sessionKey: "exdates-\(account)"))
+            .execute(arguments: WhichOnesArguments.edit(args), invocation: ToolInvocation(uiSink: sink, sessionKey: "exdates-\(account)"))
     } catch let error as ToolDeclinedError {
         out = error.output
     } catch {
@@ -354,19 +356,20 @@ struct CalendarEditExdatesGoogleTests {
     }
 
     /// The published `calendar_event_edit` schema's properties (the backend's
-    /// `calendar_event_edit-v1.5.21.json`, the same in v1.11.2), copied here so this list is
+    /// `calendar_event_edit-v2.0.2.json`), copied here so this list is
     /// independent of the code under test. A property added to the schema must be classified here.
     static let schemaProperties = [
-        "add_attendees", "all_day", "calendar_id", "description", "edit_scope", "end_iso", "event_id",
+        "add_attendees", "all_day", "calendar_id", "description", "end_iso", "event_id",
         "exdates_add", "location", "recurrence", "recurrence_id", "remove_attendees", "send_invitations",
-        "start_iso", "timezone", "title", "transparency",
+        "start_iso", "timezone", "title", "transparency", "which_ones",
     ]
-    /// What an exdates_add call may carry (edit_scope only as "all", tested on its own below).
+    /// What an exdates_add call may carry (which_ones changes nothing here, tested on its own below).
     /// `send_invitations` is retired (guests are always notified), so it is refused like any change.
-    static let allowedWithExdates: Set<String> = ["calendar_id", "edit_scope", "event_id", "exdates_add", "timezone"]
+    static let allowedWithExdates: Set<String> = ["calendar_id", "event_id", "exdates_add", "timezone", "which_ones"]
     /// Every schema property that is a change, and one key outside the schema the edit path applies.
-    static let refusedKeys = schemaProperties.filter { !allowedWithExdates.contains($0) } + ["attendees"]
-    static let refusedKeyCount = 13
+    /// `recurrence` is refused on every event before this check (`CalendarSeriesRefusal`).
+    static let refusedKeys = schemaProperties.filter { !allowedWithExdates.contains($0) && $0 != "recurrence" } + ["attendees"]
+    static let refusedKeyCount = 12
 
     /// A value of the shape each key takes.
     static func value(for key: String) -> JSONValue {
@@ -394,13 +397,18 @@ struct CalendarEditExdatesGoogleTests {
         expectOtherChangeFirst(g.run.out)
     }
 
-    @Test("exdates_add with an edit_scope other than \"all\" is refused by name, the other change first")
-    func scopeOtherThanAllIsRefused() async throws {
+    @Test("exdates_add names the occurrences itself: which_ones, given or not, changes nothing, except from one date on, which is refused",
+          arguments: [nil, "one", "every_one", "not_said", "from_a_date_on"] as [String?])
+    func whichOnesChangesNothing(_ value: String?) async throws {
         let g = try await google([
-            "exdates_add": .array([.string("\(day(7))T09:00:00")]), "timezone": .string("UTC"), "edit_scope": .string("this_only"),
-        ], account: "exdates-g-combined-scope")
-        expectRefused(g.run, writes: g.calendar.writes, naming: ["edit_scope"])
-        expectOtherChangeFirst(g.run.out)
+            "exdates_add": .array([.string("\(day(7))T09:00:00")]), "timezone": .string("UTC"),
+            "which_ones": value.map { .string($0) } ?? .null,
+        ], account: "exdates-g-which-\(value ?? "none")")
+        if value == "from_a_date_on" {
+            #expect(g.run.cards.isEmpty && g.calendar.writes.isEmpty && g.run.out.contains("from one date on"), "\(g.run.out)")
+        } else {
+            #expect(g.run.cards.count == 1 && g.calendar.writes.count == 1, "writes \(g.calendar.writes): \(g.run.out)")
+        }
     }
 
     @Test("an unrecognised timezone refuses the call, naming the zone, before anything is read or queued")
@@ -690,7 +698,7 @@ struct CalendarEditExdatesCalDAVTests {
         let out: String
         do {
             out = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: ChatIdTranslator.createIsolated()))
-                .execute(arguments: args, invocation: ToolInvocation(uiSink: sink, sessionKey: "exdates-\(harness.accountId)"))
+                .execute(arguments: WhichOnesArguments.edit(args), invocation: ToolInvocation(uiSink: sink, sessionKey: "exdates-\(harness.accountId)"))
         } catch let error as ToolDeclinedError {
             out = error.output
         }
@@ -791,7 +799,7 @@ struct CalendarEditExdatesCalDAVTests {
         expectRefused(r, writes: harness.store.recordedPuts().map(\.path) + H.deletes(harness.http),
                       naming: ["only changed occurrences of this repeating event are on the server", "calendar app"])
         // The edit path's refusal advises a one-occurrence edit, which no exdates call can use.
-        #expect(!r.out.contains("this_only") && !r.out.contains("edit_scope") && !r.out.contains("recurrence_id"),
+        #expect(!r.out.contains("which_ones") && !r.out.contains("edit_scope") && !r.out.contains("recurrence_id"),
                 "the answer steers to a one-occurrence edit: \(r.out)")
         #expect(harness.store.storedICS(path: path) == ics, "the resource is not on the server as it was")
     }
