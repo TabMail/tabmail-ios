@@ -100,6 +100,44 @@ struct ComposeSendingAccountHostedTests {
         }
     }
 
+    /// A chat opened before the account was removed still hands its suggestion to the card, which then
+    /// goes out from the account the user picks.
+    @Test("A suggestion signed as a removed account is not shown in the reply card; with the account there it is",
+          arguments: [true, false])
+    func goneAccountShowsNoSuggestion(isGone: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await goneAccountShowsNoSuggestionBody(isGone: isGone) }
+    }
+
+    private func goneAccountShowsNoSuggestionBody(isGone: Bool) async throws {
+        try await withInstalledPool { pool in
+            var home = Account(emailAddress: Self.home.email, displayName: "Home", provider: .gmail)
+            home.id = Self.home.id
+            var work = Account(emailAddress: Self.work.email, displayName: "Work", provider: .gmail)
+            work.id = Self.work.id
+            let rows = isGone ? [work] : [work, home]
+            try await pool.write { db in for row in rows { try row.insert(db) } }
+            let navigationStore = NavigationStore()
+            navigationStore.accounts = rows
+            let signed = "Tuesday works. Kim at Home"
+            let compose = ComposeView(replyTo: try Self.homeEmail(), suggestion: ReplyResult(body: signed, textMessage: "Tuesday works"))
+            let window = try Self.host(compose.environment(navigationStore))
+            defer { Self.takeDown(window) }
+            let shows = { (text: String) in HostedAccessibility.labels(in: window).contains { $0.contains(text) } }
+            if isGone {
+                let alert = { window.rootViewController?.presentedViewController as? UIAlertController }
+                _ = await Self.waitUntil { alert() != nil }
+                try ChatAISummariesNoticeHostedTests.pressOK(on: try #require(alert(), "the card says the account is gone"))
+                _ = await Self.waitUntil { shows("Choose an account") }
+                #expect(shows("Choose an account"), "control: the card has loaded")
+                #expect(!shows(signed), "the suggestion signed as Home: \(HostedAccessibility.labels(in: window).prefix(24))")
+            } else {
+                _ = await Self.waitUntil { shows(signed) }
+                #expect(shows(signed), "control: \(HostedAccessibility.labels(in: window).prefix(24))")
+            }
+        }
+    }
+
     /// #1240: the card's draft key is new, so there is no draft to read; a read that failed lost the pick.
     @Test("A card opened with a photo keeps it when the draft table cannot be read")
     func pickSurvivesAnUnreadableDraft() async throws {

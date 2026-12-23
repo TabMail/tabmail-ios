@@ -3117,7 +3117,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    - *The email's account is gone (2026-12-23, #1622).* A reply or forward given no account opens only on
      its email's own account (`ComposeDraftGuards.openingAccount`), never on the first of the others. With
      that account removed the card says so and its From asks, also with one account left; Send and Save
-     refuse until the user picks. A new email with no account given still opens on the first.
+     refuse until the user picks. The card shows no AI Suggestion, not even the one the chat handed it: that
+     text is signed as the removed account. A new email with no account given still opens on the first.
    - *The draft.* A draft is pushed to the account its row is saved under (`ComposeDraftSave.Outcome.committed`
      names it), so a From change after the first save keeps the saved draft's account, as compose does.
      Reopening it shows the account it was saved under.

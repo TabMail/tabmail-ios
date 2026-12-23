@@ -95,6 +95,10 @@ struct SuggestionSendingAccountTests {
             given: given, isReply: true, onlyToChosen: false, sendingAccountId: Self.work, replyAccountId: Self.home,
             freshSuggestion: { Self.stored }) == given,
                 "a writer's words for the card's own account still show")
+        #expect(ComposeDraftGuards.suggestionToShow(
+            given: given, isReply: true, onlyToChosen: false, sendingAccountId: nil, replyAccountId: Self.home,
+            freshSuggestion: { Self.stored }) == nil,
+                "Home is gone: the suggestion signed as Home is not offered to the account the user will pick")
 
         let text = try Self.source("TabMail/Views/Compose/ComposeView.swift")
         #expect(Self.count("onlyToChosen: onlyToChosen, sendingAccountId: selectedAccount?.id, replyAccountId: replyTo?.accountId, freshSuggestion: {", in: text) == 1,

@@ -92,11 +92,14 @@ enum ComposeDraftGuards {
     /// suggestion is signed as the email's own account, and an email is signed as the account it is
     /// sent from (#1902). A caller passes the stored suggestion only to a card sending from the email's own
     /// account (`ChatReplyField.shown`, `EmailReplyTool.reply`); one the chat's field writes
-    /// (`ChatFieldCompose`) is written for the card's own sender.
+    /// (`ChatFieldCompose`) is written for the card's own sender. A card whose email's account is gone
+    /// (no sending account, #1622) shows none, a given one included: it is signed as the account that
+    /// is gone, and the card goes out from the one the user picks.
     static func suggestionToShow(
         given: ReplyResult?, isReply: Bool, onlyToChosen: Bool, sendingAccountId: String?, replyAccountId: String?,
         freshSuggestion: () -> ReplyResult?
     ) -> ReplyResult? {
+        if sendingAccountId == nil, replyAccountId != nil { return nil }
         if let given { return given }
         return isReply && !onlyToChosen && sendingAccountId == replyAccountId ? freshSuggestion() : nil
     }
@@ -1553,8 +1556,8 @@ struct ComposeView: View {
     /// against. States the block and, crucially, that the text is still here —
     /// the compose stays open, which is the user's only remaining copy of it.
     private static let noSaveAccountMessage =
-        "There's no account available to save this draft to. "
-        + "Your text is still here — add an account, or copy it out before closing."
+        "There's no account chosen to save this draft to. "
+        + "Your text is still here — choose or add an account, or copy it out before closing."
 
     /// Shown as a reply or forward opens when the account of the email it answers is gone (#1622).
     private static let replyAccountGoneMessage =
