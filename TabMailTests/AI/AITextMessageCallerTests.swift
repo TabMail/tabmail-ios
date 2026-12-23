@@ -59,11 +59,12 @@ struct AITextMessageCallerTests {
         }
 
         /// `summary`: the summary the backend answers with. `reply`: the reply request's response in
-        /// place of the usual answer. `duringReply`: run as the reply request arrives, so while the
-        /// model call is in flight.
+        /// place of the usual answer. `duringReply`, `duringAction`: run as the reply (action) request
+        /// arrives, so while the model call is in flight.
         init(summary: String = AITextMessageCallerTests.blurb,
              reply: (@Sendable () -> FakeHTTP.CannedResponse)? = nil,
-             duringReply: (@Sendable () -> Void)? = nil) {
+             duringReply: (@Sendable () -> Void)? = nil,
+             duringAction: (@Sendable () -> Void)? = nil) {
             http.register(path: "/completions/chat", method: "POST") { request in
                 let prompt = Self.prompt(request.body)
                 let object: [String: Any]
@@ -74,6 +75,7 @@ struct AITextMessageCallerTests {
                               "text_message": Self.ownFlag(request.body)
                                   ? AITextMessageCallerTests.ownSummaryText : AITextMessageCallerTests.summaryText]
                 case "system_prompt_action":
+                    duringAction?()
                     object = ["action": "reply"]
                 default:
                     duringReply?()

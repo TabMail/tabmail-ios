@@ -2366,33 +2366,28 @@ enum NSEDataBridge {
                                     // `actionTag` — the triage view sorts by
                                     // `ORDER BY tagSortOrder ASC, date DESC`, so a
                                     // 'reply' tag with the default 99 sort lands at
-                                    // the bottom (caught via [TriageSortDiag]). OR-in
-                                    // `notified`. Queue the IMAP tag write here too
-                                    // (idempotent via deterministic id), since it
-                                    // only matters once a tag exists.
+                                    // the bottom (caught via [TriageSortDiag]).
+                                    // The extension's tag only fills an empty tag of an
+                                    // Inbox email: one the user or the app's AI set since
+                                    // stays, and an email that left the Inbox (the move
+                                    // cleared its tag) gets none; the cache below keeps
+                                    // the tag for its way back. The tag op is queued only
+                                    // when the tag was written. A re-merge of a tagged
+                                    // row is a 0-row no-op, as for the summary.
                                     if let actionRaw = msg.actionTag {
                                         let aiTagSortOrder = ActionTag(rawValue: actionRaw)?.sortOrder ?? 99
-                                        // Value-guarded (same rationale as summary): a re-merge of
-                                        // a row whose tag is already applied is a 0-row no-op. The
-                                        // third OR-term keeps the notified 0→1 flip working (the
-                                        // CASE sets notified=1 only when msg.notified is true).
                                         try db.execute(sql: """
-                                            UPDATE messageHeader SET
-                                                actionTag = ?, tagSortOrder = ?,
-                                                notified = CASE WHEN ? THEN 1 ELSE notified END
-                                            WHERE id = ? AND (
-                                                actionTag IS NOT ? OR tagSortOrder IS NOT ?
-                                                OR (? = 1 AND notified = 0)
-                                            )
-                                            """, arguments: [
-                                                actionRaw, aiTagSortOrder, msg.notified, headerId,
-                                                actionRaw, aiTagSortOrder, msg.notified
-                                            ])
-                                        if db.changesCount > 0 { aiFieldsChanged = true }
-                                        try queueSetTagPendingOp(db: db, accountId: msg.accountId,
-                                                                 messageId: msg.messageId, tag: msg.actionTag)
-                                    } else if msg.notified {
-                                        // Notification delivered but no action tag (AI failed / passive).
+                                            UPDATE messageHeader SET actionTag = ?, tagSortOrder = ?
+                                            WHERE id = ? AND actionTag IS NULL AND isInInbox = 1
+                                            """, arguments: [actionRaw, aiTagSortOrder, headerId])
+                                        if db.changesCount > 0 {
+                                            aiFieldsChanged = true
+                                            try queueSetTagPendingOp(db: db, accountId: msg.accountId,
+                                                                     messageId: msg.messageId, tag: msg.actionTag)
+                                        }
+                                    }
+                                    if msg.notified {
+                                        // Notification delivered, with or without an action tag.
                                         // `AND notified = 0`: a re-merge of an already-notified kept
                                         // row (aiCompleted=0, notified=1, survives up to the 60s
                                         // abandon window) is a 0-row no-op → no redundant reload.
@@ -2445,7 +2440,7 @@ enum NSEDataBridge {
                                     // `insertNewHeaderFromStaging` so tests can drive it
                                     // against an in-memory GRDB without the App Group
                                     // staging file.
-                                    _ = try Self.insertNewHeaderFromStaging(
+                                    let inserted = try Self.insertNewHeaderFromStaging(
                                         msg, db: db, ftsBatch: &localFtsBatch
                                     )
                                     // MessageHeader.id == MessageIdentity.headerId(...)
@@ -2463,8 +2458,10 @@ enum NSEDataBridge {
                                     // Queue IMAP tag write so the tag propagates to the server.
                                     // Without this, the fresh-header branch would set header.actionTag
                                     // locally but never sync it to the provider.
-                                    try queueSetTagPendingOp(db: db, accountId: msg.accountId,
-                                                             messageId: msg.messageId, tag: msg.actionTag)
+                                    if inserted {
+                                        try queueSetTagPendingOp(db: db, accountId: msg.accountId,
+                                                                 messageId: msg.messageId, tag: msg.actionTag)
+                                    }
 
                                     // Also cache AI results for resilience.
                                     // Same shared-helper key as the existing-header branch.
@@ -3743,9 +3740,10 @@ enum NSEDataBridge {
     /// no-op — otherwise it bumps total_changes() (redundant reload) AND, since
     /// REPLACE = delete+insert, NULLs columns it doesn't list (e.g. a peer's
     /// precomputed `cachedReply`). DO UPDATE touches only the AI columns, and only
-    /// when the content actually differs. The Message-ID lets the orphan purge match the
-    /// entry to its email: an existing entry without one (NULL or empty, an older build's)
-    /// takes the incoming one, even when the AI fields are unchanged, and a stored one is
+    /// when the content actually differs. An action the entry has stays: the staged one only
+    /// fills an empty one, as in the header, so the user's tag is never replaced. The
+    /// Message-ID lets the orphan purge match the entry to its email: an existing entry without
+    /// one (NULL or empty, an older build's) takes the incoming one, even when the AI fields are unchanged, and a stored one is
     /// never replaced, by NULL or otherwise.
     ///
     /// `updatedAt` is bound as a `Date` (GRDB text), like every other writer of this
@@ -3771,12 +3769,12 @@ enum NSEDataBridge {
                 summaryBlurb = excluded.summaryBlurb,
                 summaryTodos = excluded.summaryTodos,
                 summaryTextMessage = excluded.summaryTextMessage,
-                actionTag = excluded.actionTag,
+                actionTag = COALESCE(messageAICache.actionTag, excluded.actionTag),
                 updatedAt = excluded.updatedAt
             WHERE summaryBlurb IS NOT excluded.summaryBlurb
                OR summaryTodos IS NOT excluded.summaryTodos
                OR summaryTextMessage IS NOT excluded.summaryTextMessage
-               OR actionTag IS NOT excluded.actionTag
+               OR (messageAICache.actionTag IS NULL AND excluded.actionTag IS NOT NULL)
                OR (NULLIF(messageAICache.rfc822MessageId, '') IS NULL
                    AND NULLIF(excluded.rfc822MessageId, '') IS NOT NULL)
             """, arguments: [
