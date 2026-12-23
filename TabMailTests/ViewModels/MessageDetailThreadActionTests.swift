@@ -1322,6 +1322,80 @@ struct MessageDetailThreadActionTests {
         }
     }
 
+    @Test("Undo of an Archive or Delete of one open email gives back the read state as stored when it started: read or marked unread on another device while it was open",
+          arguments: [true, false], [true, false])
+    @MainActor
+    func undoOfOneEmailGivesBackTheStoredReadState(archive: Bool, storedRead: Bool) async throws {
+        let (pool, dir, previous) = try makeEnv()
+        defer { teardown(previous: previous, pool: pool, dir: dir) }
+        clearOverlay()
+        UndoService.shared.dismissAll()
+        UserDefaults.standard.set(true, forKey: AccountManager.markReadOnArchiveDeleteKey)
+
+        let shown = try await openEmailChangedElsewhere(pool, storedRead: storedRead)
+        let ids = [shown.email.id]
+        #expect(archive ? shown.vm.archiveMessage(shown.email) : shown.vm.deleteMessage(shown.email))
+        #expect(shown.vm.threadMessages.first { $0.id == shown.email.id }?.isRead == true, "the card is read at once")
+        try await settle(pool, ids: ids, in: archive ? Self.archivePath : Self.trashPath)
+        await AccountManager.shared.awaitWriteQueueDrain()
+        let landed = try await rows(pool, ids)
+        #expect(landed.map(\.isRead) == [true], "control: the action left the email read")
+
+        await UndoService.shared.undo()
+        try await settle(pool, ids: ids, in: Self.inboxPath)
+        await AccountManager.shared.awaitWriteQueueDrain()
+        let restored = try await rows(pool, ids)
+        #expect(restored.map(\.isRead) == [storedRead], "the email comes back read or unread as it was stored")
+        if storedRead {
+            let ops = try await opsInDrainOrder(pool)
+            #expect(!ops.contains { $0.type == .markUnread }, "nothing tells the server the email is unread")
+        }
+    }
+
+    @Test("When the read of the stored row fails, an Archive or Delete of one open email still goes through and records the read state shown",
+          arguments: [true, false], [true, false])
+    @MainActor
+    func failedStoredReadStillArchivesOneEmail(archive: Bool, storedRead: Bool) async throws {
+        let (pool, dir, previous) = try makeEnv()
+        defer { teardown(previous: previous, pool: pool, dir: dir) }
+        clearOverlay()
+        UndoService.shared.dismissAll()
+        UserDefaults.standard.set(true, forKey: AccountManager.markReadOnArchiveDeleteKey)
+
+        let shown = try await openEmailChangedElsewhere(pool, storedRead: storedRead)
+        let failed = ReadFlag()
+        shown.vm._chatRowsReadHook = {
+            _ = failed.setFirst()
+            throw DatabaseError(resultCode: .SQLITE_IOERR)
+        }
+        #expect(archive ? shown.vm.archiveMessage(shown.email) : shown.vm.deleteMessage(shown.email))
+        #expect(failed.on, "control: the read of the stored row failed")
+        let member = UndoService.shared.undoStack.last?.commands.flatMap(\.members).first { $0.originalHeaderId == shown.email.id }
+        #expect(member?.wasMarkedRead == storedRead, "the shown read state is the opposite of the stored one")
+        try await settle(pool, ids: [shown.email.id], in: archive ? Self.archivePath : Self.trashPath)
+        await AccountManager.shared.awaitWriteQueueDrain()
+        let landed = try await rows(pool, [shown.email.id])
+        #expect(landed.map(\.folderPath) == [archive ? Self.archivePath : Self.trashPath])
+    }
+
+    /// A chat showing one Inbox email whose read state another device changed to `storedRead` while
+    /// it was open: sync stored it and posted no per-row change, so the card holds the opposite.
+    @MainActor
+    private func openEmailChangedElsewhere(
+        _ pool: DatabasePool, storedRead: Bool
+    ) async throws -> (vm: MessageDetailViewModel, email: MessageHeader) {
+        let (vm, _, member) = try await openChatWithHiddenInboxCopy(pool, tag: nil, withMember: true, isRead: !storedRead)
+        let id = try #require(member?.id)
+        try await pool.write { db in
+            guard var row = try MessageHeader.fetchOne(db, key: id) else { return }
+            row.isRead = storedRead
+            try row.update(db)
+        }
+        let email = try #require(vm.threadMessages.first { $0.id == id }, "control: the chat shows the email")
+        #expect(email.isRead != storedRead, "control: the card still holds the older read state")
+        return (vm, email)
+    }
+
     @Test("A whole-chat Archive records a pending tag change on top of the stored tag, and not its own tag clear")
     @MainActor
     func archiveRecordsAPendingTagChange() async throws {
