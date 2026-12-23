@@ -28,7 +28,7 @@ other side opens once it has ended.
    the pending-cancellation and pending-downgrade banners stay; a signup-trial or no-subscription
    account can buy.
 4. **The page decides first (amended 2026-12-22, #1083).** Until the first `/whoami` answers it shows
-   a progress spinner, neither the plans and Restore Purchases nor the sentence, so a website
+   only its title and a progress spinner: no plans, no sentence and none of the buttons below them, so a website
    subscriber never sees the plans flash by. The wait never blocks a buyer for long: the plans show
    as soon as the check answers or fails, and after 2 seconds at the latest
    (`AccountPlanConfig.planPickerCheckLimit`) when the server is slow. An answer after that still

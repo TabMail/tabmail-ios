@@ -135,7 +135,7 @@ struct WebSubscriptionGateTests {
         let purchaseGate = "if let webManagedNote = Self.webManagedNote(for: accountInfo) { Text(verbatim: webManagedNote)"
         let checkingGate = "} else if isCheckingAccount { // Alone on the page, it also gives the page and its background their width. ProgressView() .frame(maxWidth: .infinity)"
         let purchaseBranch = #"} else { // Billing interval toggle Picker("Billing", selection: $billingInterval)"#
-        let restoreGate = #"if Self.webManagedNote(for: accountInfo) == nil, !isCheckingAccount { // Restore purchases Button(isRestoring ? "Restoring..." : "Restore Purchases")"#
+        let restoreGate = #"if Self.webManagedNote(for: accountInfo) == nil { // Restore purchases Button(isRestoring ? "Restoring..." : "Restore Purchases")"#
         let manage = #"if storeKit.isAppleSubscriber || accountInfo?.subscriptionProvider == "apple" {"#
         let purchaseOptions = [
             "await purchaseProduct(",
@@ -146,7 +146,8 @@ struct WebSubscriptionGateTests {
         for needle in [purchaseGate, checkingGate, purchaseBranch, restoreGate, manage, restore] + purchaseOptions {
             #expect(count(needle) == 1, "\(needle)")
         }
-        #expect(count("if !isCheckingAccount { Divider() }") == 1, "no divider under the spinner, with nothing below it")
+        let belowGate = "if !isCheckingAccount { Divider()"
+        #expect(count(belowGate) == 1, "no divider under the spinner")
         #expect(count("Divider()") == 1)
         #expect(count("webManagedNote(for: ") == 2, "the two gates are the only call sites in the view")
         // The hosted cases give the page their own check; the app gives none, so it runs this one.
@@ -174,7 +175,11 @@ struct WebSubscriptionGateTests {
 
         let manageStart = try #require(text.range(of: manage))
         #expect(manageStart.lowerBound >= elseBlock.upperBound && manageStart.lowerBound < restoreStart.lowerBound,
-                "Cancel / Manage Subscription stays outside both gates")
+                "Cancel / Manage Subscription stays outside the website gates")
+        let belowStart = try #require(text.range(of: belowGate))
+        let belowBlock = try #require(Self.block(in: text, from: belowStart.lowerBound))
+        #expect(belowBlock.contains(manageStart.lowerBound) && belowBlock.contains(restoreStart.lowerBound),
+                "nothing shows below the spinner while the account is checked")
     }
 
     /// The braces-included range of the block whose `{` is the first one at or
@@ -256,7 +261,7 @@ struct PlanPickerFirstLookTests {
         return try #require(find(view), "control: the page scrolls").bounds.width
     }
 
-    private func withPicker(_ body: (HeldCheck, UIView) async throws -> Void) async throws {
+    private func withPicker(storeKit: StoreKitManager = StoreKitManager(), _ body: (HeldCheck, UIView) async throws -> Void) async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
         try await HostedAccessibility.withAutomation {
             let check = HeldCheck()
@@ -264,7 +269,7 @@ struct PlanPickerFirstLookTests {
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
             let controller = UIHostingController(rootView: NavigationStack { PlanPickerView(checkAccount: { try await check.run() }) }
-                .environment(StoreKitManager()))
+                .environment(storeKit))
             window.rootViewController = controller
             window.makeKeyAndVisible()
             defer {
@@ -286,8 +291,22 @@ struct PlanPickerFirstLookTests {
             view.layoutIfNeeded()
             #expect(try Self.pageWidth(in: view) == window.bounds.width, "the spinner alone does not shrink it")
             check.end(.failure(URLError(.notConnectedToInternet)))
-            _ = try await Self.states(in: view, until: .plans)
+            #expect(try await Self.states(in: view, until: .plans).last == .plans)
             #expect(try Self.pageWidth(in: view) == window.bounds.width)
+        }
+    }
+
+    @Test("An Apple subscriber's Cancel / Manage button waits for the check too")
+    func manageButtonWaitsForTheCheck() async throws {
+        let storeKit = StoreKitManager()
+        storeKit.isAppleSubscriber = true
+        let manage = "Cancel / Manage Subscription"
+        try await withPicker(storeKit: storeKit) { check, view in
+            #expect(!HostedAccessibility.labels(in: view).contains(manage), "only the title and the spinner")
+            check.end(.failure(URLError(.notConnectedToInternet)))
+            let seen = try await Self.states(in: view, until: .plans)
+            #expect(seen.last == .plans)
+            #expect(HostedAccessibility.labels(in: view).contains(manage))
         }
     }
 
