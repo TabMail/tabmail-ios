@@ -407,6 +407,7 @@ struct UnusualStructureReadTests {
         ("From: Team: A <a@example.com>;", "((NIL NIL \"Team\" NIL)(\"A\" NIL \"a\" \"example.com\")(NIL NIL NIL NIL))"),
         ("From: Undisclosed:;", "((NIL NIL \"Undisclosed\" NIL)(NIL NIL NIL NIL))"),
         ("From: ", "NIL"),
+        ("From: A <a@example.com>\r\nFrom: B <b@example.com>", "((\"A\" NIL \"a\" \"example.com\")(\"B\" NIL \"b\" \"example.com\"))"),
     ]
 
     @Test("The smaller form shows the sender the envelope shows", arguments: senders.indices)
