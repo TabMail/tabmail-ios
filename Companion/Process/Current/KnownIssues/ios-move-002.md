@@ -153,6 +153,17 @@
 > IMAP keeps the replace above. A stuck row that a still-queued archive, delete or move of the user's names is left
 > where the user put it. That queue is read account-wide inside the same chunk write, and the message is not loaded
 > until the queued action settles. Pins: `StuckRowDateProvidersTests`, `OrphanReclaimPinTests`.
+> **ios#1993:** the folder's own listing (`SyncEngine.runSyncMessages`) follows the same rule on every provider, for
+> the take-back and for the replace: before, it read only its own folder's queue and undid a newer move queued from
+> another folder. Pins: `StuckRowDateProvidersTests`, `IMAPRetiredMovePutBackTests`.
+>
+> **ios#1967, closed; known remainder (from reading the code, no test):** a move retired because its source folder was
+> renumbered (UIDVALIDITY changed) leaves its row in the destination under the old number. A new message at that
+> number in the source replaces it (`stuckRowAfterRenumberingGivesWayToTheNewMessage`). If no new message ever gets
+> that number, the row stays only when the destination's own listing doesn't remove it either: the number is outside
+> the range that listing covers, or another message there has it. Actions on the row are refused, and the email is
+> safe on the server. The exits are those named above: the destination's numbering turns over, or the email index
+> data is deleted.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-MOVE-002
 
