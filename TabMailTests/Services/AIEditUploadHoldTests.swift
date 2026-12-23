@@ -5,6 +5,7 @@
 import Foundation
 import GRDB
 import SwiftUI
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -32,8 +33,21 @@ struct AIEditUploadHoldTests {
         let provider: IMAPProvider
     }
 
-    private func makeFixture() async throws -> Fixture {
-        let server = FakeIMAPServer(mailboxes: ["INBOX": [], "Drafts": []])
+    /// `drafts`: how many emails the server's Drafts folder already holds.
+    private func makeFixture(drafts: Int = 0) async throws -> Fixture {
+        let stored = (0..<drafts).map { index in
+            FakeIMAPServer.makeMessage(uid: index + 1, rfc822Text: """
+            From: Sender <\(Self.sender)>\r
+            To: to@example.com\r
+            Subject: Older draft \(index + 1)\r
+            Message-ID: <older-\(index + 1)@example.com>\r
+            Content-Type: text/plain\r
+            \r
+            Older draft\r
+
+            """)
+        }
+        let server = FakeIMAPServer(mailboxes: ["INBOX": [], "Drafts": stored])
         server.setUidValidity(10, for: "INBOX")
         server.setUidValidity(10, for: "Drafts")
         try server.start()
@@ -136,6 +150,34 @@ struct AIEditUploadHoldTests {
         #expect(status == "pushed")
     }
 
+    /// The entry the Drafts list shows for a draft that is not on the server yet.
+    private func entry(_ f: Fixture, _ draftId: String) async throws -> String {
+        let draft = try await f.pool.read { db in try Draft.fetchOne(db, key: draftId) }
+        return PendingOperation.draftPlaceholderHeaderPK(
+            accountId: f.accountId, draftsFolderPath: "Drafts", draftId: draftId,
+            instanceEpoch: try #require(draft?.instanceEpoch))
+    }
+
+    /// The Drafts list shows `entry` (with its stored text), or neither is left.
+    private func expectListed(_ f: Fixture, _ entry: String, _ listed: Bool = true) async throws {
+        let (header, body) = try await f.pool.read { db in
+            (try MessageHeader.fetchOne(db, key: entry) != nil,
+             try MessageBody.fetchOne(db, key: ContentKey(rawValue: entry)) != nil)
+        }
+        #expect(header == listed)
+        #expect(body == listed)
+    }
+
+    /// The email has gone out: the end of every send.
+    private func completeSend(_ f: Fixture, _ row: OutboxMessage) async throws {
+        try await f.pool.write { db in
+            try db.execute(
+                sql: "UPDATE outboxMessage SET status = 'sending', sentAt = ?, appendedToSent = 1 WHERE id = ?",
+                arguments: [Date(), row.id])
+            _ = try AccountManager.deleteCompletedSendAtomic(outboxId: row.id, db: db)
+        }
+    }
+
     // MARK: - Open, save, close
 
     @Test("An AI edit of an open draft uploads when the draft closes, and holds up no other draft")
@@ -201,16 +243,30 @@ struct AIEditUploadHoldTests {
     /// Compose's Save is private to a view that needs a window, so its order is read from the source.
     @Test("Compose's Save ends the wait before it queues its upload")
     func saveReleasesFirst() throws {
+        let save = try Self.functionBody("private func saveDraftAndDismiss() async {", in: "TabMail/Views/Compose/ComposeView.swift")
+        let release = try #require(save.range(of: "DraftSessionRegistry.shared.releaseUpload(draftId)"))
+        let queue = try #require(save.range(of: "await AccountManager.shared.queueDraftSave("))
+        #expect(release.upperBound < queue.lowerBound)
+    }
+
+    /// An upload already waiting sends the row as it is when it runs, so the wait starts before the
+    /// edit is on the row.
+    @Test("An AI edit makes the draft wait before it saves the edit")
+    func editWaitsBeforeItIsSaved() throws {
+        let edit = try Self.functionBody("func autoSaveDraft(", in: "TabMail/Views/Inbox/DynamicIslandChatButton.swift")
+        let hold = try #require(edit.range(of: "DraftSessionRegistry.shared.holdUploadWhileOpen(draftKey)"))
+        let save = try #require(edit.range(of: "DraftStore.shared."))
+        #expect(hold.upperBound < save.lowerBound)
+    }
+
+    private static func functionBody(_ declaration: String, in path: String) throws -> Substring {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("TabMail/Views/Compose/ComposeView.swift")
+            .appendingPathComponent(path)
         let source = try String(contentsOf: url, encoding: .utf8)
-        let save = try #require(source.range(of: "private func saveDraftAndDismiss() async {"))
-        let end = try #require(source.range(of: "\n    }\n", range: save.upperBound..<source.endIndex))
-        let text = source[save.upperBound..<end.lowerBound]
-        let release = try #require(text.range(of: "DraftSessionRegistry.shared.releaseUpload(draftId)"))
-        let queue = try #require(text.range(of: "await AccountManager.shared.queueDraftSave("))
-        #expect(release.upperBound < queue.lowerBound)
+        let start = try #require(source.range(of: declaration))
+        let end = try #require(source.range(of: "\n    }\n", range: start.upperBound..<source.endIndex))
+        return Substring(source[start.upperBound..<end.lowerBound])
     }
 
     @Test("A draft open twice waits for its last close; another open draft waits for its own")
@@ -285,14 +341,47 @@ struct AIEditUploadHoldTests {
         DraftSessionRegistry.shared.register(draftId)
         await aiEdit(draftId, body: "Edited by the AI")
         await settle()
-        try await f.pool.write { db in
-            let epoch = try #require(try Draft.fetchOne(db, key: draftId)?.instanceEpoch)
-            try DraftStore.applyDelete(id: draftId, expectedInstanceEpoch: epoch, db: db)
-        }
+        let entry = try await entry(f, draftId)
+        try await expectListed(f, entry)
+        let stored = try await f.pool.read { db in try Draft.fetchOne(db, key: draftId)?.instanceEpoch }
+        let epoch: String = try #require(stored)
+
+        let refreshes = Mutex(0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: .inboxDataDidChange, object: nil, queue: nil) { _ in refreshes.withLock { $0 += 1 } }
+        let outcome = await ComposeDraftDiscard.run(
+            .wholeDraft, draftId: draftId, epoch: epoch, readState: .loaded,
+            isSavingDraft: false, isSending: false, agentSendFence: ComposeAgentSendFence())
+        NotificationCenter.default.removeObserver(observer)
+        #expect(outcome == .dismiss)
+        try await expectListed(f, entry, false)
+        #expect(refreshes.withLock { $0 } > 0, "the Drafts list on screen reloads")
+
         DraftSessionRegistry.shared.unregister(draftId)
         await settle()
         #expect(try await queued(f, draftId).isEmpty)
         #expect(uploads(f) == 0)
+        await finish(f)
+    }
+
+    /// Once uploaded, the draft is listed under its server copy, which only the server's own delete
+    /// removes.
+    @Test("Deleting the phone's draft leaves the entry of an uploaded copy")
+    func uploadedEntryStays() async throws {
+        let f = try await makeFixture()
+        let draftId = newDraftId()
+        await aiEdit(draftId, body: "Edited by the AI")
+        await settle()
+        try await expectUploaded(f, draftId)
+        let draft = try await f.pool.read { db in try Draft.fetchOne(db, key: draftId) }
+        let uid = try #require(draft?.serverDraftId)
+        let epoch = try #require(draft?.instanceEpoch)
+        let uploaded = "\(f.accountId):Drafts:\(uid)"
+        try await expectListed(f, uploaded)
+        try await f.pool.write { db in
+            try DraftStore.applyDelete(id: draftId, expectedInstanceEpoch: epoch, db: db)
+        }
+        try await expectListed(f, uploaded)
         await finish(f)
     }
 
@@ -318,9 +407,9 @@ struct AIEditUploadHoldTests {
         return inserted
     }
 
-    /// Every state of the row until the send is finished off, and the row of a send whose From was
-    /// changed, which names the other account, as the draft then does, while the queued upload names
-    /// the first.
+    /// Every state of the row until the send is finished off, and a row under another account than the
+    /// queued upload's. Send refuses to queue a saved draft from another account today
+    /// (`OutboxAdmissionError.draftOwnerMismatch`), so nothing writes that last one yet.
     enum InOutbox: String, CaseIterable, Sendable { case queued, sending, sentNotFinalized, otherFrom }
 
     @Test("A sent draft never reaches the server's Drafts, also when the app ended before it went out",
@@ -334,11 +423,12 @@ struct AIEditUploadHoldTests {
         await aiEdit(draftId, body: "Edited by the AI")
         await settle()
         if state == .otherFrom {
-            // Send first saves the draft under the account it sends from (`queueSend` refuses any other).
+            // The send's own account check needs the draft under that account.
             try await f.pool.write { db in
                 try db.execute(sql: "UPDATE draft SET accountId = ? WHERE id = ?", arguments: [otherAccount, draftId])
             }
         }
+        let entry = try await entry(f, draftId)
         let row = try await send(
             f, draftId, status: state == .queued || state == .otherFrom ? .queued : .sending,
             from: state == .otherFrom ? otherAccount : nil,
@@ -350,17 +440,91 @@ struct AIEditUploadHoldTests {
         await settle()
         try await expectWaiting(f, draftId, body: "Edited by the AI")
 
-        // The email has gone out: the end of every send.
-        try await f.pool.write { db in
-            try db.execute(
-                sql: "UPDATE outboxMessage SET status = 'sending', sentAt = ?, appendedToSent = 1 WHERE id = ?",
-                arguments: [Date(), row.id])
-            _ = try AccountManager.deleteCompletedSendAtomic(outboxId: row.id, db: db)
-        }
+        try await expectListed(f, entry)
+        try await completeSend(f, row)
+        // The entry is the first account's; nothing moves it with the draft yet (above).
+        try await expectListed(f, entry, state == .otherFrom)
         await settle()
         #expect(try await queued(f, draftId).isEmpty)
         #expect(uploads(f) == 0)
         #expect(f.server.messageIDs(in: "Drafts").isEmpty)
+        await finish(f)
+    }
+
+    /// A listing of the newest emails judges no entry without a UID, so no sync would remove it.
+    @Test("A sent draft leaves a Drafts folder too large for one listing")
+    func sentDraftLeavesALargeDraftsFolder() async throws {
+        let f = try await makeFixture(drafts: SyncConfig.syncMessageLimit + 10)
+        let folder = try #require(try FolderEpochTestFixture.readFolder(
+            accountId: f.accountId, path: "Drafts", pool: f.pool))
+        let draftId = newDraftId()
+        DraftSessionRegistry.shared.register(draftId)
+        await aiEdit(draftId, body: "Edited by the AI")
+        let entry = try await entry(f, draftId)
+        let row = try await send(f, draftId, status: .queued)
+        DraftSessionRegistry.shared.unregister(draftId)
+        await settle()
+        _ = try await SyncEngine().syncFolderMessages(folder: folder, provider: f.provider)
+        try await expectListed(f, entry)
+
+        try await completeSend(f, row)
+        await settle()
+        _ = try await SyncEngine().syncFolderMessages(folder: folder, provider: f.provider)
+        try await expectListed(f, entry, false)
+        let others = try await f.pool.read { db in
+            try MessageHeader.filter(Column("folderId") == "\(f.accountId):Drafts").fetchCount(db)
+        }
+        #expect(others >= SyncConfig.syncMessageLimit)
+        await finish(f)
+    }
+
+    /// The upload started before the email went out and ends after it.
+    @Test("An upload running while its email goes out brings no entry back")
+    func runningUploadLeavesNoEntry() async throws {
+        let f = try await makeFixture()
+        let draftId = newDraftId()
+        f.server.holdNextCommand(containing: "APPEND")
+        DraftSessionRegistry.shared.register(draftId)
+        await aiEdit(draftId, body: "Edited by the AI")
+        let entry = try await entry(f, draftId)
+        DraftSessionRegistry.shared.unregister(draftId)
+        for _ in 0..<500 where !f.server.isHoldingCommand(containing: "APPEND") {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.server.isHoldingCommand(containing: "APPEND"))
+        let row = try await send(f, draftId, status: .queued)
+        try await completeSend(f, row)
+        try await expectListed(f, entry, false)
+        f.server.releaseHeldCommand(containing: "APPEND")
+        await settle()
+        #expect(try await queued(f, draftId).isEmpty)
+        let listed = try await f.pool.read { db in
+            try MessageHeader.filter(Column("folderId") == "\(f.accountId):Drafts").fetchCount(db)
+        }
+        #expect(listed == 0)
+        await finish(f)
+    }
+
+    /// The draft was opened and saved again, under a new generation, while its first email went out.
+    @Test("A send keeps the entry of a newer draft under the same id")
+    func newerDraftKeepsItsEntry() async throws {
+        let f = try await makeFixture()
+        let draftId = newDraftId()
+        DraftSessionRegistry.shared.register(draftId)
+        await aiEdit(draftId, body: "Edited by the AI")
+        let row = try await send(f, draftId, status: .queued)
+        let newer = UUID().uuidString
+        try await f.pool.write { db in
+            try db.execute(sql: "UPDATE draft SET instanceEpoch = ? WHERE id = ?", arguments: [newer, draftId])
+        }
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: f.accountId))
+        let entry = try await entry(f, draftId)
+        try await expectListed(f, entry)
+        try await completeSend(f, row)
+        try await expectListed(f, entry)
+        #expect(try await f.pool.read { db in try Draft.fetchOne(db, key: draftId) } != nil)
+        DraftSessionRegistry.shared.unregister(draftId)
+        await settle()
         await finish(f)
     }
 

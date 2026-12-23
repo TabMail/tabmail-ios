@@ -638,7 +638,7 @@ struct ChatNewThreadTests {
         #expect(Self.count(".defaultScrollAnchor(.bottom) .scrollDismissesKeyboard(.interactively) .frame(maxWidth: .infinity, maxHeight: .infinity) .background(Palette.previewPaneBg) .dismissKeyboardOnTap()", in: view) == 1,
                 "a tap on the stream, or a drag, dismisses the keyboard")
         let registry = try Self.source("TabMail/Services/AI/DraftSessionRegistry.swift")
-        #expect(registry.contains("(5 production files:"), "the registry's census names the chat as a producer")
+        #expect(registry.contains("(7 production files:"), "the registry's census names the chat as a producer")
     }
 
     /// The only delete of a sent new email's draft (`ChatNewThreadModel.discardSavedDraft`, which

@@ -276,6 +276,8 @@ actor DraftStore {
         if deleted {
             DraftAttachmentStorage.deleteAttachments(dirName: id)
             BackgroundSyncLogger.logDebug("[DraftStore] Deleted owned draft + turns (async) for id=\(id)")
+            // The Drafts list on screen drops its entry.
+            NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
         }
         return deleted
     }
@@ -292,6 +294,17 @@ actor DraftStore {
         }
         // Delete the draft record
         _ = try Draft.deleteOne(db, key: id)
+        // And its entry in the Drafts list, which an upload replaces with the server copy's. A draft
+        // sent or discarded before its upload has only this one, and no sync is sure to remove it:
+        // a partial IMAP listing judges no entry without a UID (ADR-IOS-126).
+        let entry = PendingOperation.draftPlaceholderHeaderPK(
+            accountId: current.accountId,
+            draftsFolderPath: try AccountManager.draftsFolderPath(db: db, accountId: current.accountId),
+            draftId: current.id,
+            instanceEpoch: current.instanceEpoch)
+        if try MessageHeader.deleteOne(db, key: entry) {
+            _ = try MessageBody.deleteOne(db, key: ContentKey(rawValue: entry))
+        }
         let sessionIds = ["compose:\(id)", "demo:compose:\(id)"]
         _ = try ChatTurn.filter(sessionIds.contains(Column("sessionId"))).deleteAll(db)
     }

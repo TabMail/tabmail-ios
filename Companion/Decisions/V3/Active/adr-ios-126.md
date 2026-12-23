@@ -18,7 +18,11 @@ save on the phone has to stay immediate, so that the edit survives an app that e
 4. A draft with an Outbox row (`AccountManager.draftHeldByOutbox`, read from the database, so it also holds after a
    relaunch) uploads only once that row is gone. Uploaded while its email goes out, its copy could stay in Drafts. A
    completed send deletes the draft, so its upload ends without a request; Undo Send and Move to Drafts return the draft,
-   and it uploads then. The row is found by draft id, not account: a send whose From was changed names the other account.
+   and it uploads then. The row is found by draft id, whatever account it names.
+5. Deleting the phone's draft (`DraftStore.applyDelete`: a completed send, Discard, a delete in the Drafts list) deletes
+   its own entry in the Drafts list and that entry's text in the same write. Without an upload no server copy replaces the
+   entry, and no sync is sure to remove it: a partial IMAP listing judges no entry without a UID. The key is built from the
+   row just read, so a newer draft under the same id keeps its entry; an uploaded copy's entry is left to the server delete.
 
 **Consequences:**
 - Other devices show an AI edit after Save or close, not during the edit.

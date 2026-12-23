@@ -2475,6 +2475,8 @@ final class InboxViewModel {
                     let outcome = try await dbPool.write { db -> (deleted: Bool, dir: String?) in
                         guard let fresh = try Draft.fetchOne(db, key: owned.id),
                               fresh.instanceEpoch == epoch else { return (false, nil) }
+                        // The very entry the user deleted: `applyDelete` removes the one in the
+                        // account's current Drafts folder, which may have changed since.
                         _ = try MessageHeader.deleteOne(db, key: message.id)
                         _ = try MessageBody.deleteOne(
                             db, key: ContentKey(rawValue: message.id))

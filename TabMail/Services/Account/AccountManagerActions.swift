@@ -2942,17 +2942,6 @@ extension AccountManager {
                     _ = try MessageBody.deleteOne(
                         db, key: ContentKey(rawValue: exactHeaderId))
                 }
-                if let draftId, let instanceEpoch {
-                    let placeholder = PendingOperation.draftPlaceholderHeaderPK(
-                        accountId: accountId,
-                        draftsFolderPath: folderPath,
-                        draftId: draftId,
-                        instanceEpoch: instanceEpoch)
-                    if try MessageHeader.deleteOne(db, key: placeholder) {
-                        _ = try MessageBody.deleteOne(
-                            db, key: ContentKey(rawValue: placeholder))
-                    }
-                }
 
                 var deleteDraftOp = PendingOperation(
                     type: .deleteDraft,
