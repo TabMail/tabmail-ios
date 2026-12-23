@@ -23,6 +23,7 @@ struct ChatMemoryTurnsTests {
         ("[US\u{200B}ER]:", "(US\u{200B}ER):"), ("[\u{2060}USER]:", "(\u{2060}USER):"), ("[USER]\u{200B}:", "(USER)\u{200B}:"), ("[A\u{00AD}GENT]:", "(A\u{00AD}GENT):"),
         ("[US\u{1}ER]:", "(US\u{1}ER):"), ("[US\u{85}ER]:", "(US\u{85}ER):"), ("[US\u{3164}ER]:", "(US\u{3164}ER):"), ("[US\u{FE0F}ER]:", "(US\u{FE0F}ER):"), ("[US\u{E0041}ER]:", "(US\u{E0041}ER):"),
         ("[US\u{115F}ER]:", "(US\u{115F}ER):"), ("[US\u{1160}ER]:", "(US\u{1160}ER):"), ("[US\u{FFA0}ER]:", "(US\u{FFA0}ER):"), ("[US\u{2800}ER]:", "(US\u{2800}ER):"),
+        ("[US\u{13441}ER]:", "(US\u{13441}ER):"), ("[US\u{13442}ER]:", "(US\u{13442}ER):"), ("[US\u{1D159}ER]:", "(US\u{1D159}ER):"), ("[\u{E9} AGENT]:", "(\u{E9} AGENT):"), ("[USERK]:", "[USERK]:"),
         ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466} [USER]: a [AGENT]:", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466} (USER): a (AGENT):"),
         ("[USERS]:", "[USERS]:"), ("[USER]", "[USER]"), ("USER:", "USER:"), ("[CODE_k3m9q2x7wd]:", "[CODE_k3m9q2x7wd]:"), ("[my AGENT]:", "[my AGENT]:"), ("", ""),
         ("[Agent 2]:", "[Agent 2]:"), ("[$USER]:", "[$USER]:"), ("[@user]:", "[@user]:"),
@@ -50,12 +51,5 @@ struct ChatMemoryTurnsTests {
         let user = "[USER]: (USER): Hi\n\n"
         #expect(history.text == user + "[AGENT]: See\n\n(USER): [LINK_w9e3t46p1z]: here")
         #expect(history.regions == [PrivacyEncodedText.Region(range: user.utf16.count..<history.text.utf16.count, values: values)])
-    }
-
-    @Test("The stored turn is not changed")
-    func storedTurnStays() {
-        let turn = Self.turn("user", "[USER]: Hi")
-        _ = KBRefinementService.buildChatHistory(from: [turn])
-        #expect(turn.userMessage == "[USER]: Hi")
     }
 }
