@@ -2641,7 +2641,6 @@ TabMail/Services/Sync/SyncEngineChangesApply.swift	SyncEngine.applyFolderChanges
 TabMail/Services/Sync/SyncEngineChangesApply.swift	SyncEngine.applyFolderChanges	sql	0	BOUNDED: accounts	PK update	UPDATE account SET lastFullSyncAt = NULL WHERE id = ?
 TabMail/Services/Sync/SyncEngineChangesApply.swift	SyncEngine.applyFolderChanges	call	0	BOUNDED: folders	PK update	db.execute(sql: "UPDATE folder SET changeCursor = ? WHERE id = ?", arguments: [cursor, folder.id])
 TabMail/Services/Sync/SyncEngineChangesApply.swift	SyncEngine.applyFolderChanges	sql	0	BOUNDED: folders	PK update	UPDATE folder SET changeCursor = ? WHERE id = ?
-TabMail/Services/Sync/SyncEngineChangesApply.swift	SyncEngine.applyFolderChanges	call	1	BOUNDED: folders	helper markCatchUpLapse (:345)	markCatchUpLapse(folderId: folder.id, db: db)
 TabMail/Services/Sync/SyncEngineChangesApply.swift	SyncEngine.applyFolderChanges	call	0	BOUNDED: folders	PK update	db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?", arguments: [state.encoded, folder.id])
 TabMail/Services/Sync/SyncEngineChangesApply.swift	SyncEngine.applyFolderChanges	sql	0	BOUNDED: folders	PK update	UPDATE folder SET changeState = ? WHERE id = ?
 TabMail/Services/Sync/SyncEngineChangesApply.swift	SyncEngine.applyFolderChanges	call	0	NOT-A-QUERY	ChatStore.followRekeyedEmails: the helper's statements carry the verdicts	ChatStore.followRekeyedEmails(result.headerRekeys, db: db)

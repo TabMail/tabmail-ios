@@ -15,9 +15,10 @@ import GRDB
 //
 // Order of one pass:
 // 1. the request, when the pass's turn starts: every folder of the account with
-//    its own bookmark, the scope, the network and the read budget, which ends early enough for what is read to be applied before
-//    the caller's deadline (`changeReadEnd`); a turn with no budget left reads
-//    nothing and keeps every bookmark;
+//    its own bookmark, the scope, the network and the read budget, which ends
+//    early enough for what is read to be applied before the caller's deadline
+//    (`changeReadEnd`); a turn with no budget left reads nothing and keeps every
+//    bookmark;
 // 2. the read;
 // 3. a refused account bookmark: one transaction clears it, marks every folder
 //    untracked, marks a lapse for the catch-up and makes the full sync due; then
@@ -178,6 +179,9 @@ struct ChangePassOutcome: Sendable {
     /// The messages this read already asked the server about, by folder: the same
     /// pass does not read them again (`SyncEngine.rereadNotedMessages`).
     var askedIds: [String: Set<String>] = [:]
+    /// The pass's request, when its listings come before its re-reads of the noted
+    /// messages (`performChangePass(listsNext:)`).
+    var rereadsLeft: ChangeRequest?
 }
 
 extension SyncEngine {

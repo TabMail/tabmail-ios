@@ -836,7 +836,8 @@ struct CollectedChanges {
     }
 
     var records: [ChangeRecord] { order.compactMap { recordsById[$0] } }
-    var removals: [String] { order.filter { removed.contains($0) } }}
+    var removals: [String] { order.filter { removed.contains($0) } }
+}
 
 private enum FolderReadEnding {
     case baselineDone

@@ -252,12 +252,17 @@ struct ChangeApplyTests {
             try w.insertRow("f1", in: w.inboxId, path: "INBOX")
             try w.insertOp(.markUnread, ids: ["f1"], path: "INBOX")
             let inboxId = w.inboxId
-            let seen = Mutex<[[String: [String]]]>([])
-            let build: @Sendable (ChangeCursor, ChangeRequest) -> ChangeSet = { _, request in
-                seen.withLock { $0.append(request.recheck) }
-                return Self.tracked(request, records: [inboxId: [ChangeRecord(header: Self.info("f1", isRead: true, isFlagged: true))]])
-            }
-            await w.script([build, build])
+            let flagged = ChangeRecord(header: Self.info("f1", isRead: true, isFlagged: true))
+            let reads = Mutex(0)
+            // The server reports the change once; afterwards only a re-read brings it.
+            let asked = await Self.answerRereads(w, first: { request in
+                let isFirst = reads.withLock { $0 += 1; return $0 == 1 }
+                return Self.tracked(request, records: isFirst ? [inboxId: [flagged]] : [:])
+            }, onGroup: { _, request in
+                ChangeSet(account: .unchanged, folderList: nil, folders: request.folders.map {
+                    FolderChanges(folderId: $0.id, status: .notRun, records: $0.id == inboxId ? [flagged] : [])
+                })
+            })
             try await w.pass()
             #expect(try w.row("f1", in: w.inboxId)?.isFlagged == false, "kept back under the shield")
             #expect(try w.state(w.inboxId).recheck == ["f1"], "and put on the re-read list")
@@ -267,7 +272,8 @@ struct ChangeApplyTests {
             let row = try w.row("f1", in: w.inboxId)
             #expect(row?.isFlagged == true && row?.isRead == true, "the re-read lands once nothing shields it")
             #expect(try w.state(w.inboxId).recheck.isEmpty, "and leaves the list")
-            #expect(seen.withLock { $0.last?[inboxId] } == ["f1"], "the next read was asked to re-read it")
+            #expect(asked().filter { $0.scope == .rereads }.map(\.recheck) == [[inboxId: ["f1"]]],
+                    "only the pass after the one that kept it back read it again, once")
         }
     }
 
@@ -956,6 +962,50 @@ struct ChangeApplyTests {
                 #expect(try w.state(w.archiveId).recheck == Array(ids.dropFirst(group * opened)), "opening \(opened) reads the next group")
             }
             #expect(asked().flatMap(\.ids).sorted() == ids, "every one is read, once")
+        }
+    }
+
+    /// Every new bookmark, as on a pass after a refusal or a new install.
+    static func newBookmarks(_ request: ChangeRequest) -> ChangeSet {
+        .uniform(request, account: .candidate("400"), status: .baselineReady)
+    }
+
+    @Test("A foreground pass that lists its folders reads the noted messages after the listings, in the same pass")
+    func listingsThenRereads() async throws {
+        try await Self.withWorld { w in
+            try await list(w, ["n-1", "n-2"], in: w.archiveId)
+            await w.mock.setFolders([
+                FolderInfo(name: "INBOX", path: "INBOX", role: .inbox, unreadCount: 0, totalCount: 0),
+                FolderInfo(name: "Archive", path: "Archive", role: .archive, unreadCount: 0, totalCount: 0),
+                FolderInfo(name: "Drafts", path: "Drafts", role: .drafts, unreadCount: 0, totalCount: 0),
+            ])
+            let mock = w.mock
+            let listedBefore = Mutex<[Bool]>([])
+            let asked = await Self.answerRereads(w, first: Self.newBookmarks, onGroup: { _, _ in
+                let calls = await mock.callLog
+                let listed = ["INBOX", "Archive"].allSatisfy { path in calls.contains { $0.hasPrefix("fetchMessages(folder:\(path),") } }
+                listedBefore.withLock { $0.append(listed) }
+                return nil
+            })
+            let engine = SyncEngine()
+            await engine.register(accountId: w.accountId, provider: mock, workQueue: ProviderWorkQueue(provider: mock, maxConcurrency: 1))
+            _ = try await engine.sync(account: try w.account())
+            await engine.remove(accountId: w.accountId)
+            #expect(asked().map(\.scope) == [.all, .rereads])
+            #expect(asked().last?.recheck == [w.archiveId: ["n-1", "n-2"]])
+            #expect(listedBefore.withLock { $0 } == [true], "the listings, with their new mail, came first")
+            #expect(try w.state(w.archiveId).recheck.isEmpty)
+        }
+    }
+
+    @Test("A pass with no listing to follow reads the noted messages itself, also when its read left the listings due")
+    func rereadsWithoutListings() async throws {
+        try await Self.withWorld { w in
+            try await list(w, ["n-1"], in: w.inboxId)
+            let asked = await Self.answerRereads(w, first: Self.newBookmarks)
+            _ = try await SyncEngine().performDeltaSync(account: try w.account(), provider: w.mock, inboxOnly: true)
+            #expect(asked().map(\.scope) == [.inboxOnly, .rereads], "a folder that stays without a bookmark holds back none of them")
+            #expect(try w.state(w.inboxId).recheck.isEmpty)
         }
     }
 

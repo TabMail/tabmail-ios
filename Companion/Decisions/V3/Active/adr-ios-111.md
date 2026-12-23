@@ -1980,9 +1980,10 @@ labels, so a dropped message kept a stale label for good; one with a bookmark dr
 
 **Decision.**
 1. **Its own step, after the changes.** A pass's request carries no re-read list. Once its changes, its bookmark
-   and its turnover reactions are done, `SyncEngine.rereadNotedMessages` reads the lists, unless the pass still
-   needs its listings, which bring its new mail (the lists then wait for the next pass). When the read wrote
-   rows it posts `.inboxDataDidChange` first, so new mail shows before the re-reads.
+   and its turnover reactions are done, `SyncEngine.rereadNotedMessages` reads the lists. A foreground pass
+   whose read needs its listings, which bring its new mail, does it after them, in the same pass and read
+   budget (`performChangePass(listsNext:)`), so a folder that stays without a bookmark holds back nothing. When
+   the read wrote rows it posts `.inboxDataDidChange` first, so new mail shows before the re-reads.
 2. **No count limit.** It asks for `SyncConfig.changeRereadGroupSize` (20, one Graph `$batch`) distinct ids at a
    time, the lists in turn (`nextRereads`), applies each group before the next, and goes on until none is left.
    It stops when the pass's own read budget ends (`ChangeContext.deadline`, so no pass is longer: 20 s in the
@@ -2022,7 +2023,7 @@ list is about 0.7 MB in the folder's row and is written once per group.
   (a cut Gmail id is still lost for labels).
 - **Tests:** `ChangeApplyTests` (the re-read step: `onePassReadsEveryNotedMessage`, `newMailLandsBeforeTheRereads`,
   `rereadsYieldToWaitingWork`, `waitingWorkIsSeen`, `rereadsEndWithTheReadBudget`, `inboxOnlyPassReadsTheInboxList`,
-  `failedRereadKeepsThePass`, `cancelledRereadCancels`, `answeredIdsAreNotReadAgain`,
+  `listingsThenRereads`, `rereadsWithoutListings`, `failedRereadKeepsThePass`, `cancelledRereadCancels`, `answeredIdsAreNotReadAgain`,
   `briefForegroundPassesReadWhatABackgroundPassLeft`, `recheckKeepsEveryId`), `ReleaseBoundaryRecheckTests`
   (`bookmarkedFolderKeepsEveryAddedId`, `customFolderKeepsEveryRetiredIdAndReadsThemAll`: the rate),
   `OutlookCatchUpTests.unreadableArrivalBehindALongListLands`,

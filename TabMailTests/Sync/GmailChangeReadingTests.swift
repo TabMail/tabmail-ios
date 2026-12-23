@@ -1023,16 +1023,17 @@ struct GmailChangeReadingTests {
 
     // MARK: - full re-read lists and the background deadline
 
-    /// One background pass as the app runs it: the delta only, under the
-    /// per-account deadline.
+    /// One background pass as the app runs it (`AccountManager.backgroundSyncOne`):
+    /// the delta only, told the per-account deadline it is cut off at.
     static func backgroundPass(_ w: Pins.World) async throws {
         let engine = SyncEngine()
         await engine.register(
             accountId: w.accountId, provider: w.provider,
             workQueue: ProviderWorkQueue(provider: w.provider, maxConcurrency: 1))
         let account = try w.account()
+        let deadline = Date().addingTimeInterval(SyncConfig.backgroundPerAccountTimeoutSeconds)
         _ = try await withTimeout(seconds: SyncConfig.backgroundPerAccountTimeoutSeconds) {
-            try await engine.backgroundDeltaSync(account: account, inboxOnly: true)
+            try await engine.backgroundDeltaSync(account: account, inboxOnly: true, deadline: deadline)
         }
     }
 
