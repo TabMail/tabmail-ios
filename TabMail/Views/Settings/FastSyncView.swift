@@ -227,8 +227,9 @@ struct FastSyncView: View {
         var poll = KeepAwakePoll()
         poll.downloadsHeld = !(await SyncEngine.backfillDownloadsAllowedNow())
         poll.walkRunning = await engine.backfillWalkRunning
-        poll.activeBodyIdle = await ActiveBodyQueue.shared.isIdle
-        poll.backfillBodyIdle = await BackfillBodyQueue.shared.isIdle
+        // An email whose account has no mail connection cannot be downloaded and never holds the screen on (#1174).
+        poll.activeBodyIdle = !(await ActiveBodyQueue.shared.hasDownloadsLeft)
+        poll.backfillBodyIdle = !(await BackfillBodyQueue.shared.hasDownloadsLeft)
         // The queue's held flag can be stale; the live gate confirms it.
         if poll.downloadsHeld {
             poll.backfillBodyHeld = await BackfillBodyQueue.shared.pendingHeldByDownloadGate

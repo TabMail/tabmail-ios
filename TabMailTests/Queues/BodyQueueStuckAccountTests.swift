@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Foundation
+import GRDB
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -12,11 +14,19 @@ import Testing
 struct BodyQueueStuckAccountTests {
     enum Kind: String, CaseIterable, Sendable { case inbox, older }
 
-    /// One of the two body queues, a fresh one per test.
+    /// One of the two body queues: a fresh one, or the app's own.
     private struct Subject: Sendable {
         let kind: Kind
-        let inbox = ActiveBodyQueue()
-        let older = BackfillBodyQueue()
+        let inbox: ActiveBodyQueue
+        let older: BackfillBodyQueue
+
+        init(kind: Kind, shared: Bool = false) {
+            self.kind = kind
+            inbox = shared ? .shared : ActiveBodyQueue()
+            older = shared ? .shared : BackfillBodyQueue()
+        }
+
+        var folder: String { kind == .inbox ? "INBOX" : "Archive" }
 
         func enqueue(_ accountId: String, _ ids: [String]) async {
             switch kind {
@@ -32,6 +42,33 @@ struct BodyQueueStuckAccountTests {
                     BackfillBodyQueue.Item(headerId: "\(accountId):Archive:\($0)", accountId: accountId, folderPath: "Archive", messageId: $0, isInInbox: false)
                 })
             }
+        }
+        func refill() async { if kind == .inbox { await inbox.repopulateFromDatabase() } else { await older.repopulateFromDatabase() } }
+        func downloadsLeft() async -> Bool { if kind == .inbox { await inbox.hasDownloadsLeft } else { await older.hasDownloadsLeft } }
+        func waiting() async -> Int { if kind == .inbox { await inbox.queuedItemsForTesting.count } else { await older.queuedItemsForTesting.count } }
+        func empty() async { if kind == .inbox { await inbox.emptyForTesting() } else { await older.emptyForTesting() } }
+        func suppressDispatch() async { await inbox.setDispatchSuppressedForTesting(true); await older.setDispatchSuppressedForTesting(true) }
+        func onRefillRead(_ hook: @escaping @Sendable () async -> Void) async {
+            await inbox.setDrainRefillWillReadForTesting(hook); await older.setDrainRefillWillReadForTesting(hook)
+        }
+        /// Completes every email; true when the list then still reports a running download.
+        func busyOnceEmpty() async -> Bool {
+            if kind == .inbox {
+                for item in await inbox.queuedItemsForTesting { await inbox.completeItemForTesting(item, shouldRetry: false) }
+                return !(await inbox.isIdle)
+            }
+            for item in await older.queuedItemsForTesting { await older.completeItemForTesting(item, shouldRetry: false) }
+            return !(await older.isIdle)
+        }
+        /// Counts a batch of `accountId` as running, as its dispatch does.
+        func startBatch(_ accountId: String) async {
+            if kind == .inbox { await inbox.noteBatchDispatchedForTesting(accountId: accountId, folderPath: folder) }
+            else { await older.noteBatchDispatchedForTesting(accountId: accountId, folderPath: folder) }
+        }
+        /// The end of that batch.
+        func endBatch(_ accountId: String) async {
+            if kind == .inbox { await inbox.finishBatchForTesting(accountId: accountId, folderPath: folder) }
+            else { await older.finishBatchForTesting(accountId: accountId, folderPath: folder, pacingDelay: { 0 }) }
         }
         func awaitDrain() async { if kind == .inbox { await inbox.awaitDrain() } else { await older.awaitDrain() } }
         func stop() async { await inbox.cancelAllInFlight(); await older.cancelAllInFlight() }
@@ -55,6 +92,13 @@ struct BodyQueueStuckAccountTests {
             group.cancelAll()
             return first
         }
+    }
+
+    /// What a real connect does once the provider is live.
+    private func handOff(_ accountId: String) async {
+        var connected = Account(emailAddress: "a@example.com", displayName: "A", provider: .gmail)
+        connected.id = accountId
+        await AccountManager.shared.liveProviderConnected(connected)
     }
 
     private func fetched(_ provider: MockEmailProvider) async -> Bool {
@@ -82,7 +126,7 @@ struct BodyQueueStuckAccountTests {
         let provider = MockEmailProvider()
         let healthy = "healthy1174-\(kind)"
         try await withOpenGate {
-            try await TestProviderRegistry.withRegisteredProvider(accountId: healthy, provider: provider) {
+            await TestProviderRegistry.withRegisteredProvider(accountId: healthy, provider: provider) {
                 await subject.enqueue("stuck1174-\(kind)", (1...(SyncConfig.backfillBodyDispatchBatch * 2)).map(String.init))
                 await subject.enqueue(healthy, ["7"])
                 #expect(await fetched(provider), "the healthy account's email waits behind the stuck ones")
@@ -91,26 +135,205 @@ struct BodyQueueStuckAccountTests {
         await subject.stop()
     }
 
-    @Test("An email looked at before its account's connection exists downloads while the job waits", arguments: Kind.allCases)
-    func emailLookedAtBeforeTheConnection(kind: Kind) async throws {
+    /// The start-up order that left a healthy account's email waiting: the app's own queue is filled from the
+    /// database and looks before the account's connection exists. The connection is the only later event.
+    @Test("An email loaded and looked at before its account's connection exists downloads once the account is connected", arguments: Kind.allCases)
+    func refillBeforeTheConnection(kind: Kind) async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: directory)
+        }
+        let subject = Subject(kind: kind, shared: true)
+        await subject.empty()
+        let account = "starting1174-\(kind)"
+        _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .gmail, pool: pool)
+        try FolderEpochTestFixture.insertFolder(
+            accountId: account, path: subject.folder, role: kind == .inbox ? .inbox : .archive, pool: pool)
+        try FolderEpochTestFixture.insertHeaders(accountId: account, path: subject.folder, uids: [7], pool: pool)
+        try await pool.write { db in try db.execute(sql: "UPDATE messageHeader SET isInInbox = ?", arguments: [kind == .inbox]) }
+        let provider = MockEmailProvider()
+        try await withOpenGate {
+            await subject.refill()
+            try #require(await subject.waiting() == 1, "precondition: the refill loaded the email")
+            // Longer than the queue's debounce: its look finds no connection.
+            try await Task.sleep(for: .milliseconds(600))
+            #expect(await subject.waiting() == 1, "the email keeps its place")
+            await TestProviderRegistry.withRegisteredProvider(accountId: account, provider: provider) {
+                await handOff(account)
+                #expect(await fetched(provider), "nothing looks at the email again once the account is connected")
+            }
+        }
+        await subject.empty()
+    }
+
+    @Test("Only an email whose account has a connection counts as a download left", arguments: Kind.allCases)
+    func downloadsLeft(kind: Kind) async throws {
+        let subject = Subject(kind: kind)
+        await subject.suppressDispatch()
+        let healthy = "counted1174-\(kind)"
+        #expect(!(await subject.downloadsLeft()))
+        await subject.enqueue("stuck1174-\(kind)", ["1"])
+        #expect(!(await subject.downloadsLeft()), "a stuck email is not waited for")
+        await TestProviderRegistry.withRegisteredProvider(accountId: healthy, provider: MockEmailProvider()) {
+            await subject.enqueue(healthy, ["7"])
+            #expect(await subject.downloadsLeft(), "a healthy account's email is")
+        }
+    }
+
+    @Test("A running download counts as one left when nothing else waits", arguments: Kind.allCases)
+    func runningDownloadIsLeft(kind: Kind) async throws {
         let subject = Subject(kind: kind)
         let provider = MockEmailProvider()
-        let account = "starting1174-\(kind)"
+        let release = OneShotGate()
+        await provider.setFetchMessageHook { await release.wait() }
+        let account = "running1174-\(kind)"
         try await withOpenGate {
-            await subject.enqueue(account, ["7"])
-            // Longer than the queue's debounce: its dispatch finds no connection.
-            try await Task.sleep(for: .milliseconds(600))
-            try await TestProviderRegistry.withRegisteredProvider(accountId: account, provider: provider) {
-                // What every real connect does once the provider is live.
-                var connected = Account(emailAddress: "a@example.com", displayName: "A", provider: .gmail)
-                connected.id = account
-                await AccountManager.shared.liveProviderConnected(connected)
-                let wait = Task { await subject.awaitDrain() }
-                #expect(await fetched(provider), "nothing looks at the email again once the account is connected")
-                wait.cancel()
+            await TestProviderRegistry.withRegisteredProvider(accountId: account, provider: provider) {
+                await subject.enqueue(account, ["7"])
+                #expect(await fetched(provider), "precondition: the download runs")
+            }
+            // The account is gone; its download still runs.
+            #expect(await subject.downloadsLeft())
+            release.open()
+        }
+        await subject.stop()
+    }
+
+    @Test("Stuck emails do not stop the next emails from being loaded when the last download ends", arguments: Kind.allCases)
+    func refillWithStuckEmailsLeft(kind: Kind) async throws {
+        let subject = Subject(kind: kind)
+        await subject.suppressDispatch()
+        let reads = Mutex(0)
+        await subject.onRefillRead { reads.withLock { $0 += 1 } }
+        let healthy = "refill1174-\(kind)"
+        await TestProviderRegistry.withRegisteredProvider(accountId: healthy, provider: MockEmailProvider()) {
+            await subject.enqueue("stuck1174-\(kind)", ["1"])
+            await subject.startBatch(healthy)
+            await subject.endBatch(healthy)
+            #expect(reads.withLock { $0 } == 1, "only a stuck email is left: the next emails are loaded")
+            await subject.enqueue(healthy, ["7"])
+            await subject.startBatch(healthy)
+            await subject.endBatch(healthy)
+            #expect(reads.withLock { $0 } == 1, "control: a healthy account's email still waits, nothing is loaded yet")
+        }
+    }
+
+    /// The load may bring only more emails of the same stuck account. They wait like the others: nothing
+    /// looks again or loads again until something new happens.
+    @Test("A load that brings only stuck emails is not repeated until the next event", arguments: Kind.allCases)
+    func refillOfOnlyStuckEmailsRunsOnce(kind: Kind) async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: directory)
+        }
+        let subject = Subject(kind: kind)
+        let stuck = "spin1174-\(kind)", healthy = "spinhealthy1174-\(kind)"
+        _ = try FolderEpochTestFixture.makeAccount(id: stuck, provider: .gmail, pool: pool)
+        try FolderEpochTestFixture.insertFolder(
+            accountId: stuck, path: subject.folder, role: kind == .inbox ? .inbox : .archive, pool: pool)
+        try FolderEpochTestFixture.insertHeaders(accountId: stuck, path: subject.folder, uids: [1, 2, 3], pool: pool)
+        try await pool.write { db in try db.execute(sql: "UPDATE messageHeader SET isInInbox = ?", arguments: [kind == .inbox]) }
+        let reads = Mutex(0)
+        await subject.onRefillRead { reads.withLock { $0 += 1 } }
+        try await withOpenGate {
+            try await TestProviderRegistry.withRegisteredProvider(accountId: healthy, provider: MockEmailProvider()) {
+                for event in 1...2 {
+                    await subject.startBatch(healthy)
+                    await subject.endBatch(healthy)
+                    #expect(await subject.waiting() == 3, "the load brought the stuck emails")
+                    // Several times the queue's debounce.
+                    try await Task.sleep(for: .seconds(1))
+                    #expect(reads.withLock { $0 } == event, "one load per ended download, none by itself")
+                }
             }
         }
         await subject.stop()
+    }
+
+    /// A stop of every download (`cancelAllInFlight`) that lands at any moment while the last download ends:
+    /// the count of running downloads ends at zero, never below it.
+    @Test("A stop while the last download ends leaves the list idle", arguments: Kind.allCases)
+    func stopWhileTheLastDownloadEnds(kind: Kind) async throws {
+        let healthy = "stopped1174-\(kind)"
+        try await TestProviderRegistry.withRegisteredProvider(accountId: healthy, provider: MockEmailProvider()) {
+            for _ in 0..<500 {
+                let subject = Subject(kind: kind)
+                await subject.suppressDispatch()
+                await subject.enqueue(healthy, ["7"])
+                await subject.startBatch(healthy)
+                let end = Task { await subject.endBatch(healthy) }
+                for _ in 0..<Int.random(in: 0...12) { await Task.yield() }
+                end.cancel()
+                await subject.stop()
+                await end.value
+                let busy = await subject.busyOnceEmpty()
+                try #require(!busy, "the count of running downloads is not zero")
+            }
+        }
+    }
+
+    // MARK: - The background job
+
+    /// The job's wait on the app's own queues.
+    @Test("With only stuck emails in both lists the job goes on, asks for no next job, and Fast Sync lets the screen sleep")
+    func jobGoesOnPastStuckEmails() async throws {
+        let inbox = Subject(kind: .inbox, shared: true), older = Subject(kind: .older, shared: true)
+        await ActiveAIQueue.shared.clearForTesting()
+        for subject in [inbox, older] { await subject.empty() }
+        try await withOpenGate {
+            for subject in [inbox, older] { await subject.enqueue("stuck1174-job", ["1"]) }
+            let ended = Mutex(false)
+            let job = Task { await SyncScheduler.drainAllQueues(afterSync: Task {}); ended.withLock { $0 = !Task.isCancelled } }
+            let end = ContinuousClock.now.advanced(by: Self.deadline)
+            while !ended.withLock({ $0 }), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(100)) }
+            #expect(ended.withLock { $0 }, "the job's later steps are never reached")
+            job.cancel()
+            #expect(!(await SyncScheduler.inboxWorkLeft()), "a stuck email asks for the job again and again")
+            let poll = await FastSyncView.pollKeepAwakeInputs(accounts: [], engine: SyncEngine())
+            #expect(poll.activeBodyIdle && poll.backfillBodyIdle)
+            for subject in [inbox, older] { #expect(await subject.waiting() == 1, "the stuck email stays in the list") }
+
+            let healthy = "healthy1174-job"
+            await inbox.inbox.setDispatchSuppressedForTesting(true)
+            await TestProviderRegistry.withRegisteredProvider(accountId: healthy, provider: MockEmailProvider()) {
+                await inbox.enqueue(healthy, ["7"])
+                #expect(await SyncScheduler.inboxWorkLeft(), "control: a healthy account's email does")
+            }
+            await inbox.inbox.setDispatchSuppressedForTesting(false)
+        }
+        for subject in [inbox, older] { await subject.empty() }
+    }
+
+    /// An account that connects only while the job's sync runs: its email downloads while that sync still
+    /// runs, however long, and the job then waits for the download.
+    @Test("The lists do not wait for the job's sync, and the job waits for an account that connects during it", arguments: Kind.allCases)
+    func jobWaitsForAnAccountThatConnectsDuringItsSync(kind: Kind) async throws {
+        let subject = Subject(kind: kind, shared: true)
+        await subject.empty()
+        let provider = MockEmailProvider()
+        let releaseSync = OneShotGate(), releaseFetch = OneShotGate()
+        await provider.setFetchMessageHook { await releaseFetch.wait() }
+        let account = "late1174-\(kind)"
+        let ended = Mutex(false)
+        try await withOpenGate {
+            await subject.enqueue(account, ["7"])
+            let sync = Task { await releaseSync.wait() }
+            let job = Task { await SyncScheduler.drainAllQueues(afterSync: sync); ended.withLock { $0 = true } }
+            try await Task.sleep(for: .milliseconds(600))
+            try await TestProviderRegistry.withRegisteredProvider(accountId: account, provider: provider) {
+                await handOff(account)
+                #expect(await fetched(provider), "the download starts while the sync still runs")
+                releaseSync.open()
+                try await Task.sleep(for: .seconds(1))
+                #expect(!ended.withLock { $0 }, "the job went on while a healthy account's email was downloading")
+            }
+            releaseFetch.open()
+            job.cancel()
+            await job.value
+        }
+        await subject.empty()
     }
 
     @Test("Control: a connected account's email downloads", arguments: Kind.allCases)
@@ -119,7 +342,7 @@ struct BodyQueueStuckAccountTests {
         let provider = MockEmailProvider()
         let account = "control1174-\(kind)"
         try await withOpenGate {
-            try await TestProviderRegistry.withRegisteredProvider(accountId: account, provider: provider) {
+            await TestProviderRegistry.withRegisteredProvider(accountId: account, provider: provider) {
                 await subject.enqueue(account, ["7"])
                 #expect(await fetched(provider))
             }

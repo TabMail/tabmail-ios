@@ -43,8 +43,8 @@ actor BackfillBodyQueue {
     /// held every pending row, most of the mailbox during a first backfill. The cost of
     /// the window, accepted as `IOS-BODY-007`: the window moves only as its rows leave
     /// the predicate. A row of an account with no provider (no host or password, or not
-    /// connected yet) stays pending and stops the drain-time refill, so the window then
-    /// moves only at full refills (launch, foreground, the background job); and while
+    /// connected yet) keeps its slot in the window, and a window full of such rows holds
+    /// back the older rows of other accounts; and while
     /// every row of the window keeps failing, this queue re-admits the same window with a
     /// fresh retry budget at each drain and the older rows wait until the cause clears.
     nonisolated static let admissionSQL = """
@@ -516,6 +516,26 @@ actor BackfillBodyQueue {
         storage.isEmpty && activeBatchCount == 0
     }
 
+    /// Whether a download runs, or an email waits that can be downloaded: one whose account has a mail
+    /// provider. An email of any other account is not waited for (#1174); `accountConnected` picks it up.
+    var hasDownloadsLeft: Bool {
+        get async {
+            let waits = await downloadableEmailWaits()
+            return waits || activeBatchCount > 0
+        }
+    }
+
+    private func downloadableEmailWaits() async -> Bool {
+        guard !storage.isEmpty else { return false }
+        let providers = await AccountManager.shared.connectedMailProviders
+        return storage.queue.contains { providers[$0.accountId] != nil }
+    }
+
+    /// An account got its mail provider (`AccountManager.liveProviderConnected`): look once.
+    func accountConnected() {
+        scheduleDispatch()
+    }
+
     /// Items are pending, the last dispatch found the download gate shut and no
     /// batch runs: nothing here moves until the gate lifts. The flag may be
     /// stale, so a reader pairs it with the live gate (Fast Sync's lock, #1098).
@@ -524,7 +544,7 @@ actor BackfillBodyQueue {
     }
 
     func awaitDrain() async {
-        while !storage.isEmpty || activeBatchCount > 0 {
+        while await hasDownloadsLeft {
             if Task.isCancelled { break }
             // The held flag may be stale (set in an earlier foreground run and
             // the app since resumed in a background job with the gate open), so
@@ -639,17 +659,12 @@ actor BackfillBodyQueue {
         // No-op when nothing privileged is active.
         await PriorityGate.shared.yield("backfill-body")
 
-        // Always collect a full batch — concurrency is limited by activeBatchCount, not per-item
-        let batch = storage.collectCandidates(maxJobs: storage.activeJobs + batchSize)
+        // Always collect a full batch — concurrency is limited by activeBatchCount, not per-item.
+        // Only emails whose account has a provider are taken (#1174): the others keep their place, so
+        // they never fill the batch in front of another account's.
+        let providerByAccount = await AccountManager.shared.connectedMailProviders
+        let batch = storage.collectCandidates(maxJobs: storage.activeJobs + batchSize) { providerByAccount[$0.accountId] != nil }
         guard !batch.isEmpty else { BackgroundSyncLogger.logDebug("[BackfillBody] dispatchBatch: no candidates"); return }
-
-        // Resolve providers
-        var providerByAccount: [String: any EmailProvider] = [:]
-        for accountId in Set(batch.map(\.accountId)) {
-            if let provider = await AccountManager.shared.workQueues[accountId]?.provider {
-                providerByAccount[accountId] = provider
-            }
-        }
 
         // #1064: older-mail bodies follow the backfill walk's download gate
         // (Wi-Fi-only on an expensive network, low battery or Low Power Mode off
@@ -673,17 +688,12 @@ actor BackfillBodyQueue {
         gateWatchTask?.cancel()
         gateWatchTask = nil
 
-        // Filter to dispatchable candidates (provider present, folder under its
-        // batch cap), then group. Isolation-pending items each form their OWN
-        // single-item group via `groupCandidatesForDispatch`; ordinary items
+        // Filter to dispatchable candidates (folder under its batch cap), then group.
+        // Isolation-pending items each form their OWN single-item group via `groupCandidatesForDispatch`; ordinary items
         // coalesce per (account, folder). Folders already at max batches (1 running
         // + 1 queued) go back to pending.
         var dispatchable: [Item] = []
         for item in batch {
-            guard providerByAccount[item.accountId] != nil else {
-                storage.releaseInFlightOnly(item)
-                continue
-            }
             let active = folderActiveBatches[FolderCapKey(accountId: item.accountId, folderPath: item.folderPath)] ?? 0
             guard active < maxBatchesPerFolder else {
                 storage.releaseInFlightOnly(item)
@@ -868,18 +878,18 @@ actor BackfillBodyQueue {
         }
     }
 
-    /// The end of one batch, after its items are done. The last batch to end with the
-    /// queue empty first reads the next window of waiting rows (`repopulateOnDrain`),
+    /// The end of one batch, after its items are done. The last batch to end with no
+    /// downloadable email waiting first reads the next window of waiting rows (`repopulateOnDrain`),
     /// then gives up its batch count, then waits the inter-batch delay, then dispatches.
     /// A refill reads one window (`SyncConfig.bodyFetchRepopulateLimit`), so with more
     /// rows waiting the queue empties once per window; reading before the count drops
-    /// and before the delay keeps `isIdle` and `awaitDrain` false until no row waits
-    /// (#1400). `pacingDelay` is the delay's source; tests pass their own.
+    /// and before the delay keeps `isIdle` and `hasDownloadsLeft` from reporting the
+    /// end while rows wait (#1400). `pacingDelay` is the delay's source; tests pass their own.
     private func finishBatch(
         capKey: FolderCapKey,
         pacingDelay: @Sendable () async -> TimeInterval = { BackfillProfile.current().interCycleActiveDelay }
     ) async {
-        if storage.isEmpty && activeBatchCount == 1 {
+        if activeBatchCount == 1, await !downloadableEmailWaits() {
             // Boot-log mirror: queue went IDLE — if the user-felt "sharp
             // again" moments line up with this mark (and stall marks stop
             // after it), the backfill-contention hypothesis is confirmed.
@@ -889,9 +899,9 @@ actor BackfillBodyQueue {
             // crash between DB write and enqueue, etc.), and the next window.
             // Only when this returns zero rows is the queue truly idle.
             await repopulateOnDrain()
-            // cancelAllInFlight() during the read has already reset the counters.
-            guard !Task.isCancelled else { return }
         }
+        // cancelAllInFlight() during a wait above has already reset the counters.
+        guard !Task.isCancelled else { return }
         activeBatchCount -= 1
         let remaining = (folderActiveBatches[capKey] ?? 1) - 1
         if remaining <= 0 {
