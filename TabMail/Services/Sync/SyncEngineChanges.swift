@@ -546,8 +546,9 @@ extension SyncEngine {
         // The rows the read did get are applied and every bookmark that moved is
         // stored with them. The pass fails only when every folder it read failed
         // (a reader whose read is one call for the whole account fails them all
-        // alike); one folder's failure never holds back the others.
-        if let failure = failures.first, failures.count == readFolders { throw failure }
+        // alike); one folder's failure never holds back the others. Re-reads never
+        // fail here: a folder they did read answers `.notRun`, so it is not counted.
+        if request.scope != .rereads, let failure = failures.first, failures.count == readFolders { throw failure }
 
         outcome.hadChanges = wroteRows
         switch changeSet.account {

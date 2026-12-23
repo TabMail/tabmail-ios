@@ -757,6 +757,7 @@ extension IMAPProvider {
             return FolderChanges(folderId: folder.id, status: .notRun)
         }
         let selection = try await selectPlain(folder.path, server: server)
+        guard request.context.hasBudget() else { return FolderChanges(folderId: folder.id, status: .notRun) }
         let served = selection.uidValidity.value
         guard served != 0 else { throw IMAPChangeReadIncomplete(folder: folder.path, missing: "UIDVALIDITY") }
         let answer = try await rereadIds(ids, server: server, context: request.context)

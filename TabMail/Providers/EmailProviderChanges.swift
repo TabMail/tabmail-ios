@@ -421,8 +421,9 @@ struct FolderChanges: Sendable {
         self.cursor = cursor
     }
 
-    /// The messages this read asked the server about by id, or got every
-    /// kept-back field of: the same pass does not read them again. A partial
+    /// The messages this read asked the server about by id (or left for later because
+    /// its request share was used), or got every kept-back field of: the same pass does
+    /// not read them again. A partial
     /// record does not answer a noted message.
     var askedIds: Set<String> {
         Set(removals).union(rereadLater).union(records.filter(\.carriesKeptBackFields).map(\.messageId))

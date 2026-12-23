@@ -777,6 +777,43 @@ struct IMAPChangeReaderTests {
         }
     }
 
+    @Test("Recheck: a folder the server refuses to open fails alone; the next one is read")
+    func refusedFolderFailsAlone() async throws {
+        try await Self.withWorld(inbox: [1, 2, 3], archive: [10]) { w in
+            w.server.failNextCommand(containing: "SELECT")
+            let set = try await Self.read(w, scope: .rereads, recheck: [w.inboxId: ["3"], w.archiveId: ["10"]])
+            let read = set.folders.filter { !$0.records.isEmpty }
+            let failed = set.folders.filter { if case .failed = $0.status { true } else { false } }
+            #expect(failed.count == 1 && read.count == 1, "one folder fails, the other answers")
+            #expect(failed.first?.folderId != read.first?.folderId)
+            #expect(failed.first?.cursor == nil, "a failed re-read says nothing about the bookmark")
+        }
+    }
+
+    @Test("Recheck: read time that ends with the SELECT asks for no message, and nothing applies")
+    func rereadBudgetSpentAfterSelect() async throws {
+        try await Self.withWorld(inbox: [1, 2, 3]) { w in
+            let cursor = try await Self.baseline(w)
+            let before = w.server.recordedCommands().count
+            let server = w.server
+            let start = Date()
+            let context = ChangeContext(
+                deadline: start.addingTimeInterval(60),
+                clock: {
+                    server.recordedCommands().dropFirst(before).contains { $0.uppercased().contains("SELECT") }
+                        ? start.addingTimeInterval(120) : start
+                },
+                onProgress: { _ in })
+            let changes = try await Self.inbox(w, Self.read(
+                w, cursors: [w.inboxId: cursor], scope: .rereads, recheck: [w.inboxId: ["3"]], context: context))
+            guard case .notRun = changes.status else { Issue.record("expected notRun, got \(changes.status)"); return }
+            #expect(changes.records.isEmpty && changes.removals.isEmpty && changes.rereadLater.isEmpty)
+            let sent = server.recordedCommands().dropFirst(before)
+            #expect(sent.contains { $0.uppercased().contains("SELECT") }, "the folder was opened")
+            #expect(!sent.contains { $0.uppercased().contains("UID FETCH") }, "no message is asked for after the time ended")
+        }
+    }
+
     @Test("Recheck: re-reads leave the passes' folder order as it was")
     func rereadsKeepTheReadOrder() async throws {
         try await Self.withWorld(inbox: [1, 2, 3], archive: [1]) { w in

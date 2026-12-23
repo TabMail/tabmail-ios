@@ -1027,6 +1027,49 @@ struct ChangeApplyTests {
         }
     }
 
+    @Test("A folder whose re-reads always fail holds back no other folder: the others are read to the end, and the pass reports their rows")
+    func failingFolderHoldsBackNoOther() async throws {
+        try await Self.withWorld { w in
+            let group = SyncConfig.changeRereadGroupSize
+            let inboxIds = (0..<(group * 2 + 1)).map { String(format: "ok-%03d", $0) }
+            let archiveIds = (0..<(group + 1)).map { String(format: "refused-%03d", $0) }
+            try await list(w, inboxIds, in: w.inboxId)
+            try await list(w, archiveIds, in: w.archiveId)
+            let archiveId = w.archiveId
+            let asked = await Self.answerRereads(w, onGroup: { _, request in
+                var answer = Self.reread(request)
+                answer.folders = answer.folders.map {
+                    $0.folderId == archiveId && request.recheck[archiveId] != nil
+                        ? FolderChanges(folderId: archiveId, status: .failed(URLError(.noPermissionsToReadFile))) : $0
+                }
+                return answer
+            })
+            let outcome = try await w.outcome()
+            #expect(try w.state(w.inboxId).recheck.isEmpty, "the folder that answers is read to the end")
+            #expect(try w.state(w.archiveId).recheck == archiveIds, "the failing folder's messages stay noted")
+            #expect(outcome.succeeded && outcome.hadChanges, "the rows the re-reads wrote are reported")
+            let ids = asked().dropFirst().flatMap(\.ids)
+            #expect(Set(ids).count == ids.count, "no message is asked for twice")
+        }
+    }
+
+    @Test("A group that gets no usable answer ends the re-reads: no further group is sent, and every id stays noted")
+    func unusableGroupEndsTheRereads() async throws {
+        try await Self.withWorld { w in
+            let ids = (0..<(SyncConfig.changeRereadGroupSize + 1)).map { String(format: "later-%03d", $0) }
+            try await list(w, ids, in: w.inboxId)
+            let asked = await Self.answerRereads(w, onGroup: { _, request in
+                ChangeSet(account: .unchanged, folderList: nil, folders: request.folders.map {
+                    FolderChanges(folderId: $0.id, status: .notRun, rereadLater: request.recheck[$0.id] ?? [])
+                })
+            })
+            let outcome = try await w.outcome()
+            #expect(asked().count == 2, "the pass's own read and one group")
+            #expect(outcome.succeeded)
+            #expect(try w.state(w.inboxId).recheck.sorted() == ids)
+        }
+    }
+
     @Test("A cancelled re-read cancels the pass")
     func cancelledRereadCancels() async throws {
         try await Self.withWorld { w in
