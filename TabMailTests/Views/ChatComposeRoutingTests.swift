@@ -661,13 +661,8 @@ struct ChatComposeRoutingTests {
         screens.presented.flatMap { HostedAccessibility.labels(in: $0.view) }
     }
 
-    /// The open card's labels once its From row (one of the two accounts) is in the accessibility
-    /// tree, or nil when it never joins it. The row is SwiftUI inside the compose card's scroll view,
-    /// whose elements can stay out of the tree while drawn (#1124); the recipient field
-    /// `openedCard` waits for is UIKit and always there. A missing row is that known issue, so the
-    /// caller checks the account only on a card that shows it; the presenters' wiring of the bound
-    /// account is fenced in `ChatReplyFieldTests.recipientsWiring`, which runs every time.
-    private static func cardFromLabels(in screens: Screens) async throws -> [String]? {
+    /// The open card's labels once its From row (one of the two accounts) can be read.
+    private static func cardFromLabels(in screens: Screens) async throws -> [String] {
         var labels: [String] = []
         for _ in 0..<20 {
             labels = cardLabels(in: screens)
@@ -675,11 +670,8 @@ struct ChatComposeRoutingTests {
             try await Task.sleep(for: .milliseconds(100))
         }
         let accountCount = screens.navigationStore.accounts.count
-        withKnownIssue("The compose card's scroll view can leave its rows out of the accessibility tree (#1124)",
-                       isIntermittent: true) {
-            Issue.record("the card's From row is not in the accessibility tree (the screens hold \(accountCount) accounts): \(labels)")
-        }
-        return nil
+        Issue.record("the card's From row cannot be read (the screens hold \(accountCount) accounts): \(labels)")
+        return labels
     }
 
     // MARK: - 1. The chat over another screen opens its own card, addressed as asked
@@ -1114,8 +1106,7 @@ struct ChatComposeRoutingTests {
                     router.composePresentationDidEnd()
                     let card = try await Self.openedCard(in: screens, showing: ["to", "cc"])
                     #expect(Self.addresses(card["to"]) == ["alex@example.com", "david@example.com"], "the \(root.rawValue) screen's Reply All: \(card)")
-                    // The card's actual From is what its Send queues: its From row can stay out of
-                    // the accessibility tree (#1124), the queued email cannot.
+                    // The card's actual From is what its Send queues.
                     let sent = try await Self.sendCard(in: screens)
                     #expect(sent?.accountId == Self.account, "the card sends from the account the model was told: \(String(describing: sent?.accountId))")
                     let parentId = ThreadUtils.outgoingInReplyTo(parentRfc822MessageId: screens.email.rfc822MessageId)
@@ -1592,12 +1583,11 @@ struct ChatComposeRoutingTests {
                 let card = try await Self.openOwnCard(
                     ComposeOrigin(sessionKey: screens.threadKey, screen: screen, fromAccountId: Self.otherAccount), in: screens)
                 #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "control: the new email's card: \(card)")
-                if let labels = try await Self.cardFromLabels(in: screens) {
-                    let fromBound = labels.contains { $0.contains(Self.other) }
-                    let fromFirst = labels.contains { $0.contains(Self.me) }
-                    #expect(fromBound, "the card sends from the account bound when the turn started: \(labels)")
-                    #expect(!fromFirst, "never from the app's first account: \(labels)")
-                }
+                let labels = try await Self.cardFromLabels(in: screens)
+                let fromBound = labels.contains { $0.contains(Self.other) }
+                let fromFirst = labels.contains { $0.contains(Self.me) }
+                #expect(fromBound, "the card sends from the account bound when the turn started: \(labels)")
+                #expect(!fromFirst, "never from the app's first account: \(labels)")
             }
         }
     }
@@ -1630,12 +1620,11 @@ struct ChatComposeRoutingTests {
                     router.composePresentationDidEnd()
                     let card = try await Self.openedCard(in: screens)
                     #expect(Self.addresses(card["to"]) == [Backend.newEmailTo], "the chat's new email: \(card)")
-                    if let labels = try await Self.cardFromLabels(in: screens) {
-                        let fromOpener = labels.contains { $0.contains(Self.other) }
-                        let fromNewest = labels.contains { $0.contains(Self.me) }
-                        #expect(fromNewest, "the card sends from the newest email's account, what From shows: \(labels)")
-                        #expect(!fromOpener, "never from the opener's account: \(labels)")
-                    }
+                    let labels = try await Self.cardFromLabels(in: screens)
+                    let fromOpener = labels.contains { $0.contains(Self.other) }
+                    let fromNewest = labels.contains { $0.contains(Self.me) }
+                    #expect(fromNewest, "the card sends from the newest email's account, what From shows: \(labels)")
+                    #expect(!fromOpener, "never from the opener's account: \(labels)")
                 }
             }
         }
@@ -1668,12 +1657,11 @@ struct ChatComposeRoutingTests {
                 let bound = ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.otherAccount)
                 let card = try await Self.openOwnCard(bound, in: screens)
                 #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "control: the new email's card: \(card)")
-                if let labels = try await Self.cardFromLabels(in: screens) {
-                    let fromBound = labels.contains { $0.contains(Self.other) }
-                    let fromFirst = labels.contains { $0.contains(Self.me) }
-                    #expect(fromBound, "the inbox's new email opens from its bound account: \(labels)")
-                    #expect(!fromFirst, "never the app's first account: \(labels)")
-                }
+                let labels = try await Self.cardFromLabels(in: screens)
+                let fromBound = labels.contains { $0.contains(Self.other) }
+                let fromFirst = labels.contains { $0.contains(Self.me) }
+                #expect(fromBound, "the inbox's new email opens from its bound account: \(labels)")
+                #expect(!fromFirst, "never the app's first account: \(labels)")
             }
         }
     }
@@ -1806,12 +1794,11 @@ struct ChatComposeRoutingTests {
                     screens.route.chatShown = false
                     let card = try await Self.openedCard(in: screens)
                     #expect(Self.addresses(card["to"]) == [Backend.newEmailTo], "the email screen's new email: \(card)")
-                    if let labels = try await Self.cardFromLabels(in: screens) {
-                        let fromBound = labels.contains { $0.contains(Self.me) }
-                        let fromChat = labels.contains { $0.contains(Self.other) }
-                        #expect(fromBound, "the card sends from the account bound when the turn started: \(labels)")
-                        #expect(!fromChat, "never from the account of the chat that resumed it: \(labels)")
-                    }
+                    let labels = try await Self.cardFromLabels(in: screens)
+                    let fromBound = labels.contains { $0.contains(Self.me) }
+                    let fromChat = labels.contains { $0.contains(Self.other) }
+                    #expect(fromBound, "the card sends from the account bound when the turn started: \(labels)")
+                    #expect(!fromChat, "never from the account of the chat that resumed it: \(labels)")
                     #expect(router.composeQueueDepth == 0)
                 }
             }

@@ -1,3 +1,8 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amendment 2026-12-22 (tabmail-ios#1124): only one method changes, never the class.** The text below says the scroll view's class is swapped to `CaretAwareUIScrollView`. That replaced SwiftUI's own scroll view class, which builds the accessibility tree of the rows inside it, so VoiceOver found only Close, Edit, Send and Attachments in compose. `CaretAwareScroll.install(on:)` now makes a runtime subclass of the class the scroll view already has and replaces only `scrollRectToVisible`. Never swap a SwiftUI view to a class of ours that inherits from the plain UIKit class.
+
+Measured on iOS 27.2 with a 60-line body, against the old swap: the same position after each of 68 moves (typing across a wrap, Enter, a reply with a quote, Subject to body and back, a taller keyboard, paste). Leaving the scroll view untouched instead is NOT an option: the system scrolls only until the cursor touches the keyboard (3 pt) or the header (3 pt), where ours keeps about four lines (80 pt) of room. Pinned by `ComposeScrollContentTests` and `CaretAwareScrollInstallTests`.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Compose body — caret-aware scroll, NO input gating
 - Compose body uses `TextEditor` with `.scrollDisabled(true)` inside the parent SwiftUI `ScrollView`. UIKit propagates scroll-to-cursor via `scrollRectToVisible` on the enclosing UIScrollView, passing the **whole TextEditor frame** (often hundreds of pt) — so we swap the scroll view's class to `CaretAwareUIScrollView` (`ComposeView.swift`) which substitutes the caret rect, no-ops if already visible, and animates with a `UIViewPropertyAnimator`.
