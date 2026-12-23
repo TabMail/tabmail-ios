@@ -14,12 +14,13 @@ extension ForegroundStartEffectTests {
     /// What the app went through before its first start.
     enum BeforeTheStart: String, CaseIterable, Sendable {
         case openedByTheUser
+        case openedThenAPush
         case startedByIOSThenOpened
         case openedThenInTheBackground
         case neverSeenInFront
         case alreadyStartedOnce
 
-        var keepsConnections: Bool { self == .openedByTheUser }
+        var keepsConnections: Bool { self == .openedByTheUser || self == .openedThenAPush }
 
         /// Drives the app's own lifecycle handlers.
         @MainActor func happen() async {
@@ -27,6 +28,10 @@ extension ForegroundStartEffectTests {
             switch self {
             case .openedByTheUser:
                 app.appWillEnterForeground()
+            case .openedThenAPush:
+                app.appWillEnterForeground()
+                app.beginBackgroundWork("silent-push")
+                app.endBackgroundWork("silent-push")
             case .startedByIOSThenOpened:
                 app.beginBackgroundWork("silent-push")
                 app.endBackgroundWork("silent-push")
@@ -109,7 +114,7 @@ extension ForegroundStartEffectTests {
         }
     }
 
-    @Test("The first start after a launch by the user leaves live IDLE alone; a start after the background replaces it",
+    @Test("A push while the app is in front, and the first start after a launch by the user, leave live IDLE alone; a start after the background replaces it",
           arguments: [BeforeTheStart.openedByTheUser, .openedThenInTheBackground])
     func liveIdleAtTheFirstStart(_ before: BeforeTheStart) async throws {
         try await withWorld(realIdle: true) { world in
@@ -122,9 +127,17 @@ extension ForegroundStartEffectTests {
             let live = await eventually(seconds: 10) { server.idlingSessionCount() == 1 }
             try #require(live, "precondition: IDLE is live")
 
+            func idles() -> Int { server.recordedCommands().filter { $0.hasPrefix("IDLE") }.count }
+            // What a push does in an app that stayed in front.
+            await SyncScheduler.shared.dropConnectionsIfStale(runResumeRecovery: false)
+            await settle()
+            let afterPush = idles()
+            #expect(afterPush == 1, "the push left IDLE alone")
+            let droppedByPush = server.logoutFdLog().count
+            #expect(droppedByPush == 0, "the push dropped no connection")
+
             await SyncScheduler.shared.dropConnectionsIfStale(runResumeRecovery: true)
 
-            func idles() -> Int { server.recordedCommands().filter { $0.hasPrefix("IDLE") }.count }
             if before.keepsConnections {
                 await settle()
                 let count = idles()
@@ -134,5 +147,20 @@ extension ForegroundStartEffectTests {
                 #expect(replaced, "IDLE came back on a new connection")
             }
         }
+    }
+
+    /// The real start asks before anything else in its sync task. Its own run is not isolated enough
+    /// for a test (scans, queues, a five-second heal), so this reads its source.
+    @Test("The app's start checks the connections before its first reads")
+    func startChecksTheConnectionsFirst() throws {
+        let files = try DiagnosticPrintGateTests.appTargetSources()
+        let schedulerFile = files.first { $0.relativePath == "TabMail/Services/SyncScheduler.swift" }
+        let scheduler = try #require(schedulerFile).source
+        let lines = scheduler.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let taskIndex = lines.firstIndex { $0 == "let syncTask = Task { [self] in" }
+        let task = try #require(taskIndex, "the start's sync task is gone")
+        let first = lines[(task + 1)...].first { !$0.hasPrefix("//") && $0.contains("await ") }
+        #expect(first == "await dropConnectionsIfStale(runResumeRecovery: runResumeRecovery)",
+                "the start's sync task no longer checks the connections first")
     }
 }
