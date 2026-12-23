@@ -477,12 +477,20 @@ struct IMAPRetiredMovePutBackTests {
         func databaseDidRollback(_ db: Database) { sawHeaderWrite.withLock { $0 = false } }
     }
 
-    @Test("A refused move whose retirement could not commit is put back, and its hidden row released, by the replay")
+    /// Only the refused move is said (ios#2089): one that ends because its destination is gone is not.
+    @Test("A move that moved nothing and whose retirement could not commit is put back, and its hidden row released, by the replay",
+          arguments: [true, false])
     @MainActor
-    func refusedMoveIsPutBackByTheReplay() async throws {
-        try await W.withWorld("putback-refused-replay", capabilities: Self.caps,
+    func moveIsPutBackByTheReplay(refused: Bool) async throws {
+        var caps = Self.caps
+        if !refused { caps.removeAll { $0 == "MOVE" } }
+        try await W.withWorld("putback-replay-\(refused)", capabilities: caps,
                               archive: [50], local: ["Archive": [50]], tracked: []) { server in
-            server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+            if refused {
+                server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+            } else {
+                server.markMailboxDeleted("Archive", includeNonexistentCode: true)
+            }
         } _: { w in
             #expect(await !AccountManager.shared.hasPendingOperationSettlement,
                     "a previous test left a retained retirement on the shared AccountManager")
@@ -508,7 +516,7 @@ struct IMAPRetiredMovePutBackTests {
             w.pool.remove(transactionObserver: refuser)
 
             #expect(await AccountManager.shared.hasPendingOperationSettlement,
-                    "setup: the refused move's retirement was held for the replay")
+                    "setup: the move's retirement was held for the replay")
             let held = try w.heldTarget()
             #expect(held.count == 1 && held.first?.folderPath == "Archive", "setup: not put back before the replay")
             #expect(tap.snapshot.isEmpty, "setup: nothing released before the replay")
@@ -520,9 +528,10 @@ struct IMAPRetiredMovePutBackTests {
             #expect(back.count == 1 && back.first?.folderPath == "INBOX" && back.first?.observedUidValidity == W.epoch,
                     "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)" })")
             #expect(tap.snapshot == [seeded.id], "the replay releases the row the gesture hid")
-            #expect(RefusedMailChangeStore.shared.accounts == [RefusedMailChanges(id: w.accountId, changes: [
-                RefusedMailChange(action: "move", subject: "tracked move 88", emailCount: 1)])],
-                    "the inbox warns once that the move was refused, naming the email put back (ios#2089)")
+            let warned = refused ? [RefusedMailChanges(id: w.accountId, changes: [
+                RefusedMailChange(action: "move", subject: "tracked move 88", emailCount: 1)])] : []
+            #expect(RefusedMailChangeStore.shared.accounts == warned,
+                    "the inbox warns once that a move was refused, naming the email put back, and only then (ios#2089)")
         }
     }
 

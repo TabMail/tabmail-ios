@@ -92,8 +92,8 @@ struct MoveOutcome: Sendable {
     /// a whole-outcome flag, set only by the arms that know NO member was
     /// copied; an outcome that moved some members leaves it false.
     let copiedNothing: Bool
-    /// The server refused the move for good (`copiedNothing` alone can also mean that a mailbox is
-    /// gone): the user is told (`RefusedMailChangeStore`, ios#2089).
+    /// The server refused the move for good (`copiedNothing` alone can also mean that a `LIST`
+    /// found a mailbox gone): the user is told (`RefusedMailChangeStore`, ios#2089).
     let refusedByServer: Bool
 
     init(
