@@ -19,10 +19,11 @@ import SwiftUI
 /// failed with "Couldn't undo" (issue #76). A slow persist now shortens the
 /// VISIBLE window instead — and can shorten it to nothing.
 ///
-/// Uses `TimelineView(.animation)` so phase rendering is driven by wall-clock
+/// Uses a `TimelineView` so phase rendering is driven by wall-clock
 /// time — no lifecycle state machine, no ScenePhase reconciliation, and
 /// backgrounding "just works" (on foreground the view recomputes from the
-/// latest `Date()`).
+/// latest `Date()`). Under Reduce Motion the bar steps once a second instead of
+/// draining every frame.
 struct PendingSendToast: View {
     let pending: PendingSendService.Pending
     let onUndo: () -> Void
@@ -31,21 +32,30 @@ struct PendingSendToast: View {
     /// The close (×) button's accessibility identifier.
     static let closeId = "pendingSendToastClose"
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        TimelineView(.animation) { context in
-            switch PendingSendToastPhase.resolve(
-                at: context.date,
-                presentedAt: pending.presentedAt,
-                undoDeadline: pending.undoDeadline
-            ) {
-            case .undoable(let progress):
-                // `progress` = fraction of the undo window left. Starts at 1
-                // (bar full) and drains to 0 (bar empty) — a visual cue that
-                // the window is closing.
-                phase1(progress: progress)
-            case .queuedAcknowledgement:
-                phase2
-            }
+        if reduceMotion {
+            TimelineView(ChatUndoSendSchedule(deadline: pending.undoDeadline, animatesFill: false)) { face(at: $0.date) }
+        } else {
+            TimelineView(.animation) { face(at: $0.date) }
+        }
+    }
+
+    @ViewBuilder
+    private func face(at instant: Date) -> some View {
+        switch PendingSendToastPhase.resolve(
+            at: instant,
+            presentedAt: pending.presentedAt,
+            undoDeadline: pending.undoDeadline
+        ) {
+        case .undoable(let progress):
+            // `progress` = fraction of the undo window left. Starts at 1
+            // (bar full) and drains to 0 (bar empty) — a visual cue that
+            // the window is closing.
+            phase1(progress: progress)
+        case .queuedAcknowledgement:
+            phase2
         }
     }
 
@@ -136,6 +146,7 @@ enum ToastPlacementConfig {
 /// ignore the bottom safe area.
 struct PendingSendToastPresenter: ViewModifier {
     private var service: PendingSendService { PendingSendService.shared }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
@@ -145,7 +156,7 @@ struct PendingSendToastPresenter: ViewModifier {
                     onUndo: { service.undoAndReopen() },
                     onDismiss: { service.dismiss() }
                 )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 .padding(.bottom, ToastPlacementConfig.bottomPadding)
                 .ignoresSafeArea(.container, edges: .bottom)
             }
