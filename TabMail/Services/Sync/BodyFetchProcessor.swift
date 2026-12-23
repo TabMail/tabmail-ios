@@ -418,7 +418,7 @@ enum BodyFetchProcessor {
             ))
         } catch {
             let desc = "\(error)"
-            if desc.contains("PayloadTooLargeError") {
+            if error is ProviderStructureUnreadable || desc.contains("PayloadTooLargeError") {
                 // Data-integrity rule 1 ("NEVER mark unfetched content as fetched"):
                 // a PayloadTooLargeError is NOT an empty body — the message overflowed
                 // the fixed per-binary NIO buffer, so it is honestly INCOMPLETE, not

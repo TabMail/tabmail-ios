@@ -835,7 +835,8 @@ actor BackfillBodyQueue {
 
                 } catch {
                     let desc = "\(error)"
-                    if desc.contains("PayloadTooLargeError") {
+                    // A structure read in no form (#1008) is handled the same way.
+                    if error is ProviderStructureUnreadable || desc.contains("PayloadTooLargeError") {
                         // Defer a genuinely single oversized item WITHOUT marking it
                         // empty; a multi-item batch isolates its members so a later
                         // dispatch slices each one singly. Keys on THIS batch's actual

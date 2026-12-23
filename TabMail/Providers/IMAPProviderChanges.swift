@@ -199,12 +199,16 @@ extension IMAPProvider {
 
         var sessionOpened = false
         var next = 0
+        // How often the parser refused the records of the folder at `next` (#1008).
+        var refusedAnswers = 0
         var budgetSpent = false
         // A connection the server closed during one folder's read fails that
         // folder only: the pass goes on with the folders after it on a fresh
         // session. Each new session follows a folder that has been read and
         // failed, so a pass opens at most one session per folder, and the read
-        // budget bounds them all. A read that timed out ends the pass instead:
+        // budget bounds them all. A folder whose records the parser refused is
+        // read again on the new session, asking for less in them, at most once per
+        // smaller form (`headerReadForms`). A read that timed out ends the pass instead:
         // the reader has closed its side, but a server that stopped answering
         // still counts that session until it notices, so a new login could hold
         // two sessions to the account. The folders not yet read wait for the next
@@ -231,8 +235,9 @@ extension IMAPProvider {
                         // so a slow NOOP above never leaves the slice with no folder
                         // read (#1110); the folders after it start within the read's
                         // own deadline.
-                        let firstFolder = results.isEmpty ? request.forFirstFolder() : nil
-                        let folderRequest = firstFolder ?? request
+                        let firstFolder = next == 0 ? request.forFirstFolder() : nil
+                        var folderRequest = firstFolder ?? request
+                        folderRequest.context.refusedAnswers = refusedAnswers
                         guard folderRequest.context.hasBudget() else { budgetSpent = true; return }
                         let folder = work[next]
                         if request.scope != .otherFolders {
@@ -246,19 +251,29 @@ extension IMAPProvider {
                             // first: one that comes back not run was cut by the
                             // slice's time, not left unreached (#1358).
                             if request.scope == .otherFolders, case .notRun = read.status { read.readCut = true }
-                            results[folder.id] = read
+                            // A smaller form the read's time left no room for says
+                            // nothing new: the failure recorded before it stands.
+                            if case .notRun = read.status, refusedAnswers > 0 {} else { results[folder.id] = read }
                             if folder.role == .inbox { changeInboxTimeouts = 0 }
                         } catch {
                             // The folder's read failed, whatever the cause: it keeps its
                             // failure time, so a folder whose SELECT or FETCH always
                             // fails or ends the session lapses to the listing
                             // (`.failingTooLong`) instead of wedging.
+                            // Recorded before a smaller form is asked for (#1008), whose
+                            // result replaces it: if none is read, the folder has failed.
                             results[folder.id] = Self.failedFolder(folder, error: error, now: context.clock())
+                            if error is ProviderStructureUnreadable, refusedAnswers + 1 < Self.headerReadForms.count {
+                                refusedAnswers += 1
+                                closedByServer = true
+                                throw error
+                            }
                             if Self.changeConnectionLost(after: error) {
                                 // The session is gone (`withChangeConnection` drops it).
                                 // Closed by the server: the folders after this one are
                                 // read on a new session. Timed out: the pass ends.
                                 next += 1
+                                refusedAnswers = 0
                                 closedByServer = !(error is TimeoutError)
                                 if error is TimeoutError {
                                     timedOut = folder.id
@@ -268,6 +283,7 @@ extension IMAPProvider {
                             }
                         }
                         next += 1
+                        refusedAnswers = 0
                     }
                 }
             } catch {
@@ -782,13 +798,13 @@ extension IMAPProvider {
     /// A `\Deleted` message is left out (never inserted); a record that cannot
     /// be mapped is read later.
     private func fullRecords(
-        _ uids: [UInt32], server: IMAPServer, requestTimeout: TimeInterval
+        _ uids: [UInt32], form: FetchMessageInfoOptions, server: IMAPServer, requestTimeout: TimeInterval
     ) async throws -> (records: [ChangeRecord], returned: Set<UInt32>, deleted: Set<UInt32>, unreadable: [String]) {
         var set = UIDSet()
         for uid in uids { set.insert(UID(uid)) }
         let requested = set
         let infos = try await withTimeout(seconds: requestTimeout) {
-            try await server.fetchMessageInfosBulk(using: requested)
+            try await self.messageInfos(requested, form: form, server: server)
         }
         var records: [ChangeRecord] = []
         var returned = Set<UInt32>()
@@ -820,7 +836,8 @@ extension IMAPProvider {
         _ ids: [UInt32], server: IMAPServer, context: ChangeContext,
         requestTimeout: TimeInterval = SyncConfig.changeReadRequestTimeoutSeconds
     ) async throws -> (records: [ChangeRecord], removals: [String], unreadable: [String]) {
-        let fetched = try await fullRecords(ids, server: server, requestTimeout: requestTimeout)
+        let fetched = try await fullRecords(
+            ids, form: Self.headerReadForms[context.refusedAnswers], server: server, requestTimeout: requestTimeout)
         var removals = fetched.deleted.sorted().map(String.init)
         var unreadable = fetched.unreadable
         let missing = ids.filter { !fetched.returned.contains($0) }

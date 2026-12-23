@@ -1233,6 +1233,26 @@ struct ProviderFolderNotListable: Error, CustomStringConvertible {
     var description: String { "Listing: the server refused to open a folder" }
 }
 
+/// The client could not take the answer to a read of message headers or
+/// structures (#1008). Asking again with less in the answer can succeed; asking
+/// the same again cannot. The next read uses a new connection.
+struct ProviderStructureUnreadable: Error, CustomStringConvertible {
+    let underlying: any Error
+    /// Content-free: the refused answer can hold message text, so only the kind
+    /// of the failure is named. The kind keeps the two words the connection and
+    /// size checks look for.
+    var description: String {
+        "Structure unreadable: " + ("\(underlying)".contains("PayloadTooLargeError") ? "PayloadTooLargeError" : "IMAPDecoderError")
+    }
+
+    /// Whether `error` is the parser refusing an answer, not a lost connection,
+    /// a refusal by the server or a timeout.
+    static func refusedByParser(_ error: any Error) -> Bool {
+        let text = "\(error)"
+        return text.contains("PayloadTooLargeError") || text.contains("IMAPDecoderError")
+    }
+}
+
 /// A folder listing that proved nothing about the folder's contents (#755):
 /// the server said the folder is empty and did not confirm it (on IMAP, the
 /// `UID SEARCH ALL` that must confirm a SELECT's `EXISTS 0` found messages,

@@ -129,6 +129,9 @@ struct ChangeContext: Sendable {
     /// The reader calls this with the number of messages it is about to fetch,
     /// so the engine can show "downloading N".
     let onProgress: @Sendable (Int) -> Void
+    /// How often this read already got an answer about the folder's messages that
+    /// the client could not take: the reader asks for less in them (#1008).
+    var refusedAnswers = 0
 
     init(deadline: Date = .distantFuture, clock: @escaping @Sendable () -> Date = { Date() },
          firstFolderDeadline: Date? = nil, onProgress: @escaping @Sendable (Int) -> Void) {
@@ -160,7 +163,7 @@ struct ChangeRequest: Sendable {
     /// not; a per-folder reader on a `.all` pass), and the apply takes such a
     /// record whatever the folder's held range.
     let recheck: [String: [String]]
-    let context: ChangeContext
+    var context: ChangeContext
     /// Which messages a folder holds: ids and the two flags, never content
     /// (ADR-004). A reader whose records may lack the header fields uses it to
     /// fetch headers only for messages the folder does not hold. Nil in a test
