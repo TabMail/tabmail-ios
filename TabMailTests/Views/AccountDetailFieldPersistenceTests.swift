@@ -790,9 +790,13 @@ struct AccountDetailFieldPersistenceTests {
         }
         #expect(stored == "new@example.com")
         #expect(store.accounts.map(\.emailAddress) == ["new@example.com"], "every screen has the same address")
-        // A refresh finds the stored value, so the edit is no longer held over it.
+        // A refresh finds the stored value, so the edit is no longer held over it. The store learns of
+        // the commit a moment after the row is readable, so this waits for it.
         let fresh = try await environment.pool.read { db in try Account.fetchAll(db) }
-        _ = persistence.applyingOverlay(to: fresh)
+        for _ in 0..<50 where persistence.hasOutstandingValues {
+            _ = persistence.applyingOverlay(to: fresh)
+            if persistence.hasOutstandingValues { try await Task.sleep(for: .milliseconds(100)) }
+        }
         #expect(!persistence.hasOutstandingValues)
     }
 }
