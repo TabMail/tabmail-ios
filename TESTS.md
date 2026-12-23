@@ -762,12 +762,16 @@ bridged `NSError` code on the thrown error never sees the HTTP status.
 subscription that is active, trialing, past due, cancelled but not yet ended, unpaid, incomplete,
 paused, or has no status counts as live, and `PlanPickerView.webManagedNote(for:)` then returns the
 one plain sentence that replaces the purchase options. An ended or never-completed web subscription,
-an Apple subscription, a signup trial (running or ended), no subscription, and an account not yet
-loaded all leave the plans on sale. A status the app does not know counts as live.
-`viewHidesEveryPurchaseOptionBehindTheGate` reads the view's source (a hosted `PlanPickerView`
-fetches its own account) and pins the two gates: the billing toggle, plan cards, footnotes and Apple
-disclosure sit in the `else` of the sentence, Restore Purchases sits inside its own gate, and Cancel /
-Manage Subscription sits outside both.
+an Apple subscription, a signup trial (running or ended) and no subscription all leave the plans on
+sale. A status the app does not know counts as live.
+`viewHidesEveryPurchaseOptionBehindTheGate` reads the view's source and pins the account check the app
+runs and the two gates: the billing toggle, plan cards, footnotes and Apple disclosure sit in the last
+`else`, after the sentence and the account check, Restore Purchases sits inside its own gate, and
+Cancel / Manage Subscription sits outside both.
+`PlanPickerFirstLookTests` hosts the page with an account check the test holds, answers or fails: while
+it runs the page shows neither the plans nor the sentence; an answer or a failure ends the wait at
+once; a check with no answer ends it at `AccountPlanConfig.planPickerCheckLimit`, at most 2 seconds;
+a later answer still brings the sentence.
 
 ## Draft placeholders and the Drafts sync window
 

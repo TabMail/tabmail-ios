@@ -147,6 +147,10 @@ struct WebSubscriptionGateTests {
             #expect(count(needle) == 1, "\(needle)")
         }
         #expect(count("webManagedNote(for: ") == 2, "the two gates are the only call sites in the view")
+        // The hosted cases give the page their own check; the app gives none, so it runs this one.
+        #expect(count("checkAccount: @escaping @MainActor () async throws -> AccountInfo = { try await BackendClient().fetchAccountInfo() }") == 1,
+                "the app's own check reads the account from the server")
+        #expect(count("accountInfo = try await checkAccount()") == 1, "and the page keeps what it answers")
 
         let gate = try #require(text.range(of: purchaseGate))
         let gateBlock = try #require(Self.block(in: text, from: gate.lowerBound))
@@ -291,6 +295,7 @@ struct PlanPickerFirstLookTests {
 
     @Test("A check that does not answer holds the plans back only to its limit; a late answer still brings the sentence")
     func theLimitShowsThePlans() async throws {
+        #expect(AccountPlanConfig.planPickerCheckLimit <= .seconds(2), "a buyer never waits long for a slow server")
         let info = try Self.webSubscriber()
         try await withPicker { check, view in
             let seen = try await Self.states(in: view, until: .plans, limit: AccountPlanConfig.planPickerCheckLimit + .seconds(3))
