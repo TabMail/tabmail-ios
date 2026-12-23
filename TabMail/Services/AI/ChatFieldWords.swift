@@ -17,10 +17,11 @@ import SwiftUI
 /// never hold two drafts. Never synced, never sent, never indexed, never logged.
 ///
 /// A chat's stored words are read into its fill once in this run (`load`), and only while nothing
-/// changed it: a change made first is the user's newer intention (typed, emptied, sent, dictating),
-/// and is what is kept. A read that fails changes nothing, so the stored words stay for the next
-/// read. Every change lands in memory at once and is written behind it, in order, the newest words
-/// of a key winning, so Back and an immediate reopen never race the write.
+/// changed it: a change made first is the user's newer intention (typed, emptied, sent, said),
+/// and is what is kept. A dictation with no words yet is no change: it adds to the words read. A
+/// read that fails changes nothing, so the stored words stay for the next read. Every change lands
+/// in memory at once and is written behind it, in order, the newest words of a key winning, so Back
+/// and an immediate reopen never race the write.
 ///
 /// A field send's own transitions (its confirmation card, the agent's answer, its compose card
 /// opening and its reply going out) are applied here by the request, on the key captured when it was
@@ -104,6 +105,8 @@ final class ChatFieldWords {
     @ObservationIgnored private var removedAccounts: Set<String> = []
     /// The write in progress, if any; it writes until `unwritten` is empty.
     @ObservationIgnored private var writer: Task<Void, Never>?
+    /// A save point came while a write ran: if that write fails, the writer writes once more.
+    @ObservationIgnored private var savePointWhileWriting = false
 
     init(storage: Storage = .database { AppDatabase.dbPool }) {
         self.storage = storage
@@ -124,8 +127,10 @@ final class ChatFieldWords {
         fills[key] ?? ChatFieldFill()
     }
 
-    /// The only way a chat's words change (`ChatFieldFill.apply`), from any pill on it. What is
-    /// not sent (`ChatFieldFill.unsent`) is kept whenever it changes; "" keeps nothing.
+    /// The only way a chat's words change (`ChatFieldFill.apply`), from any pill on it. The
+    /// words are kept whenever they change; "" keeps nothing. A field send's stay kept until its
+    /// email goes out: the send writes the email first and leaves no chat turn, so if the app ends
+    /// before then, the words are back in the field.
     func apply(_ change: ChatFieldFill.Change, to key: String) {
         // A removed account's chat, or an ended demo's, keeps nothing.
         let admission = DemoModeStore.shared.chatAdmission
@@ -135,10 +140,24 @@ final class ChatFieldWords {
         after.apply(change)
         guard after != before else { return }
         fills[key] = after
-        changed.insert(key)
-        guard after.unsent != before.unsent else { return }
-        unwritten[key] = Write(words: after.unsent, admission: admission)
+        // A dictation that only started has said nothing newer than the stored words.
+        if case .startHearing = change {} else { changed.insert(key) }
+        guard after.words != before.words else { return }
+        unwritten[key] = Write(words: after.words, admission: admission)
         startWriter()
+    }
+
+    /// Takes the words of the chat `key`'s open field send out of what is kept (`keep` false, as its
+    /// card is about to queue the email), or keeps them again (the email could not be queued). The
+    /// field itself does not change. Words the user wrote since the send are theirs and stay kept.
+    /// Returns once written; a write that failed waits for the next save point.
+    func keepSentWords(_ keep: Bool, in key: String) async {
+        let fill = fill(for: key)
+        let admission = DemoModeStore.shared.chatAdmission
+        guard fill.holdsSentWords, !isGone(key, admission: admission) else { return }
+        unwritten[key] = Write(words: keep ? fill.words : "", admission: admission)
+        startWriter()
+        await written()
     }
 
     /// A save point: writes what a failed write left unsaved in memory. The next change is one
@@ -151,7 +170,8 @@ final class ChatFieldWords {
     /// Starts the one writer, unless it runs or nothing waits. The writer takes each key's
     /// newest words at the moment it builds its batch.
     private func startWriter() {
-        guard writer == nil, !unwritten.isEmpty else { return }
+        guard writer == nil else { savePointWhileWriting = true; return }
+        guard !unwritten.isEmpty else { return }
         writer = Task { await writeUnwritten() }
     }
 
@@ -194,8 +214,8 @@ final class ChatFieldWords {
         guard !changed.contains(key) else { return }
         read.insert(key)
         guard let stored, !stored.isEmpty else { return }
-        var fill = ChatFieldFill()
-        fill.apply(.put(stored))
+        var fill = self.fill(for: key)
+        fill.apply(.restored(stored))
         fills[key] = fill
     }
 
@@ -245,6 +265,7 @@ final class ChatFieldWords {
         while !unwritten.isEmpty {
             let batch = unwritten
             unwritten = [:]
+            savePointWhileWriting = false
             do {
                 try await storage.write(batch)
             } catch {
@@ -256,7 +277,7 @@ final class ChatFieldWords {
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[ChatFieldWords] write failed: \(type(of: error))")
                 }
-                break
+                guard savePointWhileWriting else { break }
             }
         }
         writer = nil

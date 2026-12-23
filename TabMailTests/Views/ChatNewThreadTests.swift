@@ -611,6 +611,7 @@ struct ChatNewThreadTests {
     @Test("Back saves before it leaves, the background saves, and the open draft is kept from eviction")
     func screenWiring() throws {
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
+        #expect(Self.count("private func fieldMessageWritten() async { // A stopped send that finishes late: the message up now, if any, is a newer send's. guard !Task.isCancelled, fieldMessage != nil else { return }", in: view) == 1)
         #expect(Self.count(".navigationBarBackButtonHidden(true)", in: view) == 1)
         #expect(Self.count(".background(ChatBackSwipeGate { [model] in !model.savesBeforeLeaving })", in: view) == 1,
                 "the system's back swipes go back only with nothing to save (ios#1891)")

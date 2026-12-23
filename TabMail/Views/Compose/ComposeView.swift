@@ -1401,6 +1401,8 @@ struct ComposeView: View {
     /// upstream. Non-agent compose entry points leave this `nil` and the
     /// calls below become no-ops.
     var onAgentOutcome: (@MainActor (ComposeOutcome) -> Void)? = nil
+    /// The chat whose field asked for this card (`ComposeOutcomeState.fieldWordsKey`); nil: none.
+    var fieldWordsKey: String?
 
     /// Custom init purely to log struct construction (diagnostic for the
     /// black-screen-on-second-edit bug — distinguishes "SwiftUI reconstructed the
@@ -2239,7 +2241,7 @@ struct ComposeView: View {
         lifecycleTracker.markDisappearedNormally()
         AgentToolRouter.shared.composePresentationDidEnd()
         // Default outcome for agent-initiated compose. No-op if
-        // `.sent` or `.failed(...)` already fired inside `send()` —
+        // `.sent` already fired inside `send()` —
         // `ComposeOutcomeState.tryResolve` guards against re-entry.
         onAgentOutcome?(.cancelled)
     }
@@ -4161,6 +4163,10 @@ struct ComposeView: View {
             return
         }
 
+        // The field's kept words go before the email is queued: if the app ends in between, the email
+        // is in the draft saved above, and the words never come back to be sent a second time.
+        if let fieldWordsKey { await ChatFieldWords.shared.keepSentWords(false, in: fieldWordsKey) }
+
         // Queue to outbox (persists to GRDB + disk, then drains async).
         // If persistence fails, show error — do NOT dismiss or the message is lost.
         let queued: (outboxId: String, holdUntil: Date?)
@@ -4198,10 +4204,9 @@ struct ComposeView: View {
             // dismiss on failure — Outbox Reliability Rule 1).
             isSending = false
             sendError = "Failed to save message to outbox: \(error.localizedDescription)"
-            // Report to the agent tool (if any) before returning so the LLM
-            // sees the structured failure instead of the eventual `.cancelled`
-            // that `.onDisappear` would fire when the user eventually closes.
-            onAgentOutcome?(.failed("queueSend: \(error.localizedDescription)"))
+            // Not the card's outcome: it is still open, and what the user does next is
+            // (Send again, Discard, Save or close). The words are kept again until then.
+            if let fieldWordsKey { await ChatFieldWords.shared.keepSentWords(true, in: fieldWordsKey) }
             return
         }
         // Present the Gmail-style undo-send toast. Shown at RootView scope, so

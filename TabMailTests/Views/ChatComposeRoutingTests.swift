@@ -946,11 +946,73 @@ struct ChatComposeRoutingTests {
                         "one compose, which failed, and no turn for the agent: \(backend.bodies.map { $0.suffix(200) })")
                 #expect(router.composeQueueDepth == 0 && screens.presented.isEmpty, "no card opens without the words written")
                 let fill = ChatFieldWords.shared.fill(for: ChatFieldWords.key(for: screens.email))
-                #expect(fill.words == words && fill.unsent == words, "the words are the user's again: \(fill)")
+                #expect(fill.words == words && !fill.holdsSentWords, "the words are the user's again: \(fill)")
                 let texts = ChatFieldWordsRuntimeTests.fieldTexts(screens.view)
                 #expect(texts.contains(words), "they stay in the field: \(texts)")
                 #expect(!HostedAccessibility.identifiers(in: screens.view).contains("chatClose"),
                         "no sheet opens: \(HostedAccessibility.identifiers(in: screens.view))")
+            }
+        }
+    }
+
+    /// Sent words must never come back to be sent twice, whenever the app ends: the kept words are
+    /// gone before the email is in the Outbox, in every order of commits a restart can see. A trigger
+    /// reads them inside the transaction that queues the email.
+    @Test("The kept words are gone before the card's email is in the Outbox; a Send that could not be queued keeps them, and sending again takes them for good",
+          arguments: [false, true])
+    func keptWordsAreGoneBeforeTheEmailIsQueued(firstSendFails: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let backend = Backend()
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "kept-until-queued-\(firstSendFails)") { screens in
+                let router = AgentToolRouter.shared
+                let words = "Tell them Friday works"
+                let key = ChatFieldWords.key(for: screens.email)
+                func kept() async throws -> [String] {
+                    try await AppDatabase.rawPool.read { try String.fetchAll($0, sql: "SELECT words FROM chatFieldWords WHERE sessionId = ?", arguments: [key]) }
+                }
+                try await AppDatabase.rawPool.write { db in
+                    try db.execute(sql: """
+                        CREATE TABLE keptAtQueue (words INTEGER NOT NULL);
+                        CREATE TRIGGER noteKeptWords AFTER INSERT ON outboxMessage BEGIN
+                            INSERT INTO keptAtQueue SELECT COUNT(*) FROM chatFieldWords;
+                        END;
+                        """)
+                    if firstSendFails {
+                        try db.execute(sql: """
+                            CREATE TRIGGER refuseQueue BEFORE INSERT ON outboxMessage BEGIN
+                                SELECT RAISE(ABORT, 'no room');
+                            END;
+                            """)
+                    }
+                }
+                _ = try await Self.askHeld(in: screens, backend: backend)
+                router.composePresentationDidEnd()
+                _ = try await Self.openedCard(in: screens)
+                await ChatFieldWords.shared.written()
+                #expect(try await kept() == [words], "control: the words are kept while the card is open")
+
+                if firstSendFails {
+                    try await Self.tapCardSend(in: screens)
+                    try await Self.waitUntil { screens.presented.last is UIAlertController }
+                    let alert = try #require(screens.presented.last as? UIAlertController, "control: the card says the Send failed")
+                    #expect(alert.message?.contains("Failed to save message to outbox") == true, "control: \(String(describing: alert.message))")
+                    #expect(try await kept() == [words], "nothing went out: the words are kept")
+                    let fill = ChatFieldWords.shared.fill(for: key)
+                    #expect(fill.words == words && fill.composing, "the card is still the send's: \(fill)")
+                    #expect(ActiveAgentTracker.shared.anyWorking, "and the field's send is still open")
+                    try await Self.pressOK(on: alert)
+                    try await Self.waitUntil { !(screens.presented.last is UIAlertController) }
+                    try await AppDatabase.rawPool.write { try $0.execute(sql: "DROP TRIGGER refuseQueue") }
+                }
+
+                #expect(try await Self.sendCard(in: screens) != nil, "control: the email is queued")
+                let atQueue = try await AppDatabase.rawPool.read { try Int.fetchAll($0, sql: "SELECT words FROM keptAtQueue") }
+                #expect(atQueue == [0], "no words were kept as the email was queued: \(atQueue)")
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                await ChatFieldWords.shared.written()
+                #expect(ChatFieldWords.shared.fill(for: key).words.isEmpty, "the field is empty")
+                #expect(try await kept().isEmpty, "and nothing is kept for the next launch")
             }
         }
     }
@@ -974,7 +1036,8 @@ struct ChatComposeRoutingTests {
                         "control: the field's Send takes a tap: \(HostedAccessibility.identifiers(in: screens.view))")
                 let key = ChatFieldWords.key(for: screens.email)
                 try await Self.waitUntil {
-                    !ActiveAgentTracker.shared.anyWorking && ChatFieldWords.shared.fill(for: key).unsent == words
+                    let fill = ChatFieldWords.shared.fill(for: key)
+                    return !ActiveAgentTracker.shared.anyWorking && fill.words == words && !fill.holdsSentWords
                 }
                 // Bounded: anything the refusal should have stopped has half a second more to show.
                 try await Task.sleep(for: .milliseconds(500))
@@ -982,7 +1045,7 @@ struct ChatComposeRoutingTests {
                         "no compose and no turn for the agent: \(backend.bodies.map { $0.suffix(200) })")
                 #expect(router.composeQueueDepth == 0 && screens.presented.isEmpty, "no card opens")
                 let fill = ChatFieldWords.shared.fill(for: key)
-                #expect(fill.words == words && fill.unsent == words, "the words are the user's again: \(fill)")
+                #expect(fill.words == words && !fill.holdsSentWords, "the words are the user's again: \(fill)")
                 let texts = ChatFieldWordsRuntimeTests.fieldTexts(screens.view)
                 #expect(texts.contains(words), "they stay in the field: \(texts)")
             }
@@ -1131,6 +1194,20 @@ struct ChatComposeRoutingTests {
     /// when none is queued within ten seconds.
     private static func sendCard(in screens: Screens) async throws -> OutboxMessage? {
         let before = try await AppDatabase.rawPool.read { try OutboxMessage.fetchAll($0).map(\.id) }
+        try await tapCardSend(in: screens)
+        for _ in 0..<100 {
+            let queued = try await AppDatabase.rawPool.read { db in
+                try OutboxMessage.order(Column("createdAt")).fetchAll(db).last { !before.contains($0.id) }
+            }
+            if let queued { return queued }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        Issue.record("the card's Send queued no email")
+        return nil
+    }
+
+    /// Taps Send on the open card once Send is enabled.
+    private static func tapCardSend(in screens: Screens) async throws {
         func sendEnabled() -> Bool {
             screens.presented.contains { controller in
                 HostedAccessibility.elements(under: controller.view).contains {
@@ -1142,15 +1219,21 @@ struct ChatComposeRoutingTests {
         for _ in 0..<80 where !sendEnabled() { try await Task.sleep(for: .milliseconds(100)) }
         let card = try #require(screens.presented.last, "control: the card is open")
         #expect(HostedAccessibility.activate(ComposeView.sendButtonId, in: card.view), "control: Send was tapped")
-        for _ in 0..<100 {
-            let queued = try await AppDatabase.rawPool.read { db in
-                try OutboxMessage.order(Column("createdAt")).fetchAll(db).last { !before.contains($0.id) }
+    }
+
+    /// Presses the alert's OK, as a tap on it does: it closes, and its action runs.
+    private static func pressOK(on alert: UIAlertController) async throws {
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let action = try #require(alert.actions.first { $0.title == "OK" }, "the alert has OK")
+        try #require(action.responds(to: NSSelectorFromString("handler")), "UIAlertAction exposes its handler")
+        let block = try #require(action.value(forKey: "handler") as AnyObject?, "OK has a handler")
+        let handler = unsafeBitCast(block, to: Handler.self)
+        await withCheckedContinuation { (pressed: CheckedContinuation<Void, Never>) in
+            alert.dismiss(animated: false) {
+                handler(action)
+                pressed.resume()
             }
-            if let queued { return queued }
-            try await Task.sleep(for: .milliseconds(100))
         }
-        Issue.record("the card's Send queued no email")
-        return nil
     }
 
     @Test("A reply asked in the chat's open sheet over the inbox names the chat view, and its card opens there")

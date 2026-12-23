@@ -104,6 +104,8 @@ struct DynamicIslandChat: View {
     @Environment(\.hasTabMailSession) var hasTabMailSession
     /// Reply field: a Send's email is being written, its words up as the user's bubble in the chat.
     @State var fieldSending = false
+    /// Counts this pill's field sends: a stopped send that finishes late ends only itself.
+    @State private var fieldSendCount = 0
     /// The input's words and the reply field's state. `ChatFieldFill.apply` is the only way the words
     /// change; no AI text is ever written into them (`ChatFieldFill`). A pill about an email changes
     /// its chat's one fill, which every pill on the chat shares (`ChatFieldWords`, ADR-IOS-117); the
@@ -1144,6 +1146,7 @@ struct DynamicIslandChat: View {
                     .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
                     .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("chatStop")
         } else if spinnerPlace == .send {
             DictationSpinner(isRetrying: dictation.isRetrying)
                 .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
@@ -1930,6 +1933,8 @@ struct DynamicIslandChat: View {
         // The closed field writes the user's email: not an answer in the panel, so its end starts
         // no dictation, even with the panel opened meanwhile.
         turnEndStartsNothing = true
+        fieldSendCount += 1
+        let thisSend = fieldSendCount
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
@@ -1943,7 +1948,8 @@ struct DynamicIslandChat: View {
         activeChatTask = Task {
             let written = await compose(invocation)
             if Task.isCancelled {
-                ended(nil)
+                // A newer send holds the field's words by now: they are not this one's to give back.
+                if fieldSendCount == thisSend { ended(nil) }
                 return
             }
             ended(written)
