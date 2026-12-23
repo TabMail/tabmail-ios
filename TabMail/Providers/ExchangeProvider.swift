@@ -1719,25 +1719,23 @@ actor ExchangeProvider: EmailProvider {
         return built
     }
 
-    /// Debug log of a failed Graph request, naming Graph's error code and message
-    /// (a `400` otherwise reaches the log as a bare status). Never the request
-    /// body or the token, though Graph's own message can quote a request value
-    /// (an address, a search term); it reaches only the debug channel. A no-op
-    /// unless debug logging is on.
+    /// Debug log of a failed Graph request, naming Graph's error code (a `400`
+    /// otherwise reaches the log as a bare status). Never the request body, the
+    /// token or Graph's own message, which can quote a request value (an address,
+    /// a search term). A no-op unless debug logging is on.
     static func logGraphFailure(method: String, statusCode: Int, errorBody: Data?) {
         BackgroundSyncLogger.logDebug(
-            "[Exchange] Graph \(method) failed: HTTP \(statusCode) \(graphErrorSummary(errorBody) ?? "(no Graph error)")")
+            "[Exchange] Graph \(method) failed: HTTP \(statusCode) \(graphErrorCode(errorBody) ?? "(no Graph error)")")
     }
 
-    /// `code: message` from a Graph error body (`{"error": {"code", "message"}}`),
-    /// or nil when the body isn't one.
-    static func graphErrorSummary(_ body: Data?) -> String? {
+    /// The `code` of a Graph error body (`{"error": {"code", "message"}}`), or nil
+    /// when the body isn't one.
+    static func graphErrorCode(_ body: Data?) -> String? {
         guard let body,
               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let error = json["error"] as? [String: Any],
               let code = error["code"] as? String else { return nil }
-        guard let message = error["message"] as? String, !message.isEmpty else { return code }
-        return "\(code): \(message)"
+        return code
     }
 
     /// ⚑ THE `default` ARM TRAPS; IT MUST NEVER DOWNGRADE TO `GET`. Until R15-FIX-3

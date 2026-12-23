@@ -77,12 +77,25 @@ enum NSELog {
     /// appends to `NSELogStore` when debug logging is enabled. Message text
     /// is greppable: the `NSE stepN` / `NSE ━━━` prefixes are a stable
     /// contract across call sites — preserve them.
-    static func step(_ message: String) {
-        logger.error("🔔 \(message, privacy: .public)")
+    ///
+    /// `account` is an account address the message holds. The system log, which is
+    /// written in every build, gets it shortened (`shortAddress`); the file, which
+    /// needs debug logging, gets the message as it is.
+    static func step(_ message: String, account: String = "") {
+        let message = IMAPResponseText.withoutServerText(message)
+        let systemLine = message.replacingOccurrences(of: account, with: shortAddress(account))
+        logger.error("🔔 \(systemLine, privacy: .public)")
         appendTimed(message)
     }
 
+    /// `me@example.com` as `m…@example.com`; text with no name before an `@` as `…`.
+    static func shortAddress(_ address: String) -> String {
+        guard let at = address.lastIndex(of: "@"), at > address.startIndex else { return "…" }
+        return address.prefix(1) + "…" + address[at...]
+    }
+
     static func error(_ message: String) {
+        let message = IMAPResponseText.withoutServerText(message)
         logger.error("🔔❌ \(message, privacy: .public)")
         appendTimed("❌ \(message)")
     }

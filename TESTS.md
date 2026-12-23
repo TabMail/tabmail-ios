@@ -1458,6 +1458,16 @@ rule-day and split-count suites of a later slice; nothing reads them yet.
 - Parked cases (fail on `main`, kept out of the run under their issue, `CalendarOracle.parked`):
   none in these families.
 
+## Undo gives back the read state an archive or delete changed
+
+Undo marks unread again exactly the emails the action itself marked read (#2079). Covered: swipe archive and delete with
+the setting on, off and an email already read, and an email the user marked unread meanwhile (`InboxMarkReadOnArchiveDeleteTests`);
+a thread across accounts, shown unread before any write (`InboxThreadAcrossAccountsTests`); a chat with read and unread
+emails, a whole-chat archive or delete and one open email's, whose rows on screen hold an older read state than the
+stored one, and one open email's when the read of the stored row fails (`MessageDetailThreadActionTests`); on IMAP, the archive still queued (swipe and Settings' "Archive old messages"),
+in flight, and an Undo that is refused or whose address now holds a different email (`HeldFlagChangeDuringMoveTests`); and
+the flag on the server after the archive had reached it (`FinishTheMoveLocallyTests`).
+
 ## Refused move Undo notice
 
 `UndoProviderIdentitySafetyTests` drives a move Undo through `UndoService.undo`, the path the Undo

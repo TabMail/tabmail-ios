@@ -456,4 +456,161 @@ struct HeldFlagChangeDuringMoveTests {
         #expect(try await fixture.pool.read { db in try MessageHeader.fetchOne(db, key: moved.id)?.isRead } == false)
         await uninstall(fixture)
     }
+
+    // MARK: - Undo of an archive that marked the email read (#2079)
+
+    /// An unread INBOX email (UID 101) archived through the list's swipe, or through Settings'
+    /// "Archive old messages", with the read queued ahead of the move. Returns the archived row.
+    @MainActor
+    private func archiveUnread(
+        _ fixture: Fixture, fromSettings: Bool = false, rfc822MessageId: String? = "undone@example.com"
+    ) async throws -> MessageHeader {
+        UndoService.shared.dismissAll()
+        UserDefaults.standard.set(true, forKey: AccountManager.markReadOnArchiveDeleteKey)
+        defer { UserDefaults.standard.removeObject(forKey: AccountManager.markReadOnArchiveDeleteKey) }
+        var header = MessageHeader(
+            messageId: "101", subject: "Undone", from: "Sender", fromAddress: "sender@example.com",
+            to: "held@example.com", date: Date(), snippet: "body",
+            folderId: "\(fixture.accountId):INBOX", accountId: fixture.accountId,
+            folderPath: "INBOX", isInInbox: true)
+        header.rfc822MessageId = rfc822MessageId
+        header.observedUidValidity = 41
+        let unread = header
+        let inbox = try await fixture.pool.write { db in
+            try unread.insert(db)
+            return try #require(try Folder.fetchOne(db, key: unread.folderId))
+        }
+        if fromSettings {
+            let swept = await SettingsView.archiveOldMessagesAction(
+                folders: [inbox], archiveCutoff: Date().addingTimeInterval(3600))
+            #expect(swept == 1)
+        } else {
+            let list = InboxViewModel(folders: [inbox])
+            #expect(list.archive(unread.id, stamp: list.displayStamp))
+        }
+        await AccountManager.shared.awaitWriteQueueDrain()
+        let archived = try await row(fixture, unread.id)
+        #expect(archived.folderPath == "Archive" && archived.isRead, "setup: archived and marked read")
+        return archived
+    }
+
+    private func row(_ fixture: Fixture, _ id: String) async throws -> MessageHeader {
+        try await fixture.pool.read { db in try #require(try MessageHeader.fetchOne(db, key: id)) }
+    }
+
+    private func operations(_ fixture: Fixture) async throws -> [PendingOperation] {
+        try await fixture.pool.read { db in try PendingOperation.order(Column("queuePosition")).fetchAll(db) }
+    }
+
+    @MainActor
+    private func undoAndSettle() async {
+        await UndoService.shared.undo()
+        await AccountManager.shared.awaitWriteQueueDrain()
+    }
+
+    @Test("Undo before the archive was sent brings the email back unread and sends the unread to the inbox address", arguments: [false, true])
+    @MainActor
+    func undoOfAQueuedArchiveIsUnread(fromSettings: Bool) async throws {
+        let fixture = try await install()
+        let archived = try await archiveUnread(fixture, fromSettings: fromSettings)
+        await undoAndSettle()
+
+        let back = try await row(fixture, archived.id)
+        #expect(back.folderPath == "INBOX")
+        #expect(!back.isRead, "the email came back read")
+        let ops = try await operations(fixture)
+        #expect(ops.map(\.type) == [.markRead, .markUnread])
+        #expect(ops.allSatisfy { $0.messageIds == ["101"] && $0.folderPath == "INBOX" && $0.observedUidValidity == 41 })
+        await uninstall(fixture)
+    }
+
+    @Test("Undo while the archive is being sent shows the email unread at once and sends the unread to its proven address, before the move back")
+    @MainActor
+    func undoOfAnInFlightArchiveIsUnread() async throws {
+        let fixture = try await install()
+        let manager = AccountManager.shared
+        let archived = try await archiveUnread(fixture)
+        let forward = try await fixture.pool.write { db -> PendingOperation in
+            var move = try #require(try PendingOperation.fetchAll(db).first { $0.type == .move })
+            move.status = PendingStatus.inFlight.rawValue
+            move.everAttempted = true
+            try move.update(db)
+            return move
+        }
+        await undoAndSettle()
+        #expect(await manager.deferredMoveSuccessorCountForTesting() == 1, "setup: the move back waits for the archive")
+        #expect(try await !row(fixture, archived.id).isRead)
+
+        let result = try await finishMove(fixture, forward)
+        await manager.publishMoveFollowers(after: forward, result: result)
+        await manager.awaitWriteQueueDrain()
+
+        #expect(try await !row(fixture, newHeaderId).isRead, "the email came back read")
+        let ops = try await operations(fixture)
+        #expect(ops.map(\.type) == [.markRead, .markUnread, .move])
+        guard ops.count == 3 else { await uninstall(fixture); return }
+        #expect(ops[1].messageIds == ["901"] && ops[1].folderPath == "Archive" && ops[1].observedUidValidity == 52)
+        #expect(ops[2].messageIds == ["901"] && ops[2].destinationPath == "INBOX")
+        await uninstall(fixture)
+    }
+
+    /// Nothing holds a change for an email with no Message-ID, so its unread has to go while the archive's
+    /// address still names it: after the move back is queued, the row has no proven address until that move ends.
+    @Test("Undo after the archive was sent brings an email with no Message-ID back unread, the unread queued before the move back")
+    @MainActor
+    func undoOfASentArchiveIsUnreadWithNoMessageID() async throws {
+        let fixture = try await install()
+        let manager = AccountManager.shared
+        _ = try await archiveUnread(fixture, rfc822MessageId: nil)
+        let forward = try await fixture.pool.read { db in
+            try #require(try PendingOperation.fetchAll(db).first { $0.type == .move })
+        }
+        // As the drain does: the undo entry follows the email to its new address first.
+        let result = try await finishMove(fixture, forward)
+        UndoService.shared.applyRekeys(MailPointerMoves(result.applied.map(MailPointerMove.row)))
+        await manager.publishMoveFollowers(after: forward, result: result)
+        await manager.awaitWriteQueueDrain()
+        #expect(try await row(fixture, newHeaderId).isRead, "setup: the archive ended with the email read")
+
+        await undoAndSettle()
+
+        let back = try await row(fixture, newHeaderId)
+        #expect(back.folderPath == "INBOX", "the email is not back")
+        #expect(!back.isRead, "the email came back read")
+        let ops = try await operations(fixture)
+        #expect(ops.map(\.type) == [.markRead, .markUnread, .move])
+        guard ops.count == 3 else { await uninstall(fixture); return }
+        #expect(ops[1].messageIds == ["901"] && ops[1].folderPath == "Archive" && ops[1].observedUidValidity == 52)
+        #expect(ops[2].messageIds == ["901"] && ops[2].destinationPath == "INBOX")
+        await uninstall(fixture)
+    }
+
+    @Test("a refused Undo leaves the archived email read, and never touches a different email at its address", arguments: [false, true])
+    @MainActor
+    func refusedUndoChangesNoReadState(replaced: Bool) async throws {
+        let fixture = try await install()
+        let archived = try await archiveUnread(fixture)
+        // The archive ended with no new address named, so Undo cannot name the email; or a
+        // different email has taken the row's address since.
+        try await fixture.pool.write { db in
+            if replaced {
+                try MessageHeader.filter(Column("id") == archived.id).updateAll(
+                    db, Column("rfc822MessageId").set(to: "other@example.com"))
+            } else {
+                _ = try PendingOperation.filter(Column("type") == OperationType.move.rawValue).deleteAll(db)
+            }
+        }
+        await undoAndSettle()
+        #expect(UndoService.shared.undoFailureMessage != nil, "setup: the Undo is refused")
+        UndoService.shared.dismissUndoFailure()
+
+        let after = try await row(fixture, archived.id)
+        #expect(after.folderPath == "Archive")
+        #expect(after.isRead, "a refused Undo left the email unread")
+        #expect(try await operations(fixture).allSatisfy { $0.type != .markUnread })
+        if replaced {
+            #expect(await AccountManager.shared.heldFlagChangesForTesting().isEmpty, "a change is held for a different email")
+        }
+        await uninstall(fixture)
+    }
 }

@@ -117,7 +117,7 @@ actor CalDAVProvider: CalendarProvider {
             // Skip VTODO-only collections (e.g., iCloud Reminders)
             let components = resp.supportedComponents
             if !components.isEmpty && !components.contains("VEVENT") {
-                BackgroundSyncLogger.logDebug("[CalDAV] Skipping non-VEVENT collection: \(resp.properties["displayname"] ?? resp.href) (components: \(components))")
+                BackgroundSyncLogger.logDebug("[CalDAV] Skipping non-VEVENT collection: \(resp.href) (components: \(components))")
                 continue
             }
 
