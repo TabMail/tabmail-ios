@@ -2790,9 +2790,10 @@ final class MessageDetailViewModel {
     @discardableResult
     private func recordMove(_ groups: [MoveGroup], roleMove: Bool) -> Bool {
         guard !groups.contains(where: { group in group.msgs.contains { shownRowWasReset($0) } }) else { return false }
-        guard let undo = UndoableAction.move(groups.map { .init(messages: $0.msgs, toPath: $0.toPath) }) else { return false }
-        UndoService.shared.push(undo)
         let marksRead = roleMove && AccountManager.markReadOnArchiveDeleteEnabled
+        guard let undo = UndoableAction.move(
+            groups.map { .init(messages: $0.msgs, toPath: $0.toPath) }, marksRead: marksRead) else { return false }
+        UndoService.shared.push(undo)
         for group in groups {
             for msg in group.msgs {
                 // A card moved again before its first move ran keeps the row

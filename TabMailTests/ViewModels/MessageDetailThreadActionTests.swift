@@ -130,7 +130,7 @@ struct MessageDetailThreadActionTests {
         UserDefaults.standard.set(true, forKey: AccountManager.markReadOnArchiveDeleteKey)
 
         let a = try insertHeader(pool, messageId: "chat-a")
-        let b = try insertHeader(pool, messageId: "chat-b")
+        let b = try insertHeader(pool, messageId: "chat-b", isRead: true)
         let c = try insertHeader(pool, messageId: "chat-c")
         let ids = [a.id, b.id, c.id]
         let vm = openChat(pool, focused: c, others: [a, b])
@@ -158,6 +158,7 @@ struct MessageDetailThreadActionTests {
         let restored = try await rows(pool, ids)
         #expect(restored.count == 3)
         #expect(restored.allSatisfy { $0.folderPath == Self.inboxPath }, "one undo restores the whole chat")
+        #expect(restored.map(\.isRead) == [false, true, false], "each email comes back read or unread as it was")
     }
 
     @Test("A chat's Archive or Delete uses the mark-as-read setting as it was when the action started, even if it changes before the queued work runs",
