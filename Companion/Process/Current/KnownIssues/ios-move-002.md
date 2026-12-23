@@ -146,6 +146,10 @@
 >   relisting of the source takes its row back there, and the label's folder lacks it until that folder is listed
 >   again. Nothing is lost; the next listing of the label puts it right.
 >
+> **ios#2019:** a Gmail or Outlook move given up at the retry limit no longer waits for those walks: its ids go on the
+> re-read lists of both its folders, and the next pass puts the row where the server holds the email
+> ([ios-action-003](Amendments/ios-action-003.md)). Pins: `RefusedMoveReReadTests`.
+>
 > IMAP keeps the replace above. A stuck row that a still-queued archive, delete or move of the user's names is left
 > where the user put it. That queue is read account-wide inside the same chunk write, and the message is not loaded
 > until the queued action settles. Pins: `StuckRowDateProvidersTests`, `OrphanReclaimPinTests`.
