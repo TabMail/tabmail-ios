@@ -49,8 +49,9 @@ extension GmailDeltaApplyInvariantTests {
 
             let refused = try await w.delta()
             #expect(refused.succeeded == false, "precondition: the expired history is refused")
-            #expect(Set(try w.rereadList(of: w.inbox)) == ["p891-gone", "p891-kept"],
-                    "the refusal lists every labelled row of the account on its folder's re-read list")
+            // The refusal lists every labelled row (`refusalListsLabelledRows`), and the same pass reads them again (#917).
+            #expect(try w.userLabels(ofHeader: gone.id).isEmpty, "the refused pass itself reads the listed rows again")
+            #expect(try w.rereadList(of: w.inbox).isEmpty, "and takes both off the list")
 
             try await w.foregroundPassWithFullSyncDue()
             try await w.completedDelta()
