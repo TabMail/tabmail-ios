@@ -197,7 +197,7 @@ struct DraftPlaceholderFolderPurgeTests {
         try await pool.write { db in try toInsert.insert(db) }
 
         let admitted = await AccountManager.shared.queueDraftSave(
-            draftId: draftId, accountId: accountId)
+            draftId: draftId, accountId: accountId) == .queued
         #expect(!admitted, "an empty instanceEpoch must NOT be admitted by the durable producer")
 
         // The content is retained…
@@ -251,9 +251,9 @@ struct DraftPlaceholderFolderPurgeTests {
         // Mint both optimistic headers through PRODUCTION code — header, body,
         // PendingOperation and FTS entry all come from `queueDraftSave` itself.
         let replyAccepted = await AccountManager.shared.queueDraftSave(
-            draftId: replyDraftId, accountId: accountId)
+            draftId: replyDraftId, accountId: accountId) == .queued
         let plainAccepted = await AccountManager.shared.queueDraftSave(
-            draftId: plainDraftId, accountId: accountId)
+            draftId: plainDraftId, accountId: accountId) == .queued
         try #require(replyAccepted, "the reply draft save must be admitted")
         try #require(plainAccepted, "the new-compose draft save must be admitted")
 

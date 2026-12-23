@@ -891,6 +891,19 @@ struct ComposeSuggestionPersistTests {
                 "the model gets the request-time context, never the render-time one")
     }
 
+    /// #1201: an AI edit whose save finds no Drafts folder names the folder, in the chat's warning and
+    /// in the answer shown once the card is closed. "Tap Save to try again" can never work there.
+    @Test("Both places that say an AI edit was not saved choose their words by why")
+    func unsavedEditSaysWhyInBothPlaces() throws {
+        let source = try #require(Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift"))
+        let warning = try functionBody("private func finishAutoSave(", before: "func autoSaveDraft(", in: source)
+        #expect(warning.contains("content: Self.autoSaveWarning(exit),"))
+        let send = try functionBody("private func sendComposeEdit(", before: "private func finishAutoSave(", in: source)
+        #expect(send.contains("text: Self.autoSaveWarning(autoSaveExit))"))
+        // Its definition and the one choice: no place shows the general words by itself.
+        #expect(source.components(separatedBy: "autoSaveDidNotLandWarning").count - 1 == 2)
+    }
+
     /// Backstop for `prepopulate`'s view-private read: a reply card opened without a given
     /// suggestion shows the stored one only while the row is still the email replied to.
     @Test("A reply card's stored-suggestion prefill is read only while the row is the email replied to")

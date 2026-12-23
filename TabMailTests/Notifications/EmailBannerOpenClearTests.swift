@@ -152,8 +152,8 @@ struct EmailBannerOpenClearWiringTests {
     @Test("The content clear removes only the email banners naming one of the emails")
     func contentClearRemovesOnlyNamedEmailBanners() throws {
         let text = try Self.source("Shared/Notifications/NotificationCleanupService.swift")
-        let removal = try Self.body(of: text, from: "static func removeEmailBanners(naming emails: Set<NotifiedEmail>) async {", to: " static func ")
-        #expect(removal.contains("let toRemove = emailBannerIdentifiers(delivered.map(snapshot(from:)), naming: emails)"))
+        let removal = try Self.body(of: text, from: "static func removeEmailBanners(naming emails: Set<NotifiedEmail>, keeping kept: String? = nil) async {", to: " static func ")
+        #expect(removal.contains("let toRemove = emailBannerIdentifiers(delivered.map(snapshot(from:)), naming: emails).filter { $0 != kept }"))
         #expect(Self.count("guard !emails.isEmpty else { return }", in: removal) == 1)
         #expect(Self.count("guard !toRemove.isEmpty else { return }", in: removal) == 1)
         #expect(Self.count("removeDeliveredNotifications(withIdentifiers: toRemove)", in: removal) == 1)
@@ -168,6 +168,95 @@ struct EmailBannerOpenClearWiringTests {
         let actions = try Self.source("TabMail/Services/Account/AccountManagerActions.swift")
         let markRead = try Self.body(of: actions, from: "func markRead(", to: " func ")
         #expect(Self.count("NSEDataBridge.clearNotifications(Self.notifiedInboxEmails(messages))", in: markRead) == 1)
+    }
+
+    @Test("The epoch clear removes only the email banners of the discarded numbering")
+    func epochClearRemovesOnlyTheDiscardedNumbering() throws {
+        let text = try Self.source("Shared/Notifications/NotificationCleanupService.swift")
+        let removal = try Self.body(
+            of: text, from: "static func removeEmailBanners(accountId: String, observedUnder epoch: Int) async {", to: " static func ")
+        #expect(removal.contains(
+            "let toRemove = emailBannerIdentifiers( delivered.map(snapshot(from:)), accountId: accountId, observedUnder: epoch)"))
+        #expect(Self.count("removeDeliveredNotifications(withIdentifiers: toRemove)", in: removal) == 1)
+        #expect(Self.count("removeDeliveredNotifications", in: removal) == 1)
+        #expect(Self.count("removeAllDeliveredNotifications", in: removal) == 0)
+    }
+
+    /// Only inbox emails have banners, and another folder's ids can equal unrelated inbox emails' (#1996).
+    @Test("A renumbered mailbox clears banners only when it is the inbox, by the numbering it had")
+    func resetClearsOnlyTheInboxesBanners() throws {
+        let text = try Self.source("TabMail/Services/Account/AccountManagerUidValidityReset.swift")
+        #expect(text.contains(
+            "if isInboxRole { clearDeliveredNotificationsForPurgedInbox( accountId: accountId, messageIds: purgeResult.purgedMessageIds, discardedEpoch: folder.lastKnownUidValidity) }"))
+        #expect(Self.count("clearDeliveredNotificationsForPurgedInbox(", in: text) == 2, "one call and its declaration")
+        #expect(Self.count(
+            "Task { await NotificationCleanupService.removeEmailBanners(accountId: accountId, observedUnder: discardedEpoch) }",
+            in: text) == 1)
+        #expect(text.contains(
+            "inboxObserver: isInboxRole ? AppDatabase.shared.withLock { $0?.inboxNotificationObserver } : nil"),
+            "the inbox's own deletes clear no banner by a reused id")
+    }
+
+    /// The extension's banner keeps the push's system identifier, so the app's own identifier never finds it (#1997).
+    @Test("The app's reply notification replaces the email's older banner, found by content, and keeps itself")
+    func replyNotificationReplacesTheExtensionsBanner() throws {
+        let text = try Self.source("TabMail/Services/Account/AccountManagerAI.swift")
+        let body = try Self.body(of: text, from: "private func postReplyNotificationIfNeeded(", to: "if outcome == .dropped")
+        #expect(body.contains("post: { try await UNUserNotificationCenter.current().add(request) },"))
+        let record = try #require(body.range(of: "record: {"))
+        let withdraw = try #require(body.range(of: "withdraw: {"))
+        let older = try #require(body.range(of: "removeOlder: {"))
+        try #require(record.upperBound < withdraw.lowerBound && withdraw.upperBound < older.lowerBound)
+        #expect(body[record.upperBound..<withdraw.lowerBound].contains("msg.notified = true"))
+        let withdrawn = body[withdraw.upperBound..<older.lowerBound]
+        #expect(withdrawn.contains("removeDeliveredNotifications(withIdentifiers: [notificationId])"))
+        #expect(withdrawn.contains("removePendingNotificationRequests(withIdentifiers: [notificationId])"))
+        #expect(body[older.upperBound...].contains(
+            "await NotificationCleanupService.removeEmailBanners(naming: [email], keeping: notificationId)"))
+        #expect(Self.count("removeEmailBanners", in: body) == 1)
+    }
+
+    private struct Refused: Error {}
+
+    /// The steps `postReplacingOlderBanner` took, with the outcome each step is given.
+    @MainActor
+    private static func steps(postFails: Bool = false, record: Result<AIWriteOutcome, Refused>) async -> [String] {
+        var steps: [String] = []
+        _ = try? await AccountManager.postReplacingOlderBanner(
+            post: {
+                if postFails { throw Refused() }
+                steps.append("posted")
+            },
+            record: {
+                let outcome = try record.get()
+                steps.append("recorded")
+                return outcome
+            },
+            withdraw: { steps.append("withdrawn") },
+            removeOlder: { steps.append("older removed") })
+        return steps
+    }
+
+    /// A new-mail notice is never lost: whatever fails on the way, the older banner stays (#1997).
+    @MainActor
+    @Test("The older banner goes only after the new one is posted and recorded")
+    func olderBannerGoesLast() async {
+        let done = await Self.steps(record: .success(.written))
+        #expect(done == ["posted", "recorded", "older removed"])
+        let postFailed = await Self.steps(postFails: true, record: .success(.written))
+        #expect(postFailed.isEmpty)
+        let recordFailed = await Self.steps(record: .failure(Refused()))
+        #expect(recordFailed == ["posted"])
+        let emailMoved = await Self.steps(record: .success(.dropped))
+        #expect(emailMoved == ["posted", "recorded", "withdrawn"])
+    }
+
+    @Test("An email removed on another device clears its banners through clearNotifications")
+    func mergedInboxRemovalsClearThroughClearNotifications() throws {
+        let text = try Self.source("TabMail/Services/NSEDataBridge.swift")
+        let merge = try Self.body(of: text, from: "private static func mergeInboxRemovals(", to: " func ")
+        #expect(merge.contains("clearNotifications(removals.filter { consumedSet.contains($0.id) }.map {"))
+        #expect(Self.count("removeDeliveredNotifications", in: merge) == 0)
     }
 
     /// A read clears the banners of its inbox rows only (#1453): an IMAP message id is a per-folder UID, so a row read

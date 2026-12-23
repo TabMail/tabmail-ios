@@ -3034,12 +3034,10 @@ enum NSEDataBridge {
         // Also remove any delivered notifications for committed removals.
         // Best-effort UI hygiene — uncommitted removals will retry next wake
         // and clear their notifications then.
-        let center = UNUserNotificationCenter.current()
         let consumedSet = Set(successfullyConsumedIds)
-        for removal in removals where consumedSet.contains(removal.id) {
-            let notificationId = "email-\(removal.accountId)-\(removal.messageId)"
-            center.removeDeliveredNotifications(withIdentifiers: [notificationId])
-        }
+        clearNotifications(removals.filter { consumedSet.contains($0.id) }.map {
+            NotifiedEmail(accountId: $0.accountId, messageId: $0.messageId)
+        })
 
         return deletedTotal > 0
     }
@@ -3074,8 +3072,8 @@ enum NSEDataBridge {
 
     // MARK: - Clear Notification on Read
 
-    /// Called when the user reads emails (`AccountManager.markRead`) and when rows leave the inbox
-    /// (`InboxNotificationObserver`). Removes the delivered notifications for `emails`: the app's own, by `EmailNotificationBuilder.identifier`, at
+    /// Called when the user reads emails (`AccountManager.markRead`), when rows leave the inbox
+    /// (`InboxNotificationObserver`) and when the extension's inbox removals are merged (`mergeInboxRemovals`). Removes the delivered notifications for `emails`: the app's own, by `EmailNotificationBuilder.identifier`, at
     /// once; then every email banner that names one of them by content, which is how a banner the notification
     /// extension delivered is found (it keeps the push's system identifier, #1453).
     static func clearNotifications(_ emails: [NotifiedEmail]) {

@@ -246,7 +246,7 @@ struct UndoSendReturnsToDraftsTests {
         _ = try await cursor.admit { epoch, predecessor in
             try await DraftStore.shared.saveAsync(first, epoch: epoch, expectedPredecessor: predecessor)
         }
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: fixture.accountId) == .queued)
 
         // Edited, then sent.
         var sent = draft(draftId, fixture, body: latest)
@@ -459,18 +459,23 @@ struct UndoSendReturnsToDraftsTests {
     // MARK: - The decision Close reads, after the real Undo
 
     /// After the real Undo, with the compose the Undo reopens and the row it
-    /// loads, closed without typing: a failed return (the savepoint refused)
-    /// asks to save; a return that landed just closes.
+    /// loads, closed without typing: a failed return (the savepoint refused, or the
+    /// account has no Drafts folder, #1201) asks to save; a return that landed just closes.
     @Test("After a failed return the reopened compose reports changes and Close asks to save; after a return that landed it reports none",
-          arguments: [true, false])
-    func closeDecisionFollowsTheReturn(returned: Bool) async throws {
+          arguments: [(true, false), (false, false), (false, true)])
+    func closeDecisionFollowsTheReturn(returned: Bool, noDraftsFolder: Bool) async throws {
         let fixture = try makeFixture()
         defer { finish(fixture) }
         let draftId = "draft-\(UUID().uuidString)"
         let words = "Words the reopened compose shows."
         let cursor = ComposeGenerationCursor(newEpoch: UUID().uuidString, initialExpectedPredecessor: nil)
         _ = try await send(fixture, draft(draftId, fixture, body: words), cursor: cursor)
-        if !returned {
+        if noDraftsFolder {
+            try await fixture.pool.write { db in
+                try db.execute(sql: "UPDATE folder SET role = ? WHERE role = ?",
+                               arguments: [FolderRole.custom.rawValue, FolderRole.drafts.rawValue])
+            }
+        } else if !returned {
             try await fixture.pool.write { db in
                 try db.execute(sql: """
                     CREATE TRIGGER refuse_draft_save BEFORE INSERT ON pendingOperation

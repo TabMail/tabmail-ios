@@ -578,6 +578,26 @@ actor ActiveBodyQueue {
         storage.isEmpty && activeBatchCount == 0
     }
 
+    /// Whether a download runs, or an email waits that can be downloaded: one whose account has a mail
+    /// provider. An email of any other account is not waited for (#1174); `accountConnected` picks it up.
+    var hasDownloadsLeft: Bool {
+        get async {
+            let waits = await downloadableEmailWaits()
+            return waits || activeBatchCount > 0
+        }
+    }
+
+    private func downloadableEmailWaits() async -> Bool {
+        guard !storage.isEmpty else { return false }
+        let providers = await AccountManager.shared.connectedMailProviders
+        return storage.queue.contains { providers[$0.accountId] != nil }
+    }
+
+    /// An account got its mail provider (`AccountManager.liveProviderConnected`): look once.
+    func accountConnected() {
+        scheduleDispatch()
+    }
+
     /// Whether a message is queued or in-flight for body fetch.
     /// Used by on-demand fetchBody to avoid competing with the background queue.
     func isQueuedOrInFlight(headerId: String) -> Bool {
@@ -587,7 +607,7 @@ actor ActiveBodyQueue {
     func awaitDrain() async {
         let t0 = CFAbsoluteTimeGetCurrent()
         var lastHeartbeat = t0
-        while !storage.isEmpty || activeBatchCount > 0 {
+        while await hasDownloadsLeft {
             if Task.isCancelled { break }
             try? await Task.sleep(for: .milliseconds(200))
             let now = CFAbsoluteTimeGetCurrent()
@@ -642,29 +662,19 @@ actor ActiveBodyQueue {
         connectivityWatchTask?.cancel()
         connectivityWatchTask = nil
 
-        // Always collect a full batch — concurrency is limited by activeBatchCount, not per-item
-        let batch = storage.collectCandidates(maxJobs: storage.activeJobs + batchSize)
+        // Always collect a full batch — concurrency is limited by activeBatchCount, not per-item.
+        // Only emails whose account has a provider are taken (#1174): the others keep their place, so
+        // they never fill the batch in front of another account's.
+        let providerByAccount = await AccountManager.shared.connectedMailProviders
+        let batch = storage.collectCandidates(maxJobs: storage.activeJobs + batchSize) { providerByAccount[$0.accountId] != nil }
         guard !batch.isEmpty else { return }
 
-        // Resolve providers
-        var providerByAccount: [String: any EmailProvider] = [:]
-        for accountId in Set(batch.map(\.accountId)) {
-            if let provider = await AccountManager.shared.workQueues[accountId]?.provider {
-                providerByAccount[accountId] = provider
-            }
-        }
-
-        // Filter to dispatchable candidates (provider present, folder under its
-        // batch cap), then group. Isolation-pending items each form their OWN
-        // single-item group via `groupCandidatesForDispatch`; ordinary items
+        // Filter to dispatchable candidates (folder under its batch cap), then group.
+        // Isolation-pending items each form their OWN single-item group via `groupCandidatesForDispatch`; ordinary items
         // coalesce per (account, folder). Folders already at max batches (1 running
         // + 1 queued) go back to pending.
         var dispatchable: [Item] = []
         for item in batch {
-            guard providerByAccount[item.accountId] != nil else {
-                storage.releaseInFlightOnly(item)
-                continue
-            }
             let active = folderActiveBatches[FolderCapKey(accountId: item.accountId, folderPath: item.folderPath)] ?? 0
             guard active < maxBatchesPerFolder else {
                 storage.releaseInFlightOnly(item)
@@ -835,22 +845,22 @@ actor ActiveBodyQueue {
         }
     }
 
-    /// The end of one batch, after its items are done. The last batch to end with the
-    /// queue empty first reads the next window of waiting rows (`repopulateOnDrain`) and
+    /// The end of one batch, after its items are done. The last batch to end with no
+    /// downloadable email waiting first reads the next window of waiting rows (`repopulateOnDrain`) and
     /// only then gives up its batch count. A refill reads one window
     /// (`SyncConfig.bodyFetchRepopulateLimit`), so with more rows waiting the queue
     /// empties once per window; reading before the count drops keeps `isIdle` and
-    /// `awaitDrain` false until no row waits (#1400).
+    /// `hasDownloadsLeft` from reporting the end while rows wait (#1400).
     private func finishBatch(capKey: FolderCapKey) async {
-        if storage.isEmpty && activeBatchCount == 1 {
+        if activeBatchCount == 1, await !downloadableEmailWaits() {
             // Drain-time safety net: re-query GRDB for anything missed
             // by the push path (headerComplete=1 set but enqueue lost,
             // body queue cancelled mid-fetch, etc.), and the next window.
             // Only when this returns zero rows is the queue truly idle.
             await repopulateOnDrain()
-            // cancelAllInFlight() during the read has already reset the counters.
-            guard !Task.isCancelled else { return }
         }
+        // cancelAllInFlight() during a wait above has already reset the counters.
+        guard !Task.isCancelled else { return }
         activeBatchCount -= 1
         let remaining = (folderActiveBatches[capKey] ?? 1) - 1
         if remaining <= 0 {
@@ -1055,7 +1065,7 @@ actor ActiveBodyQueue {
     }
 
     /// Drain-time self-repopulate: re-run the work-remaining query and enqueue any
-    /// hits. Called only by the last batch to end, with the queue empty and before it
+    /// hits. Called only by the last batch to end, with no downloadable email waiting and before it
     /// gives up its count (`finishBatch`), so no in-flight overlap; the caller
     /// dispatches what it admits. `QueueStorage.enqueue` dedups against `enqueued`,
     /// which already contains any in-flight items, as an extra safety net.

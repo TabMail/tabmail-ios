@@ -130,13 +130,14 @@ struct QueueStorage<Item: Hashable> {
 
     /// Collect up to `maxJobs - activeJobs` candidates for dispatch.
     /// Each candidate is moved to the back of the queue and marked in-flight.
+    /// An item that `eligible` refuses keeps its place and takes no candidate's slot.
     /// Returns the candidates to launch.
-    mutating func collectCandidates(maxJobs: Int) -> [Item] {
+    mutating func collectCandidates(maxJobs: Int, where eligible: (Item) -> Bool = { _ in true }) -> [Item] {
         var candidates: [Item] = []
         var scanIdx = 0
         while candidates.count + activeJobs < maxJobs, scanIdx < queue.count {
             let item = queue[scanIdx]
-            if inFlight.contains(item) {
+            if inFlight.contains(item) || !eligible(item) {
                 scanIdx += 1
                 continue
             }
