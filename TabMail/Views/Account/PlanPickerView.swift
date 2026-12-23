@@ -13,8 +13,20 @@ struct PlanPickerView: View {
     @State private var isRestoring = false
     @State private var purchaseError: String?
     @State private var accountInfo: AccountInfo?
+    /// The page's first account check answered, failed, or reached its time limit.
+    @State private var accountCheckEnded = false
 
     private let backend = BackendClient()
+    /// The first account check; the app's own unless a test gives one.
+    private let checkAccount: @MainActor () async throws -> AccountInfo
+
+    init(checkAccount: @escaping @MainActor () async throws -> AccountInfo = { try await BackendClient().fetchAccountInfo() }) {
+        self.checkAccount = checkAccount
+    }
+
+    /// Nothing says yet whether the plans are for sale here: the page shows neither them nor the
+    /// website-subscription sentence, so it never shows one and then the other (ADR-IOS-105).
+    private var isCheckingAccount: Bool { accountInfo == nil && !accountCheckEnded }
 
     var body: some View {
         ScrollView {
@@ -51,6 +63,11 @@ struct PlanPickerView: View {
                         .foregroundStyle(Palette.textMuted)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
+                } else if isCheckingAccount {
+                    // Alone on the page, it also gives the page and its background their width.
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 40)
                 } else {
                     // Billing interval toggle
                     Picker("Billing", selection: $billingInterval) {
@@ -151,93 +168,96 @@ struct PlanPickerView: View {
                     }
                 }
 
-                Divider()
+                // Nothing below the spinner while the account is checked.
+                if !isCheckingAccount {
+                    Divider()
 
-                // Cancel subscription — opens Apple's native management sheet
-                if storeKit.isAppleSubscriber || accountInfo?.subscriptionProvider == "apple" {
-                    Button(role: .destructive) {
-                        Task {
-                            switch await StoreKitManager.presentManageSubscriptions() {
-                            case .noWindowScene:
-                                return
-                            case .presented:
-                                break
-                            case .failed(let error):
-                                BackgroundSyncLogger.logDebug("[PlanPicker] Failed to open subscription management: \(error)")
+                    // Cancel subscription — opens Apple's native management sheet
+                    if storeKit.isAppleSubscriber || accountInfo?.subscriptionProvider == "apple" {
+                        Button(role: .destructive) {
+                            Task {
+                                switch await StoreKitManager.presentManageSubscriptions() {
+                                case .noWindowScene:
+                                    return
+                                case .presented:
+                                    break
+                                case .failed(let error):
+                                    BackgroundSyncLogger.logDebug("[PlanPicker] Failed to open subscription management: \(error)")
+                                }
+                                // Refresh entitlements after sheet closes
+                                await storeKit.updateCurrentEntitlements()
+                                do {
+                                    accountInfo = try await backend.fetchAccountInfo()
+                                } catch {
+                                    BackgroundSyncLogger.logDebug("[PlanPicker] Refresh after manage failed: \(error)")
+                                }
                             }
-                            // Refresh entitlements after sheet closes
-                            await storeKit.updateCurrentEntitlements()
-                            do {
-                                accountInfo = try await backend.fetchAccountInfo()
-                            } catch {
-                                BackgroundSyncLogger.logDebug("[PlanPicker] Refresh after manage failed: \(error)")
-                            }
+                        } label: {
+                            Label("Cancel / Manage Subscription", systemImage: "xmark.circle")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
                         }
-                    } label: {
-                        Label("Cancel / Manage Subscription", systemImage: "xmark.circle")
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
+                        .buttonStyle(.bordered)
+                        .tint(.red)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(.red)
-                }
 
-                if Self.webManagedNote(for: accountInfo) == nil {
-                    // Restore purchases
-                    Button(isRestoring ? "Restoring..." : "Restore Purchases") {
-                        isRestoring = true
-                        Task {
-                            await storeKit.restorePurchases()
-                            isRestoring = false
-                            if storeKit.isAppleSubscriber {
-                                // Open the current user's AI gate only when the active
-                                // Apple entitlement is NOT owned by a different TabMail
-                                // account. Fails OPEN when ownership is unknown (no
-                                // appAccountToken) and for the impossible no-session edge
-                                // on this signed-in screen, so a legitimate restore is
-                                // never blocked; fails CLOSED only when the active
-                                // entitlement provably belongs to someone else. Only the
-                                // restore path is guarded — the purchase path stamps a
-                                // fresh appAccountToken and can never mismatch.
-                                let currentUserId = TabMailAuthService.getSession()?.userId
-                                let mayOpen = currentUserId
-                                    .map { storeKit.shouldOpenGateForRestoredEntitlement(currentUserId: $0) } ?? true
-                                if mayOpen {
-                                    AISubscriptionGate.shared.openGate()
-                                    if let jws = await storeKit.latestEntitlementJWS() {
-                                        Self.verifyPurchaseWithBackend(jws: jws)
+                    if Self.webManagedNote(for: accountInfo) == nil {
+                        // Restore purchases
+                        Button(isRestoring ? "Restoring..." : "Restore Purchases") {
+                            isRestoring = true
+                            Task {
+                                await storeKit.restorePurchases()
+                                isRestoring = false
+                                if storeKit.isAppleSubscriber {
+                                    // Open the current user's AI gate only when the active
+                                    // Apple entitlement is NOT owned by a different TabMail
+                                    // account. Fails OPEN when ownership is unknown (no
+                                    // appAccountToken) and for the impossible no-session edge
+                                    // on this signed-in screen, so a legitimate restore is
+                                    // never blocked; fails CLOSED only when the active
+                                    // entitlement provably belongs to someone else. Only the
+                                    // restore path is guarded — the purchase path stamps a
+                                    // fresh appAccountToken and can never mismatch.
+                                    let currentUserId = TabMailAuthService.getSession()?.userId
+                                    let mayOpen = currentUserId
+                                        .map { storeKit.shouldOpenGateForRestoredEntitlement(currentUserId: $0) } ?? true
+                                    if mayOpen {
+                                        AISubscriptionGate.shared.openGate()
+                                        if let jws = await storeKit.latestEntitlementJWS() {
+                                            Self.verifyPurchaseWithBackend(jws: jws)
+                                        }
+                                        let restored = try? await backend.fetchAccountInfo()
+                                        accountInfo = restored
+                                        // This body races the detached `verifyPurchaseWithBackend`
+                                        // write, so it may still be the pre-restore state. Route
+                                        // it through the open-only seam: it can refresh the
+                                        // sidebar copy and reopen the gate when the backend
+                                        // already confirmed the subscription, but it must NEVER
+                                        // close the gate `openGate()` just opened from local
+                                        // StoreKit truth. A later authoritative whoami reconciles
+                                        // if this one raced.
+                                        if let restored { AISubscriptionGate.shared.refreshAfterLocalPurchase(restored) }
+                                    } else {
+                                        // Active Apple entitlement belongs to a different
+                                        // TabMail account — never open the current user's gate
+                                        // on someone else's subscription.
+                                        storeKit.restoreResult = "That subscription belongs to a different TabMail account."
                                     }
-                                    let restored = try? await backend.fetchAccountInfo()
-                                    accountInfo = restored
-                                    // This body races the detached `verifyPurchaseWithBackend`
-                                    // write, so it may still be the pre-restore state. Route
-                                    // it through the open-only seam: it can refresh the
-                                    // sidebar copy and reopen the gate when the backend
-                                    // already confirmed the subscription, but it must NEVER
-                                    // close the gate `openGate()` just opened from local
-                                    // StoreKit truth. A later authoritative whoami reconciles
-                                    // if this one raced.
-                                    if let restored { AISubscriptionGate.shared.refreshAfterLocalPurchase(restored) }
-                                } else {
-                                    // Active Apple entitlement belongs to a different
-                                    // TabMail account — never open the current user's gate
-                                    // on someone else's subscription.
-                                    storeKit.restoreResult = "That subscription belongs to a different TabMail account."
                                 }
                             }
                         }
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.accentColor)
-                    .disabled(isRestoring)
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.accentColor)
+                        .disabled(isRestoring)
 
-                    if let restoreResult = storeKit.restoreResult {
-                        Text(restoreResult)
-                            .font(.caption)
-                            .foregroundStyle(Palette.textMuted)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal)
+                        if let restoreResult = storeKit.restoreResult {
+                            Text(restoreResult)
+                                .font(.caption)
+                                .foregroundStyle(Palette.textMuted)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal)
+                        }
                     }
                 }
             }
@@ -247,11 +267,17 @@ struct PlanPickerView: View {
         .navigationTitle("Choose a Plan")
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            // A task of its own: the wait ends on time whatever happens to the check or to this task.
+            Task {
+                try? await Task.sleep(for: AccountPlanConfig.planPickerCheckLimit)
+                accountCheckEnded = true
+            }
             do {
-                accountInfo = try await backend.fetchAccountInfo()
+                accountInfo = try await checkAccount()
             } catch {
                 BackgroundSyncLogger.logDebug("[PlanPicker] fetchAccountInfo failed: \(error)")
             }
+            accountCheckEnded = true
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {

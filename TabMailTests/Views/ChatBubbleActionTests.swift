@@ -28,9 +28,9 @@ import UIKit
 ///     which VoiceOver does not reach), and it puts that sender's bare address on the clipboard.
 ///
 /// Each chip is pressed through its accessibility element, as VoiceOver presses it; the card it
-/// opens is read from the sheet the chat presents. The bubble's own element takes no press in the
-/// hosted harness (VoiceOver taps its activation point), and the calendar import leaves the app for
-/// Safari, so those two are pinned by their exact source wiring.
+/// opens is read from the sheet the chat presents. The bubble's own press is
+/// `ChatBubbleWidthTests.activatingTheBubbleOpensTheEmail`; which email it opens, and the calendar
+/// import, which leaves the app for Safari, are pinned by their exact source wiring.
 @Suite("A chat bubble's controls", .serialized, .processGlobalState)
 @MainActor
 struct ChatBubbleActionTests {

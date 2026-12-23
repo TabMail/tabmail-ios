@@ -27,8 +27,13 @@ other side opens once it has ended.
 3. **Everything else is unchanged:** Apple subscribers keep the Cancel / Manage Subscription path;
    the pending-cancellation and pending-downgrade banners stay; a signup-trial or no-subscription
    account can buy.
-4. **The plans and Restore Purchases stay available until `/whoami` has loaded.** Hiding them until
-   then would block every buyer whenever the server is slow or unreachable. A purchase or restore
+4. **The page decides first (amended 2026-12-22, #1083).** Until the first `/whoami` answers it shows
+   only its title and a progress spinner: no plans, no sentence and none of the buttons below them, so a website
+   subscriber never sees the plans flash by. The wait never blocks a buyer for long: the plans show
+   as soon as the check answers or fails, and after 2 seconds at the latest
+   (`AccountPlanConfig.planPickerCheckLimit`) when the server is slow. An answer after that still
+   replaces the plans with the sentence. Tests: `PlanPickerFirstLookTests`. (Before: the plans and
+   Restore Purchases stayed available until `/whoami` had loaded.) A purchase or restore
    that still arrives for an account with a live web subscription (this window, or an app version
    from before this decision) is caught server-side: access is kept, an alert is raised, and support
    cancels and refunds the web subscription by hand. That catch arrives with the server side of
