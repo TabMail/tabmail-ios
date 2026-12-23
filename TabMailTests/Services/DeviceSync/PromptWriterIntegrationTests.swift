@@ -160,12 +160,12 @@ struct PromptWriterIntegrationTests {
     func knowledgeBaseToolsPersist() async throws {
         quiet()
         let tag = PromptStoreTestCleanup.tag()
-        let added = try await KBAddTool().execute(arguments: ["statement": .string("\(tag) kb fact")], invocation: AnsweringSink(accept: true).invocation)
+        let added = try await KBAddTool().execute(arguments: ["statement": .string("\(tag) kb fact")], invocation: CardAnswerSink(accept: true).invocation)
         #expect(added == "Added to knowledge base.", "\(added)")
         #expect(persisted(.kb).contains("\(tag) kb fact"))
         #expect(store.shown(.knowledgeBase).contains { $0.text.contains(tag) })
 
-        let removed = try await KBDelTool().execute(arguments: ["statement": .string("[Pinned] \(tag) kb fact")], invocation: AnsweringSink(accept: true).invocation)
+        let removed = try await KBDelTool().execute(arguments: ["statement": .string("[Pinned] \(tag) kb fact")], invocation: CardAnswerSink(accept: true).invocation)
         #expect(!removed.contains("error"), "\(removed)")
         #expect(!persisted(.kb).contains(tag))
         await PromptStoreTestCleanup.remove(tag: tag, from: store)

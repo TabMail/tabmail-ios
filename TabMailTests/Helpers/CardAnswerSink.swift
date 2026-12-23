@@ -7,7 +7,7 @@
 /// A chat that answers every card the way the user would, and keeps what it was shown. `beforeAnswer` runs while the
 /// card is up. With `accept` nil nobody taps.
 @MainActor
-final class AnsweringSink: AgentUISink {
+final class CardAnswerSink: AgentUISink {
     private let accept: Bool?
     private let beforeAnswer: @MainActor () async -> Void
     private(set) var cards: [AgentToolRouter.ActionConfirmation] = []

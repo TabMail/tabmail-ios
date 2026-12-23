@@ -54,7 +54,7 @@ struct AskBeforeSavingTests {
         try await withTag { tag in
             let statement = tag + " " + String(repeating: "likes short replies ", count: 40) + "end"
             var whileAsked: [String]?
-            let sink = AnsweringSink(accept: true) { whileAsked = lines(tag) }
+            let sink = CardAnswerSink(accept: true) { whileAsked = lines(tag) }
             let result = try await KBAddTool().execute(arguments: ["statement": .string(statement)], invocation: sink.invocation)
             #expect(result == "Added to knowledge base.")
             #expect(whileAsked == [], "nothing is saved while the card is up")
@@ -67,7 +67,7 @@ struct AskBeforeSavingTests {
     @Test("kb_add declined, or with no chat to ask in, saves nothing", arguments: [true, false])
     func addDeclined(hasChat: Bool) async throws {
         try await withTag { tag in
-            let sink = AnsweringSink(accept: false)
+            let sink = CardAnswerSink(accept: false)
             await #expect(throws: ToolDeclinedError.self) {
                 try await KBAddTool().execute(arguments: ["statement": .string(tag)], invocation: hasChat ? sink.invocation : .noninteractive)
             }
@@ -80,7 +80,7 @@ struct AskBeforeSavingTests {
     func addDuplicateAsksNothing() async throws {
         try await withTag { tag in
             await seed("- [Pinned] \(tag) fact.")
-            let sink = AnsweringSink(accept: true)
+            let sink = CardAnswerSink(accept: true)
             let result = try await KBAddTool().execute(arguments: ["statement": .string("\(tag) FACT")], invocation: sink.invocation)
             #expect(result.contains("No change"))
             #expect(sink.cards.isEmpty)
@@ -91,7 +91,7 @@ struct AskBeforeSavingTests {
     @Test("A hidden value is stored as its id, and the card shows the value")
     func addShowsTheValue() async throws {
         try await withTag { tag in
-            let sink = AnsweringSink(accept: true)
+            let sink = CardAnswerSink(accept: true)
             let invocation = sink.invocation.with(forwardedArguments: nil, stored: [
                 "statement": PrivacyEncodedText(text: "\(tag) gate [CODE_k3m9q2x7wd]", values: PrivacyValues([Self.gate])),
             ])
@@ -110,7 +110,7 @@ struct AskBeforeSavingTests {
         var start: String { self == .knowledge ? "[Pinned] " : "[Reminder] " }
 
         @MainActor func run(_ text: String, stored: PrivacyEncodedText? = nil) async throws -> (result: String, shown: String?) {
-            let sink = AnsweringSink(accept: true)
+            let sink = CardAnswerSink(accept: true)
             let argument = self == .knowledge ? "statement" : "text"
             let invocation = stored.map { sink.invocation.with(forwardedArguments: nil, stored: [argument: $0]) } ?? sink.invocation
             let tool: any AgentTool = self == .knowledge ? KBAddTool() : ReminderAddTool()
@@ -172,6 +172,26 @@ struct AskBeforeSavingTests {
             #expect(PrivacyStoredText.decode(line, values: values) == "- \(shown ?? "")")
             let request = try sent(line, values: values)
             #expect(request.contains(tag) && !request.contains(value.shown))
+        }
+    }
+
+    @Test("Two hidden values and a link in one entry each keep their place", arguments: Adding.allCases, [
+        ("part\ntwo", "part two"), ("one\u{202E} part", "one part"), ("one\r\npart", "one part"),
+    ])
+    func severalHiddenValuesInOneEntry(adding: Adding, second: (hidden: String, shown: String)) async throws {
+        try await withTag { tag in
+            let stored = PrivacyEncodedText(text: "\(tag) [CODE_c3d4e5f6a7] then [CODE_d4e5f6a7b8] at [LINK_e5f6a7b8c9 example.com]", values: PrivacyValues([
+                .init(kind: "CODE", id: "c3d4e5f6a7", value: "one\npart"), .init(kind: "CODE", id: "d4e5f6a7b8", value: second.hidden),
+                .init(kind: "LINK", id: "e5f6a7b8c9", value: "https://example.com/a\u{2066}b"),
+            ]))
+            let (_, shown) = try await adding.run("\(tag) text", stored: stored)
+            let key = try PrivacyKeyStore.current()
+            let id = { (kind: String, value: String) in key.id(kind: kind, value: Array(value.utf16)) }
+            let link = "https://example.com/ab"
+            #expect(lines(tag) == ["- \(adding.start)\(tag) [CODE_\(id("CODE", "one part"))] then [CODE_\(id("CODE", second.shown))] at [LINK_\(id("LINK", link)) example.com]."])
+            #expect(shown == "\(adding.start)\(tag) one part then \(second.shown) at \(link).")
+            let line = try #require(lines(tag).first)
+            #expect(PrivacyStoredText.decode(line, values: PromptStore.storedSnapshot(.kb).values) == "- \(shown ?? "")")
         }
     }
 
@@ -246,10 +266,25 @@ struct AskBeforeSavingTests {
         try await withTag { tag in
             let long = PrivacyValue(kind: "CODE", id: "c3d4e5f6a7", value: "part one\npart two\npart three")
             await seed("- [Pinned] \(tag) key [CODE_c3d4e5f6a7].\n- [Pinned] \(tag) kept.\n- [Pinned] \(tag) name\tKim.", values: PrivacyValues([long]))
-            let sink = AnsweringSink(accept: true)
+            let sink = CardAnswerSink(accept: true)
             let result = try await KBDelTool().execute(arguments: ["statement": .string("[Pinned] \(tag) name\tKim")], invocation: sink.invocation)
             #expect(result == "Removed from knowledge base.")
             #expect(lines(tag) == ["- [Pinned] \(tag) key [CODE_c3d4e5f6a7].", "- [Pinned] \(tag) kept."])
+        }
+    }
+
+    @Test("kb_del finds an entry by its hidden value as the user first wrote it, on two lines")
+    func removeFindsAValueWrittenOnTwoLines() async throws {
+        try await withTag { tag in
+            let value = PrivacyValue(kind: "CODE", id: "c3d4e5f6a7", value: "part one\npart two")
+            _ = try await Adding.knowledge.run("\(tag) opens with part one\npart two", stored: PrivacyEncodedText(
+                text: "\(tag) opens with [CODE_c3d4e5f6a7]", values: PrivacyValues([value])))
+            #expect(lines(tag).count == 1, "control: saved")
+            let sink = CardAnswerSink(accept: true)
+            let result = try await KBDelTool().execute(
+                arguments: ["statement": .string("[Pinned] \(tag) opens with part one\npart two")], invocation: sink.invocation)
+            #expect(result == "Removed from knowledge base.")
+            #expect(lines(tag).isEmpty)
         }
     }
 
@@ -257,7 +292,7 @@ struct AskBeforeSavingTests {
     func removeMatchesOneEntry() async throws {
         try await withTag { tag in
             await seed("- [Pinned] \(tag) kept.\n- [Pinned] \(tag) other.")
-            let sink = AnsweringSink(accept: true)
+            let sink = CardAnswerSink(accept: true)
             let result = try await KBDelTool().execute(
                 arguments: ["statement": .string("[Pinned] \(tag) other\nDEL\n[Pinned] \(tag) kept")], invocation: sink.invocation)
             #expect(result.contains("statement not found"))
@@ -269,7 +304,7 @@ struct AskBeforeSavingTests {
     @Test("kb_add accepted after the demo was entered saves on neither side, and the card says so")
     func addAcrossADemoSwitch() async throws {
         try await withTag { tag in
-            let sink = AnsweringSink(accept: true) { try? await PromptStore.shared.enterDemo() }
+            let sink = CardAnswerSink(accept: true) { try? await PromptStore.shared.enterDemo() }
             let result = try await KBAddTool().execute(arguments: ["statement": .string(tag)], invocation: sink.invocation)
             #expect(DemoModeStore.isDemoActive, "control: the demo was entered while the card was up")
             #expect(result.contains("could not save"))
@@ -285,12 +320,13 @@ struct AskBeforeSavingTests {
         try await withTag { tag in
             var turn: Task<String, any Error>?
             var card: AgentToolRouter.ActionConfirmation?
-            let sink = AnsweringSink(accept: nil) {
+            let sink = CardAnswerSink(accept: nil) {
                 turn?.cancel()
                 guard tapped else { return }
                 // The tap, as the card's own button does it.
                 card?.responseState.responded = true
                 card?.responseState.accepted = true
+                card?.onRespond(true)
             }
             sink.onCard = { card = $0 }
             turn = Task { try await KBAddTool().execute(arguments: ["statement": .string(tag)], invocation: sink.invocation) }
@@ -310,7 +346,7 @@ struct AskBeforeSavingTests {
             await seed("- \(tag) fact.")
             let arguments: [String: JSONValue] = ["statement": .string("\(tag) fact")]
             if demo {
-                let sink = AnsweringSink(accept: true) { try? await PromptStore.shared.enterDemo() }
+                let sink = CardAnswerSink(accept: true) { try? await PromptStore.shared.enterDemo() }
                 let result = try await KBDelTool().execute(arguments: arguments, invocation: sink.invocation)
                 #expect(DemoModeStore.isDemoActive, "control: the demo was entered while the card was up")
                 #expect(result.contains("could not save"))
@@ -328,7 +364,7 @@ struct AskBeforeSavingTests {
         try await withTag { tag in
             await seed("- \(tag) Gate Code is [CODE_k3m9q2x7wd].", values: PrivacyValues([Self.gate]))
             var whileAsked = 0
-            let sink = AnsweringSink(accept: accept) { whileAsked = lines(tag).count }
+            let sink = CardAnswerSink(accept: accept) { whileAsked = lines(tag).count }
             let arguments: [String: JSONValue] = ["statement": .string("\(tag) gate code IS 731904")]
             if accept {
                 let result = try await KBDelTool().execute(arguments: arguments, invocation: sink.invocation)
@@ -347,7 +383,7 @@ struct AskBeforeSavingTests {
     func removeOnlyWhatWasShown() async throws {
         try await withTag { tag in
             await seed("- \(tag) fact")
-            let sink = AnsweringSink(accept: true) {
+            let sink = CardAnswerSink(accept: true) {
                 _ = await PromptStore.shared.edit("changed meanwhile") { hold in
                     try hold.editText(.kb) { PrivacyEncodedText(text: $0.text.replacingOccurrences(of: "\(tag) fact", with: "\(tag) Fact."), values: $0.values) }
                 }
@@ -362,7 +398,7 @@ struct AskBeforeSavingTests {
     @Test("kb_del of nothing in the knowledge base asks nothing")
     func removeMissingAsksNothing() async throws {
         try await withTag { tag in
-            let sink = AnsweringSink(accept: true)
+            let sink = CardAnswerSink(accept: true)
             let result = try await KBDelTool().execute(arguments: ["statement": .string(tag)], invocation: sink.invocation)
             #expect(result.contains("statement not found"))
             #expect(sink.cards.isEmpty)
@@ -398,7 +434,7 @@ struct AskBeforeSavingTests {
         quiet()
         let (tool, saved) = try contactTool()
         var whileAsked: [String]?
-        let sink = AnsweringSink(accept: true) { whileAsked = saved() }
+        let sink = CardAnswerSink(accept: true) { whileAsked = saved() }
         let result = try await tool.execute(arguments: Self.contact, invocation: sink.invocation)
         #expect(result.contains("Contact created successfully."))
         #expect(result.contains("addressbook_id: test-book"))
@@ -416,7 +452,7 @@ struct AskBeforeSavingTests {
     func contactIsSavedAsShown() async throws {
         quiet()
         let (tool, saved) = try contactTool()
-        let sink = AnsweringSink(accept: true)
+        let sink = CardAnswerSink(accept: true)
         _ = try await tool.execute(arguments: [
             "first_name": .string("Kim\u{202E}"), "last_name": .string("Lee\nOffice"), "nickname": .string("K\u{2066}im"),
             "email": .string("kim\u{E0041}@example.com"), "second_email": .string("lee\u{202A}@example.com"), "addressbook_id": .string("book-2"),
@@ -432,7 +468,7 @@ struct AskBeforeSavingTests {
     func contactDeclined(hasChat: Bool) async throws {
         quiet()
         let (tool, saved) = try contactTool()
-        let sink = AnsweringSink(accept: false)
+        let sink = CardAnswerSink(accept: false)
         await #expect(throws: ToolDeclinedError.self) {
             try await tool.execute(arguments: Self.contact, invocation: hasChat ? sink.invocation : .noninteractive)
         }
@@ -444,7 +480,7 @@ struct AskBeforeSavingTests {
     func contactNotSaved(demo: Bool) async throws {
         quiet()
         let (tool, saved) = try contactTool(failing: !demo)
-        let sink = AnsweringSink(accept: true) { if demo { try? await PromptStore.shared.enterDemo() } }
+        let sink = CardAnswerSink(accept: true) { if demo { try? await PromptStore.shared.enterDemo() } }
         let result = try await tool.execute(arguments: Self.contact, invocation: sink.invocation)
         if demo { try await store.leaveDemo() }
         #expect(demo ? result == DemoToolGuard.blockedMessage : result.contains("Failed to create contact"))
@@ -452,17 +488,26 @@ struct AskBeforeSavingTests {
         #expect(saved().isEmpty)
     }
 
+    /// The contact `contacts_edit` finds: before the card, and again after it (nil: gone).
+    struct Found: Sendable {
+        var last = "Lee", nickname = "", emails = ["kim@example.com", "old@example.com"]
+    }
+
     /// `contacts_edit` on one contact of the test's own; returns the tool and what it saved.
-    private func editTool(failing: Bool = false) throws -> (tool: ContactEditTool, saved: @Sendable () -> [String]) {
-        final class Saved: Sendable { let contacts = Mutex<[String]>([]) }
+    private func editTool(failing: Bool = false, before: Found = Found(), after: Found? = Found())
+        throws -> (tool: ContactEditTool, saved: @Sendable () -> [String]) {
+        final class Saved: Sendable { let contacts = Mutex<[String]>([]); let reads = Mutex(0) }
         let saved = Saved()
         var tool = ContactEditTool(context: ToolContext(db: try DatabaseQueue(), translator: MockChatIdTranslator()))
         tool.requestAccess = { true }
         tool.fetch = { _ in
+            let first = saved.reads.withLock { $0 += 1; return $0 == 1 }
+            guard let found = first ? before : after else { throw CocoaError(.fileNoSuchFile) }
             let contact = CNMutableContact()
             contact.givenName = "Kim"
-            contact.familyName = "Lee"
-            contact.emailAddresses = ["kim@example.com", "old@example.com"].map { CNLabeledValue(label: CNLabelHome, value: $0 as NSString) }
+            contact.familyName = found.last
+            contact.nickname = found.nickname
+            contact.emailAddresses = found.emails.map { CNLabeledValue(label: CNLabelHome, value: $0 as NSString) }
             return contact
         }
         tool.update = { contact in
@@ -477,7 +522,7 @@ struct AskBeforeSavingTests {
     func contactIsChangedAsShown() async throws {
         quiet()
         let (tool, saved) = try editTool()
-        let sink = AnsweringSink(accept: true)
+        let sink = CardAnswerSink(accept: true)
         _ = try await tool.execute(arguments: [
             "contact_id": .string("contact-a"), "first_name": .string("Kim\u{202E}my"), "last_name": .string("Lee\nOffice"), "nickname": .string("K\u{2066}im"),
             "email": .string("kimmy\u{E0041}@example.com"), "other_emails": .array([.string("lee\u{202A}@example.com"), .string("k\u{2067}@example.com")]),
@@ -494,17 +539,42 @@ struct AskBeforeSavingTests {
     func contactOtherAddressesRemoved() async throws {
         quiet()
         let (tool, saved) = try editTool()
-        let sink = AnsweringSink(accept: true)
+        let sink = CardAnswerSink(accept: true)
         _ = try await tool.execute(arguments: ["contact_id": .string("contact-a"), "other_emails": .array([])], invocation: sink.invocation)
         #expect(sink.cards.first?.contacts.first?.changes == ["other emails → none"])
         #expect(saved() == ["Kim|Lee||kim@example.com"])
+    }
+
+    @Test("Removing other addresses a contact does not have is not on its card, and changes nothing")
+    func contactWithOneAddressKeepsIt() async throws {
+        quiet()
+        let one = Found(emails: ["kim@example.com"])
+        let (tool, saved) = try editTool(before: one, after: one)
+        let sink = CardAnswerSink(accept: true)
+        _ = try await tool.execute(arguments: ["contact_id": .string("contact-a"), "other_emails": .array([])], invocation: sink.invocation)
+        #expect(sink.cards.first?.contacts.first?.changes == [])
+        #expect(saved() == ["Kim|Lee||kim@example.com"])
+    }
+
+    @Test("A contact edited or gone while its card was up stays as it is, and the card says so",
+          arguments: [Found(last: "Lim"), Found(nickname: "K"), Found(emails: ["kim@example.com", "old@example.com", "new@example.com"]), nil])
+    func contactEditedMeanwhile(after: Found?) async throws {
+        quiet()
+        let (tool, saved) = try editTool(after: after)
+        let sink = CardAnswerSink(accept: true)
+        let result = try await tool.execute(arguments: [
+            "contact_id": .string("contact-a"), "first_name": .string("Kimmy"), "last_name": .string("Lee"),
+        ], invocation: sink.invocation)
+        #expect(result.contains(after == nil ? "no longer exists" : "edited meanwhile"))
+        #expect(sink.cards.first?.responseState.failureReason != nil)
+        #expect(saved().isEmpty)
     }
 
     @Test("A contact that could not be changed shows on its card, also when the demo was entered meanwhile", arguments: [true, false])
     func contactNotChanged(demo: Bool) async throws {
         quiet()
         let (tool, saved) = try editTool(failing: !demo)
-        let sink = AnsweringSink(accept: true) { if demo { try? await PromptStore.shared.enterDemo() } }
+        let sink = CardAnswerSink(accept: true) { if demo { try? await PromptStore.shared.enterDemo() } }
         let result = try await tool.execute(arguments: ["contact_id": .string("contact-a"), "nickname": .string("Kimmy")], invocation: sink.invocation)
         if demo { try await store.leaveDemo() }
         #expect(demo ? result == DemoToolGuard.blockedMessage : result.contains("Failed to update"))
@@ -521,7 +591,7 @@ struct AskBeforeSavingTests {
         let saved = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(saved, forKey: key) }
         UserDefaults.standard.set(before, forKey: key)
-        let sink = AnsweringSink(accept: accept) { #expect(!UserDefaults.standard.bool(forKey: key), "off while the card is up") }
+        let sink = CardAnswerSink(accept: accept) { #expect(!UserDefaults.standard.bool(forKey: key), "off while the card is up") }
         var declined = false
         do {
             _ = try await ChangeSettingTool().execute(
@@ -554,7 +624,7 @@ struct AskBeforeSavingTests {
         let saved = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(saved, forKey: key) }
         UserDefaults.standard.set(false, forKey: key)
-        let sink = AnsweringSink(accept: true) { try? await PromptStore.shared.enterDemo() }
+        let sink = CardAnswerSink(accept: true) { try? await PromptStore.shared.enterDemo() }
         let result = try await ChangeSettingTool().execute(
             arguments: ["setting": .string("privacy.web_search_enabled"), "value": .bool(true)], invocation: sink.invocation)
         let on = UserDefaults.standard.bool(forKey: key)
@@ -569,7 +639,7 @@ struct AskBeforeSavingTests {
     @Test("A reminder is saved without a card, and the chat shows its text and date as saved; the same when removed")
     func reminderShowsWhatWasSaved() async throws {
         try await withTag { tag in
-            let sink = AnsweringSink(accept: false)
+            let sink = CardAnswerSink(accept: false)
             let arguments: [String: JSONValue] = ["text": .string("\(tag) call [Kim](https://example.com)"), "due_date": .string("2099/01/02"), "due_time": .string("09:30")]
             _ = try await ReminderAddTool().execute(arguments: arguments, invocation: sink.invocation)
             let zone = TimeZone.current.identifier

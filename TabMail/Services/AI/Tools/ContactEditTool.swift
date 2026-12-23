@@ -123,6 +123,15 @@ struct ContactEditTool: AgentTool, Sendable {
             return ToolJSON.string(from: ["error": "contact no longer exists: \(error.localizedDescription)"])
         }
 
+        // Changed while the card was up: the card no longer shows all that this edit would change.
+        let fields = { (contact: CNContact) in
+            [contact.givenName, contact.familyName, contact.nickname] + contact.emailAddresses.map { $0.value as String }
+        }
+        guard fields(fresh) == fields(existing) else {
+            await MainActor.run { card.failureReason = "The contact was not changed: it was edited meanwhile." }
+            return #"{"error": "the contact was edited meanwhile; nothing was changed, look it up again"}"#
+        }
+
         // Merge fields onto mutable copy (matching TB's merge semantics — preserve unmodified)
         let mutable = fresh.mutableCopy() as! CNMutableContact
 

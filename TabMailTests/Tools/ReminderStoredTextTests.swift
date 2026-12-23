@@ -75,7 +75,7 @@ struct ReminderStoredTextTests {
     func deleteMatchesDecodedAndGivesStored(dated: Bool) async throws {
         let due = dated ? Date(timeIntervalSinceNow: 5 * 86_400).formatted(.iso8601.year().month().day()) : nil
         try await withReminder(due: due) { tag, defaults in
-            let sink = AnsweringSink(accept: false)
+            let sink = CardAnswerSink(accept: false)
             let output = try await DisabledRemindersStore.withTestDefaults(defaults) {
                 Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string("482913 for \(tag)")], sink: sink) }
             }.value

@@ -61,7 +61,7 @@ enum KBPatchApplier {
             guard entry.value.unicodeScalars.contains(where: { PatchApplierUtils.breaksLine($0) || PatchApplierUtils.isUnseen($0) }) else { return entry }
             let value = PatchApplierUtils.oneLine(entry.value)
             let id = try PrivacyKeyStore.current().id(kind: entry.kind, value: Array(value.utf16))
-            line = line.replacingOccurrences(of: "[\(entry.kind)_\(entry.id)", with: "[\(entry.kind)_\(id)", options: .caseInsensitive)
+            line = line.replacingOccurrences(of: "[\(entry.kind)_\(entry.id)", with: "[\(entry.kind)_\(id)", options: .literal)
             return PrivacyValue(kind: entry.kind, id: id, value: value)
         }
         return PrivacyEncodedText(text: line, values: PrivacyValues(entries))
@@ -77,10 +77,10 @@ enum KBPatchApplier {
         statement.replacingOccurrences(of: "^(?:Reminder:\\s*|\\[Reminder\\]\\s*)", with: "", options: [.regularExpression, .caseInsensitive])
     }
 
-    /// The first bullet of `lines` that reads as `statement`: case, Unicode form and a last period aside.
+    /// The first bullet of `lines` that reads as `statement` on one line: case, Unicode form and a last period aside.
     private static func entryIndex(in lines: [String], matching statement: String) -> Int? {
         func comparable(_ line: String) -> String {
-            AIService.normalizeUnicode(line).trimmingCharacters(in: .whitespaces).lowercased()
+            PatchApplierUtils.oneLine(AIService.normalizeUnicode(line)).lowercased()
                 .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
         }
         let wanted = comparable(PatchApplierUtils.normalizeContent(statement))

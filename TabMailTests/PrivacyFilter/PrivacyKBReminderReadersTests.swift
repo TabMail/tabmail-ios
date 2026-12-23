@@ -90,7 +90,7 @@ struct PrivacyKBReminderReadersTests {
         try await withReminder { tag, _ in
             let output = try await PrivacyToolHarness.output(
                 of: KBDelTool(), arguments: ["statement": .string("[Reminder] Pay rent \(tag) with \(Self.gate.value)")],
-                sink: AnsweringSink(accept: true))
+                sink: CardAnswerSink(accept: true))
             #expect(kbLines(tag).isEmpty, "the stored line is deleted: \(output)")
         }
     }
