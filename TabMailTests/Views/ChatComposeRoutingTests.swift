@@ -1531,6 +1531,7 @@ struct ChatComposeRoutingTests {
                 // detail column beside the inbox, which stays on screen.
                 screens.route.inboxSelected = screens.email.id
                 screens.route.inboxNavigationSaysPushed = true
+                screens.route.inboxAccountPushed = true
                 router.enqueueCompose(AgentToolRouter.ComposeRequest(
                     mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
                     subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))

@@ -54,7 +54,11 @@ enum ChatRecentPeople {
                 // Each Sent folder's newest on its own (folderId, date) index, then the newest of
                 // those: no read sorts a whole Sent history.
                 let sent = try SearchView.recentHeaders(db, folderIds: sentFolderIds, budget: scanCount)
-                return (sent, Set(try Account.fetchAll(db).map { $0.emailAddress.lowercased() }))
+                // Trimmed: an account can be stored with a pasted space or line break around its address.
+                let own = try Account.fetchAll(db).map {
+                    $0.emailAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                }
+                return (sent, Set(own))
             }
             return people(sentNewestFirst: sent, ownAddresses: ownAddresses, limit: limit)
         } catch {

@@ -257,9 +257,8 @@ struct InboxView: View {
             || showLabelFilterPicker
     }
     /// The inbox is on screen as its navigation says: no email, new email's chat or account page is
-    /// pushed over it. Its pill takes
-    /// the inbox chat's compose cards only then (ADR-IOS-053 Phase 2). Read from the pushed-email
-    /// bindings, not the page's appearance callbacks, which fire a disappear right after the page
+    /// pushed over it. Its pill takes the inbox chat's compose cards only then (ADR-IOS-053 Phase 2).
+    /// Read from the pushed-email bindings, not the page's appearance callbacks, which fire a disappear right after the page
     /// appears in the collapsed split view and none when an email is pushed (ADR-IOS-054). In the
     /// expanded split view each of them shows beside the inbox, so the inbox stays on screen.
     private var composeHostShown: Bool {

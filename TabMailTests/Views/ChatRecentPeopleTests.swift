@@ -198,14 +198,21 @@ struct ChatRecentPeopleLoadTests {
         #expect(people.map(\.address) == ["sam@example.com", "maria@example.com", "jordan@example.com"])
     }
 
-    @Test("The user's own addresses, every account's and with whatever capitals, are never listed, a calendar-only account's included")
+    @Test("The user's own addresses, every account's, are never listed: with whatever capitals, stored with a space around it, or a calendar-only account's")
     func neverTheUser() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
         typealias T = ChatRecentPeopleTests
         _ = try FolderEpochTestFixture.makeAccount(id: "chat-recent-people-calendar", provider: .caldav, pool: fixture.pool)
+        _ = try FolderEpochTestFixture.makeAccount(id: "chat-recent-people-padded", provider: .imap, pool: fixture.pool)
+        let calendarOnly = try await fixture.pool.write { db in
+            try db.execute(sql: "UPDATE account SET calendarOnly = 1 WHERE id = 'chat-recent-people-calendar'")
+            try db.execute(sql: "UPDATE account SET emailAddress = ' padded@example.com\n' WHERE id = 'chat-recent-people-padded'")
+            return try Account.fetchOne(db, key: "chat-recent-people-calendar")?.calendarOnly
+        }
+        #expect(calendarOnly == true, "control: a calendar-only account is stored")
         try await insert([
-            T.email("s1", to: "maria@example.com", cc: "me@company.com, chat-recent-people-calendar@example.com",
+            T.email("s1", to: "maria@example.com", cc: "me@company.com, chat-recent-people-calendar@example.com, padded@example.com",
                     bcc: "ME@example.com", minutesAgo: 1),
         ], fixture)
         let people = await ChatRecentPeople.load(pool: fixture.pool, demoActive: false)
