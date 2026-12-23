@@ -446,6 +446,7 @@ final class AgentToolRouter {
         let contacts: [ContactDetail]
         let calendarEvents: [CalendarEventDetail]
         let templates: [TemplateDetail]
+        let files: [FileDetail]
         /// Resume the tool's continuation. `true` = accept, `false` = decline.
         /// Safe to call multiple times — only the first call takes effect.
         let onRespond: @MainActor (Bool) -> Void
@@ -461,6 +462,7 @@ final class AgentToolRouter {
             contacts: [ContactDetail],
             calendarEvents: [CalendarEventDetail],
             templates: [TemplateDetail],
+            files: [FileDetail] = [],
             onRespond: @escaping @MainActor (Bool) -> Void,
             responseState: ResponseState = ResponseState()
         ) {
@@ -469,6 +471,7 @@ final class AgentToolRouter {
             self.contacts = contacts
             self.calendarEvents = calendarEvents
             self.templates = templates
+            self.files = files
             self.onRespond = onRespond
             self.responseState = responseState
         }
@@ -500,6 +503,7 @@ final class AgentToolRouter {
             case templateDelete
             case templateShare
             case templateDownload
+            case attachmentOpen
         }
 
         struct EmailDetail: Sendable {
@@ -544,6 +548,12 @@ final class AgentToolRouter {
             let exampleReplyPreview: String
             /// Human-readable change descriptions for edit confirmations.
             var changes: [String] = []
+        }
+
+        /// An attachment the user is asked to open (ADR-IOS-127).
+        struct FileDetail: Sendable, Equatable {
+            let name: String
+            let details: [String]
         }
 
         /// Suspends the calling tool until the user accepts or declines (email actions).
@@ -591,12 +601,22 @@ final class AgentToolRouter {
             await awaitConfirmationInternal(action: action, emails: [], contacts: [], calendarEvents: [], templates: templates, via: sink)
         }
 
+        /// Suspends the calling tool until the user opens the files or declines.
+        static func awaitConfirmation(
+            action: ActionType,
+            files: [FileDetail],
+            via sink: (any AgentUISink)?
+        ) async -> (accepted: Bool, state: ResponseState) {
+            await awaitConfirmationInternal(action: action, emails: [], contacts: [], calendarEvents: [], templates: [], files: files, via: sink)
+        }
+
         private static func awaitConfirmationInternal(
             action: ActionType,
             emails: [EmailDetail],
             contacts: [ContactDetail],
             calendarEvents: [CalendarEventDetail],
             templates: [TemplateDetail],
+            files: [FileDetail] = [],
             via sink: (any AgentUISink)?
         ) async -> (accepted: Bool, state: ResponseState) {
             // Build the state up front so the caller's tuple carries the same
@@ -629,6 +649,7 @@ final class AgentToolRouter {
                         contacts: contacts,
                         calendarEvents: calendarEvents,
                         templates: templates,
+                        files: files,
                         onRespond: { accepted in
                             guard_.resume(returning: accepted)
                         },
