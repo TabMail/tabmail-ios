@@ -291,6 +291,11 @@ struct BodyQueueStuckAccountTests {
             #expect(ended.withLock { $0 }, "the job's later steps are never reached")
             job.cancel()
             #expect(!(await SyncScheduler.inboxWorkLeft()), "a stuck email asks for the job again and again")
+            await ActiveAIQueue.shared.setDispatchSuppressedForTesting(true)
+            await ActiveAIQueue.shared.enqueue(headerId: "stuck1174-job:INBOX:11", accountId: "stuck1174-job", windowExempt: true)
+            #expect(await SyncScheduler.inboxWorkLeft(), "control: AI work left beside the stuck email does")
+            await ActiveAIQueue.shared.clearForTesting()
+            await ActiveAIQueue.shared.setDispatchSuppressedForTesting(false)
             let poll = await FastSyncView.pollKeepAwakeInputs(accounts: [], engine: SyncEngine())
             #expect(poll.activeBodyIdle && poll.backfillBodyIdle)
             for subject in [inbox, older] { #expect(await subject.waiting() == 1, "the stuck email stays in the list") }
@@ -304,6 +309,30 @@ struct BodyQueueStuckAccountTests {
             await inbox.inbox.setDispatchSuppressedForTesting(false)
         }
         for subject in [inbox, older] { await subject.empty() }
+    }
+
+    /// The tests here call the wait and the question themselves, so only the source shows that the job runs them.
+    @Test("Production waits through the shared wait in the job's full sync, and asks the shared question before each request for a next job")
+    func productionUsesTheSharedWaitAndQuestion() {
+        let scheduler = SyncEngineMaintenanceTests.productionCodeLines().filter { $0.file == "SyncScheduler.swift" }.map(\.code)
+        /// The function each ask for the work left is in.
+        let askers = scheduler.indices.filter { scheduler[$0] == "let workLeft = await Self.inboxWorkLeft()" }.map { ask in
+            let opening = scheduler[..<ask].last { $0.contains("func ") } ?? "(none)"
+            return String(opening[(opening.range(of: "func ")?.upperBound ?? opening.startIndex)...].prefix { $0 != "(" })
+        }
+        #expect(askers == ["backgroundPoll", "backgroundProcessingHasWork"])
+        let full = scheduler.firstIndex(of: "case .full:"), wait = scheduler.firstIndex(of: "await Self.drainAllQueues(afterSync: syncTask)")
+        let backfill = scheduler.firstIndex(of: "await Self.runBackgroundBackfill(")
+        let inTheFullSync: Bool = {
+            guard let full, let wait, let backfill else { return false }
+            return full < wait && wait < backfill
+        }()
+        #expect(inTheFullSync, "in the job's branch, before its later steps")
+        let answers = scheduler.filter { $0.contains("workLeft") }
+        #expect(answers == [
+            "let workLeft = await Self.inboxWorkLeft()", "if anyChanges || workLeft {",
+            "let workLeft = await Self.inboxWorkLeft()", "return workLeft || staleShards",
+        ], "each answer decides its request: \(answers)")
     }
 
     /// An account that connects only while the job's sync runs: its email downloads while that sync still
