@@ -588,6 +588,72 @@ struct DestructiveCleanupReliabilityTests {
         #expect(try await words().isEmpty, "nothing of the removed account is written")
     }
 
+    /// INVARIANT: a committed account removal deletes the saved put-back files of that account's
+    /// calendar operations, whatever their status, and no other account's.
+    @Test("a committed account removal deletes its own calendar operations' saved files and no other account's")
+    func accountRemovalDeletesOnlyItsOwnSavedFiles() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        let pool = try DatabasePool(path: directory.appendingPathComponent("cleanup.sqlite").path, configuration: config)
+        let appDatabase = try AppDatabase(dbPool: pool)
+        let previousDatabase = AppDatabase.shared.withLock { current -> AppDatabase? in
+            let previous = current
+            current = appDatabase
+            return previous
+        }
+        let suiteName = "DestructiveCleanupReliabilityTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let nseDefaults = UserDefaults(suiteName: "group.ai.tabmail")!
+        let previousNSEAccountMap = nseDefaults.string(forKey: "nse.accountMap")
+        let previousNSEIMAPAccounts = nseDefaults.string(forKey: "nse.imapAccounts")
+        await PushNotificationService.shared._setRemovedAccountCleanupDependenciesForTesting(
+            client: nil, defaults: SendableRemovedAccountCleanupDefaults(value: defaults))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            if let previousNSEAccountMap { nseDefaults.set(previousNSEAccountMap, forKey: "nse.accountMap") } else { nseDefaults.removeObject(forKey: "nse.accountMap") }
+            if let previousNSEIMAPAccounts { nseDefaults.set(previousNSEIMAPAccounts, forKey: "nse.imapAccounts") } else { nseDefaults.removeObject(forKey: "nse.imapAccounts") }
+            AppDatabase.shared.withLock { $0 = previousDatabase }
+            TestDatabaseTeardown.retire(pool: pool, directory: directory)
+        }
+
+        let bytes = Data("own notes".utf8)
+        func account(_ name: String) -> Account {
+            var account = Account(emailAddress: "\(name)-\(UUID().uuidString)@example.com", displayName: name, provider: .outlook)
+            account.id = "\(name)-account-\(UUID().uuidString)"
+            return account
+        }
+        func operation(_ status: PendingStatus, accountId: String) throws -> PendingCalendarOperation {
+            let file = PutBackFile(occurrence: "occ-1", name: "notes.txt", contentType: "text/plain", isInline: false, contentId: nil,
+                                   sha256: SavedFileName.of(bytes))
+            let recordData = try JSONSerialization.data(
+                withJSONObject: [SeriesEditRecord.argumentKey: SeriesEditRecord(seriesId: "ser-1", capture: "{}", files: [file], write: .sent, seriesEtag: "W/\"ser-1-0\"").jsonObject])
+            var op = PendingCalendarOperation(
+                operationType: .edit, accountId: accountId, eventId: "ser-1", calendarId: "primary",
+                arguments: try JSONDecoder().decode([String: JSONValue].self, from: recordData), eventTitle: "Planning")
+            op.status = status.rawValue
+            return op
+        }
+        let removed = account("removed"), kept = account("kept")
+        let removedOps = [try operation(.queued, accountId: removed.id), try operation(.failed, accountId: removed.id)]
+        let keptOp = try operation(.failed, accountId: kept.id)
+        try await pool.write { conn in
+            try removed.insert(conn)
+            try kept.insert(conn)
+            for op in removedOps + [keptOp] { try op.insert(conn) }
+        }
+        for op in removedOps + [keptOp] { _ = try CalendarPutBackFiles.save(bytes, opId: op.id) }
+        defer { for op in removedOps + [keptOp] { CalendarPutBackFiles.remove(opId: op.id) } }
+        #expect((removedOps + [keptOp]).allSatisfy { CalendarPutBackFiles.holdsBytes($0.id) }, "control: every operation holds a file")
+
+        try await AccountManager.shared.removeAccount(removed, warnedSavedFiles: 2, warnedUnsentEmails: 0)
+
+        #expect(try await pool.read { try PendingCalendarOperation.fetchAll($0).map(\.id) } == [keptOp.id])
+        #expect(removedOps.allSatisfy { !CalendarPutBackFiles.holdsBytes($0.id) }, "a removed account's saved file stayed")
+        #expect(CalendarPutBackFiles.holdsBytes(keptOp.id), "another account's saved file went")
+    }
+
     @Test("a stale Account value cannot resurrect runtime state after committed removal")
     func staleAccountCannotReconnect() async {
         var account = Account(

@@ -168,9 +168,7 @@ final class AppDatabase: Sendable {
         // mail/draft recovery or prevent access to mail. Retry on the next launch.
         do {
             try pool.write { db in
-                try db.execute(
-                    sql: "UPDATE pendingCalendarOperation SET status = ? WHERE status = ?",
-                    arguments: [PendingStatus.queued.rawValue, PendingStatus.inFlight.rawValue])
+                try PendingCalendarOperationQueries.requeueRunningRows(db)
             }
         } catch {
             BackgroundSyncLogger.logError(

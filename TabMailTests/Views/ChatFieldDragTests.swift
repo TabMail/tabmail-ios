@@ -113,8 +113,11 @@ struct ChatFieldDragTests {
         // A popover tip takes the first touch (UIKit passthrough contract); an inline TipView in an
         // overlay above the field leaves the field's touches to the field and its drag.
         #expect(!chat.contains(".popoverTip("), "no popover tip on the field")
-        #expect(chat.contains("TipView(ChatFieldDragTip(), arrowEdge: .bottom)"))
-        #expect(chat.contains(".frame(height: 0)\n                    .overlay(alignment: .bottom) {\n                        ViewThatFits(in: .vertical) {\n                            TipView(ChatFieldDragTip(), arrowEdge: .bottom)"),
+        #expect(chat.contains("ChatFieldDragTipPlace(roomTop: headerBottom, roomBottom: pillTop)"))
+        let place = try String(contentsOfFile: Self.root + "/TabMail/Views/Chat/ChatFieldDragTipPlace.swift", encoding: .utf8)
+        #expect(!place.contains(".popoverTip("), "nor in the tip's place")
+        #expect(place.contains("TipView(ChatFieldDragTip(), arrowEdge: .bottom)"))
+        #expect(place.contains("Color.clear\n            .frame(height: 0)"),
                 "the tip hangs above the field from a zero-height anchor, pushing no layout")
         // The same drag that would open without the tip opens with it.
         let drag = CGSize(width: 0, height: -open)

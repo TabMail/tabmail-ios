@@ -213,6 +213,9 @@ struct IMAPRetiredMovePutBackTests {
             }
             let tap = MoveRefusalTap(watching: [seeded.id])
             defer { tap.stop() }
+            RefusedMailChangeStore.shared.removeAllForTesting()
+            // The store is the app's own: leave no warning for the live test host's inbox.
+            defer { RefusedMailChangeStore.shared.removeAllForTesting() }
             // The gesture holds the move while the queue is stopped, so the
             // optimistic state can be read before the retirement.
             await AccountManager.shared.unregisterProviderForTesting(accountId: accountId)
@@ -233,6 +236,9 @@ struct IMAPRetiredMovePutBackTests {
             #expect(back.first?.isInInbox == true, "the row is an Inbox row again")
             #expect(back.first?.summaryBlurb == "cached summary", "its Inbox AI fields are back")
             #expect(tap.snapshot == [seeded.id], "the list releases the row its gesture hid")
+            #expect(RefusedMailChangeStore.shared.accounts == [RefusedMailChanges(id: accountId, changes: [
+                RefusedMailChange(action: "move", subject: "tracked move 88", emailCount: 1)])],
+                    "the inbox warns that the move was refused, naming the email put back (ios#946)")
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("retry limit")
             try await Self.expectActionable(w, "retry limit")
