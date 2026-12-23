@@ -1773,6 +1773,11 @@ extension SyncEngine {
             let thisFolderSnapshot = PendingOperationSnapshot(ops: opsForThisFolder)
             let pendingDestructiveIds = thisFolderSnapshot.destructive
             let pendingFlagIds = thisFolderSnapshot.flag
+            // Every folder's destructive ops: a row found in ANOTHER folder under
+            // this folder's key may have been moved again from where it sits, and
+            // that move is queued under the folder it left (as `insertBackfillBatch`).
+            let accountDestructiveIds = PendingOperationSnapshot(
+                ops: pendingOps.filter { $0.accountId == accountId }).destructive
 
             let isPendingDestructive: (MessageHeaderInfo) -> Bool = { info in
                 pendingDestructiveIds.containsAnyKey(messageId: info.messageId, rfc822MessageId: info.rfc822MessageId)
@@ -2700,7 +2705,7 @@ extension SyncEngine {
                 // fresh row is inserted below. Local data only (IOS-MOVE-002,
                 // amended).
                 if let stuck = stored, stuck.folderId != folderId,
-                   !pendingDestructiveIds.containsAnyKey(
+                   !accountDestructiveIds.containsAnyKey(
                        messageId: stuck.messageId, rfc822MessageId: stuck.rfc822MessageId),
                    !Self.providerAddressOwnershipProven(
                        row: stuck, accountId: accountId,
@@ -2720,7 +2725,7 @@ extension SyncEngine {
                     // still in the source folder (server lag) would silently undo
                     // the user's move. Uses the two-key check because pending ops
                     // key by stableId (rfc822 for IMAP, messageId for Gmail/Exchange).
-                    let orphanIsPending = pendingDestructiveIds.containsAnyKey(
+                    let orphanIsPending = accountDestructiveIds.containsAnyKey(
                         messageId: orphaned.messageId,
                         rfc822MessageId: orphaned.rfc822MessageId
                     )

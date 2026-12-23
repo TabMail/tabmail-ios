@@ -691,6 +691,44 @@ struct IMAPRetiredMovePutBackTests {
         }
     }
 
+    /// The user has moved the stuck row on, from Archive to C, and that move is
+    /// still queued: INBOX's listing must not replace the row with a fresh one
+    /// in INBOX. With no move queued, the same listing replaces it.
+    @Test("A stuck row a queued move from another folder names is left where the user put it, and replaced once no move is queued")
+    @MainActor
+    func stuckRowANewerMoveNamesIsNotReplaced() async throws {
+        try await W.withWorld("putback-stuck-queued", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: [],
+                              folders: ["INBOX", "Archive", "C"]) { w in
+            try Self.leaveStuckRow(w, chatNumericId: 9103)
+            let stuck = try #require(try w.heldTarget().first)
+            try ReleaseBoundaryRecheckTests.moveRowOptimistically(w.pool, headerId: stuck.id, to: try w.folder("C"))
+            try ReleaseBoundaryRecheckTests.queue(
+                w.pool, .move, ids: [stuck.stableId], accountId: w.accountId, from: "Archive", to: "C")
+            await AccountManager.shared.clearRecentlyCompletedForTesting()
+
+            _ = try await SyncEngine.runListing(
+                for: try w.folder("INBOX"), provider: w.provider, limit: 50,
+                dbPool: PrioritizedDatabase(pool: w.pool)).requireResult()
+
+            let waiting = try w.heldTarget()
+            #expect(waiting.map(\.folderPath) == ["C"], "the user's queued move was undone: \(waiting.map(\.folderPath))")
+            let pill = try await w.pool.read { db in
+                try String.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = 9103")
+            }
+            #expect(pill == stuck.id, "the chat pill no longer names the row: \(String(describing: pill))")
+
+            _ = try await w.pool.write { db in try PendingOperation.deleteAll(db) }
+            _ = try await SyncEngine.runListing(
+                for: try w.folder("INBOX"), provider: w.provider, limit: 50,
+                dbPool: PrioritizedDatabase(pool: w.pool)).requireResult()
+
+            let settled = try w.heldTarget()
+            #expect(settled.map(\.folderPath) == ["INBOX"],
+                    "with no move queued, it is not held once, in INBOX: \(settled.map(\.folderPath))")
+        }
+    }
+
     @Test("A row left stuck by an earlier build, whose source was renumbered since: the new message at that number shows, and the old row is gone")
     @MainActor
     func stuckRowAfterRenumberingGivesWayToTheNewMessage() async throws {
