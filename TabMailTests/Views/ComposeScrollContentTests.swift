@@ -57,14 +57,11 @@ struct ComposeScrollContentTests {
         let body = (0..<120).map { "Line \($0) of a long body" }.joined(separator: "\n")
         let keyboard = KeyboardFrame()
         try await withCompose(prefillBody: body) { window in
-            _ = await Self.waitUntil { Self.textViews(in: window).contains { $0.text.contains("Line 119") } }
-            let editor = try #require(Self.textViews(in: window).first { $0.text.contains("Line 119") }, "control: the body editor holds the text")
+            let editor = try await Self.settledBody(in: window, containing: "Line 119")
             var ancestor = editor.superview
             while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
             let scroll = try #require(ancestor as? UIScrollView, "control: the body sits in compose's scroll view")
             #expect(editor.frame.height > scroll.bounds.height, "control: the body is taller than the screen")
-            // Let the card settle before the keyboard comes up.
-            try await Task.sleep(for: .seconds(1))
             let focused = editor.becomeFirstResponder()
             #expect(focused, "control: the body takes the keyboard")
             _ = await Self.waitUntil { keyboard.frame.height > 100 }
@@ -100,9 +97,7 @@ struct ComposeScrollContentTests {
     @Test("Compose's body grows with every line typed in it")
     func theBodyGrowsWhileTyping() async throws {
         try await withCompose(prefillBody: "First line") { window in
-            _ = await Self.waitUntil { Self.textViews(in: window).contains { $0.text == "First line" } }
-            let editor = try #require(Self.textViews(in: window).first { $0.text == "First line" }, "control: the body editor holds the text")
-            try await Task.sleep(for: .seconds(1))
+            let editor = try await Self.settledBody(in: window, containing: "First line")
             let focused = editor.becomeFirstResponder()
             #expect(focused, "control: the body takes the keyboard")
             // SwiftUI learns of the focus a moment later, as when a user taps.
@@ -122,9 +117,7 @@ struct ComposeScrollContentTests {
     func newLinesKeepTheCursorVisible() async throws {
         let keyboard = KeyboardFrame()
         try await withCompose(prefillBody: "First line") { window in
-            _ = await Self.waitUntil { Self.textViews(in: window).contains { $0.text == "First line" } }
-            let editor = try #require(Self.textViews(in: window).first { $0.text == "First line" }, "control: the body editor holds the text")
-            try await Task.sleep(for: .seconds(1))
+            let editor = try await Self.settledBody(in: window, containing: "First line")
             let focused = editor.becomeFirstResponder()
             #expect(focused, "control: the body takes the keyboard")
             _ = await Self.waitUntil { keyboard.frame.height > 100 }
@@ -202,6 +195,14 @@ struct ComposeScrollContentTests {
             window.rootViewController = nil
         }
         try await check(window)
+    }
+
+    /// The body's editor once the card has settled. Below iOS 26.5 the editor is built anew just after compose puts the
+    /// text in, so one found earlier can be on its way out.
+    private static func settledBody(in window: UIWindow, containing text: String) async throws -> UITextView {
+        _ = await waitUntil { textViews(in: window).contains { $0.text.contains(text) } }
+        try await Task.sleep(for: .seconds(1))
+        return try #require(textViews(in: window).first { $0.text.contains(text) }, "control: the body editor holds the text")
     }
 
     private static func textViews(in view: UIView) -> [UITextView] {

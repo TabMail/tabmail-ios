@@ -185,6 +185,8 @@ struct GrowsWithTextTests {
                 try await Task.sleep(for: .milliseconds(200))
                 if editor() == nil, let list = Self.first(UICollectionView.self, in: window) { list.contentOffset.y += 200 }
             }
+            // Below iOS 26.5 the editor is built anew just after the screen puts the text in.
+            try await Task.sleep(for: .seconds(1))
             let view = try #require(editor(), "control: the screen shows the stored text")
             await Self.expectFits(editor, "stored", minHeight: 0)
             await Self.focus(view)
