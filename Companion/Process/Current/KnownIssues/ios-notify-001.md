@@ -1,5 +1,7 @@
 <!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
 > **AMENDMENT (2026-11-17, tabmail-ios #538) — interval 1 is closed for IMAP/iCloud notifications that carry an epoch.** The notification payload now records `observedUidValidity`, the UIDVALIDITY its UID was observed under (`EmailNotificationBuilder.observedUidValidityUserInfoKey`). At tap time `NotificationActionRouter.execute` refuses a resolved row whose proven epoch differs, and the cold path queues nothing when the folder's live epoch is no longer the notified one. Notifications without the key (other providers, unproven epochs, payloads delivered before this change) keep the behaviour below. The body is preserved unedited.
+>
+> **AMENDMENT (2026-12-23, tabmail-ios #1996) — the reset also clears banners by epoch.** `clearDeliveredNotificationsForPurgedMessages` is now `clearDeliveredNotificationsForPurgedInbox`. It still removes the app's own banners by the captured message ids, and it also removes every delivered email notification that carries the discarded epoch (`NotificationCleanupService.removeEmailBanners(accountId:observedUnder:)`), those of staged-only messages included. A new email's banner on a reused UID stays.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-NOTIFY-001
 
