@@ -279,7 +279,7 @@ extension NSEAICacheUpdatedAtEncodingTests {
     }
 
     @Test("A staged result updates exactly the AI fields that changed and keeps every peer field",
-          arguments: ["summaryBlurb", "summaryTodos", "actionTag", "replyOnlyCache", "blurbNull", "todosNull", "actionNull"])
+          arguments: ["summaryBlurb", "summaryTodos", "replyOnlyCache", "blurbNull", "todosNull", "actionNull"])
     func existingEntryUpdatesAIFieldsOnly(changedField: String) async throws {
         let (dir, pool, previous, q, path) = try openScenario()
         defer {
@@ -299,8 +299,7 @@ extension NSEAICacheUpdatedAtEncodingTests {
                 : (changedField == "summaryBlurb" ? "An older summary" : "A short summary")
             prior.summaryTodos = (replyOnly || changedField == "blurbNull") ? nil
                 : ((changedField == "summaryTodos" || changedField == "todosNull") ? "an older todo" : "todo one")
-            prior.actionTag = (replyOnly || changedField == "actionNull") ? nil
-                : (changedField == "actionTag" ? .archive : .reply)
+            prior.actionTag = (replyOnly || changedField == "actionNull") ? nil : .reply
             prior.cachedReply = "preserved peer reply"
             prior.replyGeneratedAt = oldDate
             prior.reminderDate = keepsReminder ? "2099-01-01" : nil
@@ -327,6 +326,36 @@ extension NSEAICacheUpdatedAtEncodingTests {
         #expect(after?.reminderTime == (keepsReminder ? "09:00" : nil))
         #expect(after?.reminderContent == (keepsReminder ? "preserved reminder" : nil))
         #expect(after?.rfc822MessageId == Self.rfc822)
+    }
+
+    @Test("A staged action never replaces the entry's own: a changed summary lands beside it, and nothing else to change writes nothing",
+          arguments: [true, false])
+    func stagedActionKeepsTheEntrysOwn(summaryDiffers: Bool) async throws {
+        let (dir, pool, previous, q, path) = try openScenario()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pools: [pool], queues: [q], directory: dir)
+        }
+        let key = cacheKey
+        let oldDate = Date().addingTimeInterval(-86_400)
+        try await pool.write { db in
+            var prior = MessageAICache(key: key, rfc822MessageId: Self.rfc822)
+            prior.summaryBlurb = summaryDiffers ? "An older summary" : "A short summary"
+            prior.summaryTodos = "todo one"
+            prior.actionTag = .archive
+            prior.updatedAt = oldDate
+            try prior.insert(db)
+        }
+        let processedAt = Date().timeIntervalSince1970
+        try stageRow(q, processedAt: processedAt, aiCompleted: true)
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+
+        let after = try await pool.read { try MessageAICache.fetchOne($0, key: key) }
+        #expect(after?.actionTag == .archive, "the staged reply does not replace it")
+        #expect(after?.summaryBlurb == "A short summary")
+        let expected = summaryDiffers ? processedAt : oldDate.timeIntervalSince1970
+        #expect(abs((after?.updatedAt.timeIntervalSince1970 ?? 0) - expected) < 0.002,
+                "an action the entry already has is no reason to write")
     }
 
     @Test("A staged summary without its terminal action leaves a known cached action alone",

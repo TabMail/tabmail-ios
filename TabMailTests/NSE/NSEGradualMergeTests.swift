@@ -200,6 +200,73 @@ struct NSEGradualMergeTests {
         #expect(try stagingRowExists(q) == false)
     }
 
+    /// What the row holds when the notification's tag arrives.
+    enum RowBeforeTheTag: String, CaseIterable, Sendable {
+        /// Nobody tagged it yet (the control): the notification's tag lands.
+        case untagged
+        /// The user picked Archive, or None (a stored choice, not an empty tag).
+        case userArchive, userNone
+        /// The user archived it: the move cleared the tag, and tags are Inbox-only.
+        case archived
+    }
+
+    @Test("A notification's tag only fills an empty tag of an Inbox email; the notified mark lands either way, and only a written tag is queued",
+          arguments: RowBeforeTheTag.allCases)
+    func notificationTagFillsOnlyAnEmptyTag(before: RowBeforeTheTag) async throws {
+        let (dir, pool, previous) = try makeAppDatabase()
+        var ownedQueues: [DatabaseQueue] = []
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pools: [pool], queues: ownedQueues, directory: dir)
+        }
+        let (path, q) = try makeStagingFile(in: dir)
+        ownedQueues.append(q)
+        try stageHeaderRow(q)
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+
+        let id = headerId()
+        let userTag: ActionTag? = switch before {
+        case .userArchive: .archive
+        case .userNone: ActionTag.none
+        case .untagged, .archived: nil
+        }
+        try await pool.write { db in
+            var row = try #require(try MessageHeader.fetchOne(db, key: id))
+            if let userTag {
+                row.setActionTag(userTag)
+                try MessageAICache.writeThrough(
+                    accountId: "acc1", folderPath: "INBOX", rfc822MessageId: row.rfc822MessageId,
+                    actionTag: userTag, db: db)
+            }
+            if before == .archived {
+                try Folder(name: "Archive", path: "Archive", role: .archive, accountId: "acc1").insert(db)
+                row.folderId = "acc1:Archive"
+                row.folderPath = "Archive"
+                row.isInInbox = false
+            }
+            try row.save(db)
+        }
+
+        try stageAIRow(q, action: "reply", notified: true)
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+
+        let row = try #require(try await pool.read { try MessageHeader.fetchOne($0, key: id) })
+        #expect(row.summaryBlurb == "A short summary", "control: the notification's answer was merged")
+        #expect(row.notified, "the delivered notification is marked whatever happens to its tag")
+        let expected: ActionTag? = before == .untagged ? .reply : userTag
+        #expect(row.actionTag == expected)
+        #expect(row.tagSortOrder == (expected?.sortOrder ?? 99))
+        let queued = try await pool.read { db in
+            try String.fetchAll(db, sql: "SELECT tagValue FROM pendingOperation WHERE type = 'setTag'")
+        }
+        #expect(queued == (before == .untagged ? ["reply"] : []), "a tag that was not written is not queued")
+        let cached = try await pool.read { db in
+            try String.fetchAll(db, sql: "SELECT actionTag FROM messageAICache WHERE actionTag IS NOT NULL")
+        }
+        #expect(cached == [(userTag ?? .reply).rawValue], "the cache keeps the user's tag, or the answer for the email's way back")
+        #expect(try stagingRowExists(q) == false)
+    }
+
     @Test("Abandoned gradual row (aiCompleted=0, old) is merged then cleaned up")
     func abandonedRowCleanedUp() async throws {
         let (dir, pool, previous) = try makeAppDatabase()
