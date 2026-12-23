@@ -167,7 +167,7 @@ struct RetiredMovePutBackFuzzTests {
             guard let move = last else { return }
             _ = await AccountManager.shared.undoMove(
                 accountId: w.accountId, forwardDestinationPath: move.to,
-                members: move.members.map(UndoMember.init(header:)))
+                members: move.members.map { UndoMember(header: $0) })
             last = nil
             counts.undos += 1
         case 4:

@@ -6,7 +6,7 @@ import Testing
 import UIKit
 @testable import TabMail
 
-/// Unit tests for `CaretAwareUIScrollView.contentOffsetThatShows` — the pure
+/// Unit tests for `CaretAwareScroll.contentOffsetThatShows` — the pure
 /// scroll-offset math that computes where to scroll so a target rect lands
 /// inside the visible rect, while clamping to the valid scroll range.
 ///
@@ -16,7 +16,7 @@ import UIKit
 /// - If the target is below the visible area, scroll down just enough.
 /// - The resulting offset must stay within [-insets.top, contentSize.height + insets.bottom - boundsHeight].
 @MainActor
-@Suite("CaretAwareUIScrollView — contentOffsetThatShows")
+@Suite("CaretAwareScroll — contentOffsetThatShows")
 struct CaretAwareScrollViewTests {
 
     // Shared baseline: 2000pt content, 600pt viewport, no insets.
@@ -31,7 +31,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 200, width: 320, height: 600)
         let target = CGRect(x: 0, y: 400, width: 320, height: 40)
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -49,7 +49,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 500, width: 320, height: 600)
         let target = CGRect(x: 0, y: 400, width: 320, height: 20)
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -68,7 +68,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 200, width: 320, height: 600)
         let target = CGRect(x: 0, y: 900, width: 320, height: 40)
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -88,7 +88,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 1300, width: 320, height: 600)
         let target = CGRect(x: 0, y: 10_000, width: 320, height: 40) // absurdly far
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -107,7 +107,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 100, width: 320, height: 600)
         let target = CGRect(x: 0, y: -500, width: 320, height: 40)
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -126,7 +126,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 0, width: 320, height: 600)
         let target = CGRect(x: 0, y: -200, width: 320, height: 20)
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -146,7 +146,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 1400, width: 320, height: 600)
         let target = CGRect(x: 0, y: 5000, width: 320, height: 40)
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -166,7 +166,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 0, width: 320, height: 600)
         let target = CGRect(x: 0, y: 100, width: 320, height: 20) // already visible
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -184,7 +184,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 500, width: 320, height: 600)
         let target = CGRect(x: 0, y: 500, width: 320, height: 20)
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -202,7 +202,7 @@ struct CaretAwareScrollViewTests {
         let visible = CGRect(x: 0, y: 200, width: 320, height: 600)
         let target = CGRect(x: 0, y: 781, width: 320, height: 20)
 
-        let result = CaretAwareUIScrollView.contentOffsetThatShows(
+        let result = CaretAwareScroll.contentOffsetThatShows(
             target: target,
             within: visible,
             currentOffset: current,
@@ -214,30 +214,66 @@ struct CaretAwareScrollViewTests {
     }
 }
 
-// MARK: - CaretAwareUIScrollView runtime contract
+// MARK: - CaretAwareScroll runtime contract
 
-/// Verifies the runtime invariants required by the `object_setClass` swap that
-/// upgrades the SwiftUI ScrollView's underlying UIScrollView to
-/// `CaretAwareUIScrollView`: the subclass must have the same instance size and
-/// must override `scrollRectToVisible`.
-@Suite("CaretAwareUIScrollView — runtime contract")
-struct CaretAwareRuntimeContractTests {
+/// What `CaretAwareScroll.install(on:)` may and may not change: one method of one scroll view.
+/// The accessibility half on the real compose is `ComposeScrollContentTests`.
+@MainActor
+@Suite("CaretAwareScroll — changes one method and keeps the scroll view's own class")
+struct CaretAwareScrollInstallTests {
 
-    @Test("CaretAwareUIScrollView has the same instance size as UIScrollView")
-    func caretAwareInstanceSizeMatches() {
-        let baseSize = class_getInstanceSize(UIScrollView.self)
-        let subSize = class_getInstanceSize(CaretAwareUIScrollView.self)
-        #expect(baseSize == subSize, "CaretAwareUIScrollView must have the same instance size as UIScrollView for object_setClass to be safe")
+    /// Stands for SwiftUI's scroll view class: behaviour of its own that must survive.
+    private final class OwnScrollView: UIScrollView {
+        var layouts = 0
+        override func layoutSubviews() { super.layoutSubviews(); layouts += 1 }
+        override var accessibilityElements: [Any]? { get { ["row"] } set {} }
     }
 
-    @Test("CaretAwareUIScrollView overrides scrollRectToVisible with a different IMP than UIScrollView")
-    func caretAwareOverridesScrollRectToVisible() {
-        let selector = #selector(UIScrollView.scrollRectToVisible(_:animated:))
-        let baseIMP = class_getMethodImplementation(UIScrollView.self, selector)
-        let subIMP = class_getMethodImplementation(CaretAwareUIScrollView.self, selector)
-        #expect(baseIMP != nil)
-        #expect(subIMP != nil)
-        #expect(baseIMP != subIMP, "CaretAwareUIScrollView must provide its own scrollRectToVisible IMP")
+    private static let selector = #selector(UIScrollView.scrollRectToVisible(_:animated:))
+
+    private static func implementation(_ view: UIScrollView) -> IMP? {
+        object_getClass(view).flatMap { class_getMethodImplementation($0, selector) }
+    }
+
+    @Test("The scroll view keeps its own class's behaviour, and only scrollRectToVisible changes")
+    func keepsItsOwnClass() {
+        let view = OwnScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let before = Self.implementation(view)
+        CaretAwareScroll.install(on: view)
+        let after = Self.implementation(view)
+        #expect(before != after, "scrollRectToVisible is replaced")
+        let isOwn = view.isKind(of: OwnScrollView.self)
+        #expect(isOwn, "still its own class: \(String(describing: object_getClass(view)))")
+        let elements = view.accessibilityElements as? [String]
+        #expect(elements == ["row"], "its accessibility is its own")
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        #expect(view.layouts > 0, "its layout is its own")
+        let size = object_getClass(view).map(class_getInstanceSize)
+        #expect(size == class_getInstanceSize(OwnScrollView.self), "no storage added, as object_setClass requires")
+    }
+
+    @Test("Installing again changes nothing, and a second scroll view of the class shares the subclass")
+    func installsOnce() {
+        let first = OwnScrollView(), second = OwnScrollView(), other = OwnScrollView()
+        CaretAwareScroll.install(on: first)
+        let installed: AnyClass? = object_getClass(first)
+        CaretAwareScroll.install(on: first)
+        CaretAwareScroll.install(on: second)
+        #expect(object_getClass(first) == installed)
+        #expect(object_getClass(second) == installed)
+        #expect(object_getClass(other) == OwnScrollView.self, "a scroll view nobody installed it on is untouched")
+    }
+
+    @Test("A scroll view that is observed after the install is left alone by the next install")
+    func leavesAnObservedScrollViewAlone() {
+        let view = OwnScrollView()
+        CaretAwareScroll.install(on: view)
+        let observation = view.observe(\.contentOffset) { _, _ in }
+        defer { observation.invalidate() }
+        let observed: AnyClass? = object_getClass(view)
+        CaretAwareScroll.install(on: view)
+        #expect(object_getClass(view) == observed)
     }
 }
 
@@ -310,7 +346,7 @@ struct EnclosingUIScrollViewTests {
     }
 }
 
-// MARK: - CaretAwareUIScrollView.visibleAreaAboveKeyboard
+// MARK: - CaretAwareScroll.visibleAreaAboveKeyboard
 
 /// Tests for the keyboard-aware visible-area calculation. Requires a real
 /// UIView hierarchy inside a UIWindow so that `convert(_:from:)` can resolve
@@ -319,7 +355,7 @@ struct EnclosingUIScrollViewTests {
 /// conversion to work.
 ///
 /// Serialized because this suite mutates the class-level
-/// `CaretAwareUIScrollView.currentKeyboardFrame` static, which is shared
+/// `CaretAwareScroll.currentKeyboardFrame` static, which is shared
 /// across all instances.
 ///
 /// # WINDOW-DEPRECATION NOTE (`IOS-TEST-004`, the 9th warning pair)
@@ -348,7 +384,7 @@ struct EnclosingUIScrollViewTests {
 /// declaration marked `@available(..., deprecated:)`, and it would also silence
 /// unrelated future deprecations across the whole suite.
 @MainActor
-@Suite("CaretAwareUIScrollView — visibleAreaAboveKeyboard", .serialized)
+@Suite("CaretAwareScroll — visibleAreaAboveKeyboard", .serialized)
 struct VisibleAreaAboveKeyboardTests {
 
     /// Builds a scroll view hosted in a window, at a specific screen position.
@@ -360,8 +396,8 @@ struct VisibleAreaAboveKeyboardTests {
     private func makeScrollViewInWindow(
         scrollViewFrame: CGRect,
         windowFrame: CGRect = CGRect(x: 0, y: 0, width: 400, height: 800)
-    ) -> (UIWindow, CaretAwareUIScrollView) {
-        let scroll = CaretAwareUIScrollView(frame: scrollViewFrame)
+    ) -> (UIWindow, UIScrollView) {
+        let scroll = UIScrollView(frame: scrollViewFrame)
         let window = UIWindow(frame: windowFrame)
         window.addSubview(scroll)
         return (window, scroll)
@@ -370,11 +406,11 @@ struct VisibleAreaAboveKeyboardTests {
     @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")
     @Test("Returns full bounds minus insets when keyboard frame is .zero")
     func noKeyboardReturnsFullBounds() {
-        CaretAwareUIScrollView.currentKeyboardFrame = .zero
+        CaretAwareScroll.currentKeyboardFrame = .zero
         let (_, scroll) = makeScrollViewInWindow(
             scrollViewFrame: CGRect(x: 0, y: 0, width: 320, height: 600)
         )
-        let result = scroll.visibleAreaAboveKeyboard()
+        let result = CaretAwareScroll.visibleAreaAboveKeyboard(of: scroll)
         let expected = scroll.bounds.inset(by: scroll.adjustedContentInset)
         #expect(result == expected)
     }
@@ -383,13 +419,13 @@ struct VisibleAreaAboveKeyboardTests {
     func noWindowReturnsFullBounds() {
         // Set a non-zero keyboard — but because the scroll view isn't in a
         // window, we should still return the full bounds (can't convert).
-        CaretAwareUIScrollView.currentKeyboardFrame = CGRect(x: 0, y: 400, width: 400, height: 300)
-        let scroll = CaretAwareUIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        CaretAwareScroll.currentKeyboardFrame = CGRect(x: 0, y: 400, width: 400, height: 300)
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
         #expect(scroll.window == nil)
-        let result = scroll.visibleAreaAboveKeyboard()
+        let result = CaretAwareScroll.visibleAreaAboveKeyboard(of: scroll)
         let expected = scroll.bounds.inset(by: scroll.adjustedContentInset)
         #expect(result == expected)
-        CaretAwareUIScrollView.currentKeyboardFrame = .zero
+        CaretAwareScroll.currentKeyboardFrame = .zero
     }
 
     @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")
@@ -400,11 +436,11 @@ struct VisibleAreaAboveKeyboardTests {
         let (_, scroll) = makeScrollViewInWindow(
             scrollViewFrame: CGRect(x: 0, y: 0, width: 320, height: 400)
         )
-        CaretAwareUIScrollView.currentKeyboardFrame = CGRect(x: 0, y: 600, width: 320, height: 300)
-        let result = scroll.visibleAreaAboveKeyboard()
+        CaretAwareScroll.currentKeyboardFrame = CGRect(x: 0, y: 600, width: 320, height: 300)
+        let result = CaretAwareScroll.visibleAreaAboveKeyboard(of: scroll)
         let expected = scroll.bounds.inset(by: scroll.adjustedContentInset)
         #expect(result == expected)
-        CaretAwareUIScrollView.currentKeyboardFrame = .zero
+        CaretAwareScroll.currentKeyboardFrame = .zero
     }
 
     @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")
@@ -415,13 +451,13 @@ struct VisibleAreaAboveKeyboardTests {
         let (_, scroll) = makeScrollViewInWindow(
             scrollViewFrame: CGRect(x: 0, y: 0, width: 320, height: 600)
         )
-        CaretAwareUIScrollView.currentKeyboardFrame = CGRect(x: 0, y: 400, width: 320, height: 400)
-        let result = scroll.visibleAreaAboveKeyboard()
+        CaretAwareScroll.currentKeyboardFrame = CGRect(x: 0, y: 400, width: 320, height: 400)
+        let result = CaretAwareScroll.visibleAreaAboveKeyboard(of: scroll)
         // The resulting height should be the distance from scroll view top (0)
         // to keyboard top in scroll view coords (400). Width unchanged.
         #expect(result.origin == scroll.bounds.inset(by: scroll.adjustedContentInset).origin)
         #expect(result.height == 400)
-        CaretAwareUIScrollView.currentKeyboardFrame = .zero
+        CaretAwareScroll.currentKeyboardFrame = .zero
     }
 
     @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")
@@ -432,18 +468,18 @@ struct VisibleAreaAboveKeyboardTests {
         let (_, scroll) = makeScrollViewInWindow(
             scrollViewFrame: CGRect(x: 0, y: 400, width: 320, height: 300)
         )
-        CaretAwareUIScrollView.currentKeyboardFrame = CGRect(x: 0, y: 0, width: 320, height: 300)
-        let result = scroll.visibleAreaAboveKeyboard()
+        CaretAwareScroll.currentKeyboardFrame = CGRect(x: 0, y: 0, width: 320, height: 300)
+        let result = CaretAwareScroll.visibleAreaAboveKeyboard(of: scroll)
         let expected = scroll.bounds.inset(by: scroll.adjustedContentInset)
         #expect(result == expected)
-        CaretAwareUIScrollView.currentKeyboardFrame = .zero
+        CaretAwareScroll.currentKeyboardFrame = .zero
     }
 }
 
-// MARK: - CaretAwareUIScrollView does not gate text input
+// MARK: - CaretAwareScroll does not gate text input
 //
 // Regression tests for the keystrokes-eaten bug. A previous version of
-// CaretAwareUIScrollView class-swapped the focused UITextView to a
+// CaretAwareScroll class-swapped the focused UITextView to a
 // `GatedUITextView` subclass on every scroll-into-view and dropped
 // insertText/deleteBackward/paste for 500 ms. UIKit fires scrollRectToVisible
 // on every line wrap / Enter / keyboard frame change during normal typing —
@@ -452,10 +488,10 @@ struct VisibleAreaAboveKeyboardTests {
 // keep accepting input across a scroll-to-cursor event.
 
 @MainActor
-@Suite("CaretAwareUIScrollView — does not gate text input", .serialized)
+@Suite("CaretAwareScroll — does not gate text input", .serialized)
 struct CaretAwareDoesNotGateInputTests {
 
-    /// Builds the real hierarchy used in compose: a CaretAwareUIScrollView
+    /// Builds the real hierarchy used in compose: a caret-aware scroll view
     /// in a key window, a UITextView taller than the scroll view as its
     /// child, and the text view as first responder. Returns everything so
     /// the caller can keep it alive for the duration of one test.
@@ -465,12 +501,13 @@ struct CaretAwareDoesNotGateInputTests {
     /// test-safe replacement and why the scope is per-declaration.
     @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")
     private func makeFirstResponderTextView()
-        -> (UIWindow, CaretAwareUIScrollView, UITextView)
+        -> (UIWindow, UIScrollView, UITextView)
     {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
-        let scroll = CaretAwareUIScrollView(
+        let scroll = UIScrollView(
             frame: CGRect(x: 0, y: 0, width: 400, height: 400)
         )
+        CaretAwareScroll.install(on: scroll)
         scroll.contentSize = CGSize(width: 400, height: 2000)
         let textView = UITextView(frame: CGRect(x: 0, y: 0, width: 400, height: 1000))
         scroll.addSubview(textView)
@@ -504,6 +541,32 @@ struct CaretAwareDoesNotGateInputTests {
             classBefore == classAfter,
             "scrollRectToVisible must not swap the focused UITextView's class — re-introducing a Gated subclass would silently drop keystrokes"
         )
+    }
+
+    /// UIKit can pass the whole text view's frame, taller than the screen, instead of the cursor's.
+    @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")
+    @Test("Asked to show a body taller than the screen, it scrolls to the cursor")
+    func tallRectScrollsToTheCursor() {
+        let (window, scroll, textView) = makeFirstResponderTextView()
+        defer {
+            _ = textView.resignFirstResponder()
+            window.isHidden = true
+        }
+
+        textView.text = (0..<60).map { "Line \($0)" }.joined(separator: "\n")
+        textView.selectedRange = NSRange(location: (textView.text as NSString).length, length: 0)
+        let caret = { () -> CGRect in
+            guard let position = textView.selectedTextRange?.start else { return .null }
+            return scroll.convert(textView.caretRect(for: position), from: textView)
+        }
+        scroll.contentOffset = .zero
+        let startsOutside = caret().minY > scroll.bounds.maxY
+        #expect(startsOutside, "control: the cursor starts below the screen: \(caret())")
+
+        scroll.scrollRectToVisible(textView.frame, animated: false)
+
+        let shows = scroll.bounds.contains(caret())
+        #expect(shows, "the cursor \(caret()) is on screen \(scroll.bounds)")
     }
 
     @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")

@@ -256,14 +256,16 @@ enum ChatFieldDragMarker {
         }
     }
 
-    /// On the drag tip's empty stand-in, the child `ViewThatFits` picks when the tip's whole card
-    /// has no room: reports that the tip is waiting for room while it shows.
+    /// On the drag tip's place (`ChatFieldDragTipPlace`): reports whether the tip is waiting for
+    /// room, its whole card refused in the space above the field.
     struct TipWait: ViewModifier {
+        let isWaiting: Bool
+
         func body(content: Content) -> some View {
             #if DEBUG
             if Probe.isActive {
                 content
-                    .onAppear { Probe.shared.tipWaiting = true }
+                    .onChange(of: isWaiting, initial: true) { _, waiting in Probe.shared.tipWaiting = waiting }
                     .onDisappear { Probe.shared.tipWaiting = false }
             } else {
                 content

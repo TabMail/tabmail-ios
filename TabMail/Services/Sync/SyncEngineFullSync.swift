@@ -1773,6 +1773,11 @@ extension SyncEngine {
             let thisFolderSnapshot = PendingOperationSnapshot(ops: opsForThisFolder)
             let pendingDestructiveIds = thisFolderSnapshot.destructive
             let pendingFlagIds = thisFolderSnapshot.flag
+            // Every folder's destructive ops: a row found in ANOTHER folder under
+            // this folder's key may have been moved again from where it sits, and
+            // that move is queued under the folder it left (as `insertBackfillBatch`).
+            let accountDestructiveIds = PendingOperationSnapshot(
+                ops: pendingOps.filter { $0.accountId == accountId }).destructive
 
             let isPendingDestructive: (MessageHeaderInfo) -> Bool = { info in
                 pendingDestructiveIds.containsAnyKey(messageId: info.messageId, rfc822MessageId: info.rfc822MessageId)
@@ -2096,7 +2101,7 @@ extension SyncEngine {
             for msg in staleFiltered {
                 if folder.role == .drafts || folder.role == .sent {
                     if DebugModeManager.isLoggingEnabled() {
-                        print("[Sync] DraftStaleDelete: removing \(msg.id) msgId=\(msg.messageId) rfc822=\(msg.rfc822MessageId ?? "nil") snippet=\(String(msg.snippet.prefix(60)))")
+                        print("[Sync] DraftStaleDelete: removing \(msg.id) msgId=\(msg.messageId) rfc822=\(msg.rfc822MessageId ?? "nil") snippetLen=\(msg.snippet.count)")
                     }
                 }
                 try msg.delete(db)
@@ -2426,7 +2431,7 @@ extension SyncEngine {
                         try Self.carryUserLabels(carriedUserLabelIds, to: header.id, db: db)
                         if folder.role == .drafts || folder.role == .sent {
                             if DebugModeManager.isLoggingEnabled() {
-                                print("[Sync] DraftDedup: SKIPPING insert for id=\(header.id) — already exists (post-snapshot). remoteSnippet=\(String(header.snippet.prefix(60)))")
+                                print("[Sync] DraftDedup: SKIPPING insert for id=\(header.id) — already exists (post-snapshot). remoteSnippetLen=\(header.snippet.count)")
                             }
                         } else {
                             if DebugModeManager.isLoggingEnabled() {
@@ -2479,7 +2484,7 @@ extension SyncEngine {
                     insertedIds.append(header.id)
                     if folder.role == .drafts || folder.role == .sent {
                         if DebugModeManager.isLoggingEnabled() {
-                            print("[Sync] DraftDedup: replaced optimistic \(folder.role.rawValue) header \(oldId) → \(header.id) | oldSnippet=\(String(optimistic.snippet.prefix(60))) | newSnippet=\(String(header.snippet.prefix(60)))")
+                            print("[Sync] DraftDedup: replaced optimistic \(folder.role.rawValue) header \(oldId) → \(header.id) | oldSnippetLen=\(optimistic.snippet.count) | newSnippetLen=\(header.snippet.count)")
                         }
                     } else {
                         if DebugModeManager.isLoggingEnabled() {
@@ -2700,7 +2705,7 @@ extension SyncEngine {
                 // fresh row is inserted below. Local data only (IOS-MOVE-002,
                 // amended).
                 if let stuck = stored, stuck.folderId != folderId,
-                   !pendingDestructiveIds.containsAnyKey(
+                   !accountDestructiveIds.containsAnyKey(
                        messageId: stuck.messageId, rfc822MessageId: stuck.rfc822MessageId),
                    !Self.providerAddressOwnershipProven(
                        row: stuck, accountId: accountId,
@@ -2720,7 +2725,7 @@ extension SyncEngine {
                     // still in the source folder (server lag) would silently undo
                     // the user's move. Uses the two-key check because pending ops
                     // key by stableId (rfc822 for IMAP, messageId for Gmail/Exchange).
-                    let orphanIsPending = pendingDestructiveIds.containsAnyKey(
+                    let orphanIsPending = accountDestructiveIds.containsAnyKey(
                         messageId: orphaned.messageId,
                         rfc822MessageId: orphaned.rfc822MessageId
                     )
@@ -2780,7 +2785,7 @@ extension SyncEngine {
                     guard try MessageHeader.fetchOne(db, key: header.id) == nil else {
                         if folder.role == .drafts {
                             if DebugModeManager.isLoggingEnabled() {
-                                print("[Sync] DraftInsert: SKIPPED id=\(header.id) — already exists (remoteSnippet=\(String(header.snippet.prefix(60))))")
+                                print("[Sync] DraftInsert: SKIPPED id=\(header.id) — already exists (remoteSnippetLen=\(header.snippet.count))")
                             }
                         } else {
                             if DebugModeManager.isLoggingEnabled() {
@@ -2792,7 +2797,7 @@ extension SyncEngine {
                     try header.insert(db)
                     if folder.role == .drafts {
                         if DebugModeManager.isLoggingEnabled() {
-                            print("[Sync] DraftInsert: INSERTED id=\(header.id) msgId=\(header.messageId) rfc822=\(header.rfc822MessageId ?? "nil") snippet=\(String(header.snippet.prefix(60)))")
+                            print("[Sync] DraftInsert: INSERTED id=\(header.id) msgId=\(header.messageId) rfc822=\(header.rfc822MessageId ?? "nil") snippetLen=\(header.snippet.count)")
                         }
                     }
                     try ThreadUtils.insertMessageReferences(for: header, db: db)

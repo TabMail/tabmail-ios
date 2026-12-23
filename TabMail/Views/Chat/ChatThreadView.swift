@@ -1633,30 +1633,12 @@ struct ChatThreadView: View {
         // no layout and takes no touch from the field, "Replying only to" or the no-reply notice, so
         // the first tap focuses the field and the first drag opens the panel. Not over the tutorial
         // or the panel.
-        // The tip hangs by its bottom from a zero-height anchor on the stack's top edge, so it
-        // grows upward from there whatever its height. A custom top alignment guide on the TipView
-        // itself did not take: the tip was drawn from the stack's top down, over the field.
         // It shows only while the whole card fits between the header and the stack
-        // (`tipRoom`): at the largest text size, in landscape, or over a tall draft it would run
-        // off the screen. `ViewThatFits` measures the card without showing it, so a card that
-        // does not fit is not shown and keeps its one showing for when it does.
+        // (`ChatFieldDragTipPlace`): at the largest text size, in landscape, or over a tall draft it
+        // would run off the screen.
         .overlay(alignment: .top) {
             if !chatExpanded && !TutorialCoordinator.shared.isRunning {
-                Color.clear
-                    .frame(height: 0)
-                    .overlay(alignment: .bottom) {
-                        ViewThatFits(in: .vertical) {
-                            TipView(ChatFieldDragTip(), arrowEdge: .bottom)
-                                .fixedSize(horizontal: false, vertical: true)
-                                // Debug UI tests only: where the whole card is (`ChatFieldDragMarker`).
-                                .modifier(ChatFieldDragMarker.TipCard(roomTop: headerBottom, roomBottom: pillTop))
-                            Color.clear.frame(height: 0)
-                                // Debug UI tests only: the tip waits for room (`ChatFieldDragMarker`).
-                                .modifier(ChatFieldDragMarker.TipWait())
-                        }
-                        // VoiceOver can still reach a card waiting for room (tabmail-ios#1255).
-                        .frame(height: tipRoom, alignment: .bottom)
-                    }
+                ChatFieldDragTipPlace(roomTop: headerBottom, roomBottom: pillTop)
             }
         }
         .padding(.horizontal, chatExpanded ? 0 : ChatViewLayout.fieldSideInset)
@@ -1672,13 +1654,6 @@ struct ChatThreadView: View {
     /// never moves the field's height (`pill(on:)`), so a remainder that small is the same height.
     static func pillHeightMoved(from old: CGFloat, to new: CGFloat) -> Bool {
         abs(new - old) >= ChatViewLayout.fieldHeightTolerance
-    }
-
-    /// The room above the field stack for its tip: from the header's bottom to the stack's top,
-    /// both measured in the chat's space; none until both are measured.
-    private var tipRoom: CGFloat {
-        let room = pillTop - headerBottom
-        return room.isFinite ? max(0, room) : 0
     }
 
     /// The drag up on the collapsed field moved (`ChatFieldPan`): the field swells under the finger.
@@ -1811,7 +1786,8 @@ struct ChatThreadView: View {
     /// `ChatSuggestionConfig.writtenHold` to be read; the field's compose awaits this before its
     /// card opens (`ToolInvocation.fieldWritten`). Stop ends the hold early, and no card opens.
     private func fieldMessageWritten() async {
-        guard fieldMessage != nil else { return }
+        // A stopped send that finishes late: the message up now, if any, is a newer send's.
+        guard !Task.isCancelled, fieldMessage != nil else { return }
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[Chat] field email written; the message holds before its card")
         }

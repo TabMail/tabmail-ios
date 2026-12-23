@@ -300,9 +300,9 @@ enum StuckMessageDiagnostics {
                 ids.map(ContentKey.init(rawValue:)))).map(Set.init) ?? []
         for r in rows {
             let inFTS = missingFromFTS.contains(ContentKey(rawValue: r.id)) ? "n" : "Y"
-            // Display-only: id/messageId/subject are abbreviated, full data stays in DB.
+            // Display-only: the subject is only present or not, full data stays in DB.
             BackgroundSyncLogger.logStuckDiag(
-                "  id=\(r.id) prov=\(r.provider) folderId=\(r.folderId.isEmpty ? "''" : r.folderId) path=\(r.folderPath) msgId=\(r.messageId) rfc822=\(r.hasRfc822 ? "Y" : "n") body=\(r.bodyComplete ? "Y" : "n") emptyConf=\(r.bodyEmptyConfirmed ? "Y" : "n") emptyCnt=\(r.emptyFetchCount) oversized=\(r.bodyMetadataOversized ? "Y" : "n") inbox=\(r.isInInbox ? "Y" : "n") folderExists=\(r.folderExists ? "Y" : "n") role=\(r.folderRole) sibling=\(r.hasHealthySibling ? "Y" : "n") inFTS=\(inFTS) date=\(r.dateStr) subj=\"\(r.subject)\""
+                "  id=\(r.id) prov=\(r.provider) folderId=\(r.folderId.isEmpty ? "''" : r.folderId) path=\(r.folderPath) msgId=\(r.messageId) rfc822=\(r.hasRfc822 ? "Y" : "n") body=\(r.bodyComplete ? "Y" : "n") emptyConf=\(r.bodyEmptyConfirmed ? "Y" : "n") emptyCnt=\(r.emptyFetchCount) oversized=\(r.bodyMetadataOversized ? "Y" : "n") inbox=\(r.isInInbox ? "Y" : "n") folderExists=\(r.folderExists ? "Y" : "n") role=\(r.folderRole) sibling=\(r.hasHealthySibling ? "Y" : "n") inFTS=\(inFTS) date=\(r.dateStr) subj=\(r.subject.isEmpty ? "n" : "Y")"
             )
         }
     }

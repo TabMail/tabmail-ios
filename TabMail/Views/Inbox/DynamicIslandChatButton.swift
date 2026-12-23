@@ -104,6 +104,8 @@ struct DynamicIslandChat: View {
     @Environment(\.hasTabMailSession) var hasTabMailSession
     /// Reply field: a Send's email is being written, its words up as the user's bubble in the chat.
     @State var fieldSending = false
+    /// Counts this pill's field sends: a stopped send that finishes late ends only itself.
+    @State private var fieldSendCount = 0
     /// The input's words and the reply field's state. `ChatFieldFill.apply` is the only way the words
     /// change; no AI text is ever written into them (`ChatFieldFill`). A pill about an email changes
     /// its chat's one fill, which every pill on the chat shares (`ChatFieldWords`, ADR-IOS-117); the
@@ -1144,6 +1146,7 @@ struct DynamicIslandChat: View {
                     .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
                     .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("chatStop")
         } else if spinnerPlace == .send {
             DictationSpinner(isRetrying: dictation.isRetrying)
                 .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
@@ -1160,7 +1163,7 @@ struct DynamicIslandChat: View {
                     resumeAgentChat()
                 } else if let failed = session.takeFailedSendForRetry() {
                     // The failed send leaves the chat, then is sent again (matches TB retry).
-                    sendAgentChat(failed.text)
+                    sendAgentChat(failed.text, replacing: failed.turn)
                 }
             } label: {
                 Image(systemName: "arrow.clockwise.circle.fill")
@@ -1190,6 +1193,7 @@ struct DynamicIslandChat: View {
                     .contentShape(Rectangle())
             }
             .disabled(!canTapSend)
+            .accessibilityLabel("Send")
             .accessibilityIdentifier("chatSend")
         }
     }
@@ -1930,6 +1934,8 @@ struct DynamicIslandChat: View {
         // The closed field writes the user's email: not an answer in the panel, so its end starts
         // no dictation, even with the panel opened meanwhile.
         turnEndStartsNothing = true
+        fieldSendCount += 1
+        let thisSend = fieldSendCount
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
@@ -1943,7 +1949,8 @@ struct DynamicIslandChat: View {
         activeChatTask = Task {
             let written = await compose(invocation)
             if Task.isCancelled {
-                ended(nil)
+                // A newer send holds the field's words by now: they are not this one's to give back.
+                if fieldSendCount == thisSend { ended(nil) }
                 return
             }
             ended(written)
@@ -2339,7 +2346,8 @@ struct DynamicIslandChat: View {
 
                 BackgroundSyncLogger.logDebug("[DynamicIslandChat] Inline edit applied, editHistory=\(editHistory.count) turns")
                 confirmSubscriptionActive()
-            } catch is CancellationError {
+            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled {
+                // URLSession reports the timeout's cancel as `URLError.cancelled`.
                 timeoutTask.cancel()
                 guard !Task.isCancelled else { return }
                 chatMessages.append(ChatMessage(
@@ -2360,9 +2368,10 @@ struct DynamicIslandChat: View {
                     // As the chat's turn: nothing of the stopped round or answer was sent or shown.
                     chatMessages.append(ChatMessage(role: .agent, content: Self.privacyStoppedMessage, timestamp: Date()))
                 } else {
+                    BackgroundSyncLogger.logChatError("Edit failed: \(error.localizedDescription)")
                     chatMessages.append(ChatMessage(
                         role: .agent,
-                        content: "Edit failed: \(error.localizedDescription)",
+                        content: Self.failedRequestLine(error),
                         timestamp: Date()
                     ))
                 }
@@ -2777,8 +2786,10 @@ struct DynamicIslandChat: View {
 
     /// A send to the agent, from the open panel (the chat view's closed field writes the email
     /// instead, `composeFromField`). `script`: a guided-tutorial prompt, answered by
-    /// `TutorialChatScript` on the device instead of the AI.
-    func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil) {
+    /// `TutorialChatScript` on the device instead of the AI. `replacing`: the failed send this one
+    /// retries, already taken out of the chat. Only a chat's first turn holds its email and its
+    /// reminders, so the new turn takes them over.
+    func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil, replacing failed: ChatTurn? = nil) {
         // If on the "new session" page in multi-session mode, start a fresh session
         if hasSessionHistory, activeSessionIndex < loadedSessions.count,
            loadedSessions[activeSessionIndex].id == "__new__" {
@@ -2845,7 +2856,7 @@ struct DynamicIslandChat: View {
         // Snapshot reminders on first message for this session — freezes them for this session page.
         // After this, the session page shows the snapshot; Buffer 1 is free for the __new__ page.
         // Also encode for persistence so past sessions show their reminders after restart.
-        var remindersSnapshotJSON: String?
+        var remindersSnapshotJSON = failed?.remindersSnapshot
         if isInboxChat, let sid = currentSessionId,
            sessionReminderSnapshots[sid] == nil {
             sessionReminderSnapshots[sid] = activeReminders
@@ -2864,7 +2875,7 @@ struct DynamicIslandChat: View {
 
         // Snapshot email context on first message for message-detail sessions.
         // Persists which email was being discussed so past sessions show context.
-        var emailContextJSON: String?
+        var emailContextJSON = failed?.emailContextJSON
         if let msg = message, let sid = currentSessionId,
            sessionEmailContexts[sid] == nil {
             let ctx = EmailContextSnapshot(messageHeaderId: msg.id, subject: msg.subject, from: msg.from)
@@ -3090,10 +3101,10 @@ struct DynamicIslandChat: View {
                 } else {
                     // Connection/server error — enable retry
                     BackgroundSyncLogger.logChatError("Chat error: \(error.localizedDescription)", userMessage: text)
-                    lastFailedSend = .init(text: text)
+                    lastFailedSend = .init(text: text, turn: userTurn)
                     chatMessages.append(ChatMessage(
                         role: .agent,
-                        content: "Couldn't connect. (\(error.localizedDescription))",
+                        content: Self.failedRequestLine(error),
                         timestamp: Date()
                     ))
                 }
@@ -3107,6 +3118,18 @@ struct DynamicIslandChat: View {
             resetStatusQueue()
             lastChatActivity = Date()
             BackgroundSyncLogger.logDebug("[AIChatRender] sendAgentChat complete")
+        }
+    }
+
+    /// The line the chat shows for a failed request: plain words, never a server's or the system's own
+    /// error text, which goes to the chat's error log. An error the app words itself for the user keeps
+    /// its sentence.
+    static func failedRequestLine(_ error: any Error) -> String {
+        switch error {
+        case is AIOffError, is InlineEditFailure, is ChatConnectionLostError, DemoError.callBudgetExhausted:
+            return error.localizedDescription
+        default:
+            return "Something went wrong. Please try again."
         }
     }
 
@@ -3251,7 +3274,7 @@ struct DynamicIslandChat: View {
                     BackgroundSyncLogger.logChatError("Resume failed: \(error.localizedDescription)")
                     chatMessages.append(ChatMessage(
                         role: .agent,
-                        content: "Couldn't connect. (\(error.localizedDescription))",
+                        content: Self.failedRequestLine(error),
                         timestamp: Date()
                     ))
                 }

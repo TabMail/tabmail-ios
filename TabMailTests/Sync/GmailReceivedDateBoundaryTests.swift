@@ -297,6 +297,46 @@ struct GmailReceivedDateBoundaryTests {
                 "rows: \(rows.keys.sorted())")
     }
 
+    @Test("A scroll that loads older mail from the server takes away an earlier failed scroll's error line")
+    @MainActor
+    func aLoadedOlderPageClearsTheErrorLine() async throws {
+        let clock = FixtureClock()
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
+        let accountId = "gm-older-error-line"
+        let folder = try Self.makeGmailAccount(pool: pool, accountId: accountId)
+        // One full page on the device, so scrolling on asks the server for older mail.
+        var seeds: [StatefulGmailActionServer.Seed] = []
+        for index in 0..<SyncConfig.inboxPageSize {
+            let day = clock.daysAgo(1 + Double(index) / 100)
+            try Self.insertLocal(pool: pool, accountId: accountId, messageId: "local-\(index)", date: day, providerDate: day)
+            seeds.append(seed("local-\(index)", internalDate: day, received: nil))
+        }
+        seeds.append(seed("older", internalDate: clock.daysAgo(10), received: nil))
+        // The list shows only rows whose header was read in full.
+        try await pool.write { try $0.execute(sql: "UPDATE messageHeader SET headerComplete = 1") }
+        let server = StatefulGmailActionServer(messages: seeds)
+        defer { server.close() }
+        let provider = server.provider()
+        let engine = await AccountManager.shared.syncEngine
+        await engine.register(
+            accountId: accountId, provider: provider,
+            workQueue: ProviderWorkQueue(provider: provider, maxConcurrency: 1))
+
+        let vm = InboxViewModel(folders: [folder])
+        let pageFilled = vm.hasMoreMessages
+        #expect(pageFilled, "control: the first page fills, so the scroll asks the server")
+        vm.error = InboxErrorBanner.genericMessage
+        vm.loadMoreMessages()
+        #expect(vm.error == InboxErrorBanner.genericMessage, "control: asking alone clears nothing")
+        for _ in 0..<1000 where vm.isLoadingOlder { try await Task.sleep(for: .milliseconds(10)) }
+        await engine.remove(accountId: accountId)
+
+        let loaded = vm.loadedMessages.contains { $0.messageId == "older" }
+        #expect(loaded, "control: the scroll loaded the older message")
+        #expect(vm.error == nil, "the line stayed: \(vm.error ?? "")")
+    }
+
     // MARK: - SyncEngine.runBackfill (page walk + insertBackfillBatchGuardable)
 
     private static func registeredEngine(accountId: String, provider: GmailProvider) async -> SyncEngine {

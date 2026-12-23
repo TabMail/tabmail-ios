@@ -1473,7 +1473,7 @@ struct SearchView: View {
             return []
         } catch {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[Search] Error searching \(accountEmail): \(error)")
+                BackgroundSyncLogger.logDebug("[Search] Error searching \(accountEmail): \(error.textFreeSummary)")
             }
             return []
         }

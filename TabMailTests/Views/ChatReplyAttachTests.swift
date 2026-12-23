@@ -331,8 +331,7 @@ struct ChatReplyAttachTests {
         HostedAccessibility.labels(in: card)
     }
 
-    // Which suggestion the card's box holds is not read here: the compose card's suggestion box is
-    // hidden from accessibility (tabmail-ios#1124), so a hosted test cannot see it either way. The
+    // Which suggestion the card's box holds is not read here. The
     // card is given only the suggestion the chat shows, pinned by `replyAllCard`, `onlyToCard` and
     // `presentedCard` (the card's values, `offersStoredSuggestion` false) and the compose fence on
     // its stored-suggestion read.

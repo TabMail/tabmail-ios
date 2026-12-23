@@ -966,6 +966,32 @@ extension AccountManager {
         await markReadBeforeRoleMove(fresh, enabled: true)
     }
 
+    /// Undo's opposite of `markReadBeforeRoleMove`: marks unread again the
+    /// members the undone archive or delete marked read, and returns their row
+    /// ids. Awaited immediately before `undoMove`, in the same queued closure,
+    /// for the same address reason. An email whose forward IMAP move is still
+    /// pending is shown unread and its change held until it has an address
+    /// (`waitingForMoveAddress`). A row that is no longer the email the gesture
+    /// moved, or that is unread already, is left alone.
+    func markUnreadBeforeUndoMove(_ members: [UndoMember]) async -> [String] {
+        let markedRead = members.filter(\.wasMarkedRead)
+        guard !markedRead.isEmpty else { return [] }
+        let rows = Dictionary(
+            await resolveHeadersForAction(ids: markedRead.map(\.originalHeaderId)).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first })
+        let unread = markedRead.compactMap { member -> MessageHeader? in
+            guard let row = rows[member.originalHeaderId], row.isRead else { return nil }
+            if let expected = ExpectedMessageIdentity(
+                capturedRfc822MessageId: member.sourceRfc822MessageId,
+                capturedObservedUidValidity: member.addressObservedUidValidity),
+               !expected.matches(row) { return nil }
+            return row
+        }
+        guard !unread.isEmpty else { return [] }
+        await markUnread(unread)
+        return unread.map(\.id)
+    }
+
     /// The emails among `messages` whose banners a read clears: inbox rows only. A banner names an inbox email, and an
     /// IMAP message id is a per-folder UID, so a row read in another folder could name another email's banner (#1453).
     static func notifiedInboxEmails(_ messages: [MessageHeader]) -> [NotifiedEmail] {
@@ -2255,7 +2281,7 @@ extension AccountManager {
         return await undoMove(
             accountId: accountId,
             forwardDestinationPath: fromFolderPath,
-            members: messages.map(UndoMember.init(header:))
+            members: messages.map { UndoMember(header: $0) }
         )
     }
 
@@ -2543,8 +2569,9 @@ extension AccountManager {
                 let restoredEpoch = annihilate || !isIMAP ? sourceEpoch : nil
                 // ⚑ NO REFERENCE — INVENTED: smallest field-level restoration
                 // for v3's exact authenticated row. Preserve every unrelated
-                // field (notably current read/flag state); never `save` a stale
-                // snapshot or recreate a missing row.
+                // field (notably current read/flag state: a read the forward
+                // made itself was undone just before, `markUnreadBeforeUndoMove`);
+                // never `save` a stale snapshot or recreate a missing row.
                 for member in members {
                     try MessageHeader.filter(Column("id") == member.originalHeaderId).updateAll(
                         db,

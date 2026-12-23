@@ -124,9 +124,10 @@ extension SyncEngine {
     /// given rows (each with `accountId`, `folderPath`, `destinationPath`, `type`
     /// and `messageIdsJSON`): put their message ids on the re-read lists of the
     /// folders they named, or arm the catch-up where a re-read cannot name them.
-    /// Also taken when the queue retires one read, flag or label change the
-    /// server kept refusing (`AccountOperationExecutor.settleProviderFailure`,
-    /// ios#946), so the change's optimistic state on the device is read again.
+    /// Also taken when the queue retires one read, flag or label change, or one
+    /// Gmail or Outlook move, the server kept refusing
+    /// (`AccountOperationExecutor.settleProviderFailure`, ios#946, ios#2019), so
+    /// the change's optimistic state on the device is read again.
     nonisolated static func recheckRetired(operationRows rows: [Row], db: Database) throws -> RetiredActionRecheckSummary {
         var summary = RetiredActionRecheckSummary()
         // An account whose ids name one message across folders, with a change

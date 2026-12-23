@@ -330,7 +330,7 @@ enum BackgroundSyncLogger {
         guard let html = htmlContent, htmlLooksDoubleEscaped(html) else { return }
         logBodyRender(
             "⚠️ DOUBLE-ESCAPE in stored body [\(source)] headerId=\(headerId.prefix(48)) "
-            + "htmlLen=\(html.count) htmlHead=\(String(html.prefix(200)).debugDescription)"
+            + "htmlLen=\(html.count)"
         )
     }
 }
