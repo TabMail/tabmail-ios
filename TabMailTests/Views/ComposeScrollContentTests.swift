@@ -97,6 +97,27 @@ struct ComposeScrollContentTests {
         }
     }
 
+    @Test("Compose's body grows with every line typed in it")
+    func theBodyGrowsWhileTyping() async throws {
+        try await withCompose(prefillBody: "First line") { window in
+            _ = await Self.waitUntil { Self.textViews(in: window).contains { $0.text == "First line" } }
+            let editor = try #require(Self.textViews(in: window).first { $0.text == "First line" }, "control: the body editor holds the text")
+            try await Task.sleep(for: .seconds(1))
+            let focused = editor.becomeFirstResponder()
+            #expect(focused, "control: the body takes the keyboard")
+            // SwiftUI learns of the focus a moment later, as when a user taps.
+            try await Task.sleep(for: .milliseconds(500))
+            let start = editor.frame.height
+            editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+            for line in 2...12 { editor.insertText("\nLine \(line)") }
+            let needed = editor.sizeThatFits(CGSize(width: editor.bounds.width, height: .greatestFiniteMagnitude)).height
+            #expect(needed > start, "control: twelve lines need more than \(start)")
+            let grew = await Self.waitUntil { editor.frame.height >= needed - 1 }
+            #expect(grew, "the body is \(editor.frame.height) high and its text needs \(needed)")
+            editor.resignFirstResponder()
+        }
+    }
+
     // MARK: - Harness
 
     /// The keyboard's frame as the system announces it, apart from anything the app computes.

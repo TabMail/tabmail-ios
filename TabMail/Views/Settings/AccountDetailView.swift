@@ -207,8 +207,8 @@ struct AccountDetailView: View {
                 // every keystroke (DB write + navigationStore mutation) invalidates
                 // the view mid-edit and resets the TextEditor caret to the end.
                 TextEditor(text: $signatureText)
+                    .growsWithText(signatureText)
                     .focused($signatureFocused)
-                    .scrollDisabled(true)
                     .frame(minHeight: 40)
 
                 Toggle("Place below quote", isOn: Binding(
