@@ -2473,6 +2473,9 @@ struct DynamicIslandChat: View {
         // Track accountId for PendingOperation queue after save
         var savedAccountId: String?
 
+        // Before the row is saved: an upload already waiting sends the row as it is then.
+        DraftSessionRegistry.shared.holdUploadWhileOpen(draftKey)
+
         // Try to load existing draft — mutate in place to preserve all fields
         // (especially v24 server sync: serverDraftId, serverPushStatus, rfc822MessageId, attachmentsDirName)
         let loadStart = Date()

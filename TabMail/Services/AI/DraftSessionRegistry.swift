@@ -26,9 +26,10 @@ import Synchronization
 /// (`enforceTurnBudgets` via `appendTurn`, `evictHistoryBeyondCapImpl`,
 /// `evictComposeSessionsImpl`) until later the same day — the rule is a statement
 /// about every consumer, so the census is
-/// `rg -ln 'DraftSessionRegistry' TabMail/` (5 production files: this one, the two
-/// stores, and the two producers, `ComposeView` and `ChatNewThreadView`, a new
-/// email's chat in the chat view). Use the snapshot as a cheap
+/// `rg -ln 'DraftSessionRegistry' TabMail/` (7 production files: this one, the two
+/// stores, the two producers, `ComposeView` and `ChatNewThreadView`, a new
+/// email's chat in the chat view, and two that only use the upload wait below,
+/// `DynamicIslandChatButton` and `AccountOperationSchedulingPolicy`). Use the snapshot as a cheap
 /// first filter if you like, but re-ask `isActive(_:)` / `activeComposeSessionIds()`
 /// INSIDE the write block — both are nonisolated synchronous `Mutex` reads precisely
 /// so that is legal.
@@ -66,7 +67,7 @@ import Synchronization
 /// *when* the registry is asked, not merely *that* it is asked.
 ///
 /// SUBTRACT — this is the ONE file carried from the reference's draft-lineage
-/// bucket. It depends on nothing but `Synchronization`, so `DraftStoreStageAB`,
+/// bucket. Its open set depends on nothing but `Synchronization`, so `DraftStoreStageAB`,
 /// `DraftLineage`, `ComposeCloseState` and `ComposeGenerationCursor` do not arrive
 /// with it. It stores a PLAIN `draftId`, never a generation-bearing key, because
 /// the durable consumers (`DraftStore.evictImpl`'s row loop and its
@@ -94,6 +95,11 @@ final class DraftSessionRegistry: Sendable {
         /// screen. `&+` because wrapping after 2^64 registrations is still a
         /// CHANGE, which is all the check tests for.
         var registrations: UInt64 = 0
+        /// The open drafts whose queued upload waits (ADR-IOS-126): an AI edit is saved, and its
+        /// upload queued, at once, but the queue sends it only when the user saves or closes. In
+        /// memory only: the queued upload is on disk, so an app that ends meanwhile uploads it at
+        /// the next launch, where nothing is held.
+        var heldUploads: Set<String> = []
     }
 
     private let active = Mutex<State>(State())
@@ -107,12 +113,38 @@ final class DraftSessionRegistry: Sendable {
     }
 
     /// A compose closed. Decrements the refcount; drops the id at zero. A spurious
-    /// unregister for an id at zero is a no-op (never goes negative).
+    /// unregister for an id at zero is a no-op (never goes negative). The last close
+    /// of a draft whose upload waited for it starts the queue.
     func unregister(_ draftId: String) {
-        active.withLock { state in
-            guard let count = state.counts[draftId] else { return }
-            if count <= 1 { state.counts[draftId] = nil } else { state.counts[draftId] = count - 1 }
+        let uploads = active.withLock { state -> Bool in
+            guard let count = state.counts[draftId] else { return false }
+            guard count <= 1 else {
+                state.counts[draftId] = count - 1
+                return false
+            }
+            state.counts[draftId] = nil
+            return state.heldUploads.remove(draftId) != nil
         }
+        if uploads { Task { await AccountManager.shared.drainPendingQueue() } }
+    }
+
+    /// An AI edit is about to be saved: the draft's upload waits until the user saves or closes it.
+    /// Does nothing when the draft is no longer open, so an edit that lands after the close uploads.
+    func holdUploadWhileOpen(_ draftId: String) {
+        active.withLock { state in
+            guard state.counts[draftId] != nil else { return }
+            state.heldUploads.insert(draftId)
+        }
+    }
+
+    /// The user saved the draft: nothing waits any more.
+    func releaseUpload(_ draftId: String) {
+        active.withLock { _ = $0.heldUploads.remove(draftId) }
+    }
+
+    /// Whether the queue leaves this draft's upload waiting.
+    func isUploadHeld(_ draftId: String) -> Bool {
+        active.withLock { $0.heldUploads.contains(draftId) }
     }
 
     /// Whether the user currently has this draftId open in any ComposeView.

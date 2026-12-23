@@ -3492,7 +3492,8 @@ struct ComposeView: View {
         // then a no-op (`tryResolve`).
         await ComposeDraftGuards.runCheckedDurableSaveThenDismiss(
             save: {
-                await AccountManager.shared.queueDraftSave(
+                DraftSessionRegistry.shared.releaseUpload(draftId)
+                return await AccountManager.shared.queueDraftSave(
                     draftId: draftId, accountId: rowAccountId)
             },
             dismiss: {

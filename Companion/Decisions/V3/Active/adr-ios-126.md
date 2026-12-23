@@ -1,0 +1,30 @@
+## ADR-IOS-126: An AI Edit of an Open Draft Reaches the Server on Save or Close
+
+**Status:** Active (2026-12-23). Builds on ADR-IOS-018 (action queue) and ADR-IOS-096 (Discard).
+
+**Context:** The agent's autosave writes the edited draft to the phone and queued its upload, which went out at once.
+The server's Drafts, and with it every other device, showed text the user was still looking at and had not kept. The
+save on the phone has to stay immediate, so that the edit survives an app that ends.
+
+**Decision:**
+1. The autosave still saves the row and queues the upload (`.saveDraft`) at once. While the draft is open, the queue
+   leaves that upload waiting: `DynamicIslandChat.autoSaveDraft` calls `DraftSessionRegistry.holdUploadWhileOpen` before
+   it saves, and `AccountOperationExecutor.preflight` answers `.notReady`. The entry keeps its place, is charged no
+   retry and starts no further queue run. The same for every account type.
+2. Save in compose ends the wait (`releaseUpload`), and so does the last close of that draft (`unregister`), which also
+   starts the queue. An AI edit that lands after the close is not held.
+3. The wait is in memory only. The queued upload is on disk, so an app that ends while the draft is open uploads the edit
+   at the next launch.
+4. A draft with an Outbox row (`AccountManager.draftHeldByOutbox`, read from the database, so it also holds after a
+   relaunch) uploads only once that row is gone. Uploaded while its email goes out, its copy could stay in Drafts. A
+   completed send deletes the draft, so its upload ends without a request; Undo Send and Move to Drafts return the draft,
+   and it uploads then. The row is found by draft id, not account: a send whose From was changed names the other account.
+
+**Consequences:**
+- Other devices show an AI edit after Save or close, not during the edit.
+- A send that failed for good keeps its draft off the server until the user retries it, moves it to Drafts or discards it;
+  the email is visible in the Outbox meanwhile.
+- A new draft the AI edited that was never saved or closed has no server copy, so Discard deletes it, as it does any draft
+  that never reached the server. A draft already on the server keeps the AI edit on Discard (ADR-IOS-096) and uploads it.
+- An upload the queue has already started when an AI edit is saved may still carry that edit.
+- A close SwiftUI does not report leaves the upload waiting until the next launch.

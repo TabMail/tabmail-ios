@@ -271,7 +271,7 @@ struct ComposeAttachmentCarryTests {
         // A save the queue admitted closes compose: the push, then the real dismissal, and the
         // refusal's message otherwise (`ComposeDraftGuards.runCheckedDurableSaveThenDismiss`, whose
         // own tests drive both arms).
-        #expect(flat.contains("await ComposeDraftGuards.runCheckedDurableSaveThenDismiss( save: { await AccountManager.shared.queueDraftSave( draftId: draftId, accountId: rowAccountId) }, dismiss: { onAgentOutcome?(.savedDraft) dismiss() }, onAdmissionFailure: {"),
+        #expect(flat.contains("await ComposeDraftGuards.runCheckedDurableSaveThenDismiss( save: { DraftSessionRegistry.shared.releaseUpload(draftId) return await AccountManager.shared.queueDraftSave( draftId: draftId, accountId: rowAccountId) }, dismiss: { onAgentOutcome?(.savedDraft) dismiss() }, onAdmissionFailure: {"),
                 "compose's Save pushes to the account its row is saved under (ios#1890), tells a chat whose card it is, then dismisses compose itself")
     }
 

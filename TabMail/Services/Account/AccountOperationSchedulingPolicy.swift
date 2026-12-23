@@ -58,6 +58,18 @@ extension AccountOperationExecutor {
         if let sourceFolder, sourceFolder.uidValidityResetPendingAt != nil {
             return .notReady("folder \(fetched.folderPath) is mid UIDVALIDITY reset")
         }
+        // An AI edit of a draft uploads once the user saves or closes it. A draft in the Outbox waits
+        // until its email has gone out or is taken back: uploaded meanwhile, its copy could stay in
+        // Drafts after the email. A completed send deletes the draft, so the upload then ends without
+        // a request (ADR-IOS-126).
+        if fetched.type == .saveDraft, let draftId = fetched.draftId ?? fetched.messageIds.first {
+            if DraftSessionRegistry.shared.isUploadHeld(draftId) {
+                return .notReady("the draft is open")
+            }
+            if try AccountManager.draftHeldByOutbox(draftId: draftId, db: db) {
+                return .notReady("the draft is in the Outbox")
+            }
+        }
         let nonDraftTypes: Set<OperationType> = [
             .archive, .delete, .move,
             .markRead, .markUnread, .markFlagged, .markUnflagged,
