@@ -6,6 +6,7 @@ import Foundation
 
 /// Thread display info passed to MessageRowView for thread-aware rendering.
 struct ThreadDisplayInfo {
+    /// The row's sender line: the thread's senders, or in Drafts and Sent its recipients.
     let senderList: String
     let memberCount: Int
     let threadTag: ActionTag?
@@ -33,15 +34,21 @@ struct ThreadGroup: Identifiable, Equatable {
     var hasUnread: Bool
     var members: [MessageSnapshot]
 
-    /// Build a ThreadDisplayInfo for passing to MessageRowView.
-    var displayInfo: ThreadDisplayInfo? {
+    /// Build a ThreadDisplayInfo for passing to MessageRowView. `showsRecipients`: in Drafts and Sent the
+    /// row names everyone the thread's emails go to, newest email first and each address once, since
+    /// their sender is always the user. A list holds only the emails of the folders it shows
+    /// (`InboxListReader`), so a reply the user received is never a member there.
+    func displayInfo(showsRecipients: Bool) -> ThreadDisplayInfo? {
         guard isThread else { return nil }
         let inboxMembers = members.filter({ $0.isInInbox })
         let allTagged = inboxMembers.allSatisfy { $0.actionTag != nil }
         let anyStillProcessing = inboxMembers.contains { $0.actionTag != nil && !$0.isReplyProcessed }
         let union = UserLabel.union(members.map(\.userLabels))
         return ThreadDisplayInfo(
-            senderList: allSenders.joined(separator: ", "),
+            senderList: showsRecipients
+                ? MessageRowView.senderDisplay(
+                    from: "", to: RecipientEntry(members.map(\.to)).draftEntries.joined(separator: ", "), showsRecipient: true)
+                : allSenders.joined(separator: ", "),
             memberCount: memberCount,
             threadTag: threadTag,
             hasUnread: hasUnread,

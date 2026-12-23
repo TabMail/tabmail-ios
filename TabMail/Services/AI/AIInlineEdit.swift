@@ -366,7 +366,7 @@ extension AIService {
     /// THE run of a compose request, for the compose edit (`runComposeEditRequest`) and the chat
     /// view field's compose-text request (`performComposeText`) alike: one Demo Mode call, the
     /// request, and the answer's text. AI turned off while it runs gives nil, with no Demo Mode
-    /// call used; no answer throws `InlineEditFailure`. `label` names the request in debug logs.
+    /// call used; no answer throws `InlineEditFailure`, or `OwnKeyRefusal`. `label` names the request in debug logs.
     func runComposeRequest(
         _ request: CompletionsRequest, label: String, privacy: PrivacyToolLoop,
         onSSEEvent: BackendClient.SSEEventHandler? = nil, invocation: ToolInvocation = .noninteractive
@@ -410,6 +410,7 @@ extension AIService {
         guard let text = response.assistant, !text.isEmpty else {
             BackgroundSyncLogger.logDebug("[AIService] \(label): no assistant text (errorLen=\(response.error?.count ?? 0))")
             BackgroundSyncLogger.logChatError("Edit without an answer: \(response.error ?? response.error_code ?? "no error given")")
+            if let refusal = OwnKeyRefusal(response) { throw refusal }
             throw InlineEditFailure(message: "The edit couldn't be made. Please try again.")
         }
 

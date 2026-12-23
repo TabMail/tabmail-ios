@@ -232,10 +232,7 @@ enum ChatTimeStamp {
            date >= weekAgo, date < now {
             return "\(FixedDateFormat.formatter("EEE", timeZone: zone).string(from: date)) \(time)"
         }
-        // "This year" is the Gregorian year the text shows, not the phone calendar's year.
-        var gregorian = Calendar(identifier: .gregorian)
-        gregorian.timeZone = zone
-        let format = gregorian.isDate(date, equalTo: now, toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
+        let format = date.isInGregorianYear(of: now, timeZone: zone) ? "MMM d" : "MMM d, yyyy"
         return "\(FixedDateFormat.formatter(format, timeZone: zone).string(from: date)), \(time)"
     }
 }

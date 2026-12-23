@@ -752,7 +752,7 @@ struct ChatReplyFieldTests {
         // Collapsed, the reply field's Send takes the field's route; the open sheet keeps the chat's.
         let message = try Self.body(of: "private func sendMessage() {", in: text)
         // Send refuses only an empty input, and the collapsed field then takes its own route.
-        #expect(message.hasPrefix(" let text = inputText.trimmingCharacters(in: .whitespaces) guard !text.isEmpty else { return } if let replyField, !isExpanded { sendFromReplyField(text, replyField) return }"))
+        #expect(message.hasPrefix(" let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines) guard !text.isEmpty else { return } if let replyField, !isExpanded { sendFromReplyField(text, replyField) return }"))
         let send = try Self.body(of: "private func sendFromReplyField(_ text: String, _ field: ChatReplyField) {", in: text)
         // A new email's chat's own Send runs first: with nobody picked it asks and the send stops
         // there; with people picked, the words are the message of the email written to them (what
