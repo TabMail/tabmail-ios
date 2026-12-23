@@ -946,8 +946,8 @@ struct MailNavigationView: View {
         // small integer that COLLIDES across accounts, so without it a tap on
         // account A's push could open account B's message. Present in the push
         // payload (proven by MARK_READ, `AppDelegate.swift:124`). A `nil`
-        // accountId (legacy tray, bare watchdog fallback, scheduled/overdue
-        // proactive) now FAILS CLOSED — no messageId-only global match; the tap
+        // accountId (legacy tray, bare watchdog fallback, a reminder from an old
+        // build) now FAILS CLOSED — no messageId-only global match; the tap
         // falls through to the sentinel, whose ladder also fails closed, so it
         // lands on the inbox instead of risking a cross-account open (UID sweep).
         // The routing decision itself is the pure, testable `notificationOpenId`.

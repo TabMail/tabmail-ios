@@ -101,6 +101,15 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **Current tracker census (2026-12-22, #1781): unchanged at 6 `open` records.** Adds one
+> `accepted` record, `IOS-CHAT-002`: on a large iPhone in landscape, a contact or `mailto:` link
+> tapped while a new email covers an open email's chat opens its new email only after Back (a rare,
+> harmless display glitch).
+
+> **Current tracker census (2026-12-22, #891): unchanged at 6 `open` records.** Adds one
+> `accepted` record, `IOS-LABEL-005`: a Gmail label added on the server, during an expired change history,
+> to an email the phone holds with no label shows only after that email next changes on the server.
+
 > **Current tracker census (2026-12-22, #1587): unchanged at 6 `open` records.** Adds one
 > `accepted` record, `IOS-UI-008`: a refused Undo closes the database upgrade's notice or progress
 > screen if it is up at that moment (a rare, harmless display glitch; the banner stays).
@@ -299,6 +308,12 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | [IOS-IMAP-016](Companion/Process/Current/KnownIssues/Amendments/ios-imap-016.md) | `open` | 🔓 OPEN (2026-08-12) — SwiftMail's current RFC 2047 encoder still admits raw controls and can exceed encoded-word and full physical Subject-line limits; its MIME builders also contain six raw filename and four raw content-type interpolations, two of each TabMail-reachable. PR #37 fully protects TabMail's current Subject paths at the app boundary with `RFC2047.encodeHeaderValue`, but that does not fix SwiftMail for other callers and the attachment parameter family remains live. Remedy is upstream at Cocoanetics followed by fork synchronization; issue #10 remains open |
 | [IOS-IMAP-017](Companion/Process/Current/KnownIssues/Amendments/ios-imap-017.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-08, #414, #417).** A gesture on an email a screen showed before its folder's UIDVALIDITY reset never reaches the email re-seated at that id; an email view, chat, Move or label sheet held open across the reset refuses until reopened, a list row loaded incrementally after it refuses until the next full read, a read, flag or tag queued across it keeps its flip in the email view until reopened, and a card can show a stale folder, or the label sheet the re-seated email's labels, until the chat reads its thread again or the sheet closes. |
 
+### CHAT (1)
+
+| ID | Class | Executive statement |
+|---|---|---|
+| [IOS-CHAT-002](Companion/Process/Current/KnownIssues/Amendments/ios-chat-002.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-22, #1781)** — on a large iPhone in landscape (expanded split view), a contact or `mailto:` link tapped while a new email covers an open email's chat opens its new email only after Back; nothing is lost or sent; a rare, harmless display glitch, not fixed. |
+
 ### COMPOSE (1)
 
 | ID | Class | Executive statement |
@@ -444,6 +459,12 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | ID | Class | Executive statement |
 |---|---|---|
 | [IOS-TEST-012](Companion/Process/Current/KnownIssues/Amendments/ios-test-012.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-10-26, owner; extended after review round c4)** — eight guided-tutorial hooks in SwiftUI view code have no committed test (the scripted chat prompt forwarded to the script, the practice reply's no-undo send, the found-on-their-own records for inbox tag taps, message-view tag taps and inbox chat, Compose's Use Suggestion gate, the chat's scripted-edit send, and opening Jordan's email finishing part 3). Unit tests cannot reach a view's private function; the decisions behind each hook are tested at the coordinator and service. A lost hook re-teaches a part, delays the practice send, skips or stalls part 2's edit step, or shows an error in part 3 or leaves it unfinished; nothing is lost |
+
+### LABEL (1)
+
+| ID | Class | Executive statement |
+|---|---|---|
+| [IOS-LABEL-005](Companion/Process/Current/KnownIssues/Amendments/ios-label-005.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-21, #891)** — a Gmail label added on the server while the app's change history was expired, to an email the phone holds with no label, shows only after that email next changes on the server; labels changed on labelled emails are re-read after the expiry. |
 
 ## GitHub live trackers (updated 2026-08-20)
 

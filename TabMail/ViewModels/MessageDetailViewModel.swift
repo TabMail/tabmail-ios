@@ -458,8 +458,8 @@ final class MessageDetailViewModel {
     /// Pure routing decision for a notification message deep-link tap: the id
     /// `MailNavigationView` opens. A staged row matches ONLY when the tap
     /// carries an accountId and that row belongs to it — a nil accountId
-    /// (legacy tray payload, bare watchdog fallback, scheduled/overdue
-    /// proactive reminder) must never take the global messageId-only fast path,
+    /// (legacy tray payload, bare watchdog fallback, an old build's
+    /// reminder) must never take the global messageId-only fast path,
     /// because a provider id is not globally unique (an IMAP UID is a
     /// per-mailbox small integer) and the opened row is what
     /// `markReadOnOpenIfNeeded` durably marks read. A refused/absent staged
@@ -786,7 +786,7 @@ final class MessageDetailViewModel {
         // accountId disambiguates the same provider id (an IMAP UID is a
         // per-mailbox small integer → COLLIDES across accounts) so account A's
         // push never opens account B's message. A `nil` accountId (legacy tray,
-        // bare watchdog fallback, scheduled/overdue proactive) must FAIL CLOSED —
+        // bare watchdog fallback, a reminder from an old build) must FAIL CLOSED —
         // a messageId-only global match could open + durably mark-read the wrong
         // account's row. The tap then pops to inbox (UID sweep).
         guard let accountId else { return nil }

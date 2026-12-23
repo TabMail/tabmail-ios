@@ -189,10 +189,13 @@ struct EmailBannerOpenClearWiringTests {
     @Test("Every reminder and nudge ProactiveNotifyService posts carries the hash key")
     func remindersCarryTheHashKey() throws {
         let text = try Self.source("TabMail/Services/AI/ProactiveNotifyService.swift")
-        #expect(Self.count("content.userInfo = [\"hash\": reminder.hash,", in: text) == 1)
-        #expect(Self.count("content.userInfo = [\"hash\": r.hash,", in: text) == 1)
-        #expect(Self.count("info[\"hash\"] = r.hash", in: text) == 1)
+        #expect(Self.count("\"hash\": reminder.hash,", in: text) == 1, "dueContent")
+        #expect(Self.count("info[\"hash\"] = r.hash", in: text) == 1, "nudgeRequest")
+        #expect(Self.count("let content = Self.dueContent(for: reminder, ", in: text) == 1, "due")
+        #expect(Self.count("let content = Self.dueContent(for: r, ", in: text) == 1, "overdue")
+        #expect(Self.count("let request = Self.nudgeRequest(for: r, header: header)", in: text) == 1, "nudge")
         #expect(Self.count("UNNotificationRequest(identifier:", in: text) == 3)
+        #expect(Self.count("UNMutableNotificationContent()", in: text) == 2, "both builders, nothing built elsewhere")
     }
 
     /// Each email category is registered with the system, so its action buttons show.

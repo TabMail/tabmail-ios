@@ -131,9 +131,12 @@ struct ReminderBuilderSwitchTests {
         let liveKey = entering ? Self.realKey : Self.demoKey
         let otherKey = entering ? Self.demoKey : Self.realKey
         let otherBefore = defaults.data(forKey: otherKey)
-        _ = await DisabledRemindersStore.withTestDefaults(defaults) {
+        let built = await DisabledRemindersStore.withTestDefaults(defaults) {
             Task { await ReminderBuilder.buildReminderList(includeDisabled: true) }
         }.value
+        let suppressed = built.first { $0.hash == rows.hash(rows.overdue) }
+        #expect(suppressed?.enabled == false && suppressed?.email == NotifiedEmail(accountId: rows.overdue.accountId, messageId: rows.overdue.messageId),
+                "control: the suppressed reminder still names its email")
         let live = Self.decoded(defaults, liveKey)
         #expect(live[rows.hash(rows.migrating)]?.enabled == false, "control: the migrated hash was written")
         #expect(live[rows.hash(rows.overdue)]?.enabled == false, "control: the overdue reminder was suppressed")
