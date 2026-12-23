@@ -2789,4 +2789,32 @@ struct InboxMarkReadOnArchiveDeleteTests {
         #expect(final?.isRead == false)
         #expect(try await opsInDrainOrder(pool).map(\.type) == [.markRead, .markUnread])
     }
+
+    @Test("Undo of an archive made with the setting off leaves an email the user read after archiving it read")
+    func undoAfterTheUserReadItWithTheSettingOff() async throws {
+        let (pool, inbox, archive, _, dir, previous) = try makeTestDB()
+        defer {
+            restoreTestDB(previous: previous, pool: pool, dir: dir)
+            clearOverlay(); UndoService.shared.dismissAll()
+        }
+        clearOverlay(); UndoService.shared.dismissAll()
+        setSetting(false)
+        let target = makeDurableHeader(folder: inbox, messageId: "m-undo-user-read")
+        try await pool.writeWithoutTransaction { db in try target.insert(db) }
+        let id = target.id
+
+        let vm = InboxViewModel(folders: [inbox])
+        vm.archive(id, stamp: vm.displayStamp)
+        try await settleMove(pool, ids: [id], to: archive.id)
+        let archived = try await pool.read { db in try #require(try MessageHeader.fetchOne(db, key: id)) }
+        #expect(!archived.isRead, "setup: the archive left it unread")
+        await AccountManager.shared.markRead([archived])
+
+        await UndoService.shared.undo()
+        try await settleMove(pool, ids: [id], to: inbox.id)
+
+        let final = try await pool.read { db in try MessageHeader.fetchOne(db, key: id) }
+        #expect(final?.isRead == true, "Undo took back a read the archive did not make")
+        #expect(try await opsInDrainOrder(pool).map(\.type) == [.markRead])
+    }
 }
