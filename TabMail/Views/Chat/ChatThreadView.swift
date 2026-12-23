@@ -1786,7 +1786,8 @@ struct ChatThreadView: View {
     /// `ChatSuggestionConfig.writtenHold` to be read; the field's compose awaits this before its
     /// card opens (`ToolInvocation.fieldWritten`). Stop ends the hold early, and no card opens.
     private func fieldMessageWritten() async {
-        guard fieldMessage != nil else { return }
+        // A stopped send that finishes late: the message up now, if any, is a newer send's.
+        guard !Task.isCancelled, fieldMessage != nil else { return }
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[Chat] field email written; the message holds before its card")
         }

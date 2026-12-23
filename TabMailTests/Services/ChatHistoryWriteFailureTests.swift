@@ -146,8 +146,9 @@ struct ChatHistoryWriteFailureTests {
             try db.execute(sql: "CREATE TRIGGER refuse_turn BEFORE INSERT ON chatTurn BEGIN SELECT RAISE(ABORT, 'refused'); END")
         }
         session.chatMessages.append(ChatMessage(role: .user, content: "Hello", timestamp: Date()))
-        await session.appendTurn(turn(), admission: nil)
-        session.lastFailedSend = .init(text: "Hello")
+        let failed = turn()
+        await session.appendTurn(failed, admission: nil)
+        session.lastFailedSend = .init(text: "Hello", turn: failed)
         session.chatMessages.append(ChatMessage(role: .agent, content: "Couldn't connect.", timestamp: Date()))
         #expect(warnings(session) == [ChatPillState.Session.historySaveFailedWarning])
 

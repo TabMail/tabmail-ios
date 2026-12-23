@@ -142,9 +142,8 @@ struct ComposeSuggestionPersistTests {
 
     // MARK: - The chat's AI Suggestion card (ADR-IOS-114 decision 16)
     //
-    // The card's suggestion box and its buttons are out of the accessibility tree in the
-    // running app (tabmail-ios#1124), so a tap on Use Suggestion cannot be driven: these tests
-    // drive the transitions the card runs instead (memory 128).
+    // These tests drive the transitions the card runs, without the card on screen. The tap on Use
+    // Suggestion itself is in `ComposeScrollContentTests`.
 
     private static let cardSuggestion = "Hello Sam,\n\nYes, Tuesday works for me.\n\nThanks."
     private static let laterRowReply = "A rewritten reply."

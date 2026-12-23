@@ -98,13 +98,13 @@ struct ExchangeSendPayloadTests {
         #expect(payload["subject"] as? String == subject)
     }
 
-    @Test("A Graph error body is summarized as code and message")
-    func graphErrorSummary() {
+    @Test("A Graph error body is named by its code, never its message")
+    func graphErrorCode() {
         let body = Data(#"{"error":{"code":"SomeCode","message":"Some message."}}"#.utf8)
-        #expect(ExchangeProvider.graphErrorSummary(body) == "SomeCode: Some message.")
-        #expect(ExchangeProvider.graphErrorSummary(Data(#"{"error":{"code":"SomeCode"}}"#.utf8)) == "SomeCode")
-        #expect(ExchangeProvider.graphErrorSummary(Data(#"{"error":{"code":"SomeCode","message":""}}"#.utf8)) == "SomeCode")
-        #expect(ExchangeProvider.graphErrorSummary(Data("not json".utf8)) == nil)
-        #expect(ExchangeProvider.graphErrorSummary(nil) == nil)
+        #expect(ExchangeProvider.graphErrorCode(body) == "SomeCode")
+        #expect(ExchangeProvider.graphErrorCode(Data(#"{"error":{"code":"SomeCode"}}"#.utf8)) == "SomeCode")
+        #expect(ExchangeProvider.graphErrorCode(Data(#"{"error":{"code":"SomeCode","message":""}}"#.utf8)) == "SomeCode")
+        #expect(ExchangeProvider.graphErrorCode(Data("not json".utf8)) == nil)
+        #expect(ExchangeProvider.graphErrorCode(nil) == nil)
     }
 }

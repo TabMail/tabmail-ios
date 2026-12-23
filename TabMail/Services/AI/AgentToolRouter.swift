@@ -53,7 +53,13 @@ final class ComposeOutcomeState: @unchecked Sendable {
     var resolved: Bool { lock.withLock { _resolved } }
     var outcome: ComposeOutcome { lock.withLock { _outcome } }
 
-    init() {}
+    /// The chat whose field asked for the card: the card's Send takes the field's kept words out
+    /// as its email is queued (`AccountManager.queueSend`). Nil when no field asked.
+    let fieldWordsKey: String?
+
+    init(fieldWordsKey: String? = nil) {
+        self.fieldWordsKey = fieldWordsKey
+    }
 
     /// Atomically transition to resolved. Returns `true` only on the first
     /// call; every subsequent call returns `false` without mutating state.
@@ -520,7 +526,7 @@ final class AgentToolRouter {
             let isAllDay: Bool
             /// Human-readable change descriptions for edit confirmations (e.g., "title: Meeting → Standup").
             var changes: [String] = []
-            /// Attendee emails for display in confirmation card (invitations will be sent).
+            /// The guests, each named with the address (`cardGuest`), for display in confirmation card (invitations will be sent).
             var attendees: [String] = []
             /// IANA timezone identifier for display (e.g., "Asia/Tokyo"). Nil = device timezone.
             var timeZoneId: String?
@@ -717,7 +723,7 @@ extension AgentToolRouter {
         fieldWordsKey: String? = nil,
         make: (@escaping @MainActor (ComposeOutcome) -> Void, ComposeOutcomeState) -> ComposeRequest
     ) async -> ComposeOutcome {
-        let state = ComposeOutcomeState()
+        let state = ComposeOutcomeState(fieldWordsKey: fieldWordsKey)
         let outcome = await awaitComposeOutcome(state: state, fieldWordsKey: fieldWordsKey, make: make)
         composeQueue.removeAll { $0.outcomeState === state }
         return outcome
@@ -749,7 +755,7 @@ extension AgentToolRouter {
                     return
                 }
                 let request = make({ outcome in
-                    // Called from ComposeView send()/onDisappear/failure path
+                    // Called from ComposeView send()/discard/save/onDisappear
                     // (MainActor). `tryResolve` is atomic so we don't depend
                     // on that isolation for correctness.
                     guard state.tryResolve(outcome) else { return }
