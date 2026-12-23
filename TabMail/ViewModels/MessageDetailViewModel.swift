@@ -203,13 +203,13 @@ final class MessageDetailViewModel {
     /// Test seam: called synchronously on every assignment of a `DisplayField`,
     /// with the new value already in place, so a test sees every publication.
     @ObservationIgnored var _publicationHook: (@MainActor (DisplayField) -> Void)?
-    /// Test seam: called synchronously INSIDE a whole-chat action's read of its rows
+    /// Test seam: called synchronously INSIDE an action's read of its stored rows
     /// (`lookupChatRows`), between its folder fetch and its row fetch: the folder fetch has fixed
     /// the read's database snapshot, so a test can land a write, an overlay retire or an unstage
-    /// within that read, before the rows are fetched. Called on the
+    /// within that read, before the rows are fetched, or throw to fail the read. Called on the
     /// read's thread, so it must not touch MainActor state. Debug builds only; no production
     /// caller sets it.
-    @ObservationIgnored var _chatRowsReadHook: (@Sendable () -> Void)?
+    @ObservationIgnored var _chatRowsReadHook: (@Sendable () throws -> Void)?
     /// The row changes held back while the screen is frozen, waiting for the release to replay them.
     var pendingRefreshIdsForTesting: Set<String> { pendingRefreshIds }
     /// How many times each field was assigned since init.
@@ -2666,12 +2666,12 @@ final class MessageDetailViewModel {
     @discardableResult
     func archiveMessages(_ msgs: [MessageHeader]) -> Bool {
         guard let first = msgs.first else { return false }
+        let stored = storedRowsForRoleMove(msgs)
         // Archive-from-Archive is a no-op: no undo entry, no overlay, no queued
         // move. Role check first — accounts can carry more than one folder of
         // the same role (e.g. iCloud "Trash" + "Deleted Messages") and the
         // canonical lookup below is fetchOne-arbitrary among them.
-        guard lookupFolderRole(first.folderId) != .archive,
-              lookupFolderRole(first.folderId) != .drafts else {
+        guard stored.role != .archive, stored.role != .drafts else {
             BackgroundSyncLogger.logInbox("[NoOpGuard] detail archiveMessage suppressed — already archived: \(first.id)")
             return false
         }
@@ -2685,8 +2685,26 @@ final class MessageDetailViewModel {
         // the tag in the overlay so the mid-drain window doesn't flash it.
         // `isRead` rides the same coalesced entry (mark-as-read-on-archive/
         // delete, default ON) — see `InboxViewModel.archive(_:)`.
-        return recordMove([MoveGroup(msgs: msgs, toPath: archiveFolder.path, toFolderId: archiveFolder.id,
+        return recordMove([MoveGroup(msgs: stored.msgs, toPath: archiveFolder.path, toFolderId: archiveFolder.id,
                                      destIsInbox: false)], roleMove: true)
+    }
+
+    /// What an archive or delete of emails that share one folder reads as it starts, in one read:
+    /// that folder's role, and `msgs` with the read state as stored (or staged) and a pending read
+    /// change on top, so Undo marks unread only an email this action marked read. The open screen
+    /// can hold an older read state (sync posts no per-row change for it). As `recordChatMove`, the
+    /// overlay is taken before the read. An email neither stored nor staged keeps the read state
+    /// shown; if the read fails, every email does and the role is unknown, and the action goes on.
+    private func storedRowsForRoleMove(_ msgs: [MessageHeader]) -> (role: FolderRole?, msgs: [MessageHeader]) {
+        let overlay = manager.snapshotOverlay()
+        guard let stored = lookupChatRows(msgs) else { return (nil, msgs) }
+        let recorded = msgs.map { msg in
+            guard let row = stored.rows[msg.id] else { return msg }
+            var recorded = msg
+            recorded.isRead = manager.overlayAdjustedSnapshot(row, in: overlay).isRead
+            return recorded
+        }
+        return (msgs.first.flatMap { stored.roles[$0.folderId] }, recorded)
     }
 
     /// Mirror the mark-as-read-on-archive/delete flip onto the in-memory rows
@@ -2695,9 +2713,9 @@ final class MessageDetailViewModel {
     /// primary `message` when it is the one being acted on, and the matching
     /// thread card, which `updateThreadMessageFolder` deliberately KEEPS
     /// VISIBLE after an archive/delete (it only relabels its location).
-    /// Called only when the action's own snapshot of the setting is on.
+    /// Called only when the action's own snapshot of the setting is on. `msg` may hold the stored
+    /// read state (`recordChatMove`, `storedRowsForRoleMove`), so it does not say what the card on screen shows.
     private func markReadOnArchiveDeleteInMemory(_ msg: MessageHeader) {
-        guard !msg.isRead else { return }
         localChangeEpoch += 1
         if msg.id == message?.id { message?.isRead = true }
         if let idx = threadMessages.firstIndex(where: { $0.id == msg.id }) {
@@ -2732,9 +2750,10 @@ final class MessageDetailViewModel {
             }
         }
         AccountManager.logDeleteTrace(accountId: first.accountId, messages: msgs, callSite: "MessageDetailViewModel.deleteMessage")
+        let stored = storedRowsForRoleMove(msgs)
         // Delete-from-Trash is a no-op: no undo entry, no overlay, no queued
         // move. Role check first — see archiveMessages for why.
-        guard lookupFolderRole(first.folderId) != .trash else {
+        guard stored.role != .trash else {
             BackgroundSyncLogger.logInbox(
                 "[RoleActionTrace] detail action=delete phase=refused "
                     + "id=\(first.id) reason=rawRole "
@@ -2756,7 +2775,7 @@ final class MessageDetailViewModel {
         // Delete's destination is never the inbox (guarded above), so
         // `isInInbox` alone determines "leaving the inbox" (F6).
         // `isRead` rides the same coalesced entry — see `archiveMessages(_:)`.
-        guard recordMove([MoveGroup(msgs: msgs, toPath: trashFolder.path, toFolderId: trashFolder.id,
+        guard recordMove([MoveGroup(msgs: stored.msgs, toPath: trashFolder.path, toFolderId: trashFolder.id,
                                     destIsInbox: false)], roleMove: true) else { return false }
         for msg in msgs {
             BackgroundSyncLogger.logInbox(
@@ -2789,9 +2808,10 @@ final class MessageDetailViewModel {
     @discardableResult
     private func recordMove(_ groups: [MoveGroup], roleMove: Bool) -> Bool {
         guard !groups.contains(where: { group in group.msgs.contains { shownRowWasReset($0) } }) else { return false }
-        guard let undo = UndoableAction.move(groups.map { .init(messages: $0.msgs, toPath: $0.toPath) }) else { return false }
-        UndoService.shared.push(undo)
         let marksRead = roleMove && AccountManager.markReadOnArchiveDeleteEnabled
+        guard let undo = UndoableAction.move(
+            groups.map { .init(messages: $0.msgs, toPath: $0.toPath) }, marksRead: marksRead) else { return false }
+        UndoService.shared.push(undo)
         for group in groups {
             for msg in group.msgs {
                 // A card moved again before its first move ran keeps the row
@@ -3002,13 +3022,15 @@ final class MessageDetailViewModel {
     /// nothing moves.
     ///
     /// The undo entry records each row's folder as shown (the visible location is the undo source)
-    /// and its action tag and sort order as stored (or staged, for an email not stored yet), with a
-    /// pending tag intent on top (`AccountManager.overlayAdjustedSnapshot`), read when the action
-    /// starts and before this action's own overlay writes in `recordMove`. The overlay is taken
-    /// before the rows are read, so a pending tag whose write lands and whose overlay entry retires
-    /// during that read is in the row or in the overlay. The chat's rows can hold an older tag (a
-    /// row change waits for its display turn or for a freeze to end, or its writer posts no per-row
-    /// change, and a hidden copy is not refreshed), and Undo writes the recorded tag back. A row
+    /// and its read state, action tag and sort order as stored (or staged, for an email not stored
+    /// yet), with a pending read or tag intent on top (`AccountManager.overlayAdjustedSnapshot`),
+    /// read when the action starts and before this action's own overlay writes in `recordMove`. The
+    /// overlay is taken before the rows are read, so a pending change whose write lands and whose
+    /// overlay entry retires during that read is in the row or in the overlay. The chat's rows can
+    /// hold an older read state or tag (a row change waits for its display turn or for a freeze to
+    /// end, or its writer posts no per-row change, as sync does for read state, and a hidden copy is
+    /// not refreshed). Undo writes the recorded tag back, and marks unread only an email the
+    /// recorded read state says this action marked read. A row
     /// neither stored nor staged is not taken: there is no row to move or restore
     /// (`AccountManager.move` drops it too).
     private func recordChatMove(
@@ -3025,6 +3047,7 @@ final class MessageDetailViewModel {
                       member.folderPath != folder.path else { return nil }
                 let current = manager.overlayAdjustedSnapshot(row, in: overlay)
                 var recorded = member
+                recorded.isRead = current.isRead
                 recorded.actionTag = current.actionTag
                 recorded.tagSortOrder = current.tagSortOrder
                 return recorded
@@ -3132,7 +3155,7 @@ final class MessageDetailViewModel {
         }
     }
 
-    /// For a whole-chat action, in one read: the roles of the rows' folders (a folder with no Folder
+    /// For a whole-chat action, or an archive or delete of emails that share one folder, in one read: the roles of the rows' folders (a folder with no Folder
     /// row has none) and the rows as stored. An id the store does not hold yet is taken from the
     /// staged rows, with the projection the move's resolver uses (`AccountManager.stagedHeadersForAction`); an id neither
     /// stored nor staged is absent. Nil when the read fails. The staged rows are read first: a merge
@@ -3150,7 +3173,7 @@ final class MessageDetailViewModel {
         guard let read = try? dbPool.read({ db -> (roles: [String: FolderRole], rows: [String: MessageHeader]) in
             let roles = Dictionary(try Folder.fetchAll(db, keys: folderIds).map { ($0.id, $0.role) }) { first, _ in first }
             #if DEBUG
-            readHook?()
+            try readHook?()
             #endif
             let rows = Dictionary(try MessageHeader.fetchAll(db, keys: ids).map { ($0.id, $0) }) { first, _ in first }
             return (roles: roles, rows: rows)

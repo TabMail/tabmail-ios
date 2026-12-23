@@ -2153,7 +2153,7 @@ final class InboxViewModel {
             type: .move(fromPath: message.folderPath, toPath: archivePath), messages: [undoSnapshot],
             originalFolderId: message.folderId,
             originalFolderPath: message.folderPath,
-            accountId: message.accountId, timestamp: Date()
+            accountId: message.accountId, timestamp: Date(), marksRead: marksRead
         ))
         enqueueAsShown(stamp: stamp) { [manager] in
             // Read intent BEFORE the move, in this one closure — a move
@@ -2259,7 +2259,7 @@ final class InboxViewModel {
                 isInInbox: false,
                 actionTag: move.message.isInInbox ? .some(nil) : nil))
         }
-        if let undo = UndoableAction(moves: undoMoves, timestamp: Date()) {
+        if let undo = UndoableAction(moves: undoMoves, timestamp: Date(), marksRead: marksRead) {
             UndoService.shared.push(undo)
         }
         // One read and one move per account and destination, never one call
@@ -2370,7 +2370,7 @@ final class InboxViewModel {
             type: .move(fromPath: message.folderPath, toPath: trashPath), messages: [undoSnapshot],
             originalFolderId: message.folderId,
             originalFolderPath: message.folderPath,
-            accountId: message.accountId, timestamp: Date()
+            accountId: message.accountId, timestamp: Date(), marksRead: marksRead
         ))
         enqueueAsShown(stamp: stamp) { [manager] in
             BackgroundSyncLogger.logInbox(
