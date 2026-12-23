@@ -176,7 +176,7 @@ extension AccountManager {
             if result.deduped {
                 BackgroundSyncLogger.logDebug("[Outbox] Deduped duplicate send for draftId=\(draftId) → existing outbox id=\(result.outboxId)")
             } else {
-                BackgroundSyncLogger.logDebug("[Outbox] Queued send to \(draft.to.joined(separator: ", ")) (id: \(result.outboxId))")
+                BackgroundSyncLogger.logDebug("[Outbox] Queued send to \(draft.to.count) recipient(s) (id: \(result.outboxId))")
             }
         }
 
@@ -447,7 +447,7 @@ extension AccountManager {
                     .fetchAll(db)
             }
             for m in stuckMessages {
-                BackgroundSyncLogger.logDebug("[Outbox] Stuck message: id=\(m.id) status=\(m.status) retryCount=\(m.retryCount) sentAt=\(String(describing: m.sentAt)) appendedToSent=\(m.appendedToSent) error=\(m.errorMessage ?? "nil") to=\(m.to)")
+                BackgroundSyncLogger.logDebug("[Outbox] Stuck message: id=\(m.id) status=\(m.status) retryCount=\(m.retryCount) sentAt=\(String(describing: m.sentAt)) appendedToSent=\(m.appendedToSent) errorLen=\(m.errorMessage?.count ?? 0) toLen=\(m.to.count)")
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] ERROR: Failed to check outbox state: \(error)")
@@ -680,7 +680,7 @@ extension AccountManager {
         }
         let provider = queue.provider
 
-        BackgroundSyncLogger.logDebug("[Outbox] Sending message \(current.id) to \(current.to.joined(separator: ", "))")
+        BackgroundSyncLogger.logDebug("[Outbox] Sending message \(current.id) to \(current.to.count) recipient(s)")
 
         do {
             let draft: DraftMessage
@@ -787,7 +787,7 @@ extension AccountManager {
             // 3. Permanent (auth, command rejected, a TLS handshake that failed):
             //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
             if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
-                BackgroundSyncLogger.logError("Send failed for \(current.id): \(error)", source: "outbox:\(current.accountId)")
+                BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
             }
             let errorDesc = String(describing: error)
             let isFatal = Self.isFatalSendError(error)
@@ -808,13 +808,13 @@ extension AccountManager {
                 BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending', will be re-queued on restart")
             }
             if isFatal {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (fatal, no retry — requires user action): \(error)")
+                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (fatal, no retry — requires user action): \(error.textFreeSummary)")
             } else if isTransient {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (transient, will auto-retry on next drain): \(error)")
+                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (transient, will auto-retry on next drain): \(error.textFreeSummary)")
             } else if shouldAutoRetry {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (permanent retry \(newRetryCount)/3, will auto-retry): \(error)")
+                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (permanent retry \(newRetryCount)/3, will auto-retry): \(error.textFreeSummary)")
             } else {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) after \(newRetryCount) permanent failures — marked as failed: \(error)")
+                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) after \(newRetryCount) permanent failures — marked as failed: \(error.textFreeSummary)")
             }
         }
     }

@@ -2583,8 +2583,7 @@ final class MessageDetailViewModel {
                 }
                 if DebugModeManager.isLoggingEnabled() {
                     let htmlLen = self.messageBody?.htmlContent?.count ?? 0
-                    let htmlPreview = String(self.messageBody?.htmlContent?.prefix(200) ?? "nil")
-                    BackgroundSyncLogger.logDebug("[Refetch] Body loaded: htmlLen=\(htmlLen) preview=\(htmlPreview)")
+                    BackgroundSyncLogger.logDebug("[Refetch] Body loaded: htmlLen=\(htmlLen)")
                 }
                 self.isLoading = false
                 if self.messageBody == nil {
@@ -3563,7 +3562,7 @@ final class MessageDetailViewModel {
         let generation = threadLoadGeneration
         if DebugModeManager.isLoggingEnabled() {
             let refsStr = msg.references.isEmpty ? "[]" : "[\(msg.references.joined(separator: ", "))]"
-            BackgroundSyncLogger.logDebug("[ThreadDebug] Finding related for: id=\(msg.id.prefix(40)) rfc822=\(msg.rfc822MessageId ?? "nil") inReplyTo=\(msg.inReplyTo ?? "nil") threadId=\(msg.threadId ?? "nil") computedThreadId=\(msg.computedThreadId) references=\(refsStr) folder=\(msg.folderPath)")
+            BackgroundSyncLogger.logDebug("[ThreadDebug] Finding related for: id=\(msg.id.prefix(40)) rfc822=\(msg.rfc822MessageId ?? "nil") inReplyTo=\(msg.inReplyTo ?? "nil") threadIdLen=\(msg.threadId?.count ?? -1) computedThreadId=\(msg.computedThreadId) references=\(refsStr) folder=\(msg.folderPath)")
         }
         let pool = dbPool
         let scan = Task { await self.inDisplayTurn {
@@ -3586,7 +3585,7 @@ final class MessageDetailViewModel {
                                 let sameTid = try MessageHeader
                                     .filter(Column("threadId") == tid && Column("id") != msg.id)
                                     .fetchAll(db)
-                                BackgroundSyncLogger.logDebug("[ThreadDebug]   probe sameThreadId(\(tid.prefix(60))...) count=\(sameTid.count)")
+                                BackgroundSyncLogger.logDebug("[ThreadDebug]   probe sameThreadId(len=\(tid.count)) count=\(sameTid.count)")
                                 for r in sameTid.prefix(5) {
                                     let rRefs = r.references.isEmpty ? "[]" : "[\(r.references.joined(separator: ", "))]"
                                     BackgroundSyncLogger.logDebug("[ThreadDebug]     sameTid: id=\(r.id.prefix(40)) rfc822=\(r.rfc822MessageId ?? "nil") inReplyTo=\(r.inReplyTo ?? "nil") ctid=\(r.computedThreadId) references=\(rRefs)")

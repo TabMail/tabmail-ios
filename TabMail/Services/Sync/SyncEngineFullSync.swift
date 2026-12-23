@@ -2096,7 +2096,7 @@ extension SyncEngine {
             for msg in staleFiltered {
                 if folder.role == .drafts || folder.role == .sent {
                     if DebugModeManager.isLoggingEnabled() {
-                        print("[Sync] DraftStaleDelete: removing \(msg.id) msgId=\(msg.messageId) rfc822=\(msg.rfc822MessageId ?? "nil") snippet=\(String(msg.snippet.prefix(60)))")
+                        print("[Sync] DraftStaleDelete: removing \(msg.id) msgId=\(msg.messageId) rfc822=\(msg.rfc822MessageId ?? "nil") snippetLen=\(msg.snippet.count)")
                     }
                 }
                 try msg.delete(db)
@@ -2426,7 +2426,7 @@ extension SyncEngine {
                         try Self.carryUserLabels(carriedUserLabelIds, to: header.id, db: db)
                         if folder.role == .drafts || folder.role == .sent {
                             if DebugModeManager.isLoggingEnabled() {
-                                print("[Sync] DraftDedup: SKIPPING insert for id=\(header.id) — already exists (post-snapshot). remoteSnippet=\(String(header.snippet.prefix(60)))")
+                                print("[Sync] DraftDedup: SKIPPING insert for id=\(header.id) — already exists (post-snapshot). remoteSnippetLen=\(header.snippet.count)")
                             }
                         } else {
                             if DebugModeManager.isLoggingEnabled() {
@@ -2479,7 +2479,7 @@ extension SyncEngine {
                     insertedIds.append(header.id)
                     if folder.role == .drafts || folder.role == .sent {
                         if DebugModeManager.isLoggingEnabled() {
-                            print("[Sync] DraftDedup: replaced optimistic \(folder.role.rawValue) header \(oldId) → \(header.id) | oldSnippet=\(String(optimistic.snippet.prefix(60))) | newSnippet=\(String(header.snippet.prefix(60)))")
+                            print("[Sync] DraftDedup: replaced optimistic \(folder.role.rawValue) header \(oldId) → \(header.id) | oldSnippetLen=\(optimistic.snippet.count) | newSnippetLen=\(header.snippet.count)")
                         }
                     } else {
                         if DebugModeManager.isLoggingEnabled() {
@@ -2780,7 +2780,7 @@ extension SyncEngine {
                     guard try MessageHeader.fetchOne(db, key: header.id) == nil else {
                         if folder.role == .drafts {
                             if DebugModeManager.isLoggingEnabled() {
-                                print("[Sync] DraftInsert: SKIPPED id=\(header.id) — already exists (remoteSnippet=\(String(header.snippet.prefix(60))))")
+                                print("[Sync] DraftInsert: SKIPPED id=\(header.id) — already exists (remoteSnippetLen=\(header.snippet.count))")
                             }
                         } else {
                             if DebugModeManager.isLoggingEnabled() {
@@ -2792,7 +2792,7 @@ extension SyncEngine {
                     try header.insert(db)
                     if folder.role == .drafts {
                         if DebugModeManager.isLoggingEnabled() {
-                            print("[Sync] DraftInsert: INSERTED id=\(header.id) msgId=\(header.messageId) rfc822=\(header.rfc822MessageId ?? "nil") snippet=\(String(header.snippet.prefix(60)))")
+                            print("[Sync] DraftInsert: INSERTED id=\(header.id) msgId=\(header.messageId) rfc822=\(header.rfc822MessageId ?? "nil") snippetLen=\(header.snippet.count)")
                         }
                     }
                     try ThreadUtils.insertMessageReferences(for: header, db: db)

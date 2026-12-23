@@ -365,7 +365,7 @@ final class NotificationService: UNNotificationServiceExtension {
         guard !Task.isCancelled, !deliveredFlag.hasFired() else { return }
         let provider = info["provider"] ?? ""
         let accountEmail = info["accountEmail"] ?? ""
-        NSELog.step("NSE process: provider=\(provider) email=\(accountEmail) fanOut=\(fanOutIds.count)")
+        NSELog.step("NSE process: provider=\(provider) email=\(accountEmail) fanOut=\(fanOutIds.count)", account: accountEmail)
 
         // Graceful-exit cleanup on EVERY return path. Order matters: cancel the
         // watchdog (we finished before it fired, so it must not deliver a late
@@ -401,7 +401,7 @@ final class NotificationService: UNNotificationServiceExtension {
 
         // ── Step 1: Account lookup + (OAuth-only) token ──
         guard let accountId = NSEState.findAccountId(for: accountEmail) else {
-            NSELog.step("NSE FAIL: no accountId for \(accountEmail)")
+            NSELog.step("NSE FAIL: no accountId for \(accountEmail)", account: accountEmail)
             deliverPassive(
                 c: c,
                 overrideTitle: "Connection to \(accountEmail) lost",
@@ -1110,7 +1110,7 @@ final class NotificationService: UNNotificationServiceExtension {
             // Leave the payload default ("Reconnecting...") — the push-
             // worker's retry ladder will eventually give up, and the
             // final give-up push carries the "Failed..." copy.
-            NSELog.step("NSE imap_reconnect: no accountId for \(accountEmail)")
+            NSELog.step("NSE imap_reconnect: no accountId for \(accountEmail)", account: accountEmail)
             deliverPassive(c: c, deliver: deliver)
             return
         }

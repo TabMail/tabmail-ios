@@ -386,7 +386,7 @@ enum ICSCalendarImporter {
         input.endDate = first.end?.date
         do {
             _ = try await provider.createEvent(calendarId: "primary", event: input, sendUpdates: "none")
-            BackgroundSyncLogger.logDebug("[ICSImport] Demo: imported '\(first.summary ?? "(no title)")' into demo calendar")
+            BackgroundSyncLogger.logDebug("[ICSImport] Demo: imported an event (titleLen=\(first.summary?.count ?? 0)) into demo calendar")
         } catch {
             BackgroundSyncLogger.logDebug("[ICSImport] Demo import failed: \(error)")
         }

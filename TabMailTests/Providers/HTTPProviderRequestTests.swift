@@ -286,18 +286,17 @@ struct HTTPProviderRequestTests {
         #expect(result.errorBody == nil)
     }
 
-    @Test("errorBody carries the whole body — the 500-character cap is the log line's, not the data's")
+    @Test("errorBody carries the whole body, however long")
     func errorBodyIsNeverTruncated() async throws {
         let session = mockSession()
-        // Deliberately far past the 500-character prefix `performHTTPRequest`
-        // applies to its human-readable log line, so a body-side cap would show up.
+        // Long enough that any cap on the body would show up.
         let filler = String(repeating: "x", count: 4096)
         let serverBody = Data(#"{"error":{"message":"\#(filler)"}}"#.utf8)
         MockURLProtocol.handler = { request in
             return (mockResponse(url: request.url!.absoluteString, statusCode: 400), serverBody)
         }
 
-        // `logLabel` non-nil so the capped log path actually runs alongside the capture.
+        // `logLabel` non-nil so the log line actually runs alongside the capture.
         let result = try await performHTTPRequest(
             url: "https://api.test.com/data", method: "GET", body: nil,
             token: "tok", session: session, logLabel: "T4.H1"
