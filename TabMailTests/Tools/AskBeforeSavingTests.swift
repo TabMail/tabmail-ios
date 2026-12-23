@@ -145,36 +145,40 @@ struct AskBeforeSavingTests {
         }
     }
 
-    @Test("A hidden value that spans lines is written out on the line; another keeps its id", arguments: Adding.allCases,
-          ["\n", "\r\n", "\u{2028}", "\u{2029}"])
-    func hiddenValueSpansLines(adding: Adding, lineBreak: String) async throws {
+    /// What an AI request sends of a stored text and of a message that names the code again.
+    private func sent(_ text: String, values: PrivacyValues) throws -> String {
+        let exchange = try PrivacyEncodedInputTests.exchange()
+        return try exchange.filter(texts: [PrivacyEncodedInputTests.stored(text, values.entries), .fresh("Please remember 482193.")]).texts.joined(separator: "\n")
+    }
+
+    @Test("A hidden value that spans lines or holds an unseen character stays hidden, and is kept as shown", arguments: Adding.allCases, [
+        ("part one\npart two", "part one part two"), ("part one\r\npart two", "part one part two"),
+        ("part one\u{2028}part two", "part one part two"), ("part one\u{2029}part two", "part one part two"),
+        ("48\u{202E}2193", "482193"), ("48\u{2067}2193", "482193"), ("48\u{E0041}2193", "482193"),
+    ])
+    func hiddenValueStaysHidden(adding: Adding, value: (hidden: String, shown: String)) async throws {
         try await withTag { tag in
-            let long = PrivacyValue(kind: "CODE", id: "c3d4e5f6a7", value: "part one\(lineBreak)part two")
-            let stored = PrivacyEncodedText(text: "\(tag) keep [CODE_c3d4e5f6a7] with [CODE_k3m9q2x7wd]", values: PrivacyValues([long, Self.gate]))
-            let (_, shown) = try await adding.run("\(tag) keep part one\(lineBreak)part two with 731904", stored: stored)
-            #expect(lines(tag) == ["- \(adding.start)\(tag) keep part one part two with [CODE_k3m9q2x7wd]."])
-            #expect(shown == "\(adding.start)\(tag) keep part one part two with 731904.")
-            #expect(!PromptStore.storedSnapshot(.kb).values.entries.contains(long))
+            // No word near it says "code": only its token keeps it out of a request.
+            let old = PrivacyValue(kind: "CODE", id: "c3d4e5f6a7", value: value.hidden)
+            let stored = PrivacyEncodedText(text: "\(tag) opens with [CODE_c3d4e5f6a7] or [CODE_k3m9q2x7wd]", values: PrivacyValues([old, Self.gate]))
+            let (_, shown) = try await adding.run("\(tag) opens with \(value.hidden) or 731904", stored: stored)
+            let id = try PrivacyKeyStore.current().id(kind: "CODE", value: Array(value.shown.utf16))
+            #expect(lines(tag) == ["- \(adding.start)\(tag) opens with [CODE_\(id)] or [CODE_k3m9q2x7wd]."])
+            #expect(shown.map { Array($0.unicodeScalars) } == Array("\(adding.start)\(tag) opens with \(value.shown) or 731904.".unicodeScalars))
+            let values = PromptStore.storedSnapshot(.kb).values
+            #expect(values.entries.contains(PrivacyValue(kind: "CODE", id: id, value: value.shown)))
+            #expect(!values.entries.contains(old))
+            let line = try #require(lines(tag).first)
+            #expect(PrivacyStoredText.decode(line, values: values) == "- \(shown ?? "")")
+            let request = try sent(line, values: values)
+            #expect(request.contains(tag) && !request.contains(value.shown))
         }
     }
 
-    @Test("A hidden value with an unseen character is written out without it: the entry reads as shown", arguments: Adding.allCases,
-          ["\u{202E}", "\u{2067}", "\u{E0041}"])
-    func hiddenValueWithAnUnseenCharacter(adding: Adding, unseen: String) async throws {
-        try await withTag { tag in
-            let value = PrivacyValue(kind: "CODE", id: "c3d4e5f6a7", value: "48\(unseen)2193")
-            let stored = PrivacyEncodedText(text: "\(tag) code [CODE_c3d4e5f6a7] or [CODE_k3m9q2x7wd]", values: PrivacyValues([value, Self.gate]))
-            let (_, shown) = try await adding.run("\(tag) code 48\(unseen)2193 or 731904", stored: stored)
-            #expect(lines(tag) == ["- \(adding.start)\(tag) code 482193 or [CODE_k3m9q2x7wd]."])
-            #expect(shown == "\(adding.start)\(tag) code 482193 or 731904.")
-            #expect(!PromptStore.storedSnapshot(.kb).values.entries.contains(value))
-        }
-    }
-
-    /// The shared vectors' hidden values that span lines (private keys and parts of them): written out on the entry's
-    /// line, each is found again by the filter every request goes through.
-    @Test("A key written out on the line is hidden again when the entry is sent", arguments: Adding.allCases)
-    func writtenOutKeyIsHiddenInRequests(adding: Adding) async throws {
+    /// The shared vectors' hidden values that span lines (private keys and parts of them), as a stored entry and in the
+    /// clear on one line: the filter every request goes through sends no part of either.
+    @Test("A key on one line is hidden when the entry is sent", arguments: Adding.allCases)
+    func keyOnOneLineIsHiddenInRequests(adding: Adding) async throws {
         let url = try #require(Bundle(for: BundleToken.self).url(forResource: "privacy-filter-vectors", withExtension: "json"))
         let root = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let keys = try #require(root["detection"] as? [[String: Any]])
@@ -190,11 +194,16 @@ struct AskBeforeSavingTests {
                 let stored = PrivacyEncodedText(text: "\(tag) [PASSWORD_c3d4e5f6a7]", values: PrivacyValues([value]))
                 _ = try await adding.run("\(tag) \(key)", stored: stored)
                 let entry = try #require(lines(tag).first)
+                let values = PromptStore.storedSnapshot(.kb).values
+                let clear = PrivacyStoredText.decode(entry, values: values)
                 let parts = key.components(separatedBy: "\n").filter { $0.hasPrefix("MII") }
-                #expect(!parts.isEmpty && parts.allSatisfy { entry.contains($0) })
-                let sent = try #require(filter.filter(texts: [entry], context: PrivacyFilterContext(config: config)).texts.first)
-                #expect(sent.contains(tag))
-                for part in parts { #expect(!sent.contains(part.prefix(12))) }
+                #expect(!parts.isEmpty && parts.allSatisfy { clear.contains($0) && !entry.contains($0) })
+                let requests = [try sent(entry, values: values),
+                                try #require(filter.filter(texts: [clear], context: PrivacyFilterContext(config: config)).texts.first)]
+                for request in requests {
+                    #expect(request.contains(tag))
+                    for part in parts { #expect(!request.contains(part.prefix(12))) }
+                }
             }
         }
     }
@@ -271,13 +280,14 @@ struct AskBeforeSavingTests {
         }
     }
 
-    @Test("A card whose turn was stopped is answered: a tap after it saves nothing, and the card says cancelled")
-    func stoppedWhileAsking() async throws {
+    @Test("A card whose turn was stopped is answered, tapped or not: nothing is saved, and the card says cancelled", arguments: [true, false])
+    func stoppedWhileAsking(tapped: Bool) async throws {
         try await withTag { tag in
             var turn: Task<String, any Error>?
             var card: AgentToolRouter.ActionConfirmation?
-            let sink = AnsweringSink(accept: true) {
+            let sink = AnsweringSink(accept: nil) {
                 turn?.cancel()
+                guard tapped else { return }
                 // The tap, as the card's own button does it.
                 card?.responseState.responded = true
                 card?.responseState.accepted = true
@@ -372,12 +382,13 @@ struct AskBeforeSavingTests {
         let saved = Saved()
         var tool = ContactAddTool(context: ToolContext(db: try DatabaseQueue(), translator: MockChatIdTranslator()))
         tool.requestAccess = { true }
-        tool.save = { contact, _ in
+        tool.save = { contact, book in
             if failing { throw CocoaError(.fileWriteUnknown) }
             let fields = [contact.givenName, contact.familyName, contact.nickname] + contact.emailAddresses.map { $0.value as String }
+                + [book ?? "default book"]
             saved.names.withLock { $0.append(fields.joined(separator: "|")) }
         }
-        tool.books = { [.init(id: "book-2", name: "Family", type: .local, isDefault: false)] }
+        tool.books = { [.init(id: "book-1", name: "Work", type: .local, isDefault: true), .init(id: "book-2", name: "Family", type: .local, isDefault: false)] }
         tool.savedBookId = { _ in "test-book" }
         return (tool, { saved.names.withLock { $0 } })
     }
@@ -392,8 +403,9 @@ struct AskBeforeSavingTests {
         #expect(result.contains("Contact created successfully."))
         #expect(result.contains("addressbook_id: test-book"))
         #expect(whileAsked == [], "nothing is saved while the card is up")
-        #expect(saved() == ["Kim|Lee|Kimmy|kim@example.com|kim.lee@example.com"])
+        #expect(saved() == ["Kim|Lee|Kimmy|kim@example.com|kim.lee@example.com|default book"])
         #expect(sink.cards.map(\.action) == [.contactCreate])
+        #expect(sink.cards.first?.responseState.accepted == true, "an accepted card stays accepted")
         let shown = try #require(sink.cards.first?.contacts.first)
         #expect(shown.name == "Kim Lee", "the name saved, not the one overridden")
         #expect(shown.email == "kim@example.com")
@@ -409,7 +421,7 @@ struct AskBeforeSavingTests {
             "first_name": .string("Kim\u{202E}"), "last_name": .string("Lee\nOffice"), "nickname": .string("K\u{2066}im"),
             "email": .string("kim\u{E0041}@example.com"), "second_email": .string("lee\u{202A}@example.com"), "addressbook_id": .string("book-2"),
         ], invocation: sink.invocation)
-        #expect(saved() == ["Kim|Lee Office|Kim|kim@example.com|lee@example.com"])
+        #expect(saved() == ["Kim|Lee Office|Kim|kim@example.com|lee@example.com|book-2"])
         let shown = try #require(sink.cards.first?.contacts.first)
         #expect(shown.name == "Kim Lee Office")
         #expect(shown.email == "kim@example.com")
@@ -436,6 +448,66 @@ struct AskBeforeSavingTests {
         let result = try await tool.execute(arguments: Self.contact, invocation: sink.invocation)
         if demo { try await store.leaveDemo() }
         #expect(demo ? result == DemoToolGuard.blockedMessage : result.contains("Failed to create contact"))
+        #expect(sink.cards.first?.responseState.failureReason != nil)
+        #expect(saved().isEmpty)
+    }
+
+    /// `contacts_edit` on one contact of the test's own; returns the tool and what it saved.
+    private func editTool(failing: Bool = false) throws -> (tool: ContactEditTool, saved: @Sendable () -> [String]) {
+        final class Saved: Sendable { let contacts = Mutex<[String]>([]) }
+        let saved = Saved()
+        var tool = ContactEditTool(context: ToolContext(db: try DatabaseQueue(), translator: MockChatIdTranslator()))
+        tool.requestAccess = { true }
+        tool.fetch = { _ in
+            let contact = CNMutableContact()
+            contact.givenName = "Kim"
+            contact.familyName = "Lee"
+            contact.emailAddresses = ["kim@example.com", "old@example.com"].map { CNLabeledValue(label: CNLabelHome, value: $0 as NSString) }
+            return contact
+        }
+        tool.update = { contact in
+            if failing { throw CocoaError(.fileWriteUnknown) }
+            let fields = [contact.givenName, contact.familyName, contact.nickname] + contact.emailAddresses.map { $0.value as String }
+            saved.contacts.withLock { $0.append(fields.joined(separator: "|")) }
+        }
+        return (tool, { saved.contacts.withLock { $0 } })
+    }
+
+    @Test("A contact is changed as its card shows it: one line a field, without unseen characters")
+    func contactIsChangedAsShown() async throws {
+        quiet()
+        let (tool, saved) = try editTool()
+        let sink = AnsweringSink(accept: true)
+        _ = try await tool.execute(arguments: [
+            "contact_id": .string("contact-a"), "first_name": .string("Kim\u{202E}my"), "last_name": .string("Lee\nOffice"), "nickname": .string("K\u{2066}im"),
+            "email": .string("kimmy\u{E0041}@example.com"), "other_emails": .array([.string("lee\u{202A}@example.com"), .string("k\u{2067}@example.com")]),
+        ], invocation: sink.invocation)
+        #expect(sink.cards.first?.contacts.first?.changes == [
+            "first name → Kimmy", "last name → Lee Office", "nickname → Kim", "email → kimmy@example.com",
+            "other emails → lee@example.com, k@example.com",
+        ])
+        #expect(saved() == ["Kimmy|Lee Office|Kim|kimmy@example.com|lee@example.com|k@example.com"])
+        #expect(sink.cards.first?.responseState.failureReason == nil)
+    }
+
+    @Test("A contact's card says when its other addresses are removed")
+    func contactOtherAddressesRemoved() async throws {
+        quiet()
+        let (tool, saved) = try editTool()
+        let sink = AnsweringSink(accept: true)
+        _ = try await tool.execute(arguments: ["contact_id": .string("contact-a"), "other_emails": .array([])], invocation: sink.invocation)
+        #expect(sink.cards.first?.contacts.first?.changes == ["other emails → none"])
+        #expect(saved() == ["Kim|Lee||kim@example.com"])
+    }
+
+    @Test("A contact that could not be changed shows on its card, also when the demo was entered meanwhile", arguments: [true, false])
+    func contactNotChanged(demo: Bool) async throws {
+        quiet()
+        let (tool, saved) = try editTool(failing: !demo)
+        let sink = AnsweringSink(accept: true) { if demo { try? await PromptStore.shared.enterDemo() } }
+        let result = try await tool.execute(arguments: ["contact_id": .string("contact-a"), "nickname": .string("Kimmy")], invocation: sink.invocation)
+        if demo { try await store.leaveDemo() }
+        #expect(demo ? result == DemoToolGuard.blockedMessage : result.contains("Failed to update"))
         #expect(sink.cards.first?.responseState.failureReason != nil)
         #expect(saved().isEmpty)
     }

@@ -38,7 +38,7 @@ struct KBAddTool: AgentTool, Sendable {
         let storedStatement = PatchApplierUtils.oneLine(AIService.normalizeUnicode(stored.text))
 
         // Prefix with [Pinned] since kb_add is for explicit user requests (matching TB)
-        let entry = KBPatchApplier.entryLine(
+        let entry = try KBPatchApplier.entryLine(
             storedStatement.hasPrefix("[Pinned]") ? storedStatement : "[Pinned] \(storedStatement)", values: stored.values)
         let patchText = "ADD\n\(entry.text)"
 

@@ -66,7 +66,7 @@ struct ReminderAddTool: AgentTool, Sendable {
         // Stored AI text: the knowledge base keeps the model's own form of the text, its ids in place, with their
         // entries. The result the model reads is the entry as the call gave it (the round's filter hides it again).
         let stored = try invocation.storedArgument("text", restored: text)
-        let storedEntry = KBPatchApplier.entryLine(formatReminderEntry(
+        let storedEntry = try KBPatchApplier.entryLine(formatReminderEntry(
             text: PatchApplierUtils.oneLine(AIService.normalizeUnicode(stored.text)), dueDate: dueDate, dueTime: dueTime),
             values: stored.values)
         let patchText = "ADD\n\(storedEntry.text)"

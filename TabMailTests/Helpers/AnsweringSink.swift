@@ -5,17 +5,17 @@
 @testable import TabMail
 
 /// A chat that answers every card the way the user would, and keeps what it was shown. `beforeAnswer` runs while the
-/// card is up.
+/// card is up. With `accept` nil nobody taps.
 @MainActor
 final class AnsweringSink: AgentUISink {
-    private let accept: Bool
+    private let accept: Bool?
     private let beforeAnswer: @MainActor () async -> Void
     private(set) var cards: [AgentToolRouter.ActionConfirmation] = []
     private(set) var notices: [String] = []
     /// Told of each card as it comes up.
     var onCard: ((AgentToolRouter.ActionConfirmation) -> Void)?
 
-    nonisolated init(accept: Bool, beforeAnswer: @escaping @MainActor () async -> Void = {}) {
+    nonisolated init(accept: Bool?, beforeAnswer: @escaping @MainActor () async -> Void = {}) {
         self.accept = accept
         self.beforeAnswer = beforeAnswer
     }
@@ -25,6 +25,10 @@ final class AnsweringSink: AgentUISink {
         onCard?(confirmation)
         Task {
             await beforeAnswer()
+            // As the card's buttons do, which are gone once it is answered.
+            guard let accept, !confirmation.responseState.responded else { return }
+            confirmation.responseState.responded = true
+            confirmation.responseState.accepted = accept
             confirmation.onRespond(accept)
         }
     }

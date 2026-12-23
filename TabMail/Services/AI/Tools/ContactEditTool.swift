@@ -12,6 +12,11 @@ struct ContactEditTool: AgentTool, Sendable {
     let name = "contacts_edit"
     private let ctx: ToolContext
 
+    /// The device's address book; a test puts its own here.
+    var requestAccess: @Sendable () async -> Bool = { await CNContactStoreHelper.requestAccess() }
+    var fetch: @Sendable (String) throws -> CNContact = { try CNContactStoreHelper.fetchContact(identifier: $0) }
+    var update: @Sendable (CNMutableContact) throws -> Void = { try CNContactStoreHelper.updateContact($0) }
+
     init(context: ToolContext? = nil) {
         self.ctx = context ?? ToolContext()
     }
@@ -40,13 +45,13 @@ struct ContactEditTool: AgentTool, Sendable {
             contactId = rawContactId.trimmingCharacters(in: .whitespaces)
         }
 
-        guard await CNContactStoreHelper.requestAccess() else {
+        guard await requestAccess() else {
             return #"{"error": "contacts access not granted"}"#
         }
 
         let existing: CNContact
         do {
-            existing = try CNContactStoreHelper.fetchContact(identifier: contactId)
+            existing = try fetch(contactId)
         } catch {
             return ToolJSON.string(from: ["error": "contact not found: \(error.localizedDescription)"])
         }
@@ -78,11 +83,13 @@ struct ContactEditTool: AgentTool, Sendable {
             }.filter { !$0.isEmpty }
             if !emails.isEmpty {
                 changes.append("other emails → \(emails.joined(separator: ", "))")
+            } else if existing.emailAddresses.count > 1 {
+                changes.append("other emails → none")
             }
         }
 
         // ADR-IOS-024: Show confirmation card and await user response
-        let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .contactEdit,
             contacts: [.init(
                 contactId: contactId,
@@ -101,11 +108,18 @@ struct ContactEditTool: AgentTool, Sendable {
             ] as [String: Any]))
         }
 
+        // The demo may have started while the card waited.
+        if DemoModeStore.isDemoActive {
+            await MainActor.run { card.failureReason = "The contact was not changed." }
+            return DemoToolGuard.blockedMessage
+        }
+
         // Re-fetch to get latest version (contact may have been modified during confirmation wait)
         let fresh: CNContact
         do {
-            fresh = try CNContactStoreHelper.fetchContact(identifier: contactId)
+            fresh = try fetch(contactId)
         } catch {
+            await MainActor.run { card.failureReason = "The contact was not changed: \(error.localizedDescription)" }
             return ToolJSON.string(from: ["error": "contact no longer exists: \(error.localizedDescription)"])
         }
 
@@ -163,7 +177,7 @@ struct ContactEditTool: AgentTool, Sendable {
         }
 
         do {
-            try CNContactStoreHelper.updateContact(mutable)
+            try update(mutable)
             let updatedName = CNContactStoreHelper.displayName(mutable as CNContact)
             BackgroundSyncLogger.logDebug("[ContactEditTool] Updated contact_id=\(contactId)")
             // Return contact_id so processToolOutputForLLM keeps the numeric mapping fresh
@@ -173,6 +187,7 @@ struct ContactEditTool: AgentTool, Sendable {
                 "contact_id: \(contactId)",
             ].joined(separator: "\n")
         } catch {
+            await MainActor.run { card.failureReason = "The contact was not changed: \(error.localizedDescription)" }
             return ToolJSON.string(from: ["error": "Failed to update: \(error.localizedDescription)"])
         }
     }

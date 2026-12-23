@@ -7,13 +7,15 @@
 > - **`kb_del` shows the entry it found, not the model's words for it,** and removes exactly that line. If the line
 >   changed while the card was up, nothing is removed.
 > - **An entry is one line, stored as the card shows it** (`KBPatchApplier.entryLine`, `reminder_add` too): each line
->   break is a space, also one inside a hidden value; characters nobody sees are dropped. Entries stored before stay as
->   they are.
+>   break is a space, and characters nobody sees are dropped, also inside a hidden value, which stays hidden and is
+>   kept as shown under an id of its own. A contact's fields are saved the same way. Entries stored before stay as they
+>   are.
 > - **No card when nothing would change:** an entry already there, or web search already on.
 > - **Reminders have no card.** The app itself writes one line in the chat with the exact text and date saved, removed
 >   or turned off (`AgentUISink.deliverNotice`, `ChatMessage.Role.notice`), never as markdown. Like a card, the line
 >   is live state and is not stored with the chat.
-> - An accepted change that could not be made says so on its card (`failureReason`).
+> - An accepted change that could not be made says so on its card (`failureReason`). A card whose turn was stopped is
+>   answered as cancelled and takes no tap after.
 >
 > Where the note below counts twelve tools, or lists `contacts_add`, `kb_add`, `kb_del` and `change_setting` as asking
 > nothing, this amendment wins.

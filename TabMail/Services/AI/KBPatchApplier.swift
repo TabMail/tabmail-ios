@@ -53,14 +53,18 @@ enum KBPatchApplier {
     }
 
     /// A tool's finished entry as it is stored: one line, also once its ids are decoded. A hidden value that spans lines
-    /// or holds an unseen character is written out on the line in place of its id, so that the entry reads as its card
-    /// shows it; the request filter hides it again when the entry is sent.
-    static func entryLine(_ text: String, values: PrivacyValues) -> PrivacyEncodedText {
-        let writtenOut = { (entry: PrivacyValue) in
-            entry.value.unicodeScalars.contains { PatchApplierUtils.breaksLine($0) || PatchApplierUtils.isUnseen($0) }
+    /// or holds an unseen character stays hidden: it is kept as the one line its card shows, under that line's own id
+    /// (one id never stands for two values). With no key to make the id, nothing is saved.
+    static func entryLine(_ text: String, values: PrivacyValues) throws -> PrivacyEncodedText {
+        var line = PatchApplierUtils.oneLine(text)
+        let entries = try values.entries.map { entry in
+            guard entry.value.unicodeScalars.contains(where: { PatchApplierUtils.breaksLine($0) || PatchApplierUtils.isUnseen($0) }) else { return entry }
+            let value = PatchApplierUtils.oneLine(entry.value)
+            let id = try PrivacyKeyStore.current().id(kind: entry.kind, value: Array(value.utf16))
+            line = line.replacingOccurrences(of: "[\(entry.kind)_\(entry.id)", with: "[\(entry.kind)_\(id)", options: .caseInsensitive)
+            return PrivacyValue(kind: entry.kind, id: id, value: value)
         }
-        let decoded = PrivacyStoredText.decode(text, values: PrivacyValues(values.entries.filter(writtenOut)))
-        return PrivacyEncodedText(text: PatchApplierUtils.oneLine(decoded), values: PrivacyValues(values.entries.filter { !writtenOut($0) }))
+        return PrivacyEncodedText(text: line, values: PrivacyValues(entries))
     }
 
     /// An entry as a card or a chat line shows it: without its bullet, and a reminder without its `[Reminder]`.
