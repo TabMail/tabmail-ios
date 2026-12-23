@@ -2696,9 +2696,9 @@ final class MessageDetailViewModel {
     /// primary `message` when it is the one being acted on, and the matching
     /// thread card, which `updateThreadMessageFolder` deliberately KEEPS
     /// VISIBLE after an archive/delete (it only relabels its location).
-    /// Called only when the action's own snapshot of the setting is on.
+    /// Called only when the action's own snapshot of the setting is on. `msg` may hold the stored
+    /// read state (`recordChatMove`), so it does not say what the card on screen shows.
     private func markReadOnArchiveDeleteInMemory(_ msg: MessageHeader) {
-        guard !msg.isRead else { return }
         localChangeEpoch += 1
         if msg.id == message?.id { message?.isRead = true }
         if let idx = threadMessages.firstIndex(where: { $0.id == msg.id }) {
@@ -3004,13 +3004,15 @@ final class MessageDetailViewModel {
     /// nothing moves.
     ///
     /// The undo entry records each row's folder as shown (the visible location is the undo source)
-    /// and its action tag and sort order as stored (or staged, for an email not stored yet), with a
-    /// pending tag intent on top (`AccountManager.overlayAdjustedSnapshot`), read when the action
-    /// starts and before this action's own overlay writes in `recordMove`. The overlay is taken
-    /// before the rows are read, so a pending tag whose write lands and whose overlay entry retires
-    /// during that read is in the row or in the overlay. The chat's rows can hold an older tag (a
-    /// row change waits for its display turn or for a freeze to end, or its writer posts no per-row
-    /// change, and a hidden copy is not refreshed), and Undo writes the recorded tag back. A row
+    /// and its read state, action tag and sort order as stored (or staged, for an email not stored
+    /// yet), with a pending read or tag intent on top (`AccountManager.overlayAdjustedSnapshot`),
+    /// read when the action starts and before this action's own overlay writes in `recordMove`. The
+    /// overlay is taken before the rows are read, so a pending change whose write lands and whose
+    /// overlay entry retires during that read is in the row or in the overlay. The chat's rows can
+    /// hold an older read state or tag (a row change waits for its display turn or for a freeze to
+    /// end, or its writer posts no per-row change, as sync does for read state, and a hidden copy is
+    /// not refreshed). Undo writes the recorded tag back, and marks unread only an email the
+    /// recorded read state says this action marked read. A row
     /// neither stored nor staged is not taken: there is no row to move or restore
     /// (`AccountManager.move` drops it too).
     private func recordChatMove(
@@ -3027,6 +3029,7 @@ final class MessageDetailViewModel {
                       member.folderPath != folder.path else { return nil }
                 let current = manager.overlayAdjustedSnapshot(row, in: overlay)
                 var recorded = member
+                recorded.isRead = current.isRead
                 recorded.actionTag = current.actionTag
                 recorded.tagSortOrder = current.tagSortOrder
                 return recorded
