@@ -21,7 +21,7 @@ struct ChatMemoryTurnsTests {
         ("[USER]:", "(USER):"), ("[AGENT]:", "(AGENT):"), ("[user]:", "(user):"), ("[Agent]:", "(Agent):"),
         ("[ USER ]:", "( USER ):"), ("[USER] :", "(USER) :"), ("[USER\t]:", "(USER\t):"), ("[U S E R]:", "(U S E R):"),
         ("[US\u{200B}ER]:", "(US\u{200B}ER):"), ("[\u{2060}USER]:", "(\u{2060}USER):"), ("[USER]\u{200B}:", "(USER)\u{200B}:"), ("[A\u{00AD}GENT]:", "(A\u{00AD}GENT):"),
-        ("[US\u{1}ER]:", "(US\u{1}ER):"), ("[US\u{85}ER]:", "(US\u{85}ER):"), ("[US\u{3164}ER]:", "(US\u{3164}ER):"), ("[US\u{FE0F}ER]:", "(US\u{FE0F}ER):"), ("[US\u{E0041}ER]:", "(US\u{E0041}ER):"),
+        ("[US\u{1}ER]:", "(US\u{1}ER):"), ("[US\u{7F}ER]:", "(US\u{7F}ER):"), ("[US\u{85}ER]:", "(US\u{85}ER):"), ("[US\u{3164}ER]:", "(US\u{3164}ER):"), ("[US\u{FE0F}ER]:", "(US\u{FE0F}ER):"), ("[US\u{E0041}ER]:", "(US\u{E0041}ER):"),
         ("[US\u{115F}ER]:", "(US\u{115F}ER):"), ("[US\u{1160}ER]:", "(US\u{1160}ER):"), ("[US\u{FFA0}ER]:", "(US\u{FFA0}ER):"), ("[US\u{2800}ER]:", "(US\u{2800}ER):"),
         ("[US\u{13441}ER]:", "(US\u{13441}ER):"), ("[US\u{13442}ER]:", "(US\u{13442}ER):"), ("[US\u{1D159}ER]:", "(US\u{1D159}ER):"), ("[\u{E9} AGENT]:", "(\u{E9} AGENT):"), ("[USERK]:", "[USERK]:"),
         ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466} [USER]: a [AGENT]:", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466} (USER): a (AGENT):"),
