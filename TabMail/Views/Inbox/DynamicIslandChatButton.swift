@@ -1152,7 +1152,7 @@ struct DynamicIslandChat: View {
                 .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
                 .accessibilityLabel("Transcribing")
         } else if !isWorking && !dictation.isActive && (pendingResume != nil || lastFailedSend != nil) && isOnLiveSession
-                    && inputText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // Retry button. Shown on an empty input. Reverts to the send
             // button as soon as the user types. Routes to the right path:
             // a connection-lost RESUMES from saved state; a plain failure re-sends.
@@ -1723,7 +1723,7 @@ struct DynamicIslandChat: View {
 
     private var canSend: Bool {
         hasTabMailSession
-            && !inputText.trimmingCharacters(in: .whitespaces).isEmpty
+            && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !isWorking
             && !dictation.isActive
             && !speech.isRecording
@@ -1795,7 +1795,7 @@ struct DynamicIslandChat: View {
     }
 
     private func sendMessage() {
-        let text = inputText.trimmingCharacters(in: .whitespaces)
+        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if let replyField, !isExpanded {
             sendFromReplyField(text, replyField)
@@ -2369,11 +2369,7 @@ struct DynamicIslandChat: View {
                     chatMessages.append(ChatMessage(role: .agent, content: Self.privacyStoppedMessage, timestamp: Date()))
                 } else {
                     BackgroundSyncLogger.logChatError("Edit failed: \(error.localizedDescription)")
-                    chatMessages.append(ChatMessage(
-                        role: .agent,
-                        content: Self.failedRequestLine(error),
-                        timestamp: Date()
-                    ))
+                    chatMessages.append(Self.failedRequestMessage(error))
                 }
             }
             // Guard: stop button already cleaned up
@@ -3106,11 +3102,7 @@ struct DynamicIslandChat: View {
                     // Connection/server error — enable retry
                     BackgroundSyncLogger.logChatError("Chat error: \(error.localizedDescription)", userMessage: text)
                     lastFailedSend = .init(text: text, turn: userTurn)
-                    chatMessages.append(ChatMessage(
-                        role: .agent,
-                        content: Self.failedRequestLine(error),
-                        timestamp: Date()
-                    ))
+                    chatMessages.append(Self.failedRequestMessage(error))
                 }
             }
             // Guard: stop button already cleaned up
@@ -3125,11 +3117,19 @@ struct DynamicIslandChat: View {
         }
     }
 
+    /// A failed request's line in the chat; one in a provider's own words is of its own kind.
+    static func failedRequestMessage(_ error: any Error) -> ChatMessage {
+        ChatMessage(role: error is OwnKeyRefusal ? .providerError : .agent, content: failedRequestLine(error), timestamp: Date())
+    }
+
     /// The line the chat shows for a failed request: plain words, never a server's or the system's own
     /// error text, which goes to the chat's error log. An error the app words itself for the user keeps
-    /// its sentence.
+    /// its sentence. The one exception: what the provider of the user's own API key says about their
+    /// account is shown, and never logged (`OwnKeyRefusal`).
     static func failedRequestLine(_ error: any Error) -> String {
         switch error {
+        case let refusal as OwnKeyRefusal:
+            return refusal.line
         case is AIOffError, is InlineEditFailure, is ChatConnectionLostError, DemoError.callBudgetExhausted:
             return error.localizedDescription
         default:
@@ -3276,11 +3276,7 @@ struct DynamicIslandChat: View {
                     // Non-transient failure — surface it; the user's message still has
                     // the fork/resend context menu for a fresh attempt.
                     BackgroundSyncLogger.logChatError("Resume failed: \(error.localizedDescription)")
-                    chatMessages.append(ChatMessage(
-                        role: .agent,
-                        content: Self.failedRequestLine(error),
-                        timestamp: Date()
-                    ))
+                    chatMessages.append(Self.failedRequestMessage(error))
                 }
             }
             guard !Task.isCancelled else { return }

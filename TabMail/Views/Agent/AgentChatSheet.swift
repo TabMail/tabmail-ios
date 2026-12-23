@@ -17,6 +17,9 @@ struct ChatMessage: Identifiable {
         case user
         case agent
         case warning
+        /// Why the provider of the user's own API key refused a request, in its own words (`OwnKeyRefusal`). They can
+        /// repeat part of the key, so they stay on this screen: no dictation sends them along and no report offers to.
+        case providerError
     }
 }
 
@@ -34,6 +37,11 @@ struct ChatBubble: View {
             } else if message.role == .warning {
                 // Warning messages: orange-styled banner (e.g. subscription required)
                 WarningBubble(content: message.content)
+            } else if message.role == .providerError {
+                // As an agent's line, but plain text: the words are the provider's, so no Markdown link of theirs is one.
+                Text(message.content)
+                    .font(.subheadline)
+                Spacer(minLength: 20)
             } else if message.role == .agent {
                 // Agent messages: flat/transparent, left-aligned, wide
                 // NOTE: Do NOT apply .foregroundStyle here — it overrides link/pill colors.

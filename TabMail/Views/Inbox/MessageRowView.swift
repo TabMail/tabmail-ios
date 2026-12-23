@@ -49,7 +49,7 @@ struct MessageRowView: View {
     }
 
     /// Effective sender (or recipient) display:
-    /// - Thread view: senderList from threadInfo (aggregated sender names).
+    /// - Thread view: senderList from threadInfo (aggregated sender names, or recipients in Drafts and Sent).
     /// - Drafts/Sent folders: recipient list (`To: …`) prefixed with "To:".
     /// - Everywhere else: the message's `from` field.
     private var senderDisplay: String {
@@ -59,7 +59,7 @@ struct MessageRowView: View {
 
     /// A row's sender line, for the list and the Triage rows alike: in a user-authored folder (Drafts, Sent) the
     /// recipients, `To: …` (or `(No recipient)`), since the sender is always the user; elsewhere the sender.
-    static func senderDisplay(from: String, to: String, showsRecipient: Bool) -> String {
+    nonisolated static func senderDisplay(from: String, to: String, showsRecipient: Bool) -> String {
         guard showsRecipient else { return from }
         let to = to.trimmingCharacters(in: .whitespaces)
         return to.isEmpty ? "(No recipient)" : "To: \(to)"
@@ -68,9 +68,11 @@ struct MessageRowView: View {
     static let draftWithoutSubject = "Draft (no subject yet)"
 
     /// The subject line: a subjectless draft in Drafts reads `draftWithoutSubject`; everything
-    /// else shows its subject as stored.
+    /// else shows its subject as stored. A synced draft's empty subject is stored as the text a list
+    /// shows for it, "(no subject)", so that reads the same.
     static func subjectLine(_ subject: String, isDraftsFolder: Bool) -> String {
-        guard isDraftsFolder, subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return subject }
+        let written = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isDraftsFolder, written.isEmpty || ThreadUtils.noSubjectSentinels.contains(written.lowercased()) else { return subject }
         return draftWithoutSubject
     }
 

@@ -9,17 +9,16 @@ import SwiftMail
 
 enum MessageViewHelpers {
     /// Short date: time if today, "Yesterday", or "MMM d"
-    static func formatShortDate(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) {
+    static func formatShortDate(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
             let formatter = DateFormatter()
             formatter.dateStyle = .none
             formatter.timeStyle = .short
             return formatter.string(from: date)
-        } else if calendar.isDateInYesterday(date) {
+        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
             return "Yesterday"
         } else {
-            let format = calendar.isDate(date, equalTo: Date(), toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
+            let format = date.isInGregorianYear(of: now, timeZone: .current) ? "MMM d" : "MMM d, yyyy"
             return FixedDateFormat.formatter(format, timeZone: .current).string(from: date)
         }
     }

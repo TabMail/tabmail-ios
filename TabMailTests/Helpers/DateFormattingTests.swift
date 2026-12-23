@@ -125,6 +125,33 @@ struct DateFormattingTests {
         #expect(result.contains("2020"))
     }
 
+    /// ios#916: the text is Gregorian, so its year is left out only within one Gregorian year, also on a phone
+    /// whose own year starts on another day.
+    @Test("On a phone with an Islamic calendar the year shows by the Gregorian year")
+    func yearIsTheGregorianYear() throws {
+        let gregorian = Calendar(identifier: .gregorian)
+        let islamic = Calendar(identifier: .islamicUmmAlQura)
+        func day(_ days: Int, from date: Date) -> Date { gregorian.date(byAdding: .day, value: days, to: date)! }
+        // Every Gregorian and Islamic new year of the last 40 years, with 20 days on each side.
+        let thisYear = gregorian.component(.year, from: Date())
+        let newYears = (0..<40).map { gregorian.date(from: DateComponents(year: thisYear - $0, month: 1, day: 1))! }
+        let islamicNewYears = newYears.map { islamic.dateInterval(of: .year, for: day(180, from: $0))!.start }
+        let gregorianOnly = try #require(newYears.first {
+            islamic.isDate(day(-20, from: $0), equalTo: day(20, from: $0), toGranularity: .year)
+        })
+        let islamicOnly = try #require(islamicNewYears.first {
+            gregorian.isDate(day(-20, from: $0), equalTo: day(20, from: $0), toGranularity: .year)
+        })
+        // The inbox's date and the one on an opened email.
+        for shown in [{ $0.formattedForInbox(now: $1, calendar: islamic) },
+                      { MessageViewHelpers.formatShortDate($0, now: $1, calendar: islamic) }] as [(Date, Date) -> String] {
+            let lastYear = day(-20, from: gregorianOnly)
+            #expect(shown(lastYear, day(20, from: gregorianOnly))
+                        .hasSuffix(", \(gregorian.component(.year, from: lastYear))"), "another Gregorian year: the year shows")
+            #expect(!shown(day(-20, from: islamicOnly), day(20, from: islamicOnly)).contains(","), "the same Gregorian year: no year")
+        }
+    }
+
     @Test("Very old date includes year")
     func veryOldDateIncludesYear() {
         var comps = DateComponents()
