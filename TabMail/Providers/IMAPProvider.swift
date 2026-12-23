@@ -6430,7 +6430,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // above: that type means "an exact LIST proved the mailbox gone" and
             // is thrown from two other call sites in this file, so widening it
             // would change their dispositions too.
-            return MoveOutcome(provenIds: ids, provenDestinations: [], copiedNothing: true)
+            return MoveOutcome(
+                provenIds: ids, provenDestinations: [], copiedNothing: true, refusedByServer: true)
         }
     }
 

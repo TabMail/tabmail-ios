@@ -62,6 +62,8 @@ struct ExecutedOperation: Sendable {
     /// `MoveOutcome.copiedNothing`: the move retired without moving anything,
     /// so `finishMove` keeps the local rows.
     let copiedNothing: Bool
+    /// `MoveOutcome.refusedByServer`: the retirement warns the user (`warnRefused`).
+    let refusedByServer: Bool
 
     init(
         provenMembers: [String]?,
@@ -69,9 +71,11 @@ struct ExecutedOperation: Sendable {
         addressChangesOnMove: Bool = false,
         reconcileMoveSource: Bool = false,
         confirmedGoneMembers: [String] = [],
-        copiedNothing: Bool = false
+        copiedNothing: Bool = false,
+        refusedByServer: Bool = false
     ) {
         self.copiedNothing = copiedNothing
+        self.refusedByServer = refusedByServer
         self.provenMembers = provenMembers
         self.provenDestinations = provenDestinations
         self.addressChangesOnMove = addressChangesOnMove
@@ -238,7 +242,8 @@ final class AccountOperationExecutor {
             let result: MoveFinishResult
             let gone: [String]
             let reconcileSource: Bool
-            var refused = false
+            var copiedNothing = false
+            var refusedByServer = false
             switch settlement {
             case .providerFailure:
                 let disposition = await settleProviderFailure(op, using: manager)
@@ -251,7 +256,8 @@ final class AccountOperationExecutor {
                 }
                 gone = executed.confirmedGoneMembers
                 reconcileSource = executed.reconcileMoveSource
-                refused = executed.copiedNothing
+                copiedNothing = executed.copiedNothing
+                refusedByServer = executed.refusedByServer
             case .partial(_, let proven, let remaining, let destinations, let changesAddress, let copiedNothing, let confirmedGone):
                 var subset = op
                 subset.messageIds = proven
@@ -268,7 +274,8 @@ final class AccountOperationExecutor {
             queueLog("[Queue] retirement replay — committed retained settlement of \(op.id.prefix(8)) \(op.type.rawValue)")
             await publishCommittedEffects(retired, result: result, confirmedGoneMembers: gone,
                 reconcileMoveSource: reconcileSource, context: context, using: manager)
-            if refused {
+            if refusedByServer { await Self.warnRefused(op, using: manager) }
+            if copiedNothing {
                 await AccountManager.announceMovesRefused(AccountManager.movedHeaderIds(of: op))
             }
             return true
@@ -829,6 +836,9 @@ final class AccountOperationExecutor {
                 confirmedGoneMembers: executed.confirmedGoneMembers,
                 reconcileMoveSource: executed.reconcileMoveSource,
                 context: context, using: manager)
+            // A move the server refused for good leaves the queue here, not at the retry
+            // limit: the user is told the same way (ios#2089).
+            if executed.refusedByServer { await Self.warnRefused(currentOp, using: manager) }
             // A refused move moved nothing: release the rows its gesture hid.
             if executed.copiedNothing {
                 await AccountManager.announceMovesRefused(AccountManager.movedHeaderIds(of: currentOp))
@@ -1246,6 +1256,10 @@ final class AccountOperationExecutor {
     /// Tells the user, in an inbox banner, that the change was given up (owner ruling on
     /// ios#946): its emails' subjects, read by primary key after the retirement (a retired
     /// move's rows are put back under these ids). A read that fails warns without subjects.
+    /// A change made while an earlier move of the email waited names the folder that move was
+    /// going to, so once that move is refused too, no row has this key. Where an id names one
+    /// email in every folder (Gmail, Outlook: they record no epoch), the store then uses the
+    /// earlier warning's subject.
     private static func warnRefused(_ op: PendingOperation, using manager: isolated AccountManager) async {
         guard let action = RefusedMailChangeStore.action(for: op.type) else { return }
         let ids = op.messageIds.map {
@@ -1255,7 +1269,8 @@ final class AccountOperationExecutor {
             try String.fetchAll(db, MessageHeader.filter(ids.contains(Column("id"))).select(Column("subject")))
         }) ?? []
         await RefusedMailChangeStore.shared.record(
-            accountId: op.accountId, action: action, subjects: subjects, emailCount: op.messageIds.count)
+            accountId: op.accountId, action: action, subjects: subjects, emailCount: op.messageIds.count,
+            emailId: op.observedUidValidity == nil ? op.messageIds.first : nil)
     }
 
     /// Consume one eligible failure against the LIVE durable count. Accounting
@@ -1680,7 +1695,8 @@ final class AccountOperationExecutor {
             addressChangesOnMove: outcome.addressChangesOnMove,
             reconcileMoveSource: outcome.requiresSourceReconciliation,
             confirmedGoneMembers: outcome.confirmedGoneMemberIds,
-            copiedNothing: outcome.copiedNothing)
+            copiedNothing: outcome.copiedNothing,
+            refusedByServer: outcome.refusedByServer)
     }
 }
 

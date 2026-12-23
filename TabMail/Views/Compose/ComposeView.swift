@@ -1730,7 +1730,7 @@ struct ComposeView: View {
                                     .onDisappear { logSuggestionBubble("disappeared") }
                             } else {
                                 TextEditor(text: $messageBody)
-                                    .scrollDisabled(true)
+                                    .growsWithText(messageBody)
                                     .scrollContentBackground(.hidden)
                                     .frame(minHeight: 60)
                                     .padding(.horizontal, 12)
