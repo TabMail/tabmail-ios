@@ -35,3 +35,9 @@ A PRESENTED card's content is not reliably readable: the hosted harness sometime
 **Now** `labels(in:)` reads `spokenElements(under:)`, VoiceOver's traversal: accessibility elements (not their insides), a container's listed elements else its subviews, skipping accessibility-hidden, hidden and alpha-under-0.01 subtrees, and a visible modal view hiding its siblings (`HostedAccessibilityLabelsTests`). `elements(under:)` (every view and node) stays for identifier lookups and presses.
 
 **Trap:** a SwiftUI vertical `TextField` is one element (`VerticalTextView`) with no label; its hint is read as its VALUE (`accessibilityValue` and `accessibilityPlaceholderValue` are the placeholder), and the hint's inner `UILabel` is not read. Check a field's hint through the element's value, not `labels(in:)`.
+
+## Amendment 2026-12-22: wait for a text field to become an element before judging it (#1169)
+
+**Measured.** With automation just turned on, a hosted vertical `TextField`'s `VerticalTextView` already carries its `accessibilityActions` but answers `isAccessibilityElement == false` on the first read; by the next read, 0.2 s later, it is an element, and it stays one (30 reads over 6 s). A test that read once reported "the action sits on an element VoiceOver cannot focus", intermittently. The app was right: the field VoiceOver focuses carries "Show TabMail chat".
+
+**Rule:** poll until the element is focusable, then assert; never wrap a single early read in a known issue.
