@@ -1233,7 +1233,11 @@ same AI result, kept as long as the email itself is shown.
    field, so the row's mic, text and Send keep their places (`ChatReplyField.paperclip`,
    `ChatPaperclipButton`): Photos, Camera or Files. It shows once the chat knows to whom the reply
    goes: the thread has loaded, and every email's account and its folders are read, so a
-   pick never opens a card for the wrong people. A pick opens the reply's compose card with it
+   pick never opens a card for the wrong people. The pick checks it again as it lands, since an
+   email can join while the picker is open: if the chat no longer knows, no card opens. The AI
+   Suggestion waits for the same test. A read of the context that fails is not a loaded context and
+   replaces nothing on screen (a chat reopened in the same view starts with its own, and reads again), so the user's own address is never taken for another person's
+   (`ChatThreadContext.load`, 2026-12-23, #1241). A pick opens the reply's compose card with it
    attached, through the presenter the ghost's tap uses
    (`ChatReadyReply(attaching:to:onlyTo:shown:accounts:)`), read as the pick lands
    (`ChatThreadView.attachPicked`), as a send from the field is: on the newest email, to whom the
@@ -2789,7 +2793,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      typed by the rules compose uses (`DraftAttachmentImport`, moved out of `ComposeView` with tests
      pinning its behaviour first), and picked photos load through the loader compose uses
      (`DraftAttachmentImport.loadPicked`); a save waits for photos still loading
-     (`ComposeAttachmentCarryGate`); items that do not load are listed in "Couldn't add".
+     (`ComposeAttachmentCarryGate`); items that do not load are listed in "Couldn't add". A file
+     whose name the attachment store refuses is listed there too and never joins the email, in the
+     chat and in compose alike, so a file never makes the email's saves fail
+     (`DraftAttachmentImport.importFiles`, 2026-12-23, #1227).
    - *Send.* With nobody picked, Send asks "Who is this to?" ("Add at least one recipient to send
      this email.", Add recipient / Cancel) and the words and attachments stay
      (`ChatNewDraft.send(people:)`); Cancel closes the ask and changes nothing. Writing the email for
@@ -2811,12 +2818,28 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      which compose's Save also uses (`ComposeDraftSave.run`: a fail-closed read, the attachments
      staged, the row saved through the chat's generation (`ComposeGenerationCursor`), staged or
      superseded files removed only after the commit), then `queueDraftSave` (`ChatNewDraftSave.run`);
+     the background, and the screen closing other than by Back, save what the email holds at once,
+     since the app may be ended while a photo is still loading, then again once that photo is in
+     (2026-12-23, #1202). The background's second save runs only while the chat still writes
+     that email (`ChatNewThreadModel.isLeft`). The closing's
+     (`ChatNewThreadModel.saveAsClosed`) carries the time the chat closed, so it is skipped when the
+     reopened draft was saved since (`DraftStore.applySave`): older words never replace newer ones.
+     A save still waiting for a photo writes nothing once the email was sent, discarded or left
+     without saving (`ChatNewThreadModel.letGo`: the chat may be shown again while it waits);
      a subject, Cc or Bcc the row already holds is kept (a new row gets the ones a link brought,
      *Every new email*, below). In Drafts, a draft with no subject reads
      "Draft (no subject yet)" in the list and in Triage alike (`MessageRowView.subjectLine`); display
      only, the stored and uploaded subject stays empty. Back leaves
      only once the save is durable; a refused save keeps the chat open and offers "Leave without
-     saving" or "Stay". Back replaces the system Back; the system back swipes go back only while there is nothing to save
+     saving" or "Stay", and a photo that failed while Back waited for it keeps the chat open with
+     "Couldn't add" shown. Back waits for loading photos only
+     `ChatViewConfig.newEmailPhotoWaitSeconds`, dimmed meanwhile, since the photo library may never
+     answer; then it asks: "Leave without them" saves the draft without those photos and leaves
+     (they are not added when they land, `ChatNewThreadModel.leavesOutLoadingPhotos`; words entered
+     meanwhile are saved as the chat closes), "Stay" keeps the chat (2026-12-23, #1202). These alerts sit on the screen's container, not on
+     the new email: Back stays when the chat becomes the sent email's thread, and must still be able
+     to answer. One of them shows at a time: while "Couldn't add" is up, the photo question and a
+     refused save wait for the next Back. Back replaces the system Back; the system back swipes go back only while there is nothing to save
      (`ChatNewThreadModel.savesBeforeLeaving` false: no unsaved words or files, no photo still loading, no save
      running and no saved draft's push waiting, as while a send shows Sending and on the sent email's thread), through `ChatBackSwipeGate`. With something to save the swipe does not start: a swipe cannot
      wait for a save or show a refused one, so Back stays the way out (ios#1891, 2026-12-10). The gate passes on to UIKit's
@@ -2826,10 +2849,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      list it sits on) saves the draft the same way, unless "Leave without saving" was chosen. The
      contract is that a new email's words and files are never lost without the user seeing why: Back
      and the background keep the chat and say so when a save is refused. A refusal as the screen
-     closes any other way is only logged today, as the screen is gone; that is a known gap
-     (ios#1227, rare: it needs a file name the store refuses, or a database or account refusal, at
-     that moment): a file the store would refuse is to be refused when picked, and a closing save
-     still refused is to leave something the user can reach (2026-11-22). The camera's cover does not
+     closes any other way is only logged, as the screen is gone. A refused file name can no longer
+     cause it (*Attachments*, above, 2026-12-23); a database or account refusal at that moment still
+     can, on a large iPhone in landscape, and is to leave something the user can reach (#1227 stays
+     open for it). The camera's cover does not
      close it. While the chat is open its draft is exempt from eviction (`DraftSessionRegistry`),
      given back only once the closing save is done.
    - *Reopening.* A `chat-new:` draft opened from any path while the chat view is on reopens as its

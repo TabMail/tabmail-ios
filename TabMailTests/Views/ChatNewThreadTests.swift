@@ -619,7 +619,7 @@ struct ChatNewThreadTests {
         #expect(Self.count(".background(ChatBackSwipeGate { [model] in !model.savesBeforeLeaving })", in: view) == 1,
                 "the system's back swipes go back only with nothing to save (ios#1891)")
         #expect(Self.count("Button { leave() } label:", in: view) == 1)
-        #expect(Self.count("let outcome = await model.saveIfNeeded() isLeaving = false switch outcome { case .saved: dismiss() case .refused(let message): saveRefusal = message }", in: view) == 1)
+        #expect(Self.count("let outcome = await model.saveIfNeeded() isLeaving = false switch outcome { case .saved: if model.failedImports.isEmpty { dismiss() } // Under an item that could not be added, the next Back saves again and says why. case .refused(let message): if model.failedImports.isEmpty { saveRefusal = message } }", in: view) == 1)
         #expect(Self.count("if phase == .background { Task { await saveInBackground() } }", in: view) == 1)
         #expect(Self.count("Button(\"Leave without saving\", role: .destructive) { leaveWithoutSaving() }", in: view) == 1)
         #expect(Self.count(".onAppear { opened() }", in: view) == 1)

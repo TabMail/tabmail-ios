@@ -261,8 +261,8 @@ struct ChatReplyAttachTests {
                 "no picker that says nothing of its closing")
         // The card, read as the pick lands: on the newest email, to whom the field's reply goes,
         // with the suggestion the chat shows.
-        #expect(Self.count("private func attachPicked(_ pick: ComposeAttachmentPick) { guard let newest = thread.newest else { return }", in: chat) == 1,
-                "the newest email, not the opened one")
+        #expect(Self.count("private func attachPicked(_ pick: ComposeAttachmentPick) { guard knowsReplyAudience, let newest = thread.newest else { return }", in: chat) == 1,
+                "the newest email, not the opened one, and only while the chat knows who the reply goes to (#1241)")
         #expect(Self.count("pendingAttachCard = ChatReadyReply( attaching: pick, to: newest, onlyTo: replyTarget.only, shown: shownSuggestion(on: newest, thread: thread), accounts: context.accounts)", in: chat) == 1)
         #expect(Self.count("private func openPendingAttachCard() { paperclipPickerOpen = false guard let card = pendingAttachCard else { return } pendingAttachCard = nil readyReply = card }", in: chat) == 1)
         // A pick a picker reports after its onDismiss (the Files picker can close itself first)
@@ -353,6 +353,63 @@ struct ChatReplyAttachTests {
                         "the card goes to everyone on the email: \(recipients)")
                 try await ChatReplyRecoveryTests.waitUntil { Self.cardLabels(card).contains { $0.contains("photo_1.jpg") } }
                 #expect(Self.cardLabels(card).contains { $0.contains("photo_1.jpg") }, "the photo is attached: \(Self.cardLabels(card).prefix(30))")
+            }
+        }
+    }
+
+    /// The bug this guards (#1241): an email joined the open chat while a picker was open, the read
+    /// of the chat's accounts that follows failed, and the pick's Reply All card listed the user.
+    @Test("In the chat, a pick that lands after an email joined and the accounts could not be read again opens a card without the user's own address, or none when the email is in an account not read yet",
+          arguments: [false, true])
+    func hostedPickAfterAFailedRead(inAnotherAccount: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
+        let backend = ChatReplyRecoveryTests.Backend(failure: .serverError, asksForReply: false)
+        try await HostedAccessibility.withAutomation {
+            try await ChatReplyRecoveryTests().withChat(backend, tag: "attach-failed-read-\(inAnotherAccount)") { chat in
+                try await ChatReplyRecoveryTests.waitUntil { HostedAccessibility.identifiers(in: chat.view).contains(ChatPaperclipButton.id) }
+                #expect(HostedAccessibility.identifiers(in: chat.view).contains(ChatPaperclipButton.id), "control: the chat knows who gets its reply")
+                let own = try #require(chat.accounts.first)
+                var other = Account(emailAddress: "me-too@example.com", displayName: "Me", provider: .gmail)
+                other.id = "attach-other-account"
+                let otherRow = other
+                let accountId = inAnotherAccount ? other.id : own.id
+                var joined = MessageHeader(
+                    messageId: "attach-joined", subject: "Re: Plans", from: "Alex Doe <alex@example.com>",
+                    fromAddress: "alex@example.com", to: "\(own.emailAddress), david@example.com", date: Date(),
+                    snippet: "Wednesday then.", folderId: MessageIdentity.folderId(accountId: accountId, folderPath: "INBOX"),
+                    accountId: accountId, folderPath: "INBOX", isInInbox: true)
+                joined.rfc822MessageId = "<attach-joined@example.com>"
+                joined.inReplyTo = chat.email.rfc822MessageId
+                joined.headerComplete = true
+                joined.isRead = true
+                joined.summaryTextMessage = "Wednesday then, says Alex"
+                let row = joined
+                try await chat.pool.write { db in
+                    if inAnotherAccount {
+                        try otherRow.insert(db)
+                        try Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: otherRow.id).insert(db)
+                    }
+                    try row.insert(db)
+                    // The context reads the labels; without their table its next read fails.
+                    try db.rename(table: "messageUserLabel", to: "messageUserLabelGone")
+                }
+                let failed = await ChatThreadContext.load(members: [row], pool: AppDatabase.dbPool)
+                #expect(failed.accounts.isEmpty, "control: the context cannot be read now")
+                NotificationCenter.default.post(name: .nseMergeDidCommit, object: nil)
+                try await ChatReplyRecoveryTests.waitUntil { Self.cardLabels(chat.view).contains { $0.contains("Wednesday then") } }
+                let joinedShows = Self.cardLabels(chat.view).contains { $0.contains("Wednesday then") }
+                #expect(joinedShows, "control: the email joined the chat: \(HostedAccessibility.labels(in: chat.view).prefix(30))")
+                try await Task.sleep(for: Self.cardWouldHaveOpened)
+                if inAnotherAccount {
+                    NotificationCenter.default.post(name: .chatPaperclipPickForTesting, object: ComposeAttachmentPick.camera(Self.photo()))
+                    try await Task.sleep(for: Self.cardWouldHaveOpened)
+                    #expect(chat.controller.presentedViewController == nil, "no card before the chat knows who gets the reply")
+                } else {
+                    let card = try await Self.attach(.camera(Self.photo()), in: chat)
+                    let recipients = ChatReplyRecoveryTests.composeRecipients(card)
+                    let everyone = ["to", "cc", "bcc"].reduce(into: Set<String>()) { $0.formUnion(ChatReplyRecoveryTests.addresses(recipients[$1])) }
+                    #expect(everyone == ["alex@example.com", "david@example.com"], "everyone on the email but the user: \(recipients)")
+                }
             }
         }
     }

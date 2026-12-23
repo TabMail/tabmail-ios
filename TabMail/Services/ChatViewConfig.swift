@@ -15,6 +15,10 @@ import SwiftUI
 /// Read `isActive` ONCE at the start of an operation and pass the value along; never re-read it
 /// mid-operation.
 enum ChatViewConfig {
+    /// How long Back in a new email waits for picked photos still loading before it asks whether to
+    /// leave without them (`ChatNewThreadView.leave`).
+    static let newEmailPhotoWaitSeconds: TimeInterval = 3
+
     /// The user's "Enable Chat View" setting. A missing key means on.
     static let enabledKey = "chatViewEnabled"
 

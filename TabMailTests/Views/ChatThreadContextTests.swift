@@ -152,8 +152,8 @@ struct ChatThreadContextTests {
                 "only the attachment list and calendar file: \(bodyReads)")
     }
 
-    @Test("A read failure still finishes loading, with nothing extra")
-    func loadFailureFinishes() async throws {
+    @Test("A failed read is not a loaded context: it knows no accounts, so nothing may take it as knowing who gets a reply (#1241)")
+    func loadFailureIsNotLoaded() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // No migrations: every table is missing.
@@ -162,7 +162,7 @@ struct ChatThreadContextTests {
 
         let context = await ChatThreadContext.load(members: [Self.header("1")], pool: PrioritizedDatabase(pool: pool))
 
-        #expect(context.isLoaded)
+        #expect(!context.isLoaded)
         #expect(context.extras.isEmpty)
         #expect(context.accounts.isEmpty)
     }
