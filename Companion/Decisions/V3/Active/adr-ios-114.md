@@ -2660,19 +2660,20 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    tutorial; there is no tutorial step for it. The overlay hangs on the whole stack in
    `pill(on:)`, so it sits above "Replying only to" and the no-reply notice, never over them. It shows
    only while the whole card fits between the header's bottom and the field stack's top
-   (`ChatThreadView.tipRoom`, amended 2026-11-21): at a large text size, in landscape (supported on
+   (`ChatFieldDragTipPlace`, amended 2026-11-21): at a large text size, in landscape (supported on
    iPhone) or above a tall draft the card could run off the top of the screen, so it waits for room
    instead, not shown and still eligible for its one showing. `ViewThatFits` measures the card
-   without showing it. VoiceOver can still reach the card while it waits (tabmail-ios#1255, a
-   VoiceOver-only issue for later; hiding the choice while the stand-in shows did not take and was
-   removed 2026-11-22). Tests:
+   without showing it, but keeps a refused card in the accessibility tree, where VoiceOver read a
+   tip nobody sees, and hiding it there did not take. So a refused card leaves the view, and is
+   offered again when the room's height or width or the text size changes (amended 2026-12-22,
+   #1255). Tests:
    `ChatReplyFieldTests.fieldDragTip`, `ChatFieldDragTests.firstDragWithTheTipOpens`,
    `ChatSwipeUITests.testFieldDragTipShowsAndLeavesTheFieldItsTouches` (launched with
    `--chat-field-drag-tip`, which resets the TipKit datastore and forces the tip on),
    `testFieldDragTipCardIsWholeOrWaitsForRoom` (forced on, for the card's geometry: landscape at a
    large text size, read once the card shows or waits, then upright; the whole card read from the
-   debug marker `ChatFieldDragMarker.TipCard`, the waiting from `ChatFieldDragMarker.TipWait` on the
-   empty stand-in). The tip's lifecycle is tested under the app's own TipKit rules, nothing forced,
+   debug marker `ChatFieldDragMarker.TipCard`, the waiting from `ChatFieldDragMarker.TipWait` on
+   the tip's place). The tip's lifecycle is tested under the app's own TipKit rules, nothing forced,
    on a datastore of the test's own that a relaunch keeps (`--chat-field-drag-tip-store`, emptied
    first with `--chat-field-drag-tip-fresh`; amended 2026-11-21, since forcing the tip on bypasses
    its eligibility and brings it back after it is ended). The app configures TipKit once with its
@@ -2683,7 +2684,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    that launch only, since with the onboarding gate open it would otherwise open over the first
    landing of a fresh install:
    `testFieldDragTipWaitingForRoomKeepsItsOneShowing` (landscape at the largest text size the tip
-   waits and shows no card; relaunched upright on the same datastore it shows whole),
+   waits, shows no card and leaves none of its words to VoiceOver; relaunched upright on the same datastore it shows whole),
    `testFieldDragTipStaysGoneAfterAShortDrag` and `testFieldDragTipStaysGoneAfterATap` (ended, it
    stays gone in the chat opened again and after a relaunch on the same datastore), and
    `testFieldDragTipShownOnceStaysGoneAfterLeavingTheChat` (shown at most once: after its whole card

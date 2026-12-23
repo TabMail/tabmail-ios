@@ -903,17 +903,7 @@ final class ChatSwipeUITests: XCTestCase {
             found.lifetime = .keepAlways
             add(found)
         }
-        // VoiceOver can still reach the waiting card's words (tabmail-ios#1255, a VoiceOver-only
-        // issue fixed later): expected to fail until then. The launch helper stops at the first
-        // failure and an expected one counts, so it is let through here and the upright half below
-        // still runs.
-        let voiceOverIssue = XCTExpectedFailure.Options()
-        voiceOverIssue.isStrict = false
-        continueAfterFailure = true
-        XCTExpectFailure("tabmail-ios#1255: a tip card waiting for room stays in the accessibility tree", options: voiceOverIssue) {
-            XCTAssertFalse(words.exists, "and none of its words")
-        }
-        continueAfterFailure = false
+        XCTAssertFalse(words.exists, "and VoiceOver finds none of its words (#1255)")
         app.terminate()
 
         XCUIDevice.shared.orientation = .portrait
