@@ -417,6 +417,18 @@ struct DebugLogsNoUserTextBehaviourTests {
         #expect(refusal.isAbsent(from: logs.system), "the server's words reached the system log")
     }
 
+    @Test("An error line of the notification extension names a refused login by its code, in the system log and in its own file")
+    func extensionErrorLineLogsTheCode() async throws {
+        let refusal = Refusal()
+        let line = "Database error: Login failed: AUTHENTICATIONFAILED"
+        let logs = try await extensionLogs(until: line) {
+            NSELog.error("Database error: Login failed: no(\(refusal.message(code: "[AUTHENTICATIONFAILED]")))")
+        }
+        #expect(logs.file.contains(line), "\(logs.file)")
+        #expect(refusal.isAbsent(from: logs.file), "the server's words reached the extension's file")
+        #expect(refusal.isAbsent(from: logs.system), "the server's words reached the system log")
+    }
+
     /// `text` as the mail library prints the bytes of an answer it cannot read.
     private static func hex(_ text: String) -> String { text.utf8.map { String(format: "%02x", $0) }.joined() }
 
