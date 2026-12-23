@@ -192,6 +192,9 @@ struct EmailBannerOpenClearWiringTests {
         #expect(Self.count(
             "Task { await NotificationCleanupService.removeEmailBanners(accountId: accountId, observedUnder: discardedEpoch) }",
             in: text) == 1)
+        #expect(text.contains(
+            "inboxObserver: isInboxRole ? AppDatabase.shared.withLock { $0?.inboxNotificationObserver } : nil"),
+            "the inbox's own deletes clear no banner by a reused id")
     }
 
     /// The extension's banner keeps the push's system identifier, so the app's own identifier never finds it (#1997).

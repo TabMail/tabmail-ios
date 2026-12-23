@@ -203,7 +203,8 @@ extension AccountManager {
 
         // Step 3: the purge transaction.
         guard let purgeResult = await uidValidityResetPurgeTxn(
-            accountId: accountId, folderPath: folderPath, folderId: folderId
+            accountId: accountId, folderPath: folderPath, folderId: folderId,
+            inboxObserver: isInboxRole ? AppDatabase.shared.withLock { $0?.inboxNotificationObserver } : nil
         ) else {
             releaseUidValidityReaction(accountId: accountId, folderPath: folderPath, folderId: folderId)
             return
@@ -693,8 +694,12 @@ extension AccountManager {
     /// ⚑ `pendingOperation` and `outboxMessage` rows are NEVER touched (Law 5).
     /// ⚑ `messageAICache` is NEVER touched (hard requirement — resynced rows
     ///   re-associate through their existing cache key).
+    ///
+    /// `inboxObserver` is given when the folder is the account's inbox: it forgets the account's rows, so
+    /// these deletes clear no banner by an id the new numbering reuses. The banners go by their epoch
+    /// (`clearDeliveredNotificationsForPurgedInbox`).
     func uidValidityResetPurgeTxn(
-        accountId: String, folderPath: String, folderId: String
+        accountId: String, folderPath: String, folderId: String, inboxObserver: InboxNotificationObserver? = nil
     ) async -> UidValidityResetPurgeResult? {
         do {
             return try await dbPool.write { db -> UidValidityResetPurgeResult in
@@ -791,6 +796,7 @@ extension AccountManager {
                         Folder.filter(Column("id") == folderId), resettingCount: true, db: db)
                 }
 
+                inboxObserver?.forgetInboxRows(accountId: accountId)
                 return UidValidityResetPurgeResult(purgedMessageIds: purgedMessageIds)
             }
         } catch {

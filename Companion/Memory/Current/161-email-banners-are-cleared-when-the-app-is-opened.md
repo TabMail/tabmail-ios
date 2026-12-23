@@ -43,7 +43,9 @@ reply notification removes the email's older banner by content (#1997), only aft
 `AccountManager.clearDeliveredNotificationsForPurgedInbox` removes the app's own banners by the purged ids, then every
 email banner of the account whose `userInfo` carries the discarded UIDVALIDITY
 (`removeEmailBanners(accountId:observedUnder:)`). Not by the purged ids: the new numbering reuses them, and the push of
-a new email can be what reveals the reset, so an id match could remove that new email's banner. A reset of another
+a new email can be what reveals the reset, so an id match could remove that new email's banner. For the same reason
+the purge's own write makes `InboxNotificationObserver` forget the account's rows (`forgetInboxRows(accountId:)`), so
+the deletes clear nothing by id (`UidValidityResetBodyPurgeTests.purgedInboxRowsClearNoBannerByID`). A reset of another
 folder clears nothing: its ids can equal unrelated inbox emails'.
 
 **A reminder notification names its email by account and provider id (#2085).** `Reminder.email` (a
@@ -71,7 +73,7 @@ email that arrives or is touched after launch and then leaves the inbox still ha
 (`email-<accountId>-<messageId>`) cleared. Memory 078's "Startup populate via `WHERE isInInbox = 1` once
 during `AppDatabase.init`" describes the earlier design.
 
-**Accepted edges.** Nothing is lost in either.
+**Accepted edges.** No email is lost or changed in any of them.
 
 - A banner shown before a background launch, for an email that leaves the inbox while the app stays in the
   background, stays until the app is opened or the 24-hour `NotificationCleanupService` sweep removes it.
@@ -89,6 +91,9 @@ during `AppDatabase.init`" describes the earlier design.
   copy-back is not interrupted, memory 162: it commits, and the map is emptied then). The nightly `incremental_vacuum`
   steps move pages, not rows, and leave it. Pinned by `IncrementalVacuumTests.theSwitchEmptiesTheInboxObserversMap`
   and `aSuspensionRollsTheUpgradeBack`.
+
+- When an IMAP move into the inbox lands, the row's old key is deleted and the observer clears by the source folder's
+  id. An unrelated inbox email with the same id loses its banner if it is still shown (display only).
 
 **Supersedes in memory 078** (left unchanged there, its text is hash-pinned): the observer's "Startup
 populate via `WHERE isInInbox = 1` once during `AppDatabase.init`", and "Survives FG" for active

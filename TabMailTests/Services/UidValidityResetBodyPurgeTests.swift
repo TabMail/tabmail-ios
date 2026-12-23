@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -141,5 +142,37 @@ struct UidValidityResetBodyPurgeTests {
         #expect(!after.contains(held.id), "the body of a purged header goes")
         #expect(after == Set(controls),
                 "child and sibling folders and other accounts keep their bodies: \(after.sorted())")
+    }
+
+    /// The new numbering reuses the ids the purge deletes, so a clear by id could remove a new email's banner (#1996).
+    @Test("A renumbered inbox's deleted rows clear no banner by their id; another account's email that leaves its inbox still does")
+    @MainActor
+    func purgedInboxRowsClearNoBannerByID() async throws {
+        let suffix = UUID().uuidString
+        let accountId = "reset-banner-\(suffix)", otherAccountId = "other-banner-\(suffix)"
+        let (pool, dir, previous) = try makeTestDB(accountIds: [accountId, otherAccountId])
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
+        let cleared = Mutex<[NotifiedEmail]>([])
+        let observer = InboxNotificationObserver(clear: { emails in cleared.withLock { $0 += emails } })
+        pool.add(transactionObserver: observer)
+
+        let own = header(accountId: accountId, folderPath: Self.folderPath, uid: "5")
+        let second = header(accountId: accountId, folderPath: Self.folderPath, uid: "6")
+        let other = header(accountId: otherAccountId, folderPath: Self.folderPath, uid: "5")
+        try await pool.write { db in for row in [own, second, other] { try row.insert(db) } }
+        // The observer knows these rows: an ordinary delete of one clears its banner.
+        _ = try await pool.write { db in try second.delete(db) }
+        #expect(cleared.withLock { $0 } == [NotifiedEmail(accountId: accountId, messageId: "6")], "setup: the observer is live")
+
+        let purge = await AccountManager.shared.uidValidityResetPurgeTxn(
+            accountId: accountId, folderPath: Self.folderPath, folderId: own.folderId, inboxObserver: observer)
+        let purged = purge?.purgedMessageIds
+        #expect(purged == ["5"], "setup: the purge deleted the row")
+        #expect(cleared.withLock { $0.count } == 1, "the purge cleared a banner by an id the new numbering reuses")
+
+        _ = try await pool.write { db in try other.delete(db) }
+        #expect(cleared.withLock { $0.last } == NotifiedEmail(accountId: otherAccountId, messageId: "5"),
+                "the other account's rows were forgotten too")
+        withExtendedLifetime(observer) {}
     }
 }
