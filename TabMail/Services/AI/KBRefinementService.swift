@@ -135,10 +135,10 @@ actor KBRefinementService {
     // MARK: - Private
 
     /// `[USER]:` or `[AGENT]:` as a reader could take it: any case, and white space or characters that show nothing anywhere
-    /// in it (the four letters named are blank ones). Same rule on TB: `CHAT_MARK` in `knowledgebase.js`.
+    /// in it (the five characters named are blank ones). Same rule on TB: `CHAT_MARK` in `knowledgebase.js`.
     private static let chatMark: NSRegularExpression = {
         // One set with a plain star: on a long run, a repeated group and `*+` overflow the matcher's stack, and it finds nothing.
-        let gap = #"[[^\p{L}\p{N}\p{P}\p{S}]\u115F\u1160\u3164\uFFA0]*"#
+        let gap = #"[[^\p{L}\p{N}\p{P}\p{S}]\u115F\u1160\u3164\uFFA0\u2800]*"#
         let words = ["USER", "AGENT"].map { $0.map(String.init).joined(separator: gap) }.joined(separator: "|")
         // Built once from a constant pattern; it cannot fail.
         // swiftlint:disable:next force_try
