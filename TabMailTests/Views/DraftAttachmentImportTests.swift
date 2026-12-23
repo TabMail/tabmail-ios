@@ -111,6 +111,27 @@ struct DraftAttachmentImportTests {
         #expect(result.attachments[1].mimeType == "image/png")
     }
 
+    /// The bug this guards (#1227): a file whose name the attachment store refuses joined the draft,
+    /// and every later save of that draft failed.
+    @Test("A file whose name the store refuses is reported, not added, so what is added can always be saved")
+    func importRefusesANameTheStoreRefuses() throws {
+        let good = URL(fileURLWithPath: "/tmp/import/a.pdf")
+        let long = URL(fileURLWithPath: "/tmp/import/" + String(repeating: "a", count: 240) + ".pdf")
+        #expect(!AttachmentFilename.isSafeFileComponent(long.lastPathComponent), "control: the store refuses this name")
+        var read: [URL] = []
+        let result = DraftAttachmentImport.importFiles([long, good]) { url in
+            read.append(url)
+            return Data([1])
+        }
+        let names = result.attachments.map(\.filename)
+        #expect(names == ["a.pdf"])
+        #expect(result.failures == [AttachmentFilename.unsupportedLabel], "the report shows no name the screen cannot show")
+        #expect(read == [good], "a refused file is not read")
+        let dir = DraftAttachmentStorage.newStagingDirName()
+        defer { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
+        try DraftAttachmentStorage.saveAttachments(result.attachments, dirName: dir)
+    }
+
     @Test("Compose names its picked photos, camera shots and files only through DraftAttachmentImport")
     func composeUsesTheSharedRules() throws {
         let root = URL(fileURLWithPath: #filePath)

@@ -279,9 +279,12 @@ actor ExchangeProvider: EmailProvider {
     /// - an attached message stays an attachment: its text is never added to the
     ///   body (that is the render's `tm-eml-section` marker);
     /// - an attachment that is not a file (an item or reference attachment) has no
-    ///   bytes to carry, so the read refuses with `DraftCopyUnsupportedAttachment`.
+    ///   bytes to carry, so the read refuses with `DraftCopyUnsupportedAttachment`;
+    /// - it also asks when the draft was last changed (`FullMessageInfo.draftSavedAt`): Outlook
+    ///   edits a draft in place, and its `receivedDateTime` does not follow.
     private func readMessage(id: String, forDraft: Bool) async throws -> FullMessageInfo {
-        let selection = ExchangeGraphMessageRequest.fetchMessage.selection
+        let fields = ExchangeGraphMessageRequest.fetchMessage.selection
+        let selection = forDraft ? fields.appending("lastModifiedDateTime") : fields
         let encodedId = try Self.encodedGraphPathSegment(id, context: "Graph message id")
         let data = try await request(
             path: "/messages/\(encodedId)?\(selection.queryParameter)",
@@ -453,7 +456,9 @@ actor ExchangeProvider: EmailProvider {
             }
         }
 
-        return FullMessageInfo(header: header, htmlBody: htmlBody, textBody: textBody, attachments: attachments, inlineImages: inlineImages)
+        var info = FullMessageInfo(header: header, htmlBody: htmlBody, textBody: textBody, attachments: attachments, inlineImages: inlineImages)
+        info.draftSavedAt = msg.lastModifiedDateTime.flatMap { Date.fromISO8601($0) }
+        return info
     }
 
     /// Read an attached email (`#microsoft.graph.itemAttachment`) for its marker:
@@ -2185,6 +2190,8 @@ struct GraphMessage: Codable {
     let bodyPreview: String?
     let body: GraphBody?
     let parentFolderId: String?
+    /// Present only on a draft's own read (`readMessage(id:forDraft:)`).
+    var lastModifiedDateTime: String? = nil
     /// Present only when the request expanded it (`GraphAPI.extendedPropertiesExpandParameter`).
     var singleValueExtendedProperties: [GraphExtendedProperty]? = nil
 

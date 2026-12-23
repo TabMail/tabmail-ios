@@ -132,6 +132,7 @@ struct ChatThreadContext {
     /// The thread's user labels, as the collapsed inbox row shows them.
     var labels: [UserLabel] = []
     var extras: [String: ChatMemberExtras] = [:]
+    /// Read from the database; false before the first read and for a read that failed.
     var isLoaded = false
 
     var ownAddresses: Set<String> { Set(accounts.map { $0.emailAddress.lowercased() }) }
@@ -208,10 +209,8 @@ struct ChatThreadContext {
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ChatView] context load failed: \(error)")
             }
-            // Shown without extras; the next member change reads again.
-            var context = ChatThreadContext()
-            context.isLoaded = true
-            return context
+            // Not loaded: the chat keeps what it last read, and the next member change reads again.
+            return ChatThreadContext()
         }
     }
 }

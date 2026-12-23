@@ -172,6 +172,193 @@ struct DraftOpenReloadTests {
         }
     }
 
+    // MARK: - 1b. The saved time (#1218)
+
+    /// What another app changed in the Outlook draft `insertDraft` saved, if anything.
+    enum OutlookEdit: String, CaseIterable, Sendable {
+        case none, noneWithFile, noneEndingInALineBreak, body, subject, to, cc, bcc, file
+
+        var changesTheDraft: Bool { ![.none, .noneWithFile, .noneEndingInALineBreak].contains(self) }
+        /// The server's copy carries `plan.pdf`; in `noneWithFile` the saved draft does too.
+        var copyHasFile: Bool { self == .file || self == .noneWithFile }
+    }
+
+    /// The bug this guards (#1218): opening a draft online set its saved time to now, so the chat
+    /// showed a draft saved yesterday as saved just now.
+    @Test("An Outlook draft reopened unchanged keeps its saved time; one changed elsewhere takes the time the server says it was changed",
+          arguments: OutlookEdit.allCases)
+    func outlookReopenShowsWhenTheDraftWasSaved(edit: OutlookEdit) async throws {
+        try await withInstalledPool { pool in
+            let savedAt = Date().addingTimeInterval(-86_400).timeIntervalSince1970
+            let fileBytes = Data([1, 2, 3])
+            let heldDir = edit == .noneWithFile ? DraftAttachmentStorage.newStagingDirName() : nil
+            if let heldDir {
+                try DraftAttachmentStorage.saveAttachments(
+                    [DraftAttachment(filename: "plan.pdf", mimeType: "application/pdf", data: fileBytes)],
+                    dirName: heldDir)
+            }
+            defer { if let heldDir { DraftAttachmentStorage.deleteAttachments(dirName: heldDir) } }
+            let draft = try await pool.write { db -> Draft in
+                var row = try insertDraft(db)
+                row.updatedAt = savedAt
+                // The server's copy comes back without the line breaks a draft ends in.
+                if edit == .noneEndingInALineBreak { row.body += "\n" }
+                row.attachmentsDirName = heldDir
+                try row.update(db)
+                return row
+            }
+            let changed = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - 3600).rounded())
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let copy = Self.copyJSON(
+                body: edit == .body ? "edited elsewhere" : "phone edit",
+                subject: edit == .subject ? "New plan" : "Plan",
+                to: edit == .to ? "bob@example.com" : "Alice@example.com",
+                cc: edit == .cc ? "carol@example.com" : nil, bcc: edit == .bcc ? "carol@example.com" : nil)
+            let dated = copy.replacingOccurrences(
+                of: #""isDraft":true"#,
+                with: #""isDraft":true,"lastModifiedDateTime":"\#(ISO8601DateFormatter().string(from: changed))""#)
+            #expect(dated != copy, "control: the copy names when it was changed")
+            // The fake keeps the first answer registered for a path.
+            if edit.copyHasFile {
+                http.register(path: "/messages/g1/attachments", method: "GET", response: .json(raw: """
+                    {"value":[{"@odata.type":"#microsoft.graph.fileAttachment","id":"a1","name":"plan.pdf",\
+                    "contentType":"application/pdf","size":3,"isInline":false}]}
+                    """))
+                http.register(path: "/messages/g1/attachments/a1", method: "GET", response: .json(
+                    raw: #"{"contentBytes":"\#(fileBytes.base64EncodedString())"}"#))
+            }
+            let provider = exchangeProvider(http, copyResponse: .json(raw: dated))
+            try await withRegisteredProvider(provider) {
+                await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, willReadServer: {})
+            }
+            let row = try #require(try await pool.read { try Draft.fetchOne($0, key: draft.id) })
+            #expect(row.pushAttemptVersion > draft.pushAttemptVersion, "control: the open reloaded")
+            #expect((row.attachmentsDirName != nil) == edit.copyHasFile, "control: the file came with the copy")
+            #expect(row.updatedAt == (edit.changesTheDraft ? changed.timeIntervalSince1970 : savedAt))
+            let asked = http.recordedCalls().contains { $0.url.contains("lastModifiedDateTime") }
+            #expect(asked, "a draft's read asks when it was changed")
+            if let dir = row.attachmentsDirName { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
+        }
+    }
+
+    @Test("A server clock ahead of the phone's never dates a reopened draft later than now, which would refuse the next save")
+    func reopenNeverDatesTheDraftInTheFuture() async throws {
+        try await withInstalledPool { pool in
+            let draft = try await pool.write { try insertDraft($0) }
+            let ahead = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let copy = Self.copyJSON(body: "edited elsewhere").replacingOccurrences(
+                of: #""isDraft":true"#, with: #""isDraft":true,"lastModifiedDateTime":"\#(ahead)""#)
+            try await withRegisteredProvider(exchangeProvider(http, copyResponse: .json(raw: copy))) {
+                await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, willReadServer: {})
+            }
+            let row = try #require(try await pool.read { try Draft.fetchOne($0, key: draft.id) })
+            #expect(row.body == "edited elsewhere", "control: the open reloaded")
+            #expect(row.updatedAt <= Date().timeIntervalSince1970)
+            let saved = try await pool.write { db -> DraftStore.SaveResult in
+                var edit = row
+                edit.body = "my edit"
+                edit.updatedAt = Date().timeIntervalSince1970
+                return try DraftStore.applySave(edit, db: db)
+            }
+            #expect(saved == .applied, "the user's next save is taken")
+        }
+    }
+
+    @Test("An Outlook draft whose change time is missing or unreadable still opens with the server's words, dated by the time it does carry",
+          arguments: [nil, "null", "\"\"", "\"yesterday\""])
+    func outlookReopenWithoutAReadableChangeTime(value: String?) async throws {
+        try await withInstalledPool { pool in
+            let draft = try await pool.write { try insertDraft($0) }
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let plain = Self.copyJSON(body: "edited elsewhere")
+            let copy = value.map {
+                plain.replacingOccurrences(of: #""isDraft":true"#, with: #""isDraft":true,"lastModifiedDateTime":"# + $0)
+            } ?? plain
+            #expect((copy != plain) == (value != nil), "control: the copy carries the value under test")
+            let provider = exchangeProvider(http, copyResponse: .json(raw: copy))
+            let served = try await provider.fetchDraftCopy(identity: .outlook(graphId: "g1"))
+            let received = try #require(served).header.providerOrderDate
+            try await withRegisteredProvider(provider) {
+                await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, willReadServer: {})
+            }
+            let row = try #require(try await pool.read { try Draft.fetchOne($0, key: draft.id) })
+            #expect(row.body == "edited elsewhere", "the draft opens with the server's words")
+            #expect(row.updatedAt == received.timeIntervalSince1970)
+        }
+    }
+
+    @Test("A Gmail draft reopened as the same message keeps its saved time; a message another app saved gives its own",
+          arguments: [true, false])
+    func gmailReopenShowsWhenTheDraftWasSaved(sameMessage: Bool) async throws {
+        try await withInstalledPool { pool in
+            let savedAt = Date().addingTimeInterval(-86_400).timeIntervalSince1970
+            let draft = try await pool.write { db -> Draft in
+                var row = try insertDraft(db, provider: .gmail)
+                row.updatedAt = savedAt
+                row.serverDraftMessageId = sameMessage ? "m2" : "m1"
+                try row.update(db)
+                return row
+            }
+            let changed = (Date().timeIntervalSince1970 - 3600).rounded()
+            // The words differ by what a server may change in a copy it keeps: the message id says
+            // whether the draft was saved again, not the words.
+            let text = "phone  edit\r\n"
+            let message: [String: Any] = [
+                "id": "m2", "internalDate": String(Int(changed * 1000)), "labelIds": ["DRAFT"],
+                "payload": [
+                    "mimeType": "text/plain",
+                    "headers": [["name": "Subject", "value": "Plan"], ["name": "From", "value": "owner@example.com"],
+                                ["name": "To", "value": "alice@example.com"]],
+                    "body": ["size": text.utf8.count, "data": Self.base64URL(Data(text.utf8))],
+                ] as [String: Any],
+            ]
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            http.register(path: "/drafts/r1", method: "GET", response: .json(raw: #"{"id":"r1","message":{"id":"m2"}}"#))
+            http.register(path: "/messages/m2", method: "GET", response: .json(
+                raw: String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)))
+            let provider = GmailProvider(
+                userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
+            try await withRegisteredProvider(provider) {
+                await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, willReadServer: {})
+            }
+            let row = try #require(try await pool.read { try Draft.fetchOne($0, key: draft.id) })
+            #expect(row.pushAttemptVersion > draft.pushAttemptVersion, "control: the open reloaded")
+            #expect(row.updatedAt == (sameMessage ? savedAt : changed))
+        }
+    }
+
+    @Test("Another app's draft opened here for the first time shows when that app saved it, never later than now",
+          arguments: [false, true])
+    func adoptionShowsWhenTheDraftWasSaved(serverClockAhead: Bool) async throws {
+        try await withInstalledPool { pool in
+            let header = try await pool.write { try insertOutlookHeader($0) }
+            let offset: TimeInterval = serverClockAhead ? 3600 : -3600
+            let changed = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + offset).rounded())
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let copy = Self.copyJSON(body: "written elsewhere").replacingOccurrences(
+                of: #""isDraft":true"#,
+                with: #""isDraft":true,"lastModifiedDateTime":"\#(ISO8601DateFormatter().string(from: changed))""#)
+            try await withRegisteredProvider(exchangeProvider(http, copyResponse: .json(raw: copy))) {
+                guard case .authorized(let authority) = await loaderResolution(header) else {
+                    Issue.record("expected the adopted draft")
+                    return
+                }
+                let row = try #require(try await pool.read { try Draft.fetchOne($0, key: authority.draftId) })
+                if serverClockAhead {
+                    #expect(row.updatedAt <= Date().timeIntervalSince1970, "a later time would refuse the user's next save")
+                } else {
+                    #expect(row.updatedAt == changed.timeIntervalSince1970)
+                }
+            }
+        }
+    }
+
     private func textViews(_ view: UIView) -> [UITextView] {
         (view as? UITextView).map { [$0] } ?? view.subviews.flatMap { textViews($0) }
     }

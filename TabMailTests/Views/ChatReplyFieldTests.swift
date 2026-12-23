@@ -821,13 +821,13 @@ struct ChatReplyFieldTests {
         // Who the reply goes to and whose turn it is decide whether the suggestion shows.
         #expect(Self.count("let usersTurn = (thread.items.last?.isOwn ?? false) || !unsentReplies.isEmpty", in: text) == 2,
                 "the suggestion and the working bubble read the user's turn the same way")
-        #expect(Self.count("guard viewModel.hasLoadedThread, context.isLoaded, context.accounts.contains(where: { $0.id == newest.accountId }) else { return nil }", in: text) == 1,
+        #expect(Self.count("-> ReplyResult? { guard knowsReplyAudience else { return nil }", in: text) == 1,
                 "no suggestion before the thread and accounts load")
         // Every compose card the chat opens hides it; "Writing your email" hides it.
         #expect(Self.count("let cardOpen = readyReply != nil || agentCompose != nil || forwardMessage != nil", in: text) == 1)
         #expect(Self.count("ChatReplyField.shown( newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only, sendingAccountId: sender?.id, writing: chatWorking, cardOpen: cardOpen)", in: text) == 1)
         // The working bubble: the inbox row's rule, never while the agent works on the field's request.
-        #expect(Self.count("guard viewModel.hasLoadedThread, context.isLoaded, !chatWorking, context.accounts.contains(where: { $0.id == newest.accountId }) else { return nil }", in: text) == 1,
+        #expect(Self.count("guard knowsReplyAudience, !chatWorking else { return nil }", in: text) == 1,
                 "no working bubble before the thread and accounts load, or while the agent works")
         #expect(Self.count("return ChatReplyField.suggestionPhase(newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only, sendingAccountId: sender?.id, aiSourceEnabled: aiSourceEnabled, subscribed: subscribed)", in: text) == 1,
                 "the working bubble is the row's rule as it is (it never yields the ghost)")

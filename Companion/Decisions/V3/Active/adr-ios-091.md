@@ -871,3 +871,26 @@ to Drafts leaves the email in the Outbox. The folder is read as before, in the s
 save in the moments before a new account's folder list arrives is refused, not queued under a guess. A
 queued draft delete and the re-queue after an app update keep the name "Drafts": they save nothing new
 that the user is waiting to see.
+
+### An opened draft keeps the time it was really saved (#1218, 2026-12-23)
+
+The reload before an open and the adoption of another app's draft both set `Draft.updatedAt` to now, so
+the chat's "Draft, saved <time>" named the open, not the save.
+
+**Decision.** The row's time is the time the draft was last saved
+(`ExternalDraftAdoption.savedAt(of:opening:)`, `ServerContent.savedAt`):
+- **The server copy is what the row holds:** the row keeps its own time. Gmail gives a draft a new
+  message at every save, so an equal message id proves it. An Outlook draft keeps its id, so subject,
+  words, addresses and attachment names are compared. The comparison chooses only the time shown; the
+  content still always comes from the server copy (last save wins, no comparison, above).
+- **The copy changed, or the draft is adopted:** the server's own time. Outlook: `lastModifiedDateTime`,
+  asked for on a draft's read only (`FullMessageInfo.draftSavedAt`). Gmail and IMAP: the message's
+  arrival time, which is the save, since each save there is a new message.
+
+The time is never later than now: a save older than the row is skipped (`DraftStore.applySave`), so a
+server clock ahead of the phone's would otherwise refuse the user's next save. A save taken before the
+reload and written after it now lands when it is newer than the row's time, where it was skipped
+before; that is last save wins. An Outlook change that alters none of the compared parts (a category,
+a file replaced under the same name) keeps the earlier time: display only.
+
+**Tests:** `DraftOpenReloadTests`, section 1b.
