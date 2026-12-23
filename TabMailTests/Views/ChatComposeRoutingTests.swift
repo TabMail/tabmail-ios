@@ -955,10 +955,10 @@ struct ChatComposeRoutingTests {
         }
     }
 
-    /// Sent words must never come back to be sent twice, whenever the app ends: the kept words are
-    /// gone before the email is in the Outbox, in every order of commits a restart can see. A trigger
-    /// reads them inside the transaction that queues the email.
-    @Test("The kept words are gone before the card's email is in the Outbox; a Send that could not be queued keeps them, and sending again takes them for good",
+    /// Whenever the app ends, exactly one of the two is there: the kept words, or the email in the
+    /// Outbox. A trigger reads the words inside the transaction that queues the email; when that
+    /// transaction is refused, the words are kept without a second write, so it alone deletes them.
+    @Test("The card's email enters the Outbox in the write that deletes the kept words; a Send that could not be queued leaves them, and sending again takes them for good",
           arguments: [false, true])
     func keptWordsAreGoneBeforeTheEmailIsQueued(firstSendFails: Bool) async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
@@ -991,6 +991,17 @@ struct ChatComposeRoutingTests {
                 _ = try await Self.openedCard(in: screens)
                 await ChatFieldWords.shared.written()
                 #expect(try await kept() == [words], "control: the words are kept while the card is open")
+                try await AppDatabase.rawPool.write { db in
+                    try db.execute(sql: """
+                        CREATE TABLE wordsWritten (words TEXT NOT NULL);
+                        CREATE TRIGGER noteWordsInsert AFTER INSERT ON chatFieldWords BEGIN
+                            INSERT INTO wordsWritten VALUES (NEW.words);
+                        END;
+                        CREATE TRIGGER noteWordsUpdate AFTER UPDATE ON chatFieldWords BEGIN
+                            INSERT INTO wordsWritten VALUES (NEW.words);
+                        END;
+                        """)
+                }
 
                 if firstSendFails {
                     try await Self.tapCardSend(in: screens)
@@ -998,6 +1009,8 @@ struct ChatComposeRoutingTests {
                     let alert = try #require(screens.presented.last as? UIAlertController, "control: the card says the Send failed")
                     #expect(alert.message?.contains("Failed to save message to outbox") == true, "control: \(String(describing: alert.message))")
                     #expect(try await kept() == [words], "nothing went out: the words are kept")
+                    let written = try await AppDatabase.rawPool.read { try String.fetchAll($0, sql: "SELECT words FROM wordsWritten") }
+                    #expect(written.isEmpty, "they were never gone: nothing wrote them again: \(written)")
                     let fill = ChatFieldWords.shared.fill(for: key)
                     #expect(fill.words == words && fill.composing, "the card is still the send's: \(fill)")
                     #expect(ActiveAgentTracker.shared.anyWorking, "and the field's send is still open")

@@ -29,13 +29,10 @@ chat's field, also after the app is closed.
    its email goes out (the card's Send, Discard or Save completes it): it writes the email first and
    leaves no chat turn, so if the app ends while the email is written or its card is open, the words are
    back in the field at the next launch (ios#1229). **Once the email is in the Outbox the words are never
-   back:** the card's Send saves the email as its draft, then deletes the row, then queues the email
-   (`ChatFieldWords.keepSentWords`), and writes the row again only if the email could not be queued. If the
-   app ends between the delete and the Outbox row, the words are gone from the field and the written email
-   is in its saved draft, not sent: nothing the user wrote is lost, and nothing can go out twice.
+   back:** the write that queues the email deletes the row (`AccountManager.persistQueuedSend`), so whenever
+   the app ends exactly one of the two is there, and an email that could not be queued leaves the words kept.
    Accepted: the app ending in the milliseconds between the sheet's Send and its stored turn loses those
-   words; and a row delete that fails, followed by the app ending before the next save point, shows sent
-   words again.
+   words.
    **Reading them back (`load`):** a chat's stored words are read once per app run, as a pill shows the
    chat, and land only if nothing changed the chat in this run: whatever the user did first (typed,
    emptied, sent, said) is newer, stays, and is what is written. A dictation counts from its words, not

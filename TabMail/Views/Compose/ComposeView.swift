@@ -1396,7 +1396,8 @@ struct ComposeView: View {
     /// bringing in or taking out the email it answers) never changes it: the first value stays. Read
     /// at Send to decide who offers the send's Undo (`PendingSendService.sendHasBubbleUndo`).
     @State private var openedOn: ComposeScreen?
-    /// Fires when the user either sends, fails to persist, or dismisses —
+    /// Fires when the user sends (a Send that could not be queued is no outcome: the card stays
+    /// open), saves, discards or dismisses —
     /// exactly once per compose session, via `ComposeOutcomeState.tryResolve`
     /// upstream. Non-agent compose entry points leave this `nil` and the
     /// calls below become no-ops.
@@ -4163,9 +4164,10 @@ struct ComposeView: View {
             return
         }
 
-        // The field's kept words go before the email is queued: if the app ends in between, the email
-        // is in the draft saved above, and the words never come back to be sent a second time.
-        if let fieldWordsKey { await ChatFieldWords.shared.keepSentWords(false, in: fieldWordsKey) }
+        // The field's kept words go in the write that queues the email: whenever the app ends, exactly
+        // one of the two is there (ADR-IOS-117 decision 3).
+        var sentWordsKey: String?
+        if let fieldWordsKey, await ChatFieldWords.shared.keepsSentWords(in: fieldWordsKey) { sentWordsKey = fieldWordsKey }
 
         // Queue to outbox (persists to GRDB + disk, then drains async).
         // If persistence fails, show error — do NOT dismiss or the message is lost.
@@ -4196,7 +4198,8 @@ struct ComposeView: View {
                 instanceEpoch: snapshot.instanceEpoch,
                 // The tutorial's practice reply goes out at once (owner 2026-10-21).
                 holdsForUndo: !snapshot.isTutorialPracticeReply,
-                textVersion: textVersion
+                textVersion: textVersion,
+                sentWordsKey: sentWordsKey
             )
         } catch {
             // Persistence failed — the message is NOT queued. Re-enable Send so the
@@ -4205,8 +4208,7 @@ struct ComposeView: View {
             isSending = false
             sendError = "Failed to save message to outbox: \(error.localizedDescription)"
             // Not the card's outcome: it is still open, and what the user does next is
-            // (Send again, Discard, Save or close). The words are kept again until then.
-            if let fieldWordsKey { await ChatFieldWords.shared.keepSentWords(true, in: fieldWordsKey) }
+            // (Send again, Discard, Save or close). The refused write left its words kept.
             return
         }
         // Present the Gmail-style undo-send toast. Shown at RootView scope, so

@@ -54,7 +54,7 @@ final class ComposeOutcomeState: @unchecked Sendable {
     var outcome: ComposeOutcome { lock.withLock { _outcome } }
 
     /// The chat whose field asked for the card: the card's Send takes the field's kept words out
-    /// before its email is queued (`ChatFieldWords.keepSentWords`). Nil when no field asked.
+    /// as its email is queued (`AccountManager.queueSend`). Nil when no field asked.
     let fieldWordsKey: String?
 
     init(fieldWordsKey: String? = nil) {

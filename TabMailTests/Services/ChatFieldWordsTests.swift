@@ -15,7 +15,7 @@ import Testing
 ///  1. Kept words survive a new app run: a new store on the same storage reads them.
 ///  2. Words are kept per thread chat: one thread's words are never read for another thread, or
 ///     for the same thread id in another account; every email of a thread reads them.
-///  3. Words that were sent, and an emptied field, leave nothing stored.
+///  3. An emptied field leaves nothing stored, and so do sent words once their email is queued.
 ///  4. The stored words never beat the user's newer intention: whatever the user did in the chat
 ///     before its stored words were read (typed, emptied, sent, dictated) is what the chat shows
 ///     and keeps once the read lands.
@@ -600,34 +600,41 @@ struct ChatFieldWordsTests {
         }
     }
 
-    @Test("The card about to queue its email takes only the send's own words out of what is kept; one that could not queue keeps them again",
+    @Test("A card about to queue its email deletes the send's own words only, and once no write of them still runs",
           arguments: [false, true])
     func theCardsSendTakesTheSendsWordsOut(newerWords: Bool) async throws {
-        try await Self.withStore { _, storage, store in
+        try await Self.withStore { pool, storage, store in
             let key = ChatFieldWords.key(for: Self.header("cs-1", thread: "card-sends"))
+            #expect(await store.keepsSentWords(in: key) == false, "control: no send, no words")
             store.apply(.put("Tell her Tuesday works"), to: key)
+            #expect(await store.keepsSentWords(in: key) == false, "words not sent stay kept")
+            // The words are sent while their write still runs: the answer waits for it, or that write
+            // would put them back after the email's queue write deleted them.
+            storage.holdWrites()
+            store.apply(.put("Tell her Wednesday works"), to: key)
             store.apply(.sentFromField, to: key)
             store.apply(.composeOpened, to: key)
             if newerWords { store.apply(.put("And the invoice?"), to: key) }
-            await store.written()
-            let shown = store.fill(for: key)
+            #expect(await storage.waitForWrites(2), "control: a write is running")
+            let answer = Mutex<Bool?>(nil)
+            let asking = Task {
+                let keeps = await store.keepsSentWords(in: key)
+                answer.withLock { $0 = keeps }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(answer.withLock { $0 } == nil, "it waits for the write")
+            storage.releaseWrites()
+            await asking.value
+            #expect(answer.withLock { $0 } == !newerWords, "words written since the send stay kept")
+            guard !newerWords else { return }
 
-            await store.keepSentWords(false, in: key)
-            #expect(await Self.nextRun(storage, key) == (newerWords ? "And the invoice?" : ""), "words written since the send stay kept")
-            #expect(store.fill(for: key) == shown, "the field does not change")
-            await store.keepSentWords(true, in: key)
-            #expect(await Self.nextRun(storage, key) == shown.words, "the email was not queued: the words are kept")
-
-            await store.keepSentWords(false, in: key)
+            #expect(await Self.nextRun(storage, key) == "Tell her Wednesday works", "control: they are kept until the email is queued")
+            try await pool.write { try ChatFieldWords.deleteKept(key, db: $0) }
+            #expect(await Self.nextRun(storage, key) == "")
             store.apply(.completed, to: key)
             store.apply(.answered, to: key)
             await store.written()
-            #expect(await Self.nextRun(storage, key) == (newerWords ? "And the invoice?" : ""), "the email went out")
-            // With no send open the call does nothing.
-            store.apply(.put("Typed later"), to: key)
-            await store.keepSentWords(false, in: key)
-            await store.written()
-            #expect(await Self.nextRun(storage, key) == "Typed later")
+            #expect(await Self.nextRun(storage, key) == "", "the email went out")
         }
     }
 

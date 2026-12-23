@@ -78,7 +78,7 @@ final class ChatFieldWords {
                     try await database().write { db in
                         for (key, write) in batch {
                             if write.words.isEmpty {
-                                try ChatFieldWordsRecord.filter(key: key).deleteAll(db)
+                                try ChatFieldWords.deleteKept(key, db: db)
                             } else if try admits(key, write: write, db: db) {
                                 try ChatFieldWordsRecord(sessionId: key, words: write.words, updatedAt: now).save(db)
                             }
@@ -147,17 +147,19 @@ final class ChatFieldWords {
         startWriter()
     }
 
-    /// Takes the words of the chat `key`'s open field send out of what is kept (`keep` false, as its
-    /// card is about to queue the email), or keeps them again (the email could not be queued). The
-    /// field itself does not change. Words the user wrote since the send are theirs and stay kept.
-    /// Returns once written; a write that failed waits for the next save point.
-    func keepSentWords(_ keep: Bool, in key: String) async {
-        let fill = fill(for: key)
-        let admission = DemoModeStore.shared.chatAdmission
-        guard fill.holdsSentWords, !isGone(key, admission: admission) else { return }
-        unwritten[key] = Write(words: keep ? fill.words : "", admission: admission)
-        startWriter()
+    /// Whether the chat `key` keeps the words of its open field send, so that the write that queues
+    /// the send's email deletes them with it (`deleteKept`). Words the user wrote since the send are
+    /// theirs and stay kept. Returns once every write is done: none runs across the queue's write
+    /// and puts the words back.
+    func keepsSentWords(in key: String) async -> Bool {
         await written()
+        return fill(for: key).holdsSentWords
+    }
+
+    /// Delete the chat `key`'s kept words: part of the transaction that queues the email they asked
+    /// for (`AccountManager.persistQueuedSend`).
+    nonisolated static func deleteKept(_ key: String, db: Database) throws {
+        try ChatFieldWordsRecord.filter(key: key).deleteAll(db)
     }
 
     /// A save point: writes what a failed write left unsaved in memory. The next change is one
