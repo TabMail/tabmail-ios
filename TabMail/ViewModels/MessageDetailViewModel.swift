@@ -3539,7 +3539,7 @@ final class MessageDetailViewModel {
         let generation = threadLoadGeneration
         if DebugModeManager.isLoggingEnabled() {
             let refsStr = msg.references.isEmpty ? "[]" : "[\(msg.references.joined(separator: ", "))]"
-            BackgroundSyncLogger.logDebug("[ThreadDebug] Finding related for: id=\(msg.id.prefix(40)) rfc822=\(msg.rfc822MessageId ?? "nil") inReplyTo=\(msg.inReplyTo ?? "nil") threadIdLen=\(msg.threadId?.count ?? -1) computedThreadIdLen=\(msg.computedThreadId.count) references=\(refsStr) folder=\(msg.folderPath)")
+            BackgroundSyncLogger.logDebug("[ThreadDebug] Finding related for: id=\(msg.id.prefix(40)) rfc822=\(msg.rfc822MessageId ?? "nil") inReplyTo=\(msg.inReplyTo ?? "nil") threadIdLen=\(msg.threadId?.count ?? -1) computedThreadId=\(msg.computedThreadId) references=\(refsStr) folder=\(msg.folderPath)")
         }
         let pool = dbPool
         let scan = Task { await self.inDisplayTurn {
@@ -3565,7 +3565,7 @@ final class MessageDetailViewModel {
                                 BackgroundSyncLogger.logDebug("[ThreadDebug]   probe sameThreadId(len=\(tid.count)) count=\(sameTid.count)")
                                 for r in sameTid.prefix(5) {
                                     let rRefs = r.references.isEmpty ? "[]" : "[\(r.references.joined(separator: ", "))]"
-                                    BackgroundSyncLogger.logDebug("[ThreadDebug]     sameTid: id=\(r.id.prefix(40)) rfc822=\(r.rfc822MessageId ?? "nil") inReplyTo=\(r.inReplyTo ?? "nil") ctidLen=\(r.computedThreadId.count) references=\(rRefs)")
+                                    BackgroundSyncLogger.logDebug("[ThreadDebug]     sameTid: id=\(r.id.prefix(40)) rfc822=\(r.rfc822MessageId ?? "nil") inReplyTo=\(r.inReplyTo ?? "nil") ctid=\(r.computedThreadId) references=\(rRefs)")
                                 }
                             }
                             // 2. Same computedThreadId (the actual grouping key used by the inbox)
@@ -3573,7 +3573,7 @@ final class MessageDetailViewModel {
                                 let sameCtid = try MessageHeader
                                     .filter(Column("computedThreadId") == msg.computedThreadId && Column("id") != msg.id)
                                     .fetchAll(db)
-                                BackgroundSyncLogger.logDebug("[ThreadDebug]   probe sameComputedThreadId(len=\(msg.computedThreadId.count)) count=\(sameCtid.count)")
+                                BackgroundSyncLogger.logDebug("[ThreadDebug]   probe sameComputedThreadId(\(msg.computedThreadId.prefix(60))) count=\(sameCtid.count)")
                                 for r in sameCtid.prefix(5) {
                                     BackgroundSyncLogger.logDebug("[ThreadDebug]     sameCtid: id=\(r.id.prefix(40)) rfc822=\(r.rfc822MessageId ?? "nil") inReplyTo=\(r.inReplyTo ?? "nil")")
                                 }

@@ -12,8 +12,9 @@ import Testing
 /// exported with a bug report, so text there leaves the device.
 ///
 /// This fence reads the sources of the code that handles that text (the AI
-/// services and tools, search, the providers, the views) and checks every
-/// interpolation in every log call:
+/// services and tools, search, the providers, the views, the view models, and
+/// the outbox, sync, calendar-import and HTTP files in `scopeFiles`) and checks
+/// every interpolation in every log call:
 ///
 /// 1. A preview (`.prefix(n)` / `.suffix(n)`) is refused unless it shortens an id.
 /// 2. A value named like text (`subject`, `query`, `body` …) is refused unless it
@@ -81,8 +82,9 @@ struct DebugLogsNoUserTextFenceTests {
         "head", "removedLine", "args",
         "processed", "replyText", "newSubject", "newBody", "editHistoryJSON", "html", "chunk", "bodyTag",
         // A thread id without the provider's own id is built from the subject
-        // (`ThreadUtils.computeSubjectThreadId`), so thread ids count as text.
-        "threadId", "computedThreadId", "tid", "ctid",
+        // (`ThreadUtils.computeSubjectThreadId`), so it counts as text. `computedThreadId` never is:
+        // it is a provider's thread id, a Message-ID or a row id.
+        "threadId", "tid",
     ]
 
     /// Script variables that hold page text: the quote detector's text and lines.
@@ -92,10 +94,10 @@ struct DebugLogsNoUserTextFenceTests {
     static let binding = try! NSRegularExpression(
         pattern: #"\b(?:let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*([^\n]+)"#)
 
-    /// An interpolation whose name says it is an id is not text; a thread id is
+    /// An interpolation whose name says it is an id is not text; `threadId` is
     /// (see `textNames`).
     static let idName = try! NSRegularExpression(
-        pattern: #"^(?!(?:\w*[tT]hreadId|tid|ctid)$)(?:\w*(?:Id|ID|Ids|IDs|Uid|UID|Sid)|id|ids|uid|uuid|sid|rid|identifier|compoundKey|contentKey|oldKey|newKey)$"#)
+        pattern: #"^(?!threadId$)(?:\w*(?:Id|ID|Ids|IDs|Uid|UID|Sid)|id|ids|uid|uuid|sid|rid|identifier|compoundKey|contentKey|oldKey|newKey)$"#)
 
     /// The parts of an expression reduced to a length, a count, an emptiness or
     /// a nil check. Only these parts are set aside: what is left must hold no
@@ -134,7 +136,7 @@ struct DebugLogsNoUserTextFenceTests {
         ("TabMail/Views/Account/PlanPickerView.swift", "verify-purchase returned",
          "the backend's error reply to a purchase check: server text, no mail or chat"),
         ("TabMail/Providers/GmailProvider.swift", "saveDraft REQUEST:",
-         "`draft.threadId` here is Gmail's own thread id, never a subject-built one"),
+         "`draft.threadId` here is Gmail's own thread id: Gmail returns one for every message"),
         ("TabMail/Services/StuckMessageDiagnostics.swift", "(showing \\(rows.count)",
          "`title` is the sample's own label, a literal at each call"),
         ("TabMail/Services/StuckMessageDiagnostics.swift", "c.minD.prefix(10)",
@@ -482,7 +484,7 @@ struct DebugLogsNoUserTextFenceTests {
 
     // MARK: - The fence
 
-    @Test("No log call in the AI, search, provider or view code interpolates user or model text")
+    @Test("No log call in the code that handles mail, chat or model text interpolates that text")
     func noLogCallCarriesText() throws {
         var files = try DiagnosticPrintGateTests.appTargetSources().filter { Self.inScope($0.relativePath) }
         let shared = DiagnosticPrintGateTests.repositoryRoot().appendingPathComponent(Self.sharedHTTPClient)
@@ -543,7 +545,8 @@ struct DebugLogsNoUserTextFenceTests {
         #"BackgroundSyncLogger.logDebug("[X] tail=\(jsonStr.suffix(500))")"#,
         #"BackgroundSyncLogger.logDebug("[X] related_cc=\(relatedCc.isEmpty ? "(empty)" : relatedCc)")"#,
         #"BackgroundSyncLogger.logDebug("[X] fromAddress=\(fromAddress)")"#,
-        #"BackgroundSyncLogger.logDebug("[X] threadId=\(msg.threadId ?? "nil") ctid=\(r.computedThreadId)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] threadId=\(msg.threadId ?? "nil")")"#,
+        #"BackgroundSyncLogger.logDebug("[X] probe(\(tid))")"#,
         #"BackgroundSyncLogger.logDebug("[X] \(subject.count > 0 ? subject : "none")")"#,
         "let opening = String(text.prefix(80))\nBackgroundSyncLogger.logDebug(\"[X] head=\\(opening)\")",
         "let line = reply.trimmingCharacters(in: .whitespaces)\nBackgroundSyncLogger.logDebug(\"[X] \\(line)\")",
@@ -587,7 +590,7 @@ struct DebugLogsNoUserTextFenceTests {
         "let limit = Int(desc.prefix(while: \\.isNumber))\nBackgroundSyncLogger.logDebug(\"[X] \\(limit)\")",
         "let n = subject.count\nBackgroundSyncLogger.logDebug(\"[X] \\(n)\")",
         #"BackgroundSyncLogger.logDebug("[X] attachments=\(content.attachmentCount)")"#,
-        #"BackgroundSyncLogger.logDebug("[X] adopt id=\(rid.prefix(40)) threadIdLen=\(msg.computedThreadId.count)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] adopt id=\(rid.prefix(40)) threadIdLen=\(tid.count) ctid=\(r.computedThreadId)")"#,
         #"BackgroundSyncLogger.logDebug("[X] raw=\((messagePayload["raw"] as? String)?.count ?? 0) n=\(contact.givenName.count + contact.familyName.count)")"#,
         #"BackgroundSyncLogger.logDebug("[X] subjectLen=\((newSubject?.count).map(String.init) ?? "nil")")"#,
         "_log('[X] len=' + (el.innerText || '').length + ' html=' + body.innerHTML.length);",
