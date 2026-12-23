@@ -266,7 +266,8 @@ private actor TestSyncStartup {
             await log.record("drain_budget_done")
 
         case .full:
-            // Body must complete first (feeds AI/embedding)
+            // The sync ends first (#1174), then the body queues (they feed AI/embedding)
+            _ = await syncTask.value
             await activeBody.awaitDrain()
             await backfillBody.awaitDrain()
             // AI + embedding in parallel
@@ -274,7 +275,6 @@ private actor TestSyncStartup {
                 group.addTask { await self.activeAI.awaitDrain() }
                 group.addTask { await self.backfillEmbedding.awaitDrain() }
             }
-            _ = await syncTask.value
 
             // Backfill walk (WiFi/LPM gated)
             let skipBackfill = isLowPowerMode || (!isOnWiFi)
