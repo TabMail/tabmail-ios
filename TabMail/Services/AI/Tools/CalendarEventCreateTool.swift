@@ -94,21 +94,8 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         let eventTitle = title.isEmpty ? "(No title)" : title
 
         // Extract attendee list for confirmation card
-        var attendeeNames: [String] = []
-        if case .array(let arr) = arguments["attendees"] {
-            for item in arr {
-                if case .dictionary(let dict) = item,
-                   case .string(let email) = dict["email"], !email.isEmpty {
-                    if case .string(let name) = dict["name"], !name.isEmpty {
-                        attendeeNames.append("\(name) <\(email)>")
-                    } else {
-                        attendeeNames.append(email)
-                    }
-                } else if case .string(let email) = item, !email.isEmpty {
-                    attendeeNames.append(email)
-                }
-            }
-        }
+        let attendeeNames = CalendarToolHelpers.eventPillAttendees(fromArguments: arguments)
+            .map { CalendarToolHelpers.cardGuest(email: $0.email, name: $0.name) }
 
         // Build details for confirmation card
         var details: [String] = []

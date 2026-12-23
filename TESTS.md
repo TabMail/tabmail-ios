@@ -352,8 +352,11 @@ given twice, a changed occurrence's own guests, the series' difference);
 leaves byte for byte (attendee lines between other properties too), and a new attendee's double
 quote written as a single quote; `GoogleSeriesSplitCopyTests` the first guest a split adds to a
 series with none; `DemoGuestChangeTests` the demo calendar (an event left with no guests stores no
-list); `CalendarToolResolvedAccountTests` the edit card, which names the people added ("Name
-<address>") and removed, each once, three and "and N more", and shows no list.
+list); `CalendarToolResolvedAccountTests` the edit card, which names all the people added ("Name
+<address>") and removed, each once, and shows no list, and the create card's guests and description;
+`CalendarConfirmationCardTests` that the card shows every guest, change and line of the description whole (a delete card six lines of the
+description), the times and the time zone whole at a large text size,
+and the title and each change as one line of text whatever line breaks or runs of spaces they hold (`CalendarToolHelpers.cardLine`).
 
 ## Inbox list — layered test architecture
 

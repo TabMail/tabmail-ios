@@ -372,9 +372,8 @@ on an occurrence that invited C on its own when the series never held C (as Goog
 - **Demo** (`DemoCalendarProvider.updateEvent`) applies the same function to the stored guests
   (an event left with none stores no list); the edit card (`CalendarEventEditTool`) shows the
   change itself (`AttendeeChange.cardLines`: the people added, as "Name <address>" or the address
-  alone, and removed, three of each and "and N more"), never a resulting list. A guest added twice
-  (any letter case) is one add (`init(adds:removes:)` dedupes), so the card never repeats a line
-  (its rows are keyed by text).
+  alone, and removed, all of them, wrapped, never cut; a run of spaces or line breaks in a name, the title or a place is one space, `cardLine`), never a resulting list. A guest added twice
+  (any letter case) is one add (`init(adds:removes:)` dedupes), so the card never repeats a line.
 - **Where the add-on differs:** only the whole-series rule. The add-on applies the change itself
   to each exception (`applyGuestChangeToSeries`); the app follows Google, the difference (the
   Thunderbird twin is tabmail-thunderbird#379; the card twin is tabmail-thunderbird#378). A cancelled occurrence and `mailto:*` now match

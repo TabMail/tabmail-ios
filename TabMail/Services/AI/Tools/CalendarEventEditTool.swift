@@ -115,8 +115,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         if let v = CalendarToolHelpers.stringArgOpt(arguments, "description") {
             // Full body is surfaced in the dedicated `notes` block on the
             // confirmation card; the changes list just flags that it's being
-            // updated (or cleared) so a long agenda/meeting-link doesn't blow
-            // up the single-line delta row.
+            // updated (or cleared), so a long agenda is not shown twice.
             changes.append("description → \(v.isEmpty ? "(cleared)" : "(updated)")")
         }
         if let v = CalendarToolHelpers.stringArgOpt(arguments, "transparency") {
