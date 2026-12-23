@@ -903,17 +903,7 @@ final class ChatSwipeUITests: XCTestCase {
             found.lifetime = .keepAlways
             add(found)
         }
-        // VoiceOver can still reach the waiting card's words (tabmail-ios#1255, a VoiceOver-only
-        // issue fixed later): expected to fail until then. The launch helper stops at the first
-        // failure and an expected one counts, so it is let through here and the upright half below
-        // still runs.
-        let voiceOverIssue = XCTExpectedFailure.Options()
-        voiceOverIssue.isStrict = false
-        continueAfterFailure = true
-        XCTExpectFailure("tabmail-ios#1255: a tip card waiting for room stays in the accessibility tree", options: voiceOverIssue) {
-            XCTAssertFalse(words.exists, "and none of its words")
-        }
-        continueAfterFailure = false
+        XCTAssertFalse(words.exists, "and VoiceOver finds none of its words (#1255)")
         app.terminate()
 
         XCUIDevice.shared.orientation = .portrait
@@ -921,6 +911,22 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertTrue(upright.staticTexts[Self.fieldDragTipText].firstMatch.waitForExistence(timeout: 5),
                       "with room, on the same datastore, the tip shows: waiting kept its one showing")
         assertTipCardFits(shownTipCard(in: upright), "the whole card is between the header and the field")
+    }
+
+    /// The app's own tip rules on a fresh datastore of the test's own: a card refused in landscape
+    /// is offered again, in the same chat, once the device turns upright and gives it room.
+    func testFieldDragTipWaitingForRoomShowsOnceTheDeviceTurnsUpright() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = launchIntoChat(textSize: Self.largeTextSize, tipStore: .fresh)
+        let landscape = try XCTUnwrap(decidedTipMarker(in: app), "control: the tip's place is decided")
+        XCTAssertEqual(landscape.tipWaiting, true, "control: in landscape the whole card has no room, so the tip waits")
+        XCTAssertNil(landscape.tip, "control: no card shows without room")
+
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.staticTexts[Self.fieldDragTipText].firstMatch.waitForExistence(timeout: 5),
+                      "with room, the waiting tip shows without leaving the chat")
+        assertTipCardFits(shownTipCard(in: app), "the whole card is between the header and the field")
     }
 
     /// The app's own tip rules on a fresh datastore of the test's own: a short drag that opens
@@ -950,6 +956,23 @@ final class ChatSwipeUITests: XCTestCase {
         replyField(in: app).tap()
         XCTAssertTrue(markerReads(focused: true, in: app), "control: the tap focused the field")
         XCTAssertTrue(tip.waitForNonExistence(timeout: 3), "the tap ended the tip")
+        XCTAssertFalse(tip.waitForExistence(timeout: Self.tipStaysGoneWait), "and the tip stays gone")
+        assertTipStaysGoneOnTheNextPresentations(of: app)
+    }
+
+    /// The app's own tip rules on a fresh datastore of the test's own: the card's own close button
+    /// ends the tip, and it stays gone when the chat is opened again and after a relaunch on the
+    /// same datastore.
+    func testFieldDragTipStaysGoneAfterItsCloseButton() {
+        let app = launchIntoChat(tipStore: .fresh)
+        let tip = app.staticTexts[Self.fieldDragTipText].firstMatch
+        XCTAssertTrue(tip.waitForExistence(timeout: 5), "control: on a fresh datastore the tip shows")
+        // TipKit's button, on the card's own line: the chat's other buttons are not on it.
+        let close = app.buttons.matching(NSPredicate(format: "label ==[c] 'Close'")).allElementsBoundByIndex
+            .first { $0.frame.midY > tip.frame.minY - 30 && $0.frame.midY < tip.frame.maxY + 30 }
+        guard let close else { return XCTFail("control: the card has its close button\n\(app.debugDescription)") }
+        close.tap()
+        XCTAssertTrue(tip.waitForNonExistence(timeout: 3), "the close button ended the tip")
         XCTAssertFalse(tip.waitForExistence(timeout: Self.tipStaysGoneWait), "and the tip stays gone")
         assertTipStaysGoneOnTheNextPresentations(of: app)
     }
