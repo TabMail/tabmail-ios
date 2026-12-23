@@ -58,7 +58,8 @@ struct UserTagStaysTests {
         try await AITestSetting.with(aiOff: false) {
             let fixture = try Fixture()
             let id = fixture.header.id, pool = fixture.pool
-            if producer == .openedWithSummary {
+            // The queue asks for an action only once the summary is there.
+            if producer != .openedWithoutSummary {
                 try await pool.write { try $0.execute(sql: "UPDATE messageHeader SET summaryBlurb = 'An earlier summary.' WHERE id = ?", arguments: [id]) }
             }
             let backend = Backend(duringAction: {
