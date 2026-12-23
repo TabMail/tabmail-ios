@@ -1940,9 +1940,10 @@ actor SearchIndex {
             : "\(qualifier)accountId != '\(DemoSeed.demoAccountId)'"
     }
 
-    /// FTS5-only search across all year shards using a single UNION ALL query, newest first (dateMs
-    /// DESC, rank ASC) for the inbox search screen's typing path. On purpose not native's
-    /// `search_fts_only`, which now orders by the search's sort (tabmail-ios#265).
+    /// FTS5-only search across all year shards using a single UNION ALL query, newest first (equal dates
+    /// by rowid) for the inbox search screen's typing path. It runs at every key, so it computes no match
+    /// score (tabmail-ios#280): every result's `rank` is 0. On purpose not native's `search_fts_only`,
+    /// which orders by the search's sort (tabmail-ios#265).
     func keywordSearch(query: String, fromDateMs: Int64? = nil, toDateMs: Int64? = nil,
                        limit: Int = SearchConfig.searchDefaultLimit,
                        folderIds: [String]? = nil) throws -> [FTSSearchResult] {
@@ -1954,7 +1955,7 @@ actor SearchIndex {
         guard !ftsQuery.isEmpty else { return [] }
 
         return try searchFTSOnly(ftsQuery: ftsQuery, fromDateMs: fromDateMs, toDateMs: toDateMs, limit: limit,
-                                 folderIds: folderIds, sort: .dateDesc)
+                                 folderIds: folderIds, sort: .dateDesc, scored: false)
     }
 
     // MARK: - Hybrid Search
@@ -2347,9 +2348,10 @@ actor SearchIndex {
 
     /// FTS-only search across all year shards using a single UNION ALL query, every match in `sort`
     /// order before the limit. Matching TB's search_fts_only(): relevance is rank, then newer first;
-    /// a date sort is by date, then the better rank.
-    func searchFTSOnly(ftsQuery: String, fromDateMs: Int64?, toDateMs: Int64?,
-                       limit: Int, folderIds: [String]? = nil, sort: SearchSort) throws -> [FTSSearchResult] {
+    /// a date sort is by date, then the better rank. Without `scored` (a date sort only) no match is
+    /// scored: equal dates go by rowid.
+    func searchFTSOnly(ftsQuery: String, fromDateMs: Int64?, toDateMs: Int64?, limit: Int,
+                       folderIds: [String]? = nil, sort: SearchSort, scored: Bool = true) throws -> [FTSSearchResult] {
         guard let dbPool, !knownYears.isEmpty, !ftsQuery.isEmpty else { return [] }
 
         return try dbPool.read { [self] db in
@@ -2370,8 +2372,8 @@ actor SearchIndex {
             // but `limit` of them. On a 260k-document / 6-shard index a scoped `project*`
             // matched 33,335 candidates and paid for 33,335 snippets to return 50.
             //
-            // `bm25()` MUST stay here: it is the `rank` the ORDER BY sorts on, so it is
-            // genuinely needed for every candidate. `snippet()` is display-only and nothing
+            // `bm25()` MUST stay here for a scored search: it is the `rank` the ORDER BY sorts on,
+            // so it is genuinely needed for every candidate. `snippet()` is display-only and nothing
             // in the ordering depends on it, so it is deferred to phase 2 below and computed
             // only for the rows that actually survive the LIMIT.
             //
@@ -2381,10 +2383,11 @@ actor SearchIndex {
             // rowids were ever allocated independently.
             let subqueries = knownYears.sorted().map { year -> String in
                 let table = ftsTableName(year: year)
+                let rank = scored ? "bm25(\(table), \(SearchConfig.bm25Weights))" : "0.0"
                 var sq = """
                     SELECT meta.headerId, fts.msgId, meta.dateMs,
                         fts.rowid AS ftsRowid, \(year) AS shardYear,
-                        bm25(\(table), \(SearchConfig.bm25Weights)) AS rank
+                        \(rank) AS rank
                     FROM \(table) fts
                     JOIN message_meta meta ON fts.rowid = meta.rowid
                     WHERE \(table) MATCH ?1
@@ -2403,7 +2406,7 @@ actor SearchIndex {
             args.append(limit)
 
             let sql = subqueries.joined(separator: " UNION ALL ") +
-                " ORDER BY \(Self.keywordOrder(sort)) LIMIT ?\(limitParam)"
+                " ORDER BY \(Self.keywordOrder(sort))\(scored ? "" : ", ftsRowid ASC") LIMIT ?\(limitParam)"
 
             // Gated for the same reason as `searchFTSCandidates` above: this is THE
             // per-keystroke path (it is the query the Archive-search stall episode was

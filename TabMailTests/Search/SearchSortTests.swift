@@ -5,6 +5,7 @@
 import Testing
 import Foundation
 import GRDB
+import Synchronization
 @testable import TabMail
 
 /// The merge puts its matches in the sort's order before it takes its limit (tabmail-ios#265,
@@ -69,6 +70,12 @@ struct HybridMergeSortTests {
 /// dates, along axes no other fixture uses.
 @Suite("SearchIndex sort before the limit", .serialized, .processGlobalState)
 struct SearchSortTests {
+
+    private final class SQLTape: Sendable {
+        private let statements = Mutex<[String]>([])
+        func record(_ sql: String) { statements.withLock { $0.append(sql) } }
+        var all: [String] { statements.withLock { $0 } }
+    }
 
     private var index: SearchIndex { SearchIndex.shared }
     private static let day: Int64 = 86_400_000
@@ -238,9 +245,12 @@ struct SearchSortTests {
                     #expect(ids(keyword) == Array(order.prefix(2)), "no model, \(sort)")
                 }
             }
-            // The typing path (SearchView) stays newest first.
-            #expect(ids(try await index.keywordSearch(query: "kinkajou", fromDateMs: from, toDateMs: to, limit: 4))
-                    == expected[.dateDesc])
+            // The typing path (SearchView) is newest first too, but scores no match: equal dates go by rowid,
+            // so wOld, written first, comes before the better match sOld, also when the limit cuts between them.
+            for limit in [4, 3] {
+                let typed = try await index.keywordSearch(query: "kinkajou", fromDateMs: from, toDateMs: to, limit: limit)
+                #expect(ids(typed) == Array(["wNew", "sNew", "wOld", "sOld"].prefix(limit)), "typing, limit \(limit)")
+            }
         }
     }
 
@@ -259,6 +269,39 @@ struct SearchSortTests {
                 #expect(ids(try await index.search(query: "okapi", fromDateMs: from, toDateMs: to, sort: sort)) == newest, "\(sort)")
             }
         }
+    }
+
+    @Test("typing in the search field scores no match, however many there are; a date-sorted search does")
+    func typingScoresNoMatch() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("search-typing-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tape = SQLTape()
+        let own = SearchIndex(directoryForTesting: directory, statementTraceForTesting: { tape.record($0) })
+        try await own.initialize()
+        let start = try Self.start()
+        // Two year shards, so the read is a union.
+        #expect(try await own.indexHeaders([0, 1, 400].map { day in
+            FTSHeaderRecord(contentKey: ContentKey(rawValue: Self.prefix + "typed\(day)"), headerId: Self.prefix + "typed\(day)",
+                            messageId: "typed\(day)", subject: "Kinkajou", from: "a@example.com", to: "b@example.com",
+                            dateMs: start + day * Self.day)
+        }) == 3)
+
+        func scores(_ search: () async throws -> [FTSSearchResult]) async throws -> (ids: [String], scored: Int) {
+            let before = tape.all.count
+            let found = try await search()
+            return (ids(found), tape.all.dropFirst(before).filter { $0.contains("MATCH") && $0.contains("bm25(") }.count)
+        }
+        let typed = try await scores { try await own.keywordSearch(query: "kinkajou") }
+        #expect(typed.ids == ["typed400", "typed1", "typed0"])
+        #expect(typed.scored == 0, "the typing read computes a match score")
+        let sorted = try await scores {
+            try await own.searchFTSOnly(ftsQuery: SearchQueryParser.buildFTSMatch("kinkajou"), fromDateMs: nil, toDateMs: nil,
+                                        limit: 10, sort: .dateDesc)
+        }
+        #expect(sorted.ids == typed.ids)
+        #expect(sorted.scored == 1, "the trace sees the score of a date-sorted search")
+        await own.closeForNuke()
     }
 
     @Test("a search of only dates lists the oldest first for date_asc, and otherwise the newest first")
