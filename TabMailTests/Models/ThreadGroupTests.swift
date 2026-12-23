@@ -144,7 +144,7 @@ struct ThreadGroupTests {
             hasUnread: false,
             members: [snapshot]
         )
-        #expect(group.displayInfo == nil)
+        #expect(group.displayInfo(showsRecipients: false) == nil)
     }
 
     @Test("ThreadDisplayInfo senderList joins with comma")
@@ -159,9 +159,25 @@ struct ThreadGroupTests {
             hasUnread: false,
             members: [snapshot, snapshot]
         )
-        let info = group.displayInfo
+        let info = group.displayInfo(showsRecipients: false)
         #expect(info?.senderList == "Alice, Bob")
         #expect(info?.memberCount == 2)
+    }
+
+    /// ios#2002: in Drafts and Sent the thread's row names who its emails go to, never the user.
+    @Test("In Drafts and Sent a thread names everyone its emails go to, newest first, each once; with nobody it says so")
+    func displayInfoRecipients() {
+        func line(_ recipients: [String]) -> String? {
+            let members = recipients.map { makeSnapshot(to: $0) }
+            return ThreadGroup(
+                id: "t1", representative: members[0], memberCount: members.count, allSenders: ["Me"],
+                threadTag: nil, hasUnread: false, members: members
+            ).displayInfo(showsRecipients: true)?.senderList
+        }
+        #expect(line(["bob@example.com", "BOB@example.com, Cara <cara@example.com>", ""])
+                == "To: bob@example.com, \"Cara\" <cara@example.com>")
+        #expect(line(["", "  "]) == "(No recipient)")
+        #expect(line(["", "Ann from work"]) == "To: Ann from work", "a draft's To that names no address is shown as written")
     }
 
     @Test("ThreadDisplayInfo unionLabels: every member's labels, once each, by name")
@@ -176,18 +192,18 @@ struct ThreadGroupTests {
         let group = ThreadGroup(
             id: "t1", representative: first, memberCount: 2, allSenders: ["Alice", "Bob"],
             threadTag: nil, hasUnread: false, members: [first, second])
-        #expect(group.displayInfo?.unionLabels.map(\.name) == ["Alpha", "work", "Zed"])
+        #expect(group.displayInfo(showsRecipients: false)?.unionLabels.map(\.name) == ["Alpha", "work", "Zed"])
         #expect(UserLabel.union([[zed, work], [work, alpha]]).map(\.name) == ["Alpha", "work", "Zed"])
     }
 
     // Helper to create a minimal MessageSnapshot via MessageHeader
-    private func makeSnapshot(actionTag: ActionTag? = nil, isInInbox: Bool = true) -> MessageSnapshot {
+    private func makeSnapshot(to: String = "bob@example.com", actionTag: ActionTag? = nil, isInInbox: Bool = true) -> MessageSnapshot {
         var header = MessageHeader(
             messageId: "1",
             subject: "Test",
             from: "Alice",
             fromAddress: "alice@example.com",
-            to: "bob@example.com",
+            to: to,
             date: Date(),
             snippet: "",
             folderId: "acc1:INBOX",

@@ -32,6 +32,45 @@ extension AIService {
     }
 }
 
+/// The provider of the user's own API key answered a chat request with an error (`error_code`, and its own words in
+/// `error_detail`): trying again rarely helps, and only its words say why, so `line` shows them to the user.
+/// They are for the user alone, never for a log or a request: a provider can repeat part of the key in them. The chat
+/// shows them in a line of its own kind (`ChatMessage.Role.providerError`), and everything an error is logged by
+/// (`errorDescription`, `description`) holds the code alone.
+struct OwnKeyRefusal: LocalizedError, CustomStringConvertible, CustomDebugStringConvertible {
+    let code: String
+    let line: String
+
+    /// Nil for an answer with text, or one that carries no code.
+    init?(_ response: CompletionsResponse) {
+        guard response.assistant?.isEmpty ?? true, let code = response.error_code else { return nil }
+        self.code = code
+        let provider = response.byok_provider.map(BYOKProviderInfo.displayName) ?? "Your AI provider"
+        let said = response.error_detail.flatMap(Self.message)
+        let next = switch code {
+        case "byok_key_rejected": " Check your key in TabMail Settings > Manage API Keys."
+        case "byok_provider_down": " Please try again later."
+        // An account out of credit has this code too, but only a limit that passes comes with a time to wait.
+        case "byok_rate_limited" where response.retry_after_seconds != nil: " Please try again later."
+        default: ""
+        }
+        line = "\(provider) didn't accept the request.\(said.map { " It said: \"\($0)\"." } ?? "")\(next)"
+    }
+
+    var errorDescription: String? { "The provider refused the request: \(code)" }
+    var description: String { "OwnKeyRefusal(\(code))" }
+    var debugDescription: String { description }
+
+    /// The `message` in a provider's JSON error, read as text and not as a whole document: the backend cuts a long
+    /// one short, at times inside the message itself, and marks the cut. Nil when there is none.
+    private static func message(in detail: String) -> String? {
+        guard let match = detail.replacing("… [truncated]", with: "…").firstMatch(of: #/"message"\s*:\s*("(?:[^"\\]|\\.)*)/#),
+              let text = try? JSONDecoder().decode(String.self, from: Data("\(match.1)\"".utf8)) else { return nil }
+        let words = text.trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespacesAndNewlines))
+        return words.isEmpty ? nil : words
+    }
+}
+
 extension AIService {
 
     // MARK: - Agent Chat
@@ -151,6 +190,9 @@ extension AIService {
             throw error
         }
 
+        // First: the backend sends its own general `error` beside a refusal's code.
+        if let refusal = OwnKeyRefusal(response) { throw refusal }
+
         if let error = response.error {
             BackgroundSyncLogger.logDebug("[AIService] sendChatMessage error: \(error)")
             BackgroundSyncLogger.logChatError("Server error: \(error)", userMessage: userText)
@@ -252,6 +294,7 @@ extension AIService {
 
         // Same post-processing as sendChatMessage (kept inline so the demo-budget
         // accounting there stays untouched).
+        if let refusal = OwnKeyRefusal(response) { throw refusal }
         if let error = response.error {
             BackgroundSyncLogger.logDebug("[AIService] resumeChatMessage error: \(error)")
             BackgroundSyncLogger.logChatError("Server error (resume): \(error)")

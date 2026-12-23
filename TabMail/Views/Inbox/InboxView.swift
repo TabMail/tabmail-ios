@@ -1295,7 +1295,7 @@ struct InboxView: View {
                     // iPhone it began the push before the read had ended, so the chat's header came
                     // into the bar only as the push ended (ADR-IOS-114).
                     MessageRowView(
-                        message: snapshot, threadInfo: isExpanded ? nil : group.displayInfo,
+                        message: snapshot, threadInfo: isExpanded ? nil : group.displayInfo(showsRecipients: isUserAuthoredFolder),
                         onTagAction: { executeTaggedAction(snapshot, stamp: listStamp, group: isExpanded ? nil : group, expandedGroup: isExpanded && group.isThread ? group : nil) },
                         onRetag: { tag in viewModel.applyManualTag(snapshot.id, tag: tag, stamp: listStamp) },
                         isThread: group.isThread, isExpanded: isExpanded,
@@ -1435,7 +1435,8 @@ struct InboxView: View {
                                     .padding(.leading, 40)
                                 ThreadChildCardView(message: child, onTagAction: {
                                     executeTaggedAction(child, stamp: listStamp)
-                                }, onRetag: { tag in viewModel.applyManualTag(child.id, tag: tag, stamp: listStamp) })
+                                }, onRetag: { tag in viewModel.applyManualTag(child.id, tag: tag, stamp: listStamp) },
+                                showsRecipientInsteadOfSender: isUserAuthoredFolder, isDraftsFolder: isDraftsContext)
                                     .padding(.leading, 24)
                                     .contextMenu {
                                         Button {
