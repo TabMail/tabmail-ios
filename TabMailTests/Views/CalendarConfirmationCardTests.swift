@@ -76,6 +76,10 @@ struct CalendarConfirmationCardTests {
             #expect(CalendarToolHelpers.cardLine("\(run)Ana\(run)Bo\(run)") == "Ana Bo", "\(space.debugDescription)")
             #expect(CalendarToolHelpers.cardGuest(email: "cy@example.com", name: "Ana\(run)Bo") == "Ana Bo <cy@example.com>", "\(space.debugDescription)")
         }
+        let address = "\u{202E}cy@example.com\nbo@example.com"
+        #expect(CalendarToolHelpers.cardGuest(email: address, name: nil) == "cy@example.com bo@example.com")
+        #expect(CalendarToolHelpers.cardGuest(email: address, name: "Ana") == "Ana <cy@example.com bo@example.com>")
+        #expect(CalendarToolHelpers.cardGuest(email: "cy@example.com", name: " \n ") == "cy@example.com")
         #expect(CalendarToolHelpers.cardLine("Lunch <br> **b** 👩‍👩‍👧 日本 café") == "Lunch <br> **b** 👩‍👩‍👧 日本 café")
     }
 
@@ -85,7 +89,7 @@ struct CalendarConfirmationCardTests {
         func notes(_ lines: Int) -> String { (1...lines).map { "Agenda line \($0)" }.joined(separator: "\n") }
         let six = Self.height(.calendarEventDelete, notes: notes(6))
         #expect(Self.height(.calendarEventDelete, notes: notes(40)) == six)
-        #expect(six >= Self.height(.calendarEventDelete, notes: notes(1)) + 4 * Self.line, "six lines: \(six)")
+        #expect(six > Self.height(.calendarEventDelete, notes: notes(5)), "six lines: \(six)")
     }
 
     /// Cut to one line each, a timed event's row and an all-day one's would be the same height.
