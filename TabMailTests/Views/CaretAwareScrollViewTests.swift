@@ -543,6 +543,32 @@ struct CaretAwareDoesNotGateInputTests {
         )
     }
 
+    /// UIKit can pass the whole text view's frame, taller than the screen, instead of the cursor's.
+    @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")
+    @Test("Asked to show a body taller than the screen, it scrolls to the cursor")
+    func tallRectScrollsToTheCursor() {
+        let (window, scroll, textView) = makeFirstResponderTextView()
+        defer {
+            _ = textView.resignFirstResponder()
+            window.isHidden = true
+        }
+
+        textView.text = (0..<60).map { "Line \($0)" }.joined(separator: "\n")
+        textView.selectedRange = NSRange(location: (textView.text as NSString).length, length: 0)
+        let caret = { () -> CGRect in
+            guard let position = textView.selectedTextRange?.start else { return .null }
+            return scroll.convert(textView.caretRect(for: position), from: textView)
+        }
+        scroll.contentOffset = .zero
+        let startsOutside = caret().minY > scroll.bounds.maxY
+        #expect(startsOutside, "control: the cursor starts below the screen: \(caret())")
+
+        scroll.scrollRectToVisible(textView.frame, animated: false)
+
+        let shows = scroll.bounds.contains(caret())
+        #expect(shows, "the cursor \(caret()) is on screen \(scroll.bounds)")
+    }
+
     @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")
     @Test("Text input lands immediately after a scrollRectToVisible call")
     func textInputSurvivesScrollEvent() {

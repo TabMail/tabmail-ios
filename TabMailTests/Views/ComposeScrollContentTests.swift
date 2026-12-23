@@ -30,7 +30,7 @@ struct ComposeScrollContentTests {
         try await HostedAccessibility.withAutomation {
             try await withCompose(suggestedBody: Self.suggested) { window in
                 let labels = { HostedAccessibility.labels(in: window) }
-                let wanted = ["To:", "Subject:", "AI Suggestion", Self.suggested, "Dismiss", "Use Suggestion"]
+                let wanted = ["To:", "Cc/Bcc", "Subject:", "AI Suggestion", Self.suggested, "Dismiss", "Use Suggestion"]
                 // The first read comes once the card has settled: a read before compose changes its
                 // scroll view keeps the rows it found, so it would pass on a card that loses them.
                 try await Task.sleep(for: .seconds(2))
