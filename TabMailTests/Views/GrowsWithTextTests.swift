@@ -131,7 +131,7 @@ struct GrowsWithTextTests {
             #expect(models.first == "one line", "control: the first was not typed in")
 
             models.first = models.second
-            let first = { Self.textViews(in: window).first { $0 !== second } }
+            let first: @MainActor () -> UITextView? = { Self.textViews(in: window).first { $0 !== second } }
             let shown = await Self.waitUntil { first()?.text == models.second }
             #expect(shown, "control: the first shows the text")
             await Self.expectFits(first, "put into the first")
