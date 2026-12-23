@@ -1108,7 +1108,15 @@ struct OtherFolderIMAPTests {
     }
 
     /// Where a slice's time ends while its first folder is read in a smaller form (#1008).
-    enum SliceEnd: String, CaseIterable, Sendable { case never, withTheFirstAnswer, inTheNextForm }
+    /// `readsShare`: the read's share of the slice ends with the first answer, the slice
+    /// itself does not, so the first folder is still read in the forms after it.
+    enum SliceEnd: String, CaseIterable, Sendable {
+        case never, readsShare, withTheFirstAnswer, inTheNextForm
+        var cutsTheFirstFolder: Bool { self == .withTheFirstAnswer || self == .inTheNextForm }
+        var clockMoves: TimeInterval {
+            self == .readsShare ? SyncConfig.catchUpSliceSeconds * (1 + SyncConfig.otherFolderReadShare) / 2 : SyncConfig.catchUpSliceSeconds + 1
+        }
+    }
 
     @Test("A run whose first folder needs a smaller form stores its mail; when the slice's time ends first, the run reads the next folder, and the next run stores it",
           arguments: SliceEnd.allCases)
@@ -1139,7 +1147,7 @@ struct OtherFolderIMAPTests {
                     let next = await OneSyncAtATimeTests.eventually { w.isHoldingStatus(of: first) }
                     #expect(next, "precondition: the folder is asked again on a new session")
                 }
-                w.offset.add(SyncConfig.catchUpSliceSeconds + 1)
+                w.offset.add(end.clockMoves)
                 w.server.releaseHeldCommand(containing: headers)
                 w.releaseStatus(of: first)
             }
@@ -1155,8 +1163,8 @@ struct OtherFolderIMAPTests {
             let firstArrived = try w.holds(firstUid, in: first)
             let failing = try failingSince()
             #expect(otherArrived, "the run read the next folder")
-            #expect(firstArrived == (end == .never))
-            #expect((failing != nil) == (end != .never), "a read that ended early keeps its failure time")
+            #expect(firstArrived == !end.cutsTheFirstFolder)
+            #expect((failing != nil) == end.cutsTheFirstFolder, "a read that ended early keeps its failure time")
 
             try await w.runOnce()
             let arrived = try w.holds(firstUid, in: first)
