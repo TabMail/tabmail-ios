@@ -15,8 +15,10 @@ own, so opening it is the user's choice, as it is when they tap it in the email.
    the one tap covers loading the text and downloading the PDF.
 4. No tap (a decline, Stop, or a request with no chat to ask in) downloads nothing, and the tool's answer tells the
    assistant to say that it has not read the PDF.
-5. A card can wait for hours, so the email is looked up again after the tap (a move gives its row a new id), and a file
-   with another name than the card's is not opened. A failure after the tap shows on the card.
+5. A card can wait for hours, so the email is looked up again after the tap (a move gives its row a new id). The
+   assistant's number for it may name another email by then (the chat history was cleared, or unused numbers were
+   freed), so it must still be the email on the card: the same Message-ID and account, or, without a Message-ID, the
+   same row. A file with another name than the card's is not opened. A failure after the tap shows on the card.
 6. IMAP lists a file's size from BODYSTRUCTURE (`IMAPFetchMapping.listedSize`), which the app used to drop. It counts
    the file as encoded; the listed size is never above the real one, so the size limit never refuses a file that fits.
 

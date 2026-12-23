@@ -34,7 +34,21 @@ private final class AnsweringSink: AgentUISink {
 private extension AttachmentReadPdfTool {
     /// The call with every card answered by a tap on Open.
     func opened(_ arguments: [String: JSONValue]) async throws -> String {
-        try await execute(arguments: arguments, invocation: ToolInvocation(uiSink: AnsweringSink(accept: true)))
+        try await answered(arguments, by: AnsweringSink(accept: true))
+    }
+
+    /// The call with its card answered by `sink`. The card says "Opened" only for a file that was read.
+    func answered(_ arguments: [String: JSONValue], by sink: AnsweringSink) async throws -> String {
+        let shownBefore = await sink.cards.count
+        let result = try await execute(arguments: arguments, invocation: ToolInvocation(uiSink: sink))
+        let cards = await sink.cards
+        if cards.count > shownBefore, let card = cards.last {
+            let object = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any]
+            let failure = object?["error"] as? String
+            let reason = await card.responseState.failureReason
+            #expect((reason == nil) == (failure == nil), "the card says \(reason ?? "Opened"), the tool \(failure ?? "read it")")
+        }
+        return result
     }
 }
 
@@ -89,7 +103,9 @@ struct AttachmentReadPdfToolTests {
 
     /// A message with numeric id 42 whose body lists `attachments` (no body row when nil), in
     /// account `accountId`. The demo account and its inbox exist either way.
-    private func makeFixture(attachments: [AttachmentInfo]?, accountId: String = "acc1") async throws -> Fixture {
+    private func makeFixture(
+        attachments: [AttachmentInfo]?, accountId: String = "acc1", rfc822MessageId: String? = nil
+    ) async throws -> Fixture {
         let db = try TestDatabase.make()
         let translator = MockChatIdTranslator()
         try TestDatabase.insertAccount(db)
@@ -97,7 +113,8 @@ struct AttachmentReadPdfToolTests {
         try TestDatabase.insertAccount(db, id: DemoSeed.demoAccountId, email: "demo@example.com")
         try TestDatabase.insertFolder(db, accountId: DemoSeed.demoAccountId)
         let header = try TestDatabase.insertMessageHeader(
-            db, messageId: "77", subject: "Invoice", folderId: "\(accountId):INBOX", accountId: accountId)
+            db, messageId: "77", subject: "Invoice", folderId: "\(accountId):INBOX", accountId: accountId,
+            rfc822MessageId: rfc822MessageId)
         if let attachments {
             try Self.insertBody(db, headerId: header.id, attachments: attachments)
         }
@@ -464,8 +481,7 @@ struct AttachmentReadPdfToolTests {
     private func call(
         _ reader: AttachmentReadPdfTool, _ sink: AnsweringSink, _ extra: [String: JSONValue] = [:]
     ) async throws -> String {
-        try await reader.execute(
-            arguments: ["unique_id": .int(42)].merging(extra) { _, new in new }, invocation: ToolInvocation(uiSink: sink))
+        try await reader.answered(["unique_id": .int(42)].merging(extra) { _, new in new }, by: sink)
     }
 
     /// The text the assistant gets when the PDF was not opened.
@@ -604,7 +620,8 @@ struct AttachmentReadPdfToolTests {
     @Test("An email moved while the card waits, or while its text loads, is read where it is then", arguments: [true, false])
     func movedAfterTheCardIsShown(whileTheCardWaits: Bool) async throws {
         let attachments = [pdf("2", "a.pdf")]
-        let fixture = try await makeFixture(attachments: whileTheCardWaits ? attachments : nil)
+        let fixture = try await makeFixture(
+            attachments: whileTheCardWaits ? attachments : nil, rfc822MessageId: "<invoice@example.com>")
         let db = fixture.db
         let oldId = fixture.header.id
         let translator = fixture.translator
@@ -612,7 +629,8 @@ struct AttachmentReadPdfToolTests {
         let move: @Sendable () async throws -> Void = {
             _ = try await db.write { db in try MessageHeader.deleteOne(db, key: oldId) }
             let moved = try TestDatabase.insertMessageHeader(
-                db, messageId: "9", subject: "Invoice", folderId: "acc1:Archive", folderPath: "Archive", isInInbox: false)
+                db, messageId: "9", subject: "Invoice", folderId: "acc1:Archive", folderPath: "Archive", isInInbox: false,
+                rfc822MessageId: "<invoice@example.com>")
             #expect(moved.id != oldId, "control: the row has a new id")
             try Self.insertBody(db, headerId: moved.id, attachments: attachments)
             await translator.seed(moved.id, as: 42)
@@ -622,6 +640,63 @@ struct AttachmentReadPdfToolTests {
         let sink = AnsweringSink(accept: true, whileShown: whileTheCardWaits ? move : nil)
         #expect(try await call(reader, sink).contains("Moved"))
         #expect(server.fetchedFolders.withLock { $0 } == ["acc1:Archive"])
+    }
+
+    /// Clearing the chat history starts the numbers again at 1, also while a card waits.
+    @Test("A tap opens nothing when the number names another email by then",
+          arguments: [TakenOver.waitingWithTheList, .waitingWithoutTheList, .loading], [OtherEmail.otherMessageId, .noMessageId, .otherAccount])
+    func numberGivenToAnotherEmail(when: TakenOver, other: OtherEmail) async throws {
+        let attachments = [pdf("2", "invoice.pdf")]
+        let fixture = try await makeFixture(
+            attachments: when == .waitingWithTheList ? attachments : nil,
+            rfc822MessageId: other == .noMessageId ? nil : "<invoice@example.com>")
+        let db = fixture.db
+        let translator = fixture.translator
+        try TestDatabase.insertAccount(db, id: "acc2", email: "second@example.com")
+        try TestDatabase.insertFolder(db, accountId: "acc2")
+        let accountId = other == .otherAccount ? "acc2" : "acc1"
+        let messageId: String? = switch other {
+        case .otherMessageId: "<statement@example.com>"
+        case .noMessageId: nil
+        case .otherAccount: "<invoice@example.com>"
+        }
+        let takeOver: @Sendable () async throws -> Void = {
+            let header = try TestDatabase.insertMessageHeader(
+                db, messageId: "78", subject: "Statement", folderId: "\(accountId):INBOX", accountId: accountId,
+                rfc822MessageId: messageId)
+            try Self.insertBody(db, headerId: header.id, attachments: attachments)
+            await translator.seed(header.id, as: 42)
+        }
+        let server = FakeServer(["2": PDFFixtures.make([.text("Another email's file")])])
+        let reader = tool(fixture, server, loadBody: { _ in
+            server.bodyLoads.withLock { $0 += 1 }
+            try await takeOver()
+        })
+        let sink = AnsweringSink(accept: true, whileShown: when == .loading ? nil : takeOver)
+        #expect(try errorMessage(try await call(reader, sink)) == "message not found")
+        #expect(server.fetched.withLock { $0 }.isEmpty)
+        #expect(server.bodyLoads.withLock { $0 } == (when == .loading ? 1 : 0))
+    }
+
+    enum TakenOver { case waitingWithTheList, waitingWithoutTheList, loading }
+    enum OtherEmail { case otherMessageId, noMessageId, otherAccount }
+
+    /// The server gave the address to another email (a new UIDVALIDITY); neither has a Message-ID.
+    @Test("A tap opens nothing when the row holds another email by then")
+    func addressGivenToAnotherEmail() async throws {
+        let fixture = try await makeFixture(attachments: [pdf("2", "invoice.pdf")])
+        let db = fixture.db
+        let headerId = fixture.header.id
+        let setEpoch: @Sendable (Int) async throws -> Void = { epoch in
+            try await db.write { db in
+                try db.execute(sql: "UPDATE messageHeader SET observedUidValidity = ? WHERE id = ?", arguments: [epoch, headerId])
+            }
+        }
+        try await setEpoch(5)
+        let server = FakeServer(["2": PDFFixtures.make([.text("Another email's file")])])
+        let sink = AnsweringSink(accept: true, whileShown: { try await setEpoch(6) })
+        #expect(try errorMessage(try await call(tool(fixture, server), sink)) == "message not found")
+        #expect(server.fetched.withLock { $0 }.isEmpty)
     }
 
     @Test("The card says why an opened file could not be read")
@@ -718,7 +793,9 @@ struct AttachmentReadPdfToolTests {
         #expect(!DemoModeStore.isDemoActive)
         let server = FakeServer(["2": PDFFixtures.make([.text("Demo text")])])
         let demo = try await makeFixture(attachments: [pdf("2", "demo.pdf")], accountId: DemoSeed.demoAccountId)
-        #expect(try errorMessage(try await tool(demo, server).opened(["unique_id": .int(42)])) == "message not found")
+        let sink = AnsweringSink(accept: true)
+        #expect(try errorMessage(try await call(tool(demo, server), sink)) == "message not found")
+        #expect(await sink.cards.isEmpty, "no card names a demo email")
         #expect(server.fetched.withLock { $0 }.isEmpty)
 
         let real = try await makeFixture(attachments: [pdf("2", "real.pdf")])

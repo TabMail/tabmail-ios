@@ -131,7 +131,7 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
         }
 
         // The card can wait for hours, so the rows are read again.
-        guard var header = try await currentHeader(numericId) else {
+        guard var header = try await currentHeader(numericId, asked: asked) else {
             return await failed("message not found")
         }
         var body = try await readBody(header.id)
@@ -142,7 +142,7 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
                 BackgroundSyncLogger.logDebug("[AttachmentReadPdfTool] Body load failed for \(realId.prefix(30)): \(DebugModeManager.escapedForLogLine(String(describing: error)))")
                 return await failed("could not list the email's attachments")
             }
-            guard let reread = try await currentHeader(numericId) else {
+            guard let reread = try await currentHeader(numericId, asked: asked) else {
                 return await failed("message not found")
             }
             header = reread
@@ -186,11 +186,21 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
         return await failed(Self.message(for: outcome, startPage: startPage))
     }
 
-    /// The email's row as it is now. A move gives the row a new id, which the number follows.
-    private func currentHeader(_ numericId: Int) async throws -> MessageHeader? {
+    /// The row of the email the card named, as it is now. A move gives the row a new id, which the
+    /// number follows; but a number can also be given to another email while the card waits (the
+    /// chat history is cleared, unused numbers are freed), and the tap was not for that one.
+    private func currentHeader(_ numericId: Int, asked: MessageHeader) async throws -> MessageHeader? {
         guard let realId = await ctx.translator.toRealId(numericId), let header = try await readHeader(realId),
-              DemoToolGuard.headerAccessible(header) else { return nil }
+              Self.isSameEmail(asked, header), DemoToolGuard.headerAccessible(header) else { return nil }
         return header
+    }
+
+    /// By Message-ID. An email without one is the same only while its row keeps its id.
+    private static func isSameEmail(_ asked: MessageHeader, _ now: MessageHeader) -> Bool {
+        guard asked.accountId == now.accountId else { return false }
+        let expected = ExpectedMessageIdentity(header: asked)
+        if case .rfc822 = expected?.witness { return expected?.matches(now) == true }
+        return asked.id == now.id && expected?.matches(now) != false
     }
 
     private func readHeader(_ realId: String) async throws -> MessageHeader? {
