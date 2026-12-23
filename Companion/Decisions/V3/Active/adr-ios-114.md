@@ -934,8 +934,9 @@ same AI result, kept as long as the email itself is shown.
    **Amended 2026-12-22:** an error's text can quote the user's words (a refused recipient, or the
    search in a failed request's URL), so a failed send, mail or calendar search, and assistant tool
    log its kind and the server's code (`Error.textFreeSummary`), a refused calendar change its kind,
-   a failed Graph request its error code, and a refused login the server's response code
-   (`IMAPResponseText.loginRefusalsByCode`, applied by both log writers). The notification extension's
+   a failed Graph request its error code, a refused login the server's response code, and a mail
+   answer the app cannot read its length
+   (`IMAPResponseText.withoutServerText`, applied by both log writers). The notification extension's
    system log, written in every build, gets an account address shortened (`NSELog.step`). The Outbox row
    and the calendar row keep the whole text for the user. The short messages of our own backend and
    sign-in service are still logged. A double-escaped stored body logs its length, not its first characters. Tests: `DebugLogsNoUserTextBehaviourTests`.

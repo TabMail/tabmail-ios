@@ -76,7 +76,7 @@ struct DebugLogsNoUserTextFenceTests {
         "instruction", "instructions", "compositionPrompt",
         "reply", "assistant", "assistantText", "output", "patchText",
         "summary", "blurb", "todos", "summaryBlurb", "summaryTodos",
-        "title", "description", "location", "entry", "matches", "replacement",
+        "title", "description", "displayname", "location", "entry", "matches", "replacement",
         "to", "cc", "bcc", "from", "recipients", "recipientsFormatted",
         "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName", "fromAddress",
         "head", "removedLine", "args",
@@ -610,6 +610,7 @@ struct DebugLogsNoUserTextFenceTests {
         "gl('[X] ' + JSON.stringify(t));",
         "il('[X] ' + el.innerText);",
         #"BackgroundSyncLogger.logDebug("[X] bodyTag='\(bodyTag)'")"#,
+        #"BackgroundSyncLogger.logDebug("[X] Skipping: \(resp.properties["displayname"] ?? resp.href)")"#,
     ])
     func flagsText(line: String) {
         #expect(!Self.scan(source: line, file: "control.swift").isEmpty, "not flagged: \(line)")

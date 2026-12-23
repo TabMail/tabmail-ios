@@ -82,7 +82,7 @@ enum NSELog {
     /// written in every build, gets it shortened (`shortAddress`); the file, which
     /// needs debug logging, gets the message as it is.
     static func step(_ message: String, account: String = "") {
-        let message = IMAPResponseText.loginRefusalsByCode(message)
+        let message = IMAPResponseText.withoutServerText(message)
         let systemLine = message.replacingOccurrences(of: account, with: shortAddress(account))
         logger.error("🔔 \(systemLine, privacy: .public)")
         appendTimed(message)
@@ -95,7 +95,7 @@ enum NSELog {
     }
 
     static func error(_ message: String) {
-        let message = IMAPResponseText.loginRefusalsByCode(message)
+        let message = IMAPResponseText.withoutServerText(message)
         logger.error("🔔❌ \(message, privacy: .public)")
         appendTimed("❌ \(message)")
     }

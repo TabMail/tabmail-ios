@@ -417,6 +417,63 @@ struct DebugLogsNoUserTextBehaviourTests {
         #expect(refusal.isAbsent(from: logs.system), "the server's words reached the system log")
     }
 
+    /// `text` as the mail library prints the bytes of an answer it cannot read.
+    private static func hex(_ text: String) -> String { text.utf8.map { String(format: "%02x", $0) }.joined() }
+
+    @Test("A mail answer the app cannot read is logged by its length")
+    func unreadableAnswerLogsItsLength() async throws {
+        let marker = Self.marker()
+        try await withIMAPServer { server, provider in
+            server.answerNextCommandUndecodable(containing: "LOGIN", uid: marker)
+            let log = await withDebugLog {
+                do {
+                    try await provider.connect()
+                    Issue.record("the unreadable answer never reached the caller")
+                } catch {
+                    // The caller still has the whole error; only the log leaves the bytes out.
+                    #expect(String(describing: error).contains(Self.hex(marker)))
+                    BackgroundSyncLogger.logDebug("[Sync] Error: \(error)")
+                    BackgroundSyncLogger.logError("Sync failed: \(error)", source: "sync")
+                }
+            }
+            for line in ["[Sync] Error: ", "Sync failed: "] {
+                let written = log.components(separatedBy: "\n").first { $0.contains(line) } ?? ""
+                #expect(written.contains("IMAPDecoderError(parserError: ") && written.contains(" bytes)"), "\(log)")
+            }
+            #expect(!log.lowercased().contains(marker) && !log.contains(Self.hex(marker)), "the answer's bytes reached the log")
+        }
+    }
+
+    @Test("The notification extension logs an unreadable mail answer by its length, in the system log and in its own file")
+    func unreadableExtensionAnswerLogsItsLength() async throws {
+        let marker = Self.marker()
+        let message = FakeIMAPServer.makeMessage(uid: 1, rfc822Text: """
+            From: alice@example.com
+            To: bob@example.com
+            Subject: Hello
+            Date: \(EmailDateParsing.rfc2822.string(from: Date()))
+            Message-ID: <one@example.com>
+
+            Hello.
+            """)
+        let server = FakeIMAPServer(mailboxes: ["INBOX": [message]])
+        try server.start()
+        defer { server.stop() }
+        server.answerNextCommandUndecodable(containing: "UID FETCH", uid: marker)
+        let line = "NSE IMAP SEARCH (bracketed) failed: "
+        let logs = try await extensionLogs(until: line) {
+            _ = await NSEIMAPConnection.fetchFromPlainTextTestServer(
+                accountId: "acc", host: "127.0.0.1", port: server.port,
+                username: server.username, password: server.password, rfc822MessageId: "<one@example.com>")
+        }
+        #expect(server.malformedAnswersSent() == 1, "the server never sent the unreadable answer")
+        for log in [logs.file, logs.system] {
+            let written = log.components(separatedBy: "\n").first { $0.contains(line) } ?? ""
+            #expect(written.contains("IMAPDecoderError(parserError: ") && written.contains(" bytes)"), "\(log)")
+            #expect(!log.lowercased().contains(marker) && !log.contains(Self.hex(marker)), "the answer's bytes reached the log")
+        }
+    }
+
     @Test("The notification extension shortens the account address in the system log and keeps it in its own file")
     func extensionShortensTheAccountAddress() async throws {
         let name = Self.marker()
@@ -447,14 +504,17 @@ struct DebugLogsNoUserTextBehaviourTests {
         #expect(refusal.isAbsent(from: log), "the server's words reached the log")
     }
 
-    @Test("A line with no refused login is written as it is")
+    @Test("A line with no server text is written as it is")
     func otherLinesAreUnchanged() {
         for line in ["[IMAP] SELECT failed: Command failed: no([TRYCREATE] x)", "NSE IMAP login failed — server unreachable: timed out",
                      "[IMAP] login failed: timed out, 3 accounts left", "Authentication failed. Please check your credentials.",
-                     "login failed", ""] {
-            #expect(IMAPResponseText.loginRefusalsByCode(line) == line)
+                     "login failed", "[Body] fetched [INBOX] part [1.2] (4096 bytes)", "[Body] stored (12 bytes) hint: none", ""] {
+            #expect(IMAPResponseText.withoutServerText(line) == line)
         }
-        #expect(IMAPResponseText.loginRefusalsByCode("a Login failed: bad([LIMIT] x) b Authentication failed: y")
+        #expect(IMAPResponseText.withoutServerText("a Login failed: bad([LIMIT] x) b Authentication failed: y")
                 == "a Login failed: LIMIT")
+        #expect(IMAPResponseText.withoutServerText(
+            #"IMAPDecoderError(parserError: P.ParserError(hint: "found \"x\", y", file: "P/G.swift", line: 9), buffer: [2a20...0d0a](97 bytes)) [](0 bytes)"#)
+            == #"IMAPDecoderError(parserError: P.ParserError(file: "P/G.swift", line: 9), buffer: (97 bytes)) (0 bytes)"#)
     }
 }

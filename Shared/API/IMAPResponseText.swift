@@ -31,12 +31,27 @@ enum IMAPResponseText {
     /// to a refused login.
     private static let loginRefusals = ["Login failed: ", "Authentication failed: ", "SMTP authentication failed: "]
 
-    /// A log line with a refused login by its response code: the server's answer, and
-    /// what the line has after it, are left out. Any other line is returned as it is.
-    /// Both log writers (`AppLogStore.append`, `NSELog`) use it, because SwiftMail signs
-    /// in again inside any command, so any line that prints an error can hold a refusal.
-    static func loginRefusalsByCode(_ line: String) -> String {
-        // Every log line passes here, so an ordinary one costs a single search.
+    /// A log line without the text a mail server sent. Both log writers
+    /// (`AppLogStore.append`, `NSELog`) use it, because any line can print an error. Every
+    /// log line passes here, so an ordinary one costs only two plain searches.
+    static func withoutServerText(_ line: String) -> String {
+        loginRefusalsByCode(unreadableAnswersByLength(line))
+    }
+
+    /// The mail library's error for an answer it cannot read prints up to 64 of the
+    /// answer's bytes in hex, as `[2a20...0d0a](97 bytes)`, and the word it stopped at as
+    /// `hint: "…"`. The length stays, and so do the file and line that failed.
+    private static func unreadableAnswersByLength(_ line: String) -> String {
+        guard line.contains(" bytes)") else { return line }
+        return line
+            .replacingOccurrences(of: #"\[[0-9a-f.]*\](?=\([0-9]+ bytes\))"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"hint: "(?:[^"\\]|\\.)*", "#, with: "", options: .regularExpression)
+    }
+
+    /// A refused login by its response code: the server's answer, and what the line has
+    /// after it, are left out. SwiftMail signs in again inside any command, so any line
+    /// that prints an error can hold a refusal.
+    private static func loginRefusalsByCode(_ line: String) -> String {
         guard line.contains("failed: "),
               let refusal = loginRefusals.compactMap({ line.range(of: $0) }).min(by: { $0.lowerBound < $1.lowerBound })
         else { return line }
