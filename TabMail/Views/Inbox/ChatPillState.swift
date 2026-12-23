@@ -146,7 +146,7 @@ final class ChatPillState {
         }
         var chatMessages: [ChatMessage] = []
         var lastChatActivity: Date?
-        /// The send that failed outright, for the retry button: its words.
+        /// The send that failed outright, for the retry button: its words and its turn.
         var lastFailedSend: FailedSend?
         /// Saved checkpoint for a turn that was cut off in transit (connection lost
         /// mid-stream). Holds the failed round's request with its preserved
@@ -326,7 +326,7 @@ final class ChatPillState {
         }
 
         /// The pill's one way to delete turns it has already removed from the
-        /// screen (resend, rewind). A failure is shown in this chat as a warning.
+        /// screen (resend, rewind, retry). A failure is shown in this chat as a warning.
         func deleteTurns(ids: [String]) async {
             do {
                 try await ChatStore.shared.deleteTurns(ids: ids)

@@ -724,8 +724,8 @@ same AI result, kept as long as the email itself is shown.
    (`ChatReplyField.panelPlaceholder`, `PillDictationMode.placeholder(isChatPanel:)`). The agent
    request's field branches (`sendAgentChat(field:)`, and the recovery of a field request) remained
    only for the tutorial's scripted field ask until the tutorial moved that ask into the panel
-   (decision 13, amendment 2026-11-25); they are deleted: `sendAgentChat(_:script:)` takes no field,
-   a failed send holds only its text (`FailedSend`), a pending resume its request and origin
+   (decision 13, amendment 2026-11-25); they are deleted: `sendAgentChat(_:script:replacing:)` takes no field,
+   a failed send holds only its text and its turn (`FailedSend`), a pending resume its request and origin
    (`PendingResume`), `ChatMessage` has no `fieldSend`, and no path from the field reaches
    `sendAgentChat` (`ChatReplyFieldRuntimeTests.agentSendsCarryNoField`);
    the field-reply logic of ADR-IOS-053 amendment 3 in `EmailReplyTool` (the shown row's check,
@@ -1719,7 +1719,7 @@ same AI result, kept as long as the email itself is shown.
    panel shows the step's card above its input (`TutorialCoachHost.chatPanel`, `ChatReplyField.tutorialPanelCard`)
    and the request "Save this as my template." in its input (`TutorialCoordinator.panelPrompt`,
    `ChatPrompt.saveReplyAsTemplate`); its Send goes to the scripted agent as the inbox chat's prompts
-   do (`sendTutorialPrompt`, `sendAgentChat(_:script:)`), sets `templateAsked`, and shows the real
+   do (`sendTutorialPrompt`, `sendAgentChat(_:script:replacing:)`), sets `templateAsked`, and shows the real
    Create card; the panel's card then explains templates. After Create the card says where templates
    live (TabMail Settings, Reply Templates) with See template and Next; Next closes the panel and the
    chat. The inbox chat's close ring is the inbox chat's only. Why: the chat view's field writes the
