@@ -103,6 +103,7 @@ struct SecondReplyWhileQueuedTests {
                 account.id = id
                 try account.insert(db)
                 try Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: id).insert(db)
+                try Folder(name: "Drafts", path: "Drafts", role: .drafts, accountId: id).insert(db)
             }
         }
         return (dir, pool, previous)
@@ -511,7 +512,7 @@ struct SecondReplyWhileQueuedTests {
         let savedRow = try Self.draftRow(pool, first.draftId)
         let draftRow = try #require(savedRow)
         let folders = try await pool.read { db in try Folder.fetchAll(db) }
-        let folder = try #require(folders.first { $0.accountId == Self.parentAccount })
+        let folder = try #require(folders.first { $0.accountId == Self.parentAccount && $0.role == .drafts })
         let header = MessageHeader(
             messageId: "d1", subject: "First words", from: "user@example.com", fromAddress: "user@example.com",
             to: "someone@example.com", date: Date(), snippet: "", folderId: folder.id,

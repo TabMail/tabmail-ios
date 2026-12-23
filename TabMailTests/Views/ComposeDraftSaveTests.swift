@@ -174,6 +174,9 @@ struct ComposeDraftSaveTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let other = try FolderEpochTestFixture.makeAccount(id: "compose-other", provider: .imap, pool: fixture.pool)
+        for account in [Self.accountId, other.id] {
+            try FolderEpochTestFixture.insertFolder(accountId: account, path: "Drafts", role: .drafts, pool: fixture.pool)
+        }
         let id = "compose-from-changed"
         _ = try await earlierRow(fixture, id: id)
         let outcome = await ComposeDraftSave.run(
@@ -187,9 +190,9 @@ struct ComposeDraftSaveTests {
         let saved = try #require(savedRow)
         #expect(saved.accountId == Self.accountId && saved.body == "New words", "control: the row kept its account and took the words")
         guard case .committed(_, let pushTo) = outcome else { return }
-        let admitted = await AccountManager.shared.queueDraftSave(draftId: id, accountId: pushTo)
+        let admitted = await AccountManager.shared.queueDraftSave(draftId: id, accountId: pushTo) == .queued
         #expect(admitted, "the push is admitted to the account the save names")
-        let refused = await AccountManager.shared.queueDraftSave(draftId: id, accountId: other.id)
+        let refused = await AccountManager.shared.queueDraftSave(draftId: id, accountId: other.id) == .queued
         #expect(!refused, "control: the real queue refuses a push to another account than the row's")
     }
 

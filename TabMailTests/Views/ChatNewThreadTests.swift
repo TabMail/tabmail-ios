@@ -934,9 +934,9 @@ struct ChatNewDraftSaveTests {
     @MainActor
     private final class QueueRecorder {
         var calls: [String] = []
-        var answer = true
+        var answer = AccountManager.DraftQueueing.queued
 
-        func queue(_ draftId: String, _ accountId: String) -> Bool {
+        func queue(_ draftId: String, _ accountId: String) -> AccountManager.DraftQueueing {
             calls.append("\(draftId)|\(accountId)")
             return answer
         }
@@ -1169,19 +1169,40 @@ struct ChatNewDraftSaveTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let recorder = QueueRecorder()
-        recorder.answer = false
+        recorder.answer = .refused
         let model = makeModel(fixture, recorder)
         model.words = "Keep these words"
         let refused = await model.saveIfNeeded()
         #expect(refused == .refused(ChatNewDraftSave.notQueuedMessage))
         #expect(model.savedAt == nil, "not shown as saved")
-        recorder.answer = true
+        recorder.answer = .queued
         let retried = await model.saveIfNeeded(now: { Date().addingTimeInterval(1) })
         let savedRow = try await row(fixture, model.draftId)
         let saved = try #require(savedRow)
         #expect(retried == .saved)
         #expect(saved.body == "Keep these words")
         #expect(recorder.calls.count == 2)
+    }
+
+    /// #1201, through the app's real queue: the words stay in the chat, and the same save works once the
+    /// user picked a Drafts folder.
+    @Test("With no Drafts folder a save is refused and says so; with one it is saved")
+    func noDraftsFolderIsSaid() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let model = ChatNewThreadModel(account: fixture.account)
+        model.words = "Keep these words"
+        let refused = await model.saveIfNeeded()
+        #expect(refused == .refused(ComposeDraftGuards.noDraftsFolderMessage))
+        #expect(model.savedAt == nil, "not shown as saved")
+        #expect(model.savesBeforeLeaving, "leaving tries again")
+        let entries = try await fixture.pool.read { db in try MessageHeader.fetchCount(db) }
+        #expect(entries == 0, "no entry in a folder nobody can open")
+        try FolderEpochTestFixture.insertFolder(accountId: Self.accountId, path: "My drafts", role: .drafts, pool: fixture.pool)
+        let retried = await model.saveIfNeeded(now: { Date().addingTimeInterval(1) })
+        #expect(retried == .saved)
+        let folders = try await fixture.pool.read { db in try MessageHeader.fetchAll(db).map(\.folderPath) }
+        #expect(folders == ["My drafts"], "the draft is in the folder the user picked")
     }
 
     /// What `savesBeforeLeaving` reads, one condition at a time: the back swipes go back only when
@@ -1192,7 +1213,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         @MainActor final class Probe {
             weak var model: ChatNewThreadModel?
-            var answer = true
+            var answer = AccountManager.DraftQueueing.queued
             var duringSave: Bool?
             var revertTo: String?
         }
@@ -1219,11 +1240,11 @@ struct ChatNewDraftSaveTests {
 
         // A saved draft's push not queued yet.
         model.words = "First words"
-        probe.answer = false
+        probe.answer = .refused
         let refused = await model.saveIfNeeded()
         #expect(refused == .refused(ChatNewDraftSave.notQueuedMessage), "control: the push was not queued")
         #expect(model.savesBeforeLeaving, "the saved words' push still waits")
-        probe.answer = true
+        probe.answer = .queued
         let pushed = await model.saveIfNeeded(now: { Date().addingTimeInterval(1) })
         #expect(pushed == .saved)
         #expect(!model.savesBeforeLeaving, "control: saved and pushed")
@@ -1836,6 +1857,7 @@ extension ChatNewDraftSaveTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let other = try FolderEpochTestFixture.makeAccount(id: "chat-new-email-other", provider: .imap, pool: fixture.pool)
+        try FolderEpochTestFixture.insertFolder(accountId: Self.accountId, path: "Drafts", role: .drafts, pool: fixture.pool)
         let model = ChatNewThreadModel(account: fixture.account)
         model.words = "Dinner?"
         #expect(await model.saveIfNeeded() == .saved, "control: the first save is pushed")

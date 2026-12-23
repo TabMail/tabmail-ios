@@ -245,7 +245,7 @@ struct ComposeAttachmentCarryTests {
         let chatSteps = [
             "await ComposeDraftSave.run(",
             "case .committed(_, let accountId):",
-            "guard await queueDraftSave(draftId, rowAccountId) else {",
+            "switch await queueDraftSave(draftId, rowAccountId) {",
         ]
         for (name, source, steps) in [("writer", writer[...], writerSteps), ("compose", body, composeSteps), ("chat", chat[...], chatSteps)] {
             let found = steps.compactMap { source.range(of: $0)?.lowerBound }
@@ -263,7 +263,7 @@ struct ComposeAttachmentCarryTests {
             "case .attachmentsNotStaged(let reason): sendError = \"Failed to save attachments: \\(reason)\" return",
             "case .saveFailed(let reason): sendError = \"Failed to save draft: \\(reason)\" return",
             "case .superseded: sendError = \"Failed to save draft: \\(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)\" return",
-            "onAdmissionFailure: { sendError = \"This draft couldn't be saved to your Drafts folder. Your message is still here — tap Save to try again.\" })",
+            "onAdmissionFailure: { sendError = $0 })",
         ]
         for failure in failures {
             #expect(flat.contains(failure), "compose's Save keeps this failure's message and stop: \(failure)")

@@ -931,15 +931,18 @@ struct ComposeDraftGuardTests {
     @Test("A refused durable draft-save keeps the compose open instead of dismissing")
     func refusedDurableSaveKeepsTheComposeOpen() async {
         var dismissed = false
-        var toldTheUser = false
-        await ComposeDraftGuards.runCheckedDurableSaveThenDismiss(
-            save: { false },
-            dismiss: { dismissed = true },
-            onAdmissionFailure: { toldTheUser = true })
+        var told: [String] = []
+        for refusal in [AccountManager.DraftQueueing.refused, .noDraftsFolder] {
+            await ComposeDraftGuards.runCheckedDurableSaveThenDismiss(
+                save: { refusal },
+                dismiss: { dismissed = true },
+                onAdmissionFailure: { told.append($0) })
+        }
         // The whole property: the authored text stays on screen, AND the failure is
         // surfaced rather than swallowed. Both halves, or the user silently loses it.
         #expect(!dismissed, "a refused durable save must never dismiss the compose")
-        #expect(toldTheUser, "a refused durable save must surface an error")
+        #expect(told == [ComposeDraftGuards.draftNotQueuedMessage, ComposeDraftGuards.noDraftsFolderMessage],
+                "a refused durable save must surface an error, and a missing Drafts folder its own (#1201)")
     }
 
     /// TWO-SIDED NON-VACUITY ANCHOR. Without this, `refusedDurableSaveKeepsTheComposeOpen`
@@ -952,9 +955,9 @@ struct ComposeDraftGuardTests {
         var dismissed = false
         var toldTheUser = false
         await ComposeDraftGuards.runCheckedDurableSaveThenDismiss(
-            save: { true },
+            save: { .queued },
             dismiss: { dismissed = true },
-            onAdmissionFailure: { toldTheUser = true })
+            onAdmissionFailure: { _ in toldTheUser = true })
         #expect(dismissed, "an admitted durable save must dismiss")
         #expect(!toldTheUser, "an admitted durable save must not surface an error")
     }
@@ -980,11 +983,13 @@ struct ComposeDraftGuardTests {
     /// mirror image: it would destroy the authored text this guard exists to keep.
     @Test("A refused durable auto-save surfaces the failure instead of passing silently")
     func refusedDurableAutoSaveSurfacesTheFailure() async {
-        var toldTheUser = false
-        await ComposeDraftGuards.runCheckedDurableAutoSave(
-            save: { false },
-            onAdmissionFailure: { toldTheUser = true })
-        #expect(toldTheUser,
+        var told: [ComposeDraftGuards.AutoSaveExit] = []
+        for refusal in [AccountManager.DraftQueueing.refused, .noDraftsFolder] {
+            await ComposeDraftGuards.runCheckedDurableAutoSave(
+                save: { refusal },
+                onAdmissionFailure: { told.append($0) })
+        }
+        #expect(told == [.durableAdmissionRefused, .noDraftsFolder],
                 "a refused durable auto-save must surface the failure — on this path nothing else can, because there is no dismissal to withhold and the compose sheet looks identical either way")
     }
 
@@ -998,8 +1003,8 @@ struct ComposeDraftGuardTests {
     func admittedDurableAutoSaveSurfacesNothing() async {
         var toldTheUser = false
         await ComposeDraftGuards.runCheckedDurableAutoSave(
-            save: { true },
-            onAdmissionFailure: { toldTheUser = true })
+            save: { .queued },
+            onAdmissionFailure: { _ in toldTheUser = true })
         #expect(!toldTheUser, "an admitted durable auto-save must not warn the user")
     }
 
@@ -1031,9 +1036,10 @@ struct ComposeDraftGuardTests {
             .firstSaveFailed,
             .attachmentCarryIncomplete,
             .durableAdmissionRefused,
+            .noDraftsFolder,
         ], "a thrown read, a thrown write on either branch, an unresolvable account and a refused durable admission are all 'we could not do it' — never provider-authoritative success — so each must reach the user")
         // Non-vacuity: the hazard is real only if these exits exist at all.
-        #expect(warning.count == 6)
+        #expect(warning.count == 7)
     }
 
     /// TWO-SIDED ANCHOR — the DELIBERATELY HELD direction (`MIS-026`). Without this,
@@ -1117,7 +1123,7 @@ struct ComposeDraftGuardTests {
     /// absence of evidence is not a positive result).
     ///
     /// The exhaustiveness assertion at the end is what makes the pair a partition:
-    /// every one of the nine cases is classified exactly once, so a tenth cannot be
+    /// every one of the ten cases is classified exactly once, so an eleventh cannot be
     /// added without landing in one of the two asserted sets.
     @Test("Every auto-save exit that wrote nothing must not be claimed as a saved draft")
     func exitsThatWroteNothingAreNotClaimedAsSaved() {
@@ -1131,14 +1137,15 @@ struct ComposeDraftGuardTests {
             .firstSaveFailed,
             .attachmentCarryIncomplete,
             .durableAdmissionRefused,
+            .noDraftsFolder,
         ], "after each of these the user's generated text is NOT in the Drafts route, so a global 'tap to review' pill would open nothing — the exact dead signal R16-3 removed")
-        #expect(notClaimable.count == 7)
-        // The roster is a PARTITION of the enum: nine cases, classified once each.
+        #expect(notClaimable.count == 8)
+        // The roster is a PARTITION of the enum: ten cases, classified once each.
         #expect(notClaimable.count + ComposeDraftGuards.AutoSaveExit.allCases
             .filter({ ComposeDraftGuards.autoSaveExitLeftDurableDraft($0) }).count
             == ComposeDraftGuards.AutoSaveExit.allCases.count)
-        #expect(ComposeDraftGuards.AutoSaveExit.allCases.count == 9,
-                "non-vacuity: the original eight-exit class plus the attachment carry refusal are all classified")
+        #expect(ComposeDraftGuards.AutoSaveExit.allCases.count == 10,
+                "non-vacuity: the original eight-exit class, the attachment carry refusal and the missing Drafts folder are all classified")
     }
 
     // MARK: R17-5 — "no save was attempted" is not "the save landed"
@@ -1218,10 +1225,10 @@ struct ComposeDraftGuardTests {
         await ComposeDraftGuards.runCheckedDurableSaveThenDismiss(
             save: {
                 saveCompleted = true
-                return true
+                return .queued
             },
             dismiss: { saveHadCompletedAtDismiss = saveCompleted },
-            onAdmissionFailure: { })
+            onAdmissionFailure: { _ in })
         #expect(saveHadCompletedAtDismiss == true)
     }
 
