@@ -1411,7 +1411,7 @@ final class InboxViewModel {
             defer { isLoadingOlder = false }
             do {
                 let pull = try await manager.fetchOlderMessages(folders: folders)
-                // The server answered, so an earlier failed scroll's line no longer holds.
+                // This scroll did not fail, so an earlier failed scroll's line no longer holds.
                 if error != nil { error = nil }
                 if pull.inserted > 0 {
                     // Network fetch added messages to GRDB; now load them locally

@@ -29,8 +29,8 @@ extension Error {
     /// What a failed send, search or assistant tool writes to a log: the kind of
     /// failure and the server's code, never the error's text. The text can quote
     /// what the user wrote: a refused recipient, or a search in the failed
-    /// request's URL, which a `URLError` prints. The Outbox still shows a send's
-    /// text to the user, from the row's `errorMessage`.
+    /// request's URL, which a `URLError` prints. A failed Outbox
+    /// row shows the user a plain line instead (`AccountManager.failedSendLine`).
     var textFreeSummary: String {
         if let failure = self as? SMTPSendError {
             let kind = switch failure.reason {
