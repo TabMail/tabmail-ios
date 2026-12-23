@@ -147,6 +147,32 @@ struct RefusedMoveReReadTests {
         } }
     }
 
+    /// The email leaves the Inbox before the re-read, so its id names nothing any more: only
+    /// the folder the refused move was going to can tell that the row it still holds is gone.
+    @Test("Outlook: an email moved on the web after its archive was given up does not stay in the Archive")
+    func outlookMovedOnTheWebBeforeTheReRead() async throws {
+        try await Self.withNoWarnings { try await Outlook.withWorld(seeds: [Outlook.seed("rm-3", in: Outlook.inbox, daysAgo: 1)]) { w in
+            try await w.foregroundPass()
+            try await w.foregroundPass()
+            #expect(try Boundary.tracking(w.pool, folderId: w.folderId(w.inbox)), "setup: the Inbox is tracked")
+            #expect(try Boundary.tracking(w.pool, folderId: w.folderId(w.archive)), "setup: the Archive is tracked")
+            let row = try #require(try w.row("rm-3", in: w.inbox), "setup: listed")
+            w.server.failMoveOnce(providerMessageId: "rm-3")
+            await AccountManager.shared.move([row], to: w.archive)
+            try Self.oneRefusalFromTheLimit(w.pool)
+            try await Self.drain(w.pool, accountId: w.accountId, provider: w.provider)
+            #expect(try Self.held(w.pool, "rm-3") == [w.archive], "setup: the given-up move left the row in the Archive")
+            #expect(try w.recheck(w.inbox) == ["rm-3"], "the Inbox is asked about it")
+            #expect(try w.recheck(w.archive) == ["rm-3"], "so is the Archive")
+
+            let movedId = try #require(w.server.moveFromOtherClient(providerMessageId: "rm-3", to: Outlook.trash))
+            #expect(movedId != "rm-3", "setup: the move gave the email a new id")
+            try await w.foregroundPass()
+            #expect(try w.row("rm-3", in: w.archive) == nil, "the Archive no longer shows it")
+            #expect(try Self.held(w.pool, "rm-3").allSatisfy { $0 == Outlook.trash }, "shown nowhere but where the server holds it")
+        } }
+    }
+
     /// IMAP puts a given-up move's rows back instead (`IMAPRetiredMovePutBackTests`), and a
     /// UID names nothing in another folder.
     @Test("Given up at the retry limit: read, flag and label changes are read again on every account, moves on Gmail and Outlook only",
