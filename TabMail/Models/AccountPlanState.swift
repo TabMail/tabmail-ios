@@ -27,6 +27,9 @@ enum AccountPlanConfig {
     /// `subscription_status` values of a web subscription that has ended. Any
     /// other status, and a missing one, means it is still live (ADR-IOS-105).
     static let endedWebSubscriptionStatuses: Set<String> = ["canceled", "incomplete_expired"]
+    /// How long the plan picker waits for the account check before it shows the plans anyway, so a
+    /// slow or unreachable server never keeps a buyer from them (ADR-IOS-105).
+    static let planPickerCheckLimit: Duration = .seconds(2)
 }
 
 /// The account's free-trial state as the CLIENT sees it.

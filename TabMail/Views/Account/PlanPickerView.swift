@@ -13,8 +13,20 @@ struct PlanPickerView: View {
     @State private var isRestoring = false
     @State private var purchaseError: String?
     @State private var accountInfo: AccountInfo?
+    /// The page's first account check answered, failed, or reached its time limit.
+    @State private var accountCheckEnded = false
 
     private let backend = BackendClient()
+    /// The first account check; the app's own unless a test gives one.
+    private let checkAccount: @MainActor () async throws -> AccountInfo
+
+    init(checkAccount: @escaping @MainActor () async throws -> AccountInfo = { try await BackendClient().fetchAccountInfo() }) {
+        self.checkAccount = checkAccount
+    }
+
+    /// Nothing says yet whether the plans are for sale here: the page shows neither them nor the
+    /// website-subscription sentence, so it never shows one and then the other (ADR-IOS-105).
+    private var isCheckingAccount: Bool { accountInfo == nil && !accountCheckEnded }
 
     var body: some View {
         ScrollView {
@@ -51,6 +63,9 @@ struct PlanPickerView: View {
                         .foregroundStyle(Palette.textMuted)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
+                } else if isCheckingAccount {
+                    ProgressView()
+                        .padding(.top, 40)
                 } else {
                     // Billing interval toggle
                     Picker("Billing", selection: $billingInterval) {
@@ -183,7 +198,7 @@ struct PlanPickerView: View {
                     .tint(.red)
                 }
 
-                if Self.webManagedNote(for: accountInfo) == nil {
+                if Self.webManagedNote(for: accountInfo) == nil, !isCheckingAccount {
                     // Restore purchases
                     Button(isRestoring ? "Restoring..." : "Restore Purchases") {
                         isRestoring = true
@@ -247,11 +262,17 @@ struct PlanPickerView: View {
         .navigationTitle("Choose a Plan")
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            // A task of its own: the wait ends on time whatever happens to the check or to this task.
+            Task {
+                try? await Task.sleep(for: AccountPlanConfig.planPickerCheckLimit)
+                accountCheckEnded = true
+            }
             do {
-                accountInfo = try await backend.fetchAccountInfo()
+                accountInfo = try await checkAccount()
             } catch {
                 BackgroundSyncLogger.logDebug("[PlanPicker] fetchAccountInfo failed: \(error)")
             }
+            accountCheckEnded = true
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {

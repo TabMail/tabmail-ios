@@ -4,6 +4,8 @@
 
 import Testing
 import Foundation
+import SwiftUI
+import UIKit
 @testable import TabMail
 
 /// A subscription bought on the website is managed only there: while it has
@@ -109,16 +111,15 @@ struct WebSubscriptionGateTests {
         }
     }
 
-    @Test("Before the account has loaded, the plans stay on sale")
+    @Test("An account that has not loaded is not taken for a web subscriber")
     func notLoadedYet() {
         #expect(PlanPickerView.webManagedNote(for: nil) == nil)
     }
 
-    /// A hosted `PlanPickerView` cannot be driven from a unit test: it fetches
-    /// its own account from the backend. So this reads the view's source and
-    /// pins the two gates the tests above do not reach: every purchase option
-    /// sits in the `else` of the sentence, Restore Purchases sits inside its
-    /// own gate, and Cancel / Manage Subscription sits outside both.
+    /// The hosted cases (`PlanPickerFirstLookTests`) have no products to show. So this reads the
+    /// view's source and pins what they do not reach: every purchase option sits in the last
+    /// `else`, after the sentence and the account check, Restore Purchases sits inside its own
+    /// gate, and Cancel / Manage Subscription sits outside both.
     @Test("The plan picker hides every purchase option and Restore behind the gate")
     func viewHidesEveryPurchaseOptionBehindTheGate() throws {
         let projectRoot = URL(fileURLWithPath: #filePath)
@@ -132,8 +133,9 @@ struct WebSubscriptionGateTests {
         let count = { (needle: String) in text.components(separatedBy: needle).count - 1 }
 
         let purchaseGate = "if let webManagedNote = Self.webManagedNote(for: accountInfo) { Text(verbatim: webManagedNote)"
+        let checkingGate = "} else if isCheckingAccount { ProgressView()"
         let purchaseBranch = #"} else { // Billing interval toggle Picker("Billing", selection: $billingInterval)"#
-        let restoreGate = #"if Self.webManagedNote(for: accountInfo) == nil { // Restore purchases Button(isRestoring ? "Restoring..." : "Restore Purchases")"#
+        let restoreGate = #"if Self.webManagedNote(for: accountInfo) == nil, !isCheckingAccount { // Restore purchases Button(isRestoring ? "Restoring..." : "Restore Purchases")"#
         let manage = #"if storeKit.isAppleSubscriber || accountInfo?.subscriptionProvider == "apple" {"#
         let purchaseOptions = [
             "await purchaseProduct(",
@@ -141,7 +143,7 @@ struct WebSubscriptionGateTests {
             #"Text("Payment will be charged to your Apple ID account"#,
         ]
         let restore = "storeKit.restorePurchases()"
-        for needle in [purchaseGate, purchaseBranch, restoreGate, manage, restore] + purchaseOptions {
+        for needle in [purchaseGate, checkingGate, purchaseBranch, restoreGate, manage, restore] + purchaseOptions {
             #expect(count(needle) == 1, "\(needle)")
         }
         #expect(count("webManagedNote(for: ") == 2, "the two gates are the only call sites in the view")
@@ -149,7 +151,10 @@ struct WebSubscriptionGateTests {
         let gate = try #require(text.range(of: purchaseGate))
         let gateBlock = try #require(Self.block(in: text, from: gate.lowerBound))
         let branch = try #require(text.range(of: purchaseBranch))
-        #expect(text.index(before: gateBlock.upperBound) == branch.lowerBound, "the else belongs to the sentence's gate")
+        let checking = try #require(text.range(of: checkingGate))
+        #expect(text.index(before: gateBlock.upperBound) == checking.lowerBound, "the check's branch belongs to the sentence's gate")
+        let checkingBlock = try #require(Self.block(in: text, from: text.index(after: checking.lowerBound)))
+        #expect(text.index(before: checkingBlock.upperBound) == branch.lowerBound, "the else belongs to the same chain")
         let elseBlock = try #require(Self.block(in: text, from: text.index(after: branch.lowerBound)))
         for needle in purchaseOptions {
             let found = try #require(text.range(of: needle))
@@ -181,5 +186,118 @@ struct WebSubscriptionGateTests {
             index = text.index(after: index)
         }
         return nil
+    }
+}
+
+/// What the plan picker shows while its first account check runs, and once it ends (ADR-IOS-105):
+/// never the plans and then the website-subscription sentence, unless the check outlasts its limit.
+@MainActor
+@Suite("Plan picker: the first look waits for the account check", .serialized, .processGlobalState)
+struct PlanPickerFirstLookTests {
+
+    /// The account check a test holds, then answers or fails.
+    @MainActor
+    private final class HeldCheck {
+        private var waiting: CheckedContinuation<AccountInfo, any Error>?
+        private(set) var isWaiting = false
+
+        func run() async throws -> AccountInfo {
+            isWaiting = true
+            return try await withCheckedThrowingContinuation { waiting = $0 }
+        }
+
+        func end(_ result: Result<AccountInfo, any Error>) {
+            waiting?.resume(with: result)
+            waiting = nil
+        }
+    }
+
+    private enum Shows: Equatable { case checking, plans, note, both }
+
+    private static func account(_ json: String) throws -> AccountInfo {
+        try JSONDecoder().decode(AccountInfo.self, from: Data(json.utf8))
+    }
+
+    private static func webSubscriber() throws -> AccountInfo {
+        try account(#"{"logged_in":true,"has_subscription":true,"plan_tier":"Basic","subscription_provider":"stripe","subscription_status":"active"}"#)
+    }
+
+    private static func shows(in view: UIView) -> Shows {
+        let labels = HostedAccessibility.labels(in: view)
+        let plans = labels.contains("Restore Purchases") || labels.contains("Monthly")
+        let note = labels.contains { $0.hasPrefix("Your subscription is managed on tabmail.ai") }
+        return plans ? (note ? .both : .plans) : (note ? .note : .checking)
+    }
+
+    /// Every state the page shows, in order, until `end` shows or `limit` passes.
+    private static func states(in view: UIView, until end: Shows, limit: Duration = .seconds(10)) async throws -> [Shows] {
+        var seen = [shows(in: view)]
+        let clock = ContinuousClock()
+        let deadline = clock.now + limit
+        while seen.last != end, clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            let now = shows(in: view)
+            if now != seen.last { seen.append(now) }
+        }
+        return seen
+    }
+
+    private func withPicker(_ body: (HeldCheck, UIView) async throws -> Void) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let check = HeldCheck()
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            let controller = UIHostingController(rootView: NavigationStack { PlanPickerView(checkAccount: { try await check.run() }) }
+                .environment(StoreKitManager()))
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer {
+                check.end(.failure(CancellationError()))
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            for _ in 0..<100 where !check.isWaiting { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(check.isWaiting, "control: the page asked for the account")
+            #expect(Self.shows(in: controller.view) == .checking, "neither the plans nor the sentence while the check runs")
+            try await body(check, controller.view)
+        }
+    }
+
+    @Test("A website subscriber sees the sentence and never the plans")
+    func webSubscriberNeverSeesThePlans() async throws {
+        let info = try Self.webSubscriber()
+        try await withPicker { check, view in
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(Self.shows(in: view) == .checking, "still neither")
+            check.end(.success(info))
+            let seen = try await Self.states(in: view, until: .note)
+            #expect(seen.last == .note && !seen.contains(.plans) && !seen.contains(.both), "\(seen)")
+            try await Task.sleep(for: AccountPlanConfig.planPickerCheckLimit + .milliseconds(300))
+            #expect(Self.shows(in: view) == .note, "the limit passing changes nothing")
+        }
+    }
+
+    @Test("Anyone else sees the plans as soon as the check answers or fails, before its limit", arguments: [true, false])
+    func plansOnceTheCheckEnds(answers: Bool) async throws {
+        let info = try Self.account(#"{"logged_in":true,"has_subscription":false}"#)
+        try await withPicker { check, view in
+            check.end(answers ? .success(info) : .failure(URLError(.notConnectedToInternet)))
+            let seen = try await Self.states(in: view, until: .plans, limit: AccountPlanConfig.planPickerCheckLimit / 2)
+            #expect(seen.last == .plans, "\(seen)")
+        }
+    }
+
+    @Test("A check that does not answer holds the plans back only to its limit; a late answer still brings the sentence")
+    func theLimitShowsThePlans() async throws {
+        let info = try Self.webSubscriber()
+        try await withPicker { check, view in
+            let seen = try await Self.states(in: view, until: .plans, limit: AccountPlanConfig.planPickerCheckLimit + .seconds(3))
+            #expect(seen == [.checking, .plans], "a buyer gets the plans: \(seen)")
+            check.end(.success(info))
+            let late = try await Self.states(in: view, until: .note)
+            #expect(late.last == .note, "\(late)")
+        }
     }
 }
