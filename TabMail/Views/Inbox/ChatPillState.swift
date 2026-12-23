@@ -312,6 +312,7 @@ final class ChatPillState {
             // A reply that started before this chat followed its email names the
             // old session id; its turns go where the chat now is.
             let written = turn.sessionId.flatMap { followedSessionIds[$0] }.map(turn.inSession) ?? turn
+            await ChatIdTranslator.shared.loadBeforeSavingTurn()
             do {
                 return try await ChatStore.shared.appendTurn(written, admission: admission)
             } catch is ChatStore.DemoTurnRefused {

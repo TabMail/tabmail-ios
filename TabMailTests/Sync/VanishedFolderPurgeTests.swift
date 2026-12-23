@@ -137,6 +137,108 @@ struct VanishedFolderPurgeTests {
         #expect(folderGone, "precondition: the vanished folder's row is deleted")
     }
 
+    /// A folder made again at the same path numbers its mail afresh, so a chat link into the
+    /// removed folder would name whatever email takes the old number (#941).
+    @Test("A vanished folder's chat links go with it, grey, and stay dead when the folder returns")
+    func aVanishedFoldersChatLinksOpenNothing() async throws {
+        let (pool, dir, previous, account, mock) = try await Self.fullSyncWorld()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        await AccountManager.shared.clearRecentlyCompletedForTesting()
+        await ChatIdTranslator.shared.reloadFromDBForTesting()
+        let removed = await ChatIdTranslator.shared.toNumericId("\(Self.accountId):Projects:10")
+        let kept = await ChatIdTranslator.shared.toNumericId("\(Self.accountId):INBOX:1")
+        // The sync stops at its first listing, long before it purges the folder's mail.
+        let linksAtListing = Mutex<[Int]?>(nil)
+        await mock.setFetchMessagesHook { _ in
+            let stored = try? await pool.read { db in try Int.fetchAll(db, sql: "SELECT numericId FROM chatIdMapping") }
+            linksAtListing.withLock { $0 = $0 ?? stored }
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+
+        _ = try? await SyncEngine().fullSync(account: account, provider: mock)
+
+        let atListing = linksAtListing.withLock { $0 }
+        #expect(atListing == [kept], "a sync that stops here leaves the removed folder's link: \(String(describing: atListing))")
+
+        // The folder is back, and another email has the old number.
+        try await pool.write { db in
+            try db.execute(sql: "DELETE FROM messageHeader WHERE folderId = ?", arguments: ["\(Self.accountId):Projects"])
+        }
+        try FolderEpochTestFixture.insertFolder(accountId: Self.accountId, path: "Projects", role: .custom, pool: pool)
+        try FolderEpochTestFixture.insertHeaders(accountId: Self.accountId, path: "Projects", uids: [10], pool: pool)
+        let relaunched = ChatIdTranslator.createIsolated()
+        for (name, translator) in [("running", ChatIdTranslator.shared), ("relaunched", relaunched)] {
+            let opened = await translator.resolveEmailDetail(removed)
+            #expect(opened == nil, "\(name): the old link opens the new folder's email")
+            let grey = await translator.isRetiredPill(removed)
+            #expect(grey, "\(name): the dead link does not look unavailable")
+            let inbox = await translator.toRealId(kept)
+            #expect(inbox == "\(Self.accountId):INBOX:1", "\(name): another folder's link was dropped")
+        }
+        await ChatIdTranslator.shared.reloadFromDBForTesting()
+    }
+
+    /// The app stops after the links went and before the folder row is deleted (here the
+    /// delete is refused). The links are dead already, and the next sync removes the folder.
+    @Test("A stop between dropping a vanished folder's links and deleting its row leaves no link, and the next sync finishes")
+    func aStopBeforeTheFolderRowGoesLeavesNoLink() async throws {
+        let (pool, dir, previous, account, mock) = try await Self.fullSyncWorld()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        await AccountManager.shared.clearRecentlyCompletedForTesting()
+        await ChatIdTranslator.shared.reloadFromDBForTesting()
+        let removed = await ChatIdTranslator.shared.toNumericId("\(Self.accountId):Projects:10")
+        try await pool.write { db in
+            try db.execute(sql: "CREATE TRIGGER refuse_folder BEFORE DELETE ON folder BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        }
+
+        await #expect(throws: (any Error).self) { try await SyncEngine().fullSync(account: account, provider: mock) }
+
+        let projects = "\(Self.accountId):Projects"
+        let (folderStays, storedLink) = try await pool.read { db in
+            (try Folder.fetchOne(db, key: projects) != nil,
+             try String.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = ?", arguments: [removed]))
+        }
+        #expect(folderStays, "setup: the folder row's delete was refused")
+        #expect(storedLink == nil, "a stop before the folder row goes leaves the link: \(String(describing: storedLink))")
+
+        try await pool.write { db in try db.execute(sql: "DROP TRIGGER refuse_folder") }
+        try await SyncEngine().fullSync(account: account, provider: mock)
+        let folderGone = try await pool.read { db in try Folder.fetchOne(db, key: projects) == nil }
+        #expect(folderGone, "the next sync left the folder")
+        #expect(try Self.messageIds(pool, "Projects").isEmpty, "the next sync left the folder's mail")
+        await ChatIdTranslator.shared.reloadFromDBForTesting()
+    }
+
+    /// Until the purge, a search still finds the folder's mail, so a chat can link to it.
+    @Test("A link a chat makes into a vanished folder during the sync goes with the folder's mail")
+    func aLinkMadeDuringTheSyncGoesToo() async throws {
+        let (pool, dir, previous, account, mock) = try await Self.fullSyncWorld()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        await AccountManager.shared.clearRecentlyCompletedForTesting()
+        await ChatIdTranslator.shared.reloadFromDBForTesting()
+        let made = Mutex<Int?>(nil)
+        await mock.setFetchMessagesHook { _ in
+            let number = await ChatIdTranslator.shared.toNumericId("\(Self.accountId):Projects:10")
+            made.withLock { $0 = number }
+        }
+
+        try await SyncEngine().fullSync(account: account, provider: mock)
+
+        let link = try #require(made.withLock { $0 }, "setup: the link was made during the listing")
+        let opens = await ChatIdTranslator.shared.toRealId(link)
+        #expect(opens == nil, "the link made during the sync outlived the folder's mail")
+        await ChatIdTranslator.shared.reloadFromDBForTesting()
+    }
+
     /// RED if the purge skipped the removal path's protections.
     @Test("A row a queued action names stays; the folder's other rows go")
     func queuedActionKeepsItsRow() async throws {
