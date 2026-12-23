@@ -173,6 +173,7 @@ final class StatefulGmailActionServer: @unchecked Sendable {
         /// `HTTPError.networkError(503)` — the control that proves a terminal
         /// disposition is not being applied to every failure alike.
         var transient503OnModifyProviderIds: Set<String> = []
+        var oneShotTransient503OnModifyProviderIds: Set<String> = []
         var transient503OnModifyServed = 0
         /// Provider message ids whose `/messages/{id}/modify` returns a bare
         /// `410 Gone`. NOT a synonym for the unseeded-id `404` this fixture
@@ -761,6 +762,12 @@ final class StatefulGmailActionServer: @unchecked Sendable {
     /// classification tests.
     func injectTransient503OnModify(providerMessageId: String) {
         _ = state.value.withLock { $0.transient503OnModifyProviderIds.insert(providerMessageId) }
+    }
+
+    /// Reject only the NEXT `/messages/{id}/modify` naming `providerMessageId` with the
+    /// `503`; later ones are taken.
+    func injectTransient503OnNextModify(providerMessageId: String) {
+        _ = state.value.withLock { $0.oneShotTransient503OnModifyProviderIds.insert(providerMessageId) }
     }
 
     /// How many modify attempts were rejected with the injected 503.
@@ -1513,7 +1520,8 @@ final class StatefulGmailActionServer: @unchecked Sendable {
                     model.invalidId400OnModifyServed += 1
                     return .invalidId400
                 }
-                if model.transient503OnModifyProviderIds.contains(providerId) {
+                if model.oneShotTransient503OnModifyProviderIds.remove(providerId) != nil
+                    || model.transient503OnModifyProviderIds.contains(providerId) {
                     model.transient503OnModifyServed += 1
                     return .transient503
                 }

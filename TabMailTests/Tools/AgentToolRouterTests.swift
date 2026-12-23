@@ -1343,7 +1343,22 @@ struct AgentToolRouterBlockingComposeTests {
         #expect(router.composeQueueDepth == 0)
     }
 
-    @Test("queueSend failure (.failed) prevents later .cancelled from overwriting")
+    /// The card reports no failure of its own: a Send it could not save leaves it open, and what the
+    /// user does next is its outcome (ios#1232).
+    @Test("A card whose Send could not be saved reports nothing and stays open: only Send, Discard, Save and closing end it")
+    func aFailedSendIsNoOutcome() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("TabMail/Views/Compose/ComposeView.swift"), encoding: .utf8)
+        let reported = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasPrefix("onAgentOutcome?(") }.sorted()
+        #expect(reported == ["onAgentOutcome?(.cancelled)", "onAgentOutcome?(.discarded)", "onAgentOutcome?(.savedDraft)", "onAgentOutcome?(.sent)"])
+        let failure = try #require(text.range(of: "sendError = \"Failed to save message to outbox:"))
+        let handler = try #require(text[failure.upperBound...].range(of: "return\n"))
+        let ending = text[failure.lowerBound..<handler.lowerBound]
+        #expect(!ending.contains("dismiss()"), "the card stays open: \(ending)")
+    }
+
+    @Test("The first outcome wins: one that failed is not overwritten by a later .cancelled")
     func failedOutcomeBlocksLaterCancel() async {
         let router = AgentToolRouter()
 
@@ -1365,15 +1380,13 @@ struct AgentToolRouterBlockingComposeTests {
             task.cancel(); _ = await task.value; return
         }
 
-        // Simulate send() catch-block firing .failed, then user closing →
-        // .onDisappear firing .cancelled. The .failed must win.
-        req.onOutcome(.failed("queueSend: out of disk"))
+        req.onOutcome(.failed("out of disk"))
         req.onOutcome(.cancelled)
 
         let outcome = await task.value
         switch outcome {
         case .failed(let reason):
-            #expect(reason.contains("queueSend"))
+            #expect(reason == "out of disk")
         default:
             Issue.record("Expected .failed, got \(outcome)")
         }

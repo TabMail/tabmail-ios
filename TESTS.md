@@ -352,8 +352,11 @@ given twice, a changed occurrence's own guests, the series' difference);
 leaves byte for byte (attendee lines between other properties too), and a new attendee's double
 quote written as a single quote; `GoogleSeriesSplitCopyTests` the first guest a split adds to a
 series with none; `DemoGuestChangeTests` the demo calendar (an event left with no guests stores no
-list); `CalendarToolResolvedAccountTests` the edit card, which names the people added ("Name
-<address>") and removed, each once, three and "and N more", and shows no list.
+list); `CalendarToolResolvedAccountTests` the edit card, which names all the people added ("Name
+<address>") and removed, each once, and shows no list, and the create card's guests and description;
+`CalendarConfirmationCardTests` that the card shows every guest, change and line of the description whole (a delete card six lines of the
+description), the times and the time zone whole at a large text size,
+and the title and each change as one line of text whatever line breaks or runs of spaces they hold (`CalendarToolHelpers.cardLine`).
 
 ## Inbox list — layered test architecture
 
@@ -1454,6 +1457,16 @@ rule-day and split-count suites of a later slice; nothing reads them yet.
   skipped, and across 1996-2004, where 2000 is listed).
 - Parked cases (fail on `main`, kept out of the run under their issue, `CalendarOracle.parked`):
   none in these families.
+
+## Undo gives back the read state an archive or delete changed
+
+Undo marks unread again exactly the emails the action itself marked read (#2079). Covered: swipe archive and delete with
+the setting on, off and an email already read, and an email the user marked unread meanwhile (`InboxMarkReadOnArchiveDeleteTests`);
+a thread across accounts, shown unread before any write (`InboxThreadAcrossAccountsTests`); a chat with read and unread
+emails, a whole-chat archive or delete and one open email's, whose rows on screen hold an older read state than the
+stored one, and one open email's when the read of the stored row fails (`MessageDetailThreadActionTests`); on IMAP, the archive still queued (swipe and Settings' "Archive old messages"),
+in flight, and an Undo that is refused or whose address now holds a different email (`HeldFlagChangeDuringMoveTests`); and
+the flag on the server after the archive had reached it (`FinishTheMoveLocallyTests`).
 
 ## Refused move Undo notice
 

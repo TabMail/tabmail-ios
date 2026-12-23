@@ -83,7 +83,7 @@ struct ChatDragOpenDictationRuleTests {
         #expect(gate == 1, "the start after the agent's turn asks the one rule, never over the keyboard (the cover checks are #1747's)")
         let raised = Self.count("if replyField != nil { turnEndStartsNothing = true } if let onAgentReply {", in: pill)
         #expect(raised == 2, "both answer paths mark an answer that comes with the chat's panel closed")
-        let fieldCompose = Self.count("turnEndStartsNothing = true isWorking = true", in: pill)
+        let fieldCompose = Self.count("turnEndStartsNothing = true fieldSendCount += 1 let thisSend = fieldSendCount isWorking = true", in: pill)
         #expect(fieldCompose == 1, "the closed field's compose marks its turn")
         let unmarkedSend = Self.count("turnEndStartsNothing = false onTurnStart?() isWorking = true", in: pill)
         let unmarkedResume = Self.count("turnEndStartsNothing = false isWorking = true", in: pill)

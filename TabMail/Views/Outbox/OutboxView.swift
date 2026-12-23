@@ -362,10 +362,10 @@ struct OutboxRow: View {
                             .foregroundStyle(.secondary)
                     }
                 } else if message.outboxStatus == .failed, let error = message.errorMessage {
+                    // In full: it can end with the server's own reason (`failedSendLine`).
                     Text(error)
                         .font(.caption2)
                         .foregroundStyle(.red)
-                        .lineLimit(2)
                 }
             }
             .padding(.vertical, 4)

@@ -8,6 +8,10 @@
 ## Status
 
 ✅ **CLOSED AS A DECISION (2026-08-04)** — tail 1 closed as a decision; **tail 2 RETRACTED** — its premise is FALSE at the tip
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+
+> **AMENDED 2026-12-22 (#2079): Undo now gives back the read state.** The text below, "v3 deliberately does not restore read state on undo at all", no longer holds: Undo marks unread again exactly the emails the undone archive or delete marked read (ADR-IOS-060, "as built"). `undoMove` still writes no read state and never saves a snapshot; the unread is an ordinary `markUnread` recorded before the move back. The read→unread→archive tail stays closed as a decision.
+<!-- KNOWN-ISSUES-AMENDMENT-END -->
 
 ## Subsystem and search terms
 

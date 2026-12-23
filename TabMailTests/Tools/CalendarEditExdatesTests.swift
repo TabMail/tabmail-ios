@@ -452,6 +452,14 @@ struct CalendarEditExdatesGoogleTests {
 
     @Test("an occurrence another client deleted after the card is named as not deleted with its reason, on the card and in the answer; the other is deleted")
     func failureAfterTheCardIsNamed() async throws {
+        let logURL = FileManager.default.temporaryDirectory.appendingPathComponent("exdates_\(UUID().uuidString).log")
+        AppLogStore.fileURLOverride.withLock { $0 = logURL }
+        DebugModeManager.loggingEnabledOverrideForTesting.withLock { $0 = true }
+        defer {
+            DebugModeManager.loggingEnabledOverrideForTesting.withLock { $0 = nil }
+            AppLogStore._resetForTesting()
+            try? FileManager.default.removeItem(at: logURL)
+        }
         let kept = "\(day(7))T09:00:00", gone = "\(day(14))T09:00:00"
         let g = try await google([
             "exdates_add": .array([.string(kept), .string(gone)]), "timezone": .string("UTC"),
@@ -464,6 +472,9 @@ struct CalendarEditExdatesGoogleTests {
         #expect(!g.run.out.contains("deleted successfully") && !g.run.out.contains(updatedWord), "\(g.run.out)")
         #expect(g.run.failureReasons.count == 1 && g.run.failureReasons.first??.contains(gone) == true,
                 "the card does not name the date that failed: \(g.run.failureReasons)")
+        let log = AppLogStore.read(channel: .debug)
+        #expect(log.contains("Outcomes: found=2 notDeleted=1 allDeleted=false"))
+        #expect(!log.contains("NOT deleted"), "the refusal's reason, which can quote the server, reached the log")
     }
 }
 

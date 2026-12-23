@@ -315,7 +315,7 @@ struct ChatNewEmailRequestTests {
         #expect(Self.count("listPresentationWriter?.isUp =", in: inbox) == 1,
                 "and only as that changes: a screen pushed over the list hides the list, not its Search")
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
-        #expect(Self.count("emailsOpenBeside: sizeClass == .regular) .environment(\\.listPresentationWriter, listPresentation)", in: navigation) == 1,
+        #expect(Self.count("emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount) .environment(\\.listPresentationWriter, listPresentation)", in: navigation) == 1,
                 "the list column writes the state")
         // Every screen that opens in the detail column reads it: the selected email and an email
         // pill's email. Nothing in the list column does, so an email opened in Search still takes one.
@@ -1041,10 +1041,7 @@ struct ChatNewEmailRequestHostedTests {
             let hasBody = texts.contains { $0.contains("Are you free at noon?") }
             #expect(texts.contains("Lunch on Friday"), "the subject: \(texts)")
             #expect(hasBody, "the body: \(texts)")
-            // The From row is not read off the screen: compose's scroll view swaps its class a
-            // moment after it shows (`DisableAutoScrollToVisible`), and from then on the SwiftUI
-            // rows inside it (From, To:, Subject:) are missing from accessibility (tabmail-ios#1124),
-            // so a read finds the row or not depending on timing. Compose takes its From from the
+            // The From row is not read off the screen. Compose takes its From from the
             // account it is given (`ComposeView.prepopulate`); what is checked here is that the
             // cover gives it this one.
             let built = ChatNewEmailCoverView(cover: .make(

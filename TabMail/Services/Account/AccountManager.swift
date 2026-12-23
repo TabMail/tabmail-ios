@@ -1042,7 +1042,8 @@ actor AccountManager {
         // whole-chat actions (`recordChatMove`, on the stored or staged row,
         // with an overlay snapshot taken before that read). That view
         // model's single-email pushes — `archiveMessage` / `deleteMessage` /
-        // `moveMessage` — do NOT call it: they hand the `MessageHeader`s held in
+        // `moveMessage` — do NOT take the tag pair from it (archive and delete
+        // take the read state only): they hand the `MessageHeader`s held in
         // `message` / `threadMessages` straight to `UndoableAction(messages:)`,
         // so the pairing there is enforced at ITS four writers instead
         // (`applyOverlay` ×2, `updateThreadMessageFolder`, `applyManualTag`). Fixing one place
